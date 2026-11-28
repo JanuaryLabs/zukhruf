@@ -45,6 +45,9 @@
     "!**/*.tsbuildinfo",
     "!**/*.test.*"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "devDependencies": {
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
