@@ -1,4 +1,4 @@
-import { addAbortListener, once } from 'node:events';
+import { addAbortListener, on } from 'node:events';
 import { Worker } from 'node:worker_threads';
 
 import { untilAborted } from '@zukhruf/async';
@@ -59,13 +59,18 @@ export function linkTo<Outgoing>(
   });
 }
 
-/** A thread of `body`, terminated at the dispose if it still runs. */
-export function startThread(body: string): Worker & AsyncDisposable {
+/** A thread of the tests; Node's Worker terminates it at the dispose if it still runs. */
+export interface Thread extends Worker {
+  /** Every message of the thread from the tick of its start, in order; done at its exit. */
+  readonly messages: AsyncIterator<unknown[]>;
+}
+
+/** A thread of `body`. */
+export function startThread(body: string): Thread {
   const worker = new Worker(threadSource(body), { eval: true });
   return Object.assign(worker, {
-    async [Symbol.asyncDispose]() {
-      await worker.terminate();
-    },
+    // Before any await: a thread that exits hands its last messages over in one go, before 'exit'.
+    messages: on(worker, 'message', { close: ['exit'] }),
   });
 }
 
@@ -75,7 +80,7 @@ export function startThread(body: string): Worker & AsyncDisposable {
  * `limit` threads waits until it is aborted.
  */
 export function threadConnector<Outgoing>(body: string, limit = Infinity) {
-  const threads: (Worker & AsyncDisposable)[] = [];
+  const threads: Thread[] = [];
   return {
     threads,
     connector: {
@@ -97,16 +102,18 @@ export function threadConnector<Outgoing>(body: string, limit = Infinity) {
   };
 }
 
-/** The next message of `thread` that is the thread's own: an object outside the envelope of the tests. */
+/**
+ * The next unread message of `thread` that is the thread's own: an object
+ * outside the envelope of the tests. Rejects when the thread exited first.
+ */
 export async function report(
-  thread: NodeJS.EventEmitter,
+  thread: Thread,
   signal: AbortSignal,
 ): Promise<object> {
   for (;;) {
-    const [message]: unknown[] = await untilAborted(
-      once(thread, 'message'),
-      signal,
-    );
+    const next = await untilAborted(thread.messages.next(), signal);
+    if (next.done) throw new Error('The thread exited before it reported.');
+    const [message] = next.value;
     if (typeof message === 'object' && message !== null && !(tag in message))
       return message;
   }
