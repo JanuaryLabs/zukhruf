@@ -65,7 +65,7 @@ true
 - `readOnly: true` opens a reader. The package does no other step. A reader never writes to the database, and never changes its journal.
 - Without `readOnly`, `open` opens the connection of an owner, and the `journal` option sets the journal. The default is `WriteAheadLog`. A reader cannot have a `journal` option. TypeScript refuses it.
 - A database in memory (`:memory:`, `''`, or a `file::memory:` URI) has no file, so it gets no journal.
-- The busy timeout is 5000 milliseconds, unless the caller gives `timeout`. With `timeout: 0`, a lock of another connection fails at once with `SQLITE_BUSY` (5).
+- The busy timeout is 5000 milliseconds, unless the caller gives `timeout`. With `timeout: 0`, a lock of another connection fails at once with `SQLITE_BUSY` (5). The WAL step of a new file waits for the busy timeout too, where SQLite itself gives `SQLITE_BUSY` at once ([ADR 0009](./docs/adr/0009-the-wal-step-tries-again-on-sqlite-busy-until-the-busy-timeout.md)).
 - The owner opens with extension loading on, so that a journal can load the native library. After the journal step, extension loading is as the caller asked with `allowExtension`. The default is off.
 - When the open or the journal step fails, `open` closes the connection and throws. An unavailable file throws `UnavailableError`: a `MissingError` when the file or a folder on its path is not there, a `DeniedError` when the system denies access. All other failures throw the error of SQLite.
 - The package throws its own `UnavailableError`. A host that needs its own error translates the error of the package at its boundary, and keeps the error of the package as `cause`.
@@ -249,6 +249,7 @@ const SQLITE_CONSTRAINT_UNIQUE = 2067;
 - [0006 Zig builds every native library in one Linux job](./docs/adr/0006-zig-builds-every-native-library-in-one-linux-job.md)
 - [0007 A write-ahead log syncs at checkpoints](./docs/adr/0007-a-write-ahead-log-syncs-at-checkpoints.md)
 - [0008 A missing file and a denied file are two classes](./docs/adr/0008-a-missing-file-and-a-denied-file-are-two-classes.md)
+- [0009 The WAL step tries again on SQLITE_BUSY until the busy timeout](./docs/adr/0009-the-wal-step-tries-again-on-sqlite-busy-until-the-busy-timeout.md)
 
 ## Development
 

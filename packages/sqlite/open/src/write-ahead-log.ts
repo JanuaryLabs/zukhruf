@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 import type { Journal } from './journal.ts';
+import { SQLITE_BUSY, sqliteResultCode } from './result-code.ts';
 
 // Keeps the -wal file small after a large commit, as Rails 8 does: 64 MiB.
 const sizeLimit = 64 * 1024 * 1024;
@@ -36,16 +37,36 @@ export class WriteAheadLog implements Journal {
     // file, so the page size comes first. An existing file keeps its own.
     if (this.#pageSize !== undefined)
       database.exec(`PRAGMA page_size = ${this.#pageSize}`);
-    // The statement sets its own row shape: the caller's returnArrays and
-    // readBigInts apply to the connection, and must not change this read.
-    const statement = database.prepare('PRAGMA journal_mode = WAL');
-    statement.setReturnArrays(false);
-    const journal = statement.get()?.journal_mode;
+    const journal = switchToWriteAheadLog(database);
     if (journal !== 'wal')
       throw new Error(
         `SQLite kept the journal ${JSON.stringify(journal)} of ${JSON.stringify(database.location())}, not a write-ahead log.`,
       );
     database.exec(`PRAGMA journal_size_limit = ${sizeLimit}`);
     database.exec(`PRAGMA synchronous = ${this.#synchronous.toUpperCase()}`);
+  }
+}
+
+// The WAL step reads the header of a file in the rollback journal, and then
+// takes the write lock to change it. While another connection holds that
+// lock, as a second owner does in its own WAL step, SQLite gives SQLITE_BUSY
+// at once and does not call the busy handler: a connection that holds a read
+// lock and waits for the write lock can deadlock (sqlite3_busy_handler). The
+// failed statement lets go of its read lock, so BEGIN IMMEDIATE asks for the
+// write lock with no lock held, and SQLite's busy handler waits for it with
+// the connection's own timeout. The step then tries again (ADR 0009).
+function switchToWriteAheadLog(database: DatabaseSync): unknown {
+  // The statement sets its own row shape: the caller's returnArrays and
+  // readBigInts apply to the connection, and must not change this read.
+  const statement = database.prepare('PRAGMA journal_mode = WAL');
+  statement.setReturnArrays(false);
+  for (;;) {
+    try {
+      return statement.get()?.journal_mode;
+    } catch (error) {
+      if (sqliteResultCode(error)?.code !== SQLITE_BUSY) throw error;
+      database.exec('BEGIN IMMEDIATE');
+      database.exec('ROLLBACK');
+    }
   }
 }
