@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import { fork, spawn } from 'node:child_process';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
-import { once } from 'node:events';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe } from 'node:test';
@@ -13,6 +11,7 @@ import { createClock } from '@sinonjs/fake-timers';
 import { type Clock, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { it } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
 import { ServerWarning } from '@zukhruf/rpc';
 import { open, sqliteResultCode } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
@@ -82,7 +81,7 @@ function watchThreads() {
 /**
  * Runs `scenario` in a host process of its own, from a file: a host started
  * with --eval cannot start a thread of a file, since the thread inherits its
- * --input-type. The scenario sends its report over the IPC channel.
+ * --input-type. The scenario writes its report as a JSON line of stdout.
  */
 async function startHost(dir: string, scenario: string) {
   const file = join(dir, 'host.mjs');
@@ -97,37 +96,41 @@ async function startHost(dir: string, scenario: string) {
         (value) => ({ value }),
         (error) => ({ name: error.name, message: error.message }),
       );
+      const report = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
       ${scenario}
-      process.disconnect();
     `,
   );
-  const child = fork(file, [], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
-  let stderr = '';
-  child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
-    stderr += chunk;
-  });
-  const exited = new Promise<number | null>((resolve) =>
-    child.once('exit', resolve),
-  );
-  return Object.assign(child, {
+  // As fork() does, the host gets the Node.js flags of this process.
+  const host = await new Command(
+    process.execPath,
+    [...process.execArgv, file],
+    {
+      name: 'host',
+      env: process.env,
+      clock: globalThis,
+    },
+  ).start({ stdin: 'ignore' });
+  return {
     async report(signal: AbortSignal): Promise<unknown> {
-      const [message]: unknown[] = await untilAborted(
-        once(child, 'message'),
+      const next = await untilAborted(
+        host.lines()[Symbol.asyncIterator]().next(),
         signal,
       );
-      return message;
+      assert.ok(
+        next.done !== true,
+        `The host ended before its report: ${host.stderrTail()}`,
+      );
+      return JSON.parse(next.value);
     },
-    /** How the host exited by itself, and what it wrote to stderr. */
+    /** How the host ended by itself, and what it wrote to stderr. */
     async ended(signal: AbortSignal) {
-      return { code: await untilAborted(exited, signal), stderr };
+      return {
+        end: await untilAborted(host.ended, signal),
+        stderr: host.stderrTail(),
+      };
     },
-    async [Symbol.asyncDispose]() {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGKILL');
-        await exited;
-      }
-    },
-  });
+    [Symbol.asyncDispose]: () => host[Symbol.asyncDispose](),
+  };
 }
 
 describe('NotificationsThread', () => {
@@ -802,7 +805,7 @@ describe('NotificationsThread', () => {
           await notifications.notify('jobs', 'email');
           const { payload } = await heard.promise;
           await notifications[Symbol.asyncDispose]();
-          process.send({ payload });
+          report({ payload });
         `,
       );
       const report = await child.report(t.signal);
@@ -810,7 +813,7 @@ describe('NotificationsThread', () => {
 
       // Assert
       assert.deepEqual(report, { payload: 'email' });
-      assert.deepEqual(ended, { code: 0, stderr: '' });
+      assert.deepEqual(ended, { end: { exitCode: 0 }, stderr: '' });
     });
 
     it('rejects a create that cannot open the file and leaves no thread', async (t) => {
@@ -822,7 +825,7 @@ describe('NotificationsThread', () => {
         folder.path,
         `
           const created = await outcome(NotificationsThread.create({ path: join(dir, 'missing', 'app.sqlite'), clock: globalThis }));
-          process.send({ created: created.name });
+          report({ created: created.name });
         `,
       );
       const report = await child.report(t.signal);
@@ -830,14 +833,14 @@ describe('NotificationsThread', () => {
 
       // Assert
       assert.deepEqual(report, { created: 'MissingError' });
-      assert.deepEqual(ended, { code: 0, stderr: '' });
+      assert.deepEqual(ended, { end: { exitCode: 0 }, stderr: '' });
     });
 
     it("rejects a create with the thread's own error when the thread cannot start, and exits by itself", async (t) => {
       // Arrange: a host that --eval started gives its thread --input-type,
       // which Node refuses for a thread of a file.
       await using folder = await new TemporaryFiles().directory('notify-');
-      const child = spawn(
+      const host = new Command(
         process.execPath,
         [
           '--input-type=module',
@@ -851,24 +854,17 @@ describe('NotificationsThread', () => {
             process.stdout.write(created);
           `,
         ],
-        { stdio: ['ignore', 'pipe', 'pipe'] },
+        { env: process.env, clock: globalThis },
       );
-      let stdout = '';
-      child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-        stdout += chunk;
-      });
-      try {
-        // Act
-        const [code] = await untilAborted(once(child, 'exit'), t.signal);
 
-        // Assert
-        assert.deepEqual(
-          { code, stdout },
-          { code: 0, stdout: 'ERR_INPUT_TYPE_NOT_ALLOWED' },
-        );
-      } finally {
-        child.kill('SIGKILL');
-      }
+      // Act
+      const run = await host.run({ signal: t.signal });
+
+      // Assert
+      assert.deepEqual(
+        { code: run.exitCode, stdout: run.stdout },
+        { code: 0, stdout: 'ERR_INPUT_TYPE_NOT_ALLOWED' },
+      );
     });
 
     void it.each(
@@ -895,10 +891,10 @@ describe('NotificationsThread', () => {
               await notifications.notify('jobs', 'email');
             `,
           );
-          const { code, stderr } = await child.ended(t.signal);
+          const { end, stderr } = await child.ended(t.signal);
 
           // Assert
-          assert.equal(code, 1);
+          assert.equal(end.exitCode, 1);
           assert.match(stderr, /Error: the listener threw/);
         }),
     );

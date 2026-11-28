@@ -1,20 +1,18 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { cp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 import { open } from '@zukhruf/sqlite-open';
 
 import { Notifications } from './index.ts';
 import { addressesOf, hear, startProgram } from './testing/program.ts';
 
-const run = promisify(execFile);
 const packageRoot = fileURLToPath(new URL('..', import.meta.url));
 
 // The next release of this package, as the release would publish it: this
@@ -52,7 +50,7 @@ async function newerRelease(directory: string) {
   // In a process of its own, the newer release listens, sends one
   // notification, writes its own column on that row and disposes. The row
   // stays: only the trim of a later notify removes it.
-  return async (path: string) => {
+  return async (path: string, signal: AbortSignal) => {
     const source = `
       import { open } from '@zukhruf/sqlite-open';
       import { Notifications } from ${JSON.stringify(new URL(`file://${join(directory, 'src', 'index.ts')}`).href)};
@@ -68,11 +66,13 @@ async function newerRelease(directory: string) {
       await notifications[Symbol.asyncDispose]();
       database.close();
     `;
-    await run(
+    const name = 'newer release';
+    const run = await new Command(
       process.execPath,
       ['--no-warnings', '--input-type=module', '--eval', source],
-      { cwd: directory, timeout: 30_000 },
-    );
+      { name, env: process.env, clock: globalThis, cwd: directory },
+    ).run({ signal });
+    if (run.exitCode !== 0) throw new ExitError(name, run);
   };
 }
 
@@ -109,7 +109,7 @@ describe('two releases on one file', () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = join(folder.path, 'app.sqlite');
     const newer = await newerRelease(join(folder.path, 'newer'));
-    await newer(path);
+    await newer(path, t.signal);
 
     await using notifications = new Notifications({
       path,
@@ -237,11 +237,11 @@ describe('a construction next to the write of another program', () => {
     assert.equal(recordedRelease(path), await thisRelease());
   });
 
-  test('constructs on a file that a newer release made while another connection holds the write lock, and keeps its column', async () => {
+  test('constructs on a file that a newer release made while another connection holds the write lock, and keeps its column', async (t) => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = join(folder.path, 'app.sqlite');
     const newer = await newerRelease(join(folder.path, 'newer'));
-    await newer(path);
+    await newer(path, t.signal);
     using writer = open(path);
     writer.exec('BEGIN IMMEDIATE');
     using database = open(path, { timeout: 0 });

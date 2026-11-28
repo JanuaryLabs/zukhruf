@@ -1,21 +1,19 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { cp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 
 import { TestClock } from 'pg-boss';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 import { open } from '@zukhruf/sqlite-open';
 
 import { SqliteJobQueue } from './index.ts';
 import { id } from './testing/job-id.ts';
 
-const run = promisify(execFile);
 const packageRoot = fileURLToPath(new URL('..', import.meta.url));
 
 // The next release of this package, as the release would publish it: this
@@ -53,7 +51,10 @@ async function newerRelease(directory: string) {
   // Starts the newer release on the file in a process of its own, sends a
   // job when asked to, and prints the ids of the jobs it finds. An error
   // event fails the process, and so the call.
-  return async (path: string, send?: string) => {
+  return async (
+    path: string,
+    { signal, send }: { signal: AbortSignal; send?: string },
+  ) => {
     const source = `
       import { SqliteJobQueue } from ${JSON.stringify(new URL(`file://${join(directory, 'src', 'index.ts')}`).href)};
       const queue = new SqliteJobQueue({ path: ${JSON.stringify(path)}, schedule: false, supervise: false });
@@ -67,12 +68,14 @@ async function newerRelease(directory: string) {
       console.log(JSON.stringify((await queue.findJobs('jobs')).map((job) => job.id).sort()));
       await queue.stop({ graceful: false, close: true });
     `;
-    const { stdout } = await run(
+    const name = 'newer release';
+    const run = await new Command(
       process.execPath,
       ['--no-warnings', '--input-type=module', '--eval', source],
-      { timeout: 30_000 },
-    );
-    const ids: unknown = JSON.parse(stdout);
+      { name, env: process.env, clock: globalThis },
+    ).run({ signal });
+    if (run.exitCode !== 0) throw new ExitError(name, run);
+    const ids: unknown = JSON.parse(run.stdout);
     return ids;
   };
 }
@@ -94,11 +97,11 @@ function jobColumns(path: string) {
 }
 
 describe('two releases on one queue file', () => {
-  it('an older release starts on a file a newer release made, keeps its column, and works its jobs', async () => {
+  it('an older release starts on a file a newer release made, keeps its column, and works its jobs', async (t) => {
     await using scratch = await new TemporaryFiles().directory('queue-');
     const path = join(scratch.path, 'queue.sqlite');
     const newer = await newerRelease(join(scratch.path, 'newer'));
-    await newer(path, id(1));
+    await newer(path, { signal: t.signal, send: id(1) });
     // The newer release sent its job on the real clock, so the test clock
     // starts after it.
     const clock = new TestClock(new Date().toISOString());
@@ -122,7 +125,7 @@ describe('two releases on one queue file', () => {
     assert.ok(jobColumns(path).includes('newer_note'));
   });
 
-  it('a newer release starts on a file an older release made, adds its column, and keeps the jobs', async () => {
+  it('a newer release starts on a file an older release made, adds its column, and keeps the jobs', async (t) => {
     await using scratch = await new TemporaryFiles().directory('queue-');
     const path = join(scratch.path, 'queue.sqlite');
     const newer = await newerRelease(join(scratch.path, 'newer'));
@@ -135,7 +138,7 @@ describe('two releases on one queue file', () => {
       await queue.stop({ graceful: false, close: true });
     }
 
-    const found = await newer(path);
+    const found = await newer(path, { signal: t.signal });
 
     assert.deepEqual(found, [id(1)]);
     assert.ok(jobColumns(path).includes('newer_note'));
@@ -277,11 +280,11 @@ describe('a start next to the write of another program', () => {
     }
   });
 
-  it('starts on a file that a newer release made while another connection holds the write lock, and keeps its column', async () => {
+  it('starts on a file that a newer release made while another connection holds the write lock, and keeps its column', async (t) => {
     await using scratch = await new TemporaryFiles().directory('queue-');
     const path = join(scratch.path, 'queue.sqlite');
     const newer = await newerRelease(join(scratch.path, 'newer'));
-    await newer(path);
+    await newer(path, { signal: t.signal });
     using writer = open(path);
     writer.exec('BEGIN IMMEDIATE');
     using database = open(path, { timeout: 0 });

@@ -257,7 +257,7 @@ describe('the contract with other programs', () => {
       listener.do({ do: 'listen', channel: 'jobs' });
       await listener.printedOne((p) => p.event === 'listened');
       // Stopped, the listener reads the rows of both senders in one read.
-      listener.child.kill('SIGSTOP');
+      listener.process.signal('SIGSTOP');
 
       for (const [program, payload] of [
         [a, 'a1'],
@@ -271,7 +271,7 @@ describe('the contract with other programs', () => {
           (p) => p.event === 'sent' && program.printed.indexOf(p) >= sent,
         );
       }
-      listener.child.kill('SIGCONT');
+      listener.process.signal('SIGCONT');
 
       assert.deepEqual(
         (await listener.heard(4)).map((n) => n.payload),
@@ -341,7 +341,7 @@ describe('the contract with other programs', () => {
       await listener.printedOne((p) => p.event === 'listened');
 
       sender.do({ do: 'notify and die', channel: 'jobs', payload: 'durable' });
-      assert.equal(await sender.exited, null);
+      assert.equal((await sender.process.ended).signal, 'SIGKILL');
 
       assert.deepEqual(
         (await listener.heard(1)).map((n) => n.payload),
@@ -363,7 +363,7 @@ describe('the backstop on the clock', () => {
       await using sender = await startProgram(path, { signal: t.signal });
 
       sender.do({ do: 'notify and die', channel: 'jobs', payload: 'durable' });
-      assert.equal(await sender.exited, null);
+      assert.equal((await sender.process.ended).signal, 'SIGKILL');
       await clock.tickAsync(1000);
 
       assert.deepEqual(
@@ -423,21 +423,24 @@ describe('the test program', () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
     const spawned: ChildProcess[] = [];
+    // The wait for ready fails at once: the signal aborts at the spawn.
+    const wait = new AbortController();
     const record = (message: unknown) => {
       if (
         typeof message === 'object' &&
         message !== null &&
         'process' in message &&
         message.process instanceof ChildProcess
-      )
+      ) {
         spawned.push(message.process);
+        wait.abort();
+      }
     };
     subscribe('child_process', record);
     try {
-      await assert.rejects(
-        startProgram(path, { signal: AbortSignal.abort() }),
-        { name: 'AbortError' },
-      );
+      await assert.rejects(startProgram(path, { signal: wait.signal }), {
+        name: 'AbortError',
+      });
 
       assert.equal(spawned.length, 1);
       assert.throws(() => process.kill(spawned[0]!.pid!, 0), {

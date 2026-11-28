@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { hash } from 'node:crypto';
-import { once } from 'node:events';
 import { chmod, mkdir, readFile, readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 import { RollbackJournal, open } from '@zukhruf/sqlite-open';
 
 import {
@@ -64,25 +62,18 @@ async function startOwner(path: string, work: string) {
     console.log('holding');
     setInterval(() => owner, 1000);
   `;
-  const child = spawn(
+  const owner = await new Command(
     process.execPath,
     ['--input-type=module', '--eval', source],
-    { stdio: ['ignore', 'pipe', 'inherit'] },
-  );
-  const exited = once(child, 'exit');
-  let holding = false;
-  for await (const line of createInterface({ input: child.stdout }))
-    if (line === 'holding') {
-      holding = true;
-      break;
-    }
-  if (!holding) throw new Error('The owner ended before it held the database');
-  const kill = async () => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    child.kill('SIGKILL');
-    await exited;
+    { name: 'owner', env: process.env, clock: globalThis },
+  ).start({ stdin: 'ignore', ready: { line: 'holding' }, stderr: 'inherit' });
+  return {
+    async kill() {
+      owner.signal('SIGKILL');
+      await owner.ended;
+    },
+    [Symbol.asyncDispose]: () => owner[Symbol.asyncDispose](),
   };
-  return { kill, [Symbol.asyncDispose]: kill };
 }
 
 const digest = async (path: string) => hash('sha256', await readFile(path));
