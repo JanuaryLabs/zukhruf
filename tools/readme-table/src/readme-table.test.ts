@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -7,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { preCommit } from '@zukhruf/git-hooks/testing';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { ReadmeTable } from './readme-table-step.ts';
 
@@ -37,19 +37,20 @@ const readme = `# workspace
 `;
 
 function run(script: 'check.ts' | 'generate.ts', workspace: string) {
-  return spawnSync(
+  return new Command(
     process.execPath,
     ['--no-warnings', fileURLToPath(new URL(script, import.meta.url))],
-    { cwd: workspace, encoding: 'utf8' },
-  );
+    { env: process.env, clock: globalThis, cwd: workspace },
+  ).run();
 }
 
-function git(workspace: string, ...args: string[]) {
-  const { status, stderr } = spawnSync('git', args, {
+async function git(workspace: string, ...args: string[]) {
+  const ran = await new Command('git', args, {
+    env: process.env,
+    clock: globalThis,
     cwd: workspace,
-    encoding: 'utf8',
-  });
-  assert.equal(status, 0, stderr);
+  }).run();
+  if (ran.exitCode !== 0) throw new ExitError(`git ${args[0]}`, ran);
 }
 
 test('a staged package with no row fails the check, and says how to fix it', async () => {
@@ -70,14 +71,14 @@ test('a staged package with no row fails the check, and says how to fix it', asy
       },
     },
   );
-  git(workspace.path, 'init', '-q');
-  git(workspace.path, 'add', '.');
+  await git(workspace.path, 'init', '-q');
+  await git(workspace.path, 'add', '.');
 
   // Act
-  const { status, stderr } = run('check.ts', workspace.path);
+  const { exitCode, stderr } = await run('check.ts', workspace.path);
 
   // Assert
-  assert.equal(status, 1);
+  assert.equal(exitCode, 1);
   assert.match(stderr, /npx nx run readme-table:generate/);
 });
 
@@ -108,17 +109,17 @@ test('generate writes one row for each staged package, sorted by name, from its 
       },
     },
   );
-  git(workspace.path, 'init', '-q');
-  git(workspace.path, 'add', '.');
+  await git(workspace.path, 'init', '-q');
+  await git(workspace.path, 'add', '.');
 
   // Act
-  const generate = run('generate.ts', workspace.path);
-  git(workspace.path, 'add', 'README.md');
-  const check = run('check.ts', workspace.path);
+  const generate = await run('generate.ts', workspace.path);
+  await git(workspace.path, 'add', 'README.md');
+  const check = await run('check.ts', workspace.path);
 
   // Assert
-  assert.equal(generate.status, 0, generate.stderr);
-  assert.equal(check.status, 0, check.stderr);
+  assert.equal(generate.exitCode, 0, generate.stderr);
+  assert.equal(check.exitCode, 0, check.stderr);
   const rows = (await readFile(join(workspace.path, 'README.md'), 'utf8'))
     .split('\n')
     .filter((line) => line.startsWith('| ['))
@@ -145,8 +146,8 @@ test('a package that is on disk but not staged gets no row', async () => {
       },
     },
   );
-  git(workspace.path, 'init', '-q');
-  git(workspace.path, 'add', '.');
+  await git(workspace.path, 'init', '-q');
+  await git(workspace.path, 'add', '.');
   await mkdir(join(workspace.path, 'packages/draft'), { recursive: true });
   await writeFile(
     join(workspace.path, 'packages/draft/package.json'),
@@ -157,10 +158,10 @@ test('a package that is on disk but not staged gets no row', async () => {
   );
 
   // Act
-  const { status, stderr } = run('generate.ts', workspace.path);
+  const { exitCode, stderr } = await run('generate.ts', workspace.path);
 
   // Assert
-  assert.equal(status, 0, stderr);
+  assert.equal(exitCode, 0, stderr);
   const generated = await readFile(join(workspace.path, 'README.md'), 'utf8');
   assert.match(generated, /@x\/queue/);
   assert.doesNotMatch(generated, /@x\/draft/);
@@ -179,14 +180,14 @@ test('a staged package.json with no description stops generate, and names the fi
       },
     },
   );
-  git(workspace.path, 'init', '-q');
-  git(workspace.path, 'add', '.');
+  await git(workspace.path, 'init', '-q');
+  await git(workspace.path, 'add', '.');
 
   // Act
-  const { status, stderr } = run('generate.ts', workspace.path);
+  const { exitCode, stderr } = await run('generate.ts', workspace.path);
 
   // Assert
-  assert.notEqual(status, 0);
+  assert.notEqual(exitCode, 0);
   assert.match(
     stderr,
     /packages\/queue\/package\.json needs a name and a description/,
@@ -206,8 +207,8 @@ test('the pre-commit step skips a commit that stages no package.json and no READ
       },
     },
   );
-  git(workspace.path, 'init', '-q');
-  git(workspace.path, 'add', 'notes.txt');
+  await git(workspace.path, 'init', '-q');
+  await git(workspace.path, 'add', 'notes.txt');
 
   // Act
   const [outcome] = await preCommit(
@@ -236,8 +237,8 @@ test('the pre-commit step fails a commit whose staged README has no row for a st
       },
     },
   );
-  git(workspace.path, 'init', '-q');
-  git(workspace.path, 'add', '.');
+  await git(workspace.path, 'init', '-q');
+  await git(workspace.path, 'add', '.');
 
   // Act
   const [outcome] = await preCommit(
@@ -267,10 +268,10 @@ test('the pre-commit step passes a commit whose staged README holds the generate
       },
     },
   );
-  git(workspace.path, 'init', '-q');
-  git(workspace.path, 'add', '.');
-  assert.equal(run('generate.ts', workspace.path).status, 0);
-  git(workspace.path, 'add', 'README.md');
+  await git(workspace.path, 'init', '-q');
+  await git(workspace.path, 'add', '.');
+  assert.equal((await run('generate.ts', workspace.path)).exitCode, 0);
+  await git(workspace.path, 'add', 'README.md');
 
   // Act
   const [outcome] = await preCommit(

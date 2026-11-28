@@ -11,6 +11,7 @@ import {
 } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { describe } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -74,23 +75,32 @@ describe(
       await using folder = defaultFolder();
       const endpoint = new PipeEndpoint('greeter', { prefix: folder.prefix });
       // A connection that the server has not accepted yet is reset by Linux when the server dies, so the client waits for `accepted`.
-      await using killed =
-        startProgram(`import { PipeEndpoint } from ${JSON.stringify(packageIndex)};
+      await using killed = await startProgram(
+        `import { PipeEndpoint } from ${JSON.stringify(packageIndex)};
 await new PipeEndpoint('greeter', { prefix: ${JSON.stringify(folder.prefix)} }).listen(() => console.log('accepted'));
-console.log('listening');`);
-      await killed.printed('listening', { signal: t.signal });
+console.log('listening');`,
+        { ready: 'listening', signal: t.signal },
+      );
       const before = await lstat(folder.path);
       const client = connect(endpoint.address.path);
       await once(client, 'connect');
-      await killed.printed('accepted', { signal: t.signal });
+      assert.equal(
+        await Readable.from(killed.lines()).find(
+          (line) => line === 'accepted',
+          {
+            signal: t.signal,
+          },
+        ),
+        'accepted',
+      );
       const events: string[] = [];
       client.on('data', () => {});
       client.once('end', () => events.push('end'));
       const clientClosed = once(client, 'close').then(() =>
         events.push('close'),
       );
-      killed.child.kill('SIGKILL');
-      await killed.exited({ signal: t.signal });
+      killed.signal('SIGKILL');
+      await killed.ended;
       await clientClosed;
 
       // Act
@@ -119,10 +129,15 @@ console.log('listening');`);
       const name = join(scratch.path, 'lock.sock');
       const endpoint = new PipeEndpoint(name, { prefix: 'unused' });
       {
-        await using killed = startProgram(listenerSource(name, 'unused'));
-        await killed.printed('listening', { signal: t.signal });
-        killed.child.kill('SIGKILL');
-        await killed.exited({ signal: t.signal });
+        await using killed = await startProgram(
+          listenerSource(name, 'unused'),
+          {
+            ready: 'listening',
+            signal: t.signal,
+          },
+        );
+        killed.signal('SIGKILL');
+        await killed.ended;
       }
       assert.equal(
         await noServerCode(endpoint.address.connect()),
@@ -150,16 +165,18 @@ describe('a client of another program', { skip: posixOnly }, () => {
     const path = `${folder.path}/greeter`;
 
     // Act
-    await using client =
-      startProgram(`import { PipeAddress } from ${JSON.stringify(packageIndex)};
+    const client = startProgram(
+      `import { PipeAddress } from ${JSON.stringify(packageIndex)};
 const socket = await new PipeAddress(${JSON.stringify(path)}).connect();
 socket.setEncoding('utf8');
 let text = '';
 for await (const chunk of socket) text += chunk;
-console.log(text);`);
+console.log(text);`,
+      { ready: 'hello from the server', signal: t.signal },
+    );
 
-    // Assert
-    await client.printed('hello from the server', { signal: t.signal });
+    // Assert: the start resolves at the line that the program printed.
+    await using _client = await client;
   });
 });
 
@@ -481,16 +498,18 @@ describe('the server', { skip: posixOnly }, () => {
   test('unref lets its program exit while it listens', async (t) => {
     // Arrange
     await using folder = defaultFolder();
-    await using program =
-      startProgram(`import { PipeEndpoint } from ${JSON.stringify(packageIndex)};
+    const program = startProgram(
+      `import { PipeEndpoint } from ${JSON.stringify(packageIndex)};
 const server = await new PipeEndpoint('greeter', { prefix: ${JSON.stringify(folder.prefix)} }).listen(() => {});
-console.log(server.unref() === server ? 'unref gives the server' : 'unref gives another value');`);
+console.log(server.unref() === server ? 'unref gives the server' : 'unref gives another value');`,
+      { ready: 'unref gives the server', signal: t.signal },
+    );
 
     // Act
-    await program.printed('unref gives the server', { signal: t.signal });
-    const code = await program.exited({ signal: t.signal });
+    await using started = await program;
+    const end = await started.ended;
 
     // Assert
-    assert.equal(code, 0);
+    assert.equal(end.exitCode, 0);
   });
 });

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
+
+import { Command, ExitError } from '@zukhruf/process';
 
 /**
  * A consumer imports the package by its name, so this test does too: a child
@@ -11,12 +11,13 @@ import { promisify } from 'node:util';
  * installed copy resolves it.
  */
 const run = async (source: string): Promise<unknown> => {
-  const { stdout } = await promisify(execFile)(process.execPath, [
-    '--input-type=module',
-    '--eval',
-    source,
-  ]);
-  return JSON.parse(stdout);
+  const consumer = await new Command(
+    process.execPath,
+    ['--input-type=module', '--eval', source],
+    { env: process.env, clock: globalThis },
+  ).run();
+  if (consumer.exitCode !== 0) throw new ExitError('the consumer', consumer);
+  return JSON.parse(consumer.stdout);
 };
 
 test('a consumer imports each subpath by its package name, and the package has no root export and no runtime dependency', async () => {

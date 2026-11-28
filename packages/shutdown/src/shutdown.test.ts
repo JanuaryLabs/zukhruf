@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { createInterface } from 'node:readline';
+import { join } from 'node:path';
 import { describe } from 'node:test';
 
 import { build } from 'esbuild';
 
 import { ConnectionFailedError, Docker } from '@zukhruf/docker';
 import { test } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
 
 // Only a container makes a process PID 1. The kernel does not apply the
 // default action of a signal to PID 1, so there the process cannot die by
@@ -54,8 +53,8 @@ async function bundled(source: string): Promise<string> {
 // Node.js process, and reads what the program wrote and how it ended. The
 // shell turns core dumps off, because the default action of SIGQUIT writes
 // one, and exec keeps the process id, so a signal goes to Node.js.
-function run(signal: AbortSignal, program: string) {
-  const child = spawn(
+async function run(signal: AbortSignal, program: string) {
+  const started = await new Command(
     '/bin/sh',
     [
       '-c',
@@ -66,30 +65,25 @@ function run(signal: AbortSignal, program: string) {
       program,
     ],
     {
-      cwd: new URL('..', import.meta.url),
-      stdio: ['pipe', 'pipe', 'pipe'],
+      name: 'the program',
+      env: process.env,
+      clock: globalThis,
+      cwd: join(import.meta.dirname, '..'),
       // A test that times out does not reach its disposal, so its cancel
-      // ends the program. SIGTERM would only start a shutdown.
-      signal,
-      killSignal: 'SIGKILL',
+      // ends the program. SIGTERM would only start a shutdown, so SIGKILL
+      // follows it at once.
+      grace: 0,
     },
-  );
-  const exited = once(child, 'exit');
+  ).start({ signal });
   const stdout: string[] = [];
-  const stderr: string[] = [];
-  child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-    stderr.push(chunk);
-  });
-  const lines = createInterface({ input: child.stdout })[
-    Symbol.asyncIterator
-  ]();
+  const lines = started.lines()[Symbol.asyncIterator]();
   return {
     send(signal: NodeJS.Signals) {
-      child.kill(signal);
+      started.signal(signal);
     },
     /** Writes a line to the standard input of the program. */
     write(line: string) {
-      child.stdin.write(`${line}\n`);
+      started.stdin.write(`${line}\n`);
     },
     /** Reads the output of the program until it writes this line, and gives the lines so far. */
     async wrote(expected: string) {
@@ -104,7 +98,7 @@ function run(signal: AbortSignal, program: string) {
         }
       }
       assert.fail(
-        `The program ended before it wrote "${expected}". It wrote: ${JSON.stringify(stdout)}. Standard error: ${stderr.join('')}`,
+        `The program ended before it wrote "${expected}". It wrote: ${JSON.stringify(stdout)}. Standard error: ${started.stderrTail()}`,
       );
     },
     /** Waits for the end of the program. */
@@ -116,15 +110,11 @@ function run(signal: AbortSignal, program: string) {
       ) {
         stdout.push(next.value);
       }
-      const [code, signal] = await exited;
-      return { code, signal, stdout, stderr: stderr.join('') };
+      const end = await started.ended;
+      return { end, stdout, stderr: started.stderrTail() };
     },
     async [Symbol.asyncDispose]() {
-      child.stdin.destroy();
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGKILL');
-      }
-      await exited;
+      await started[Symbol.asyncDispose]();
     },
   };
 }
@@ -132,7 +122,7 @@ function run(signal: AbortSignal, program: string) {
 describe('Shutdown', () => {
   test('a second termination signal ends a shutdown whose cleanup does not end, at once and by that signal', async (t) => {
     // Arrange
-    await using program = run(
+    await using program = await run(
       t.signal,
       `
         import { aborted } from 'node:util';
@@ -158,16 +148,16 @@ describe('Shutdown', () => {
 
     // Act
     program.send('SIGINT');
-    const { code, signal, stdout } = await program.ended();
+    const { end, stdout } = await program.ended();
 
     // Assert
-    assert.deepEqual({ code, signal }, { code: null, signal: 'SIGINT' });
+    assert.deepEqual(end, { signal: 'SIGINT' });
     assert.deepEqual(stdout, ['ready', 'cleanup started']);
   });
 
   test('a listener of another package for the termination signal does not keep the process from dying by it', async (t) => {
     // Arrange
-    await using program = run(
+    await using program = await run(
       t.signal,
       `
         import { aborted } from 'node:util';
@@ -185,16 +175,16 @@ describe('Shutdown', () => {
 
     // Act
     program.send('SIGINT');
-    const { code, signal, stdout } = await program.ended();
+    const { end, stdout } = await program.ended();
 
     // Assert
-    assert.deepEqual({ code, signal }, { code: null, signal: 'SIGINT' });
+    assert.deepEqual(end, { signal: 'SIGINT' });
     assert.deepEqual(stdout, ['ready', 'the other listener ran']);
   });
 
   test('a crash during the cleanup of a crash ends the process at once, with exit code 1', async (t) => {
     // Arrange
-    await using program = run(
+    await using program = await run(
       t.signal,
       `
         import { aborted } from 'node:util';
@@ -221,10 +211,10 @@ describe('Shutdown', () => {
     );
 
     // Act
-    const { code, signal, stdout, stderr } = await program.ended();
+    const { end, stdout, stderr } = await program.ended();
 
     // Assert
-    assert.deepEqual({ code, signal }, { code: 1, signal: null });
+    assert.deepEqual(end, { exitCode: 1 });
     assert.deepEqual(stdout, ['cleanup started']);
     assert.match(stderr, /Error: the work crashed/);
     assert.match(stderr, /Error: the cleanup crashed/);
@@ -232,7 +222,7 @@ describe('Shutdown', () => {
 
   test('a termination signal during the cleanup of a crash ends the process at once, by that signal', async (t) => {
     // Arrange
-    await using program = run(
+    await using program = await run(
       t.signal,
       `
         import { aborted } from 'node:util';
@@ -258,10 +248,10 @@ describe('Shutdown', () => {
 
     // Act
     program.send('SIGINT');
-    const { code, signal, stdout } = await program.ended();
+    const { end, stdout } = await program.ended();
 
     // Assert
-    assert.deepEqual({ code, signal }, { code: null, signal: 'SIGINT' });
+    assert.deepEqual(end, { signal: 'SIGINT' });
     assert.deepEqual(stdout, ['cleanup started']);
   });
 
@@ -271,7 +261,7 @@ describe('Shutdown', () => {
     // for minutes, as a read of a pipe that no program writes does. An exit
     // that waits for the thread pool, as process.exit() does, then does not
     // end.
-    await using program = run(
+    await using program = await run(
       t.signal,
       `
         import { pbkdf2 } from 'node:crypto';
@@ -300,17 +290,17 @@ describe('Shutdown', () => {
 
     // Act
     program.send('SIGINT');
-    const { code, signal, stdout, stderr } = await program.ended();
+    const { end, stdout, stderr } = await program.ended();
 
     // Assert
-    assert.deepEqual({ code, signal }, { code: null, signal: 'SIGINT' });
+    assert.deepEqual(end, { signal: 'SIGINT' });
     assert.deepEqual(stdout, ['ready', 'cleanup started']);
     assert.match(stderr, /Error: the cleanup crashed/);
   });
 
   test('work that throws the abort reason of a termination signal, and that no code catches, still ends by the signal', async (t) => {
     // Arrange
-    await using program = run(
+    await using program = await run(
       t.signal,
       `
         import { aborted } from 'node:util';
@@ -333,17 +323,17 @@ describe('Shutdown', () => {
 
     // Act
     program.send('SIGINT');
-    const { code, signal, stdout, stderr } = await program.ended();
+    const { end, stdout, stderr } = await program.ended();
 
     // Assert
-    assert.deepEqual({ code, signal }, { code: null, signal: 'SIGINT' });
+    assert.deepEqual(end, { signal: 'SIGINT' });
     assert.deepEqual(stdout, ['ready', 'cleanup ran']);
     assert.match(stderr, /\[AbortError\]: The process received SIGINT/);
   });
 
   test('an uncaught exception aborts the signal with the error, the cleanup runs, and the process exits with code 1', async (t) => {
     // Arrange
-    await using program = run(
+    await using program = await run(
       t.signal,
       `
         import { aborted } from 'node:util';
@@ -367,17 +357,17 @@ describe('Shutdown', () => {
     );
 
     // Act
-    const { code, signal, stdout, stderr } = await program.ended();
+    const { end, stdout, stderr } = await program.ended();
 
     // Assert
-    assert.deepEqual({ code, signal }, { code: 1, signal: null });
+    assert.deepEqual(end, { exitCode: 1 });
     assert.deepEqual(stdout, ['the reason is the error: true', 'cleanup ran']);
     assert.match(stderr, /Error: the work crashed/);
   });
 
   test('an unhandled rejection of a value that is not an error aborts the signal with that value, the cleanup runs, and the process exits with code 1', async (t) => {
     // Arrange
-    await using program = run(
+    await using program = await run(
       t.signal,
       `
         import { aborted } from 'node:util';
@@ -398,17 +388,17 @@ describe('Shutdown', () => {
     );
 
     // Act
-    const { code, signal, stdout, stderr } = await program.ended();
+    const { end, stdout, stderr } = await program.ended();
 
     // Assert
-    assert.deepEqual({ code, signal }, { code: 1, signal: null });
+    assert.deepEqual(end, { exitCode: 1 });
     assert.deepEqual(stdout, ['the reason: the work failed', 'cleanup ran']);
     assert.match(stderr, /the work failed/);
   });
 
   test('a crash keeps an exit code that the program set', async (t) => {
     // Arrange
-    await using program = run(
+    await using program = await run(
       t.signal,
       `
         import { aborted } from 'node:util';
@@ -426,10 +416,10 @@ describe('Shutdown', () => {
     );
 
     // Act
-    const { code, signal } = await program.ended();
+    const { end } = await program.ended();
 
     // Assert
-    assert.deepEqual({ code, signal }, { code: 3, signal: null });
+    assert.deepEqual(end, { exitCode: 3 });
   });
 
   void test.each(
@@ -437,7 +427,7 @@ describe('Shutdown', () => {
     (terminationSignal) =>
       test(`${terminationSignal} aborts the signal with an AbortError that names it, the cleanup runs, and then the process dies by ${terminationSignal}`, async (t) => {
         // Arrange
-        await using program = run(
+        await using program = await run(
           t.signal,
           `
           import { aborted } from 'node:util';
@@ -462,13 +452,10 @@ describe('Shutdown', () => {
 
         // Act
         program.send(terminationSignal);
-        const { code, signal, stdout } = await program.ended();
+        const { end, stdout } = await program.ended();
 
         // Assert
-        assert.deepEqual(
-          { code, signal },
-          { code: null, signal: terminationSignal },
-        );
+        assert.deepEqual(end, { signal: terminationSignal });
         assert.deepEqual(stdout, [
           'ready',
           `true AbortError: The process received ${terminationSignal}`,
@@ -483,7 +470,7 @@ describe('Shutdown', () => {
       test.each([0, 3], (exitCode) =>
         test(`a program with \`${declaration}\` and no stop request ends when its work ends, with its own exit code ${exitCode}`, async (t) => {
           // Arrange
-          await using program = run(
+          await using program = await run(
             t.signal,
             `
               import { Shutdown } from '@zukhruf/shutdown';
@@ -494,12 +481,12 @@ describe('Shutdown', () => {
           );
 
           // Act
-          const { code, signal } = await program.ended();
+          const { end } = await program.ended();
 
           // Assert
           assert.deepEqual(
-            { declaration, code, signal },
-            { declaration, code: exitCode, signal: null },
+            { declaration, end },
+            { declaration, end: { exitCode } },
           );
         }),
       ),
@@ -517,12 +504,12 @@ describe('Shutdown', () => {
         console.log(\`\${signal.reason.name}: \${signal.reason.message}\`);
         console.log('scope ended');
       `;
-    await using ends = run(t.signal, program);
-    await using waits = run(
+    await using ends = await run(t.signal, program);
+    await using waits = await run(
       t.signal,
       `${program}\nsetInterval(() => {}, 1_000);`,
     );
-    await using crashes = run(
+    await using crashes = await run(
       t.signal,
       `${program}\nsetTimeout(() => {\n  throw new Error('a crash after the scope');\n});`,
     );
@@ -536,10 +523,9 @@ describe('Shutdown', () => {
 
     // Assert
     assert.deepEqual(
-      { code: ended.code, signal: ended.signal, stdout: ended.stdout },
+      { end: ended.end, stdout: ended.stdout },
       {
-        code: 0,
-        signal: null,
+        end: { exitCode: 0 },
         stdout: ['AbortError: The shutdown scope ended', 'scope ended'],
       },
     );
@@ -547,20 +533,14 @@ describe('Shutdown', () => {
       'AbortError: The shutdown scope ended',
       'scope ended',
     ]);
-    assert.deepEqual(
-      { code: waited.code, signal: waited.signal },
-      { code: null, signal: 'SIGINT' },
-    );
-    assert.deepEqual(
-      { code: crashed.code, signal: crashed.signal },
-      { code: 1, signal: null },
-    );
+    assert.deepEqual(waited.end, { signal: 'SIGINT' });
+    assert.deepEqual(crashed.end, { exitCode: 1 });
     assert.match(crashed.stderr, /Error: a crash after the scope/);
   });
 
   test('a stop request that came before the end of the scope stays: the reason is kept, and the process still dies by the signal', async (t) => {
     // Arrange
-    await using program = run(
+    await using program = await run(
       t.signal,
       `
         import { aborted } from 'node:util';
@@ -581,10 +561,10 @@ describe('Shutdown', () => {
 
     // Act
     program.send('SIGINT');
-    const { code, signal, stdout } = await program.ended();
+    const { end, stdout } = await program.ended();
 
     // Assert
-    assert.deepEqual({ code, signal }, { code: null, signal: 'SIGINT' });
+    assert.deepEqual(end, { signal: 'SIGINT' });
     assert.deepEqual(stdout, [
       'ready',
       'after the scope: The process received SIGINT',
@@ -684,7 +664,7 @@ describe('Shutdown', () => {
 
   test('SIGQUIT keeps its default action: the process ends at once, with no abort and no cleanup', async (t) => {
     // Arrange
-    await using program = run(
+    await using program = await run(
       t.signal,
       `
         import { aborted } from 'node:util';
@@ -706,16 +686,16 @@ describe('Shutdown', () => {
 
     // Act
     program.send('SIGQUIT');
-    const { code, signal, stdout } = await program.ended();
+    const { end, stdout } = await program.ended();
 
     // Assert
-    assert.deepEqual({ code, signal }, { code: null, signal: 'SIGQUIT' });
+    assert.deepEqual(end, { signal: 'SIGQUIT' });
     assert.deepEqual(stdout, ['ready']);
   });
 
   test('a termination signal during the start, before the work takes the signal, still stops the work and ends the process by that signal', async (t) => {
     // Arrange
-    await using program = run(
+    await using program = await run(
       t.signal,
       `
         import { once } from 'node:events';
@@ -745,10 +725,10 @@ describe('Shutdown', () => {
 
     // Act
     program.write('go');
-    const { code, signal, stdout } = await program.ended();
+    const { end, stdout } = await program.ended();
 
     // Assert
-    assert.deepEqual({ code, signal }, { code: null, signal: 'SIGTERM' });
+    assert.deepEqual(end, { signal: 'SIGTERM' });
     assert.deepEqual(stdout, [
       'ready',
       'the signal came',

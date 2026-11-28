@@ -8,10 +8,13 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
-      "path": "../../packages/fs/tsconfig.json"
+      "path": "../../packages/process"
     },
     {
-      "path": "../../packages/parameterized-test/tsconfig.json"
+      "path": "../../packages/parameterized-test"
+    },
+    {
+      "path": "../../packages/fs"
     }
   ]
 }

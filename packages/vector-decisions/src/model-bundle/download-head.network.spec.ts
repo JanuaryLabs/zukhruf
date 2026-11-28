@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { downloadHead, loadWeights, modelDirectory } from '../index.ts';
 
@@ -47,7 +46,7 @@ test('downloadHead gives the venn-1 head at its commit, which modelDirectory and
   assert.equal(parameters, 787_457);
 });
 
-test('a second downloadHead with the same cache needs no network', async () => {
+test('a second downloadHead with the same cache needs no network', async (t) => {
   await using cache = await new TemporaryFiles().directory(
     'vector-decisions-hub-',
   );
@@ -55,35 +54,47 @@ test('a second downloadHead with the same cache needs no network', async () => {
 
   // Without --allow-net, the permission model of Node refuses each network
   // call with ERR_ACCESS_DENIED.
-  const { stdout } = await promisify(execFile)(process.execPath, [
-    '--permission',
-    '--allow-fs-read=*',
-    `--allow-fs-write=${cache.path}`,
-    '--input-type=module',
-    '--eval',
-    `import { downloadHead } from ${JSON.stringify(new URL('../index.ts', import.meta.url).href)};
+  const offline = await new Command(
+    process.execPath,
+    [
+      '--permission',
+      '--allow-fs-read=*',
+      `--allow-fs-write=${cache.path}`,
+      '--input-type=module',
+      '--eval',
+      `import { downloadHead } from ${JSON.stringify(new URL('../index.ts', import.meta.url).href)};
 process.stdout.write(await downloadHead({ cacheDir: process.argv[1], clock: globalThis }));`,
-    cache.path,
-  ]);
+      cache.path,
+    ],
+    { env: process.env, clock: globalThis },
+  ).run({ signal: t.signal });
+  if (offline.exitCode !== 0) throw new ExitError('downloadHead', offline);
 
-  assert.equal(stdout, first);
+  assert.equal(offline.stdout, first);
 });
 
 // @huggingface/hub 2.17.11 downloads each file into one "<blob>.incomplete"
 // for every process, so a second process lost the file that the first had
 // renamed (#4457).
-test('four processes that download the head at once into one empty cache each give the head, whose files match their digests', async () => {
+test('four processes that download the head at once into one empty cache each give the head, whose files match their digests', async (t) => {
   await using cache = await new TemporaryFiles().directory(
     'vector-decisions-hub-',
   );
-  const download = () =>
-    promisify(execFile)(process.execPath, [
-      '--input-type=module',
-      '--eval',
-      `import { downloadHead, modelDirectory } from ${JSON.stringify(new URL('../index.ts', import.meta.url).href)};
+  const download = async () => {
+    const run = await new Command(
+      process.execPath,
+      [
+        '--input-type=module',
+        '--eval',
+        `import { downloadHead, modelDirectory } from ${JSON.stringify(new URL('../index.ts', import.meta.url).href)};
 process.stdout.write(await modelDirectory(await downloadHead({ cacheDir: process.argv[1], clock: globalThis })));`,
-      cache.path,
-    ]);
+        cache.path,
+      ],
+      { env: process.env, clock: globalThis },
+    ).run({ signal: t.signal });
+    if (run.exitCode !== 0) throw new ExitError('downloadHead', run);
+    return run;
+  };
 
   const outputs = await Promise.all([
     download(),

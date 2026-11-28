@@ -39,6 +39,7 @@
   ],
   "devDependencies": {
     "@zukhruf/parameterized-test": "*",
+    "@zukhruf/process": "*",
     "@zukhruf/sqlite-open": "*",
     "@zukhruf/testing": "*"
   },

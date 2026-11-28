@@ -9,10 +9,13 @@
   "exclude": ["src/**/*.test.ts"],
   "references": [
     {
-      "path": "../docker/tsconfig.lib.json"
+      "path": "../process/tsconfig.lib.json"
     },
     {
       "path": "../parameterized-test/tsconfig.lib.json"
+    },
+    {
+      "path": "../docker/tsconfig.lib.json"
     }
   ]
 }

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 
 const main = fileURLToPath(new URL('main.ts', import.meta.url));
 
@@ -81,12 +81,12 @@ function profiles(runs: Record<string, Record<string, readonly unknown[]>>) {
   );
 }
 
-function split(
+async function split(
   graph: ReturnType<typeof taskGraph>,
   folder: string,
   { minutes = 5, machines = 8, parallel = 1 } = {},
 ) {
-  const { status, stdout, stderr } = spawnSync(
+  const { exitCode, stdout, stderr } = await new Command(
     process.execPath,
     [
       '--no-warnings',
@@ -100,9 +100,9 @@ function split(
       '--parallel',
       String(parallel),
     ],
-    { input: JSON.stringify(graph), encoding: 'utf8' },
-  );
-  assert.equal(status, 0, stderr);
+    { env: process.env, clock: globalThis },
+  ).run({ input: JSON.stringify(graph) });
+  assert.equal(exitCode, 0, stderr);
   const output = Object.fromEntries(
     stdout
       .trim()
@@ -127,7 +127,7 @@ test('a node --test task longer than the target is split with --test-shard, one 
   });
 
   // Act
-  const plan = split(
+  const plan = await split(
     taskGraph([{ name: 'nx' }, { name: 'async' }]),
     folder.path,
   );
@@ -150,7 +150,7 @@ test('a long task whose target is not node --test stays whole', async () => {
   });
 
   // Act
-  const plan = split(
+  const plan = await split(
     taskGraph([{ name: 'ui', command: 'vitest run' }]),
     folder.path,
   );
@@ -172,7 +172,7 @@ test('the plan takes the fewest machines that keep each within the target, and r
   });
 
   // Act
-  const plan = split(
+  const plan = await split(
     taskGraph([{ name: 'a' }, { name: 'b' }, { name: 'c' }, { name: 'd' }]),
     folder.path,
   );
@@ -204,7 +204,7 @@ test('a task that Nx runs alone adds its whole time to its machine', async () =>
   });
 
   // Act
-  const plan = split(
+  const plan = await split(
     taskGraph([
       { name: 'testing', alone: true },
       { name: 'a' },
@@ -240,7 +240,7 @@ test('the newest run that executed a task gives its time, a result from the cach
   });
 
   // Act
-  const plan = split(taskGraph([{ name: 'nx' }]), folder.path);
+  const plan = await split(taskGraph([{ name: 'nx' }]), folder.path);
 
   // Assert
   assert.deepStrictEqual(plan.include, [
@@ -260,7 +260,7 @@ test('a task with no measurement counts as the average of the measured ones', as
   });
 
   // Act
-  const plan = split(
+  const plan = await split(
     taskGraph([{ name: 'a' }, { name: 'b' }, { name: 'new' }]),
     folder.path,
     { minutes: 7 },
@@ -278,7 +278,7 @@ test('with no earlier run, each task counts as the target and the plan takes eve
   await using folder = await new TemporaryFiles().directory('test-split-');
 
   // Act
-  const plan = split(
+  const plan = await split(
     taskGraph(['a', 'b', 'c', 'd', 'e'].map((name) => ({ name }))),
     join(folder.path, 'no-runs'),
     { machines: 3 },
@@ -301,7 +301,7 @@ test('when the shards would need more machines than allowed, each shard is large
   });
 
   // Act
-  const plan = split(
+  const plan = await split(
     taskGraph([{ name: 'nx' }, { name: 'async' }]),
     folder.path,
     { machines: 3 },
@@ -320,7 +320,7 @@ test('with no affected test task there is no machine', async () => {
   await using folder = await new TemporaryFiles().directory('test-split-');
 
   // Act
-  const plan = split(taskGraph([]), folder.path);
+  const plan = await split(taskGraph([]), folder.path);
 
   // Assert
   assert.deepStrictEqual(plan, { machines: 0, include: [] });
@@ -358,7 +358,7 @@ test('when no plan within the cap meets the target, the plan whose longest machi
   });
 
   // Act
-  const plan = split(
+  const plan = await split(
     taskGraph(
       [...minutes.keys()].map((name) => ({ name, alone: name === 'testing' })),
     ),

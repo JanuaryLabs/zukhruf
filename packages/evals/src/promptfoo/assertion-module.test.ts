@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { findPackageJSON } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { promisify } from 'node:util';
 
 import type { Assertion } from 'promptfoo';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { Recall, type Scorer } from '../index.ts';
 import {
@@ -22,9 +21,7 @@ import {
 } from '../structured/index.ts';
 import { AssertionModule, ScorerAssertion } from './index.ts';
 
-const execFileAsync = promisify(execFile);
-
-test('a row that promptfoo eval --retry-errors runs again gets the named scores of its file references, from defaultTest and from its own assert', async () => {
+test('a row that promptfoo eval --retry-errors runs again gets the named scores of its file references, from defaultTest and from its own assert', async (t) => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('structured-eval-');
   const source = (path: string) => new URL(path, import.meta.url).href;
@@ -94,10 +91,10 @@ export default class {
     await readFile(manifest, 'utf8'),
   );
   const cli = join(manifest, '..', bin.promptfoo);
-  const promptfoo = (...args: string[]) =>
-    execFileAsync(process.execPath, [cli, ...args], {
+  const promptfoo = async (...args: string[]) => {
+    const run = await new Command(process.execPath, [cli, ...args], {
       cwd: folder.path,
-      timeout: 120_000,
+      clock: globalThis,
       env: {
         ...process.env,
         PROMPTFOO_CONFIG_DIR: join(folder.path, 'promptfoo'),
@@ -106,7 +103,9 @@ export default class {
         PROMPTFOO_DISABLE_SHARING: 'true',
         PROMPTFOO_PASS_RATE_THRESHOLD: '0',
       },
-    });
+    }).run({ signal: t.signal });
+    if (run.exitCode !== 0) throw new ExitError('promptfoo', run);
+  };
   const rows = async (file: string) => {
     await promptfoo('export', 'eval', 'latest', '--output', file);
     const exported: {

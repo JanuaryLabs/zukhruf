@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { hash } from 'node:crypto';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { Server } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
+
+import { Command, ExitError } from '@zukhruf/process';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 
-const exec = promisify(execFile);
 const REPOINT = join(import.meta.dirname, 'repoint.ts');
 
 // pg-boss 12.39.0 puts three lines after line 2 of manager.js, rewrites line
@@ -71,9 +70,12 @@ async function bumpedPackage(sources: Record<string, string>) {
     }),
     'package/dist/manager.js': lines(OLD_MANAGER),
   });
-  await exec('npm', ['pack', '--pack-destination', old.root], {
-    cwd: old.path('package'),
-  });
+  const packed = await new Command(
+    'npm',
+    ['pack', '--pack-destination', old.root],
+    { env: process.env, clock: globalThis, cwd: old.path('package') },
+  ).run();
+  if (packed.exitCode !== 0) throw new ExitError('npm pack', packed);
   const [tarballName] = (await readdir(old.root)).filter((file) =>
     file.endsWith('.tgz'),
   );
@@ -127,7 +129,14 @@ async function bumpedPackage(sources: Record<string, string>) {
       Object.entries(sources).map(([path, text]) => [`queue/${path}`, text]),
     ),
   });
-  const git = (...args: string[]) => exec('git', args, { cwd: workspace.root });
+  const git = async (...args: string[]) => {
+    const ran = await new Command('git', args, {
+      env: process.env,
+      clock: globalThis,
+      cwd: workspace.root,
+    }).run();
+    if (ran.exitCode !== 0) throw new ExitError('git', ran);
+  };
   await git('init', '--quiet');
   await git('add', '--', '.');
   await git(
@@ -159,19 +168,10 @@ async function bumpedPackage(sources: Record<string, string>) {
 }
 
 async function repoint(packageDir: string, ...args: string[]) {
-  try {
-    const { stdout } = await exec(
-      process.execPath,
-      [REPOINT, packageDir, ...args],
-      { encoding: 'utf8' },
-    );
-    return { code: 0, stdout };
-  } catch (error) {
-    if (!Error.isError(error) || !('code' in error) || !('stdout' in error)) {
-      throw error;
-    }
-    return { code: error.code, stdout: String(error.stdout) };
-  }
+  return new Command(process.execPath, [REPOINT, packageDir, ...args], {
+    env: process.env,
+    clock: globalThis,
+  }).run();
 }
 
 test('a cited line in a block that the new version rewrote is listed and not moved, and the record keeps the old version', async () => {
@@ -182,10 +182,10 @@ test('a cited line in a block that the new version rewrote is listed and not mov
   });
 
   // Act
-  const { code, stdout } = await repoint(bumped.workspace.path('queue'));
+  const { exitCode, stdout } = await repoint(bumped.workspace.path('queue'));
 
   // Assert
-  assert.equal(code, 1);
+  assert.equal(exitCode, 1);
   assert.match(
     stdout,
     /^src\/queue\.ts:2: manager\.js:8 is in a block that pg-boss 12\.39\.0 changed\.$/m,
@@ -215,10 +215,13 @@ test('after the hand check, --checked records the new version and moves nothing'
   });
 
   // Act
-  const { code } = await repoint(bumped.workspace.path('queue'), '--checked');
+  const { exitCode } = await repoint(
+    bumped.workspace.path('queue'),
+    '--checked',
+  );
 
   // Assert
-  assert.equal(code, 0);
+  assert.equal(exitCode, 0);
   assert.equal(
     await bumped.read('src/queue.ts'),
     '// manager.js:3\nexport {};\n',
@@ -251,10 +254,10 @@ test('each cited line that moved is re-pointed to its line in the new version, h
   });
 
   // Act
-  const { code, stdout } = await repoint(bumped.workspace.path('queue'));
+  const { exitCode, stdout } = await repoint(bumped.workspace.path('queue'));
 
   // Assert
-  assert.equal(code, 0, stdout);
+  assert.equal(exitCode, 0, stdout);
   assert.equal(
     await bumped.read('src/queue.ts'),
     [
@@ -300,10 +303,10 @@ test('a line changed since HEAD, and a file git does not track, already cite the
   await bumped.write('src/new.ts', '// manager.js:7\nexport {};\n');
 
   // Act
-  const { code, stdout } = await repoint(bumped.workspace.path('queue'));
+  const { exitCode, stdout } = await repoint(bumped.workspace.path('queue'));
 
   // Assert
-  assert.equal(code, 0, stdout);
+  assert.equal(exitCode, 0, stdout);
   assert.equal(
     await bumped.read('src/queue.ts'),
     '// manager.js:6\n// manager.js:7, as the user wrote it\nexport {};\n',
@@ -323,10 +326,10 @@ test('citations that already name the installed version are not touched', async 
   await bumped.write('pg-boss-citations.json', '{ "pg-boss": "12.39.0" }\n');
 
   // Act
-  const { code, stdout } = await repoint(bumped.workspace.path('queue'));
+  const { exitCode, stdout } = await repoint(bumped.workspace.path('queue'));
 
   // Assert
-  assert.equal(code, 0);
+  assert.equal(exitCode, 0);
   assert.match(stdout, /moved 0/);
   assert.equal(
     await bumped.read('src/queue.ts'),
