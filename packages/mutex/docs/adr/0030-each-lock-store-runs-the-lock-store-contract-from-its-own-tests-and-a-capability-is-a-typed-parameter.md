@@ -1,5 +1,7 @@
 # Each lock store runs the lock-store contract from its own tests, and a capability is a typed parameter
 
+Being superseded since 2026-11-28 (#6459) for its structure: no test file imports a module that registers tests (Ezz). Each group of claims moves into a test file of its own in `src/lock-stores/`, whose rows are the stores that keep that claim. `databases` and `durableTokens` have moved. The typed capabilities stay.
+
 The tests of the lock stores had one table, `src/testing/store-cases.ts`. It imported each lock store and each database driver, and the shared suites looped over it. The test file of a lock store had no way to call the shared tests. Thus the test files of SQL Server, MySQL and MariaDB copied the shared tests when they were written (`e4bc936e`), three seconds before their rows came into the table (`d4c6440c`). The copies drifted: the same claim waited 300 ms in one file and 5 s in another. A new lock store also had nothing that told it which tests of a session apply to it.
 
 Now each lock store runs the lock-store contract from its own tests:

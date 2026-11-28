@@ -1,4 +1,3 @@
-import { durableTokens } from '../../testing/contract/durable-tokens.ts';
 import { lockStore } from '../../testing/contract/lock-store.ts';
 import { processes } from '../../testing/contract/processes.ts';
 import { leaseLoss } from '../../testing/contract/sessions.ts';
@@ -11,7 +10,6 @@ import {
 } from '../../testing/subjects/docker-engine.ts';
 
 lockStore(subject);
-durableTokens(subject);
 processes(subject, sharing);
 threads(subject, threadSharing);
 leaseLoss(subject, partitionable);
