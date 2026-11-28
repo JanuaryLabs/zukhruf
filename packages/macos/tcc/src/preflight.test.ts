@@ -1,16 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { chmod, realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { FullDiskAccess } from './index.ts';
-
-const run = promisify(execFile);
 
 describe('the preflight of Full Disk Access', { concurrency: true }, () => {
   test('a file and a folder that open are readable', async () => {
@@ -61,17 +58,22 @@ const result = await new FullDiskAccess().preflight([${JSON.stringify(file)}]);
 console.log(JSON.stringify(result));`;
 
     // Act
-    const { stdout } = await run('/usr/bin/sandbox-exec', [
-      '-p',
-      profile,
-      process.execPath,
-      '--input-type=module',
-      '--eval',
-      program,
-    ]);
+    const sandbox = await new Command(
+      '/usr/bin/sandbox-exec',
+      [
+        '-p',
+        profile,
+        process.execPath,
+        '--input-type=module',
+        '--eval',
+        program,
+      ],
+      { env: process.env, clock: globalThis },
+    ).run();
+    if (sandbox.exitCode !== 0) throw new ExitError('sandbox-exec', sandbox);
 
     // Assert
-    const result = JSON.parse(stdout);
+    const result = JSON.parse(sandbox.stdout);
     assert.deepEqual(result.denied, [file]);
     assert.deepEqual(result.readable, []);
   });

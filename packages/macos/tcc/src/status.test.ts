@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { describe } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 
 import { test } from '@zukhruf/parameterized-test';
+import { Command, ExitError } from '@zukhruf/process';
 
 import {
   Accessibility,
@@ -22,7 +21,6 @@ import {
   SpeechRecognition,
 } from './index.ts';
 
-const run = promisify(execFile);
 const index = fileURLToPath(new URL('./index.ts', import.meta.url));
 
 // The oracle: the same framework calls through JXA in osascript, a path that
@@ -49,13 +47,13 @@ JSON.stringify({
 });`;
 
 async function read(): Promise<Record<string, number | boolean>> {
-  const { stdout } = await run('/usr/bin/osascript', [
-    '-l',
-    'JavaScript',
-    '-e',
-    oracle,
-  ]);
-  return JSON.parse(stdout);
+  const osascript = await new Command(
+    '/usr/bin/osascript',
+    ['-l', 'JavaScript', '-e', oracle],
+    { env: process.env, clock: globalThis },
+  ).run();
+  if (osascript.exitCode !== 0) throw new ExitError('osascript', osascript);
+  return JSON.parse(osascript.stdout);
 }
 
 // Apple's names for the raw values, in the order of the SDK headers.
@@ -149,14 +147,15 @@ describe('node:ffi loads only in the calls that need it', () => {
 new Contacts().remedy(Client.executable('/usr/local/bin/node'));`;
 
     // Act
-    const { stderr } = await run(process.execPath, [
-      '--input-type=module',
-      '--eval',
-      program,
-    ]);
+    const node = await new Command(
+      process.execPath,
+      ['--input-type=module', '--eval', program],
+      { env: process.env, clock: globalThis },
+    ).run();
+    if (node.exitCode !== 0) throw new ExitError('node', node);
 
     // Assert
-    assert.doesNotMatch(stderr, /ExperimentalWarning/);
+    assert.doesNotMatch(node.stderr, /ExperimentalWarning/);
   });
 
   test('the first status writes the ExperimentalWarning once', async () => {
@@ -166,14 +165,15 @@ new Contacts().status();
 new Camera().status();`;
 
     // Act
-    const { stderr } = await run(process.execPath, [
-      '--input-type=module',
-      '--eval',
-      program,
-    ]);
+    const node = await new Command(
+      process.execPath,
+      ['--input-type=module', '--eval', program],
+      { env: process.env, clock: globalThis },
+    ).run();
+    if (node.exitCode !== 0) throw new ExitError('node', node);
 
     // Assert
-    assert.equal(stderr.match(/ExperimentalWarning/g)?.length, 1);
+    assert.equal(node.stderr.match(/ExperimentalWarning/g)?.length, 1);
   });
 
   test('a process that may not use node:ffi gets the error of Node', async () => {
@@ -181,18 +181,24 @@ new Camera().status();`;
     const program = `import { Contacts } from ${JSON.stringify(index)};
 new Contacts().status();`;
 
-    // Act and assert
-    await assert.rejects(
-      run(process.execPath, [
+    // Act
+    const node = await new Command(
+      process.execPath,
+      [
         '--permission',
         '--allow-fs-read=*',
         '--input-type=module',
         '--eval',
         program,
-      ]),
-      ({ stderr }: { stderr: string }) =>
-        stderr.includes('ERR_ACCESS_DENIED') &&
-        stderr.includes('Use --allow-ffi to manage permissions'),
+      ],
+      { env: process.env, clock: globalThis },
+    ).run();
+
+    // Assert
+    assert.notEqual(node.exitCode, 0);
+    assert.ok(
+      node.stderr.includes('ERR_ACCESS_DENIED') &&
+        node.stderr.includes('Use --allow-ffi to manage permissions'),
     );
   });
 });

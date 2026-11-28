@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import { constants } from 'node:os';
 import { join } from 'node:path';
 import { describe } from 'node:test';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { Command, ExitError } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
 import {
@@ -502,10 +501,11 @@ test('the tests of Service leave no job file and no service of theirs', async ()
   const launchd = Launchd.agents({ clock: globalThis });
 
   const files = await readdir(launchd.folder);
-  const { stdout } = await promisify(execFile)('/bin/launchctl', [
-    'print',
-    launchd.domain,
-  ]);
+  const print = await new Command('/bin/launchctl', ['print', launchd.domain], {
+    env: process.env,
+    clock: globalThis,
+  }).run();
+  if (print.exitCode !== 0) throw new ExitError('launchctl', print);
 
   assert.deepEqual(
     files.filter((name) => name.startsWith(PREFIX)),
@@ -513,7 +513,8 @@ test('the tests of Service leave no job file and no service of theirs', async ()
   );
   // Only the services section: the section of overrides keeps each label
   // that was ever enabled, and no subcommand removes one.
-  const services = /^\tservices = \{$(.*?)^\t\}$/ms.exec(stdout)?.[1] ?? '';
+  const services =
+    /^\tservices = \{$(.*?)^\t\}$/ms.exec(print.stdout)?.[1] ?? '';
   assert.ok(services.includes('com.apple.'), 'reads the services section');
   assert.ok(!services.includes(PREFIX));
 });

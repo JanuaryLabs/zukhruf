@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { describe } from 'node:test';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { Command, ExitError } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
 import {
@@ -503,7 +502,7 @@ describe('Launchd', { concurrency: true }, () => {
     await using home = await new TemporaryFiles().directory('launchd-home-');
 
     // Act
-    const { stdout } = await promisify(execFile)(
+    const node = await new Command(
       process.execPath,
       [
         '--input-type=module',
@@ -511,11 +510,12 @@ describe('Launchd', { concurrency: true }, () => {
         `const { Launchd } = await import(${JSON.stringify(import.meta.resolve('../index.ts'))});
         process.stdout.write(Launchd.agents({ clock: globalThis }).folder);`,
       ],
-      { env: { ...process.env, HOME: home.path } },
-    );
+      { env: { ...process.env, HOME: home.path }, clock: globalThis },
+    ).run();
+    if (node.exitCode !== 0) throw new ExitError('node', node);
 
     // Assert
-    assert.equal(stdout, join(home.path, 'Library/LaunchAgents'));
+    assert.equal(node.stdout, join(home.path, 'Library/LaunchAgents'));
   });
 
   test('install under another HOME writes the job file under that HOME and loads the service', async () => {
@@ -524,7 +524,7 @@ describe('Launchd', { concurrency: true }, () => {
     const label = `${PREFIX}home`;
 
     // Act
-    const { stdout } = await promisify(execFile)(
+    const node = await new Command(
       process.execPath,
       [
         '--input-type=module',
@@ -544,11 +544,12 @@ describe('Launchd', { concurrency: true }, () => {
           await service.uninstall();
         }`,
       ],
-      { env: { ...process.env, HOME: home.path } },
-    );
+      { env: { ...process.env, HOME: home.path }, clock: globalThis },
+    ).run();
+    if (node.exitCode !== 0) throw new ExitError('node', node);
 
     // Assert
-    const { file, state } = JSON.parse(stdout);
+    const { file, state } = JSON.parse(node.stdout);
     assert.equal(file, join(home.path, `Library/LaunchAgents/${label}.plist`));
     assert.notEqual(state, 'not loaded');
   });
@@ -579,10 +580,11 @@ test('the tests of Launchd leave no job file and no service of theirs', async ()
   const launchd = Launchd.agents({ clock: globalThis });
 
   const files = await readdir(launchd.folder);
-  const { stdout } = await promisify(execFile)('/bin/launchctl', [
-    'print',
-    launchd.domain,
-  ]);
+  const print = await new Command('/bin/launchctl', ['print', launchd.domain], {
+    env: process.env,
+    clock: globalThis,
+  }).run();
+  if (print.exitCode !== 0) throw new ExitError('launchctl', print);
 
   assert.deepEqual(
     files.filter((name) => name.startsWith(PREFIX)),
@@ -590,7 +592,8 @@ test('the tests of Launchd leave no job file and no service of theirs', async ()
   );
   // Only the services section: the section of overrides keeps each label
   // that was ever enabled, and no subcommand removes one.
-  const services = /^\tservices = \{$(.*?)^\t\}$/ms.exec(stdout)?.[1] ?? '';
+  const services =
+    /^\tservices = \{$(.*?)^\t\}$/ms.exec(print.stdout)?.[1] ?? '';
   assert.ok(services.includes('com.apple.'), 'reads the services section');
   assert.ok(!services.includes(PREFIX));
 });
