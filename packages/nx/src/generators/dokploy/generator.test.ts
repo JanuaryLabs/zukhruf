@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFile, spawnSync } from 'node:child_process';
 import { cp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 
 import {
   type NxJsonConfiguration,
@@ -16,9 +14,11 @@ import {
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
 
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
+import { tofuOnPath } from '../../testing/tofu.ts';
 import nodeAppGenerator from '../node-app/generator.ts';
 import pairGenerator from '../pair/generator.ts';
 import prismaGenerator from '../prisma/generator.ts';
@@ -636,9 +636,6 @@ test('a database that is not a Prisma package stops the generator', async () => 
 // The consumer's @zukhruf/nx/opentofu format:check runs tofu fmt -check, so a
 // .tf file that tofu fmt would rewrite fails a freshly generated repo. The
 // content assertions above cannot see HCL alignment (#4657).
-const tofuOnPath =
-  spawnSync('tofu', ['version'], { stdio: 'ignore' }).status === 0;
-const execFileAsync = promisify(execFile);
 
 void test.each(Object.entries(hosts), ([hostMode, hostOptions]) =>
   test.each([true, false], (postgres) =>
@@ -667,14 +664,14 @@ void test.each(Object.entries(hosts), ([hostMode, hostOptions]) =>
             await writeFile(path, change.content ?? '');
           }
 
-          const fmt = spawnSync(
+          const fmt = await new Command(
             'tofu',
             ['fmt', '-check', '-diff', '-recursive', folder.path],
-            { encoding: 'utf8' },
-          );
+            { env: process.env, clock: globalThis },
+          ).run();
 
           assert.equal(
-            fmt.status,
+            fmt.exitCode,
             0,
             `host ${hostMode}, postgres ${postgres}, registry ${registry}: tofu fmt would rewrite\n${fmt.stdout}${fmt.stderr}`,
           );
@@ -743,24 +740,27 @@ void describe(
               }
               const environment = join(root, production);
 
-              for (const args of [
-                [
-                  'init',
-                  '-backend=false',
-                  '-input=false',
-                  '-lockfile=readonly',
-                ],
-                ['validate', '-no-color'],
-              ]) {
-                await execFileAsync('tofu', args, {
-                  cwd: environment,
+              // validate needs the init before it, so the two run in order
+              // and a failed init stops the case.
+              const tofu = async (...args: string[]) => {
+                const run = await new Command('tofu', args, {
                   env: { ...process.env, TF_PLUGIN_CACHE_DIR: pluginCache },
-                }).catch((error: { stdout?: string; stderr?: string }) =>
+                  clock: globalThis,
+                  cwd: environment,
+                }).run();
+                if (run.exitCode !== 0) {
                   assert.fail(
-                    `host ${hostMode}, postgres ${postgres}, registry ${registry}: tofu ${args.join(' ')}\n${error.stdout ?? ''}${error.stderr ?? ''}`,
-                  ),
-                );
-              }
+                    `host ${hostMode}, postgres ${postgres}, registry ${registry}: tofu ${args.join(' ')}\n${run.stdout}${run.stderr}`,
+                  );
+                }
+              };
+              await tofu(
+                'init',
+                '-backend=false',
+                '-input=false',
+                '-lockfile=readonly',
+              );
+              await tofu('validate', '-no-color');
             },
           ),
         ),
