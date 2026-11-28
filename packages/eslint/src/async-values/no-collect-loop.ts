@@ -164,13 +164,24 @@ function settledBeforeRead(
   );
 }
 
+/** `void call;` or `call;`: nothing waits for the call's promise. */
+function dropped(call: AstNode): boolean {
+  const holder = call['parent'];
+  return (
+    isType(holder, 'ExpressionStatement') ||
+    (isType(holder, 'UnaryExpression') && holder['operator'] === 'void')
+  );
+}
+
 /**
  * Other code can read the array while the loop runs when the loop sits in a
- * function called in place whose promise is stored or returned, and the array
- * is declared outside that function, unless the stored promise is awaited
- * before any read (settledBeforeRead). `Array.fromAsync` gives the array only
- * when the iterable ends. A promise awaited in place, or handed to a call,
- * ends before the next statement reads the array, as far as the AST shows.
+ * function called in place, and the array is declared outside that function:
+ * the call's promise is stored or returned, unless the stored promise is
+ * awaited before any read (settledBeforeRead), or the promise is dropped and
+ * code outside the function reads the array. `Array.fromAsync` gives the array
+ * only when the iterable ends. A promise awaited in place, or handed to a
+ * call, ends before the next statement reads the array, as far as the AST
+ * shows.
  */
 function readWhileFilling(
   context: Rule.RuleContext,
@@ -184,6 +195,7 @@ function readWhileFilling(
     !isType(call, 'CallExpression') ||
     call['callee'] !== fn ||
     !(
+      dropped(call) ||
       isType(call['parent'], 'VariableDeclarator') ||
       isType(call['parent'], 'AssignmentExpression') ||
       isType(call['parent'], 'ReturnStatement')
@@ -199,6 +211,12 @@ function readWhileFilling(
   const variable = resolvedVariable(context, array);
   if (variable === undefined) return true;
   if (contains(fn, variable.scope.block)) return false;
+  if (dropped(call)) {
+    const name = variable.defs[0]?.name;
+    return variable.references.some(
+      ({ identifier }) => identifier !== name && !contains(fn, identifier),
+    );
+  }
   const holder = call['parent'];
   return !(
     isType(holder, 'VariableDeclarator') &&

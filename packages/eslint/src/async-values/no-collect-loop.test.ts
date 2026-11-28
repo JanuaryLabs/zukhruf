@@ -152,6 +152,25 @@ test('no-collect-loop leaves a loop that fills an outer array inside a detached 
           }
         `,
       },
+      // A dropped promise: the loop runs on while `output` reads the lines.
+      {
+        code: `
+          const lines = [];
+          void (async () => {
+            for await (const line of started.lines()) lines.push(line);
+          })();
+          const output = () => lines.join('\\n');
+        `,
+      },
+      {
+        code: `
+          const lines = [];
+          (async () => {
+            for await (const line of started.lines()) lines.push(line);
+          })();
+          use(lines);
+        `,
+      },
       // A var is one binding for every run of the loop body.
       {
         code: `
@@ -246,6 +265,26 @@ test('no-collect-loop leaves a loop that fills an outer array inside a detached 
             const chunks = [];
             for await (const chunk of pending.stream) chunks.push(chunk);
             return chunks;
+          })();
+        `,
+        errors: [{ messageId: 'plain' }],
+      },
+      // A dropped promise, but no code outside the function reads `chunks`.
+      {
+        code: `
+          const chunks = [];
+          void (async () => {
+            for await (const chunk of pending.stream) chunks.push(chunk);
+          })();
+        `,
+        errors: [{ messageId: 'plain' }],
+      },
+      {
+        code: `
+          void (async () => {
+            const chunks = [];
+            for await (const chunk of pending.stream) chunks.push(chunk);
+            use(chunks);
           })();
         `,
         errors: [{ messageId: 'plain' }],
