@@ -190,7 +190,7 @@ export const { subject, sharing, threadSharing, disk } = sharedByDirectory(
 );
 ```
 
-Then add the subject to the rows of each group test file in `src/lock-stores/` whose claim your store keeps. Every store goes in `holder-check.test.ts`: in its `lastPlusOne` rows when its next token is the last + 1, else beside `dockerEngine`, with the reason. A store whose fixture keeps its token counter goes in `durable-tokens.test.ts`, and a store whose keys live in one database of a server goes in `databases.test.ts`. A host lock store, whose locks are files in its directory, goes in the `onDisk` rows of `on-disk.test.ts`, and in its `passiveLooks` rows when a look reads and writes nothing. A store that beats a heartbeat to its server goes in the `leaseLoss` rows of `sessions.test.ts`, and a store whose locks live on a session of the server also in its `sessions` and `pools` rows. A row is the subject module, so it carries the capabilities that the rows need:
+Then add the subject to the rows of each group test file in `src/lock-stores/` whose claim your store keeps. Every store goes in the rows of `single-process.test.ts` and `acquire-modes.test.ts`, and in `holder-check.test.ts`: in its `lastPlusOne` rows when its next token is the last + 1, else beside `dockerEngine`, with the reason. A store whose fixture keeps its token counter goes in `durable-tokens.test.ts`, and a store whose keys live in one database of a server goes in `databases.test.ts`. A host lock store, whose locks are files in its directory, goes in the `onDisk` rows of `on-disk.test.ts`, and in its `passiveLooks` rows when a look reads and writes nothing. A store that beats a heartbeat to its server goes in the `leaseLoss` rows of `sessions.test.ts`, and a store whose locks live on a session of the server also in its `sessions` and `pools` rows. A row is the subject module, so it carries the capabilities that the rows need:
 
 ```ts
 // src/lock-stores/durable-tokens.test.ts
@@ -206,7 +206,6 @@ The groups that have not moved to a test file of their own yet are still functio
 
 ```ts
 // src/lock-stores/directory/directory-lock-store.contract.test.ts
-import { lockStore } from '../../testing/contract/lock-store.ts';
 import { processes } from '../../testing/contract/processes.ts';
 import { threads } from '../../testing/contract/threads.ts';
 import {
@@ -215,7 +214,6 @@ import {
   threadSharing,
 } from '../../testing/subjects/directory-lock.ts';
 
-lockStore(subject);
 processes(subject, sharing);
 threads(subject, threadSharing);
 ```
