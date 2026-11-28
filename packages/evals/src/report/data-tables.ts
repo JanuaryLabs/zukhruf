@@ -1,5 +1,8 @@
-import type { Ends, Mark, Tone } from '../index.ts';
+import type { Cell, Ends, Mark, Tone } from '../index.ts';
 import type { Numbers } from './part.ts';
+
+// A cell of text with no tone, as most cells of a table are.
+export const plain = (text: string): Cell => ({ text, tone: 'neutral' });
 
 // The icon and the word of each mark of a value pair, so that a mark never
 // reads by colour alone.
@@ -23,6 +26,13 @@ export const tones: Readonly<Record<Tone, string>> = {
 // A number that a value does not have shows as a dash (mteb's `known`).
 export const fixed = (value: number) =>
   Number.isNaN(value) ? '—' : value.toFixed(3);
+
+// A share to one decimal, such as 5.2%; a level of 0.95 - 0.05, which is
+// 0.8999999999999999, reads 90%.
+export const { format: percent } = new Intl.NumberFormat('en', {
+  style: 'percent',
+  maximumFractionDigits: 1,
+});
 
 // The resamples that an interval comes from, when some had no value (#6267),
 // such as " from 1271 of 2000 resamples"; an interval of all of them, or no

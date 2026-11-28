@@ -1,6 +1,5 @@
 import {
   type Bootstrap,
-  type Cell,
   Line,
   type Primitive,
   type RunLog,
@@ -8,11 +7,9 @@ import {
   type Section,
   Table,
 } from '../index.ts';
-import { withEnds, withKept } from './data-tables.ts';
+import { plain, withEnds, withKept } from './data-tables.ts';
 import { type Numbers, measure } from './part.ts';
 import type { Score, Slice } from './summary.ts';
-
-const plain = (text: string): Cell => ({ text, tone: 'neutral' });
 
 // Where do the scores go over the runs? One line for each score over the
 // runs, in the order the caller gives, with its value and its interval in

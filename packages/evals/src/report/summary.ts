@@ -6,7 +6,6 @@ import type {
 import {
   Bars,
   type Bootstrap,
-  type Cell,
   type Ends,
   type Primitive,
   type RunLog,
@@ -15,7 +14,7 @@ import {
   Table,
   type Tone,
 } from '../index.ts';
-import { fixed, kept, withEnds } from './data-tables.ts';
+import { fixed, kept, percent, plain, withEnds } from './data-tables.ts';
 import { type Numbers, measure } from './part.ts';
 
 // A bar names a slice and one of its keys when it holds on those samples
@@ -89,12 +88,6 @@ const tones: Readonly<Record<Verdict, Tone>> = {
 };
 
 const list = new Intl.ListFormat('en', { type: 'conjunction' });
-// A level of 0.95 - 0.05, which is 0.8999999999999999, reads 90%.
-const { format: percent } = new Intl.NumberFormat('en', {
-  style: 'percent',
-  maximumFractionDigits: 1,
-});
-
 // Each score of a run with its value and its interval, and, for a score with
 // a bar, whether the interval meets it (report ADR 0004). The value is
 // Run#total and the interval Bootstrap's, so the interval belongs to the
@@ -234,7 +227,6 @@ export class Summary<Answer, C> implements Section {
   }
 
   static #table(rows: readonly Row[], level: number): Table {
-    const plain = (text: string): Cell => ({ text, tone: 'neutral' });
     return new Table(
       ['score', 'value', `${percent(level)} interval`, 'bar', 'verdict'],
       rows.map((row) => [

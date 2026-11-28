@@ -1,15 +1,13 @@
 import { Linear } from '@zukhruf/statistics';
 
 import {
-  type Cell,
   type Primitive,
   type RunLog,
   type Sample,
   type Section,
   Table,
 } from '../index.ts';
-
-const plain = (text: string): Cell => ({ text, tone: 'neutral' });
+import { plain } from './data-tables.ts';
 
 const { format: count } = new Intl.NumberFormat('en');
 const { format: dollars } = new Intl.NumberFormat('en', {
