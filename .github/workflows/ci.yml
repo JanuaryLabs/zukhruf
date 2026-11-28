@@ -86,10 +86,6 @@ jobs:
         background: true
         run: npx eslint package.json package-lock.json .github
 
-      - name: Check that the README's Packages table is the one the package.json descriptions give
-        background: true
-        run: npx nx run readme-table:check
-
       - name: Audit the workflows
         background: true
         uses: zizmorcore/zizmor-action@v0.8.1
@@ -100,11 +96,15 @@ jobs:
       - name: Wait for Zig
         wait: zig
 
-      # After Zig and not in the background: through @zukhruf/fs it builds
-      # sqlite-open's native libraries, which nx affected builds too, and two
-      # zig processes that write one library fail (run 44387506057).
+      # After Zig and not in the background: through @zukhruf/fs both checks
+      # build sqlite-open's native libraries, which nx affected builds too, and
+      # two zig processes that write one library fail (runs 44387506057 and
+      # 46146054483). One after another, the later ones read it from the cache.
       - name: Check that a copy ledger records each copy in the test files
         run: npx nx run copy-check:check
+
+      - name: Check that the README's Packages table is the one the package.json descriptions give
+        run: npx nx run readme-table:check
 
       # The test jobs run the test targets. test-network stays here: it is
       # short, and it reads the network instead of the cache.
