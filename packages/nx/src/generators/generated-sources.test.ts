@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
 import { basename, dirname, join, matchesGlob } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
@@ -7,6 +6,7 @@ import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
 import type { NxJsonConfiguration, PluginConfiguration } from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { changes, generatorTree } from '../testing/generator-tree.ts';
 import { workspace, zukhrufModules } from '../testing/workspace.ts';
@@ -339,9 +339,8 @@ void test.each(
       const { probe } = generated;
       // Nx reads the affected files against git, so the folder is a repository
       // with one commit, out of reach of the user's git config and hooks.
-      const git = (...args: string[]) =>
-        execFileSync('git', args, {
-          cwd: probe.path,
+      const git = async (...args: string[]) => {
+        const run = await new Command('git', args, {
           env: {
             PATH: process.env['PATH'],
             GIT_CONFIG_GLOBAL: '/dev/null',
@@ -351,10 +350,14 @@ void test.each(
             GIT_COMMITTER_NAME: 'probe',
             GIT_COMMITTER_EMAIL: 'probe@example.invalid',
           },
-        });
-      git('init', '--quiet');
-      git('add', '--all');
-      git('commit', '--quiet', '--no-verify', '--message', 'generated');
+          clock: globalThis,
+          cwd: probe.path,
+        }).run({ signal: t.signal });
+        if (run.exitCode !== 0) throw new ExitError(`git ${args[0]}`, run);
+      };
+      await git('init', '--quiet');
+      await git('add', '--all');
+      await git('commit', '--quiet', '--no-verify', '--message', 'generated');
 
       const shown = await probe.nx(
         'show',
@@ -433,7 +436,7 @@ void test.each(configFiles, ({ project, file }) =>
 void test.each(configFiles, ({ file }) =>
   test(`typed lint finds the config file ${file} in a tsconfig of its project, with no default project`, async (t) => {
     await using generated = await generatedWorkspace(t.signal);
-    const run = spawnSync(
+    const run = await new Command(
       process.execPath,
       [
         join(zukhrufModules, 'eslint/bin/eslint.js'),
@@ -442,12 +445,11 @@ void test.each(configFiles, ({ file }) =>
         basename(file),
       ],
       {
-        cwd: join(generated.probe.path, dirname(file)),
-        encoding: 'utf8',
         env: { PATH: process.env['PATH'] },
-        timeout: 60_000,
+        clock: globalThis,
+        cwd: join(generated.probe.path, dirname(file)),
       },
-    );
+    ).run({ signal: t.signal });
 
     assert.notEqual(run.stdout, '', run.stderr);
     const [result]: { messages: { fatal?: boolean; message: string }[] }[] =

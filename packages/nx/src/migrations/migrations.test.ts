@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
 import { readJsonFile } from '@nx/devkit';
 import { gte, rcompare, satisfies } from 'semver';
+
+import { Command, ExitError } from '@zukhruf/process';
 
 import {
   appPackageVersions,
@@ -39,13 +40,14 @@ interface Migrations {
 
 // Nx tags each package that is not private npm:public, and nx release
 // publishes that group at one version (nx.json release.projects).
-function publishedManifests(): (Manifest & { name: string })[] {
-  const paths = execFileSync('git', ['ls-files', 'packages/**/package.json'], {
-    cwd: workspaceRoot,
-    encoding: 'utf8',
-  })
-    .trim()
-    .split('\n');
+async function publishedManifests(): Promise<(Manifest & { name: string })[]> {
+  const listed = await new Command(
+    'git',
+    ['ls-files', 'packages/**/package.json'],
+    { env: process.env, clock: globalThis, cwd: workspaceRoot },
+  ).run();
+  if (listed.exitCode !== 0) throw new ExitError('git ls-files', listed);
+  const paths = listed.stdout.trim().split('\n');
   return paths
     .map((path) => readJsonFile<Manifest>(join(workspaceRoot, path)))
     .filter(
@@ -55,8 +57,8 @@ function publishedManifests(): (Manifest & { name: string })[] {
     );
 }
 
-test('nx migrate moves every published @zukhruf package with @zukhruf/nx', () => {
-  const published = publishedManifests()
+test('nx migrate moves every published @zukhruf package with @zukhruf/nx', async () => {
+  const published = (await publishedManifests())
     .filter((manifest) => manifest.name !== '@zukhruf/nx')
     .map((manifest) => manifest.name);
 
@@ -98,7 +100,7 @@ test('each migration points at a module that exports a generator', async () => {
 // only through packageJsonUpdates: Nx applies each entry above the installed
 // @zukhruf/nx, and only to a package that the repo declares when
 // alwaysAddToPackageJson is false.
-test('nx migrate moves each third-party peer that the generators install into the range of every published @zukhruf package', () => {
+test('nx migrate moves each third-party peer that the generators install into the range of every published @zukhruf package', async () => {
   const pins: Record<string, string> = {
     ...rootToolVersions,
     ...appPackageVersions,
@@ -118,7 +120,7 @@ test('nx migrate moves each third-party peer that the generators install into th
     rcompare(a.version, b.version),
   );
 
-  const outOfRange = publishedManifests().flatMap((manifest) =>
+  const outOfRange = (await publishedManifests()).flatMap((manifest) =>
     Object.entries(manifest.peerDependencies ?? {})
       .filter(
         ([peer]) =>

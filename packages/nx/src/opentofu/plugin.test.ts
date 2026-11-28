@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+
+import { Command, ExitError } from '@zukhruf/process';
 
 import { workspace as temporaryWorkspace } from '../testing/workspace.ts';
 
@@ -250,7 +251,12 @@ test('show stops with no plan, shows a fresh plan, and stops when a file of the 
     'packages/infra/src/environments/production/main.tf': config,
     'packages/infra/src/environments/staging/main.tf': config,
   });
-  execFileSync('git', ['init', '--quiet'], { cwd: probe.path });
+  const init = await new Command('git', ['init', '--quiet'], {
+    env: process.env,
+    clock: globalThis,
+    cwd: probe.path,
+  }).run({ signal: t.signal });
+  if (init.exitCode !== 0) throw new ExitError('git init', init);
   const production = join(
     probe.path,
     'packages/infra/src/environments/production',

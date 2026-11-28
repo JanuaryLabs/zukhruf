@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdir, readFile, readdir, symlink } from 'node:fs/promises';
 import { findPackageJSON } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -8,6 +7,7 @@ import { test } from 'node:test';
 import { readJson, writeJson } from '@nx/devkit';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 
 import {
   generatorTree,
@@ -629,13 +629,13 @@ await flushLogs();
   }
   const logDir = join(folder.path, 'logs');
 
-  const run = spawnSync(process.execPath, ['probe.ts'], {
-    cwd: folder.path,
-    encoding: 'utf8',
+  const run = await new Command(process.execPath, ['probe.ts'], {
     env: { LOG_DIR: logDir, NODE_ENV: 'production' },
-  });
+    clock: globalThis,
+    cwd: folder.path,
+  }).run();
 
-  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.exitCode, 0, run.stderr);
   const events: unknown[] = [];
   // The drain also writes a .gitignore beside its .jsonl files.
   const logFiles = (await readdir(logDir)).filter((file) =>

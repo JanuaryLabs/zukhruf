@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { cp, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,10 +7,12 @@ import { type Tree, readJson } from '@nx/devkit';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
 
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { lintNodeEnv } from '../../testing/lint-node-env.ts';
+import { tofuOnPath } from '../../testing/tofu.ts';
 import { stackModuleSource } from '../dokploy/files.ts';
 import dokployGenerator from '../dokploy/generator.ts';
 import nodeAppGenerator from '../node-app/generator.ts';
@@ -687,8 +688,6 @@ test('a main.tf that does not call module "stack" stays as it is, and gets no au
 // so the lines that auth adds must pass both beside the dokploy generator's.
 // The module call points at the module of the checkout, as in the dokploy
 // tests. Copy of the dokploy generator test (strike 2, #4733).
-const tofuOnPath =
-  spawnSync('tofu', ['version'], { stdio: 'ignore' }).status === 0;
 
 test(
   'the infra with the auth lines is formatted and validates against the dokploy-stack module of the checkout',
@@ -719,22 +718,24 @@ test(
       );
     }
 
-    for (const args of [
-      ['fmt', '-check', '-diff', '-recursive'],
-      ['init', '-backend=false', '-input=false', '-lockfile=readonly'],
-      ['validate', '-no-color'],
-    ]) {
-      const run = spawnSync('tofu', args, {
+    // validate needs the init before it, so the steps run in order in one
+    // test and the first failure stops them.
+    const tofu = async (...args: string[]) => {
+      const run = await new Command('tofu', args, {
+        env: process.env,
+        clock: globalThis,
         cwd: join(folder.path, production),
-        encoding: 'utf8',
-      });
+      }).run();
 
       assert.equal(
-        run.status,
+        run.exitCode,
         0,
         `tofu ${args.join(' ')}\n${run.stdout}${run.stderr}`,
       );
-    }
+    };
+    await tofu('fmt', '-check', '-diff', '-recursive');
+    await tofu('init', '-backend=false', '-input=false', '-lockfile=readonly');
+    await tofu('validate', '-no-color');
   },
 );
 
