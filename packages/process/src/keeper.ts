@@ -19,6 +19,12 @@
  * nested subshells `$$` still names the keeper shell, which is the program
  * after the exec.
  *
+ * The watcher execs a shell of its own, with the pid of the group and the
+ * grace as its only arguments: a fork keeps the command line of the keeper,
+ * which holds the program and its arguments, so `ps` and `pgrep -f` found
+ * each started program twice (probed 2026-11-28). An ignored signal and fd 3
+ * stay through the exec.
+ *
  * The watcher ignores SIGTERM, so a stop leaves it running. At the end of
  * fd 3 it exits when the program is gone: the parent closes its end of fd 3
  * when the program exits. Else the parent ended, in any way, and the watcher
@@ -43,9 +49,11 @@ kill -0 -$$ 2>/dev/null || { echo 'keeper: start me detached' >&2; exit 126; }
 grace=$1; shift
 ( (
   trap '' TERM
-  while read -r _; do :; done <&3
-  kill -0 $$ 2>/dev/null || exit 0
-  kill -TERM -$$; sleep "$grace"; kill -KILL -$$
+  exec /bin/sh -c '
+    while read -r _; do :; done <&3
+    kill -0 "$1" 2>/dev/null || exit 0
+    kill -TERM -"$1"; sleep "$2"; kill -KILL -"$1"
+  ' keeper-watcher "$$" "$grace"
 ) </dev/null >/dev/null 2>&1 4>&- & )
 exec 3<&-
 exec "$@"

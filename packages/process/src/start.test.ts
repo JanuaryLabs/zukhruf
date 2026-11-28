@@ -390,6 +390,27 @@ test('signal() to a group with no member left gives false, and throws nothing', 
   assert.equal(sent, false);
 });
 
+test('the arguments of a started program are in one process of the process list, the program, so a search by command line finds it once', async (t) => {
+  // Arrange
+  const marker = `marker-${crypto.randomUUID()}`;
+  await using started = await new Command(
+    process.execPath,
+    ['-e', "console.log('up'); setInterval(() => {}, 1000)", marker],
+    { clock: globalThis, env: {} },
+  ).start({ ready: { line: 'up' }, signal: t.signal });
+
+  // Act
+  const withMarker = execFileSync('/bin/ps', ['-A', '-o', 'pid=,command='], {
+    encoding: 'utf8',
+  })
+    .split('\n')
+    .filter((line) => line.includes(marker))
+    .map((line) => Number(line.trim().split(/\s+/)[0]));
+
+  // Assert: the watcher of the keeper would be a second pid here.
+  assert.deepEqual(withMarker, [started.pid]);
+});
+
 test('the pid of a started process is the pid of the program that it started, so a signal to it reaches the program', async () => {
   // Arrange
   await using started = await node(
