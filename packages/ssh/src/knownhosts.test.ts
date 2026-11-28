@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { PublicKey } from './index.ts';
 import {
@@ -15,7 +14,6 @@ import {
   RevokedError,
 } from './knownhosts.ts';
 
-const run = promisify(execFile);
 const temporaryParent: { parent?: string } =
   process.platform === 'win32' ? {} : { parent: '/tmp' };
 
@@ -25,24 +23,28 @@ async function generateKey(
   type = 'ed25519',
 ): Promise<PublicKey> {
   const file = join(directory, name);
-  await run('ssh-keygen', ['-q', '-t', type, '-N', '', '-f', file]);
+  const keygen = await new Command(
+    'ssh-keygen',
+    ['-q', '-t', type, '-N', '', '-f', file],
+    { env: process.env, clock: globalThis },
+  ).run();
+  if (keygen.exitCode !== 0) throw new ExitError('ssh-keygen', keygen);
   return PublicKey.parseAuthorizedKey(await readFile(`${file}.pub`, 'utf8'))
     .key;
 }
 
 /** The lines that OpenSSH's `ssh-keygen -F` finds for the name, such as `3` or `4 REVOKED`. */
 async function openSshFinds(name: string, file: string): Promise<string[]> {
-  try {
-    const { stdout } = await run('ssh-keygen', ['-F', name, '-f', file]);
-    return [...stdout.matchAll(/ found: line (\d+) ?(\S*)/g)].map(
-      ([, line, marker]) => `${line} ${marker}`.trim(),
-    );
-  } catch (error) {
-    if (Error.isError(error) && 'code' in error && error.code === 1) {
-      return [];
-    }
-    throw error;
-  }
+  const found = await new Command('ssh-keygen', ['-F', name, '-f', file], {
+    env: process.env,
+    clock: globalThis,
+  }).run();
+  // ssh-keygen -F exits with 1 when it finds no line of the name.
+  if (found.exitCode === 1) return [];
+  if (found.exitCode !== 0) throw new ExitError('ssh-keygen', found);
+  return [...found.stdout.matchAll(/ found: line (\d+) ?(\S*)/g)].map(
+    ([, line, marker]) => `${line} ${marker}`.trim(),
+  );
 }
 
 function wanted(error: unknown): { file: string; line: number; key: string }[] {
@@ -130,7 +132,11 @@ test('a line that ssh-keygen -H hashed accepts its key for its host and its [hos
   const key = await generateKey(directory.path, 'host');
   const file = join(directory.path, 'known_hosts');
   await writeFile(file, `web.example,[web.example]:2222 ${key}\n`);
-  await run('ssh-keygen', ['-q', '-H', '-f', file]);
+  const hashed = await new Command('ssh-keygen', ['-q', '-H', '-f', file], {
+    env: process.env,
+    clock: globalThis,
+  }).run();
+  if (hashed.exitCode !== 0) throw new ExitError('ssh-keygen', hashed);
   assert.match(await readFile(file, 'utf8'), /^\|1\|.*\n\|1\|/);
   const knownHosts = await KnownHosts.read([file]);
 

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { chmod, unlink, writeFile } from 'node:fs/promises';
 import { type Server, createServer } from 'node:net';
@@ -9,6 +8,7 @@ import { test } from 'node:test';
 
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
+import { NodeCommand } from '@zukhruf/process';
 
 import { OpenSshConfig, SharedConnectionWarning } from './config.ts';
 import { PATH } from './testing/path.ts';
@@ -33,71 +33,42 @@ interface Owner extends AsyncDisposable {
   close(): void;
   /** Resolves when the owner has sent `report`, such as `unrefed`. */
   reported(report: string, signal: AbortSignal): Promise<void>;
-  /** Resolves when the owner has exited and its IPC channel has closed. */
+  /** Resolves when the owner has exited. */
   exited(signal: AbortSignal): Promise<Exit>;
 }
 
 /**
  * Starts src/testing/ref-owner.ts with `args`, and waits until it reports
- * `idle`. Disposal kills it if it still runs.
+ * `idle`. Disposal kills it with SIGKILL if it still runs.
  */
 async function startOwner(
   args: readonly string[],
   signal: AbortSignal,
 ): Promise<Owner> {
-  const child = spawn(
-    process.execPath,
-    [new URL('testing/ref-owner.ts', import.meta.url).pathname, ...args],
-    { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] },
-  );
-  const reports: string[] = [];
-  const sent = new Map<string, PromiseWithResolvers<void>>();
-  const awaited = (report: string): PromiseWithResolvers<void> => {
-    const resolvers = sent.get(report) ?? Promise.withResolvers<void>();
-    sent.set(report, resolvers);
-    return resolvers;
-  };
-  const idle = awaited('idle');
-  child.on('message', (report) => {
-    reports.push(String(report));
-    awaited(String(report)).resolve();
-  });
-  const closed = new Promise<Exit>((resolve) =>
-    child.once('close', (code, exitSignal) =>
-      resolve({ code, signal: exitSignal }),
-    ),
-  );
-  const owner: Owner = {
-    reports,
-    // An owner that exited before the command gets no command.
-    unref: () => child.send('unref', () => undefined),
-    close: () => child.send('close', () => undefined),
-    reported: (report, abort) => untilAborted(awaited(report).promise, abort),
-    exited: (abort) => untilAborted(closed, abort),
+  const script = new URL('testing/ref-owner.ts', import.meta.url).href;
+  const owner = await new NodeCommand(
+    `process.argv.push(...${JSON.stringify(args)});
+await import(${JSON.stringify(script)});`,
+    { name: 'ref-owner', env: process.env, clock: globalThis },
+  ).start({ stderr: 'inherit', ready: { message: 'idle' }, signal });
+  return {
+    get reports() {
+      return owner.messages.map(({ type }) => type);
+    },
+    unref: () => owner.send({ type: 'unref' }),
+    close: () => owner.send({ type: 'close' }),
+    reported: async (report, abort) => {
+      await owner.next(report, { signal: abort });
+    },
+    exited: async (abort) => {
+      const end = await untilAborted(owner.process.ended, abort);
+      return { code: end.exitCode ?? null, signal: end.signal ?? null };
+    },
     async [Symbol.asyncDispose]() {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGKILL');
-      }
-      await closed;
+      owner.process.signal('SIGKILL');
+      await owner[Symbol.asyncDispose]();
     },
   };
-  try {
-    await untilAborted(
-      Promise.race([
-        idle.promise,
-        closed.then((exit) => {
-          throw new Error(
-            `The owner exited before it was idle: ${JSON.stringify(exit)}`,
-          );
-        }),
-      ]),
-      signal,
-    );
-  } catch (error) {
-    await owner[Symbol.asyncDispose]();
-    throw error;
-  }
-  return owner;
 }
 
 /** The known hosts line of `sshd` on 127.0.0.1. */

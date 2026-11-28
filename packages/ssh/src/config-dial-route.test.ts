@@ -1,16 +1,13 @@
 import assert from 'node:assert/strict';
-import { type ChildProcess, execFile, spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { access, chmod, readFile, rm, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { OpenSshConfig } from './config.ts';
 import { KeyError } from './knownhosts.ts';
@@ -24,8 +21,6 @@ const noSsh =
   process.platform === 'win32'
     ? 'the tests run OpenSSH ssh and sshd, and a ProxyCommand through a Unix shell'
     : false;
-
-const run = promisify(execFile);
 
 /** `type base64` of a public key line, without its comment. */
 function withoutComment(key: string): string {
@@ -104,13 +99,13 @@ interface Owner extends AsyncDisposable {
   kill(): void;
 }
 
-/** Starts src/testing/config-owner.ts and waits until it is ready. Disposal kills it if it still runs. */
+/** Starts src/testing/config-owner.ts and waits until it prints `ready` as its first line. Disposal kills it with SIGKILL if it still runs. */
 async function startOwner(
   file: string,
   destination: string,
   home: string,
 ): Promise<Owner> {
-  const child: ChildProcess = spawn(
+  const started = await new Command(
     process.execPath,
     [
       new URL('testing/config-owner.ts', import.meta.url).pathname,
@@ -118,34 +113,22 @@ async function startOwner(
       destination,
       home,
     ],
-    { stdio: ['ignore', 'pipe', 'inherit'] },
-  );
-  const exited = once(child, 'exit');
+    { name: 'owner', env: process.env, clock: globalThis },
+  ).start({ stdin: 'ignore', stderr: 'inherit', ready: { line: 'ready' } });
   const owner: Owner = {
-    kill: () => child.kill('SIGKILL'),
+    kill: () => started.signal('SIGKILL'),
     async [Symbol.asyncDispose]() {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGKILL');
-      }
-      await exited;
+      started.signal('SIGKILL');
+      await started[Symbol.asyncDispose]();
     },
   };
-  if (child.stdout === null) throw new Error('The owner has no stdout.');
-  const lines = createInterface({ input: child.stdout })[
-    Symbol.asyncIterator
-  ]();
-  const first = await Promise.race([
-    lines.next(),
-    exited.then(([code, signal]) => {
-      throw new Error(
-        `The owner exited before it was ready: ${String(code ?? signal)}`,
-      );
-    }),
-  ]).catch(async (error: unknown) => {
+  try {
+    const first = await started.lines()[Symbol.asyncIterator]().next();
+    assert.deepEqual(first, { done: false, value: 'ready' });
+  } catch (error) {
     await owner[Symbol.asyncDispose]();
     throw error;
-  });
-  assert.deepEqual(first, { done: false, value: 'ready' });
+  }
   return owner;
 }
 
@@ -174,13 +157,13 @@ async function runOpenSsh(
   destination: string,
   environment: Readonly<Record<string, string>>,
 ): Promise<void> {
-  await run('ssh', ['-F', file, destination, 'true'], {
+  const ssh = await new Command('ssh', ['-F', file, destination, 'true'], {
     env: environment,
-  }).catch((error: unknown) => {
-    if (!(Error.isError(error) && 'code' in error && error.code === 255)) {
-      throw error;
-    }
-  });
+    clock: globalThis,
+  }).run();
+  if (ssh.exitCode !== 0 && ssh.exitCode !== 255) {
+    throw new ExitError('ssh', ssh);
+  }
 }
 
 test(
@@ -610,7 +593,7 @@ test(
       // command open, so neither end hangs the command up before it wrote.
       "  ProxyCommand sh -c 'echo said on stderr >&2; exit 0'",
     ]);
-    const owner = spawn(
+    const owner = new Command(
       process.execPath,
       [
         new URL('testing/config-owner.ts', import.meta.url).pathname,
@@ -618,17 +601,14 @@ test(
         'box',
         directory.path,
       ],
-      { stdio: ['ignore', 'ignore', 'pipe'], signal: t.signal },
+      { name: 'owner', env: process.env, clock: globalThis },
     );
-    let stderr = '';
-    owner.stderr.setEncoding('utf8');
-    owner.stderr.on('data', (chunk: string) => (stderr += chunk));
 
     // Act
-    await once(owner, 'close', { signal: t.signal });
+    const ran = await owner.run({ signal: t.signal });
 
     // Assert
-    assert.match(stderr, /^said on stderr$/m);
+    assert.match(ran.stderr, /^said on stderr$/m);
   },
 );
 

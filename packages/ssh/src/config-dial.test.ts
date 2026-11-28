@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { appendFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { type Server, type Socket, createServer } from 'node:net';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate as nextMacrotask } from 'node:timers/promises';
-import { promisify } from 'node:util';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { Command, ExitError as ProcessExitError } from '@zukhruf/process';
 
 import { OpenSshConfig } from './config.ts';
 import { isErrno } from './errno.ts';
@@ -27,8 +26,6 @@ const noSsh =
   process.platform === 'win32'
     ? 'the tests run OpenSSH ssh, sshd and ssh-agent with Unix paths and sockets'
     : false;
-
-const run = promisify(execFile);
 
 /**
  * A config file for ssh -F that reaches the sshd of the test as `box`. The
@@ -70,15 +67,20 @@ async function generateKey(
   file: string,
   options: { readonly type?: string; readonly passphrase?: string } = {},
 ): Promise<string> {
-  await run('ssh-keygen', [
-    '-q',
-    '-t',
-    options.type ?? 'ed25519',
-    '-N',
-    options.passphrase ?? '',
-    '-f',
-    file,
-  ]);
+  const keygen = await new Command(
+    'ssh-keygen',
+    [
+      '-q',
+      '-t',
+      options.type ?? 'ed25519',
+      '-N',
+      options.passphrase ?? '',
+      '-f',
+      file,
+    ],
+    { env: process.env, clock: globalThis },
+  ).run();
+  if (keygen.exitCode !== 0) throw new ProcessExitError('ssh-keygen', keygen);
   return file;
 }
 
@@ -92,15 +94,16 @@ async function authorize(sshd: Sshd, keyFile: string): Promise<void> {
 
 /** The lines that OpenSSH's `ssh-keygen -F` finds for the name in the file, without its comment lines. */
 async function findHost(name: string, file: string): Promise<string[]> {
-  try {
-    const { stdout } = await run('ssh-keygen', ['-F', name, '-f', file]);
-    return stdout
-      .split('\n')
-      .filter((line) => line !== '' && !line.startsWith('#'));
-  } catch (error) {
-    if (Error.isError(error) && 'code' in error && error.code === 1) return [];
-    throw error;
-  }
+  const found = await new Command('ssh-keygen', ['-F', name, '-f', file], {
+    env: process.env,
+    clock: globalThis,
+  }).run();
+  // ssh-keygen -F exits with 1 when it finds no line of the name.
+  if (found.exitCode === 1) return [];
+  if (found.exitCode !== 0) throw new ProcessExitError('ssh-keygen', found);
+  return found.stdout
+    .split('\n')
+    .filter((line) => line !== '' && !line.startsWith('#'));
 }
 
 async function resolve(
@@ -811,7 +814,14 @@ test(
     const { agent, keyFile } = await agentWithKey('agent-key');
     await using _agent = agent;
     await authorize(sshd, keyFile);
-    await run('ssh-keygen', ['-q', '-p', '-N', 'secret phrase', '-f', keyFile]);
+    const changed = await new Command(
+      'ssh-keygen',
+      ['-q', '-p', '-N', 'secret phrase', '-f', keyFile],
+      { env: process.env, clock: globalThis },
+    ).run();
+    if (changed.exitCode !== 0) {
+      throw new ProcessExitError('ssh-keygen', changed);
+    }
     await writeFile(join(directory.path, 'known_hosts'), knownHost(sshd));
     const config = await resolve(
       await writeConfig(directory.path, sshd, [

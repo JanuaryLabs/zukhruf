@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { type Socket, connect, createServer } from 'node:net';
 import { join } from 'node:path';
@@ -7,11 +6,11 @@ import type { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { test } from 'node:test';
 import { setImmediate as nextMacrotask } from 'node:timers/promises';
-import { promisify } from 'node:util';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import { Latch } from '@zukhruf/async';
+import { Command, ExitError as ProcessExitError } from '@zukhruf/process';
 
 import {
   AuthenticationError,
@@ -25,8 +24,6 @@ import {
 } from './index.ts';
 import { startSshClientRig } from './testing/ssh-client.ts';
 
-const run = promisify(execFile);
-
 const noSsh =
   process.platform === 'win32'
     ? 'the tests run the OpenSSH client against unix sockets in /tmp'
@@ -37,7 +34,12 @@ async function generateKey(
   name: string,
 ): Promise<PrivateKey> {
   const file = join(directory, name);
-  await run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', file]);
+  const keygen = await new Command(
+    'ssh-keygen',
+    ['-q', '-t', 'ed25519', '-N', '', '-f', file],
+    { env: process.env, clock: globalThis },
+  ).run();
+  if (keygen.exitCode !== 0) throw new ProcessExitError('ssh-keygen', keygen);
   return PrivateKey.parse(await readFile(file));
 }
 

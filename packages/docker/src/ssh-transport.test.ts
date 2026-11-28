@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { realpath, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { describe, test } from 'node:test';
-import { promisify } from 'node:util';
+
+import { Command, ExitError, type Process } from '@zukhruf/process';
 
 import { ConnectionFailedError, Docker, DockerError } from './index.ts';
 import { IMAGE, TEST_LABEL, removeLabeled } from './testing/engine.ts';
@@ -15,18 +13,16 @@ import { localEngineSocket } from './testing/local-engine.ts';
 import { ENTRY, runScenario } from './testing/scenario.ts';
 import { type Sshd, startSshd } from './testing/sshd.ts';
 
-const run = promisify(execFile);
-
 /** The directory of the real docker CLI, or undefined when the PATH has none. */
 async function dockerCliDirectory(): Promise<string | undefined> {
-  try {
-    const { stdout } = await run('sh', ['-c', 'command -v docker']);
-    return dirname(await realpath(stdout.trim()));
-  } catch (error) {
-    // `command -v` exits with 1 when it finds no docker.
-    if (Reflect.get(Object(error), 'code') === 1) return undefined;
-    throw error;
-  }
+  const found = await new Command('sh', ['-c', 'command -v docker'], {
+    env: process.env,
+    clock: globalThis,
+  }).run();
+  // `command -v` exits with 1 when it finds no docker.
+  if (found.exitCode === 1) return undefined;
+  if (found.exitCode !== 0) throw new ExitError('command -v docker', found);
+  return dirname(await realpath(found.stdout.trim()));
 }
 
 const noSshd = process.platform === 'win32' ? 'Windows has no sshd' : false;
@@ -128,65 +124,44 @@ function inheritedEnvironment(): Record<string, string> {
   );
 }
 
-interface Client extends AsyncDisposable {
-  readonly pid: number;
-  readonly exited: Promise<unknown>;
-  kill(): void;
-}
-
 /**
  * Runs `source` as an ES module in a Node process of its own, and waits until
- * it prints `ready`. Disposal kills it if it still runs; so does the signal.
+ * it prints `ready` as its first line. Disposal stops it if it still runs; so
+ * does the signal.
  */
 async function startClient(
   source: string,
   signal: AbortSignal,
-): Promise<Client> {
-  const child = spawn(
+): Promise<Process> {
+  const client = await new Command(
     process.execPath,
     ['--input-type=module', '--eval', source],
-    { stdio: ['ignore', 'pipe', 'inherit'], signal },
-  );
-  child.on('error', () => {
-    // The signal killed the process; 'exit' still comes.
+    { name: 'client', env: process.env, clock: globalThis },
+  ).start({
+    stdin: 'ignore',
+    stderr: 'inherit',
+    ready: { line: 'ready' },
+    signal,
   });
-  const exited = once(child, 'exit');
-  const { pid } = child;
-  if (pid === undefined) throw new Error('The client did not start.');
-  const client: Client = {
-    pid,
-    exited,
-    kill: () => child.kill('SIGKILL'),
-    async [Symbol.asyncDispose]() {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGKILL');
-      }
-      await exited;
-    },
-  };
-  const lines = createInterface({ input: child.stdout })[
-    Symbol.asyncIterator
-  ]();
-  const first = await Promise.race([
-    lines.next(),
-    exited.then(([code, exitSignal]: unknown[]) => {
-      throw new Error(
-        `The client exited before it was ready: ${String(code ?? exitSignal)}`,
-      );
-    }),
-  ]).catch(async (error: unknown) => {
+  try {
+    const first = await client.lines()[Symbol.asyncIterator]().next();
+    assert.deepEqual(first, { done: false, value: 'ready' });
+  } catch (error) {
     await client[Symbol.asyncDispose]();
     throw error;
-  });
-  assert.deepEqual(first, { done: false, value: 'ready' });
+  }
   return client;
 }
 
 /** Each process below `pid` in the process tree, from a ps listing that macOS and Linux procps both give. */
 async function descendantsOf(pid: number): Promise<number[]> {
-  const { stdout } = await run('ps', ['-A', '-o', 'pid=,ppid=']);
+  const listed = await new Command('ps', ['-A', '-o', 'pid=,ppid='], {
+    env: process.env,
+    clock: globalThis,
+  }).run();
+  if (listed.exitCode !== 0) throw new ExitError('ps', listed);
   const children = new Map<number, number[]>();
-  for (const line of stdout.trim().split('\n')) {
+  for (const line of listed.stdout.trim().split('\n')) {
     const [child, parent] = line.trim().split(/\s+/).map(Number);
     if (child === undefined || parent === undefined) continue;
     children.set(parent, [...(children.get(parent) ?? []), child]);
@@ -204,22 +179,18 @@ async function descendantsOf(pid: number): Promise<number[]> {
 /** `<pid> <command>` of each of the processes that still runs. */
 async function running(pids: readonly number[]): Promise<string[]> {
   if (pids.length === 0) return [];
-  try {
-    const { stdout } = await run('ps', [
-      '-o',
-      'pid=,command=',
-      '-p',
-      pids.join(','),
-    ]);
-    return stdout
-      .trim()
-      .split('\n')
-      .map((line) => line.trim());
-  } catch (error) {
-    // ps exits with 1 when no process of the list runs.
-    if (Reflect.get(Object(error), 'code') === 1) return [];
-    throw error;
-  }
+  const listed = await new Command(
+    'ps',
+    ['-o', 'pid=,command=', '-p', pids.join(',')],
+    { env: process.env, clock: globalThis },
+  ).run();
+  // ps exits with 1 when no process of the list runs.
+  if (listed.exitCode === 1) return [];
+  if (listed.exitCode !== 0) throw new ExitError('ps', listed);
+  return listed.stdout
+    .trim()
+    .split('\n')
+    .map((line) => line.trim());
 }
 
 describe('an engine at an ssh:// host', () => {
@@ -536,7 +507,12 @@ console.log('connected');
       // Arrange
       await using sshd = await startEngineSshd();
       const refused = join(sshd.directory, 'refused_ed25519');
-      await run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', refused]);
+      const keygen = await new Command(
+        'ssh-keygen',
+        ['-q', '-t', 'ed25519', '-N', '', '-f', refused],
+        { env: process.env, clock: globalThis },
+      ).run();
+      if (keygen.exitCode !== 0) throw new ExitError('ssh-keygen', keygen);
       const file = await sshConfig(sshd, { identityFile: refused });
 
       // Act
@@ -676,8 +652,8 @@ console.log('ready');
         const ofTest = await descendantsOf(process.pid);
         try {
           // Act
-          client.kill();
-          await client.exited;
+          client.signal('SIGKILL');
+          await client.ended;
 
           // Assert
           assert.deepEqual(

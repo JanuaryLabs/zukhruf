@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { Readable } from 'node:stream';
 import { describe, test } from 'node:test';
 
 import { packTar } from 'modern-tar';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 
 import {
   type Container,
@@ -33,18 +32,12 @@ async function shell(container: Container, script: string): Promise<string> {
 async function tarNames(
   archive: ReadableStream<Uint8Array>,
 ): Promise<string[]> {
-  const child = spawn('tar', ['-tf', '-'], {
-    stdio: ['pipe', 'pipe', 'inherit'],
-  });
-  const closed = new Promise<number | null>((resolve) =>
-    child.once('close', resolve),
-  );
-  Readable.fromWeb(archive).pipe(child.stdin);
-  let names = '';
-  child.stdout.setEncoding('utf8');
-  for await (const chunk of child.stdout) names += String(chunk);
-  assert.equal(await closed, 0);
-  return names
+  const listed = await new Command('tar', ['-tf', '-'], {
+    env: process.env,
+    clock: globalThis,
+  }).run({ input: await new Response(archive).bytes() });
+  assert.equal(listed.exitCode, 0, listed.stderr);
+  return listed.stdout
     .split('\n')
     .filter(Boolean)
     .map((name) => name.replace(/\/$/, ''))

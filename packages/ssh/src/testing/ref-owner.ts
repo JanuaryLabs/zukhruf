@@ -48,7 +48,9 @@ import { ControlMaster } from '../control.ts';
 import { Client, type ClientConfig, PrivateKey } from '../index.ts';
 import { PATH } from './path.ts';
 
+// The arguments after argv[1], the script, or the name of a NodeCommand.
 const { values, positionals } = parseArgs({
+  args: process.argv.slice(2),
   allowPositionals: true,
   options: {
     keepalive: { type: 'string' },
@@ -64,7 +66,7 @@ const [route, ...args] = positionals;
 
 function send(message: string): void {
   if (process.send === undefined) throw new Error('ref-owner.ts needs IPC.');
-  process.send(message);
+  process.send({ type: message });
 }
 
 async function directConfig(userKey: string): Promise<ClientConfig> {
@@ -233,8 +235,8 @@ async function close(): Promise<void> {
   send('closed');
 }
 
-process.on('message', (command) => {
-  switch (command) {
+process.on('message', ({ type }: { readonly type: string }) => {
+  switch (type) {
     case 'unref':
       void unref();
       return;
@@ -242,7 +244,7 @@ process.on('message', (command) => {
       void close();
       return;
     default:
-      throw new Error(`unknown command ${String(command)}`);
+      throw new Error(`unknown command ${type}`);
   }
 });
 process.once('beforeExit', () => send('exiting'));

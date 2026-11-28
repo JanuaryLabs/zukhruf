@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { startSshd } from './testing/sshd.ts';
 
@@ -26,25 +25,30 @@ test(
     );
 
     // Act
-    const { stdout } = await promisify(execFile)('ssh', [
-      '-F',
-      clientConfig,
-      '-p',
-      String(sshd.port),
-      '-i',
-      sshd.userKey,
-      '-o',
-      `UserKnownHostsFile=${knownHosts}`,
-      '-o',
-      'StrictHostKeyChecking=yes',
-      '-o',
-      'BatchMode=yes',
-      '127.0.0.1',
-      'echo ok',
-    ]);
+    const ssh = await new Command(
+      'ssh',
+      [
+        '-F',
+        clientConfig,
+        '-p',
+        String(sshd.port),
+        '-i',
+        sshd.userKey,
+        '-o',
+        `UserKnownHostsFile=${knownHosts}`,
+        '-o',
+        'StrictHostKeyChecking=yes',
+        '-o',
+        'BatchMode=yes',
+        '127.0.0.1',
+        'echo ok',
+      ],
+      { env: process.env, clock: globalThis },
+    ).run();
+    if (ssh.exitCode !== 0) throw new ExitError('ssh', ssh);
 
     // Assert
-    assert.equal(stdout, 'ok\n');
+    assert.equal(ssh.stdout, 'ok\n');
   },
 );
 
@@ -56,32 +60,36 @@ test(
     await using directory = await new TemporaryFiles().directory('sshd-', {
       parent: '/tmp',
     });
-    const { stdout } = await promisify(execFile)('sh', [
-      '-c',
-      'command -v ssh-keygen',
-    ]);
-    await symlink(stdout.trim(), join(directory.path, 'ssh-keygen'));
+    const found = await new Command('sh', ['-c', 'command -v ssh-keygen'], {
+      env: process.env,
+      clock: globalThis,
+    }).run();
+    if (found.exitCode !== 0) {
+      throw new ExitError('command -v ssh-keygen', found);
+    }
+    await symlink(found.stdout.trim(), join(directory.path, 'ssh-keygen'));
     const helper = new URL('testing/sshd.ts', import.meta.url).href;
 
     // Act
-    const started = promisify(execFile)(
+    const started = await new Command(
       process.execPath,
       [
         '--input-type=module',
         '-e',
         `import { startSshd } from '${helper}'; await using sshd = await startSshd();`,
       ],
-      { env: { ...process.env, PATH: directory.path } },
-    );
+      {
+        name: 'startSshd',
+        env: { ...process.env, PATH: directory.path },
+        clock: globalThis,
+      },
+    ).run();
 
     // Assert
-    await assert.rejects(started, (error) => {
-      assert.ok(Error.isError(error) && 'stderr' in error);
-      assert.match(
-        String(error.stderr),
-        /The OpenSSH server sshd is missing from the PATH/,
-      );
-      return true;
-    });
+    assert.notEqual(started.exitCode, 0);
+    assert.match(
+      started.stderr,
+      /The OpenSSH server sshd is missing from the PATH/,
+    );
   },
 );
