@@ -21,7 +21,7 @@ A fault that acts on one stream of each connection of a proxy: it takes the chun
 _Avoid_: Fault (for the object), filter, middleware
 
 **Link**:
-What a toxic gets for one stream of one connection: the clock of the proxy, and the reset and the close of the connection. Toxiproxy's link and its stub.
+What a toxic gets for one stream of one connection: the clock of the proxy, a signal that aborts at the removal of the toxic and at the disposal of the proxy, and the reset and the close of the connection. Toxiproxy's link and its stub, whose Interrupt the signal is.
 _Avoid_: Context, connection (for the object that a toxic gets)
 
 **Partition**:
