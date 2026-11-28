@@ -10,10 +10,11 @@ import * as tls from 'node:tls';
 import { HttpResponse, http, passthrough } from 'msw';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { TcpEndpoint } from '@zukhruf/net';
+import { HttpServer } from '@zukhruf/net/http';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { Postgres } from '../databases/postgres.ts';
-import { HttpServer } from '../http/http-server.ts';
 import { Msw } from './msw.ts';
 
 const bypassRejected = (error: unknown) =>
@@ -42,9 +43,9 @@ test('a request that no handler answers rejects with the msw error', async () =>
 });
 
 test('a passthrough handler for the origin of a local server sends its requests there, and a request to another host still rejects', async () => {
-  await using local = await new HttpServer().start((request, response) => {
+  await using local = await new HttpServer((request, response) => {
     response.end(`local ${request.method} ${request.url}`);
-  });
+  }).serve(new TcpEndpoint());
   await using _interception = new Msw().intercept(
     http.all(`${local.origin}/*`, () => passthrough()),
     http.get('https://api.example.invalid/user', () =>
@@ -148,10 +149,10 @@ test('an HTTP request over a Unix socket or a Windows named pipe reaches its ser
 
 test('a request to a localhost port that no handler answers still rejects with the msw error, since only the origin of the IPC requests passes through', async () => {
   let requests = 0;
-  await using local = await new HttpServer().start((_request, response) => {
+  await using local = await new HttpServer((_request, response) => {
     requests += 1;
     response.end('network');
-  });
+  }).serve(new TcpEndpoint());
   const { port } = new URL(local.origin);
   await using interception = new Msw().intercept();
 
@@ -176,9 +177,9 @@ test('a Postgres database of the package is acquired and answers a query while a
 });
 
 test('disposal closes the server, so requests reach the network again', async () => {
-  await using local = await new HttpServer().start((_request, response) => {
+  await using local = await new HttpServer((_request, response) => {
     response.end('network');
-  });
+  }).serve(new TcpEndpoint());
   await using interception = new Msw().intercept(
     http.get(`${local.origin}/answer`, () => HttpResponse.text('intercepted')),
   );
@@ -193,13 +194,11 @@ test('disposal closes the server, so requests reach the network again', async ()
 });
 
 test('the disposal of one interception leaves another open interception answering, so no request reaches the network', async () => {
-  let connections = 0;
-  await using local = await new HttpServer().start((_request, response) => {
+  let requests = 0;
+  await using local = await new HttpServer((_request, response) => {
+    requests += 1;
     response.end('network');
-  });
-  local.server.on('connection', () => {
-    connections += 1;
-  });
+  }).serve(new TcpEndpoint());
   const one = new Msw().intercept(
     http.get(`${local.origin}/answer`, () => HttpResponse.text('one')),
   );
@@ -211,7 +210,7 @@ test('the disposal of one interception leaves another open interception answerin
 
   const response = await fetch(`${local.origin}/answer`);
   assert.equal(await response.text(), 'two');
-  assert.equal(connections, 0);
+  assert.equal(requests, 0);
 });
 
 test('while two interceptions are open, a request that only the first one handles gets its answer', async () => {

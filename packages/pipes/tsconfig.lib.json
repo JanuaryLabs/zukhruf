@@ -9,9 +9,6 @@
   "exclude": ["src/**/*.test.ts", "src/testing/**"],
   "references": [
     {
-      "path": "../testing/tsconfig.lib.json"
-    },
-    {
       "path": "../process/tsconfig.lib.json"
     },
     {
