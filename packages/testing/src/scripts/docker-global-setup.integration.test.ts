@@ -292,7 +292,6 @@ async function started(
   }).start({ stdin: 'ignore' });
   const stdout: string[] = [];
   void (async () => {
-    // eslint-disable-next-line zukhruf/no-collect-loop -- output() reads the lines while this loop adds them; the rule counts a stored IIFE as read while filling, not a void one
     for await (const line of child.lines()) stdout.push(line);
   })();
   return {
