@@ -1,9 +1,8 @@
-import { execFile, execFileSync } from 'node:child_process';
 import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { promisify } from 'node:util';
 
-const execFileAsync = promisify(execFile);
+import { Command, ExitError } from '@zukhruf/process';
+
 const packageEntry = import.meta.resolve('../index.ts');
 
 /**
@@ -14,12 +13,17 @@ const packageEntry = import.meta.resolve('../index.ts');
  */
 const toolFolders = [
   ...new Set(
-    ['git', 'npm', 'tar'].map((tool) =>
-      dirname(
-        execFileSync('sh', ['-c', `command -v ${tool}`], {
-          encoding: 'utf8',
-        }).trim(),
-      ),
+    await Promise.all(
+      ['git', 'npm', 'tar'].map(async (tool) => {
+        const found = await new Command('sh', ['-c', `command -v ${tool}`], {
+          env: process.env,
+          clock: globalThis,
+        }).run();
+        if (found.exitCode !== 0) {
+          throw new ExitError(`command -v ${tool}`, found);
+        }
+        return dirname(found.stdout.trim());
+      }),
     ),
   ),
 ];
@@ -64,26 +68,16 @@ export async function installHook(root: string, name: string, hook: string) {
 }
 
 // Runs a git command that a hook can refuse: the refusal is an exit code and
-// its output, and each other error stays an error.
+// its output, and an end by a signal throws an ExitError.
 export async function hookedGit(
   args: readonly string[],
   options: { readonly cwd: string; readonly env: NodeJS.ProcessEnv },
 ) {
-  try {
-    const { stdout, stderr } = await execFileAsync('git', args, options);
-    return { code: 0, stdout, stderr };
-  } catch (error) {
-    if (
-      !Error.isError(error) ||
-      !('code' in error) ||
-      !('stdout' in error) ||
-      !('stderr' in error)
-    )
-      throw error;
-    return {
-      code: Number(error.code),
-      stdout: String(error.stdout),
-      stderr: String(error.stderr),
-    };
-  }
+  const run = await new Command('git', args, {
+    env: options.env,
+    clock: globalThis,
+    cwd: options.cwd,
+  }).run();
+  if (run.exitCode === undefined) throw new ExitError('git', run);
+  return { code: run.exitCode, stdout: run.stdout, stderr: run.stderr };
 }

@@ -1,16 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { chmod, mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { repository } from './testing/pre-commit-repository.ts';
 import { toolPackages } from './testing/tool-packages.ts';
-
-const execFileAsync = promisify(execFile);
 
 // A test repo whose base commit, made without the hook, holds package.json,
 // a package-lock.json, .gitignore and the repo's .prettierrc, and whose node_modules links zukhruf's
@@ -346,20 +343,26 @@ test('a repo that installs the packed package runs a hook that imports it by nam
   // Prettier, which formatRepository links, is the peer dependency, and
   // @zukhruf/async, @zukhruf/fs and @zukhruf/process are the dependencies that
   // npm would install beside the package.
-  const { stdout } = await execFileAsync(
+  const pack = await new Command(
     'npm',
     ['pack', `--pack-destination=${packed.path}`],
-    { cwd: packageRoot },
-  );
+    { env: process.env, clock: globalThis, cwd: packageRoot },
+  ).run();
+  if (pack.exitCode !== 0) throw new ExitError('npm pack', pack);
   const installed = join(repo.root, 'node_modules/@zukhruf/git-hooks');
   await mkdir(installed, { recursive: true });
-  await execFileAsync('tar', [
-    '-xzf',
-    join(packed.path, stdout.trim()),
-    '-C',
-    installed,
-    '--strip-components=1',
-  ]);
+  const extract = await new Command(
+    'tar',
+    [
+      '-xzf',
+      join(packed.path, pack.stdout.trim()),
+      '-C',
+      installed,
+      '--strip-components=1',
+    ],
+    { env: process.env, clock: globalThis },
+  ).run();
+  if (extract.exitCode !== 0) throw new ExitError('tar', extract);
   for (const dependency of [
     '@zukhruf/async',
     '@zukhruf/fs',

@@ -1,16 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { repository } from './testing/pre-commit-repository.ts';
 import { toolPackages } from './testing/tool-packages.ts';
-
-const execFileAsync = promisify(execFile);
 
 // An Nx workspace in the repo: project b depends on project a through its
 // package.json, but b's tsconfig has no reference to a yet, so `nx sync`

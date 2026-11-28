@@ -1,19 +1,16 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { hash } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { isolatedEnvironment } from './testing/hooked-repository.ts';
 import { repository } from './testing/pre-commit-repository.ts';
 import { probeTarball } from './testing/probe-tarball.ts';
-
-const execFileAsync = promisify(execFile);
 
 // A step that reads the node_modules of the snapshot of the staged commit,
 // with packages: the version and the code of probe-dep, and what the install
@@ -62,11 +59,14 @@ async function npmRepository(top: string) {
   await mkdir(root);
   const repo = await repository(root, showPackages);
   const environment = isolatedEnvironment(root);
-  const npm = (cwd: string, ...args: string[]) =>
-    execFileAsync('npm', [...args, '--offline', '--no-audit', '--no-fund'], {
-      cwd,
-      env: environment,
-    });
+  const npm = async (cwd: string, ...args: string[]) => {
+    const run = await new Command(
+      'npm',
+      [...args, '--offline', '--no-audit', '--no-fund'],
+      { env: environment, clock: globalThis, cwd },
+    ).run();
+    if (run.exitCode !== 0) throw new ExitError('npm', run);
+  };
   const tarball = {
     probe1: await probeTarball(top, environment, {
       name: 'probe-dep',
@@ -180,11 +180,14 @@ test('the install has each file of the commit that npm reads: the patch file of 
   await mkdir(root);
   const repo = await repository(root, showPackages);
   const environment = isolatedEnvironment(root);
-  const npm = (...args: string[]) =>
-    execFileAsync('npm', [...args, '--no-audit', '--no-fund'], {
-      cwd: root,
+  const npm = async (...args: string[]) => {
+    const run = await new Command('npm', [...args, '--no-audit', '--no-fund'], {
       env: environment,
-    });
+      clock: globalThis,
+      cwd: root,
+    }).run();
+    if (run.exitCode !== 0) throw new ExitError('npm', run);
+  };
   // npm patches only a dependency from a registry. The registry is a port
   // that nothing listens on, and the tarball is in the npm cache, which npm
   // reads by the integrity of the lockfile.
@@ -195,11 +198,12 @@ test('the install has each file of the commit that npm reads: the patch file of 
     JSON.stringify({ name: 'probe-dep', version: '1.0.0', main: 'index.js' }),
   );
   await writeFile(join(source, 'index.js'), "exports.v = 'original';\n");
-  await execFileAsync(
+  const pack = await new Command(
     'npm',
     ['pack', '--offline', '--pack-destination', folder.path],
-    { cwd: source, env: environment },
-  );
+    { env: environment, clock: globalThis, cwd: source },
+  ).run();
+  if (pack.exitCode !== 0) throw new ExitError('npm pack', pack);
   const tarball = join(folder.path, 'probe-dep-1.0.0.tgz');
   await repo.write(
     '.npmrc',
@@ -296,11 +300,14 @@ await preCommit([new Declarations()]);
 `,
     );
     const environment = isolatedEnvironment(root);
-    const npm = (cwd: string, ...args: string[]) =>
-      execFileAsync('npm', [...args, '--offline', '--no-audit', '--no-fund'], {
-        cwd,
-        env: environment,
-      });
+    const npm = async (cwd: string, ...args: string[]) => {
+      const run = await new Command(
+        'npm',
+        [...args, '--offline', '--no-audit', '--no-fund'],
+        { env: environment, clock: globalThis, cwd },
+      ).run();
+      if (run.exitCode !== 0) throw new ExitError('npm', run);
+    };
     const tarballs = join(folder.path, 'tarballs');
     await mkdir(tarballs);
     const pack = async (
@@ -372,11 +379,12 @@ await preCommit([new Declarations()]);
       'packages/client',
     );
     const checkoutDist = join(folder.path, 'checkout-dist');
-    await execFileAsync(
+    const compile = await new Command(
       'node',
       [tsc, '-p', 'packages/client', '--outDir', checkoutDist],
-      { cwd: root, env: environment },
-    );
+      { env: environment, clock: globalThis, cwd: root },
+    ).run();
+    if (compile.exitCode !== 0) throw new ExitError('tsc', compile);
     const inCheckout = await readFile(join(checkoutDist, 'index.d.ts'), 'utf8');
     assert.match(inCheckout, /import\("leaf"\)\.Thing/);
 

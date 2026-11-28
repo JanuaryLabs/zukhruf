@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -8,31 +6,34 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { repository } from './testing/pre-push-repository.ts';
 import { toolPackages } from './testing/tool-packages.ts';
 
-// Starts `git push` with more environment variables for the hook.
-function start(
+// `git push` with more environment variables for the hook.
+function gitPush(
   repo: { readonly root: string; readonly environment: NodeJS.ProcessEnv },
   extra: Record<string, string>,
   ...args: string[]
 ) {
-  const child = spawn('git', ['-c', 'core.hooksPath=.husky', 'push', ...args], {
-    cwd: repo.root,
+  return new Command('git', ['-c', 'core.hooksPath=.husky', 'push', ...args], {
     env: { ...repo.environment, ...extra },
+    clock: globalThis,
+    cwd: repo.root,
   });
-  let stderr = '';
-  child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (chunk: string) => {
-    stderr += chunk;
-  });
-  const exited = once(child, 'close').then(([code]) => ({
-    code: Number(code),
-    stderr,
-  }));
-  return { exited, stderr: () => stderr };
+}
+
+// Runs `git push` with more environment variables for the hook, to its end.
+async function push(
+  repo: { readonly root: string; readonly environment: NodeJS.ProcessEnv },
+  extra: Record<string, string>,
+  ...args: string[]
+) {
+  const run = await gitPush(repo, extra, ...args).run();
+  if (run.exitCode === undefined) throw new ExitError('git push', run);
+  return { code: run.exitCode, stderr: run.stderr };
 }
 
 // An Nx workspace of npm, installed the way npm installs it: a real
@@ -195,13 +196,13 @@ test('an uncommitted break in a workspace dependency does not block a good push,
   const record = join(repo.top, 'snapshot-folder');
 
   // Act
-  const result = await start(
+  const result = await push(
     repo,
     { PROBE_RECORD: record },
     '--quiet',
     'origin',
     'main',
-  ).exited;
+  );
 
   // Assert
   assert.equal(result.code, 0, result.stderr);
@@ -335,27 +336,28 @@ test('a second pre-push build in the same repo waits for the first, prints that 
   await repo.gitIn(repo.top, 'init', '--quiet', '--bare', second);
   await repo.git('remote', 'add', 'second', second);
   const gate = join(repo.top, 'gate');
-  const first = start(repo, { PROBE_GATE: gate }, '--quiet', 'origin', 'main');
+  const first = push(repo, { PROBE_GATE: gate }, '--quiet', 'origin', 'main');
   await waitFor(() => assert.ok(existsSync(`${gate}.started`)), {
     signal: t.signal,
   });
 
   // Act
-  const waiting = start(
+  await using waiting = await gitPush(
     repo,
     { PROBE_AFTER: gate },
     '--quiet',
     'second',
     'main',
-  );
-  await waitFor(() => assert.match(waiting.stderr(), /waiting/), {
+  ).start({ stdin: 'ignore', stdout: 'ignore', signal: t.signal });
+  await waitFor(() => assert.match(waiting.stderrTail(), /waiting/), {
     signal: t.signal,
   });
   // The gate stays closed for 5 s, a window in which the second build must
   // not start its tasks: if it does, it writes `<gate>.second` and fails.
   await delay(5000);
   await writeFile(`${gate}.release`, 'released');
-  const [one, two] = await Promise.all([first.exited, waiting.exited]);
+  const [one, ended] = await Promise.all([first, waiting.ended]);
+  const two = { code: ended.exitCode, stderr: waiting.stderrTail() };
 
   // Assert
   assert.equal(one.code, 0, one.stderr);
@@ -431,14 +433,14 @@ test('a push of two new heads builds one after the other, and the snapshot of th
   const folders = join(repo.top, 'snapshot-folders');
 
   // Act
-  const result = await start(
+  const result = await push(
     repo,
     { PROBE_FOLDERS: folders },
     '--quiet',
     'origin',
     'main',
     'other',
-  ).exited;
+  );
 
   // Assert
   assert.equal(result.code, 0, result.stderr);
@@ -490,13 +492,13 @@ test('Build without env builds with NODE_ENV=production', async () => {
   const record = join(repo.top, 'node-env');
 
   // Act
-  const result = await start(
+  const result = await push(
     repo,
     { PROBE_NODE_ENV: record },
     '--quiet',
     'origin',
     'main',
-  ).exited;
+  );
 
   // Assert
   assert.equal(result.code, 0, result.stderr);
@@ -516,13 +518,13 @@ await prePush([new Build({ env: { PROBE_ENV: 'yes' } })]);
   const record = join(repo.top, 'node-env');
 
   // Act
-  const result = await start(
+  const result = await push(
     repo,
     { PROBE_NODE_ENV: record },
     '--quiet',
     'origin',
     'main',
-  ).exited;
+  );
 
   // Assert
   assert.equal(result.code, 0, result.stderr);
@@ -542,13 +544,13 @@ await prePush([new Build({ env: { NODE_ENV: 'development' } })]);
   const record = join(repo.top, 'node-env');
 
   // Act
-  const result = await start(
+  const result = await push(
     repo,
     { PROBE_NODE_ENV: record },
     '--quiet',
     'origin',
     'main',
-  ).exited;
+  );
 
   // Assert
   assert.equal(result.code, 0, result.stderr);

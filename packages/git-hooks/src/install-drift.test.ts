@@ -1,19 +1,16 @@
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { hookedGit, installHook } from './testing/hooked-repository.ts';
 import { repository } from './testing/pre-push-repository.ts';
 import { probeTarball } from './testing/probe-tarball.ts';
-
-const execFileAsync = promisify(execFile);
 
 // A repo whose scripts leave a mark in the folder PROBE_MARKS when they run.
 async function markingRepository(top: string, hook: string) {
@@ -36,11 +33,14 @@ async function markingRepository(top: string, hook: string) {
 // `npm install` the way a person does, with no scripts.
 async function workspace(folder: string, hook: string) {
   const repo = await markingRepository(folder, hook);
-  const npm = (cwd: string, ...args: string[]) =>
-    execFileAsync('npm', [...args, '--offline', '--no-audit', '--no-fund'], {
-      cwd,
-      env: repo.environment,
-    });
+  const npm = async (cwd: string, ...args: string[]) => {
+    const run = await new Command(
+      'npm',
+      [...args, '--offline', '--no-audit', '--no-fund'],
+      { env: repo.environment, clock: globalThis, cwd },
+    ).run();
+    if (run.exitCode !== 0) throw new ExitError('npm', run);
+  };
   const { top, environment } = repo;
   const tarball = {
     probe1: await probeTarball(top, environment, {
@@ -340,49 +340,40 @@ test('a push holds a lease on the install that it builds on while its hook runs,
   await rm(join(repo.root, 'node_modules'), { recursive: true });
   const installs = join(repo.root, '.git/git-hooks/installs');
   const gate = join(repo.top, 'gate');
-  const push = spawn(
+  await using push = await new Command(
     'git',
     ['-c', 'core.hooksPath=.husky', 'push', '--quiet', 'origin', 'main'],
-    { cwd: repo.root, env: repo.environment },
+    { env: repo.environment, clock: globalThis, cwd: repo.root },
+  ).start({ stdin: 'ignore', stdout: 'ignore', signal: t.signal });
+  await waitFor(
+    () => {
+      assert.ok(
+        existsSync(`${gate}.started`),
+        `The push did not reach its gate:\n${push.stderrTail()}`,
+      );
+    },
+    { signal: t.signal, interval: 100 },
   );
-  const stderr: string[] = [];
-  push.stderr.on('data', (chunk: Buffer) => stderr.push(chunk.toString()));
-  const exited = new Promise<number | null>((resolve) =>
-    push.once('close', resolve),
+  const [install, ...others] = await readdir(installs);
+  assert.ok(
+    install !== undefined && others.length === 0,
+    'The push made one install',
   );
-  try {
-    await waitFor(
-      () => {
-        assert.ok(
-          existsSync(`${gate}.started`),
-          `The push did not reach its gate:\n${stderr.join('')}`,
-        );
-      },
-      { signal: t.signal, interval: 100 },
-    );
-    const [install, ...others] = await readdir(installs);
-    assert.ok(
-      install !== undefined && others.length === 0,
-      'The push made one install',
-    );
-    const leases = join(installs, install, 'leases');
-    const duringHook = await readdir(leases);
+  const leases = join(installs, install, 'leases');
+  const duringHook = await readdir(leases);
 
-    // Act
-    await writeFile(`${gate}.release`, 'go');
-    const code = await exited;
+  // Act
+  await writeFile(`${gate}.release`, 'go');
+  const code = (await push.ended).exitCode;
 
-    // Assert
-    assert.equal(code, 0, stderr.join(''));
-    assert.equal(duringHook.length, 1, 'The hook must hold one lease');
-    assert.deepEqual(
-      await readdir(leases),
-      [],
-      'The end of the hook must delete the lease file of its snapshot',
-    );
-  } finally {
-    push.kill();
-  }
+  // Assert
+  assert.equal(code, 0, push.stderrTail());
+  assert.equal(duringHook.length, 1, 'The hook must hold one lease');
+  assert.deepEqual(
+    await readdir(leases),
+    [],
+    'The end of the hook must delete the lease file of its snapshot',
+  );
 });
 
 // A pre-push step that opens the snapshot of the head with packages, writes
@@ -447,59 +438,43 @@ test('while a push builds on an install, commits that install two other lockfile
   };
   await stage({ 'probe-dep': repo.tarball.probe1 }, 'one');
   await repo.git('commit', '--quiet', '--no-verify', '-m', 'one');
-  const push = spawn(
+  await using push = await new Command(
     'git',
     ['-c', 'core.hooksPath=.husky', 'push', '--quiet', 'origin', 'main'],
-    {
-      cwd: repo.root,
-      env: repo.environment,
+    { env: repo.environment, clock: globalThis, cwd: repo.root },
+  ).start({ stdin: 'ignore', stdout: 'ignore', signal: t.signal });
+  await waitFor(
+    () => {
+      assert.ok(
+        existsSync(`${gate}.started`),
+        `The push did not reach its gate:\n${push.stderrTail()}`,
+      );
     },
+    { signal: t.signal, interval: 100 },
   );
-  const stderr: string[] = [];
-  push.stderr.on('data', (chunk: Buffer) => stderr.push(chunk.toString()));
-  const exited = new Promise<number | null>((resolve) =>
-    push.once('close', resolve),
+  const leased = await readdir(installs);
+
+  // Act
+  await stage({ 'probe-dep': repo.tarball.probe2 }, 'two');
+  await commitWithHook('two');
+  await stage(
+    { 'probe-dep': repo.tarball.probe1, 'extra-dep': repo.tarball.extra },
+    'three',
   );
-  try {
-    await waitFor(
-      () => {
-        assert.ok(
-          existsSync(`${gate}.started`),
-          `The push did not reach its gate:\n${stderr.join('')}`,
-        );
-      },
-      { signal: t.signal, interval: 100 },
-    );
-    const leased = await readdir(installs);
+  await commitWithHook('three');
+  const duringBuild = await readdir(installs);
+  await writeFile(`${gate}.release`, 'go');
+  const code = (await push.ended).exitCode;
 
-    // Act
-    await stage({ 'probe-dep': repo.tarball.probe2 }, 'two');
-    await commitWithHook('two');
-    await stage(
-      { 'probe-dep': repo.tarball.probe1, 'extra-dep': repo.tarball.extra },
-      'three',
-    );
-    await commitWithHook('three');
-    const duringBuild = await readdir(installs);
-    await writeFile(`${gate}.release`, 'go');
-    const code = await exited;
-
-    // Assert
-    assert.equal(leased.length, 1, 'The push made one install');
-    assert.ok(
-      duringBuild.includes(leased[0] ?? ''),
-      `The install that the build uses must stay while it runs: ${duringBuild.join(', ')}`,
-    );
-    assert.equal(
-      duringBuild.length,
-      3,
-      'The two commits made two more installs',
-    );
-    assert.equal(code, 0, stderr.join(''));
-    assert.match(stderr.join(''), /^inspect\s+\{"probe":"1\.0\.0"\}$/m);
-  } finally {
-    push.kill();
-  }
+  // Assert
+  assert.equal(leased.length, 1, 'The push made one install');
+  assert.ok(
+    duringBuild.includes(leased[0] ?? ''),
+    `The install that the build uses must stay while it runs: ${duringBuild.join(', ')}`,
+  );
+  assert.equal(duringBuild.length, 3, 'The two commits made two more installs');
+  assert.equal(code, 0, push.stderrTail());
+  assert.match(push.stderrTail(), /^inspect\s+\{"probe":"1\.0\.0"\}$/m);
 });
 
 test('an install that fails stops the push with the reason npm gave, and the next push installs that lockfile again', async () => {
@@ -575,11 +550,14 @@ class Inspect extends Step<Push> {
 await prePush([new Inspect()]);
 `,
   );
-  const npm = (cwd: string, ...args: string[]) =>
-    execFileAsync('npm', [...args, '--offline', '--no-audit', '--no-fund'], {
-      cwd,
-      env: repo.environment,
-    });
+  const npm = async (cwd: string, ...args: string[]) => {
+    const run = await new Command(
+      'npm',
+      [...args, '--offline', '--no-audit', '--no-fund'],
+      { env: repo.environment, clock: globalThis, cwd },
+    ).run();
+    if (run.exitCode !== 0) throw new ExitError('npm', run);
+  };
   const { top, environment } = repo;
   const tarball = {
     carrier: await probeTarball(
@@ -714,11 +692,12 @@ await prePush([new Inspect()]);
     '.evals/package.json',
     `${JSON.stringify({ name: '@probe/evals', version: '0.0.0' })}\n`,
   );
-  await execFileAsync(
+  const install = await new Command(
     'npm',
     ['install', '--ignore-scripts', '--offline', '--no-audit', '--no-fund'],
-    { cwd: repo.root, env: repo.environment },
-  );
+    { env: repo.environment, clock: globalThis, cwd: repo.root },
+  ).run();
+  if (install.exitCode !== 0) throw new ExitError('npm install', install);
   assert.match(
     await readFile(join(repo.root, 'package-lock.json'), 'utf8'),
     /"resolved": "\.evals"/,

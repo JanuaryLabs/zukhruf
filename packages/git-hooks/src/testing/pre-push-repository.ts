@@ -1,15 +1,13 @@
-import { execFile } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { promisify } from 'node:util';
+
+import { Command, ExitError } from '@zukhruf/process';
 
 import {
   hookedGit,
   installHook,
   isolatedEnvironment,
 } from './hooked-repository.ts';
-
-const execFileAsync = promisify(execFile);
 
 // A git repo in a temp folder with a pre-push hook and a bare remote `origin`
 // beside it. `extraEnvironment` reaches each git command and the hook.
@@ -26,8 +24,15 @@ export async function repository(
     ...isolatedEnvironment(join(top, 'home')),
     ...extraEnvironment,
   };
-  const gitIn = async (cwd: string, ...args: string[]) =>
-    (await execFileAsync('git', args, { cwd, env: environment })).stdout;
+  const gitIn = async (cwd: string, ...args: string[]) => {
+    const run = await new Command('git', args, {
+      env: environment,
+      clock: globalThis,
+      cwd,
+    }).run();
+    if (run.exitCode !== 0) throw new ExitError('git', run);
+    return run.stdout;
+  };
   const git = (...args: string[]) => gitIn(root, ...args);
   await gitIn(
     top,

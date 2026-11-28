@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 
 import type { CommitMessage } from './commit-message.ts';
 import type { Commit } from './commit.ts';
@@ -17,16 +17,22 @@ test('preCommit: a step that stages another file while it runs passes, and the o
   // Arrange
   await using top = await new TemporaryFiles().directory('testing-');
   const environment = isolatedEnvironment(top.path);
-  const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: top.path, env: environment });
-  git('init', '--quiet');
+  const git = async (...args: string[]) => {
+    const run = await new Command('git', args, {
+      env: environment,
+      clock: globalThis,
+      cwd: top.path,
+    }).run();
+    if (run.exitCode !== 0) throw new ExitError('git', run);
+  };
+  await git('init', '--quiet');
   await writeFile(join(top.path, 'a.txt'), 'a\n');
   await writeFile(join(top.path, 'b.txt'), 'b\n');
-  git('add', 'a.txt');
+  await git('add', 'a.txt');
   class StagesAnother extends Step<Commit> {
     readonly name = 'stages';
     async run() {
-      git('add', 'b.txt');
+      await git('add', 'b.txt');
       return this.pass();
     }
   }
@@ -50,7 +56,12 @@ test('preCommit: a failing step is the last outcome, no step after it runs, and 
   // Arrange
   await using top = await new TemporaryFiles().directory('testing-');
   const environment = isolatedEnvironment(top.path);
-  execFileSync('git', ['init', '--quiet'], { cwd: top.path, env: environment });
+  const init = await new Command('git', ['init', '--quiet'], {
+    env: environment,
+    clock: globalThis,
+    cwd: top.path,
+  }).run();
+  if (init.exitCode !== 0) throw new ExitError('git init', init);
   let ranAfter = false;
   class Fails extends Step<Commit> {
     readonly name = 'fails';
@@ -81,21 +92,24 @@ test('prePush: a step sees the remote and each ref update of the input: an updat
   // Arrange
   await using top = await new TemporaryFiles().directory('testing-');
   const environment = isolatedEnvironment(top.path);
-  const git = (...args: string[]) =>
-    execFileSync('git', args, {
-      cwd: top.path,
+  const git = async (...args: string[]) => {
+    const run = await new Command('git', args, {
       env: environment,
-      encoding: 'utf8',
-    }).trim();
-  git('init', '--quiet', '--initial-branch=main');
-  git('commit', '--quiet', '--allow-empty', '-m', 'first');
-  const first = git('rev-parse', 'HEAD');
-  git('commit', '--quiet', '--allow-empty', '-m', 'second');
-  const second = git('rev-parse', 'HEAD');
-  git('commit', '--quiet', '--allow-empty', '-m', 'third');
-  const third = git('rev-parse', 'HEAD');
+      clock: globalThis,
+      cwd: top.path,
+    }).run();
+    if (run.exitCode !== 0) throw new ExitError('git', run);
+    return run.stdout.trim();
+  };
+  await git('init', '--quiet', '--initial-branch=main');
+  await git('commit', '--quiet', '--allow-empty', '-m', 'first');
+  const first = await git('rev-parse', 'HEAD');
+  await git('commit', '--quiet', '--allow-empty', '-m', 'second');
+  const second = await git('rev-parse', 'HEAD');
+  await git('commit', '--quiet', '--allow-empty', '-m', 'third');
+  const third = await git('rev-parse', 'HEAD');
   // The remote has seen only the first commit.
-  git('update-ref', 'refs/remotes/origin/main', first);
+  await git('update-ref', 'refs/remotes/origin/main', first);
   const none = '0'.repeat(first.length);
   class Records extends Step<Push> {
     readonly name = 'records';
@@ -145,7 +159,12 @@ test('commitMsg: a step sees the message in the file without the comment lines o
   // Arrange
   await using top = await new TemporaryFiles().directory('testing-');
   const environment = isolatedEnvironment(top.path);
-  execFileSync('git', ['init', '--quiet'], { cwd: top.path, env: environment });
+  const init = await new Command('git', ['init', '--quiet'], {
+    env: environment,
+    clock: globalThis,
+    cwd: top.path,
+  }).run();
+  if (init.exitCode !== 0) throw new ExitError('git init', init);
   const file = join(top.path, 'COMMIT_EDITMSG');
   await writeFile(
     file,
