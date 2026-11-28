@@ -9,3 +9,4 @@ export { CostAndLatency } from './cost-and-latency.ts';
 export { Verdicts } from './verdicts.ts';
 export { TestsMoved } from './tests-moved.ts';
 export { Trend } from './trend.ts';
+export { Influence } from './influence.ts';

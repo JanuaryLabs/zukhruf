@@ -3,12 +3,11 @@ import {
   Line,
   type Primitive,
   type RunLog,
-  type Sample,
   type Section,
   Table,
 } from '../index.ts';
 import { plain, withEnds, withKept } from './data-tables.ts';
-import { type Numbers, measure } from './part.ts';
+import { type Numbers, barSlice, measure } from './part.ts';
 import type { Score, Slice } from './summary.ts';
 
 // Where do the scores go over the runs? One line for each score over the
@@ -61,32 +60,20 @@ export class Trend<Answer, C> implements Section {
       const whole = {
         label: score.name,
         name: score.name,
-        of: (): boolean => true,
+        keeps: (): boolean => true,
       };
-      const on = score.bar?.slice;
-      if (on === undefined) return [whole];
-      const [sliceName, key] = on;
-      const slice = slices.find(({ name }) => name === sliceName);
-      if (slice === undefined)
-        throw new RangeError(
-          `The bar of ${score.name} reads the slice "${sliceName}", and the slices are: ${slices.map(({ name }) => name).join(', ')}`,
-        );
-      return [
-        whole,
-        {
-          label: `${score.name} · ${sliceName} = ${key}`,
-          name: score.name,
-          of: (sample: Sample<Answer, C>) => slice.key(sample) === key,
-        },
-      ];
+      const onSlice = barSlice(score, slices);
+      return onSlice === undefined
+        ? [whole]
+        : [whole, { ...onSlice, name: score.name }];
     });
     const runs = logs.map((log) => ({
       id: log.info.id,
       createdAt: log.info.createdAt,
       // A test that only some runs have counts in each run that has it.
       tests: new Set(log.samples.map(({ test }) => test)).size,
-      numbers: lines.map(({ name, of }) =>
-        measure(log, log.samples.filter(of), name, bootstrap),
+      numbers: lines.map(({ name, keeps }) =>
+        measure(log, log.samples.filter(keeps), name, bootstrap),
       ),
     }));
     this.claim = Trend.#claim(

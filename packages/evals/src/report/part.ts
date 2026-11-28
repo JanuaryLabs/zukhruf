@@ -1,6 +1,7 @@
 import type { BootstrapInterval } from '@zukhruf/statistics';
 
 import { type Bootstrap, type Ends, RunLog, type Sample } from '../index.ts';
+import type { Score, Slice } from './summary.ts';
 
 // The value and the interval of one score on some samples; a score with no
 // value there has no interval, and the interval says how many resamples it
@@ -46,5 +47,33 @@ export function measure<Answer, C>(
       high: interval?.high ?? Number.NaN,
     },
     interval,
+  };
+}
+
+// The row of a score's bar on a slice, as Summary, Trend and Influence read
+// it (#6413): the slice that the bar names, the label of its row, such as
+// "values_precision · page = offers", and whether a sample has the bar's key.
+// A bar on no slice reads the whole run and has none. A bar on a slice that
+// the caller did not pass is a RangeError.
+export function barSlice<Answer, C>(
+  score: Score,
+  slices: readonly Slice<Answer, C>[],
+):
+  | {
+      readonly label: string;
+      readonly keeps: (sample: Sample<Answer, C>) => boolean;
+    }
+  | undefined {
+  const on = score.bar?.slice;
+  if (on === undefined) return undefined;
+  const [sliceName, key] = on;
+  const slice = slices.find(({ name }) => name === sliceName);
+  if (slice === undefined)
+    throw new RangeError(
+      `The bar of ${score.name} reads the slice "${sliceName}", and the slices are: ${slices.map(({ name }) => name).join(', ')}`,
+    );
+  return {
+    label: `${score.name} · ${sliceName} = ${key}`,
+    keeps: (sample) => slice.key(sample) === key,
   };
 }
