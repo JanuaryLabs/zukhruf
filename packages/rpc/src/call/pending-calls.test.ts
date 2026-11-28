@@ -12,7 +12,13 @@ import { watch } from '../testing/watch.ts';
 
 interface Request {
   id: string;
+  /** A value for the port to clone, or to refuse. */
+  value?: unknown;
 }
+
+/** The error that a worker's port throws for a value that the structured clone refuses. */
+const isDataCloneError = (error: unknown) =>
+  error instanceof DOMException && error.name === 'DataCloneError';
 
 /** A thread that reports each message of the tests that it hears, and answers none. */
 const recorder = `
@@ -202,6 +208,50 @@ describe('A call taken out of the table', () => {
         undefined,
         'A later answer must find nothing',
       );
+    } finally {
+      await link.close();
+    }
+  });
+});
+
+describe('A call whose request the channel refuses', () => {
+  test('rejects with the refusal and leaves the table, when it is added and when it goes again after an update, and nothing of it goes out', async (t) => {
+    // Arrange: an open connection to a thread that records what it hears, and one call on it.
+    await using threads = threadConnector<Request>(recorder);
+    const { link, calls } = pendingOver(threads);
+    void calls.add('open', { id: 'open' }, 'resend');
+    await untilAborted(once(link, 'connected'), t.signal);
+    const kept = calls.add('kept', { id: 'kept' }, 'resend');
+
+    try {
+      // Act
+      const added = calls.add(
+        'added',
+        { id: 'added', value: new WeakMap() },
+        'resend',
+      );
+      calls.update('kept', { id: 'kept', value: new WeakMap() });
+      calls.send('kept');
+
+      // Assert
+      await assert.rejects(added, isDataCloneError);
+      await assert.rejects(kept, isDataCloneError);
+      assert.equal(
+        calls.take('added'),
+        undefined,
+        'A refused add must leave the table',
+      );
+      assert.equal(
+        calls.take('kept'),
+        undefined,
+        'A refused send must leave the table',
+      );
+      const thread = threads.threads[0];
+      assert.ok(thread, 'The call must open the connection');
+      assert.deepEqual(await heardBy(link, thread, t.signal), [
+        { id: 'open' },
+        { id: 'kept' },
+      ]);
     } finally {
       await link.close();
     }

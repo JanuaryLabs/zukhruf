@@ -94,15 +94,6 @@ export class EngineThread {
       this.#exited.open(exit);
       if (this.#phase.kind === 'serving') host.lost(this);
     });
-    // The link is lost at the thread's exit, and also while the thread runs:
-    // @zukhruf/rpc reports a message that the port cannot clone as a loss.
-    // Either way the thread is lost now, before a caller can reach it again,
-    // and one that still runs is ended, since the host no longer reaches it.
-    this.#link.on('disconnected', () => {
-      if (this.#phase.kind !== 'serving') return;
-      host.lost(this);
-      void this.#worker.terminate();
-    });
   }
 
   /** How the thread ended, once it has. */

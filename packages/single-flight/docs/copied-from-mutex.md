@@ -95,6 +95,7 @@ The test of an exhausted epoch in `coordinator/flight-coordinator.test.ts` is a 
 **`lock-stores/socket/socket-connection.test.ts` → `connection/socket-connection.test.ts`.**
 Only the import paths and the prefix of the Windows pipe differ.
 The test "a line that is not JSON closes the connection, and a send after it fails with ConnectionClosedError" is a copy too (backlog #4984). Only the prefix of the temporary folder and the prefix of the Windows pipe differ.
+The test "a message that JSON cannot encode throws its TypeError at the send, writes nothing, and the next message arrives" is a copy too (backlog #6336). Only the prefix of the temporary folder and the prefix of the Windows pipe differ.
 
 **`lock-stores/socket/socket-supervision.test.ts` → `connection/socket-supervision.test.ts`, three tests.**
 The group "A process whose supervisor connects over a socket" runs the supervisor of `@zukhruf/rpc` over each package's own `SocketConnection` (backlog #4668). Only the prefix of the temporary folder and the prefix of the Windows pipe differ. The stand-in tests of the supervisor, and the test of a replacement connection that this package had (now "a replacement is ref'd while a hold is out"), are in `@zukhruf/rpc` now, with the supervisor (backlog #2520).

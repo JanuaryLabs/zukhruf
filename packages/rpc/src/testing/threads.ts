@@ -123,9 +123,8 @@ export function startAsker(
 ): Promise<NodeProcess> {
   return new NodeCommand(
     `
-		import { promisify } from 'node:util';
 		import * as rpc from ${JSON.stringify(rpcUrl.href)};
-		const channel = new rpc.ProcessChannelConnection(promisify(process.send).bind(process), { tag: ${JSON.stringify(tag)} });
+		const channel = new rpc.ProcessChannelConnection(process.send.bind(process), { tag: ${JSON.stringify(tag)} });
 		const client = new rpc.Client(new rpc.ConnectionSupervisor({ connect: async () => channel }), {
 			errors: new rpc.ErrorCodec([]),
 			answers: ${answers},

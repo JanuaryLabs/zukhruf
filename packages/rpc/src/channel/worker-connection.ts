@@ -20,14 +20,18 @@ export class WorkerConnection<
     this.listen();
   }
 
-  async send(message: Outgoing): Promise<void> {
+  /** `postMessage` throws a `DataCloneError` for a value that it cannot clone, and sends nothing. */
+  send(message: Outgoing): Promise<void> {
     // A stopped worker drops messages without an error; its thread id is -1 from then on.
     if (this.#worker.threadId === -1) {
-      throw new ConnectionClosedError({
-        cause: new Error('The worker thread has exited.'),
-      });
+      return Promise.reject(
+        new ConnectionClosedError({
+          cause: new Error('The worker thread has exited.'),
+        }),
+      );
     }
     this.#worker.postMessage(this.envelope.wrap(message));
+    return Promise.resolve();
   }
 
   /** The running worker already keeps its starting thread alive. */

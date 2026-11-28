@@ -92,4 +92,42 @@ describe('Socket connection', () => {
       server.close();
     }
   });
+
+  test('a message that JSON cannot encode throws its TypeError at the send, writes nothing, and the next message arrives', async (t) => {
+    // Arrange: a connection whose peer the test reads.
+    await using directory = await new TemporaryFiles().directory('flights-');
+    const socketPath =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\single-flight-test-${randomUUID()}`
+        : join(directory.path, 'peer.sock');
+    const accepted = Promise.withResolvers<Socket>();
+    const server = createServer((peer) => accepted.resolve(peer));
+    server.listen(socketPath);
+    await once(server, 'listening');
+    const socket = connect(socketPath);
+    await once(socket, 'connect');
+    const connection = new SocketConnection<{ n: number | bigint }>(socket);
+    const peer = await untilAborted(accepted.promise, t.signal);
+    let received = '';
+    const lineRead = Promise.withResolvers<void>();
+    peer.on('data', (chunk: Buffer) => {
+      received += chunk.toString();
+      if (received.includes('\n')) lineRead.resolve();
+    });
+
+    try {
+      // Act
+      const refused = () => connection.send({ n: 1n });
+
+      // Assert
+      assert.throws(refused, TypeError);
+      await connection.send({ n: 2 });
+      await untilAborted(lineRead.promise, t.signal);
+      assert.equal(received, '{"n":2}\n');
+    } finally {
+      peer.destroy();
+      socket.destroy();
+      server.close();
+    }
+  });
 });

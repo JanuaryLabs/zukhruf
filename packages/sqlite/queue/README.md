@@ -105,7 +105,7 @@ send to { to: 'ada@example.com' }
 - The errors keep their class and their fields. An error of `node:sqlite` keeps `code`, `errcode` and `errstr`, so `sqliteResultCode` reads it as on the main thread.
 - With no `error` listener on the host, the engine behaves as with no listener: for example, a stop that fails to fail a worker's jobs warns the process with `ZUKHRUF_SQLITE_QUEUE_STOP_FAIL_UNHEARD`. Each process warning of the thread is emitted again on the host, under the host's flags.
 - A thread that ends outside a stop, for example out of memory, is started again after 1 s, then 2 s, doubling up to 30 s, on the queue's clock, as pg-boss reconnects (`db.js:129-178`). Each attempt that fails emits `error`. A call that was in flight rejects with `ConnectionLostError` of `@zukhruf/rpc` and is not sent again: a `send` may have committed, as a lost Postgres commit may. A call made during the restart waits for the attempt, and gets its error when it fails. The new thread starts with the last options of `start()` and registers each `work()` again, under the ids that `work()` gave, so `offWork(name, { id })` still finds it. The registered workers fetch at once, as pg-boss fetches when its listener comes back.
-- A value that the structured clone refuses, such as a `WeakMap`, cannot cross. The call rejects with `ConnectionLostError`, and the thread is started again.
+- A value that the structured clone refuses, such as a `WeakMap`, cannot cross. The call rejects with the port's `DataCloneError`, and the same thread answers the next call.
 - A host that `node --eval` started cannot start the thread: the thread takes the host's `--input-type`, which Node allows only for `--eval`. Start the host from a file.
 
 ## Notify queues

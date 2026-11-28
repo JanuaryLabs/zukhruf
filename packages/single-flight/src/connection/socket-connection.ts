@@ -48,9 +48,18 @@ export class SocketConnection<Outgoing>
     socket.once('close', () => this.emit('close'));
   }
 
-  async send(message: Outgoing): Promise<void> {
+  /**
+   * Encodes `message` at once: a value that JSON cannot encode, such as a
+   * BigInt or a cycle, throws its `TypeError` here, and nothing is written
+   * (rpc ADR 0005).
+   */
+  send(message: Outgoing): Promise<void> {
+    return this.#writeLine(jsonLine(message));
+  }
+
+  async #writeLine(line: string): Promise<void> {
     try {
-      await this.#write(jsonLine(message));
+      await this.#write(line);
     } catch (error) {
       // The write that meets the closed peer fails with EPIPE, and each write after it with ERR_STREAM_DESTROYED.
       if (isErrno(error, 'EPIPE') || isErrno(error, 'ERR_STREAM_DESTROYED')) {

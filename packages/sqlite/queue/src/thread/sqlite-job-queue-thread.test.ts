@@ -441,13 +441,14 @@ describe('SqliteJobQueueThread', () => {
       }),
   );
 
-  it('goes on after a call with a value that the port cannot clone', async (t) => {
-    // Arrange
+  it("rejects a call with a value that the port cannot clone with the port's DataCloneError, and the same thread answers the next call", async (t) => {
+    // Arrange: a restart would wait its backoff of 1 s on this clock, which never moves.
     await using dir = await new TemporaryFiles().directory('sqlite-queue-');
     await using queue = new SqliteJobQueueThread({
       path: join(dir.path, 'queue.db'),
       schedule: false,
       supervise: false,
+      clock: new TestClock('2026-01-01T00:00:00.000Z'),
     });
     await queue.start();
     await queue.createQueue('jobs');
@@ -457,7 +458,11 @@ describe('SqliteJobQueueThread', () => {
       queue.send('jobs', { map: new WeakMap() }),
       t.signal,
     );
-    await assert.rejects(refused, Error);
+    await assert.rejects(
+      refused,
+      (error) =>
+        error instanceof DOMException && error.name === 'DataCloneError',
+    );
     const next = await untilAborted(queue.send('jobs', { n: 2 }), t.signal);
 
     // Assert

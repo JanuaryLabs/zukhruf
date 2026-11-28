@@ -1,5 +1,6 @@
 import type { ConnectionSupervisor } from '../connection/connection-supervisor.ts';
 import type { ErrorCodec } from '../error/error-codec.ts';
+import { RemoteSerializationError } from '../error/remote-serialization-error.ts';
 import { ServerWarning } from '../error/server-warning.ts';
 import type { Methods, ParamChecks } from './methods.ts';
 import {
@@ -54,7 +55,12 @@ export class Server<Local extends Methods<Local>> {
     link.open();
   }
 
-  /** A send that does not reach the link drops the answer: the caller is gone, and nobody waits for it. */
+  /**
+   * A send that does not reach the link drops the answer: the caller is
+   * gone, and nobody waits for it. An answer that the channel refuses goes
+   * as a `RemoteSerializationError` in its place, with the refusal as its
+   * cause, so the caller does not wait for ever (rpc ADR 0005).
+   */
   async #answer(link: ConnectionSupervisor<RpcMessage>, request: RpcRequest) {
     let response: RpcMessage;
     try {
@@ -62,7 +68,16 @@ export class Server<Local extends Methods<Local>> {
     } catch (error) {
       response = { id: request.id, error: this.#errors.encode(error) };
     }
-    link.send(response);
+    try {
+      link.send(response);
+    } catch (refusal) {
+      link.send({
+        id: request.id,
+        error: this.#errors.encode(
+          new RemoteSerializationError({ cause: refusal }),
+        ),
+      });
+    }
   }
 
   async #run(notification: RpcNotification) {
