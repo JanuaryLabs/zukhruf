@@ -24,10 +24,12 @@ import {
   MissingError,
   PersistentWriteAheadLog,
   RollbackJournal,
+  SQLITE_BUSY,
   UnavailableError,
   UnchangedJournal,
   WriteAheadLog,
   open,
+  sqliteResultCode,
 } from './index.ts';
 import { scratchDirectory } from './testing/scratch-directory.ts';
 
@@ -508,12 +510,14 @@ async function holdWriteLock(path: string, milliseconds: number) {
 
 // The child opens the database with the given expression (it can use open,
 // the journals, and DatabaseSync of node:sqlite), runs the statement that
-// takes the lock, holds it for the given time, and then ends the transaction.
+// takes the lock, holds it for the given time, and then ends the transaction
+// with the ending statement.
 async function holdLock(
   path: string,
   milliseconds: number,
   opening: string,
   statement: string,
+  ending = 'COMMIT',
 ) {
   const index = new URL('./index.ts', import.meta.url).href;
   const child = spawn(
@@ -527,7 +531,7 @@ async function holdLock(
       owner.exec(${JSON.stringify(statement)});
       owner.prepare('SELECT count(*) FROM sqlite_schema').get();
       process.stdout.write('locked\\n');
-      setTimeout(() => { owner.exec('COMMIT'); owner.close(); }, ${milliseconds});`,
+      setTimeout(() => { owner.exec(${JSON.stringify(ending)}); owner.close(); }, ${milliseconds});`,
     ],
     { stdio: ['ignore', 'pipe', 'inherit'] },
   );
@@ -576,6 +580,80 @@ test('with timeout 0, an owner fails at once on the write lock of another progra
     await once(other, 'exit');
   }
 });
+
+// Another owner that opens the same new file holds its write lock while its
+// WAL step writes the header. A connection of node:sqlite in the rollback
+// journal holds that lock with BEGIN IMMEDIATE, for as long as the test needs.
+// It rolls back, so the file stays empty and the owner under test writes its
+// header, with its own page size.
+async function holdWriteLockOfNewFile(path: string, milliseconds: number) {
+  return holdLock(
+    path,
+    milliseconds,
+    `new DatabaseSync(${JSON.stringify(path)})`,
+    'BEGIN IMMEDIATE',
+    'ROLLBACK',
+  );
+}
+
+void test.each(
+  [
+    ['WriteAheadLog', () => new WriteAheadLog({ pageSize: 32768 })],
+    [
+      'PersistentWriteAheadLog',
+      () => new PersistentWriteAheadLog({ pageSize: 32768 }),
+    ],
+  ] as const,
+  ([name, journal]) =>
+    test(`${name}: an owner of a new file waits out the write lock of another owner, and gets a write-ahead log with its page size`, async () => {
+      await using dir = await scratchDirectory();
+      const path = join(dir.path, 'notes.sqlite');
+      const other = await holdWriteLockOfNewFile(path, 1000);
+      try {
+        const started = performance.now();
+        using owner = open(path, { journal: journal() });
+
+        assert.ok(performance.now() - started >= 700, 'the owner did not wait');
+        owner.exec('CREATE TABLE notes (title TEXT)');
+        assert.deepEqual(
+          {
+            journal: owner.prepare('PRAGMA journal_mode').get()?.journal_mode,
+            pageSize: owner.prepare('PRAGMA page_size').get()?.page_size,
+          },
+          { journal: 'wal', pageSize: 32768 },
+        );
+      } finally {
+        await once(other, 'exit');
+      }
+    }),
+);
+
+void test.each(
+  journals.flatMap(([name, journal]) =>
+    [0, 300].map((timeout) => [name, journal, timeout] as const),
+  ),
+  ([name, journal, timeout]) =>
+    test(`${name} with timeout ${timeout}: an owner of a new file fails with SQLITE_BUSY once the timeout has passed, while another owner holds the write lock`, async () => {
+      await using dir = await scratchDirectory();
+      const path = join(dir.path, 'notes.sqlite');
+      const other = await holdWriteLockOfNewFile(path, 1500);
+      try {
+        const started = performance.now();
+
+        assert.throws(
+          () => open(path, { journal: journal(), timeout }),
+          (error: unknown) => {
+            assert.equal(sqliteResultCode(error)?.code, SQLITE_BUSY);
+            return true;
+          },
+        );
+        const waited = performance.now() - started;
+        assert.ok(waited >= timeout * 0.8, `the owner waited ${waited} ms`);
+      } finally {
+        await once(other, 'exit');
+      }
+    }),
+);
 
 void test.each([':memory:', '', 'file::memory:?cache=shared'], (path) =>
   test(`a database in memory has no file, so it gets no journal, and works: ${JSON.stringify(path)}`, () => {
