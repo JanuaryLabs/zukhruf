@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { once } from 'node:events';
@@ -11,12 +10,11 @@ import type { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 
 import { untilAborted } from '@zukhruf/async';
 import { Docker, type EngineApi } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { NodeCommand } from '@zukhruf/process';
+import { Command, ExitError, NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 import { DockerTestbed, forLogMessage } from '@zukhruf/testing/docker';
 
@@ -182,15 +180,12 @@ async function droppableSshEngine() {
     await new TemporaryFiles().directory('zukhruf-sshd-'),
   );
   const key = join(directory.path, 'id_ed25519');
-  await promisify(execFile)('ssh-keygen', [
-    '-q',
-    '-t',
-    'ed25519',
-    '-N',
-    '',
-    '-f',
-    key,
-  ]);
+  const keygen = await new Command(
+    'ssh-keygen',
+    ['-q', '-t', 'ed25519', '-N', '', '-f', key],
+    { env: process.env, clock: globalThis },
+  ).run();
+  if (keygen.exitCode !== 0) throw new ExitError('ssh-keygen', keygen);
   const service = stack.use(
     await new DockerTestbed({ environment: process.env }).serve(
       {
@@ -596,7 +591,7 @@ test('the tokens increase after docker container prune', async (t) => {
   );
 
   // Act: an operator prunes the containers of the namespace that do not run.
-  await promisify(execFile)(
+  const prune = await new Command(
     'docker',
     [
       'container',
@@ -605,8 +600,10 @@ test('the tokens increase after docker container prune', async (t) => {
       '--filter',
       `label=${namespaceLabel}=${fixture.namespace}`,
     ],
-    { signal: t.signal },
-  );
+    { env: process.env, clock: globalThis },
+  ).run({ signal: t.signal });
+  if (prune.exitCode !== 0)
+    throw new ExitError('docker container prune', prune);
   const second = await mutex.acquire(
     'report:daily',
     async (lease) => lease.token.value,
@@ -1179,7 +1176,8 @@ test('a rung left by a killed test process is removed by the run’s reaper afte
   let namespace: string | undefined;
   try {
     // Act: the test process dies while it holds the key, and the run ends.
-    const run = await promisify(execFile)(
+    // The run fails, as its test process kills itself, so its end is not checked.
+    const run = await new Command(
       process.execPath,
       [
         '--test',
@@ -1187,7 +1185,6 @@ test('a rung left by a killed test process is removed by the run’s reaper afte
         file,
       ],
       {
-        timeout: 150_000,
         env: {
           ...process.env,
           XDG_STATE_HOME: join(directory.path, 'state'),
@@ -1197,8 +1194,9 @@ test('a rung left by a killed test process is removed by the run’s reaper afte
           ZUKHRUF_TESTING_RUN_ID: undefined,
           ZUKHRUF_TESTING_RUN_DIR: undefined,
         },
+        clock: globalThis,
       },
-    ).catch((error: { stdout?: string; stderr?: string }) => error);
+    ).run({ signal: t.signal });
     const location = await readFile(statePath, 'utf8').catch(() => {
       throw new Error(
         `The test process did not take the key:\n${run.stdout}\n${run.stderr}`,

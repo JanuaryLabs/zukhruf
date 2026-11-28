@@ -1,18 +1,14 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { chmod, readFile, readdir, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { describe } from 'node:test';
 
-import { Latch, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
-import { NodeCommand } from '@zukhruf/process';
+import { Command, ExitError, NodeCommand } from '@zukhruf/process';
 import { UnavailableError } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 
@@ -117,8 +113,8 @@ void test.each(stores, (store) => {
         await using directory = await new TemporaryFiles().directory(
           'mutex-test-',
         );
-        const shell = spawn(
-          'sh',
+        await using shell = await new Command(
+          '/bin/sh',
           [
             '-c',
             `"${process.execPath}" --input-type=module --eval "$SOURCE" & exec sleep 1000`,
@@ -128,38 +124,41 @@ void test.each(stores, (store) => {
               ...process.env,
               SOURCE: callerSource(store, directory.path),
             },
-            stdio: ['ignore', 'pipe', 'inherit'],
+            clock: globalThis,
           },
-        );
-        try {
-          const holding = new Latch<{ pid: number }>();
-          createInterface({ input: shell.stdout }).on('line', (line) => {
-            const message = JSON.parse(line);
-            if (message.type === 'holding') holding.open(message);
-          });
-          // The holder must take the key.
-          const holder = await untilAborted(holding.wait(), t.signal);
-          process.kill(holder.pid, 'SIGKILL');
-          await waitFor(
-            () =>
-              assert.ok(
-                execFileSync('ps', ['-o', 'stat=', '-p', String(holder.pid)], {
-                  encoding: 'utf8',
-                }).startsWith('Z'),
-                'The killed holder must stay a zombie',
-              ),
-            { signal: t.signal },
-          );
-
-          // Act
-          const result = await takeOnce(store, directory.path, t.signal);
-
-          // Assert: a zombie runs no code, so its key is free.
-          assert.equal(result, 'got it');
-        } finally {
-          shell.kill('SIGKILL');
-          await once(shell, 'close');
+        ).start({ stdin: 'ignore', stderr: 'inherit', signal: t.signal });
+        let holder: { pid: number } | undefined;
+        for await (const line of shell.lines()) {
+          const message = JSON.parse(line);
+          if (message.type === 'holding') {
+            holder = message;
+            break;
+          }
         }
+        assert.ok(holder, 'The holder must take the key');
+        const { pid } = holder;
+        process.kill(pid, 'SIGKILL');
+        await waitFor(
+          async () => {
+            const ps = await new Command(
+              'ps',
+              ['-o', 'stat=', '-p', String(pid)],
+              { env: process.env, clock: globalThis },
+            ).run({ signal: t.signal });
+            if (ps.exitCode !== 0) throw new ExitError('ps', ps);
+            assert.ok(
+              ps.stdout.startsWith('Z'),
+              'The killed holder must stay a zombie',
+            );
+          },
+          { signal: t.signal },
+        );
+
+        // Act
+        const result = await takeOnce(store, directory.path, t.signal);
+
+        // Assert: a zombie runs no code, so its key is free.
+        assert.equal(result, 'got it');
       },
     );
 

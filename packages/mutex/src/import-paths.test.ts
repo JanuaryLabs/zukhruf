@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 
 import { test } from '@zukhruf/parameterized-test';
+import { Command, ExitError } from '@zukhruf/process';
 
 /**
  * A consumer imports the package by its name, so these tests do too: a child
@@ -10,12 +9,13 @@ import { test } from '@zukhruf/parameterized-test';
  * installed copy resolves it.
  */
 const run = async (source: string): Promise<unknown> => {
-  const { stdout } = await promisify(execFile)(process.execPath, [
-    '--input-type=module',
-    '--eval',
-    source,
-  ]);
-  return JSON.parse(stdout);
+  const node = await new Command(
+    process.execPath,
+    ['--input-type=module', '--eval', source],
+    { env: process.env, clock: globalThis },
+  ).run();
+  if (node.exitCode !== 0) throw new ExitError('node --eval', node);
+  return JSON.parse(node.stdout);
 };
 
 const exportsOf = (path: string) =>
