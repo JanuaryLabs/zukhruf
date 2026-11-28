@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { HttpServer } from '@zukhruf/testing/http';
+import { TcpEndpoint } from '@zukhruf/net';
+import { HttpServer } from '@zukhruf/net/http';
 
 import type { HubOptions } from '../dependencies/datasets.ts';
 import { AbsTaskRetrieval } from './retrieval.ts';
@@ -46,15 +47,15 @@ async function hub(): Promise<{
   [Symbol.asyncDispose](): Promise<void>;
 }> {
   const requests: string[] = [];
-  const server = await new HttpServer().start((request, response) => {
+  const server = await new HttpServer((request, response) => {
     requests.push(request.url ?? '');
     response.statusCode = 404;
     response.end('Not found');
-  });
+  }).serve(new TcpEndpoint());
   return {
     origin: server.origin,
     requests: () => [...requests],
-    [Symbol.asyncDispose]: () => server.cleanup(),
+    [Symbol.asyncDispose]: () => server.close(),
   };
 }
 

@@ -4,8 +4,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { TcpEndpoint } from '@zukhruf/net';
+import { HttpServer } from '@zukhruf/net/http';
 import { test } from '@zukhruf/parameterized-test';
-import { HttpServer } from '@zukhruf/testing/http';
 
 import { AbsTaskRetrieval } from '../../abstasks/retrieval.ts';
 import { TaskMetadata } from '../../abstasks/task-metadata.ts';
@@ -427,7 +428,7 @@ const subwordExpected: {
 async function tinyHub() {
   const bytes = readFileSync(join(SUBWORD_FOLDER, 'tiny-tokenizer.json'));
   const path = `/${subwordExpected.tiny_repository}/resolve/main/tokenizer.json`;
-  const server = await new HttpServer().start((request, response) => {
+  const server = await new HttpServer((request, response) => {
     if (request.url !== path) {
       response.statusCode = 404;
       response.end('Entry not found');
@@ -439,7 +440,7 @@ async function tinyHub() {
     );
     response.setHeader('X-Linked-Etag', `"${hash('sha256', bytes)}"`);
     response.end(request.method === 'HEAD' ? undefined : bytes);
-  });
+  }).serve(new TcpEndpoint());
   return server;
 }
 

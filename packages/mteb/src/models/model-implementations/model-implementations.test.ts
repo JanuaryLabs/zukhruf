@@ -7,7 +7,8 @@ import { test } from 'node:test';
 import type { EmbeddingModelV4 } from '@ai-sdk/provider';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { HttpServer } from '@zukhruf/testing/http';
+import { TcpEndpoint } from '@zukhruf/net';
+import { HttpServer } from '@zukhruf/net/http';
 
 import { ResultCache } from '../../cache/result-cache.ts';
 import { evaluate } from '../../evaluate.ts';
@@ -55,15 +56,15 @@ async function hub(): Promise<{
   readonly origin: string;
   [Symbol.asyncDispose](): Promise<void>;
 }> {
-  const server = await new HttpServer().start((request, response) => {
+  const server = await new HttpServer((request, response) => {
     const path = /\/resolve\/[0-9a-f]+\/(.+)$/u.exec(request.url ?? '')?.[1];
     const file = path === undefined ? undefined : FILES[path];
     response.statusCode = file === undefined ? 404 : 200;
     response.end(file ?? 'Not found');
-  });
+  }).serve(new TcpEndpoint());
   return {
     origin: server.origin,
-    [Symbol.asyncDispose]: () => server.cleanup(),
+    [Symbol.asyncDispose]: () => server.close(),
   };
 }
 

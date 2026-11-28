@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { TcpEndpoint } from '@zukhruf/net';
+import { HttpServer } from '@zukhruf/net/http';
 import { test } from '@zukhruf/parameterized-test';
-import { HttpServer } from '@zukhruf/testing/http';
 
 import { ArguAna } from './argu-ana-retrieval.ts';
 import { SCIDOCS } from './scidocs-retrieval.ts';
@@ -66,7 +67,7 @@ async function hub(): Promise<{
   [Symbol.asyncDispose](): Promise<void>;
 }> {
   const requests: string[] = [];
-  const server = await new HttpServer().start((request, response) => {
+  const server = await new HttpServer((request, response) => {
     requests.push(request.url ?? '');
     const match =
       /^\/datasets\/mteb\/arguana\/resolve\/c22ab2a51041ffd869aaddef7af8d8215647e41a\/(.+)$/u.exec(
@@ -75,11 +76,11 @@ async function hub(): Promise<{
     const file = match?.[1] === undefined ? undefined : FILES[match[1]];
     response.statusCode = file === undefined ? 404 : 200;
     response.end(file ?? 'Not found');
-  });
+  }).serve(new TcpEndpoint());
   return {
     origin: server.origin,
     requests: () => [...requests],
-    [Symbol.asyncDispose]: () => server.cleanup(),
+    [Symbol.asyncDispose]: () => server.close(),
   };
 }
 
