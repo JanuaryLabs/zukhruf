@@ -76,6 +76,53 @@ test('the passages without a value for the field, absent or null, are one group,
   assert.deepEqual(ids(results), ['absent', 'vault']);
 });
 
+test('with nullPolicy expand each passage without a value for the field, absent or null, is its own group, as the nullPolicy=expand of Solr', async () => {
+  // Arrange: a list fused from papers with a DOI and label sections without.
+  const collapse = new Collapse({
+    field: 'metadata.doi',
+    nullPolicy: 'expand',
+  });
+
+  // Act
+  const results = await collapse.postprocess([
+    scored('paper-body', 'pmc', 0.9, { doi: '10.1/a' }),
+    scored('label-dosage', 'dailymed', 0.8),
+    scored('paper-abstract', 'pubmed', 0.7, { doi: '10.1/a' }),
+    scored('label-renal', 'dailymed', 0.6, { doi: null }),
+    scored('old-record', 'pubmed', 0.5),
+    scored('other-paper', 'pmc', 0.4, { doi: '10.1/b' }),
+  ]);
+
+  // Assert: the second passage of 10.1/a goes; every passage without a DOI
+  // stays, in the order of the list.
+  assert.deepEqual(ids(results), [
+    'paper-body',
+    'label-dosage',
+    'label-renal',
+    'old-record',
+    'other-paper',
+  ]);
+});
+
+test('with nullPolicy collapse the passages without a value are one group of size passages', async () => {
+  // Arrange
+  const collapse = new Collapse({
+    field: 'metadata.doi',
+    size: 2,
+    nullPolicy: 'collapse',
+  });
+
+  // Act
+  const results = await collapse.postprocess([
+    scored('first', 'a', 0.9),
+    scored('second', 'b', 0.8, { doi: null }),
+    scored('third', 'c', 0.7),
+  ]);
+
+  // Assert
+  assert.deepEqual(ids(results), ['first', 'second']);
+});
+
 test('of passages with equal scores the one first in the list is kept and comes first', async () => {
   // Arrange
   const collapse = new Collapse();

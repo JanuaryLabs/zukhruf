@@ -523,6 +523,15 @@ export const liveSource = new Collapse<Passage<Label>>({ field: 'source' }); // 
 export const liveField = new Collapse<Passage<Label>>({
   field: 'metadata.year',
 });
+// The passages without a value collapse to one group or expand to one each;
+// Solr's third policy, ignore, is not offered (ADR 0025).
+export const expandNulls = new Collapse<Passage<Label>>({
+  field: 'metadata.year',
+  nullPolicy: 'expand',
+});
+export const ignoreNulls = new Collapse({
+  nullPolicy: 'ignore', // TS2322
+});
 export const collapsed: Of<StoredPassage<Label>> = new PostprocessingRetriever({
   retriever: keyword,
   postprocessors: [

@@ -10,6 +10,13 @@ type Options<F extends string> = {
   readonly field: F;
   /** How many passages each value keeps: 1 when absent. */
   readonly size?: number;
+  /**
+   * What a passage without a value for the field (absent or null) is, as
+   * Solr's `nullPolicy`: `'collapse'` (when absent) puts them in one group,
+   * of which `size` passages stay; `'expand'` makes each its own group, so
+   * each stays.
+   */
+  readonly nullPolicy?: 'collapse' | 'expand';
 };
 
 /**
@@ -35,8 +42,12 @@ type Arguments<P extends Passage, F extends string> = [P] extends [
  * passages lack does not compile: neither in the constructor with a type
  * argument `P`, nor in `postprocess`, which takes only passages that have the
  * field `F` (ADR 0015). The passages without a value for the field (absent
- * or null) are one group, as Elasticsearch groups a missing value under the
- * key null (ADR 0008, the proposed amendment of 2026-11-23).
+ * or null) are one group, as Elasticsearch and OpenSearch put a hit without
+ * a value in the group null (their grouping collectors; their docs do not
+ * say). With `nullPolicy: 'expand'` each is its own group, as Solr's
+ * `nullPolicy=expand` and as Vespa keeps a hit without a value: a list fused
+ * from sources where only some passages carry the field keeps every
+ * passage without it (ADR 0025).
  *
  * A Collapse is a `Postprocessor<P>` for every passage type that has its
  * field, but it declares no `implements`: TypeScript defers the check of `F`
@@ -49,6 +60,7 @@ export class Collapse<
 > {
   readonly #field: string;
   readonly #size: number;
+  readonly #expandNulls: boolean;
 
   // `NoInfer`: TypeScript cannot read `P` back from a field name, so `P` is
   // the type argument, or `StoredPassage` when there is none; `F` is the
@@ -56,6 +68,7 @@ export class Collapse<
   constructor(...[options]: Arguments<NoInfer<P>, F>) {
     this.#field = options?.field ?? 'source';
     this.#size = options?.size ?? 1;
+    this.#expandNulls = options?.nullPolicy === 'expand';
   }
 
   async postprocess<I extends RankedPassage<P>>(
@@ -68,6 +81,7 @@ export class Collapse<
     const kept = new Map<unknown, number>();
     return passages.filter(({ passage }) => {
       const key = this.#value(passage) ?? null;
+      if (key === null && this.#expandNulls) return true;
       const count = kept.get(key) ?? 0;
       kept.set(key, count + 1);
       return count < this.#size;
