@@ -1,0 +1,53 @@
+{
+  "name": "@zukhruf/chaos",
+  "version": "0.8.70",
+  "description": "Faults between a client of a test and a real server: a Proxy that a Server of @zukhruf/net serves forwards each connection to its upstream through toxics, such as a latency, a partition, a reset, or a stall after a count of bytes. After Toxiproxy.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JanuaryLabs/zukhruf",
+    "directory": "packages/chaos"
+  },
+  "bugs": {
+    "url": "https://github.com/JanuaryLabs/zukhruf/issues"
+  },
+  "homepage": "https://github.com/JanuaryLabs/zukhruf/tree/main/packages/chaos#readme",
+  "keywords": [
+    "chaos",
+    "fault-injection",
+    "toxiproxy",
+    "proxy",
+    "tcp",
+    "latency",
+    "partition",
+    "network",
+    "testing"
+  ],
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@zukhruf/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/spec/**",
+    "!**/*.tsbuildinfo",
+    "!**/*.test.*"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@zukhruf/async": "^0.8.70",
+    "@zukhruf/net": "^0.8.70"
+  },
+  "devDependencies": {
+    "@sinonjs/fake-timers": "15.5.0",
+    "@zukhruf/parameterized-test": "^0.8.70"
+  }
+}

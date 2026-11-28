@@ -1,6 +1,6 @@
 # @zukhruf/chaos
 
-> **In build (backlog #6078).** The API on paper was approved on 2026-11-28, and there is no code yet. Each decision is an accepted ADR, and each detail that the review decided is in [Decided in the review](#decided-in-the-review).
+> **In build (backlog #6078).** The API on paper was approved on 2026-11-28, and it is built as the paper shows, with `Link.signal` added on 2026-11-28 ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)); no consumer has moved yet. Each decision is an accepted ADR, and each detail that the review decided is in [Decided in the review](#decided-in-the-review).
 
 Put faults between a client of a test and a real server. A `Proxy` forwards each connection to its upstream, the real server. A `Server` of `@zukhruf/net` serves it on a free port, and the client connects to that port in place of the server's. `proxy.add(toxic)` puts a fault on one stream of each connection, also of each connection that is open: a latency, a partition, a reset, a stall after a count of bytes, a side that vanishes. The model is [Toxiproxy](https://github.com/Shopify/toxiproxy), in the process of the test ([ADR 0001](./docs/adr/0001-a-tool-package-on-net-holds-the-faults-that-a-proxy-injects-between-a-client-and-a-real-server.md)).
 
@@ -76,17 +76,19 @@ Declare the proxy before the serving. `await using` then closes the serving firs
 `Toxic` is an interface. A host writes its own toxic with `stream` and `pipe(chunks, link)`: `pipe` takes the chunks of one stream of one connection and gives the chunks that reach the other side.
 
 ```ts
+import { once } from 'node:events';
+
 import type { Link, Toxic } from '@zukhruf/chaos';
 
 /** Drops every chunk after the first. */
 class FirstChunkOnly implements Toxic {
   readonly stream = 'downstream';
-  async *pipe(chunks: AsyncIterable<Buffer>, _link: Link) {
+  async *pipe(chunks: AsyncIterable<Buffer>, { signal }: Link) {
     for await (const chunk of chunks) {
       yield chunk;
       break;
     }
-    await new Promise(() => {});
+    if (!signal.aborted) await once(signal, 'abort');
   }
 }
 ```
@@ -94,6 +96,7 @@ class FirstChunkOnly implements Toxic {
 - The end of `chunks` goes to the other side after the last chunk that `pipe` gave. A `pipe` that never returns holds the end.
 - An error of the sending socket is a throw of `chunks`. A `pipe` that does not catch it ends the connection.
 - `link.clock` is the clock of the proxy. `link.reset()` ends both sockets with a TCP reset. `link.close()` destroys both sockets.
+- `link.signal` aborts at the removal of the toxic, and at the disposal of the proxy, as Toxiproxy's `stub.Interrupt`. `chunks` then ends, and `pipe` gives what it holds at once and returns. Each chunk that `pipe` did not take goes on. A `pipe` that ignores the signal holds its stream after the removal ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)).
 
 ## Errors
 
@@ -146,6 +149,12 @@ export type Stream = 'upstream' | 'downstream';
 /** What a toxic gets for one stream of one connection. */
 export interface Link {
   readonly clock: Clock;
+  /**
+   * Aborts at the removal of the toxic, and at the disposal of the proxy
+   * (Toxiproxy's `stub.Interrupt`): `chunks` then ends, `pipe` gives what it
+   * holds at once and returns, and each chunk that it did not take goes on.
+   */
+  readonly signal: AbortSignal;
   /** Ends both sockets with a TCP reset. */
   reset(): void;
   /** Destroys both sockets. */
