@@ -7,7 +7,7 @@ Decision-makers: Ezz set the rule ("we shall never import test files"), refused 
 Under ADR 0030, each store's `<store>.contract.test.ts` called functions from `src/testing/contract/*.ts`, and those functions registered the tests. Thus a test file imported its tests from modules that were not test files. Two facts of node:test made this a problem:
 
 - node:test runs files at the same time, and in each file it runs the top-level tests one after another (node 26, `internal/test_runner/utils` `parseCommandLine`: a child process has concurrency 1, and the runner has `--test-concurrency`, else `true`). Thus the nine groups of a store ran in sequence. To run them at once, a store file had to schedule them itself, for example with `describe` and a concurrency from `docker.info()`. Ezz rejected that wrapper.
-- node:test reports each case under the module that called `test()`. In the full run of 2026-11-27 (suites-4), the modules of `src/testing/contract/` held 542 of the 955 cases of the mutex, and their summed time was about 1,570 of 2,476 s.
+- node:test reports each case under the module that called `test()`. In the full run of 2026-11-27 (suites-4), the modules of `src/testing/contract/` held 624 of the 955 cases of the mutex, and their summed time was 1,585 of 2,476 s.
 
 ## Decision
 
