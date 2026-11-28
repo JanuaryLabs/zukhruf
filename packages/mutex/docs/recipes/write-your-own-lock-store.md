@@ -190,7 +190,7 @@ export const { subject, sharing, threadSharing, disk } = sharedByDirectory(
 );
 ```
 
-Then add the subject to the rows of each group test file in `src/lock-stores/` whose claim your store keeps. Every store goes in `holder-check.test.ts`: in its `lastPlusOne` rows when its next token is the last + 1, else beside `dockerEngine`, with the reason. A store whose fixture keeps its token counter goes in `durable-tokens.test.ts`, and a store whose keys live in one database of a server goes in `databases.test.ts`:
+Then add the subject to the rows of each group test file in `src/lock-stores/` whose claim your store keeps. Every store goes in `holder-check.test.ts`: in its `lastPlusOne` rows when its next token is the last + 1, else beside `dockerEngine`, with the reason. A store whose fixture keeps its token counter goes in `durable-tokens.test.ts`, and a store whose keys live in one database of a server goes in `databases.test.ts`. A host lock store, whose locks are files in its directory, goes in the `onDisk` rows of `on-disk.test.ts`, and in its `passiveLooks` rows when a look reads and writes nothing:
 
 ```ts
 // src/lock-stores/durable-tokens.test.ts
@@ -207,11 +207,9 @@ The groups that have not moved to a test file of their own yet are still functio
 ```ts
 // src/lock-stores/directory/directory-lock-store.contract.test.ts
 import { lockStore } from '../../testing/contract/lock-store.ts';
-import { onDisk, passiveLooks } from '../../testing/contract/on-disk.ts';
 import { processes } from '../../testing/contract/processes.ts';
 import { threads } from '../../testing/contract/threads.ts';
 import {
-  disk,
   sharing,
   subject,
   threadSharing,
@@ -220,8 +218,6 @@ import {
 lockStore(subject);
 processes(subject, sharing);
 threads(subject, threadSharing);
-onDisk(subject, disk);
-passiveLooks(subject, disk, sharing);
 ```
 
 A call that does not compile is a capability that your store does not have. When your store does not call a function, write the reason in a comment beside the calls. Tests of the rules that only your store has go in its other test files. See [ADR 0030](../adr/0030-each-lock-store-runs-the-lock-store-contract-from-its-own-tests-and-a-capability-is-a-typed-parameter.md).

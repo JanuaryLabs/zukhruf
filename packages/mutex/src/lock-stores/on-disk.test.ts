@@ -6,12 +6,25 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 
-import { NetworkDirectoryError } from '../../lock-stores/file-system/index.ts';
-import { Mutex } from '../../mutex/mutex.ts';
-import { mountAs, networkFileSystems, onLinux } from '../network-mount.ts';
-import { outcome } from '../outcome.ts';
-import { holderSource } from './peers.ts';
-import type { Host, OnDisk, SharedByProcesses, Subject } from './subject.ts';
+import { Mutex } from '../mutex/mutex.ts';
+import { holderSource } from '../testing/contract/peers.ts';
+import type {
+  Host,
+  OnDisk,
+  SharedByProcesses,
+  Subject,
+} from '../testing/contract/subject.ts';
+import {
+  mountAs,
+  networkFileSystems,
+  onLinux,
+} from '../testing/network-mount.ts';
+import { outcome } from '../testing/outcome.ts';
+import * as lockFile from '../testing/subjects/lock-file.ts';
+import * as socket from '../testing/subjects/socket.ts';
+import * as sqlite from '../testing/subjects/sqlite.ts';
+import * as ticketQueueFile from '../testing/subjects/ticket-queue-file.ts';
+import { NetworkDirectoryError } from './file-system/index.ts';
 
 /** Each file under `directory` with its inode, size and change time, so that any write shows. */
 async function filesIn(directory: string): Promise<string[]> {
@@ -32,10 +45,7 @@ async function filesIn(directory: string): Promise<string[]> {
 }
 
 /** A host lock store: its locks are files in its directory. */
-export function onDisk<H extends Host>(
-  store: Subject<H>,
-  disk: OnDisk<H>,
-): void {
+function onDisk<H extends Host>(store: Subject<H>, disk: OnDisk<H>): void {
   describe('A lock directory on a network file system', () => {
     void test.each(networkFileSystems, ([fileSystem, type]) =>
       test(
@@ -175,7 +185,7 @@ export function onDisk<H extends Host>(
 }
 
 /** A host lock store whose look reads and writes nothing. */
-export function passiveLooks<H extends Host>(
+function passiveLooks<H extends Host>(
   store: Subject<H>,
   disk: OnDisk<H>,
   sharing: SharedByProcesses<H>,
@@ -227,3 +237,14 @@ export function passiveLooks<H extends Host>(
     });
   });
 }
+
+// The host lock stores, whose locks are files in their directory. Each test
+// opens its own directory, so the stores run at the same time.
+describe('On disk', { concurrency: true }, () => {
+  for (const store of [lockFile, ticketQueueFile, socket, sqlite])
+    onDisk(store.subject, store.disk);
+  // Not SocketStore: a look that finds no leader campaigns to lead, and a
+  // campaign makes the directory and writes the term.
+  for (const store of [lockFile, ticketQueueFile, sqlite])
+    passiveLooks(store.subject, store.disk, store.sharing);
+});
