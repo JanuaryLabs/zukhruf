@@ -5,11 +5,25 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 import { untilAborted } from '@zukhruf/async';
 import { describe, test } from '@zukhruf/parameterized-test';
 
-import { Modes } from '../../mutex/acquire-modes/modes.ts';
-import { Mutex } from '../../mutex/mutex.ts';
-import { startThread, threadSource } from './peers.ts';
-import type { Host, SharedByThreads, Subject } from './subject.ts';
-import { roundsFor } from './window.ts';
+import { Modes } from '../mutex/acquire-modes/modes.ts';
+import { Mutex } from '../mutex/mutex.ts';
+import { startThread, threadSource } from '../testing/contract/peers.ts';
+import type {
+  Host,
+  SharedByThreads,
+  Subject,
+} from '../testing/contract/subject.ts';
+import { roundsFor } from '../testing/contract/window.ts';
+import * as dockerEngine from '../testing/subjects/docker-engine.ts';
+import * as lockFile from '../testing/subjects/lock-file.ts';
+import * as mariadb from '../testing/subjects/mariadb.ts';
+import * as mysql from '../testing/subjects/mysql.ts';
+import * as postgres from '../testing/subjects/postgres.ts';
+import * as socket from '../testing/subjects/socket.ts';
+import * as sqlite from '../testing/subjects/sqlite.ts';
+import * as sqlserver from '../testing/subjects/sqlserver.ts';
+import * as thread from '../testing/subjects/thread.ts';
+import * as ticketQueueFile from '../testing/subjects/ticket-queue-file.ts';
 
 /**
  * Four threads, this one and three workers, each add 1 to a shared counter
@@ -86,7 +100,7 @@ async function incrementFromFourThreads<H extends Host>(
 }
 
 /** A store whose worker threads share its locks. */
-export function threads<H extends Host>(
+function threads<H extends Host>(
   store: Subject<H>,
   sharing: SharedByThreads<H>,
 ): void {
@@ -237,3 +251,22 @@ export function threads<H extends Host>(
     });
   });
 }
+
+// The stores whose worker threads share their locks: all but MemoryStore and
+// IpcStore. Each test opens its own fixture, so the stores run at the same
+// time.
+describe('Threads', { concurrency: true }, () => {
+  for (const store of [
+    dockerEngine,
+    lockFile,
+    ticketQueueFile,
+    mariadb,
+    mysql,
+    postgres,
+    socket,
+    sqlite,
+    sqlserver,
+    thread,
+  ])
+    threads(store.subject, store.threadSharing);
+});
