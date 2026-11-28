@@ -1,11 +1,8 @@
-import { execFile } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-
-const execFileAsync = promisify(execFile);
+import { Command, ExitError } from '@zukhruf/process';
 
 // A package that `npm pack` makes offline from its source, a temp folder in
 // `top`, into `top/tarballs`, so that an install of it reaches no registry.
@@ -35,7 +32,7 @@ export async function probeTarball(
       },
     },
   );
-  await execFileAsync(
+  const pack = await new Command(
     'npm',
     [
       'pack',
@@ -45,7 +42,8 @@ export async function probeTarball(
       '--no-audit',
       '--no-fund',
     ],
-    { cwd: source.path, env: environment },
-  );
+    { env: environment, clock: globalThis, cwd: source.path },
+  ).run();
+  if (pack.exitCode !== 0) throw new ExitError('npm pack', pack);
   return `file:${join(tarballs, `${name}-${version}.tgz`)}`;
 }

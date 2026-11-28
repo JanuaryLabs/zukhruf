@@ -1,17 +1,14 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { repository } from './testing/pre-commit-repository.ts';
 import { toolPackages } from './testing/tool-packages.ts';
-
-const execFileAsync = promisify(execFile);
 
 // An Nx workspace in the repo with four projects: frontend depends on backend,
 // and other and backend-e2e depend on nothing. backend's `openapi` target is a
@@ -392,8 +389,15 @@ writeFileSync('git-init.log', 'ran\\n');
     'git-init.log\n',
     'The hook must stage the output of the target in the commit',
   );
-  const inTask = async (...args: string[]) =>
-    (await execFileAsync('git', args, { cwd: taskRepo })).stdout.trim();
+  const inTask = async (...args: string[]) => {
+    const run = await new Command('git', args, {
+      env: process.env,
+      clock: globalThis,
+      cwd: taskRepo,
+    }).run();
+    if (run.exitCode !== 0) throw new ExitError('git', run);
+    return run.stdout.trim();
+  };
   assert.equal(
     await inTask('config', '--local', 'probe.owner'),
     'task',

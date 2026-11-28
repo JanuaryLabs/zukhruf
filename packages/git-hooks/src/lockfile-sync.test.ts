@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { repository } from './testing/pre-commit-repository.ts';
 
@@ -15,8 +15,8 @@ await preCommit([new LockfileSync()]);
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
 // npm writes the lockfile of the repo. A workspace needs no registry.
-function lock(root: string) {
-  execFileSync(
+async function lock(root: string) {
+  const run = await new Command(
     'npm',
     [
       'install',
@@ -26,8 +26,9 @@ function lock(root: string) {
       '--no-fund',
       '--offline',
     ],
-    { cwd: root },
-  );
+    { env: process.env, clock: globalThis, cwd: root },
+  ).run();
+  if (run.exitCode !== 0) throw new ExitError('npm install', run);
 }
 
 // An npm workspace with one package, packages/a, and the lockfile that npm
@@ -49,7 +50,7 @@ async function workspace(root: string) {
     json({ name: 'a', version: '1.0.0' }),
   );
   await repo.write('.gitignore', 'node_modules\n');
-  lock(root);
+  await lock(root);
   await repo.git('add', '.');
   await repo.git('commit', '--no-verify', '--quiet', '-m', 'base');
   return repo;
@@ -133,7 +134,7 @@ test('a commit of package.json alone through git commit --only is stopped when i
     'packages/b/package.json',
     json({ name: 'b', version: '1.0.0' }),
   );
-  lock(repo.root);
+  await lock(repo.root);
 
   // Act
   const result = await repo.commitWith(
@@ -165,7 +166,7 @@ test('a new workspace package that another one depends on, with its lockfile ent
     'packages/a/package.json',
     json({ name: 'a', version: '1.0.0', dependencies: { b: '*' } }),
   );
-  lock(repo.root);
+  await lock(repo.root);
   await repo.git('add', '.');
 
   // Act
