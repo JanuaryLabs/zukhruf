@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir } from 'node:fs/promises';
@@ -7,11 +6,11 @@ import { type Socket, createServer } from 'node:net';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { setImmediate as nextMacrotask } from 'node:timers/promises';
-import { promisify } from 'node:util';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import { untilAborted } from '@zukhruf/async';
+import { Command, ExitError } from '@zukhruf/process';
 import { AuthenticationError, OpenChannelError } from '@zukhruf/ssh';
 import { KeyError } from '@zukhruf/ssh/knownhosts';
 
@@ -33,7 +32,6 @@ import {
   runScenario,
 } from './testing/scenario.ts';
 
-const run = promisify(execFile);
 const engine = await engineForSshd();
 const skip = skipWithout(engine);
 
@@ -214,7 +212,12 @@ describe('the SSH connection of an ssh:// host', () => {
       // Arrange
       await using sshd = await startEngineSshd(engineVariables(ready(engine)));
       const refused = join(sshd.directory, 'refused_ed25519');
-      await run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', refused]);
+      const keygen = await new Command(
+        'ssh-keygen',
+        ['-q', '-t', 'ed25519', '-N', '', '-f', refused],
+        { env: process.env, clock: globalThis },
+      ).run();
+      if (keygen.exitCode !== 0) throw new ExitError('ssh-keygen', keygen);
       const sshFlags = await clientFlags(sshd, { identityFile: refused });
 
       // Act

@@ -1,18 +1,15 @@
 import assert from 'node:assert/strict';
-import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { type Server, type Socket, createServer } from 'node:net';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { untilAborted } from '@zukhruf/async';
 import { isErrno } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { type Sshd, startSshd } from './testing/sshd.ts';
 
-const run = promisify(execFile);
 const noSshd = process.platform === 'win32' ? 'Windows has no sshd' : false;
 
 /** A command that writes nothing and ends when sshd closes its stdin. */
@@ -25,15 +22,15 @@ interface Owner extends AsyncDisposable {
 
 /**
  * Starts src/testing/owner.ts, which holds a session that runs `command` and a
- * channel dialed to `address`, and waits until it is ready. Disposal kills it
- * if it still runs.
+ * channel dialed to `address`, and waits until it prints `ready` as its first
+ * line. Disposal kills it with SIGKILL if it still runs.
  */
 async function startOwner(
   sshd: Sshd,
   address: string,
   command: string,
 ): Promise<Owner> {
-  const child = spawn(
+  const started = await new Command(
     process.execPath,
     [
       new URL('testing/owner.ts', import.meta.url).pathname,
@@ -42,40 +39,24 @@ async function startOwner(
       address,
       command,
     ],
-    { stdio: ['ignore', 'pipe', 'inherit'] },
-  );
-  const exited = once(child, 'exit');
+    { name: 'owner', env: process.env, clock: globalThis },
+  ).start({ stdin: 'ignore', stderr: 'inherit', ready: { line: 'ready' } });
   const owner: Owner = {
-    pid: pidOf(child),
-    kill: () => child.kill('SIGKILL'),
+    pid: started.pid,
+    kill: () => started.signal('SIGKILL'),
     async [Symbol.asyncDispose]() {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGKILL');
-      }
-      await exited;
+      started.signal('SIGKILL');
+      await started[Symbol.asyncDispose]();
     },
   };
-  const lines = createInterface({ input: child.stdout! })[
-    Symbol.asyncIterator
-  ]();
-  const first = await Promise.race([
-    lines.next(),
-    exited.then(([code, signal]) => {
-      throw new Error(
-        `The owner exited before it was ready: ${String(code ?? signal)}`,
-      );
-    }),
-  ]).catch(async (error: unknown) => {
+  try {
+    const first = await started.lines()[Symbol.asyncIterator]().next();
+    assert.deepEqual(first, { done: false, value: 'ready' });
+  } catch (error) {
     await owner[Symbol.asyncDispose]();
     throw error;
-  });
-  assert.deepEqual(first, { done: false, value: 'ready' });
+  }
   return owner;
-}
-
-function pidOf(child: ChildProcess): number {
-  if (child.pid === undefined) throw new Error('The owner did not start.');
-  return child.pid;
 }
 
 interface Listener extends AsyncDisposable {
@@ -135,9 +116,13 @@ function commandOn(path: string): string {
 
 /** Each process below `pid` in the process tree, from a ps listing that macOS and Linux procps both give. */
 async function descendantsOf(pid: number): Promise<number[]> {
-  const { stdout } = await run('ps', ['-A', '-o', 'pid=,ppid=']);
+  const listed = await new Command('ps', ['-A', '-o', 'pid=,ppid='], {
+    env: process.env,
+    clock: globalThis,
+  }).run();
+  if (listed.exitCode !== 0) throw new ExitError('ps', listed);
   const children = new Map<number, number[]>();
-  for (const line of stdout.trim().split('\n')) {
+  for (const line of listed.stdout.trim().split('\n')) {
     const [child, parent] = line.trim().split(/\s+/).map(Number);
     if (child === undefined || parent === undefined) continue;
     children.set(parent, [...(children.get(parent) ?? []), child]);

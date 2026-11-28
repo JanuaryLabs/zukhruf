@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { appendFile, readFile } from 'node:fs/promises';
 import { type Server, type Socket, connect, createServer } from 'node:net';
@@ -7,9 +6,10 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate as nextMacrotask } from 'node:timers/promises';
-import { promisify } from 'node:util';
 
 import { createClock } from '@sinonjs/fake-timers';
+
+import { Command, ExitError } from '@zukhruf/process';
 
 import {
   AuthenticationError,
@@ -21,7 +21,6 @@ import {
 import { startSilentServer } from './testing/silent-server.ts';
 import { startSshd } from './testing/sshd.ts';
 
-const run = promisify(execFile);
 const noSshd = process.platform === 'win32' ? 'Windows has no sshd' : false;
 
 test(
@@ -92,7 +91,15 @@ test(
     // Arrange
     await using sshd = await startSshd();
     const otherKey = join(sshd.directory, 'id_other');
-    await run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', otherKey]);
+    const keygen = await new Command(
+      'ssh-keygen',
+      ['-q', '-t', 'ed25519', '-N', '', '-f', otherKey],
+      {
+        env: process.env,
+        clock: globalThis,
+      },
+    ).run();
+    if (keygen.exitCode !== 0) throw new ExitError('ssh-keygen', keygen);
     const key = PrivateKey.parse(await readFile(otherKey));
 
     // Act
@@ -120,15 +127,15 @@ test(
     // Arrange
     await using sshd = await startSshd();
     const file = join(sshd.directory, 'id_encrypted');
-    await run('ssh-keygen', [
-      '-q',
-      '-t',
-      'ed25519',
-      '-N',
-      'secret',
-      '-f',
-      file,
-    ]);
+    const keygen = await new Command(
+      'ssh-keygen',
+      ['-q', '-t', 'ed25519', '-N', 'secret', '-f', file],
+      {
+        env: process.env,
+        clock: globalThis,
+      },
+    ).run();
+    if (keygen.exitCode !== 0) throw new ExitError('ssh-keygen', keygen);
     const publicKey = PublicKey.parseAuthorizedKey(
       await readFile(`${file}.pub`, 'utf8'),
     ).key;
@@ -153,15 +160,15 @@ test(
     // Arrange
     await using sshd = await startSshd();
     const file = join(sshd.directory, 'id_encrypted');
-    await run('ssh-keygen', [
-      '-q',
-      '-t',
-      'ed25519',
-      '-N',
-      'secret',
-      '-f',
-      file,
-    ]);
+    const keygen = await new Command(
+      'ssh-keygen',
+      ['-q', '-t', 'ed25519', '-N', 'secret', '-f', file],
+      {
+        env: process.env,
+        clock: globalThis,
+      },
+    ).run();
+    if (keygen.exitCode !== 0) throw new ExitError('ssh-keygen', keygen);
     // sshd reads authorized_keys at each login; the package only reads it.
     await appendFile(
       join(sshd.directory, 'authorized_keys'),
@@ -189,17 +196,15 @@ test(
     // Arrange
     await using sshd = await startSshd();
     const file = join(sshd.directory, 'id_rsa');
-    await run('ssh-keygen', [
-      '-q',
-      '-t',
-      'rsa',
-      '-b',
-      '3072',
-      '-N',
-      '',
-      '-f',
-      file,
-    ]);
+    const keygen = await new Command(
+      'ssh-keygen',
+      ['-q', '-t', 'rsa', '-b', '3072', '-N', '', '-f', file],
+      {
+        env: process.env,
+        clock: globalThis,
+      },
+    ).run();
+    if (keygen.exitCode !== 0) throw new ExitError('ssh-keygen', keygen);
     // sshd reads authorized_keys at each login; the package only reads it.
     await appendFile(
       join(sshd.directory, 'authorized_keys'),

@@ -1,11 +1,7 @@
-import { execFile, spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-
-const run = promisify(execFile);
+import { Command, ExitError } from '@zukhruf/process';
 
 export interface SshAgent extends AsyncDisposable {
   /** The socket where the agent listens. */
@@ -36,15 +32,34 @@ export async function startSshAgent(
     parent: '/tmp',
   });
   const socket = join(directory.path, 'agent.sock');
-  const child = spawn('ssh-agent', ['-D', '-a', socket], {
-    stdio: ['ignore', 'pipe', 'inherit'],
-    env: { PATH: process.env['PATH'] ?? '', ...options.environment },
-  });
-  // ssh-agent prints SSH_AUTH_SOCK once it listens on the socket.
-  await once(child.stdout, 'data');
   const env = { ...process.env, SSH_AUTH_SOCK: socket };
+  const run = async (
+    file: string,
+    args: readonly string[],
+    environment: NodeJS.ProcessEnv,
+  ) => {
+    const ran = await new Command(file, args, {
+      env: environment,
+      clock: globalThis,
+    }).run();
+    if (ran.exitCode !== 0) throw new ExitError(file, ran);
+    return ran;
+  };
+  // ssh-agent prints SSH_AUTH_SOCK once it listens on the socket.
+  const agent = await new Command('ssh-agent', ['-D', '-a', socket], {
+    env: { PATH: process.env['PATH'] ?? '', ...options.environment },
+    clock: globalThis,
+  }).start({
+    stdin: 'ignore',
+    stderr: 'inherit',
+    ready: { line: /^SSH_AUTH_SOCK=/ },
+  });
   const fingerprint = async (keyFile: string): Promise<string> => {
-    const { stdout } = await run('ssh-keygen', ['-l', '-f', keyFile]);
+    const { stdout } = await run(
+      'ssh-keygen',
+      ['-l', '-f', keyFile],
+      process.env,
+    );
     return stdout.split(' ')[1] ?? '';
   };
   return {
@@ -52,40 +67,29 @@ export async function startSshAgent(
     directory: directory.path,
     async generateKey(name, type = 'ed25519') {
       const file = join(directory.path, name);
-      await run('ssh-keygen', [
-        '-q',
-        '-t',
-        type,
-        '-N',
-        '',
-        '-C',
-        name,
-        '-f',
-        file,
-      ]);
+      await run(
+        'ssh-keygen',
+        ['-q', '-t', type, '-N', '', '-C', name, '-f', file],
+        process.env,
+      );
       return file;
     },
     async sshAdd(args) {
-      await run('ssh-add', args, { env });
+      await run('ssh-add', args, env);
     },
     async listed() {
-      try {
-        const { stdout } = await run('ssh-add', ['-l'], { env });
-        return stdout.trim().split('\n');
-      } catch (error) {
-        if (Error.isError(error) && 'code' in error && error.code === 1) {
-          return [];
-        }
-        throw error;
-      }
+      const listing = await new Command('ssh-add', ['-l'], {
+        env,
+        clock: globalThis,
+      }).run();
+      // ssh-add -l exits with 1 when the agent has no identities.
+      if (listing.exitCode === 1) return [];
+      if (listing.exitCode !== 0) throw new ExitError('ssh-add', listing);
+      return listing.stdout.trim().split('\n');
     },
     fingerprint,
     async [Symbol.asyncDispose]() {
-      if (child.exitCode === null && child.signalCode === null) {
-        const exited = once(child, 'exit');
-        child.kill('SIGTERM');
-        await exited;
-      }
+      await agent[Symbol.asyncDispose]();
       await directory[Symbol.asyncDispose]();
     },
   };

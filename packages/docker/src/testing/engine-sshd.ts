@@ -1,26 +1,24 @@
-import { execFile } from 'node:child_process';
 import { realpath, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
-import { promisify } from 'node:util';
+
+import { Command, ExitError } from '@zukhruf/process';
 
 import { localEngineSocket } from './local-engine.ts';
 import { type Sshd, startSshd } from './sshd.ts';
-
-const run = promisify(execFile);
 
 /** The ssh:// host of the tests: the `Host` that the ssh_config of `clientFlags` names. */
 export const SSH_HOST = 'ssh://engine';
 
 async function dockerCliDirectory(): Promise<string | undefined> {
-  try {
-    const { stdout } = await run('sh', ['-c', 'command -v docker']);
-    return dirname(await realpath(stdout.trim()));
-  } catch (error) {
-    // `command -v` exits with 1 when it finds no docker.
-    if (Reflect.get(Object(error), 'code') === 1) return undefined;
-    throw error;
-  }
+  const found = await new Command('sh', ['-c', 'command -v docker'], {
+    env: process.env,
+    clock: globalThis,
+  }).run();
+  // `command -v` exits with 1 when it finds no docker.
+  if (found.exitCode === 1) return undefined;
+  if (found.exitCode !== 0) throw new ExitError('command -v docker', found);
+  return dirname(await realpath(found.stdout.trim()));
 }
 
 /** The local engine socket and the docker CLI directory that an sshd of the tests gives its sessions. */

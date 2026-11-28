@@ -1,15 +1,12 @@
-import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { type Server, type Socket, createServer } from 'node:net';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { PrivateKey, PublicKey } from '../index.ts';
-
-const run = promisify(execFile);
 
 /** How one `ssh` run ended. */
 export interface SshRun {
@@ -60,9 +57,14 @@ export async function startSshClientRig(
     const hostKeyFile = join(directory.path, 'host_ed25519');
     const userKeyFile = join(directory.path, 'id_ed25519');
     await Promise.all(
-      [hostKeyFile, userKeyFile].map((file) =>
-        run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', file]),
-      ),
+      [hostKeyFile, userKeyFile].map(async (file) => {
+        const keygen = await new Command(
+          'ssh-keygen',
+          ['-q', '-t', 'ed25519', '-N', '', '-f', file],
+          { env: process.env, clock: globalThis },
+        ).run();
+        if (keygen.exitCode !== 0) throw new ExitError('ssh-keygen', keygen);
+      }),
     );
     const hostKey = PrivateKey.parse(await readFile(hostKeyFile));
     const { key: userKey } = PublicKey.parseAuthorizedKey(
@@ -119,22 +121,18 @@ export async function startSshClientRig(
           ...command,
         ];
         const [file, ...fileArgs] = options.terminal ? underScript(argv) : argv;
-        const child = spawn(file ?? 'ssh', fileArgs, {
+        const ssh = await new Command(file ?? 'ssh', fileArgs, {
           env: { PATH: process.env['PATH'], ...options.env },
-          stdio: [options.terminal ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-        });
-        const stdout: Buffer[] = [];
-        const stderr: Buffer[] = [];
-        child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk));
-        child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk));
-        const closed = Promise.withResolvers<number | null>();
-        child.once('close', closed.resolve);
-        child.stdin?.end(options.input);
-        const code = await closed.promise;
+          clock: globalThis,
+        }).run(
+          options.terminal || options.input === undefined
+            ? {}
+            : { input: options.input },
+        );
         return {
-          code,
-          stdout: Buffer.concat(stdout).toString(),
-          stderr: Buffer.concat(stderr).toString(),
+          code: ssh.exitCode ?? null,
+          stdout: ssh.stdout,
+          stderr: ssh.stderr,
         };
       },
       handled,

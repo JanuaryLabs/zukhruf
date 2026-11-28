@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
-import { type ChildProcess, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { access, readFile } from 'node:fs/promises';
 import { type Server, type Socket, createServer } from 'node:net';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { type Duplex, Readable, finished } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
@@ -16,6 +14,7 @@ import { createClock } from '@sinonjs/fake-timers';
 
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
+import { Command, type Process } from '@zukhruf/process';
 
 import { ControlClient, ControlMaster } from './control.ts';
 import {
@@ -162,18 +161,18 @@ function commandOn(path: string): string {
 }
 
 interface ChildClient extends AsyncDisposable {
-  readonly child: ChildProcess;
+  readonly process: Process;
   /** The lines that the child printed. */
   readonly lines: AsyncIterator<string>;
 }
 
-/** Starts src/testing/control-client.ts. Disposal kills it if it still runs. */
-function startClient(
+/** Starts src/testing/control-client.ts. Disposal kills it with SIGKILL if it still runs. */
+async function startClient(
   mode: 'dial' | 'session' | 'output',
   path: string,
   argument: string,
-): ChildClient {
-  const child = spawn(
+): Promise<ChildClient> {
+  const started = await new Command(
     process.execPath,
     [
       new URL('testing/control-client.ts', import.meta.url).pathname,
@@ -181,17 +180,14 @@ function startClient(
       path,
       argument,
     ],
-    { stdio: ['ignore', 'pipe', 'inherit'] },
-  );
-  const exited = once(child, 'exit');
+    { name: 'control-client', env: process.env, clock: globalThis },
+  ).start({ stdin: 'ignore', stderr: 'inherit' });
   return {
-    child,
-    lines: createInterface({ input: child.stdout! })[Symbol.asyncIterator](),
+    process: started,
+    lines: started.lines()[Symbol.asyncIterator](),
     async [Symbol.asyncDispose]() {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGKILL');
-      }
-      await exited;
+      started.signal('SIGKILL');
+      await started[Symbol.asyncDispose]();
     },
   };
 }
@@ -208,7 +204,7 @@ test(
       socket.resume();
       accepted.resolve(socket);
     });
-    await using client = startClient(
+    await using client = await startClient(
       'dial',
       shared.master.path,
       remote.address,
@@ -221,7 +217,7 @@ test(
     const closed = once(dialed, 'close', { signal: t.signal });
 
     // Act
-    client.child.kill('SIGKILL');
+    client.process.signal('SIGKILL');
 
     // Assert
     await closed;
@@ -243,7 +239,7 @@ test(
         running.resolve(socket);
       },
     );
-    await using client = startClient(
+    await using client = await startClient(
       'session',
       shared.master.path,
       commandOn(commands.address),
@@ -256,7 +252,7 @@ test(
     const ended = once(command, 'close', { signal: t.signal });
 
     // Act
-    client.child.kill('SIGKILL');
+    client.process.signal('SIGKILL');
 
     // Assert
     await ended;
@@ -357,7 +353,7 @@ test(
     await using shared = await share(sshd);
 
     // Act
-    await using client = startClient(
+    await using client = await startClient(
       'output',
       shared.master.path,
       'printf hello',
@@ -365,9 +361,9 @@ test(
 
     // Assert
     const output = await client.lines.next();
-    const [code] = await once(client.child, 'exit', { signal: t.signal });
+    const end = await untilAborted(client.process.ended, t.signal);
     assert.deepEqual(output, { done: false, value: 'hello' });
-    assert.equal(code, 0);
+    assert.deepEqual(end, { exitCode: 0 });
   },
 );
 

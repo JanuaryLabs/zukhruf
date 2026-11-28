@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { chmod, mkdir } from 'node:fs/promises';
 import { IncomingMessage, Server } from 'node:http';
@@ -7,6 +6,7 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 
 import {
   ConnectionFailedError,
@@ -45,11 +45,11 @@ describe('Docker.connect() refuses an engine it cannot use', () => {
     });
   });
 
-  test('a socket file that a killed engine left behind is a ConnectionFailedError', async () => {
+  test('a socket file that a killed engine left behind is a ConnectionFailedError', async (t) => {
     // Arrange
     await using scratch = await new TemporaryFiles().directory('docker-test-');
     const socketPath = join(scratch.path, 'stale.sock');
-    const listener = spawn(
+    const listener = new Command(
       process.execPath,
       [
         '--input-type=module',
@@ -57,36 +57,34 @@ describe('Docker.connect() refuses an engine it cannot use', () => {
         `import { createServer } from 'node:net';
 createServer().listen(${JSON.stringify(socketPath)}, () => console.log('listening'));`,
       ],
-      { stdio: ['ignore', 'pipe', 'inherit'] },
+      { name: 'listener', env: process.env, clock: globalThis },
     );
-    try {
-      await new Promise<void>((resolve) =>
-        listener.stdout.once('data', () => resolve()),
+    await using listening = await listener.start({
+      stdin: 'ignore',
+      stderr: 'inherit',
+      ready: { line: 'listening' },
+      signal: t.signal,
+    });
+    listening.signal('SIGKILL');
+    await listening.ended;
+
+    // Act
+    const connecting = Docker.connect({
+      clock: globalThis,
+      host: `unix://${socketPath}`,
+    });
+
+    // Assert
+    await assert.rejects(connecting, (error: unknown) => {
+      assert.ok(error instanceof ConnectionFailedError);
+      assert.equal(error.host, `unix://${socketPath}`);
+      assert.equal(
+        error.message,
+        `Cannot connect to the engine at unix://${socketPath}.`,
       );
-      const exited = new Promise((resolve) => listener.once('exit', resolve));
-      listener.kill('SIGKILL');
-      await exited;
-
-      // Act
-      const connecting = Docker.connect({
-        clock: globalThis,
-        host: `unix://${socketPath}`,
-      });
-
-      // Assert
-      await assert.rejects(connecting, (error: unknown) => {
-        assert.ok(error instanceof ConnectionFailedError);
-        assert.equal(error.host, `unix://${socketPath}`);
-        assert.equal(
-          error.message,
-          `Cannot connect to the engine at unix://${socketPath}.`,
-        );
-        assert.equal(Reflect.get(Object(error.cause), 'code'), 'ECONNREFUSED');
-        return true;
-      });
-    } finally {
-      listener.kill('SIGKILL');
-    }
+      assert.equal(Reflect.get(Object(error.cause), 'code'), 'ECONNREFUSED');
+      return true;
+    });
   });
 
   test(

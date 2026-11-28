@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { describe, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 
 import {
   ContainerNotFoundError,
@@ -312,40 +311,31 @@ describe('container.attach({ ref: false })', () => {
       if (!(await cleaner.images.inspect(IMAGE)))
         await cleaner.images.pull(IMAGE);
       const run = randomUUID();
-      const scenario = spawn(
+      const scenario = new Command(
         process.execPath,
         [
           '--input-type=module',
           '--eval',
           holdAttach(JSON.stringify({ host }), run, '{ stdin: true }'),
         ],
-        { env: { HOME: home.path }, stdio: ['ignore', 'pipe', 'pipe'] },
+        { name: 'scenario', env: { HOME: home.path }, clock: globalThis },
       );
-      const closed = once(scenario, 'close');
-      let stdout = '';
-      let stderr = '';
-      const holds = Promise.withResolvers<void>();
-      scenario.stdout.setEncoding('utf8');
-      scenario.stdout.on('data', (chunk: string) => {
-        stdout += chunk;
-        if (stdout.includes('"id"')) holds.resolve();
-      });
-      scenario.stderr.setEncoding('utf8');
-      scenario.stderr.on('data', (chunk: string) => (stderr += chunk));
       try {
         // Act: the scenario reaches its hold. With ref: false it exits about 1 s
-        // later, and load only makes this window longer.
-        await Promise.race([holds.promise, closed]);
-        assert.match(stdout, /"id"/, `No hold line. stderr: ${stderr}`);
-        await delay(3000);
-        const exitWhileHeld = scenario.exitCode;
+        // later, and load only makes this window longer. An end before the
+        // hold line rejects the start with the stderr tail.
+        await using held = await scenario.start({
+          stdin: 'ignore',
+          ready: { line: /"id"/ },
+          signal: t.signal,
+        });
+        const whileHeld = await Promise.race([held.ended, delay(3000, 'held')]);
 
         // Assert
-        assert.equal(exitWhileHeld, null, 'The attach must keep it running');
-        scenario.kill('SIGKILL');
-        assert.deepEqual(await closed, [null, 'SIGKILL']);
+        assert.equal(whileHeld, 'held', 'The attach must keep it running');
+        held.signal('SIGKILL');
+        assert.deepEqual(await held.ended, { signal: 'SIGKILL' });
       } finally {
-        scenario.kill('SIGKILL');
         await removeLabeled(cleaner, run);
       }
     },

@@ -1,22 +1,19 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { type KeyObject, createPublicKey, verify } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { userInfo } from 'node:os';
-import { promisify } from 'node:util';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import { poll } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { AgentClient } from './agent.ts';
 import { Client, PrivateKey, PublicKey } from './index.ts';
 import { startSshAgent } from './testing/ssh-agent.ts';
 import { startSshd } from './testing/sshd.ts';
-
-const run = promisify(execFile);
 
 const noAgent =
   process.platform === 'win32'
@@ -308,14 +305,13 @@ async function pkcs8Of(keyFile: string): Promise<KeyObject> {
       format: 'jwk',
     });
   }
-  const { stdout } = await run('ssh-keygen', [
-    '-e',
-    '-m',
-    'PKCS8',
-    '-f',
-    `${keyFile}.pub`,
-  ]);
-  return createPublicKey(stdout);
+  const exported = await new Command(
+    'ssh-keygen',
+    ['-e', '-m', 'PKCS8', '-f', `${keyFile}.pub`],
+    { env: process.env, clock: globalThis },
+  ).run();
+  if (exported.exitCode !== 0) throw new ExitError('ssh-keygen', exported);
+  return createPublicKey(exported.stdout);
 }
 
 /** Verifies an SSH signature blob of the key type, RFC 8709, RFC 8332 ssh-rsa, RFC 5656 §3.1.2. */
