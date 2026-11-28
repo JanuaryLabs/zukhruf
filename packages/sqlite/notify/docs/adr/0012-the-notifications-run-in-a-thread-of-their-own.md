@@ -33,7 +33,7 @@ Decision-makers: Ezz, on the placement ("sqlite-queue + notify": each engine pac
 - A host that must stay responsive, such as pool, picks `NotificationsThread`. A sender that writes a row and its notification in one transaction keeps `Notifications` on its own connection.
 - A thread costs 10 to 23 ms to start and 13 MB of memory, and a call costs a round trip of 37 to 98 µs median (paper v2, `cost.mjs`).
 - A host that `node --eval` started cannot start the thread: the thread takes the host's `--input-type`, and Node allows it only for `--eval` (`ERR_INPUT_TYPE_NOT_ALLOWED`). `create` rejects with that error. The thread form of the test program (`src/testing/program.ts`) runs from a file for that reason.
-- A value that the structured clone refuses cannot reach `notify`, since a channel and a payload are strings. A failed `postMessage` would end the link (#6336), and the thread would be started again like a lost one.
+- A value that the structured clone refuses cannot reach `notify`, since a channel and a payload are strings. If one did, the call would reject with the port's `DataCloneError`, and the link and the thread would go on (`@zukhruf/rpc` ADR 0005, #6336).
 - A crashed thread leaves its listener row, as a crashed program does: a sender removes it once it finds the listener dead (ADR 0010, ADR 0011). The new thread registers a new listener.
 - The remote clock is strike 2: `src/thread/host-clock.ts` and the host side of `src/thread/engine-thread.ts` copy `@zukhruf/sqlite-queue`'s, with a ledger ([copied-from-sqlite-queue.md](../copied-from-sqlite-queue.md)) and a backlog item that waits for a third consumer.
 

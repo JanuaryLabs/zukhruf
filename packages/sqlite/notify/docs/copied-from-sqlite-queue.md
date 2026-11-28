@@ -53,7 +53,7 @@ Both prove that a bundle of the package loads in a folder with no `package.json`
 
 **`thread/engine-thread.ts` → `thread/engine-thread.ts`.**
 
-- Same: one worker, one `ConnectionSupervisor` over a `WorkerConnection` that is given once, a `Client` and a `Server` on it; `exit` and `disconnected` while serving report the thread lost; `end` and `terminate`; the timers the thread armed on the host's clock, cleared at its exit; `time(now)` before each message on a host clock.
+- Same: one worker, one `ConnectionSupervisor` over a `WorkerConnection` that is given once, a `Client` and a `Server` on it; `exit` while serving reports the thread lost; `end` and `terminate`; the timers the thread armed on the host's clock, cleared at its exit; `time(now)` before each message on a host clock.
 - Differs: no `resourceLimits`, handlers, batches or `idle`. Why: `Notifications` has no handlers and no attached clock. Added: `close()` (dispose the notifications in the thread, then end it) and `crash` (the thread's uncaught error, which an attempt rejects with in place of `ConnectionLostError`). Why: `Notifications` has a dispose that removes its listener row, and a thread that cannot start (a host from `--eval`) must reject `create` with its reason.
 
 **The backoff of `thread/sqlite-job-queue-thread.ts` → `thread/notifications-thread.ts`.**

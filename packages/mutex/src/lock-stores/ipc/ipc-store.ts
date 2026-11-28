@@ -1,5 +1,3 @@
-import { promisify } from 'node:util';
-
 import { ConnectionSupervisor, ProcessChannelConnection } from '@zukhruf/rpc';
 
 import { DelegatingLockStore } from '../remote/delegating-lock-store.ts';
@@ -39,7 +37,7 @@ export class IpcStore extends DelegatingLockStore {
       );
     }
     const channel = new ProcessChannelConnection<LockRequest>(
-      promisify<unknown, void>(process.send).bind(process),
+      process.send.bind(process),
       lockChannel,
     );
     super(

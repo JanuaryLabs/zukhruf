@@ -33,6 +33,7 @@ export {
   type SupervisorStatus,
 } from './connection/connection-supervisor.ts';
 export { type Connector } from './connection/connector.ts';
+export { ClientWarning } from './error/client-warning.ts';
 export { ConnectionLostError } from './error/connection-lost-error.ts';
 export {
   type EncodedDOMException,
@@ -43,5 +44,6 @@ export {
   ErrorCodec,
   isEncodedReason,
 } from './error/error-codec.ts';
+export { RemoteSerializationError } from './error/remote-serialization-error.ts';
 export { ServerError } from './error/server-error.ts';
 export { ServerWarning } from './error/server-warning.ts';

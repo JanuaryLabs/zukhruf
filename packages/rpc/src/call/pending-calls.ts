@@ -55,10 +55,11 @@ interface Pending<Request, Answer> {
 /**
  * The calls that wait for an answer over a supervised connection, by id. A
  * call goes out when it is added, or on the next connection when none is
- * open. The owner reports each loss and each new connection, so it can send
- * its own messages first (a reassertion, a marker). A call holds the
- * connection from its add until it is taken, so the process exits only when
- * no call, and no other holder of the connection, waits.
+ * open. A call whose request the channel refuses rejects with the refusal.
+ * The owner reports each loss and each new connection, so it can send its own
+ * messages first (a reassertion, a marker). A call holds the connection from
+ * its add until it is taken, so the process exits only when no call, and no
+ * other holder of the connection, waits.
  */
 export class PendingCalls<Request, Answer> {
   readonly #link: ConnectionSupervisor<Request>;
@@ -88,7 +89,7 @@ export class PendingCalls<Request, Answer> {
     };
     this.#calls.set(id, call);
     this.#link.open();
-    this.#dispatch(call);
+    this.#dispatch(id, call);
     return promise;
   }
 
@@ -106,7 +107,7 @@ export class PendingCalls<Request, Answer> {
   /** Sends the call of `id` again now, or on the next connection when none is open: its answer asked for another try. */
   send(id: string) {
     const call = this.#calls.get(id);
-    if (call) this.#dispatch(call);
+    if (call) this.#dispatch(id, call);
   }
 
   /** Removes the call of `id`, so a late answer to it settles nothing. */
@@ -131,7 +132,7 @@ export class PendingCalls<Request, Answer> {
       if (call.delivery.kind === 'lost') {
         call.delivery.atReconnect(this.take(id)!);
       } else if (call.delivery.kind === 'queued') {
-        this.#dispatch(call);
+        this.#dispatch(id, call);
       }
     }
   }
@@ -154,7 +155,12 @@ export class PendingCalls<Request, Answer> {
     }
   }
 
-  #dispatch(call: Pending<Request, Answer>) {
-    call.delivery = this.#link.send(call.request) ? sent : queued;
+  /** A request that the channel refuses was not sent, and it never can be: the call leaves the table and rejects with the refusal (rpc ADR 0005). */
+  #dispatch(id: string, call: Pending<Request, Answer>) {
+    try {
+      call.delivery = this.#link.send(call.request) ? sent : queued;
+    } catch (refusal) {
+      this.take(id)?.reject(refusal);
+    }
   }
 }

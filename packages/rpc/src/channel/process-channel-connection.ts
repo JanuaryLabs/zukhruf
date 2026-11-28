@@ -1,5 +1,9 @@
+import { ConnectionClosedError } from '../connection/connection-closed-error.ts';
 import type { ChannelOptions } from './envelope.ts';
 import { SharedChannelConnection } from './shared-channel-connection.ts';
+
+/** `process.send`, bound to `process`: a process that was started with an IPC channel has it. */
+type ProcessSend = NonNullable<NodeJS.Process['send']>;
 
 /**
  * The child's end of the IPC channel to its parent. Node counts `message` and
@@ -11,19 +15,25 @@ import { SharedChannelConnection } from './shared-channel-connection.ts';
 export class ProcessChannelConnection<
   Outgoing,
 > extends SharedChannelConnection<Outgoing> {
-  /** `process.send`, which reports a send after the channel closed through its callback. */
-  readonly #send: (envelope: unknown) => Promise<void>;
+  readonly #send: ProcessSend;
 
-  constructor(
-    send: (envelope: unknown) => Promise<void>,
-    options: ChannelOptions,
-  ) {
+  constructor(send: ProcessSend, options: ChannelOptions) {
     super(process, ['disconnect'], options);
     this.#send = send;
   }
 
+  /**
+   * `process.send` serializes at once: a value that the channel cannot carry
+   * throws here, and nothing is sent. A write after the channel closed
+   * reports its error through the callback.
+   */
   send(message: Outgoing): Promise<void> {
-    return this.#send(this.envelope.wrap(message));
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    this.#send(this.envelope.wrap(message), undefined, undefined, (error) => {
+      if (error) reject(new ConnectionClosedError({ cause: error }));
+      else resolve();
+    });
+    return promise;
   }
 
   /** Removes the listeners before it adds them, so a second `ref` does not listen twice. */

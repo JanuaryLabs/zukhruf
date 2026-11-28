@@ -1,4 +1,5 @@
 import { isRecord } from '../shared/is-record.ts';
+import { RemoteSerializationError } from './remote-serialization-error.ts';
 import { ServerError } from './server-error.ts';
 
 /** A class whose instances the codec rebuilds. Its constructor never runs on the decoding end. */
@@ -54,6 +55,9 @@ const natives: readonly ErrorClass[] = [
   URIError,
 ];
 
+/** The package's own errors that cross: every codec knows them, so a `Server` can answer with one. */
+const own: readonly ErrorClass[] = [RemoteSerializationError];
+
 /** The own properties that the codec carries apart from `fields`. */
 const carried = new Set(['message', 'stack', 'cause']);
 
@@ -63,7 +67,8 @@ const carried = new Set(['message', 'stack', 'cause']);
  * its native base class and drop own fields such as `code`; this codec keeps
  * them. It rebuilds an error of a listed class, or of a native class, as an
  * instance of that class, with the peer's message, stack, cause and own
- * fields. It never runs the class's constructor, so a constructor's arguments
+ * fields, and so `RemoteSerializationError` of this package without a list.
+ * It never runs the class's constructor, so a constructor's arguments
  * and side effects do not matter. A `DOMException` arrives as a
  * `DOMException` with its name, so its `code` too. An error of any other class
  * arrives as a `ServerError` that keeps the peer's name and fields.
@@ -73,7 +78,7 @@ export class ErrorCodec {
 
   /** Throws a `RangeError` when two classes have one name, because the name is what crosses. */
   constructor(classes: readonly ErrorClass[]) {
-    for (const errorClass of [...natives, ...classes]) {
+    for (const errorClass of [...natives, ...own, ...classes]) {
       const known = this.#classes.get(errorClass.name);
       if (known === errorClass) continue;
       if (known) {

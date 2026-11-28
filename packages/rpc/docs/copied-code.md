@@ -18,7 +18,13 @@ The paths are in `packages/rpc/src`.
 - Same: the constructor calls `listen`. `ref` and `unref` do nothing, because the peer keeps this process alive while it runs. `close` calls `stopListening`.
 - Differs: the event that tells that the peer is gone: `exit` of the worker, or `disconnect` of the child.
 
-Backlog #2544 is about this code: `close` stops the listeners, but it does not emit `close`. A fix for it goes into both places.
+`close` stops the listeners, but it does not emit `close`, and a later `ref` does not listen again in these two adapters while it does in the other two. Backlog #6358 decides what `close` means for every adapter. A fix goes into both places.
+
+**The send of an IPC channel.** Written in both adapters by #6336 (ADR 0005).
+
+- Places: `send` of `ChildProcessConnection` (`channel/child-process-connection.ts`) and of `ProcessChannelConnection` (`channel/process-channel-connection.ts`).
+- Same: `send` calls the channel's `send` in its callback form, so a message that the channel refuses throws there, and an error of the callback rejects the promise with `ConnectionClosedError`, with that error as its `cause`.
+- Differs: only the call. The child's `send(message, callback)` takes the callback second; the process's `send(message, sendHandle, options, callback)` takes it fourth.
 
 **`pipes` of a test.** Counts the `PipeWrap` entries of a list of `process.getActiveResourcesInfo()`, which tells whether an IPC channel is ref'd (#4984 step 1b).
 

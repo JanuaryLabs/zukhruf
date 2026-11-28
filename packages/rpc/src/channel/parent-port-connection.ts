@@ -20,8 +20,10 @@ export class ParentPortConnection<
     this.#port = port;
   }
 
-  async send(message: Outgoing): Promise<void> {
+  /** `postMessage` throws a `DataCloneError` for a value that it cannot clone, and sends nothing. */
+  send(message: Outgoing): Promise<void> {
     this.#port.postMessage(this.envelope.wrap(message));
+    return Promise.resolve();
   }
 
   /** Removes the listener before it adds it, so a second `ref` does not listen twice. */

@@ -45,7 +45,12 @@ export class ConnectionSupervisor<
     this.#supervision.state.open();
   }
 
-  /** Whether `message` was handed to an open connection. A failed delivery is reported as a loss. */
+  /**
+   * Whether `message` was handed to an open connection. A message that the
+   * channel refuses throws the channel's error, and the connection stays; a
+   * delivery that fails because the connection closed is reported as a loss
+   * (rpc ADR 0005).
+   */
   send(message: Outgoing): boolean {
     return this.#supervision.state.send(message);
   }
@@ -228,7 +233,12 @@ class Connected<Outgoing> implements State<Outgoing> {
 
   open() {}
 
-  /** The connection may report its loss while it sends, so the state is checked after the call. */
+  /**
+   * A refusal throws out of the connection's `send` before anything is sent,
+   * and goes to the caller. The promise rejects only when the connection is
+   * closed. The connection may report its loss while it sends, so the state
+   * is checked after the call.
+   */
   send(message: Outgoing): boolean {
     this.#connection.send(message).catch(() => this.#lose());
     return this.#supervision.isCurrent(this);
@@ -243,7 +253,7 @@ class Connected<Outgoing> implements State<Outgoing> {
     await this.#connection.close();
   }
 
-  /** A close event and a failed send can both report one loss; only the first counts. */
+  /** A close event and a send to the closed connection can both report one loss; only the first counts. */
   #lose() {
     const supervision = this.#supervision;
     if (!supervision.isCurrent(this)) return;

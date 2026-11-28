@@ -7,17 +7,20 @@ import { untilAborted } from '@zukhruf/async';
 import {
   ChildProcessConnection,
   Client,
+  ClientWarning,
   ConnectionLostError,
   ConnectionSupervisor,
   ErrorCodec,
   type RpcMessage,
   Server,
+  WorkerConnection,
 } from '../index.ts';
 import {
   linkTo,
   report,
   serving,
   startAsker,
+  startThread,
   tag,
   threadConnector,
 } from '../testing/threads.ts';
@@ -32,6 +35,28 @@ const pipes = (resources: unknown) =>
     : Number.NaN;
 const noParams = (params: readonly unknown[]): params is [] =>
   params.length === 0;
+const isAnything = (answer: unknown): answer is unknown => true;
+/** The error that a worker's port throws for a value that the structured clone refuses. */
+const isDataCloneError = (error: unknown) =>
+  error instanceof DOMException && error.name === 'DataCloneError';
+
+/** A thread that answers `echo` with its value and `heard` with how many echoes it ran, and reports each `record`. */
+const echoing = serving(
+  `(() => { let heard = 0; return { echo: (value) => (heard++, value), heard: () => heard, record: (word) => parentPort.postMessage({ recorded: word }) }; })()`,
+  `{ echo: (p) => p.length === 1, heard: (p) => p.length === 0, record: (p) => p.length === 1 }`,
+);
+
+interface Echoing {
+  echo(value: unknown): unknown;
+  heard(): number;
+  record(word: unknown): void;
+}
+
+const echoingAnswers = {
+  echo: isAnything,
+  heard: (answer: unknown): answer is number => typeof answer === 'number',
+  record: isVoid,
+};
 
 describe('A call whose connection is lost', () => {
   test('rejects with ConnectionLostError as soon as the thread exits, before a new thread is there', async (t) => {
@@ -341,5 +366,167 @@ describe('A client that ends', () => {
       untilAborted(call, t.signal),
       (error) => error === refused,
     );
+  });
+});
+
+describe('A value that the channel refuses', () => {
+  test("in a call over a worker's port rejects that call with the port's DataCloneError, sends nothing, and the call beside it and the next call on the same link are answered", async (t) => {
+    // Arrange: a link of one connection, so a loss would leave it unavailable; one call is in flight.
+    await using thread = startThread(echoing);
+    await using client = new Client<Echoing>(
+      linkTo(new WorkerConnection(thread, { tag })),
+      { errors: new ErrorCodec([]), answers: echoingAnswers },
+    );
+    assert.equal(
+      await untilAborted(client.call('echo', ['first']), t.signal),
+      'first',
+    );
+    const beside = client.call('echo', ['beside']);
+
+    // Act
+    const refused = client.call('echo', [new WeakMap()]);
+
+    // Assert
+    await assert.rejects(untilAborted(refused, t.signal), isDataCloneError);
+    assert.equal(await untilAborted(beside, t.signal), 'beside');
+    assert.equal(
+      await untilAborted(client.call('echo', ['next']), t.signal),
+      'next',
+    );
+    assert.equal(
+      await untilAborted(client.call('heard', []), t.signal),
+      3,
+      'The refused call must not reach the thread',
+    );
+  });
+
+  test("in a call made before the connection opens rejects with the port's DataCloneError once it opens, and the next call is answered", async (t) => {
+    // Arrange: a link of one connection that is not open yet.
+    await using thread = startThread(echoing);
+    await using client = new Client<Echoing>(
+      linkTo(new WorkerConnection(thread, { tag })),
+      { errors: new ErrorCodec([]), answers: echoingAnswers },
+    );
+
+    // Act: both calls wait for the connection.
+    const refused = client.call('echo', [new WeakMap()]);
+    const next = client.call('echo', ['next']);
+
+    // Assert
+    await assert.rejects(untilAborted(refused, t.signal), isDataCloneError);
+    assert.equal(await untilAborted(next, t.signal), 'next');
+  });
+
+  test("in a call from a process over its 'advanced' IPC channel rejects with the channel's own Error, the next call is answered, and the process exits by itself", async (t) => {
+    // Arrange: the process asks once to open its channel, then with a WeakMap, then once more.
+    // Its IPC channel is listed as one more `PipeWrap` only while the channel is ref'd, so a refused call that kept its hold would show as one more.
+    await using asker = await startAsker(
+      `
+				const pipes = () => process.getActiveResourcesInfo().filter((resource) => resource === 'PipeWrap').length;
+				await client.call('echo', ['first']);
+				const idle = pipes();
+				const refused = await client.call('echo', [new WeakMap()]).then(
+					() => 'answered',
+					(error) => ({ class: error.constructor.name, message: error.message }),
+				);
+				const held = pipes() - idle;
+				const next = await client.call('echo', ['next']);
+				process.send({ type: 'calls', refused, held, next });
+			`,
+      `{ echo: () => true }`,
+      {
+        admit: (child) =>
+          new Server(
+            { echo: (value: unknown) => value },
+            {
+              methods: {
+                echo: (params): params is [unknown] => params.length === 1,
+              },
+              errors: new ErrorCodec([]),
+            },
+          ).serve(linkTo(new ChildProcessConnection(child, { tag }))),
+        signal: t.signal,
+      },
+    );
+
+    // Act
+    const reported = await asker.next('calls', { signal: t.signal });
+
+    // Assert
+    assert.deepEqual(
+      { refused: reported.refused, held: reported.held, next: reported.next },
+      {
+        refused: { class: 'Error', message: '#<WeakMap> could not be cloned.' },
+        held: 0,
+        next: 'next',
+      },
+    );
+    assert.deepEqual(
+      await untilAborted(asker.process.ended, t.signal),
+      { exitCode: 0 },
+      asker.process.stderrTail(),
+    );
+  });
+
+  test("in a notification on an open link throws the port's DataCloneError at the notify, and the next notification arrives", async (t) => {
+    // Arrange: the link is open.
+    await using thread = startThread(echoing);
+    await using client = new Client<Echoing>(
+      linkTo(new WorkerConnection(thread, { tag })),
+      { errors: new ErrorCodec([]), answers: echoingAnswers },
+    );
+    await untilAborted(client.call('echo', ['open']), t.signal);
+
+    // Act
+    const notify = () => client.notify('record', [new WeakMap()]);
+
+    // Assert
+    assert.throws(notify, isDataCloneError);
+    client.notify('record', ['next']);
+    assert.deepEqual(await report(thread, t.signal), { recorded: 'next' });
+  });
+
+  test('in a notification that waited for the connection is dropped with a ClientWarning when it goes out, and the notifications after it arrive', async (t) => {
+    // Arrange: three notifications wait for the connection; the second has a WeakMap.
+    const warnings: unknown[] = [];
+    const onWarning = (warning: unknown) => warnings.push(warning);
+    process.on('warning', onWarning);
+    try {
+      await using thread = startThread(echoing);
+      await using client = new Client<Echoing>(
+        linkTo(new WorkerConnection(thread, { tag })),
+        { errors: new ErrorCodec([]), answers: echoingAnswers },
+      );
+      const recorded: unknown[] = [];
+      const both = Promise.withResolvers<void>();
+      thread.on('message', (message: unknown) => {
+        if (typeof message !== 'object' || message === null) return;
+        if (!('recorded' in message)) return;
+        if (recorded.push(message) === 2) both.resolve();
+      });
+
+      // Act
+      client.notify('record', ['first']);
+      client.notify('record', [new WeakMap()]);
+      client.notify('record', ['third']);
+
+      // Assert
+      await untilAborted(both.promise, t.signal);
+      assert.deepEqual(recorded, [
+        { recorded: 'first' },
+        { recorded: 'third' },
+      ]);
+      assert.equal(
+        await untilAborted(client.call('echo', ['after']), t.signal),
+        'after',
+      );
+      const warning = warnings.find((w) => w instanceof ClientWarning);
+      assert.ok(warning, warnings.map(String).join('\n'));
+      assert.equal(warning.code, 'ZUKHRUF_RPC_NOTIFICATION_REFUSED');
+      assert.equal(warning.detail, 'method: record');
+      assert.ok(isDataCloneError(warning.cause), String(warning.cause));
+    } finally {
+      process.off('warning', onWarning);
+    }
   });
 });

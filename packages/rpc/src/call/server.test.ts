@@ -11,6 +11,7 @@ import {
   Client,
   type ConnectionSupervisor,
   ErrorCodec,
+  RemoteSerializationError,
   Server,
   ServerWarning,
   WorkerConnection,
@@ -18,6 +19,7 @@ import {
 import {
   linkTo,
   report,
+  serving,
   startAsker,
   startThread,
   tag,
@@ -270,9 +272,8 @@ describe('A process that serves over its IPC channel', () => {
     const served = Promise.withResolvers<ConnectionSupervisor<unknown>>();
     await using peer = await new NodeCommand(
       `
-				import { promisify } from 'node:util';
 				import * as rpc from ${JSON.stringify(rpcUrl.href)};
-				const channel = new rpc.ProcessChannelConnection(promisify(process.send).bind(process), { tag: ${JSON.stringify(tag)} });
+				const channel = new rpc.ProcessChannelConnection(process.send.bind(process), { tag: ${JSON.stringify(tag)} });
 				const link = new rpc.ConnectionSupervisor({ connect: async () => channel });
 				new rpc.Server({ ping: () => 'pong' }, { methods: { ping: (p) => p.length === 0 }, errors: new rpc.ErrorCodec([]) }).serve(link);
 				const client = new rpc.Client(link, {
@@ -319,9 +320,8 @@ describe('A process that serves over its IPC channel', () => {
     const admitted = Promise.withResolvers<ChildProcess>();
     await using peer = await new NodeCommand(
       `
-				import { promisify } from 'node:util';
 				import * as rpc from ${JSON.stringify(rpcUrl.href)};
-				const channel = new rpc.ProcessChannelConnection(promisify(process.send).bind(process), { tag: ${JSON.stringify(tag)} });
+				const channel = new rpc.ProcessChannelConnection(process.send.bind(process), { tag: ${JSON.stringify(tag)} });
 				const link = new rpc.ConnectionSupervisor({ connect: async () => channel });
 				const close = () => {
 					setImmediate(async () => {
@@ -367,11 +367,10 @@ describe('A process that serves over its IPC channel', () => {
     await using peer = await new NodeCommand(
       `
 				import { once } from 'node:events';
-				import { promisify } from 'node:util';
 				import { MessageChannel } from 'node:worker_threads';
 				import * as rpc from ${JSON.stringify(rpcUrl.href)};
 				const tag = ${JSON.stringify(tag)};
-				const channel = new rpc.ProcessChannelConnection(promisify(process.send).bind(process), { tag });
+				const channel = new rpc.ProcessChannelConnection(process.send.bind(process), { tag });
 				let given = false;
 				const link = new rpc.ConnectionSupervisor({ connect: async () => (given ? undefined : ((given = true), channel)) });
 				const gone = once(process, 'disconnect');
@@ -419,6 +418,85 @@ describe('A process that serves over its IPC channel', () => {
       await untilAborted(peer.process.ended, t.signal),
       { exitCode: 0 },
       peer.process.stderrTail(),
+    );
+  });
+});
+
+describe('An answer that the channel refuses', () => {
+  test("of a thread's method answers the caller with RemoteSerializationError, whose cause is the port's DataCloneError, and the thread answers the next call", async (t) => {
+    // Arrange: the thread's `weak` answers a WeakMap, which its port cannot clone.
+    await using thread = startThread(
+      serving(
+        `{ weak: () => new WeakMap(), ping: () => 'pong' }`,
+        `{ weak: (p) => p.length === 0, ping: (p) => p.length === 0 }`,
+      ),
+    );
+    await using client = new Client<{
+      weak(): WeakMap<object, unknown>;
+      ping(): string;
+    }>(linkTo(new WorkerConnection(thread, { tag })), {
+      errors: new ErrorCodec([]),
+      answers: {
+        weak: (answer): answer is WeakMap<object, unknown> =>
+          answer instanceof WeakMap,
+        ping: isString,
+      },
+    });
+
+    // Act
+    const refused: unknown = await untilAborted(
+      client.call('weak', []).catch((error: unknown) => error),
+      t.signal,
+    );
+
+    // Assert
+    assert.ok(refused instanceof RemoteSerializationError, String(refused));
+    assert.ok(
+      refused.cause instanceof DOMException &&
+        refused.cause.name === 'DataCloneError',
+      String(refused.cause),
+    );
+    assert.equal(await untilAborted(client.call('ping', []), t.signal), 'pong');
+  });
+
+  test("of a parent's method answers the process that called over its 'advanced' IPC channel with RemoteSerializationError, whose cause is the channel's Error, and the next call is answered", async (t) => {
+    // Arrange: this process's `weak` answers a WeakMap, which the IPC channel cannot clone.
+    await using asker = await startAsker(
+      `
+				const refused = await client.call('weak', []).then(
+					() => 'answered',
+					(error) => ({ class: error.constructor.name, cause: { class: error.cause?.constructor.name, message: error.cause?.message } }),
+				);
+				const next = await client.call('ping', []);
+				process.send({ type: 'calls', refused, next });
+			`,
+      `{ weak: () => true, ping: (answer) => answer === 'pong' }`,
+      {
+        admit: (child) =>
+          new Server(
+            { weak: () => new WeakMap(), ping: () => 'pong' },
+            {
+              methods: { weak: noParams, ping: noParams },
+              errors: new ErrorCodec([]),
+            },
+          ).serve(linkTo(new ChildProcessConnection(child, { tag }))),
+        signal: t.signal,
+      },
+    );
+
+    // Act
+    const reported = await asker.next('calls', { signal: t.signal });
+
+    // Assert
+    assert.deepEqual(
+      { refused: reported.refused, next: reported.next },
+      {
+        refused: {
+          class: 'RemoteSerializationError',
+          cause: { class: 'Error', message: '#<WeakMap> could not be cloned.' },
+        },
+        next: 'pong',
+      },
     );
   });
 });

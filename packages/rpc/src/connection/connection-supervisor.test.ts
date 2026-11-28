@@ -11,6 +11,7 @@ import { waitFor } from '@zukhruf/testing/async';
 import { isRecord } from '../shared/is-record.ts';
 import { scriptedConnector, scriptedPeer } from '../testing/scripted-peer.ts';
 import { watch } from '../testing/watch.ts';
+import { ConnectionClosedError } from './connection-closed-error.ts';
 import { ConnectionSupervisor } from './connection-supervisor.ts';
 
 const supervisorUrl = new URL('./connection-supervisor.ts', import.meta.url);
@@ -109,11 +110,11 @@ describe('Connection supervisor', () => {
   });
 
   // Kept as a double: a real socket reports a peer's drop as one close, never a close and a failed send together.
-  test('a close event and a failed send of one connection count as one loss', async (t) => {
-    // Arrange: a connection whose sends fail because its peer is gone.
+  test('a close event and a send to the closed connection count as one loss', async (t) => {
+    // Arrange: a connection whose sends reject because its peer is gone, as an adapter rejects them (rpc ADR 0005).
     const { supervisor, calls, events } = supervised();
     const peer = scriptedPeer<Message, Message>(async () => {
-      throw new Error('EPIPE');
+      throw new ConnectionClosedError({ cause: new Error('EPIPE') });
     });
     supervisor.open();
     calls[0]!.resolve(peer.connection);
@@ -273,10 +274,9 @@ describe('A process whose supervisor connects over its IPC channel', () => {
     const admitted = Promise.withResolvers<ChildProcess>();
     await using waiter = await new NodeCommand(
       `
-				import { promisify } from 'node:util';
 				import { ConnectionSupervisor } from ${JSON.stringify(supervisorUrl.href)};
 				import { ProcessChannelConnection } from ${JSON.stringify(processChannelConnectionUrl.href)};
-				const channel = new ProcessChannelConnection(promisify(process.send).bind(process), { tag: '@test' });
+				const channel = new ProcessChannelConnection(process.send.bind(process), { tag: '@test' });
 				const supervisor = new ConnectionSupervisor({ connect: async () => channel });
 				const held = supervisor.hold();
 				supervisor.on('connected', () => process.send({ type: 'connected' }));
@@ -314,10 +314,9 @@ describe('A process whose supervisor connects over its IPC channel', () => {
     await using holder = await new NodeCommand(
       `
 				import { once } from 'node:events';
-				import { promisify } from 'node:util';
 				import { ConnectionSupervisor } from ${JSON.stringify(supervisorUrl.href)};
 				import { ProcessChannelConnection } from ${JSON.stringify(processChannelConnectionUrl.href)};
-				const channel = new ProcessChannelConnection(promisify(process.send).bind(process), { tag: '@test' });
+				const channel = new ProcessChannelConnection(process.send.bind(process), { tag: '@test' });
 				const supervisor = new ConnectionSupervisor({ connect: async () => channel });
 				const first = supervisor.hold();
 				const second = supervisor.hold();

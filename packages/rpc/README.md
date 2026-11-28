@@ -92,13 +92,13 @@ The thread stays alive after its call to `log`: the server holds the link while 
 
 ## Call a method of the other end
 
-`client.call(method, params, { signal })` sends a request and waits for its answer. The answer is checked by the client's `answers` check of that method before the call gives it its type: it comes from another thread or process (mutex ADR 0017). A call made while no connection is open goes on the next one. A call that went out on a connection that is lost rejects at once with `ConnectionLostError`, and it is not sent again: the peer may have run it, as a lost Postgres commit may have committed. A call whose `signal` aborts rejects with the signal's reason, and a later answer settles nothing.
+`client.call(method, params, { signal })` sends a request and waits for its answer. The answer is checked by the client's `answers` check of that method before the call gives it its type: it comes from another thread or process (mutex ADR 0017). A call made while no connection is open goes on the next one. A call that went out on a connection that is lost rejects at once with `ConnectionLostError`, and it is not sent again: the peer may have run it, as a lost Postgres commit may have committed. A call whose `signal` aborts rejects with the signal's reason, and a later answer settles nothing. A call with a value that the channel cannot carry, such as a `WeakMap`, rejects with the channel's own error (a worker's `DataCloneError`, the `Error` or `TypeError` of an IPC channel), and the link and every other call go on (ADR 0005).
 
-`client.notify(method, params)` runs the method on the other end and waits for no answer. A notification made before the connection opens goes once it opens.
+`client.notify(method, params)` runs the method on the other end and waits for no answer. A notification made before the connection opens goes once it opens. On an open connection, a value that the channel cannot carry throws its error at `notify`. A notification that waited and is refused when it goes out has no caller left: it is dropped with a `ClientWarning` (`ZUKHRUF_RPC_NOTIFICATION_REFUSED`).
 
 ## Serve the methods of an object
 
-`server.serve(link)` opens the supervisor `link` and answers each request on it with the value of the method, or with the error that it threw. It serves only the methods that `methods` names, each with the check of its parameters: a method of the target with no check is refused, as is a request whose parameters fail the check. The server holds the link while it serves, as a listening `net.Server` keeps the process alive: until the link is closed or unavailable. An answer that does not reach the link is dropped, because its caller is gone. A notification's method that throws emits a `ServerWarning` (`ZUKHRUF_RPC_NOTIFICATION_FAILED`), because nothing answers a notification.
+`server.serve(link)` opens the supervisor `link` and answers each request on it with the value of the method, or with the error that it threw. It serves only the methods that `methods` names, each with the check of its parameters: a method of the target with no check is refused, as is a request whose parameters fail the check. The server holds the link while it serves, as a listening `net.Server` keeps the process alive: until the link is closed or unavailable. An answer that does not reach the link is dropped, because its caller is gone. An answer that the channel cannot carry goes as a `RemoteSerializationError` in its place, with the channel's error as its `cause`: the method ran, and the caller decides whether to call again. A notification's method that throws emits a `ServerWarning` (`ZUKHRUF_RPC_NOTIFICATION_FAILED`), because nothing answers a notification.
 
 Each end can run a `Client` and a `Server` on one link, as StreamJsonRpc's `JsonRpc` does: the client reads the responses and the server reads the requests.
 
@@ -142,6 +142,8 @@ A call holds the link from its add until it is taken, so the process exits only 
 | `ConnectionLostError`   | A call was in flight on a connection that was lost, the client was disposed, or no peer can come again. |
 | `ServerError`           | The peer threw an error of a class that this end's codec does not list.                                 |
 | `ConnectionClosedError` | A send of an adapter cannot reach the peer, because the connection is closed.                           |
+| `RemoteSerializationError` | The peer ran the method, and its channel could not carry the answer. The `cause` is the channel's error. |
+| The channel's own error | A call or a notification has a value that the channel cannot carry. Nothing is sent, and the link goes on. |
 | `TypeError`             | The server has no such method, the parameters fail its check, or the answer fails the client's check.   |
 | `RangeError`            | Two classes of an `ErrorCodec` have one name, or `PendingCalls.add` gets an id that waits already.      |
 
@@ -165,6 +167,7 @@ A call holds the link from its add until it is taken, so the process exits only 
 | Client and server               | Go [`net/rpc`](https://pkg.go.dev/net/rpc) `Client`, `Server`; StreamJsonRpc [`JsonRpc`](https://github.com/microsoft/vs-streamjsonrpc) |
 | A lost call                     | StreamJsonRpc `ConnectionLostException`; Go `rpc.ErrShutdown`                                                                           |
 | A remote error                  | Go `rpc.ServerError`; StreamJsonRpc `RemoteInvocationException`                                                                         |
+| An answer that cannot cross    | StreamJsonRpc `RemoteSerializationException` (`ResponseSerializationFailure`, -32003)                                                  |
 | The message shape               | [JSON-RPC 2.0](https://www.jsonrpc.org/specification), sections 4 and 5                                                                 |
 | The errors that survive a clone | HTML [structured clone](https://html.spec.whatwg.org/multipage/structured-data.html#structuredserializeinternal) of `[[ErrorData]]`     |
 | A `DOMException` that crosses | WebIDL [DOMException serialization steps](https://webidl.spec.whatwg.org/#idl-DOMException) |
@@ -239,4 +242,5 @@ export function isEncodedReason(value: unknown): value is EncodedReason;
 - [ADR 0002](./docs/adr/0002-an-error-crosses-as-data-and-is-rebuilt-from-a-list-of-classes-without-its-constructor.md): an error crosses as data and is rebuilt from a list of classes, without its constructor.
 - [ADR 0003](./docs/adr/0003-each-end-checks-what-it-receives.md): each end checks what it receives.
 - [ADR 0004](./docs/adr/0004-a-link-has-one-count-of-holds.md): a link has one count of holds.
+- [ADR 0005](./docs/adr/0005-a-refused-message-rejects-only-its-own-send-and-only-a-lost-peer-is-a-loss.md): a refused message rejects only its own send, and only a lost peer is a loss.
 - [Copied code](./docs/copied-code.md)

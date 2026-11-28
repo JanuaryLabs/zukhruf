@@ -1,6 +1,7 @@
 import { untilAborted } from '@zukhruf/async';
 
 import type { ConnectionSupervisor } from '../connection/connection-supervisor.ts';
+import { ClientWarning } from '../error/client-warning.ts';
 import { ConnectionLostError } from '../error/connection-lost-error.ts';
 import type { ErrorCodec } from '../error/error-codec.ts';
 import type { AnswerChecks, Methods } from './methods.ts';
@@ -33,8 +34,10 @@ const rejectLost: LostCallPolicy<unknown> = {
  * Calls the methods of a peer's `Server` over a supervised connection. A
  * call waits for its answer, or rejects with `ConnectionLostError` as soon as
  * the connection it went out on is lost. A call made while no connection is
- * open goes on the next one. The client holds the connection only while a
- * call or a notification waits, so it keeps the process alive no longer.
+ * open goes on the next one. A call whose value the channel refuses rejects
+ * with the channel's error, and the link goes on. The client holds the
+ * connection only while a call or a notification waits, so it keeps the
+ * process alive no longer.
  */
 export class Client<Remote extends Methods<Remote>> implements AsyncDisposable {
   readonly #link: ConnectionSupervisor<RpcMessage>;
@@ -93,7 +96,10 @@ export class Client<Remote extends Methods<Remote>> implements AsyncDisposable {
   /**
    * Runs `method` on the peer and waits for no answer. It goes on the open
    * connection, or on the next one. A notification that went out is never
-   * sent again, and what its method throws stays with the peer.
+   * sent again, and what its method throws stays with the peer. On the open
+   * connection, a value that the channel refuses throws its error here. A
+   * notification that waited for the connection and is refused then is
+   * dropped with a `ClientWarning`.
    */
   notify<M extends keyof Remote & string>(
     method: M,
@@ -127,11 +133,21 @@ export class Client<Remote extends Methods<Remote>> implements AsyncDisposable {
     else call.resolve(response.result);
   }
 
-  /** Sends what waited for this connection, in order, until a send does not reach it. */
+  /**
+   * Sends what waited for this connection, in order, until a send does not
+   * reach it. A notification that the channel refuses has no caller left to
+   * hear it, so its refusal goes to the process.
+   */
   #flush() {
     while (this.#outbox.length > 0) {
       const next = this.#outbox[0]!;
-      if (!this.#link.send(next.notification)) return;
+      try {
+        if (!this.#link.send(next.notification)) return;
+      } catch (refusal) {
+        process.emitWarning(
+          new ClientWarning(refusal, { method: next.notification.method }),
+        );
+      }
       this.#outbox.shift();
       next.held[Symbol.dispose]();
     }

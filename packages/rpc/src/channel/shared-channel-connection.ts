@@ -47,6 +47,7 @@ export abstract class SharedChannelConnection<Outgoing>
     this.envelope = new Envelope(tag);
   }
 
+  /** Throws the channel's refusal before anything is sent; rejects only with `ConnectionClosedError`. */
   abstract send(message: Outgoing): Promise<void>;
 
   abstract ref(): void;

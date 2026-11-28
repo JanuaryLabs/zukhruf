@@ -14,9 +14,12 @@ export interface ConnectionEvents {
  */
 export interface Connection<Outgoing> extends EventEmitter<ConnectionEvents> {
   /**
-   * Rejects when the message cannot be delivered because the peer is gone.
-   * The adapters that a coordinator answers through reject with
-   * `ConnectionClosedError` then.
+   * Serializes `message` at once. A message that the channel cannot carry,
+   * such as a value that the structured clone refuses, throws the channel's
+   * own error here: nothing is sent, and the connection stays open, as
+   * `postMessage` does. The promise rejects only when the message cannot
+   * reach the peer because the connection is closed, with
+   * `ConnectionClosedError` (rpc ADR 0005).
    */
   send(message: Outgoing): Promise<void>;
   /** Keeps the process alive while its owner waits for a message. */
