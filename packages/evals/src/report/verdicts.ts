@@ -12,7 +12,7 @@ import {
   type UntestedVerdict,
   decide,
 } from '../index.ts';
-import { fixed, kept, plain } from './data-tables.ts';
+import { fixed, kept, plain, signed } from './data-tables.ts';
 import type { Score } from './summary.ts';
 
 type Result = TestedVerdict['result'];
@@ -50,12 +50,6 @@ const cells: Readonly<Record<Result | 'untested', Cell>> = {
   inconclusive: { text: 'no difference', tone: 'neutral' },
   untested: { text: 'untested', tone: 'neutral' },
 };
-
-const { format: signed } = new Intl.NumberFormat('en', {
-  signDisplay: 'exceptZero',
-  minimumFractionDigits: 3,
-  maximumFractionDigits: 3,
-});
 
 // change − baseline with its interval, such as +0.024 [+0.004, +0.046].
 const difference = ({ difference: { observed, low, high } }: TestedVerdict) =>

@@ -15,7 +15,7 @@ import {
   type Tone,
 } from '../index.ts';
 import { fixed, kept, percent, plain, withEnds } from './data-tables.ts';
-import { type Numbers, measure } from './part.ts';
+import { type Numbers, barSlice, measure } from './part.ts';
 
 // A bar names a slice and one of its keys when it holds on those samples
 // only, such as values_precision on the pages with offers.
@@ -59,7 +59,6 @@ type Barred = {
 type Limit = {
   readonly at: number;
   readonly sign: Barred['sign'];
-  readonly slice: SliceKey | undefined;
   readonly verdict: (interval: ConfidenceInterval) => Verdict;
 };
 
@@ -88,6 +87,7 @@ const tones: Readonly<Record<Verdict, Tone>> = {
 };
 
 const list = new Intl.ListFormat('en', { type: 'conjunction' });
+
 // Each score of a run with its value and its interval, and, for a score with
 // a bar, whether the interval meets it (report ADR 0004). The value is
 // Run#total and the interval Bootstrap's, so the interval belongs to the
@@ -125,7 +125,8 @@ export class Summary<Answer, C> implements Section {
       const { at, sign } = limit;
       const verdict = ({ interval }: Numbers): Verdict =>
         interval === undefined ? 'untested' : limit.verdict(interval);
-      if (limit.slice === undefined)
+      const onSlice = barSlice(score, slices);
+      if (onSlice === undefined)
         return [
           {
             ...plain,
@@ -133,17 +134,11 @@ export class Summary<Answer, C> implements Section {
             bar: { at, sign, verdict: verdict(whole) },
           },
         ];
-      const [sliceName, key] = limit.slice;
-      const slice = slices.find(({ name }) => name === sliceName);
-      if (slice === undefined)
-        throw new RangeError(
-          `The bar of ${score.name} reads the slice "${sliceName}", and the slices are: ${slices.map(({ name }) => name).join(', ')}`,
-        );
       // A slice where no sample gives the score, or where it has no samples,
       // has no value for the bar.
       const part = measure(
         log,
-        log.samples.filter((sample) => slice.key(sample) === key),
+        log.samples.filter(onSlice.keeps),
         score.name,
         bootstrap,
       );
@@ -151,7 +146,7 @@ export class Summary<Answer, C> implements Section {
         plain,
         {
           kind: 'barred',
-          label: `${score.name} · ${sliceName} = ${key}`,
+          label: onSlice.label,
           ...part,
           bar: { at, sign, verdict: verdict(part) },
         },
@@ -169,11 +164,10 @@ export class Summary<Answer, C> implements Section {
   static #limit(score: Score): Limit | undefined {
     if (score.bar === undefined) return undefined;
     if (score.higherIsBetter) {
-      const { atLeast, slice } = score.bar;
+      const { atLeast } = score.bar;
       return {
         at: atLeast,
         sign: '≥',
-        slice,
         verdict: (interval) => {
           if (interval.isAbove(atLeast)) return 'met';
           if (interval.isBelow(atLeast)) return 'missed';
@@ -181,11 +175,10 @@ export class Summary<Answer, C> implements Section {
         },
       };
     }
-    const { atMost, slice } = score.bar;
+    const { atMost } = score.bar;
     return {
       at: atMost,
       sign: '≤',
-      slice,
       verdict: (interval) => {
         if (interval.isBelow(atMost)) return 'met';
         if (interval.isAbove(atMost)) return 'missed';

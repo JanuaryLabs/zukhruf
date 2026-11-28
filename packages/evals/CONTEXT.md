@@ -367,6 +367,10 @@ _Avoid_: subset (a subset has its own scorers), split
 **Spread**:
 The range of a score over the epochs of one test. A test is stable on a score when its spread is 0 (report ADR 0005).
 
+**Influence**:
+How far the value of a score moves when one test is left out of the run: the value over every other test less the value over all. In a ratio of sums, a test's share of the whole is its weight, so a heavy test whose own value is near the score's moves it little (report ADR 0006). R's boot package and statsmodels give the same leave-one-out measure.
+_Avoid_: weight (the weight of a case), heaviest test (a share, which ranks the tests in another order)
+
 **Field error**:
 The class of one leaf or one item of an answer against its case: correct, partial, incorrect, missed or spurious, the words of SemEval 2013 task 9.1 as nervaluate gives them (structured ADR 0014). A partial leaf disagrees with its case but shares a word with it; it is still wrong for every score.
 

@@ -34,6 +34,13 @@ export const { format: percent } = new Intl.NumberFormat('en', {
   maximumFractionDigits: 1,
 });
 
+// A difference with its sign, such as +0.030 or -0.019; 0 has none.
+export const { format: signed } = new Intl.NumberFormat('en', {
+  signDisplay: 'exceptZero',
+  minimumFractionDigits: 3,
+  maximumFractionDigits: 3,
+});
+
 // The resamples that an interval comes from, when some had no value (#6267),
 // such as " from 1271 of 2000 resamples"; an interval of all of them, or no
 // interval, adds nothing.

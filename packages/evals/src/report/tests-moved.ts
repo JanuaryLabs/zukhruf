@@ -8,7 +8,7 @@ import {
 } from '../index.ts';
 import { pairTests } from '../scoring/run.ts';
 import type { TestEpochs } from '../scoring/test-epochs.ts';
-import { fixed, plain } from './data-tables.ts';
+import { fixed, plain, signed } from './data-tables.ts';
 import type { Score } from './summary.ts';
 
 // A test with a value of one score in both runs, and its move: change −
@@ -20,12 +20,6 @@ type Pointed = {
   readonly change: number;
   readonly move: number;
 };
-
-const { format: signed } = new Intl.NumberFormat('en', {
-  signDisplay: 'exceptZero',
-  minimumFractionDigits: 3,
-  maximumFractionDigits: 3,
-});
 
 const tests = (count: number) => `${count} ${count === 1 ? 'test' : 'tests'}`;
 
