@@ -12,17 +12,29 @@ import { describe, test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
-import { Modes } from '../../mutex/acquire-modes/modes.ts';
-import { Mutex } from '../../mutex/mutex.ts';
-import { mutexUrl } from '../module-urls.ts';
-import { settle } from '../timing.ts';
-import { label, longKey } from './keys.ts';
-import { storeIn } from './peers.ts';
-import type { Host, Subject } from './subject.ts';
-import { windowFor } from './window.ts';
+import { Modes } from '../mutex/acquire-modes/modes.ts';
+import { Mutex } from '../mutex/mutex.ts';
+import { label, longKey } from '../testing/contract/keys.ts';
+import { storeIn } from '../testing/contract/peers.ts';
+import type { Host, Subject } from '../testing/contract/subject.ts';
+import { windowFor } from '../testing/contract/window.ts';
+import { mutexUrl } from '../testing/module-urls.ts';
+import * as dockerEngine from '../testing/subjects/docker-engine.ts';
+import * as ipc from '../testing/subjects/ipc.ts';
+import * as lockFile from '../testing/subjects/lock-file.ts';
+import * as mariadb from '../testing/subjects/mariadb.ts';
+import * as memory from '../testing/subjects/memory.ts';
+import * as mysql from '../testing/subjects/mysql.ts';
+import * as postgres from '../testing/subjects/postgres.ts';
+import * as socket from '../testing/subjects/socket.ts';
+import * as sqlite from '../testing/subjects/sqlite.ts';
+import * as sqlserver from '../testing/subjects/sqlserver.ts';
+import * as thread from '../testing/subjects/thread.ts';
+import * as ticketQueueFile from '../testing/subjects/ticket-queue-file.ts';
+import { settle } from '../testing/timing.ts';
 
 /** Every lock store: one process, one Mutex. */
-export function singleProcess<H extends Host>(store: Subject<H>): void {
+function singleProcess<H extends Host>(store: Subject<H>): void {
   describe(`Single-process mutex with ${store.name}`, () => {
     test('a failed operation rejects its caller and then allows a waiting operation to run', async (t) => {
       // Arrange: the first operation holds the product until it encounters a storage failure.
@@ -579,3 +591,23 @@ export function singleProcess<H extends Host>(store: Subject<H>): void {
     });
   });
 }
+
+// Every lock store. Each test opens its own fixture, so the stores run at
+// the same time.
+describe('Single process', { concurrency: true }, () => {
+  for (const store of [
+    dockerEngine,
+    ipc,
+    lockFile,
+    ticketQueueFile,
+    mariadb,
+    memory,
+    mysql,
+    postgres,
+    socket,
+    sqlite,
+    sqlserver,
+    thread,
+  ])
+    singleProcess(store.subject);
+});
