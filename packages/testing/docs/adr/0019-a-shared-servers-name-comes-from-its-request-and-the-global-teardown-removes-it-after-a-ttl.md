@@ -54,7 +54,7 @@ When a later version changes that name pattern, its recovery misses the database
 - A server restarts about once for each TTL, or when its request changes. A SQL Server server starts in about 30 s.
 - The check runs only at the end of a run that used Docker. An engine that no run uses keeps its servers.
 - A server in constant use stays until a teardown finds no lease on it.
-- A server lives longer than today. A database whose drop failed can stay up to the TTL. An empty Postgres database uses about 7.75 MB of the 512 MB tmpfs (ADR 0011), so about 59 of them fill the server, and then each `database()` on that server fails until the server is removed. Backlog #3079 relied on the old rule as the bound. The bound is now the TTL.
+- A server lives longer than today. A database whose drop failed can stay up to the TTL. An empty Postgres database uses about 7.75 MB of the tmpfs (ADR 0011). The tmpfs is an eighth of the engine's memory, at least 512 MiB (ADR 0037), so about 59 of them fill the server on the minimum and about 1,000 on a 64 GB engine, and then each `database()` on that server fails until the server is removed. Backlog #3079 relied on the old rule as the bound. The bound is now the TTL.
 - A body that a consumer changes no longer needs a `docker stop`: the old server goes when its TTL ends. A newer image behind the same tag still needs a `docker stop`, or the end of the TTL.
 - Older versions do not see the new servers, and this version does not see the old ones. After the last repository moves, stop the old servers one time on each engine:
 
