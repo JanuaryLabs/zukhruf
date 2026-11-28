@@ -1,5 +1,8 @@
 import type { ChildProcess } from 'node:child_process';
+import type { TestContext } from 'node:test';
 import type { Worker } from 'node:worker_threads';
+
+import type { Clock } from '@zukhruf/async';
 
 import type { LockStore } from '../../mutex/lock-store.ts';
 
@@ -80,4 +83,75 @@ export function sharesWithThreads<H extends Host>(side: {
 /** The fixture of a store that keeps its locks in the memory of its own process or thread. */
 export async function inMemory(): Promise<Fixture> {
   return { location: '', async [Symbol.asyncDispose]() {} };
+}
+
+/** A store whose locks live on a session of a server, behind a TCP proxy. */
+export interface Partitioned extends AsyncDisposable {
+  readonly store: LockStore;
+  /** Stops forwarding in both directions and closes no socket: the network stopped without a reset. */
+  partition(): void;
+}
+
+/** A store that beats a heartbeat to its server, and can be cut off from it. */
+export interface Partitionable {
+  /** The heartbeat interval of each store that `partitionable` opens. */
+  readonly heartbeatInterval: number;
+  /** A store over `location` that reaches its server through a proxy and beats on `clock`. */
+  partitionable(location: string, clock: Clock): Promise<Partitioned>;
+}
+
+/** A store whose holder's session the server administrator can end. */
+export interface Watched extends AsyncDisposable {
+  readonly store: LockStore;
+  /** Ends, from another session, the session that holds the lease. */
+  killHolder(): Promise<void>;
+}
+
+/** A store over one session that hides the end of its connection and connects again. */
+export interface Reconnecting extends AsyncDisposable {
+  readonly store: LockStore;
+  /** Ends the session's connection from another session. */
+  kill(): Promise<void>;
+  /** Resolves when the new connection is up. */
+  readonly reconnected: Promise<void>;
+  /** Lets the queries on the new connection run. */
+  resume(): void;
+  /** Asks the server from another session which connection holds `key`, once the new connection is up. */
+  holderOf(key: string): Promise<ReconnectHolder>;
+}
+
+/** The connections of a silent reconnect, and the connection that the server reports as the holder of a key. */
+export interface ReconnectHolder {
+  /** The id of the connection that the server ended. */
+  readonly killed: number;
+  /** The id of the new connection. */
+  readonly reconnected: number;
+  /** The id of the connection that holds the key, or `undefined` for a free key. */
+  readonly holder: number | undefined;
+}
+
+/** What the session tests reach on the server of a session lock store. */
+export interface SessionControl {
+  /** A store over `location` with heartbeat `heartbeatInterval`, whose holder's session can be ended. */
+  watched(location: string, heartbeatInterval: number): Promise<Watched>;
+  /** A store over `location` with heartbeat `heartbeatInterval` whose one session reconnects silently. */
+  silentlyReconnecting(
+    location: string,
+    heartbeatInterval: number,
+  ): Promise<Reconnecting>;
+  /** Resolves once a session of the database at `location` waits in the server's lock queue. */
+  untilASessionWaits(t: TestContext, location: string): Promise<void>;
+}
+
+/** A store over a pool of sessions. */
+export interface Pooled extends AsyncDisposable {
+  readonly store: LockStore;
+  /** Borrows the next session of the pool and tells whether it still holds a lock. */
+  nextBorrowerHoldsALock(): Promise<boolean>;
+}
+
+/** A session lock store whose sessions go back to a pool after a release. */
+export interface PoolControl {
+  /** A store over a pool of at most `size` sessions to the database at `location`. */
+  pooled(location: string, size: number): Pooled;
 }
