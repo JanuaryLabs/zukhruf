@@ -1,5 +1,4 @@
 import {
-  type Cell,
   Note,
   type Primitive,
   type RunLog,
@@ -7,7 +6,7 @@ import {
   type Section,
   Table,
 } from '../index.ts';
-import { fixed } from './data-tables.ts';
+import { fixed, percent, plain } from './data-tables.ts';
 import type { Score } from './summary.ts';
 
 // The spread of one test on one score: the value of each of its epochs, in
@@ -19,13 +18,6 @@ type Spread = {
   readonly low: number;
   readonly high: number;
 };
-
-const plain = (text: string): Cell => ({ text, tone: 'neutral' });
-
-const { format: percent } = new Intl.NumberFormat('en', {
-  style: 'percent',
-  maximumFractionDigits: 1,
-});
 
 const tests = (count: number) => `${count} ${count === 1 ? 'test' : 'tests'}`;
 

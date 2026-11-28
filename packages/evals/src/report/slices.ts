@@ -1,13 +1,12 @@
 import {
   type Bootstrap,
-  type Cell,
   type Ends,
   type Primitive,
   type RunLog,
   type Section,
   Table,
 } from '../index.ts';
-import { fixed, withEnds, withKept } from './data-tables.ts';
+import { fixed, plain, withEnds, withKept } from './data-tables.ts';
 import { measure } from './part.ts';
 import type { Score, Slice } from './summary.ts';
 
@@ -23,8 +22,6 @@ type Part = {
 const byKey = new Intl.Collator('en', { numeric: true }).compare;
 
 const list = new Intl.ListFormat('en', { type: 'conjunction' });
-
-const plain = (text: string): Cell => ({ text, tone: 'neutral' });
 
 // Where a score drops: a table for each slice, a row for each of its keys,
 // with the tests of the key and each score with its value and interval on

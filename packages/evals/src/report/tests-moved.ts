@@ -1,5 +1,4 @@
 import {
-  type Cell,
   Note,
   type Primitive,
   type RunPair,
@@ -9,7 +8,7 @@ import {
 } from '../index.ts';
 import { pairTests } from '../scoring/run.ts';
 import type { TestEpochs } from '../scoring/test-epochs.ts';
-import { fixed } from './data-tables.ts';
+import { fixed, plain } from './data-tables.ts';
 import type { Score } from './summary.ts';
 
 // A test with a value of one score in both runs, and its move: change −
@@ -21,8 +20,6 @@ type Pointed = {
   readonly change: number;
   readonly move: number;
 };
-
-const plain = (text: string): Cell => ({ text, tone: 'neutral' });
 
 const { format: signed } = new Intl.NumberFormat('en', {
   signDisplay: 'exceptZero',

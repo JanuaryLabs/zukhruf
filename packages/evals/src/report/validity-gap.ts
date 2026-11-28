@@ -1,22 +1,14 @@
 import {
   type Bootstrap,
-  type Cell,
   type Primitive,
   type RunLog,
   type Sample,
   type Section,
   Table,
 } from '../index.ts';
-import { withKept } from './data-tables.ts';
+import { percent, plain, withKept } from './data-tables.ts';
 import { measure } from './part.ts';
 import type { Score } from './summary.ts';
-
-const plain = (text: string): Cell => ({ text, tone: 'neutral' });
-
-const { format: percent } = new Intl.NumberFormat('en', {
-  style: 'percent',
-  maximumFractionDigits: 1,
-});
 
 const answers = (count: number) => (count === 1 ? 'answer' : 'answers');
 

@@ -12,7 +12,7 @@ import {
   type UntestedVerdict,
   decide,
 } from '../index.ts';
-import { fixed, kept } from './data-tables.ts';
+import { fixed, kept, plain } from './data-tables.ts';
 import type { Score } from './summary.ts';
 
 type Result = TestedVerdict['result'];
@@ -60,8 +60,6 @@ const { format: signed } = new Intl.NumberFormat('en', {
 // change − baseline with its interval, such as +0.024 [+0.004, +0.046].
 const difference = ({ difference: { observed, low, high } }: TestedVerdict) =>
   `${signed(observed)} [${signed(low)}, ${signed(high)}]`;
-
-const plain = (text: string): Cell => ({ text, tone: 'neutral' });
 
 // The total of a score on a run; a total of no whole has no value, where
 // Ratio.value would show SOB's 0 (#6267).
