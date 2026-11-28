@@ -7,7 +7,8 @@ import { gzipSync } from 'node:zlib';
 import { z } from 'zod';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { HttpServer } from '@zukhruf/testing/http';
+import { TcpEndpoint } from '@zukhruf/net';
+import { HttpServer } from '@zukhruf/net/http';
 
 import { AbsTask, type MTEBModels } from '../abstasks/abstask.ts';
 import { TaskMetadata } from '../abstasks/task-metadata.ts';
@@ -136,7 +137,7 @@ async function hub(files: Readonly<Record<string, Uint8Array>>): Promise<{
   const paths = Object.keys(files);
   const entries = (list: readonly string[]) =>
     list.map((path) => ({ type: 'file', oid: 'x', path }));
-  const server = await new HttpServer().start((request, response) => {
+  const server = await new HttpServer((request, response) => {
     const url = request.url ?? '';
     requests.push(url);
     if (url === tree) {
@@ -163,12 +164,12 @@ async function hub(files: Readonly<Record<string, Uint8Array>>): Promise<{
       return;
     }
     response.end(file);
-  });
+  }).serve(new TcpEndpoint());
   const origin = () => server.origin;
   return {
     origin: server.origin,
     requests: () => [...requests],
-    [Symbol.asyncDispose]: () => server.cleanup(),
+    [Symbol.asyncDispose]: () => server.close(),
   };
 }
 

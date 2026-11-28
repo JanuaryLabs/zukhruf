@@ -115,15 +115,16 @@ The package has no error class of its own. A caller does not do a different next
 
 ## Who uses it
 
-| Consumer                                                                                                                                 | How                                                  | Record        |
-| ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- | ------------- |
-| 106 test files of elt (49), text2sql (20), sdk-it (18), finetuning (9), mteb (6), deepagents (2), context-compiler (1), offers-evals (1) | `HttpServer`, today from `@zukhruf/testing/http`     | backlog #6078 |
-| docker's 12 test files of the engine                                                                                                     | `HttpServer` on a `PipeEndpoint`, today `fakeEngine` | backlog #6078 |
-| ssh's `client`, `config-dial-route` and `config-dial` tests                                                                              | `Server` with no handler, today `startSilentServer`  | backlog #6078 |
-| 6 mutex and 3 single-flight test files                                                                                                   | `Server` on a `PipeEndpoint`, today `standInServer`  | backlog #6078 |
-| ssh `control.test.ts`, `owner-death.test.ts`                                                                                             | `Server` with `allowHalfOpen`, today `listen`        | backlog #6078 |
-| 13 files of docker, ssh, testing and tools/eslint-rules                                                                                  | `serving.address.port`, today `portOf`               | backlog #5947 |
-| `@zukhruf/chaos`                                                                                                                         | `Proxy` is a handler that a `Server` serves          | backlog #6078 |
+| Consumer                                                                                       | How                                                  | Record        |
+| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------- | ------------- |
+| 25 test files of sdk-it (18), mteb (6) and offers-evals (1)                                    | `HttpServer` on a `TcpEndpoint`                      | backlog #6078 |
+| 81 test files of elt (49), text2sql (20), finetuning (9), deepagents (2), context-compiler (1) | `HttpServer`, today from `@zukhruf/testing/http`     | backlog #6078 |
+| docker's 12 test files of the engine                                                           | `HttpServer` on a `PipeEndpoint`, today `fakeEngine` | backlog #6078 |
+| ssh's `client`, `config-dial-route` and `config-dial` tests                                    | `Server` with no handler, today `startSilentServer`  | backlog #6078 |
+| 6 mutex and 3 single-flight test files                                                         | `Server` on a `PipeEndpoint`, today `standInServer`  | backlog #6078 |
+| ssh `control.test.ts`, `owner-death.test.ts`                                                   | `Server` with `allowHalfOpen`, today `listen`        | backlog #6078 |
+| 13 files of docker, ssh, testing and tools/eslint-rules                                        | `serving.address.port`, today `portOf`               | backlog #5947 |
+| `@zukhruf/chaos`                                                                               | `Proxy` is a handler that a `Server` serves          | backlog #6078 |
 
 ## The same concepts in other systems
 

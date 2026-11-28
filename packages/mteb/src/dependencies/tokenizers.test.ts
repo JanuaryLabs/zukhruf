@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { HttpServer } from '@zukhruf/testing/http';
+import { TcpEndpoint } from '@zukhruf/net';
+import { HttpServer } from '@zukhruf/net/http';
 
 import { Tokenizer } from './tokenizers.ts';
 
@@ -49,7 +50,7 @@ type Revision = {
 async function hub(first: Revision) {
   let main = first;
   const head = '/org/tok/resolve/main/tokenizer.json';
-  const server = await new HttpServer().start((request, response) => {
+  const server = await new HttpServer((request, response) => {
     const { url, method } = request;
     if (url === head && method === 'HEAD') {
       response.setHeader('X-Repo-Commit', main.commit);
@@ -84,13 +85,13 @@ async function hub(first: Revision) {
     }
     response.statusCode = 404;
     response.end('Entry not found');
-  });
+  }).serve(new TcpEndpoint());
   return {
     origin: server.origin,
     move(revision: Revision) {
       main = revision;
     },
-    [Symbol.asyncDispose]: () => server.cleanup(),
+    [Symbol.asyncDispose]: () => server.close(),
   };
 }
 
@@ -235,10 +236,10 @@ test('with nothing in the cache, an endpoint that refuses connections throws the
 });
 
 test('an endpoint without X-Repo-Commit throws the error of huggingface_hub', async () => {
-  await using server = await new HttpServer().start((_request, response) => {
+  await using server = await new HttpServer((_request, response) => {
     response.setHeader('ETag', '"x"');
     response.end();
-  });
+  }).serve(new TcpEndpoint());
   await using cache = await new TemporaryFiles().directory('mteb-tok-');
 
   await assert.rejects(
@@ -272,10 +273,10 @@ test('a repository that the Hub does not have throws with the status of the Hub'
 });
 
 test('an endpoint without an ETag throws the error of huggingface_hub', async () => {
-  await using server = await new HttpServer().start((_request, response) => {
+  await using server = await new HttpServer((_request, response) => {
     response.setHeader('X-Repo-Commit', COMMIT_1);
     response.end();
-  });
+  }).serve(new TcpEndpoint());
   await using cache = await new TemporaryFiles().directory('mteb-tok-');
 
   await assert.rejects(
