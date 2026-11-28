@@ -97,7 +97,7 @@ Examples: [packages/mutex/docs/concepts/fencing-tokens.md](../packages/mutex/doc
 ## Evidence <!-- the last section: one bullet for each test or source, with what it proves -->
 ```
 
-- An Evidence bullet names the file and the fact: "`src/testing/contract/single-process.ts`: tokens increase in the order of the grants."
+- An Evidence bullet names the file and the fact: "`src/lock-stores/single-process.test.ts`: tokens increase in the order of the grants."
 
 ## Recipe
 

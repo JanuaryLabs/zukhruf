@@ -322,11 +322,11 @@ Thus a file outside these globs does not run, for example a build output or a `t
 Put the test files after `--` to run only them, as with `@nx/jest` and `@nx/vite`. A word that does not start with `-` and ends with `.test.{ts,mts,cts,js,mjs}` names test files, and a glob does too. Then the selection goes:
 
 ```sh
-nx run mutex:test -- src/lock-stores/memory/memory-store.contract.test.ts
+nx run mutex:test -- src/lock-stores/single-process.test.ts
 nx run mutex:test -- "src/lock-stores/**/*.test.ts"
 ```
 
-`--args` does the same: `nx run mutex:test --args="src/lock-stores/memory/memory-store.contract.test.ts"`.
+`--args` does the same: `nx run mutex:test --args="src/lock-stores/single-process.test.ts"`.
 
 A Node flag keeps the selection. Use it to run the tests with a name:
 
