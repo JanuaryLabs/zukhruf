@@ -33,8 +33,8 @@ describe('other programs fail', () => {
     await killed.printedOne((p) => p.event === 'listened');
     const [address] = addressesOf(path, killed.pid);
     assert.ok(address);
-    killed.child.kill('SIGKILL');
-    await killed.exited;
+    killed.process.signal('SIGKILL');
+    await killed.process.ended;
     assert.ok((await stat(address)).isSocket());
     await using sender = new Notifications({ path, clock: createClock() });
     const errors = hear(sender).errors;
@@ -68,14 +68,14 @@ describe('other programs fail', () => {
     hung.do({ do: 'listen', channel: 'jobs' });
     await alive.printedOne((p) => p.event === 'listened');
     await hung.printedOne((p) => p.event === 'listened');
-    hung.child.kill('SIGSTOP');
+    hung.process.signal('SIGSTOP');
 
     const payloads = numbered('n', 200);
     for (const [i, payload] of payloads.entries()) {
       sender.do({ do: 'notify', channel: 'jobs', payloads: [payload] });
       assert.equal((await alive.heard(i + 1)).at(-1)!.payload, payload);
     }
-    hung.child.kill('SIGCONT');
+    hung.process.signal('SIGCONT');
     await hung.heard(200);
     // A marker committed after the last: a doubled row would come before it.
     sender.do({ do: 'notify', channel: 'jobs', payloads: ['marker'] });
@@ -155,7 +155,10 @@ describe('other programs fail', () => {
     sender.do({ do: 'notify and leave', channel: 'jobs', payload: 'bye' });
 
     await heard.count(1, { signal: t.signal });
-    assert.equal(await untilAborted(sender.exited, t.signal), 0);
+    assert.equal(
+      (await untilAborted(sender.process.ended, t.signal)).exitCode,
+      0,
+    );
   });
 });
 

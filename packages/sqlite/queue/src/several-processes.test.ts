@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { describe, it } from 'node:test';
 
 import { TestClock, type WorkOptions } from 'pg-boss';
 
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { SqliteJobQueue } from './index.ts';
@@ -21,7 +19,7 @@ import { id } from './testing/job-id.ts';
 //
 // 'complete' ends the handler at once. 'hold' never ends it, so each job
 // that the process got stays active until the process ends.
-function startWorker(
+async function startWorker(
   queue: { path: string; name: string; useListenNotify: boolean },
   options: WorkOptions,
   handler: 'complete' | 'hold',
@@ -45,40 +43,34 @@ function startWorker(
     ${handler === 'hold' ? '' : 'await queue.stop();'}
     console.log('idle');
   `;
-  const child = spawn(
+  const worker = await new Command(
     process.execPath,
     ['--no-warnings', '--input-type=module', '--eval', source],
-    { stdio: ['pipe', 'pipe', 'inherit'] },
-  );
-  const exited = once(child, 'exit');
-  const ready = Promise.withResolvers<void>();
+    { name: 'worker', env: process.env, clock: globalThis },
+  ).start({ ready: { line: 'ready' }, stderr: 'inherit', signal });
   const idle = Promise.withResolvers<void>();
-  createInterface({ input: child.stdout }).on('line', (line) => {
-    if (line === 'ready') ready.resolve();
-    else if (line === 'idle') idle.resolve();
-    else onJob(line);
-  });
+  void (async () => {
+    for await (const line of worker.lines()) {
+      if (line === 'ready') continue;
+      if (line === 'idle') idle.resolve();
+      else onJob(line);
+    }
+  })();
   return {
-    ready: () => untilAborted(ready.promise, signal),
     work() {
-      child.stdin.write('work\n');
+      worker.stdin.write('work\n');
     },
     // No more input: the process stops its queue, or, when it holds its
     // jobs, only says that it read all its input.
     async idle() {
-      child.stdin.end();
+      worker.stdin.end();
       await untilAborted(idle.promise, signal);
     },
     // The exit code, once the process ends by itself.
     async exit() {
-      const [code] = await untilAborted(exited, signal);
-      return code;
+      return (await untilAborted(worker.ended, signal)).exitCode;
     },
-    async [Symbol.asyncDispose]() {
-      if (child.exitCode !== null || child.signalCode !== null) return;
-      child.kill('SIGKILL');
-      await exited;
-    },
+    [Symbol.asyncDispose]: () => worker[Symbol.asyncDispose](),
   };
 }
 
@@ -108,21 +100,21 @@ describe('several processes on one queue file', () => {
       if (new Set(runs).size === ids.length) allRan.resolve();
     };
     const options = { batchSize: 5, burstWhenBatchFull: true };
-    await using first = startWorker(
+    await using first = await startWorker(
       workerQueue,
       options,
       'complete',
       onJob,
       t.signal,
     );
-    await using second = startWorker(
+    await using second = await startWorker(
       workerQueue,
       options,
       'complete',
       onJob,
       t.signal,
     );
-    await using third = startWorker(
+    await using third = await startWorker(
       workerQueue,
       options,
       'complete',
@@ -130,7 +122,6 @@ describe('several processes on one queue file', () => {
       t.signal,
     );
     const workers = [first, second, third];
-    await Promise.all(workers.map((worker) => worker.ready()));
 
     for (const worker of workers) worker.work();
     await untilAborted(allRan.promise, t.signal);
@@ -191,21 +182,21 @@ describe('several processes on one queue file', () => {
       minPriority: priority,
       maxPriority: priority,
     });
-    await using first = startWorker(
+    await using first = await startWorker(
       workerQueue,
       options(1),
       'hold',
       onJob,
       t.signal,
     );
-    await using second = startWorker(
+    await using second = await startWorker(
       workerQueue,
       options(2),
       'hold',
       onJob,
       t.signal,
     );
-    await using third = startWorker(
+    await using third = await startWorker(
       workerQueue,
       options(3),
       'hold',
@@ -213,7 +204,6 @@ describe('several processes on one queue file', () => {
       t.signal,
     );
     const workers = [first, second, third];
-    await Promise.all(workers.map((worker) => worker.ready()));
 
     for (const worker of workers) worker.work();
     await untilAborted(allFull.promise, t.signal);
@@ -240,14 +230,13 @@ describe('several processes on one queue file', () => {
     }
     const claimed = Promise.withResolvers<void>();
     {
-      await using owner = startWorker(
+      await using owner = await startWorker(
         workerQueue,
         {},
         'hold',
         () => claimed.resolve(),
         t.signal,
       );
-      await owner.ready();
       owner.work();
       await untilAborted(claimed.promise, t.signal);
     }
@@ -314,21 +303,20 @@ describe('several processes on one queue file', () => {
         assert.ok(run);
         return run.promise;
       };
-      await using first = startWorker(
+      await using first = await startWorker(
         { path, name: 'first', useListenNotify: true },
         { pollingIntervalSeconds: 3600 },
         'complete',
         onJob,
         t.signal,
       );
-      await using second = startWorker(
+      await using second = await startWorker(
         { path, name: 'second', useListenNotify: true },
         { pollingIntervalSeconds: 3600 },
         'complete',
         onJob,
         t.signal,
       );
-      await Promise.all([first.ready(), second.ready()]);
       first.work();
       second.work();
       await untilAborted(Promise.all([runOf(1), runOf(2)]), t.signal);
@@ -347,14 +335,13 @@ describe('several processes on one queue file', () => {
   it('let a process that listened end by itself after it stops its queue', async (t) => {
     await using dir = await new TemporaryFiles().directory('sqlite-queue-');
     const path = join(dir.path, 'queue.db');
-    await using worker = startWorker(
+    await using worker = await startWorker(
       { path, name: 'jobs', useListenNotify: true },
       {},
       'complete',
       () => {},
       t.signal,
     );
-    await worker.ready();
 
     await worker.idle();
 

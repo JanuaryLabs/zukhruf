@@ -1,6 +1,5 @@
 import { AssertionError } from 'node:assert';
 import assert from 'node:assert/strict';
-import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -12,6 +11,7 @@ import { type Clock, TestClock, systemClock } from 'pg-boss';
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { it } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
 import { open, sqliteResultCode } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 
@@ -44,7 +44,7 @@ function seen(thrown: unknown) {
 /**
  * Runs `scenario` in a host process of its own, from a file: a host started
  * with --eval cannot start a thread of a file, since the thread inherits its
- * --input-type. The scenario sends its report over the IPC channel.
+ * --input-type. The scenario writes its report as a JSON line of stdout.
  */
 async function startHost(
   dir: string,
@@ -65,40 +65,36 @@ async function startHost(
         (value) => ({ value }),
         (error) => ({ name: error.name, message: error.message }),
       );
+      const report = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
       ${scenario}
-      process.disconnect();
     `,
   );
-  const child = fork(file, [], {
-    execArgv,
-    stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
-  });
-  let stderr = '';
-  child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
-    stderr += chunk;
-  });
-  const exited = new Promise<number | null>((resolve) =>
-    child.once('exit', resolve),
-  );
-  return Object.assign(child, {
+  const host = await new Command(process.execPath, [...execArgv, file], {
+    name: 'host',
+    env: process.env,
+    clock: globalThis,
+  }).start({ stdin: 'ignore' });
+  return {
     async report(signal: AbortSignal): Promise<unknown> {
-      const [message]: unknown[] = await untilAborted(
-        once(child, 'message'),
+      const next = await untilAborted(
+        host.lines()[Symbol.asyncIterator]().next(),
         signal,
       );
-      return message;
+      assert.ok(
+        next.done !== true,
+        `The host ended before its report: ${host.stderrTail()}`,
+      );
+      return JSON.parse(next.value);
     },
-    /** How the host exited by itself, and what it wrote to stderr. */
+    /** How the host ended by itself, and what it wrote to stderr. */
     async ended(signal: AbortSignal) {
-      return { code: await untilAborted(exited, signal), stderr };
+      return {
+        end: await untilAborted(host.ended, signal),
+        stderr: host.stderrTail(),
+      };
     },
-    async [Symbol.asyncDispose]() {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGKILL');
-        await exited;
-      }
-    },
-  });
+    [Symbol.asyncDispose]: () => host[Symbol.asyncDispose](),
+  };
 }
 
 describe('SqliteJobQueueThread', () => {
@@ -190,7 +186,7 @@ describe('SqliteJobQueueThread', () => {
           // The next call waits for the new thread, which a send sent again would reach first.
           await queue.send('jobs', { n: 2 });
           const after = await queue.findJobs('jobs');
-          process.send({ lost, jobs: after.map((job) => job.data), errors });
+          report({ lost, jobs: after.map((job) => job.data), errors });
           await queue[Symbol.asyncDispose]();
         `,
       );
@@ -240,7 +236,7 @@ describe('SqliteJobQueueThread', () => {
           await queue.send('a', { n: 4 });
           await arrived(3);
           const [b3] = await queue.findJobs('b', { data: { n: 3 } });
-          process.send({ next: typeof next.value, handled: handled.toSorted(), b3: b3?.state });
+          report({ next: typeof next.value, handled: handled.toSorted(), b3: b3?.state });
           await queue[Symbol.asyncDispose]();
         `,
       );
@@ -288,7 +284,7 @@ describe('SqliteJobQueueThread', () => {
           // The folder is new, so the file has no queue yet.
           const later = outcome(queue.getQueues());
           await clock.tick(30000);
-          process.send({
+          report({
             waits,
             waiting: await waiting,
             later: await later,
@@ -701,7 +697,7 @@ describe('SqliteJobQueueThread', () => {
           const queue = new SqliteJobQueueThread({ path: join(dir, 'missing', 'queue.db') });
           const start = await outcome(queue.start());
           const send = await outcome(queue.send('jobs', null));
-          process.send({ start: start.name, send });
+          report({ start: start.name, send });
         `,
       );
       const report = await child.report(t.signal);
@@ -716,7 +712,7 @@ describe('SqliteJobQueueThread', () => {
             'Database not opened. Call start() before using pg-boss, or again after stop().',
         },
       });
-      assert.deepEqual(ended, { code: 0, stderr: '' });
+      assert.deepEqual(ended, { end: { exitCode: 0 }, stderr: '' });
     });
 
     it('exits by itself once the queue is disposed, with its thread ended and not started again', async (t) => {
@@ -735,7 +731,7 @@ describe('SqliteJobQueueThread', () => {
           await queue.send('jobs', { n: 1 });
           const data = await handled.promise;
           await queue[Symbol.asyncDispose]();
-          process.send({ data });
+          report({ data });
         `,
       );
       const report = await child.report(t.signal);
@@ -743,7 +739,7 @@ describe('SqliteJobQueueThread', () => {
 
       // Assert
       assert.deepEqual(report, { data: { n: 1 } });
-      assert.deepEqual(ended, { code: 0, stderr: '' });
+      assert.deepEqual(ended, { end: { exitCode: 0 }, stderr: '' });
     });
 
     void it.each(
@@ -783,7 +779,7 @@ describe('SqliteJobQueueThread', () => {
               await warned.promise;
               release.resolve();
               await queue[Symbol.asyncDispose]();
-              process.send({ warned: true });
+              report({ warned: true });
             `,
             flags,
           );

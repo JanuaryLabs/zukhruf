@@ -1,11 +1,9 @@
-import { type ChildProcess, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { createInterface } from 'node:readline';
 
 import { untilAborted } from '@zukhruf/async';
+import { type PipedProcess, Command as ProcessCommand } from '@zukhruf/process';
 import { open } from '@zukhruf/sqlite-open';
 
 import type { Notification, Notifications } from '../index.ts';
@@ -156,10 +154,8 @@ print({ event: 'ready' });
 }
 
 export interface Program extends AsyncDisposable {
-  readonly child: ChildProcess;
+  readonly process: PipedProcess;
   readonly pid: number;
-  /** Resolves with the exit code, or `null` when a signal ended the program. */
-  readonly exited: Promise<number | null>;
   /** Everything the program printed so far. */
   readonly printed: readonly Printed[];
   /** The notifications that the program got so far. */
@@ -197,18 +193,23 @@ export async function startProgram(
   // beside the database.
   const file = join(dirname(path), `program-${randomUUID()}.mjs`);
   if (form === 'thread') await writeFile(file, text);
-  const child = spawn(
+  const started = await new ProcessCommand(
     process.execPath,
     form === 'thread' ? [file] : ['--input-type=module', '--eval', text],
-    { stdio: ['pipe', 'pipe', 'inherit'] },
-  );
-  const exited = once(child, 'exit').then(() => child.exitCode);
+    { name: 'program', env: process.env, clock: globalThis },
+  ).start({
+    ready: { line: JSON.stringify({ event: 'ready' }) },
+    stderr: 'inherit',
+    signal,
+  });
   const printed: Printed[] = [];
   const watchers = new Set<() => void>();
-  createInterface({ input: child.stdout! }).on('line', (line) => {
-    printed.push(JSON.parse(line));
-    for (const watcher of watchers) watcher();
-  });
+  void (async () => {
+    for await (const line of started.lines()) {
+      printed.push(JSON.parse(line));
+      for (const watcher of watchers) watcher();
+    }
+  })();
   const until = <T>(check: () => T | undefined): Promise<T> => {
     const found = Promise.withResolvers<T>();
     const watcher = () => {
@@ -224,15 +225,14 @@ export async function startProgram(
   const notifications = () =>
     printed.filter((value) => value.event === 'notification');
   const program: Program = {
-    child,
-    pid: child.pid!,
-    exited,
+    process: started,
+    pid: started.pid,
     printed,
     get notifications() {
       return notifications();
     },
     do(command) {
-      child.stdin!.write(`${JSON.stringify(command)}\n`);
+      started.stdin.write(`${JSON.stringify(command)}\n`);
     },
     printedOne(match) {
       return until(() => printed.find(match));
@@ -244,27 +244,19 @@ export async function startProgram(
       });
     },
     async [Symbol.asyncDispose]() {
-      if (child.exitCode !== null || child.signalCode !== null) return;
-      child.kill('SIGCONT');
-      program.do({ do: 'dispose' });
-      try {
-        await untilAborted(exited, signal);
-      } catch {
-        child.kill('SIGKILL');
-        await exited;
-        await removeSocketFiles(path, program.pid);
+      if (started.signal('SIGCONT')) {
+        program.do({ do: 'dispose' });
+        try {
+          await untilAborted(started.ended, signal);
+        } catch {
+          started.signal('SIGKILL');
+          await started.ended;
+          await removeSocketFiles(path, program.pid);
+        }
       }
+      await started[Symbol.asyncDispose]();
     },
   };
-  try {
-    await program.printedOne((value) => value.event === 'ready');
-  } catch (error) {
-    // A program listens only on a command, after it is ready: before that it
-    // has no listener rows and no socket files to remove.
-    child.kill('SIGKILL');
-    await exited;
-    throw error;
-  }
   return program;
 }
 

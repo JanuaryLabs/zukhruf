@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { readdir, rm, stat, writeFile } from 'node:fs/promises';
 import type { Socket } from 'node:net';
 import { describe, test } from 'node:test';
-import { promisify } from 'node:util';
 import { Worker } from 'node:worker_threads';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import { FileLock, TemporaryFiles } from '@zukhruf/fs';
 import { NoServerError, PipeAddress } from '@zukhruf/pipes';
+import { Command, ExitError } from '@zukhruf/process';
 import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 import { waitFor } from '@zukhruf/testing/async';
@@ -65,12 +64,18 @@ async function presencesOf(path: string): Promise<string[]> {
 
 // What a sender in another program reads of a presence file.
 async function presenceInAnotherProgram(file: string): Promise<string> {
-  const { stdout } = await promisify(execFile)(process.execPath, [
-    '--input-type=module',
-    '--eval',
-    `import { FileLock } from '@zukhruf/fs'; process.stdout.write(FileLock.check(${JSON.stringify(file)}));`,
-  ]);
-  return stdout;
+  const name = 'presence reader';
+  const run = await new Command(
+    process.execPath,
+    [
+      '--input-type=module',
+      '--eval',
+      `import { FileLock } from '@zukhruf/fs'; process.stdout.write(FileLock.check(${JSON.stringify(file)}));`,
+    ],
+    { name, env: process.env, clock: globalThis },
+  ).run();
+  if (run.exitCode !== 0) throw new ExitError(name, run);
+  return run.stdout;
 }
 
 function jobsIn(path: string): string[] {
@@ -130,7 +135,7 @@ describe('the queue holds a row until each listener read it', () => {
     await using listener = await startProgram(path, { signal: t.signal });
     listener.do({ do: 'listen', channel: 'jobs' });
     await listener.printedOne((p) => p.event === 'listened');
-    listener.child.kill('SIGSTOP');
+    listener.process.signal('SIGSTOP');
     const clock = createClock();
     await using sender = new Notifications({ path, clock });
 
@@ -141,7 +146,7 @@ describe('the queue holds a row until each listener read it', () => {
       clock.tick(1000);
     }
     assert.equal(rowsIn(path), 5);
-    listener.child.kill('SIGCONT');
+    listener.process.signal('SIGCONT');
 
     assert.deepEqual(
       (await listener.heard(5)).map((n) => n.payload),
@@ -230,8 +235,8 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
       maxQueuedNotifications: 3,
     });
     const errors = hear(sender).errors;
-    killed.child.kill('SIGKILL');
-    await killed.exited;
+    killed.process.signal('SIGKILL');
+    await killed.process.ended;
 
     sender.notify('busy', 'n0');
     assert.equal(await connectAfterTheSender(address), 'ECONNREFUSED');
@@ -264,8 +269,8 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     await killed.printedOne((p) => p.event === 'listened');
     const [address] = addressesOf(path, killed.pid);
     assert.ok(address);
-    killed.child.kill('SIGKILL');
-    await killed.exited;
+    killed.process.signal('SIGKILL');
+    await killed.process.ended;
     sender.notify('quiet', 'a');
     assert.equal(await connectAfterTheSender(address), 'ECONNREFUSED');
 
@@ -303,8 +308,8 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     await killed.printedOne((p) => p.event === 'listened');
     const [address] = addressesOf(path, killed.pid);
     assert.ok(address);
-    killed.child.kill('SIGKILL');
-    await killed.exited;
+    killed.process.signal('SIGKILL');
+    await killed.process.ended;
     const insertJob = (payload: string) =>
       transaction(database, () => sender.notify('jobs', payload), {
         mode: 'immediate',
@@ -333,8 +338,8 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     await killed.printedOne((p) => p.event === 'listened');
     const [address] = addressesOf(path, killed.pid);
     assert.ok(address);
-    killed.child.kill('SIGKILL');
-    await killed.exited;
+    killed.process.signal('SIGKILL');
+    await killed.process.ended;
     sender.notify('jobs', 'a');
     assert.equal(await connectAfterTheSender(address), 'ECONNREFUSED');
 
@@ -375,8 +380,8 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     await killed.printedOne((p) => p.event === 'listened');
     const [address] = addressesOf(path, killed.pid);
     assert.ok(address);
-    killed.child.kill('SIGKILL');
-    await killed.exited;
+    killed.process.signal('SIGKILL');
+    await killed.process.ended;
     sender.notify('jobs', 'a');
     assert.equal(await connectAfterTheSender(address), 'ECONNREFUSED');
 
@@ -407,7 +412,7 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     await hung.printedOne((p) => p.event === 'listened');
     const [address] = addressesOf(path, hung.pid);
     assert.ok(address);
-    hung.child.kill('SIGSTOP');
+    hung.process.signal('SIGSTOP');
     await using sender = new Notifications({ path, clock });
     const errors = hear(sender).errors;
 
@@ -421,7 +426,7 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     }
     sender.notify('busy', 'b3');
     assert.equal(addressesOf(path, hung.pid).length, 1);
-    hung.child.kill('SIGCONT');
+    hung.process.signal('SIGCONT');
 
     assert.deepEqual(
       (await hung.heard(3)).map((n) => n.payload),
@@ -447,7 +452,7 @@ describe('a full listen queue', () => {
       await hung.printedOne((p) => p.event === 'listened');
       const [address] = addressesOf(path, hung.pid);
       assert.ok(address);
-      hung.child.kill('SIGSTOP');
+      hung.process.signal('SIGSTOP');
       // The connects that fill the queue of the stopped program, as a flood of
       // new senders does: platform setup that no operation exposes.
       const queued: Socket[] = [];
@@ -473,7 +478,7 @@ describe('a full listen queue', () => {
       } finally {
         for (const socket of queued) socket.destroy();
       }
-      hung.child.kill('SIGCONT');
+      hung.process.signal('SIGCONT');
       assert.deepEqual(
         (await hung.heard(2)).map((n) => n.payload),
         ['n0', 'n1'],
@@ -539,8 +544,8 @@ describe("a listener's presence beside the database", () => {
     const [address] = addressesOf(path, killed.pid);
     assert.ok(address);
     assert.equal((await presencesOf(path)).length, 1);
-    killed.child.kill('SIGKILL');
-    await killed.exited;
+    killed.process.signal('SIGKILL');
+    await killed.process.ended;
     await using sender = new Notifications({ path, clock: createClock() });
     const errors = hear(sender).errors;
 
@@ -562,8 +567,8 @@ describe("a listener's presence beside the database", () => {
     await killed.printedOne((p) => p.event === 'listened');
     const [address] = addressesOf(path, killed.pid);
     assert.ok(address);
-    killed.child.kill('SIGKILL');
-    await killed.exited;
+    killed.process.signal('SIGKILL');
+    await killed.process.ended;
     // An older release makes no presence folder: platform setup that no
     // operation of this release exposes.
     await rm(`${path}.listeners`, { recursive: true });

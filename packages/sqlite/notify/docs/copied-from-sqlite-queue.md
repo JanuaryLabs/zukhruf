@@ -62,4 +62,4 @@ Both prove that a bundle of the package loads in a folder with no `package.json`
 **The test helpers of `thread/sqlite-job-queue-thread.test.ts` → `thread/notifications-thread.test.ts`.**
 
 - `seen`: copied without a change.
-- `startHost`: the same host process from a file, with its report on the IPC channel; it takes no `execArgv`, and its module imports `Notifications` and `NotificationsThread`.
+- `startHost`: the same host process from a file, a `Command` of `@zukhruf/process` whose report is a JSON line of stdout; it takes no `execArgv` and gives the host the Node.js flags of this process, as `fork` did, and its module imports `Notifications` and `NotificationsThread`.

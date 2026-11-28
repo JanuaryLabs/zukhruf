@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { chmod, mkdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 
 import { FileStamp, TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 import { RollbackJournal, open } from '@zukhruf/sqlite-open';
 
 import { DataVersion, UnavailableError } from './index.ts';
@@ -38,31 +36,21 @@ async function startOwner(path: string) {
       console.log('done');
     });
   `;
-  const child = spawn(
+  const owner = await new Command(
     process.execPath,
     ['--input-type=module', '--eval', source],
-    { stdio: ['pipe', 'pipe', 'inherit'] },
-  );
-  const exited = once(child, 'exit');
-  const lines = createInterface({ input: child.stdout })[
-    Symbol.asyncIterator
-  ]();
-  const done = async () => {
-    const { value } = await lines.next();
-    if (value !== 'done') throw new Error('The owner ended');
-  };
-  await done();
-  const kill = async () => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    child.kill('SIGKILL');
-    await exited;
-  };
+    { name: 'owner', env: process.env, clock: globalThis },
+  ).start({ ready: { line: 'done' }, stderr: 'inherit' });
+  // lines() starts at the first line: the ready line.
+  const lines = owner.lines()[Symbol.asyncIterator]();
+  await lines.next();
   return {
     async run(sql: string) {
-      child.stdin.write(`${sql}\n`);
-      await done();
+      owner.stdin.write(`${sql}\n`);
+      const { value } = await lines.next();
+      if (value !== 'done') throw new Error('The owner ended');
     },
-    [Symbol.asyncDispose]: kill,
+    [Symbol.asyncDispose]: () => owner[Symbol.asyncDispose](),
   };
 }
 
