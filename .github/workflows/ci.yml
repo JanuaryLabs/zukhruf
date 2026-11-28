@@ -132,7 +132,6 @@ jobs:
             packages/**/test-results.xml
             apps/**/test-results.xml
 
-      # After the wait for the checks, since readme-table:check is an nx task too.
       - name: Save the Nx cache
         if: always()
         uses: $/.github/actions/nx-cache/save
