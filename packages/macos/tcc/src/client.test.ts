@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { constants } from 'node:fs';
 import {
   copyFile,
@@ -11,16 +9,14 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe } from 'node:test';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Launchd } from '@zukhruf/launchd';
 import { test } from '@zukhruf/parameterized-test';
+import { Command, ExitError } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { Client } from './index.ts';
-
-const run = promisify(execFile);
 
 // An app bundle whose main executable is a clone of this Node binary. A
 // script would run as /bin/sh, and macOS refuses to launch a copy of an Apple
@@ -49,12 +45,15 @@ async function app(folder: string): Promise<string> {
 }
 
 describe('the client of a process', () => {
-  test('a process that has ended has no client', async () => {
+  test('a process that has ended has no client', async (t) => {
     // Arrange
-    const child = spawn(process.execPath, ['--eval', '']);
-    await once(child, 'exit');
-    const { pid } = child;
-    assert.ok(pid !== undefined);
+    const node = new Command(process.execPath, ['--eval', ''], {
+      env: process.env,
+      clock: globalThis,
+    });
+    await using started = await node.start({ signal: t.signal });
+    await started.ended;
+    const { pid } = started;
 
     // Act and assert
     assert.throws(() => Client.responsibleFor(pid), RangeError);
@@ -77,13 +76,13 @@ describe('the client of a process', () => {
         async () => {
           const state = await service.state();
           assert.equal(state.state, 'running');
-          const { stdout } = await run('/bin/ps', [
-            '-o',
-            'comm=',
-            '-p',
-            String(state.pid),
-          ]);
-          assert.equal(stdout.trim(), '/bin/sleep');
+          const ps = await new Command(
+            '/bin/ps',
+            ['-o', 'comm=', '-p', String(state.pid)],
+            { env: process.env, clock: globalThis },
+          ).run();
+          if (ps.exitCode !== 0) throw new ExitError('ps', ps);
+          assert.equal(ps.stdout.trim(), '/bin/sleep');
           return state;
         },
         { signal: t.signal, interval: 100 },
@@ -116,18 +115,31 @@ describe('the client of a process', () => {
         await using scratch = await new TemporaryFiles().directory('tcc-');
         const bundle = join(await realpath(scratch.path), ...row.folders);
         const executable = await app(bundle);
-        await run('/usr/bin/open', [
-          '-g',
-          '-n',
-          bundle,
-          '--args',
-          '--eval',
-          'setTimeout(() => {}, 600_000)',
-        ]);
+        const open = await new Command(
+          '/usr/bin/open',
+          [
+            '-g',
+            '-n',
+            bundle,
+            '--args',
+            '--eval',
+            'setTimeout(() => {}, 600_000)',
+          ],
+          { env: process.env, clock: globalThis },
+        ).run();
+        if (open.exitCode !== 0) throw new ExitError('open', open);
         const pid = await waitFor(
           async () => {
-            const { stdout } = await run('/usr/bin/pgrep', ['-f', executable]);
-            return Number(stdout.trim());
+            const found = await new Command(
+              '/usr/bin/pgrep',
+              ['-f', executable],
+              {
+                env: process.env,
+                clock: globalThis,
+              },
+            ).run();
+            if (found.exitCode !== 0) throw new ExitError('pgrep', found);
+            return Number(found.stdout.trim());
           },
           { signal: t.signal, interval: 100 },
         );
@@ -154,20 +166,31 @@ describe('the client of a process', () => {
     const bundle = join(folder, 'Probe.app');
     const executable = await app(bundle);
     const pidFile = join(folder, 'child.pid');
-    await run('/usr/bin/open', [
-      '-g',
-      '-n',
-      bundle,
-      '--args',
-      '--eval',
-      `const child = require('node:child_process').spawn('/bin/sleep', ['600'], { stdio: 'ignore' });
+    const open = await new Command(
+      '/usr/bin/open',
+      [
+        '-g',
+        '-n',
+        bundle,
+        '--args',
+        '--eval',
+        `const child = require('node:child_process').spawn('/bin/sleep', ['600'], { stdio: 'ignore' });
 require('node:fs').writeFileSync(process.argv[1], String(child.pid));
 setTimeout(() => {}, 600_000);`,
-      pidFile,
-    ]);
+        pidFile,
+      ],
+      { env: process.env, clock: globalThis },
+    ).run();
+    if (open.exitCode !== 0) throw new ExitError('open', open);
     const parent = await waitFor(
-      async () =>
-        Number((await run('/usr/bin/pgrep', ['-f', executable])).stdout.trim()),
+      async () => {
+        const found = await new Command('/usr/bin/pgrep', ['-f', executable], {
+          env: process.env,
+          clock: globalThis,
+        }).run();
+        if (found.exitCode !== 0) throw new ExitError('pgrep', found);
+        return Number(found.stdout.trim());
+      },
       { signal: t.signal, interval: 100 },
     );
     const child = await waitFor(

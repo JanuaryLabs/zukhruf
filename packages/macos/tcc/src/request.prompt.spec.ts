@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { describe } from 'node:test';
-import { promisify } from 'node:util';
 
 import { test } from '@zukhruf/parameterized-test';
+import { Command, ExitError } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
 import {
@@ -22,8 +21,6 @@ import {
   ScreenRecording,
   SpeechRecognition,
 } from './index.ts';
-
-const run = promisify(execFile);
 
 // These tests need a person at the Mac. Each one says the status that it
 // needs; `tccutil reset <service> <bundle id of the terminal app>` makes a
@@ -75,10 +72,20 @@ describe('a request that a person answers', { concurrency: false }, () => {
 describe('the pane of a service', () => {
   test('opens System Settings', async (t) => {
     // Arrange
-    await run('/usr/bin/osascript', ['-e', 'quit app "System Settings"']);
+    const quit = await new Command(
+      '/usr/bin/osascript',
+      ['-e', 'quit app "System Settings"'],
+      { env: process.env, clock: globalThis },
+    ).run();
+    if (quit.exitCode !== 0) throw new ExitError('osascript', quit);
     await waitFor(
       async () => {
-        await assert.rejects(run('/usr/bin/pgrep', ['-x', 'System Settings']));
+        const pgrep = await new Command(
+          '/usr/bin/pgrep',
+          ['-x', 'System Settings'],
+          { env: process.env, clock: globalThis },
+        ).run();
+        assert.notEqual(pgrep.exitCode, 0);
       },
       { signal: t.signal, interval: 100 },
     );
@@ -89,7 +96,12 @@ describe('the pane of a service', () => {
     // Assert
     await waitFor(
       async () => {
-        await run('/usr/bin/pgrep', ['-x', 'System Settings']);
+        const pgrep = await new Command(
+          '/usr/bin/pgrep',
+          ['-x', 'System Settings'],
+          { env: process.env, clock: globalThis },
+        ).run();
+        if (pgrep.exitCode !== 0) throw new ExitError('pgrep', pgrep);
       },
       { signal: t.signal, interval: 100 },
     );

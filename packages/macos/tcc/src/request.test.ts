@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { describe } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 
 import { test } from '@zukhruf/parameterized-test';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { Camera, Contacts, SpeechRecognition } from './index.ts';
 
-const run = promisify(execFile);
 const index = fileURLToPath(new URL('./index.ts', import.meta.url));
 
 describe('a request', () => {
@@ -31,19 +29,23 @@ describe('a request', () => {
 
   test('with an aborted signal starts no osascript', async () => {
     // Arrange: Node writes each spawn of child_process to stderr under
-    // NODE_DEBUG=child_process; an execFile with an aborted signal still spawns.
+    // NODE_DEBUG=child_process, and @zukhruf/process spawns through it.
     const program = `import { Camera } from ${JSON.stringify(index)};
 await new Camera().request({ signal: AbortSignal.abort() }).catch(() => {});`;
 
     // Act
-    const { stderr } = await run(
+    const node = await new Command(
       process.execPath,
       ['--input-type=module', '--eval', program],
-      { env: { ...process.env, NODE_DEBUG: 'child_process' } },
-    );
+      {
+        env: { ...process.env, NODE_DEBUG: 'child_process' },
+        clock: globalThis,
+      },
+    ).run();
+    if (node.exitCode !== 0) throw new ExitError('node', node);
 
     // Assert
-    assert.doesNotMatch(stderr, /CHILD_PROCESS \d+: spawn/);
+    assert.doesNotMatch(node.stderr, /CHILD_PROCESS \d+: spawn/);
   });
 
   test('rejects with the reason when its signal aborts during the request', async () => {

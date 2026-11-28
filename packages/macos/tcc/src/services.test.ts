@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { describe } from 'node:test';
-import { promisify } from 'node:util';
 
 import { test } from '@zukhruf/parameterized-test';
+import { Command, ExitError } from '@zukhruf/process';
 
 import {
   Accessibility,
@@ -24,21 +23,19 @@ import {
   SpeechRecognition,
 } from './index.ts';
 
-const run = promisify(execFile);
-
 // System Settings of this Mac is the oracle: its Privacy & Security extension
 // holds the pane titles, the anchors and the TCC services that it shows.
 const extension =
   '/System/Library/ExtensionKit/Extensions/SecurityPrivacyExtension.appex/Contents/Resources';
 
 async function plist(path: string): Promise<unknown> {
-  // The string table of System Settings is larger than the 1 MiB default.
-  const { stdout } = await run(
+  const plutil = await new Command(
     '/usr/bin/plutil',
     ['-convert', 'json', '-o', '-', path],
-    { maxBuffer: 64 * 1024 * 1024 },
-  );
-  return JSON.parse(stdout);
+    { env: process.env, clock: globalThis },
+  ).run();
+  if (plutil.exitCode !== 0) throw new ExitError('plutil', plutil);
+  return JSON.parse(plutil.stdout);
 }
 
 async function titles(): Promise<Record<string, string>> {
@@ -149,12 +146,18 @@ describe('each service names its pane as System Settings does', () => {
     test(`${service.constructor.name} has the TCC name of its pane`, async () => {
       // Arrange
       const pairs = await listed();
-      const { stdout } = await run('/usr/bin/strings', [
-        '/System/Library/PrivateFrameworks/TCC.framework/Support/tccd',
-      ]);
+      const strings = await new Command(
+        '/usr/bin/strings',
+        ['/System/Library/PrivateFrameworks/TCC.framework/Support/tccd'],
+        { env: process.env, clock: globalThis },
+      ).run();
+      if (strings.exitCode !== 0) throw new ExitError('strings', strings);
 
       // Act and assert
-      assert.ok(stdout.split('\n').includes(service.name), service.name);
+      assert.ok(
+        strings.stdout.split('\n').includes(service.name),
+        service.name,
+      );
       // The panes that TCCServiceList.plist defines by data pair a tcc with an
       // anchor. The panes of a Swift class (Camera, Photos) are paired by none,
       // so their anchor must be one whose search terms name the service: the
