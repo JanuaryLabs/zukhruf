@@ -7,16 +7,28 @@ import { createClock } from '@sinonjs/fake-timers';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 
-import { Modes } from '../../mutex/acquire-modes/modes.ts';
-import { Mutex } from '../../mutex/mutex.ts';
-import { grantedWithin } from '../granted-within.ts';
-import { hold } from '../hold.ts';
-import { settle } from '../timing.ts';
-import type { Host, Subject } from './subject.ts';
-import { windowFor } from './window.ts';
+import { Modes } from '../mutex/acquire-modes/modes.ts';
+import { Mutex } from '../mutex/mutex.ts';
+import type { Host, Subject } from '../testing/contract/subject.ts';
+import { windowFor } from '../testing/contract/window.ts';
+import { grantedWithin } from '../testing/granted-within.ts';
+import { hold } from '../testing/hold.ts';
+import * as dockerEngine from '../testing/subjects/docker-engine.ts';
+import * as ipc from '../testing/subjects/ipc.ts';
+import * as lockFile from '../testing/subjects/lock-file.ts';
+import * as mariadb from '../testing/subjects/mariadb.ts';
+import * as memory from '../testing/subjects/memory.ts';
+import * as mysql from '../testing/subjects/mysql.ts';
+import * as postgres from '../testing/subjects/postgres.ts';
+import * as socket from '../testing/subjects/socket.ts';
+import * as sqlite from '../testing/subjects/sqlite.ts';
+import * as sqlserver from '../testing/subjects/sqlserver.ts';
+import * as thread from '../testing/subjects/thread.ts';
+import * as ticketQueueFile from '../testing/subjects/ticket-queue-file.ts';
+import { settle } from '../testing/timing.ts';
 
 /** Every lock store: each acquire mode. */
-export function acquireModes<H extends Host>(store: Subject<H>): void {
+function acquireModes<H extends Host>(store: Subject<H>): void {
   describe(`Acquire modes with ${store.name}`, () => {
     test('skipIfBusy gives up while another holder has the key, and does not run the task', async () => {
       // Arrange
@@ -327,3 +339,23 @@ export function acquireModes<H extends Host>(store: Subject<H>): void {
     });
   });
 }
+
+// Every lock store. Each test opens its own fixture, so the stores run at
+// the same time.
+describe('Acquire modes', { concurrency: true }, () => {
+  for (const store of [
+    dockerEngine,
+    ipc,
+    lockFile,
+    ticketQueueFile,
+    mariadb,
+    memory,
+    mysql,
+    postgres,
+    socket,
+    sqlite,
+    sqlserver,
+    thread,
+  ])
+    acquireModes(store.subject);
+});
