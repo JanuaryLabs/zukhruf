@@ -1,0 +1,69 @@
+import type { Link, Stream, Toxic } from '../toxic.ts';
+import { wait } from './wait.ts';
+
+export interface SlicerOptions {
+  readonly stream: Stream;
+  /** Bytes; more than 0. */
+  readonly averageSize: number;
+  /** Bytes; from 0 to `averageSize`. */
+  readonly sizeVariation: number;
+  /** Milliseconds after each piece. */
+  readonly delay: number;
+}
+
+/**
+ * Splits each chunk into pieces of about `averageSize` bytes, and waits
+ * `delay` after each piece. Toxiproxy's `slicer`: it halves a chunk until a
+ * piece is at most `averageSize + sizeVariation`, and moves each cut by a
+ * random amount below `sizeVariation`; at the removal, the rest of the chunk
+ * goes on in one piece.
+ */
+export class Slicer implements Toxic {
+  readonly stream: Stream;
+  readonly #averageSize: number;
+  readonly #sizeVariation: number;
+  readonly #delay: number;
+
+  constructor({ stream, averageSize, sizeVariation, delay }: SlicerOptions) {
+    if (!(averageSize > 0))
+      throw new RangeError(`averageSize must be more than 0: ${averageSize}`);
+    if (!(sizeVariation >= 0 && sizeVariation <= averageSize))
+      throw new RangeError(
+        `sizeVariation must be from 0 to averageSize: ${sizeVariation}`,
+      );
+    this.stream = stream;
+    this.#averageSize = averageSize;
+    this.#sizeVariation = sizeVariation;
+    this.#delay = delay;
+  }
+
+  async *pipe(
+    chunks: AsyncIterable<Buffer>,
+    link: Link,
+  ): AsyncGenerator<Buffer> {
+    for await (const chunk of chunks) {
+      const cuts = this.#cuts(0, chunk.length);
+      for (let start = 0, index = 0; index < cuts.length; index++) {
+        const end = cuts[index]!;
+        yield chunk.subarray(start, end);
+        start = end;
+        if (!(await wait(this.#delay, link))) {
+          if (start < chunk.length) yield chunk.subarray(start);
+          return;
+        }
+      }
+    }
+  }
+
+  /** The end of each piece of `[start, end)`: Toxiproxy's `chunk`. */
+  #cuts(start: number, end: number): number[] {
+    if (end - start - this.#averageSize <= this.#sizeVariation) return [end];
+    let middle = start + Math.floor((end - start) / 2);
+    if (this.#sizeVariation > 0)
+      middle +=
+        Math.floor(Math.random() * this.#sizeVariation * 2) -
+        this.#sizeVariation;
+    if (middle <= start || middle >= end) return [end];
+    return [...this.#cuts(start, middle), ...this.#cuts(middle, end)];
+  }
+}

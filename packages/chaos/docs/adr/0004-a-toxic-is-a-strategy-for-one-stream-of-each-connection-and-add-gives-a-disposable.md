@@ -1,5 +1,7 @@
 # A toxic is a strategy for one stream of each connection, and add gives a disposable
 
+Superseded in part on 2026-11-28 (#6078) for the members of `Link`. `Link` also has `signal`, an `AbortSignal` that aborts at the removal of the toxic, and at the disposal of the proxy, as Toxiproxy's `stub.Interrupt`: `chunks` then ends, `pipe` gives what it holds at once and returns, and each chunk that it did not take goes on. When `pipe` returns after it took the end of its input, the end goes on too. Ezz decided it in the build ("Add Link.signal"): with only `clock`, `reset()` and `close()`, a toxic cannot learn of its removal, so item 5 below cannot hold. `StallAfter` holds an end forever but must give it on at its removal, and Toxiproxy's latency writes its held chunk at `Interrupt`.
+
 Status: Accepted 2026-11-28 (backlog #6078). Ezz approved the paper of 028f631b as written.
 
 Decision-makers: Ezz, on 2026-11-28, for the shape. The record says: "interface Toxic (a Transform per direction, Strategy) with classes Latency, Timeout (0 = partition), ResetPeer, Slicer (Toxiproxy names), StallAfter, Vanish; proxy.add(toxic) returns a Disposable". The zukhruf session of backlog #6078 proposes the method of the interface and what a removal does, from Toxiproxy's source. The default of the stream is in the "Open for the review" list of the README.

@@ -73,6 +73,7 @@
     "packageGroup": [
       "@zukhruf/async",
       "@zukhruf/authentication",
+      "@zukhruf/chaos",
       "@zukhruf/checkpoint",
       "@zukhruf/diagram",
       "@zukhruf/docker",
