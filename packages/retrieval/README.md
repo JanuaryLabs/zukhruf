@@ -643,6 +643,45 @@ The score of each passage is the relevance of the reranking model. `RerankRetrie
 
 A host writes its own postprocessor for its passage type and kind: `Postprocessor<P, I>`, where `I` is `RankedPassage<P>` or `ScoredPassage<P>`. A postprocessor of order only, such as a pin that adds a passage without a score, does not compile over a scored retriever, because a scored list would then hold a passage without a score. Type the retriever as `Retriever<Q, P>` first, an order only, and then it compiles. The package's postprocessors keep the kind they get, so they go over a list of either kind.
 
+## Collapse by a field that only some passages have
+
+A list fused from several sources can repeat one document: a paper and its abstract carry the same DOI. `Collapse` keeps the first `size` passages of each value of its field, and puts the passages without a value (absent or null) in one group, as Elasticsearch and OpenSearch put a hit without a value in the group null. When only some sources carry the field, that group shrinks every passage without it to `size` passages. `nullPolicy: 'expand'` makes each such passage its own group, so each stays, as Solr's `nullPolicy=expand` and as Vespa's `collapsefield` keeps a hit without a value ([ADR 0025](./docs/adr/0025-a-collapse-puts-the-passages-without-a-value-in-one-group-or-each-in-its-own-group.md)).
+
+```ts
+import { Collapse, type Passage } from '@zukhruf/retrieval';
+
+type Evidence = Passage<{ doi?: string | null }>;
+const hit = (id: string, doi?: string) => ({
+  passage: { id, text: id, metadata: doi ? { doi } : {} },
+});
+
+const collapse = new Collapse<Evidence>({
+  field: 'metadata.doi',
+  nullPolicy: 'expand', // a passage without a DOI is its own group
+});
+const kept = await collapse.postprocess([
+  hit('pmc:PMC1#conclusions', '10.1007/a'),
+  hit('dailymed:eliquis#dosage'),
+  hit('pubmed:40707719', '10.1007/a'),
+  hit('dailymed:eliquis#renal'),
+  hit('pubmed:1999001'),
+]);
+console.log(kept.map(({ passage }) => passage.id));
+```
+
+Output:
+
+```
+[
+  'pmc:PMC1#conclusions',
+  'dailymed:eliquis#dosage',
+  'dailymed:eliquis#renal',
+  'pubmed:1999001'
+]
+```
+
+The abstract `pubmed:40707719` has the DOI of the first passage, so it goes. The three passages without a DOI stay, in the order of the list. With `nullPolicy: 'collapse'`, the default, only `dailymed:eliquis#dosage` of them stays. Solr's third policy, `ignore`, removes the passages without a value; `Collapse` does not offer it.
+
 ## Rerank by meaning with an embedding model
 
 `EmbeddingRerankRetriever { retriever, model, rankWindowSize?, topN?, scoreThreshold? }` reranks the passages of its retriever with an AI SDK embedding model, as LangChain's `EmbeddingsFilter` does inside a `ContextualCompressionRetriever` ([ADR 0022](./docs/adr/0022-a-reranker-may-embed-the-text-of-the-candidates-when-the-query-runs.md)). It is the reranker for a host that has an embedding model and no reranking model, and for a live source, which has no stored vectors. When the query runs, the model embeds the `query` of the query bundle and the text of each passage, in two calls at once. Each passage gets the cosine similarity of the two vectors as its score, from -1 to 1, best first, and, when the call passes `includeVectors: true`, the vector that the model made. An information need that is empty or white space only is a `RangeError` before any call. It keeps the passages whose score is equal to or more than `scoreThreshold`, then the best `topN`, a positive integer. Its retriever may give an order only, so a live source in an `EmbeddingRerankRetriever` gives scored passages and goes under a `ScoreFusion`.
@@ -1116,7 +1155,7 @@ Each consumer moves to the fusions and the ranked and scored passages of #5400 w
 | `PostprocessingRetriever`                               | LangChain `ContextualCompressionRetriever` ([contextual_compression.ts](https://raw.githubusercontent.com/langchain-ai/langchainjs/main/libs/langchain-classic/src/retrievers/contextual_compression.ts)); LlamaIndex `node_postprocessors` ([types.py](https://raw.githubusercontent.com/run-llama/llama_index/main/llama-index-core/llama_index/core/postprocessor/types.py))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `MaximalMarginalRelevance`                              | Elasticsearch `diversify` `lambda` ([diversify retriever](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrievers/diversify-retriever)); Weaviate `balance` ([1.39](https://weaviate.io/blog/weaviate-1-39-release)); Qdrant `mmr` `diversity`, 1 = diverse ([search relevance](https://qdrant.tech/documentation/search/search-relevance/))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `rankWindowSize`                                        | Elasticsearch `rank_window_size` of the `text_similarity_reranker`, `diversify`, `rrf` and `linear` retrievers, at least `size` ([text similarity reranker](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrievers/text-similarity-reranker-retriever), [diversify retriever](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrievers/diversify-retriever)); Elasticsearch and OpenSearch rescore `window_size`; Vespa `rerank-count` ([phased ranking](https://docs.vespa.ai/en/ranking/phased-ranking.html))                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `Collapse`                                              | Elasticsearch `collapse` ([standard retriever](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrievers/standard-retriever)); Vespa `collapsesize` ([query API](https://docs.vespa.ai/en/reference/api/query.html)); Qdrant `query_points_groups` ([search](https://qdrant.tech/documentation/search/search/))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `Collapse`                                              | Elasticsearch `collapse` ([standard retriever](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrievers/standard-retriever)); Vespa `collapsesize` ([query API](https://docs.vespa.ai/en/reference/api/query.html)); Qdrant `query_points_groups` ([search](https://qdrant.tech/documentation/search/search/)); Solr `nullPolicy` ([collapse and expand results](https://solr.apache.org/guide/solr/latest/query-guide/collapse-and-expand-results.html))                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `ContextWindow`                                         | Haystack `SentenceWindowRetriever` ([sentence_window_retriever.py](https://raw.githubusercontent.com/deepset-ai/haystack/main/haystack/components/retrievers/sentence_window_retriever.py)); LlamaIndex `PrevNextNodePostprocessor`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `LongContextReorder`                                    | LangChain `LongContextReorder` ([reference](https://reference.langchain.com/python/langchain-community/document_transformers/long_context_reorder/LongContextReorder)); Haystack `LostInTheMiddleRanker` ([rankers](https://docs.haystack.deepset.ai/docs/rankers))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | hybrid search in SQL                                    | Alex Garcia's sqlite-vec recipe, RRF k 60 in SQL ([hybrid search](https://alexgarcia.xyz/blog/2024/sqlite-vec-hybrid-search/index.html))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -1416,6 +1455,7 @@ class Collapse<
   constructor(options?: {
     readonly field?: F; // a field of P, as in a filter
     readonly size?: number; // 1
+    readonly nullPolicy?: 'collapse' | 'expand'; // 'collapse': the passages without a value are one group; 'expand': each is its own
   });
   // Only passages that have F, of either kind.
   postprocess<I extends RankedPassage<P>>(
@@ -1635,3 +1675,4 @@ class SqlServerKeywordRetriever<
 - [ADR 0022](./docs/adr/0022-a-reranker-may-embed-the-text-of-the-candidates-when-the-query-runs.md): a reranker may embed the text of the candidates when the query runs (superseded in part by ADR 0023, amended by ADR 0024).
 - [ADR 0023](./docs/adr/0023-a-composite-that-fuses-reranks-or-diversifies-asks-its-retriever-for-a-rank-window-and-gives-the-topk-of-the-call.md): a composite that fuses, reranks or diversifies asks its retriever for a rank window and gives the topK of the call.
 - [ADR 0024](./docs/adr/0024-a-composite-that-reranks-or-fuses-keeps-the-fields-of-each-item-and-replaces-only-its-score.md): a composite that reranks or fuses keeps the fields of each item and replaces only its score.
+- [ADR 0025](./docs/adr/0025-a-collapse-puts-the-passages-without-a-value-in-one-group-or-each-in-its-own-group.md): a collapse puts the passages without a value in one group, or each in its own group.
