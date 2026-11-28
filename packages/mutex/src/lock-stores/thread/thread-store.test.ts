@@ -10,11 +10,11 @@ import { Modes } from '../../mutex/acquire-modes/modes.ts';
 import { Mutex } from '../../mutex/mutex.ts';
 import { isRecord } from '../../shared/is-record.ts';
 import {
+  skipperBody,
   startThread,
   storeIn,
   threadSource,
 } from '../../testing/contract/peers.ts';
-import { skipperBody } from '../../testing/contract/processes.ts';
 import { windowFor } from '../../testing/contract/window.ts';
 import { hold } from '../../testing/hold.ts';
 import { modesUrl, mutexUrl } from '../../testing/module-urls.ts';

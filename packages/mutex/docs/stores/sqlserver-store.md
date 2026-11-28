@@ -197,7 +197,7 @@ Each design error and each rule of the lease has a test in [`src/lock-stores/sql
 - **Two keys that differ only after 255 characters are two locks.** Wrong design: the key itself as the name.
 - **The store refuses a lease duration that is not larger than two heartbeat intervals.** Wrong design: a holder that can work after another store took its key.
 
-The contract tests of a lock store run in [`sqlserver-store.contract.test.ts`](../../src/lock-stores/sqlserver/sqlserver-store.contract.test.ts): two stores never hold one key at the same time, a waiter gets the key after the release, `tryAcquire` gives up on a held key, the holder check answers `true` and `false`, the tokens increase across stores and processes, a killed holder process or thread does not block the next caller, and a held key is lost two heartbeat intervals after the server stops answering.
+`SqlServerStore` is a row of the group test files of the lock-store contract in [`src/lock-stores/`](../../src/lock-stores/): two stores never hold one key at the same time, a waiter gets the key after the release, `tryAcquire` gives up on a held key, the holder check answers `true` and `false`, the tokens increase across stores and processes, a killed holder process or thread does not block the next caller, and a held key is lost two heartbeat intervals after the server stops answering.
 
 These facts come from probes of the statements on SQL Server 2022 (16.0.4325.4) with tedious 20. [ADR 0035](../adr/0035-a-sql-server-key-is-a-lease-that-ends-unless-its-holder-renews-it.md#probes) gives the details:
 

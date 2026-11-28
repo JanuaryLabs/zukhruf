@@ -108,7 +108,7 @@ Backlog #2899 is about this code. A third dialect with a pool is the time to mov
 
 **The arrange step of a look at a holder in another process or thread.**
 
-- Places: `packages/mutex/src/lock-stores/on-disk.test.ts`, `packages/mutex/src/testing/contract/processes.ts` and `thread/thread-store.test.ts`.
+- Places: `packages/mutex/src/lock-stores/on-disk.test.ts`, `packages/mutex/src/lock-stores/processes.test.ts` and `thread/thread-store.test.ts`.
 - Same: a fixture, a host, and a holder that takes the key. These lines are the arrange step of each test.
 - Why it stays: each test has its own arrange step, and a test has no lifecycle hooks. Thus the Rule of Three does not ask to extract these lines.
 

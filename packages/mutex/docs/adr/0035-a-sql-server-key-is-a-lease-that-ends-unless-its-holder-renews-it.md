@@ -114,4 +114,4 @@ Ezz answered with defaults on 2026-11-25:
 
 - `src/lock-stores/sqlserver/sqlserver-store.vanished-holder.test.ts` passes: a waiter gets the key of a holder behind a hop that keeps its connections to the server open.
 - `src/lock-stores/sqlserver/sqlserver-store.test.ts` has a test for each rule above: the end on the server's clock, a renewal and a release after a takeover, the races of first holders and of a free key under both isolation levels, and the refusal of a short `leaseDuration`.
-- `SqlServerStore` runs the contract of a lock store (`sqlserver-store.contract.test.ts`), except the tests of a session lock: a killed session and a silent reconnect lose no lease now, and the server keeps no queue of waiters.
+- `SqlServerStore` runs the contract of a lock store (its rows in the group test files of `src/lock-stores/`, ADR 0037), except the tests of a session lock: a killed session and a silent reconnect lose no lease now, and the server keeps no queue of waiters.

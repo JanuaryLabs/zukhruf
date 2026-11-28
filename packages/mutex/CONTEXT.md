@@ -133,7 +133,7 @@ The first part of the name of each claim and each rung of a Docker engine lock s
 _Avoid_: Prefix, scope
 
 **Lock-store contract**:
-The rules that each lock store must satisfy, in `src/testing/contract/`, one function for each group of rules. Each lock store calls the functions for its capabilities from its own `<store>.contract.test.ts`. See [ADR 0030](docs/adr/0030-each-lock-store-runs-the-lock-store-contract-from-its-own-tests-and-a-capability-is-a-typed-parameter.md).
+The rules that each lock store must satisfy: one test file for each group of rules in `src/lock-stores/`, such as `single-process.test.ts`, whose rows are the stores that keep that group. A row is the subject of a store in `src/testing/subjects/`, and it carries the typed capabilities that the group needs. See [ADR 0037](docs/adr/0037-the-lock-store-contract-is-a-test-file-for-each-group-of-claims-whose-rows-are-the-stores-that-keep-it.md).
 _Avoid_: Shared suites, store cases (the table that ADR 0030 removed)
 
 ### Fencing
