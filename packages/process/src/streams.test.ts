@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { type Socket, connect, createServer } from 'node:net';
 import { join } from 'node:path';
-import { text } from 'node:stream/consumers';
+import type { Readable, Writable } from 'node:stream';
+import { buffer, text } from 'node:stream/consumers';
 
 import { poll } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -165,17 +166,14 @@ test('with piped stdout and no reader, a large write of the process does not dra
   );
 });
 
-test("with stdout 'ignore', a process that writes 2 MB of lines ends with no reader, and lines() is empty", async () => {
+test("with stdout 'ignore', a process that writes 2 MB of lines ends with no reader", async () => {
   // Act
   await using started = await node(
     "process.stdout.write(('x'.repeat(99) + '\\n').repeat(20000));",
   ).start({ stdout: 'ignore' });
 
   // Assert
-  assert.deepEqual(
-    [await started.ended, await Array.fromAsync(started.lines())],
-    [{ exitCode: 0 }, []],
-  );
+  assert.deepEqual(await started.ended, { exitCode: 0 });
 });
 
 void test.each(
@@ -205,7 +203,7 @@ void test.each(
     }),
 );
 
-test('with stdin and stdout one socket, the process talks to the other end as its own, its stdin is null and lines() is empty', async () => {
+test('with stdin and stdout one socket, the process talks to the other end as its own', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('process-');
   await using pair = await socketPair(join(folder.path, 's'));
@@ -221,18 +219,10 @@ test('with stdin and stdout one socket, the process talks to the other end as it
   const echoed = await text(pair.ours);
 
   // Assert
-  assert.deepEqual(
-    [
-      echoed,
-      started.stdin,
-      await Array.fromAsync(started.lines()),
-      await started.ended,
-    ],
-    ['hello\n', null, [], { exitCode: 0 }],
-  );
+  assert.deepEqual([echoed, await started.ended], ['hello\n', { exitCode: 0 }]);
 });
 
-test('with stdin a socket and stdout piped, the line that the other end sends makes the start ready, and stdin is null', async () => {
+test('with stdin a socket and stdout piped, the line that the other end sends makes the start ready', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('process-');
   await using pair = await socketPair(join(folder.path, 's'));
@@ -246,12 +236,8 @@ test('with stdin a socket and stdout piped, the line that the other end sends ma
 
   // Assert
   assert.deepEqual(
-    [
-      started.stdin,
-      await Array.fromAsync(started.lines()),
-      await started.ended,
-    ],
-    [null, ['ready'], { exitCode: 0 }],
+    [await Array.fromAsync(started.lines()), await started.ended],
+    [['ready'], { exitCode: 0 }],
   );
 });
 
@@ -264,7 +250,6 @@ test('with stdin piped and stdout a socket, what the caller writes to stdin reac
     stderr: 'ignore',
   });
   pair.theirs.destroy();
-  assert.ok(started.stdin);
 
   // Act
   started.stdin.end('hello\n');
@@ -273,29 +258,30 @@ test('with stdin piped and stdout a socket, what the caller writes to stdin reac
   assert.equal(await text(pair.ours), 'hello\n');
 });
 
-test("with stdin 'ignore', stdin is null and a process that reads stdin sees its end at once", async () => {
+test("with stdin 'ignore', a process that reads stdin sees its end at once", async () => {
   // Act
   await using started = await cat.start({ stdin: 'ignore' });
 
   // Assert
-  assert.equal(started.stdin, null);
   assert.deepEqual(
     [await started.ended, await Array.fromAsync(started.lines())],
     [{ exitCode: 0 }, []],
   );
 });
 
-test("with stderr 'ignore', stderrTail() is empty also when the process writes to stderr", async () => {
-  // Arrange
-  await using started = await node("process.stderr.write('dropped');").start({
+test("with stderr 'ignore', the ProcessEndedError of a start holds no stderr also when the process writes to stderr", async () => {
+  // Act
+  const starting = node("process.stderr.write('dropped');").start({
     stderr: 'ignore',
+    ready: { line: 'never' },
   });
 
-  // Act
-  await started.ended;
-
   // Assert
-  assert.equal(started.stderrTail(), '');
+  await assert.rejects(starting, (error) => {
+    assert.ok(error instanceof ProcessEndedError);
+    assert.equal(error.stderr, '');
+    return true;
+  });
 });
 
 test('a start with stdin and stdout piped gives a PipedProcess, by default and when the options name the pipes, and what the caller writes to its stdin reaches the process', async () => {
@@ -329,15 +315,15 @@ test('a start with stdin ignored or a socket gives no PipedProcess, and a ready 
   await using pair = await socketPair(join(folder.path, 's'));
 
   // Act
-  // @ts-expect-error with stdin 'ignore', stdin can be null
+  // @ts-expect-error with stdin 'ignore', the process has no stdin
   await using ignored: PipedProcess = await ends.start({ stdin: 'ignore' });
-  // @ts-expect-error with stdin a socket, stdin can be null
+  // @ts-expect-error with stdin a socket, the process has no stdin
   await using socketed: PipedProcess = await ends.start({ stdin: pair.theirs });
   // @ts-expect-error a ready line needs piped stdout, not 'ignore'
   const notPiped = ends.start({ stdout: 'ignore', ready: { line: 'never' } });
-  // @ts-expect-error a ready line needs piped stdout, not a socket
   const toSocket = ends.start({
     stdout: pair.theirs,
+    // @ts-expect-error a ready line needs piped stdout, not a socket
     ready: { line: 'never' },
   });
 
@@ -346,5 +332,126 @@ test('a start with stdin ignored or a socket gives no PipedProcess, and a ready 
     assert.rejects(notPiped, ProcessEndedError),
     assert.rejects(toSocket, ProcessEndedError),
   ]);
-  assert.deepEqual([ignored.stdin, socketed.stdin], [null, null]);
+  assert.deepEqual(
+    [await ignored.ended, await socketed.ended],
+    [{ exitCode: 0 }, { exitCode: 0 }],
+  );
+});
+
+test("with stdout 'stream', stdout gives the bytes that the process wrote, also before the caller reads, with no line split", async () => {
+  // Arrange: a frame of LSP, whose body ends with no newline.
+  const frame = 'Content-Length: 2\r\n\r\n{}';
+  await using started = await node(
+    `process.stdout.write(${JSON.stringify(frame)});`,
+  ).start({ stdout: 'stream' });
+  await started.ended;
+
+  // Act
+  const chunks: unknown[] = await Array.fromAsync(started.stdout);
+
+  // Assert: each chunk is bytes, not a string.
+  const bytes = chunks.filter((chunk): chunk is Buffer =>
+    Buffer.isBuffer(chunk),
+  );
+  assert.deepEqual(
+    [bytes.length, Buffer.concat(bytes).toString('latin1')],
+    [chunks.length, frame],
+  );
+});
+
+test("with stderr 'stream', stderr gives every byte that the process wrote, past the 16 KiB of a tail", async () => {
+  // Arrange
+  await using started = await node(
+    "process.stderr.write('x'.repeat(100_000));",
+  ).start({ stderr: 'stream' });
+
+  // Act
+  const [written, end] = await Promise.all([
+    buffer(started.stderr),
+    started.ended,
+  ]);
+
+  // Assert
+  assert.deepEqual([end, written.length], [{ exitCode: 0 }, 100_000]);
+});
+
+test("with stderr 'stream', the ProcessEndedError of a start holds no stderr, because the caller reads it", async () => {
+  // Act
+  const starting = node(
+    "process.stderr.write('for the caller'); process.exit(3);",
+  ).start({ stderr: 'stream', ready: { line: 'never' } });
+
+  // Assert
+  await assert.rejects(starting, (error) => {
+    assert.ok(error instanceof ProcessEndedError);
+    assert.deepEqual(
+      [error.end, error.stderr, error.message],
+      [
+        { exitCode: 3 },
+        '',
+        `${process.execPath} ended (exit code 3) before it was ready`,
+      ],
+    );
+    return true;
+  });
+});
+
+test('a started process has only the streams that its options give', () => {
+  // Assert: only the type checker reads these starts, so none runs.
+  const typed = async (command: Command, socket: Socket) => {
+    const piped = await command.start();
+    const streamed = await command.start({
+      stdout: 'stream',
+      stderr: 'stream',
+    });
+    const inherited = await command.start({
+      stdin: 'pipe',
+      stdout: 'inherit',
+      stderr: 'inherit',
+    });
+    const ignored = await command.start({ stdin: 'ignore' });
+    const socketed = await command.start({ stdin: socket });
+    const ignoredStdout = await command.start({
+      stdout: 'ignore',
+      stderr: 'ignore',
+    });
+    const toSocket = await command.start({ stdout: socket });
+    const stdin: Writable = inherited.stdin;
+    const stdout: Readable = streamed.stdout;
+    const stderr: Readable = streamed.stderr;
+    return [
+      stdin,
+      stdout,
+      stderr,
+      // @ts-expect-error with stdout 'stream', the caller reads the bytes, so there are no lines
+      streamed.lines(),
+      // @ts-expect-error with stderr 'stream', the caller reads stderr, so there is no tail
+      streamed.stderrTail(),
+      // @ts-expect-error with stdout 'pipe', stdout gives lines, not the bytes
+      piped.stdout,
+      // @ts-expect-error with stderr 'pipe', stderr gives a tail, not the bytes
+      piped.stderr,
+      // @ts-expect-error with stdin 'ignore', the process has no stdin
+      ignored.stdin,
+      // @ts-expect-error with stdin a socket, the process has no stdin
+      socketed.stdin,
+      // @ts-expect-error with stdout 'inherit', there are no lines
+      inherited.lines(),
+      // @ts-expect-error with stderr 'inherit', there is no tail
+      inherited.stderrTail(),
+      // @ts-expect-error with stdout 'inherit', stdout is not the caller's to read
+      inherited.stdout,
+      // @ts-expect-error with stderr 'inherit', stderr is not the caller's to read
+      inherited.stderr,
+      // @ts-expect-error with stdout 'ignore', there are no lines
+      ignoredStdout.lines(),
+      // @ts-expect-error with stderr 'ignore', there is no tail
+      ignoredStdout.stderrTail(),
+      // @ts-expect-error with stdout a socket, there are no lines
+      toSocket.lines(),
+      // @ts-expect-error a ready line needs stdout 'pipe', not 'stream'
+      command.start({ stdout: 'stream', ready: { line: 'x' } }),
+    ];
+  };
+  assert.equal(typeof typed, 'function');
 });

@@ -137,7 +137,8 @@ async function program(
         throw new ProcessEndedError(
           child.name,
           await child.ended,
-          child.stderrTail(),
+          // Its stderr is the stderr of this program, so the error holds none.
+          '',
           'it printed a line',
         );
       return next.value;

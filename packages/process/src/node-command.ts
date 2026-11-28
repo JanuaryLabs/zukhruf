@@ -23,6 +23,8 @@ export interface NodeCommandOptions extends CommandOptions {
 }
 
 export interface NodeStartOptions extends Starting {
+  /** 'inherit' writes to the stderr of this program (ADR 0011). */
+  readonly stderr?: 'pipe' | 'ignore' | 'inherit';
   /** Gets the child before it can send, for example to join it to a coordinator. */
   readonly admit?: (child: ChildProcess) => void;
   readonly ready?:

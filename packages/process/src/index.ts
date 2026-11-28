@@ -1,7 +1,6 @@
 export {
   Command,
   type CommandOptions,
-  type PipedStartOptions,
   type RunOptions,
   type StartOptions,
 } from './command.ts';
@@ -20,4 +19,7 @@ export type {
   PipedProcess,
   Process,
   SignalOptions,
+  StderrOption,
+  StdinOption,
+  StdoutOption,
 } from './started-process.ts';

@@ -23,7 +23,8 @@ export class Coprocess implements AsyncDisposable {
         new ProcessEndedError(
           process.name,
           end,
-          process.stderrTail(),
+          // A process whose stderr is not piped keeps no tail (ADR 0016).
+          'stderrTail' in process ? process.stderrTail() : '',
           'it sent a line',
         ),
       ),

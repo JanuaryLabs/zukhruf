@@ -284,10 +284,11 @@ void test.each(
     }),
 );
 
-test('new Coprocess(process) takes only a process with stdin and stdout piped', async () => {
+test('new Coprocess(process) takes only a process with stdin and stdout piped, whatever its stderr', async () => {
   // Arrange
   await using noStdin = await echo().start({ stdin: 'ignore' });
   await using noStdout = await echo().start({ stdout: 'ignore' });
+  await using stderrStream = await echo().start({ stderr: 'stream' });
 
   // Act
   // node --test strips the types: the typecheck target proves the @ts-expect-error lines.
@@ -295,8 +296,10 @@ test('new Coprocess(process) takes only a process with stdin and stdout piped', 
   const withoutStdin = new Coprocess(noStdin);
   // @ts-expect-error with stdout 'ignore', the process has no lines to receive
   const withoutStdout = new Coprocess(noStdout);
+  const withStderrStream = new Coprocess(stderrStream);
 
   // Assert
   assert.equal(withoutStdin.process, noStdin);
   assert.equal(withoutStdout.process, noStdout);
+  assert.equal(withStderrStream.process, stderrStream);
 });

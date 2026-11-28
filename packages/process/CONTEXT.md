@@ -54,7 +54,11 @@ A value that a Node process sends to its parent over the IPC channel, or that th
 A started process that its parent talks to over its stdin and stdout, one JSON value on each line, as with `coproc` in bash. `Coprocess` is the JSON-lines view of a started process.
 
 **Stderr tail**:
-The last 16 384 characters of the stderr of a started process, or of a run in an `ExitError`. The errors of a started process carry it. A run keeps all of its stderr.
+The last 16 384 characters of the stderr of a started process whose stderr is piped, or of a run in an `ExitError`. The errors of a started process carry it. A run keeps all of its stderr.
+
+**Byte stream** (of a started process):
+The stdout or stderr of a started process as the bytes that it wrote, for the caller to read: `stdout: 'stream'` or `stderr: 'stream'`. A byte stream has no lines and no tail, because the caller reads it.
+_Avoid_: Raw output, pipe (for the stream itself)
 
 **Accepted end**:
 An end that the caller of a run accepts, such as exit code 0. For any other end, the caller throws an `ExitError`.

@@ -469,8 +469,6 @@ async function holder(
     clock: globalThis,
   }).start({ stdout: 'inherit', stderr: 'inherit' });
   const { stdin } = child;
-  // A start with stdout 'inherit' types its piped stdin as nullable.
-  assert.ok(stdin !== null);
   const end = async () => {
     stdin.end();
     await child.ended;

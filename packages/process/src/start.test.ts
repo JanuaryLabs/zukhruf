@@ -255,13 +255,22 @@ test("a process started with stdout and stderr 'inherit' writes to those of this
 test("stdout 'inherit' has no ready line, and stdin has no 'inherit'", () => {
   // Assert: the process is in its own session, so its stdin would read the
   // terminal beside the shell, and nothing reads an inherited stdout (ADR 0011).
-  const inherited: StartOptions = { stdout: 'inherit', stderr: 'inherit' };
-  // @ts-expect-error a ready line needs stdout 'pipe'
-  const readyLine: StartOptions = { stdout: 'inherit', ready: { line: 'x' } };
+  const inherited: StartOptions<'pipe', 'inherit', 'inherit'> = {
+    stdout: 'inherit',
+    stderr: 'inherit',
+  };
+  const readyLine: StartOptions<'pipe', 'inherit'> = {
+    stdout: 'inherit',
+    // @ts-expect-error a ready line needs stdout 'pipe'
+    ready: { line: 'x' },
+  };
   // @ts-expect-error stdin has no 'inherit'
-  const stdin: StartOptions = { stdin: 'inherit' };
+  const stdin: StartOptions<'inherit'> = { stdin: 'inherit' };
   // @ts-expect-error stdin has no 'inherit', also beside an inherited stdout
-  const both: StartOptions = { stdin: 'inherit', stdout: 'inherit' };
+  const both: StartOptions<'inherit', 'inherit'> = {
+    stdin: 'inherit',
+    stdout: 'inherit',
+  };
   assert.ok([inherited, readyLine, stdin, both]);
 });
 
