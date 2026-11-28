@@ -9,19 +9,22 @@
   "exclude": ["src/**/*.test.ts", "src/testing/**"],
   "references": [
     {
-      "path": "../async/tsconfig.lib.json"
-    },
-    {
-      "path": "../sqlite/open/tsconfig.lib.json"
+      "path": "../vectors/tsconfig.lib.json"
     },
     {
       "path": "../statistics/tsconfig.lib.json"
     },
     {
+      "path": "../async/tsconfig.lib.json"
+    },
+    {
       "path": "../testing/tsconfig.lib.json"
     },
     {
-      "path": "../vectors/tsconfig.lib.json"
+      "path": "../sqlite/open/tsconfig.lib.json"
+    },
+    {
+      "path": "../process/tsconfig.lib.json"
     },
     {
       "path": "../parameterized-test/tsconfig.lib.json"

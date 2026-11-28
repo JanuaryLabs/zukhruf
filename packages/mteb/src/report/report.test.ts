@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { copyFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 import { Holm } from '@zukhruf/statistics';
 
 import type { MTEBModels } from '../abstasks/abstask.ts';
@@ -740,18 +739,20 @@ test('a query that is a conversation shows by its id only', async () => {
   assert.match(html, /data-tip="\{&#34;title&#34;:&#34;q1&#34;,/);
 });
 
-test('the example writes the report of two BM25 models on the BM25 fixture and prints the path of its page', async () => {
+test('the example writes the report of two BM25 models on the BM25 fixture and prints the path of its page', async (t) => {
   await using folder = await new TemporaryFiles().directory('mteb-report-');
   const root = join(import.meta.dirname, '../..');
 
-  const { stdout } = await promisify(execFile)(
+  const example = await new Command(
     process.execPath,
     ['examples/report.ts', folder.path],
-    { cwd: root },
-  );
+    { env: process.env, clock: globalThis, cwd: root },
+  ).run({ signal: t.signal });
+  if (example.exitCode !== 0)
+    throw new ExitError('examples/report.ts', example);
 
   const page = join(folder.path, 'report.html');
-  assert.equal(stdout.trim().split('\n').at(-1), page);
+  assert.equal(example.stdout.trim().split('\n').at(-1), page);
   assert.ok(existsSync(page));
   assert.match(readFileSync(page, 'utf8'), /<title>Bm25Fixture<\/title>/);
 });

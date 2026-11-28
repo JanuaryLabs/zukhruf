@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { findPackageJSON } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 
 import {
   type AfterAllExtensionHookContext,
@@ -13,6 +11,7 @@ import {
 } from 'promptfoo';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
 import { Bootstrap, Ratio, RunLog } from '../index.ts';
@@ -23,8 +22,6 @@ import {
   PromptfooSamples,
   UnscoredAnswerError,
 } from './index.ts';
-
-const execFileAsync = promisify(execFile);
 
 type Exported = {
   readonly results: {
@@ -56,6 +53,7 @@ const readers: PromptfooReaders<
 // function (output, context), which grades with `grade` by default.
 async function evaluate(
   folder: string,
+  signal: AbortSignal,
   {
     callApi,
     tests,
@@ -135,7 +133,7 @@ export default class {
   const { bin }: { bin: { promptfoo: string } } = JSON.parse(
     await readFile(manifest, 'utf8'),
   );
-  await execFileAsync(
+  const run = await new Command(
     process.execPath,
     [
       join(manifest, '..', bin.promptfoo),
@@ -151,7 +149,7 @@ export default class {
     ],
     {
       cwd: folder,
-      timeout: 120_000,
+      clock: globalThis,
       env: {
         ...process.env,
         PROMPTFOO_CONFIG_DIR: join(folder, 'promptfoo'),
@@ -161,23 +159,16 @@ export default class {
         PROMPTFOO_PASS_RATE_THRESHOLD: '0',
       },
     },
-  ).catch((cause: unknown) => {
-    // promptfoo exits 100 when a test fails or errs; the export is written.
-    if (
-      typeof cause === 'object' &&
-      cause !== null &&
-      'code' in cause &&
-      cause.code === 100
-    )
-      return;
-    throw cause;
-  });
+  ).run({ signal });
+  // promptfoo exits 100 when a test fails or errs; the export is written.
+  if (run.exitCode !== 0 && run.exitCode !== 100)
+    throw new ExitError('promptfoo eval', run);
   return JSON.parse(await readFile(join(folder, 'out.json'), 'utf8'));
 }
 
-test('an answered row is a sample with its case, its answer, its ratios, its metadata and the usage of its call', async () => {
+test('an answered row is a sample with its case, its answer, its ratios, its metadata and the usage of its call', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
-  const exported = await evaluate(folder.path, {
+  const exported = await evaluate(folder.path, t.signal, {
     callApi: `return {
       output: '{"a": 1}',
       tokenUsage: {
@@ -244,9 +235,9 @@ test('an answered row is a sample with its case, its answer, its ratios, its met
   );
 });
 
-test('a row whose provider answered with a FailedCall is a failed sample with the reason', async () => {
+test('a row whose provider answered with a FailedCall is a failed sample with the reason', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
-  const exported = await evaluate(folder.path, {
+  const exported = await evaluate(folder.path, t.signal, {
     callApi: `return new FailedCall('the call timed out').response();`,
     tests: [{ q: 'a', expected: { a: 1 } }],
   });
@@ -264,9 +255,9 @@ test('a row whose provider answered with a FailedCall is a failed sample with th
   );
 });
 
-test('the repeats of a test are its epochs, in the order of the tests and then of the epochs, whatever the order of the rows', async () => {
+test('the repeats of a test are its epochs, in the order of the tests and then of the epochs, whatever the order of the rows', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
-  const exported = await evaluate(folder.path, {
+  const exported = await evaluate(folder.path, t.signal, {
     callApi: `return { output: '{"a": 1}' };`,
     tests: [
       { q: 'a', expected: { a: 1 } },
@@ -291,9 +282,9 @@ test('the repeats of a test are its epochs, in the order of the tests and then o
   );
 });
 
-test('a row that the provider replayed keeps the usage that the provider gave, and a replay with no tokens and no cost has no usage', async () => {
+test('a row that the provider replayed keeps the usage that the provider gave, and a replay with no tokens and no cost has no usage', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
-  const exported = await evaluate(folder.path, {
+  const exported = await evaluate(folder.path, t.signal, {
     callApi: `if (prompt === 'a')
       return { output: '{"a": 1}', cached: true, tokenUsage: { prompt: 10, completion: 5, total: 15 }, cost: 0.01 };
     if (prompt === 'b')
@@ -330,9 +321,9 @@ test('a row that the provider replayed keeps the usage that the provider gave, a
   );
 });
 
-test('the ratio of sums of the samples is the number that promptfoo gives the run', async () => {
+test('the ratio of sums of the samples is the number that promptfoo gives the run', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
-  const exported = await evaluate(folder.path, {
+  const exported = await evaluate(folder.path, t.signal, {
     callApi: `return { output: prompt === 'a' ? '{"a": 1}' : '{"b": 9}' };`,
     tests: [
       { q: 'a', expected: { a: 1, b: 2 } },
@@ -369,7 +360,7 @@ test('the ratio of sums of the samples is the number that promptfoo gives the ru
   assert.equal(interval?.low, 1 / 5);
 });
 
-test('each writer stores the whole that its scorer gave, and Run weighs each test by the weight of its case once', async () => {
+test('each writer stores the whole that its scorer gave, and Run weighs each test by the weight of its case once', async (t) => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('samples-');
   const source = (path: string) => new URL(path, import.meta.url).href;
@@ -430,7 +421,7 @@ export default {
   const { bin }: { bin: { promptfoo: string } } = JSON.parse(
     await readFile(manifest, 'utf8'),
   );
-  await execFileAsync(
+  const evaluated = await new Command(
     process.execPath,
     [
       join(manifest, '..', bin.promptfoo),
@@ -445,7 +436,7 @@ export default {
     ],
     {
       cwd: folder.path,
-      timeout: 120_000,
+      clock: globalThis,
       env: {
         ...process.env,
         PROMPTFOO_CONFIG_DIR: join(folder.path, 'promptfoo'),
@@ -455,17 +446,10 @@ export default {
         PROMPTFOO_PASS_RATE_THRESHOLD: '0',
       },
     },
-  ).catch((cause: unknown) => {
-    // promptfoo exits 100 when a test fails; the export is written.
-    if (
-      typeof cause === 'object' &&
-      cause !== null &&
-      'code' in cause &&
-      cause.code === 100
-    )
-      return;
-    throw cause;
-  });
+  ).run({ signal: t.signal });
+  // promptfoo exits 100 when a test fails; the export is written.
+  if (evaluated.exitCode !== 0 && evaluated.exitCode !== 100)
+    throw new ExitError('promptfoo eval', evaluated);
   const exported: Exported = JSON.parse(
     await readFile(join(folder.path, 'out.json'), 'utf8'),
   );
@@ -499,9 +483,9 @@ export default {
   );
 });
 
-test('the rows of two prompts are refused, since a run of two providers is two logs', async () => {
+test('the rows of two prompts are refused, since a run of two providers is two logs', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
-  const exported = await evaluate(folder.path, {
+  const exported = await evaluate(folder.path, t.signal, {
     callApi: `return { output: '{"a": 1}' };`,
     tests: [{ q: 'a', expected: { a: 1 } }],
     prompts: ['{{q}}', 'again {{q}}'],
@@ -513,9 +497,9 @@ test('the rows of two prompts are refused, since a run of two providers is two l
   });
 });
 
-test('a run whose error rows were neither retried nor graded is refused, and the error names each of their tests', async () => {
+test('a run whose error rows were neither retried nor graded is refused, and the error names each of their tests', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
-  const exported = await evaluate(folder.path, {
+  const exported = await evaluate(folder.path, t.signal, {
     callApi: `if (prompt !== 'a') throw new Error('401 Unauthorized');
     return { output: '{"a": 1}' };`,
     tests: [
@@ -537,9 +521,9 @@ test('a run whose error rows were neither retried nor graded is refused, and the
   );
 });
 
-test('a run in which an assertion threw is refused with an UnscoredAnswerError that holds each test and epoch it threw on, with the reason promptfoo wrote', async () => {
+test('a run in which an assertion threw is refused with an UnscoredAnswerError that holds each test and epoch it threw on, with the reason promptfoo wrote', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
-  const exported = await evaluate(folder.path, {
+  const exported = await evaluate(folder.path, t.signal, {
     callApi: `return { output: '{"a": 1}' };`,
     assertion: `if (context.vars['q'] === 'b') throw new Error('the scorer broke');
   return grade(output, context);`,
@@ -571,9 +555,9 @@ test('a run in which an assertion threw is refused with an UnscoredAnswerError t
   });
 });
 
-test('a run in which an assertion returned false with no score is refused with an UnscoredAnswerError that holds the test, with the reason promptfoo wrote', async () => {
+test('a run in which an assertion returned false with no score is refused with an UnscoredAnswerError that holds the test, with the reason promptfoo wrote', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
-  const exported = await evaluate(folder.path, {
+  const exported = await evaluate(folder.path, t.signal, {
     callApi: `return { output: '{"a": 1}' };`,
     assertion: `if (context.vars['q'] === 'b') return false;
   return grade(output, context);`,
@@ -597,9 +581,9 @@ test('a run in which an assertion returned false with no score is refused with a
   });
 });
 
-test('a row whose assertion failed on its scores is an answered sample with those scores, and a row whose assertion passed with no score is one with no scores', async () => {
+test('a row whose assertion failed on its scores is an answered sample with those scores, and a row whose assertion passed with no score is one with no scores', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
-  const exported = await evaluate(folder.path, {
+  const exported = await evaluate(folder.path, t.signal, {
     callApi: `return { output: '{"a": 1}' };`,
     assertion: `if (context.vars['q'] === 'c') return true;
   const graded = grade(output, context);
@@ -638,7 +622,7 @@ test('a row whose assertion failed on its scores is an answered sample with thos
   );
 });
 
-test('after --retry-errors, the stale error row of each retried epoch gives way to its retried row', async () => {
+test('after --retry-errors, the stale error row of each retried epoch gives way to its retried row', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
   await writeFile(
     join(folder.path, 'extension.ts'),
@@ -662,9 +646,9 @@ export async function afterAll(context: { results: unknown[] }) {
     ],
     extensions: ['file://extension.ts:afterAll'],
   };
-  await evaluate(folder.path, { ...run, args: ['--repeat', '2'] });
+  await evaluate(folder.path, t.signal, { ...run, args: ['--repeat', '2'] });
   await rm(join(folder.path, 'fail'));
-  await evaluate(folder.path, { ...run, args: ['--retry-errors'] });
+  await evaluate(folder.path, t.signal, { ...run, args: ['--retry-errors'] });
   const rows: PromptfooResult[] = JSON.parse(
     await readFile(join(folder.path, 'after-all.json'), 'utf8'),
   );
@@ -704,10 +688,10 @@ export async function afterEach({ test, result }) {
 }
 `;
 
-test('an error row that an afterEach hook graded is a failed sample with its error and its scores, each of the weight 1 that promptfoo gives it', async () => {
+test('an error row that an afterEach hook graded is a failed sample with its error and its scores, each of the weight 1 that promptfoo gives it', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
   await writeFile(join(folder.path, 'extension.ts'), gradingHook);
-  const exported = await evaluate(folder.path, {
+  const exported = await evaluate(folder.path, t.signal, {
     callApi: `if (prompt === 'b') return { error: '503 Service Unavailable' };
     return { output: '{"a": 1}' };`,
     tests: [
@@ -755,7 +739,7 @@ test('an error row that an afterEach hook graded is a failed sample with its err
   );
 });
 
-test('after --retry-errors, the graded error row of a failed call gives way to the row of the call that answered', async () => {
+test('after --retry-errors, the graded error row of a failed call gives way to the row of the call that answered', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
   await writeFile(
     join(folder.path, 'extension.ts'),
@@ -780,9 +764,9 @@ export async function afterAll(context) {
       'file://extension.ts:afterAll',
     ],
   };
-  await evaluate(folder.path, run);
+  await evaluate(folder.path, t.signal, run);
   await rm(join(folder.path, 'fail'));
-  await evaluate(folder.path, { ...run, args: ['--retry-errors'] });
+  await evaluate(folder.path, t.signal, { ...run, args: ['--retry-errors'] });
   const rows: PromptfooResult[] = JSON.parse(
     await readFile(join(folder.path, 'after-all.json'), 'utf8'),
   );
@@ -811,7 +795,7 @@ export async function afterAll(context) {
   );
 });
 
-test('the rows that promptfoo hands an afterAll extension, an answered row and a graded error row, are its samples as they are', async () => {
+test('the rows that promptfoo hands an afterAll extension, an answered row and a graded error row, are its samples as they are', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
   // afterAll reads context.results as promptfoo holds them, before JSON
   // drops a key whose value is undefined.
@@ -844,7 +828,7 @@ export async function afterAll(context) {
 }
 `,
   );
-  await evaluate(folder.path, {
+  await evaluate(folder.path, t.signal, {
     callApi: `if (prompt === 'b') return { error: '503 Service Unavailable' };
     return { output: '{"a": 1}' };`,
     tests: [
@@ -904,9 +888,9 @@ test("promptfoo's own rows, of evaluate and of an afterAll extension, are the in
 // The guards below read rows that promptfoo does not write for one run, so
 // each test builds them from a row that promptfoo wrote.
 
-test('two rows of one test that are not errors are refused, since promptfoo does not tell which is the newest', async () => {
+test('two rows of one test that are not errors are refused, since promptfoo does not tell which is the newest', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
-  const exported = await evaluate(folder.path, {
+  const exported = await evaluate(folder.path, t.signal, {
     callApi: `return { output: '{"a": 1}' };`,
     tests: [{ q: 'a', expected: { a: 1 } }],
   });
@@ -920,9 +904,9 @@ test('two rows of one test that are not errors are refused, since promptfoo does
   });
 });
 
-test('two error rows of one test with other scores are refused, since promptfoo does not tell which is the newest', async () => {
+test('two error rows of one test with other scores are refused, since promptfoo does not tell which is the newest', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
-  const exported = await evaluate(folder.path, {
+  const exported = await evaluate(folder.path, t.signal, {
     callApi: `throw new Error('503 Service Unavailable');`,
     tests: [{ q: 'a', expected: { a: 1 } }],
   });
@@ -943,10 +927,10 @@ test('two error rows of one test with other scores are refused, since promptfoo 
   );
 });
 
-test('a graded error row with no error is refused, since promptfoo writes the error of each error row', async () => {
+test('a graded error row with no error is refused, since promptfoo writes the error of each error row', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
   await writeFile(join(folder.path, 'extension.ts'), gradingHook);
-  const exported = await evaluate(folder.path, {
+  const exported = await evaluate(folder.path, t.signal, {
     callApi: `return { error: '503 Service Unavailable' };`,
     tests: [{ q: 'a', expected: { a: 1 } }],
     extensions: ['file://extension.ts:afterEach'],
@@ -960,9 +944,9 @@ test('a graded error row with no error is refused, since promptfoo writes the er
   );
 });
 
-test('a score with no weight is refused, since promptfoo writes the weight of each score', async () => {
+test('a score with no weight is refused, since promptfoo writes the weight of each score', async (t) => {
   await using folder = await new TemporaryFiles().directory('samples-');
-  const exported = await evaluate(folder.path, {
+  const exported = await evaluate(folder.path, t.signal, {
     callApi: `return { output: '{"a": 1}' };`,
     tests: [{ q: 'a', expected: { a: 1 } }],
   });

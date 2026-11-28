@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import type { SQLOutputValue } from 'node:sqlite';
-import { promisify } from 'node:util';
 
 import { test } from '@zukhruf/parameterized-test';
+import { Command, ExitError } from '@zukhruf/process';
 import { open } from '@zukhruf/sqlite-open';
 
 import {
@@ -20,8 +19,6 @@ import {
   type VanishedRecord,
   type Verdict,
 } from './index.ts';
-
-const execFileAsync = promisify(execFile);
 
 type Item = { readonly id: string; readonly value: string };
 
@@ -2153,15 +2150,17 @@ test('a grouped scan reads its saved snapshot where it lies, so a large snapshot
     process.stdout.write(JSON.stringify(await changes(await snapshot())));
   `;
 
-  const { stdout } = await execFileAsync(
+  // The test bounds memory, not time: the test's own limit ends the child,
+  // so a loaded machine is slower but not wrong (#3476).
+  const bounded = await new Command(
     process.execPath,
     ['--max-old-space-size=176', '--input-type=module', '--eval', program],
-    // The test bounds memory, not time: the test's own limit ends the child,
-    // so a loaded machine is slower but not wrong (#3476).
-    { signal: t.signal },
-  );
+    { env: process.env, clock: globalThis },
+  ).run({ signal: t.signal });
+  if (bounded.exitCode !== 0)
+    throw new ExitError('the bounded program', bounded);
 
-  assert.deepEqual(JSON.parse(stdout), {
+  assert.deepEqual(JSON.parse(bounded.stdout), {
     inserts: 10,
     updates: 0,
     deletes: 10,

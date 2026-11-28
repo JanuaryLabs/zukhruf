@@ -65,16 +65,17 @@ describe('address.connect', { skip: posixOnly }, () => {
       // Arrange: the server's program listens, then blocks, so it accepts nothing.
       await using folder = defaultFolder();
       const endpoint = new PipeEndpoint('greeter', { prefix: folder.prefix });
-      await using frozen =
-        startProgram(`import { PipeEndpoint } from ${JSON.stringify(packageIndex)};
+      await using frozen = await startProgram(
+        `import { PipeEndpoint } from ${JSON.stringify(packageIndex)};
 await new PipeEndpoint('greeter', { prefix: ${JSON.stringify(folder.prefix)} }).listen(() => {});
 console.log('listening');
-Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);`);
-      await frozen.printed('listening', { signal: t.signal });
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);`,
+        { ready: 'listening', signal: t.signal },
+      );
 
       // Act: the server dies after the kernel queued the connection and before Node reads the result.
       const connecting = endpoint.address.connect();
-      frozen.child.kill('SIGKILL');
+      frozen.signal('SIGKILL');
       blockUntilReleased(endpoint.address.path);
       const error = await connecting.catch((reason: unknown) => reason);
 

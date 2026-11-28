@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { closeSync, openSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +7,7 @@ import { test } from 'node:test';
 import type { EmbeddingModelV4 } from '@ai-sdk/provider';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 
 import {
   AbsTaskRetrieval,
@@ -301,7 +300,7 @@ const held = setInterval(() => {
 }, 1);
 `;
 
-test('with co2Tracker, a release of the lock at exit that fails is a LockWarning with its code and the lock file, and the failure as its cause', async () => {
+test('with co2Tracker, a release of the lock at exit that fails is a LockWarning with its code and the lock file, and the failure as its cause', async (t) => {
   // Arrange: the program's own temporary folder holds its codecarbon lock,
   // so no other run on the machine meets it.
   await using folder = await new TemporaryFiles().directory('mteb-co2-');
@@ -312,23 +311,15 @@ test('with co2Tracker, a release of the lock at exit that fails is a LockWarning
   };
 
   // Act
-  const child = spawn(
+  const run = await new Command(
     process.execPath,
     ['--input-type=module', '--eval', exitingTracker],
-    {
-      env: { ...process.env, ...temporary },
-      stdio: ['ignore', 'pipe', 'inherit'],
-    },
-  );
-  let stdout = '';
-  child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-    stdout += chunk;
-  });
-  const [code] = await once(child, 'close');
+    { env: { ...process.env, ...temporary }, clock: globalThis },
+  ).run({ signal: t.signal });
 
   // Assert
-  assert.equal(code, 0);
-  const warnings: unknown[] = stdout
+  assert.equal(run.exitCode, 0, run.stderr);
+  const warnings: unknown[] = run.stdout
     .split('\n')
     .filter((line) => line !== '')
     .map((line) => JSON.parse(line));

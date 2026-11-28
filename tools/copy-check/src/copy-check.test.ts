@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
 
 const main = fileURLToPath(new URL('main.ts', import.meta.url));
 
@@ -28,10 +28,11 @@ export function totals(rows: readonly { name: string; amount: number }[]) {
 `;
 
 function check(workspace: string) {
-  return spawnSync(process.execPath, ['--no-warnings', main], {
+  return new Command(process.execPath, ['--no-warnings', main], {
+    env: process.env,
+    clock: globalThis,
     cwd: workspace,
-    encoding: 'utf8',
-  });
+  }).run();
 }
 
 test('a helper copied between two test files with no ledger line fails, and names both files', async () => {
@@ -44,10 +45,10 @@ test('a helper copied between two test files with no ledger line fails, and name
   });
 
   // Act
-  const { status, stderr } = check(workspace.path);
+  const { exitCode, stderr } = await check(workspace.path);
 
   // Assert
-  assert.equal(status, 1);
+  assert.equal(exitCode, 1);
   assert.match(stderr, /packages\/a\/src\/a\.test\.ts:\d+-\d+/);
   assert.match(stderr, /packages\/b\/src\/b\.test\.ts:\d+-\d+/);
 });
@@ -62,10 +63,10 @@ test('a helper copied from a test file into src/testing with no ledger line fail
   });
 
   // Act
-  const { status, stderr } = check(workspace.path);
+  const { exitCode, stderr } = await check(workspace.path);
 
   // Assert
-  assert.equal(status, 1);
+  assert.equal(exitCode, 1);
   assert.match(stderr, /packages\/b\/src\/testing\/totals\.ts/);
 });
 
@@ -85,11 +86,11 @@ void test.each(['docs/copied-code.md', 'docs/copied-from-a.md'], (ledger) =>
     );
 
     // Act
-    const { status, stderr } = check(workspace.path);
+    const { exitCode, stderr } = await check(workspace.path);
 
     // Assert
     assert.equal(stderr, '');
-    assert.equal(status, 0);
+    assert.equal(exitCode, 0);
   }),
 );
 
@@ -105,10 +106,10 @@ test('a ledger that names the two files on two lines records nothing', async () 
   });
 
   // Act
-  const { status } = check(workspace.path);
+  const { exitCode } = await check(workspace.path);
 
   // Assert
-  assert.equal(status, 1);
+  assert.equal(exitCode, 1);
 });
 
 test('a ledger line records a file by a whole path segment, so the end of another name does not count', async () => {
@@ -123,10 +124,10 @@ test('a ledger line records a file by a whole path segment, so the end of anothe
   });
 
   // Act
-  const { status } = check(workspace.path);
+  const { exitCode } = await check(workspace.path);
 
   // Assert
-  assert.equal(status, 1);
+  assert.equal(exitCode, 1);
 });
 
 test('a block that repeats inside one test file is not a copy', async () => {
@@ -138,11 +139,11 @@ test('a block that repeats inside one test file is not a copy', async () => {
   });
 
   // Act
-  const { status, stderr } = check(workspace.path);
+  const { exitCode, stderr } = await check(workspace.path);
 
   // Assert
   assert.equal(stderr, '');
-  assert.equal(status, 0);
+  assert.equal(exitCode, 0);
 });
 
 test('a block smaller than a helper, such as the imports of each test file, is not a copy', async () => {
@@ -161,11 +162,11 @@ import { fileURLToPath } from 'node:url';
   });
 
   // Act
-  const { status, stderr } = check(workspace.path);
+  const { exitCode, stderr } = await check(workspace.path);
 
   // Assert
   assert.equal(stderr, '');
-  assert.equal(status, 0);
+  assert.equal(exitCode, 0);
 });
 
 test('a copy between two shipped files is not reported', async () => {
@@ -179,11 +180,11 @@ test('a copy between two shipped files is not reported', async () => {
   });
 
   // Act
-  const { status, stderr } = check(workspace.path);
+  const { exitCode, stderr } = await check(workspace.path);
 
   // Assert
   assert.equal(stderr, '');
-  assert.equal(status, 0);
+  assert.equal(exitCode, 0);
 });
 
 test('a workspace with no test file fails, because a wrong glob would otherwise read as no copies', async () => {
@@ -193,8 +194,8 @@ test('a workspace with no test file fails, because a wrong glob would otherwise 
   });
 
   // Act
-  const { status } = check(workspace.path);
+  const { exitCode } = await check(workspace.path);
 
   // Assert
-  assert.notEqual(status, 0);
+  assert.notEqual(exitCode, 0);
 });

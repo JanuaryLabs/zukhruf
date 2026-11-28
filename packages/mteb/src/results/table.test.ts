@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify, stripVTControlCharacters } from 'node:util';
+import { stripVTControlCharacters } from 'node:util';
+
+import { Command, ExitError } from '@zukhruf/process';
 
 import { DataFrame } from '../dependencies/pandas.ts';
 
@@ -31,18 +32,19 @@ test('toString aligns the columns: text to the left, floats to the right with 6 
   );
 });
 
-test('the table example prints a column and the means of each model and experiment of a cache folder', async () => {
+test('the table example prints a column and the means of each model and experiment of a cache folder', async (t) => {
   const root = join(import.meta.dirname, '../..');
   const folder = join(import.meta.dirname, 'fixtures/to-dataframe');
 
-  const { stdout: output } = await promisify(execFile)(
+  const example = await new Command(
     process.execPath,
     ['examples/table.ts', folder],
-    { cwd: root },
-  );
+    { env: process.env, clock: globalThis, cwd: root },
+  ).run({ signal: t.signal });
+  if (example.exitCode !== 0) throw new ExitError('examples/table.ts', example);
 
   // console.table colors the values when the environment asks for colors.
-  const stdout = stripVTControlCharacters(output);
+  const stdout = stripVTControlCharacters(example.stdout);
   const lines = stdout.split('\n');
   assert.deepEqual(lines.slice(0, 4), [
     'task_name  is_public  zukhruf/model-a  zukhruf/model-b  zukhruf/model-b  zukhruf/model-c',

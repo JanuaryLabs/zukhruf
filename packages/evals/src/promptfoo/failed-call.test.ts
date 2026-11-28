@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { findPackageJSON } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { Ratio, Recall, ScorerSet } from '../index.ts';
 import {
@@ -16,8 +15,6 @@ import {
   ValueMatches,
 } from '../structured/index.ts';
 import { FailedCall } from './index.ts';
-
-const execFileAsync = promisify(execFile);
 
 type Exported = {
   readonly results: {
@@ -44,7 +41,10 @@ type Exported = {
 // Runs promptfoo eval in the folder on two cases: a provider of the
 // consumer's own answers case a, and its call of case b fails, so it answers
 // FailedCall's response. A PromptfooAssertion scores the recall.
-async function evaluate(folder: string): Promise<Exported> {
+async function evaluate(
+  folder: string,
+  signal: AbortSignal,
+): Promise<Exported> {
   const source = (path: string) => new URL(path, import.meta.url).href;
   await writeFile(
     join(folder, 'assertion.ts'),
@@ -97,7 +97,7 @@ export default {
   const { bin }: { bin: { promptfoo: string } } = JSON.parse(
     await readFile(manifest, 'utf8'),
   );
-  await execFileAsync(
+  const run = await new Command(
     process.execPath,
     [
       join(manifest, '..', bin.promptfoo),
@@ -112,7 +112,7 @@ export default {
     ],
     {
       cwd: folder,
-      timeout: 120_000,
+      clock: globalThis,
       env: {
         ...process.env,
         PROMPTFOO_CONFIG_DIR: join(folder, 'promptfoo'),
@@ -122,14 +122,15 @@ export default {
         PROMPTFOO_PASS_RATE_THRESHOLD: '0',
       },
     },
-  );
+  ).run({ signal });
+  if (run.exitCode !== 0) throw new ExitError('promptfoo eval', run);
   return JSON.parse(await readFile(join(folder, 'out.json'), 'utf8'));
 }
 
-test('a case whose provider answers with the response of a FailedCall keeps its expected values in the pooled whole', async () => {
+test('a case whose provider answers with the response of a FailedCall keeps its expected values in the pooled whole', async (t) => {
   await using folder = await new TemporaryFiles().directory('failed-call-');
 
-  const exported = await evaluate(folder.path);
+  const exported = await evaluate(folder.path, t.signal);
 
   const [prompt] = exported.results.prompts;
   assert.ok(prompt);
@@ -142,10 +143,10 @@ test('a case whose provider answers with the response of a FailedCall keeps its 
   );
 });
 
-test('the result of a FailedCall response is graded, not an error result, and its metadata has the reason beside the metadata of the provider', async () => {
+test('the result of a FailedCall response is graded, not an error result, and its metadata has the reason beside the metadata of the provider', async (t) => {
   await using folder = await new TemporaryFiles().directory('failed-call-');
 
-  const exported = await evaluate(folder.path);
+  const exported = await evaluate(folder.path, t.signal);
 
   const failed = exported.results.results.find((row) => row.vars.q === 'b');
   assert.ok(failed);
