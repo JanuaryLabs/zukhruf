@@ -54,3 +54,13 @@ export const holderSource = (module: StoreModule, location: string) => `
 		await new Promise(() => {});
 	});
 `;
+
+/** A child or thread that skips, then cancels a wait, while its host holds the key, and reports each result. */
+export const skipperBody = `
+	const atOnce = await mutex.acquire('report:daily', async () => 'ran', { mode: Modes.skipIfBusy() });
+	const afterLimit = await mutex.acquire('report:daily', async () => 'ran', { mode: Modes.skipIfBusy({ waitAtMost: 100, clock: globalThis }) });
+	const cancel = new AbortController();
+	setTimeout(() => cancel.abort(new Error('cancelled')), 50);
+	const cancelled = await mutex.acquire('report:daily', async () => 'ran', { signal: cancel.signal }).catch((error) => error.message);
+	report({ type: 'results', atOnce, afterLimit, cancelled });
+`;

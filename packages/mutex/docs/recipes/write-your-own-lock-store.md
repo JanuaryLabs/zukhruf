@@ -190,7 +190,7 @@ export const { subject, sharing, threadSharing, disk } = sharedByDirectory(
 );
 ```
 
-Then add the subject to the rows of each group test file in `src/lock-stores/` whose claim your store keeps. Every store goes in the rows of `single-process.test.ts` and `acquire-modes.test.ts`, and in `holder-check.test.ts`: in its `lastPlusOne` rows when its next token is the last + 1, else beside `dockerEngine`, with the reason. A store whose fixture keeps its token counter goes in `durable-tokens.test.ts`, and a store whose keys live in one database of a server goes in `databases.test.ts`. A host lock store, whose locks are files in its directory, goes in the `onDisk` rows of `on-disk.test.ts`, and in its `passiveLooks` rows when a look reads and writes nothing. A store that beats a heartbeat to its server goes in the `leaseLoss` rows of `sessions.test.ts`, and a store whose locks live on a session of the server also in its `sessions` and `pools` rows. A store whose worker threads share its locks goes in the rows of `threads.test.ts`. A row is the subject module, so it carries the capabilities that the rows need:
+Then add the subject to the rows of each group test file in `src/lock-stores/` whose claim your store keeps. Every store goes in the rows of `single-process.test.ts` and `acquire-modes.test.ts`, and in `holder-check.test.ts`: in its `lastPlusOne` rows when its next token is the last + 1, else beside `dockerEngine`, with the reason. A store whose fixture keeps its token counter goes in `durable-tokens.test.ts`, and a store whose keys live in one database of a server goes in `databases.test.ts`. A host lock store, whose locks are files in its directory, goes in the `onDisk` rows of `on-disk.test.ts`, and in its `passiveLooks` rows when a look reads and writes nothing. A store that beats a heartbeat to its server goes in the `leaseLoss` rows of `sessions.test.ts`, and a store whose locks live on a session of the server also in its `sessions` and `pools` rows. A store whose worker threads share its locks goes in the rows of `threads.test.ts`, and a store whose child processes share its locks in the rows of `processes.test.ts`:
 
 ```ts
 // src/lock-stores/durable-tokens.test.ts
@@ -202,14 +202,16 @@ const stores = [
 ];
 ```
 
-The groups that have not moved to a test file of their own yet are still functions (#6459). Beside the store, write a `<store>.contract.test.ts` that calls each of them that the store can run:
+In a group whose rows need a capability, the row is the subject module itself, so it carries the subject and its capabilities together:
 
 ```ts
-// src/lock-stores/directory/directory-lock-store.contract.test.ts
-import { processes } from '../../testing/contract/processes.ts';
-import { sharing, subject } from '../../testing/subjects/directory-lock.ts';
+// src/lock-stores/processes.test.ts
+import * as directoryLock from '../testing/subjects/directory-lock.ts';
 
-processes(subject, sharing);
+describe('Processes', { concurrency: true }, () => {
+  for (const store of [/* … */ directoryLock])
+    processes(store.subject, store.sharing);
+});
 ```
 
-A call that does not compile is a capability that your store does not have. When your store does not call a function, write the reason in a comment beside the calls. Tests of the rules that only your store has go in its other test files. See [ADR 0030](../adr/0030-each-lock-store-runs-the-lock-store-contract-from-its-own-tests-and-a-capability-is-a-typed-parameter.md).
+A row that does not compile is a capability that your store does not have. When your store is not a row of a group, write the reason in a comment beside that group's rows. Tests of the rules that only your store has go in its other test files. See [ADR 0037](../adr/0037-the-lock-store-contract-is-a-test-file-for-each-group-of-claims-whose-rows-are-the-stores-that-keep-it.md).

@@ -9,28 +9,37 @@ import { describe, test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
-import { Mutex } from '../../mutex/mutex.ts';
-import { hold } from '../hold.ts';
-import { modesUrl, mutexUrl } from '../module-urls.ts';
-import { settle } from '../timing.ts';
-import { watch } from '../watch.ts';
-import { label, longKey } from './keys.ts';
-import { childPrelude, holderSource, storeIn } from './peers.ts';
-import type { Host, SharedByProcesses, Subject } from './subject.ts';
-import { roundsFor, windowFor } from './window.ts';
-
-/** A child or thread that skips, then cancels a wait, while its host holds the key, and reports each result. */
-export const skipperBody = `
-	const atOnce = await mutex.acquire('report:daily', async () => 'ran', { mode: Modes.skipIfBusy() });
-	const afterLimit = await mutex.acquire('report:daily', async () => 'ran', { mode: Modes.skipIfBusy({ waitAtMost: 100, clock: globalThis }) });
-	const cancel = new AbortController();
-	setTimeout(() => cancel.abort(new Error('cancelled')), 50);
-	const cancelled = await mutex.acquire('report:daily', async () => 'ran', { signal: cancel.signal }).catch((error) => error.message);
-	report({ type: 'results', atOnce, afterLimit, cancelled });
-`;
+import { Mutex } from '../mutex/mutex.ts';
+import { label, longKey } from '../testing/contract/keys.ts';
+import {
+  childPrelude,
+  holderSource,
+  skipperBody,
+  storeIn,
+} from '../testing/contract/peers.ts';
+import type {
+  Host,
+  SharedByProcesses,
+  Subject,
+} from '../testing/contract/subject.ts';
+import { roundsFor, windowFor } from '../testing/contract/window.ts';
+import { hold } from '../testing/hold.ts';
+import { modesUrl, mutexUrl } from '../testing/module-urls.ts';
+import * as dockerEngine from '../testing/subjects/docker-engine.ts';
+import * as ipc from '../testing/subjects/ipc.ts';
+import * as lockFile from '../testing/subjects/lock-file.ts';
+import * as mariadb from '../testing/subjects/mariadb.ts';
+import * as mysql from '../testing/subjects/mysql.ts';
+import * as postgres from '../testing/subjects/postgres.ts';
+import * as socket from '../testing/subjects/socket.ts';
+import * as sqlite from '../testing/subjects/sqlite.ts';
+import * as sqlserver from '../testing/subjects/sqlserver.ts';
+import * as ticketQueueFile from '../testing/subjects/ticket-queue-file.ts';
+import { settle } from '../testing/timing.ts';
+import { watch } from '../testing/watch.ts';
 
 /** A store whose child processes share its locks. */
-export function processes<H extends Host>(
+function processes<H extends Host>(
   store: Subject<H>,
   sharing: SharedByProcesses<H>,
 ): void {
@@ -468,3 +477,22 @@ export function processes<H extends Host>(
     });
   });
 }
+
+// The stores whose child processes share their locks: all but MemoryStore
+// and ThreadStore. Each test opens its own fixture, so the stores run at the
+// same time.
+describe('Processes', { concurrency: true }, () => {
+  for (const store of [
+    dockerEngine,
+    ipc,
+    lockFile,
+    ticketQueueFile,
+    mariadb,
+    mysql,
+    postgres,
+    socket,
+    sqlite,
+    sqlserver,
+  ])
+    processes(store.subject, store.sharing);
+});
