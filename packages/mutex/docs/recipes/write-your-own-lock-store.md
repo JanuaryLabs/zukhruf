@@ -190,7 +190,7 @@ export const { subject, sharing, threadSharing, disk } = sharedByDirectory(
 );
 ```
 
-Then add the subject to the rows of each group test file in `src/lock-stores/` whose claim your store keeps. A store whose fixture keeps its token counter goes in `durable-tokens.test.ts`, and a store whose keys live in one database of a server goes in `databases.test.ts`:
+Then add the subject to the rows of each group test file in `src/lock-stores/` whose claim your store keeps. Every store goes in `holder-check.test.ts`: in its `lastPlusOne` rows when its next token is the last + 1, else beside `dockerEngine`, with the reason. A store whose fixture keeps its token counter goes in `durable-tokens.test.ts`, and a store whose keys live in one database of a server goes in `databases.test.ts`:
 
 ```ts
 // src/lock-stores/durable-tokens.test.ts
@@ -206,7 +206,6 @@ The groups that have not moved to a test file of their own yet are still functio
 
 ```ts
 // src/lock-stores/directory/directory-lock-store.contract.test.ts
-import { looksTakeNoToken } from '../../testing/contract/holder-check.ts';
 import { lockStore } from '../../testing/contract/lock-store.ts';
 import { onDisk, passiveLooks } from '../../testing/contract/on-disk.ts';
 import { processes } from '../../testing/contract/processes.ts';
@@ -219,7 +218,6 @@ import {
 } from '../../testing/subjects/directory-lock.ts';
 
 lockStore(subject);
-looksTakeNoToken(subject);
 processes(subject, sharing);
 threads(subject, threadSharing);
 onDisk(subject, disk);

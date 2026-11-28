@@ -1,4 +1,3 @@
-import { looksTakeNoToken } from '../../testing/contract/holder-check.ts';
 import { lockStore } from '../../testing/contract/lock-store.ts';
 import { onDisk, passiveLooks } from '../../testing/contract/on-disk.ts';
 import { processes } from '../../testing/contract/processes.ts';
@@ -11,7 +10,6 @@ import {
 } from '../../testing/subjects/sqlite.ts';
 
 lockStore(subject);
-looksTakeNoToken(subject);
 processes(subject, sharing);
 threads(subject, threadSharing);
 onDisk(subject, disk);

@@ -13,4 +13,3 @@ lockStore(subject);
 processes(subject, sharing);
 threads(subject, threadSharing);
 leaseLoss(subject, partitionable);
-// No looksTakeNoToken: its tokens follow the clock of the engine, so the next token is not the last + 1; its rule 'isHeld tells a held key from a free one and creates nothing' proves that a look mints no rung.
