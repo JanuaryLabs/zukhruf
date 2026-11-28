@@ -1,7 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import { addAbortListener } from 'node:events';
-import type { Socket } from 'node:net';
-import { Readable, Writable } from 'node:stream';
+import { PassThrough, Readable, Writable } from 'node:stream';
 
 import { type Options, execa } from 'execa';
 
@@ -12,7 +11,13 @@ import { errorCode } from './error-code.ts';
 import { findFile } from './file.ts';
 import { KEEPER, environmentFixes } from './keeper.ts';
 import { StartError } from './start-error.ts';
-import { Output, StartedProcess } from './started-process.ts';
+import {
+  Output,
+  StartedProcess,
+  type StderrOption,
+  type StdinOption,
+  type StdoutOption,
+} from './started-process.ts';
 import { signalGroup, stopGroup } from './stop.ts';
 
 /** What `run()` and `start()` of a command read: the command with its defaults. */
@@ -36,9 +41,9 @@ export interface Run {
 }
 
 export interface Launch {
-  readonly stdin: 'pipe' | 'ignore' | Socket;
-  readonly stdout: 'pipe' | 'ignore' | 'inherit' | Socket;
-  readonly stderr: 'pipe' | 'ignore' | 'inherit';
+  readonly stdin: StdinOption;
+  readonly stdout: StdoutOption;
+  readonly stderr: StderrOption;
   readonly signal: AbortSignal | undefined;
   /** Resolves when the process is ready; undefined: ready at the start. */
   readonly ready: ((started: StartedProcess) => Promise<void>) | undefined;
@@ -93,7 +98,12 @@ export async function startUnderKeeper(
 ): Promise<StartedProcess> {
   signal?.throwIfAborted();
   const { subprocess } = await spawnUnderKeeper(target, signal, {
-    stdio: [stdin, stdout, stderr, 'pipe'],
+    stdio: [
+      stdin,
+      stdout === 'stream' ? 'pipe' : stdout,
+      stderr === 'stream' ? 'pipe' : stderr,
+      'pipe',
+    ],
     ipc: channel !== undefined,
     buffer: false,
   });
@@ -104,10 +114,20 @@ export async function startUnderKeeper(
     });
   const stop = () =>
     stopGroup(pid, subprocess, { grace: target.grace, clock: target.clock });
+  const piped = (stream: unknown) =>
+    stream instanceof Readable ? stream : null;
   const output = new Output(
-    subprocess.stdout instanceof Readable ? subprocess.stdout : null,
-    subprocess.stderr instanceof Readable ? subprocess.stderr : null,
+    stdout === 'pipe' ? piped(subprocess.stdout) : null,
+    stderr === 'pipe' ? piped(subprocess.stderr) : null,
   );
+  // In the tick of the spawn, as Output: Node.js drops what a stream with no
+  // reader holds when the child exits, so a pipe keeps it for the caller.
+  const kept = (stream: unknown) =>
+    stream instanceof Readable ? stream.pipe(new PassThrough()) : null;
+  const streams = {
+    stdout: stdout === 'stream' ? kept(subprocess.stdout) : null,
+    stderr: stderr === 'stream' ? kept(subprocess.stderr) : null,
+  };
   try {
     channel?.(subprocess.nodeChildProcess);
   } catch (error) {
@@ -119,6 +139,7 @@ export async function startUnderKeeper(
       pid,
       stdin: subprocess.stdin instanceof Writable ? subprocess.stdin : null,
       output,
+      ...streams,
       // Node's own kill: false once Node reaped the program, and no SIGKILL
       // timer, which execa's kill adds after a SIGTERM.
       signal: (name, to) =>

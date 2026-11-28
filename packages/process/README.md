@@ -1,6 +1,6 @@
 # @zukhruf/process
 
-> **In build (backlog #6077).** `Command#run`, `Command#start`, `NodeCommand` and `Coprocess` are built. The consumers in this repository moved from `@zukhruf/coprocess` and the `process` area of `@zukhruf/testing`, and both were deleted (backlog #6155). The consumers in other repositories move next.
+> **In build (backlog #6077).** `Command#run`, `Command#start`, `NodeCommand` and `Coprocess` are built. The consumers in this repository moved from `@zukhruf/coprocess` and the `process` area of `@zukhruf/testing`, and both were deleted (backlog #6155). elt (backlog #6158) and sdk-it (backlog #6156) moved; context-compiler moves next (backlog #6157), and deepagents and text2sql have their own items (backlog #6159, #6160).
 
 Start a process of this machine and know how it ends. A `Command` says what to run: the file, its arguments, the environment, the folder. `command.run()` runs it to its end and gives its exit code or signal and its output, with no throw at a non-zero exit. `command.start()` gives a started process: it resolves when the process is ready, it stops the process group with SIGTERM, SIGCONT and then SIGKILL, and the process ends with its parent, also when the parent is killed. A `Coprocess` talks to a started process in JSON lines, and a `NodeCommand` runs JavaScript source in its own Node.js with messages.
 
@@ -83,7 +83,25 @@ await using holding = await owner.start({
 - The wait has no time limit of its own. The `signal` is its limit; in a test, give `t.signal`.
 - `lines()` of the started process gives the lines of stdout from the first one, also those that came before the call. After the ready line, the package reads stdout only while a caller iterates `lines()`. A process that writes much to stdout that nobody reads waits at its write, as with a pipe in a shell; give `stdout: 'ignore'` for such a process.
 - `stdin` and `stdout` can also be a `net.Socket` that the process gets as its own, as `sshd -i` needs for each connection. A ready line needs `stdout: 'pipe'`, the default, and the type allows `ready` only then.
+- The options type the started process, as Bun's `Subprocess<In, Out, Err>` ([ADR 0016](./docs/adr/0016-a-started-process-gives-stdout-and-stderr-as-a-byte-stream-when-the-caller-asks-and-its-type-follows-its-stdio-options.md)): it has `stdin`, a `Writable`, only with `stdin: 'pipe'`, `lines()` only with `stdout: 'pipe'`, and `stderrTail()` only with `stderr: 'pipe'`. So `start({ stdin: 'pipe', stdout: 'inherit' })` gives a `stdin` that is never null, and a read of a stream that the process does not pipe does not compile. `Process` alone is any started process; the default start gives a `Process<'pipe', 'pipe', 'pipe'>`.
 - `stdout` and `stderr` of a `Command` can be `'inherit'` (a `NodeCommand` keeps its stdout piped, so only its `stderr`): the process writes to those of this program, so a person at the terminal sees a compiler or an installer while it runs. Run it to its end with `await (await command.start({ stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' })).ended`. stdin has no `'inherit'`: the process is in its own session, so it would read the terminal beside the shell. Ctrl-C reaches this program, not the process; send it on with `started.signal('SIGINT')` ([ADR 0011](./docs/adr/0011-a-started-process-can-write-to-the-stdout-and-stderr-of-this-program-and-never-reads-its-stdin.md)).
+
+## Read stdout or stderr as bytes
+
+`stdout: 'stream'` gives `stdout`, a `Readable` of the bytes of stdout, for a protocol that is not lines, such as the `Content-Length` frames of LSP. `stderr: 'stream'` gives `stderr`, a `Readable` of every byte of stderr. The stream holds the bytes that came before the first read. The caller reads such a stream, so the package does not: a `'stream'` stdout has no `lines()` and takes no ready line, and a `'stream'` stderr has no `stderrTail()`, so the errors of its process hold no stderr. A stream that nobody reads makes the process wait at its write, as a pipe in a shell does.
+
+```ts
+await using server = await new Command(
+  'typescript-language-server',
+  ['--stdio'],
+  {
+    env: process.env,
+    clock: globalThis,
+  },
+).start({ stdout: 'stream' });
+const reader = new StreamMessageReader(server.stdout);
+const writer = new StreamMessageWriter(server.stdin);
+```
 
 ## The end of a started process
 
@@ -103,7 +121,7 @@ A started process ends when this program ends, also when this program is killed 
 
 ## Talk to a coprocess in JSON lines
 
-`new Coprocess(process)` talks to a started process that reads one JSON value on each line of stdin and writes one on each line of stdout. `request(value)` sends a value and receives the next one. `send` and `receive` do each half. `close()` ends stdin and waits for the end ([ADR 0007](./docs/adr/0007-json-lines-and-messages-are-views-of-a-started-process-and-only-a-node-process-has-messages.md)). The process must have its stdin and stdout piped, the default of `start()`, and the type allows only such a process.
+`new Coprocess(process)` talks to a started process that reads one JSON value on each line of stdin and writes one on each line of stdout. `request(value)` sends a value and receives the next one. `send` and `receive` do each half. `close()` ends stdin and waits for the end ([ADR 0007](./docs/adr/0007-json-lines-and-messages-are-views-of-a-started-process-and-only-a-node-process-has-messages.md)). The process must have its stdin and stdout piped, the default of `start()`, and the type allows only such a process (a `PipedProcess`); its stderr can be any of the stderr options.
 
 ```ts
 const worker = new Command('/path/to/vision-worker', [], {
@@ -115,7 +133,7 @@ await using ocr = new Coprocess(await worker.start());
 const answer = await ocr.request({ path: '/tmp/receipt.png' });
 ```
 
-When the process ends, `exited()` resolves with a `ProcessEndedError` that holds the end and the stderr tail, and each later `receive` rejects with that same error. Each line comes before the end, so a value that the process wrote just before its end still reaches `receive`. The coprocess reads `process.lines()`, so another reader of the lines gets every line too. To stop the process, call `coprocess.process.stop()` or dispose of the coprocess: a `receive` that waits then rejects with the end of the stop. `coprocess.process` is the started process.
+When the process ends, `exited()` resolves with a `ProcessEndedError` that holds the end and the stderr tail (empty when stderr is not piped), and each later `receive` rejects with that same error. Each line comes before the end, so a value that the process wrote just before its end still reaches `receive`. The coprocess reads `process.lines()`, so another reader of the lines gets every line too. To stop the process, call `coprocess.process.stop()` or dispose of the coprocess: a `receive` that waits then rejects with the end of the stop. `coprocess.process` is the started process.
 
 ## Run JavaScript source in its own Node.js
 
@@ -160,13 +178,15 @@ A non-zero exit code of a run is not an error.
 
 ## Who uses it
 
-| Consumer                                                                                                                       | How                                                                               | Record        |
-| ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ------------- |
-| `@zukhruf/pool` workers, elt `VisionWorker` and `TranscriptionWorker`                                                          | `Coprocess`; elt imports it from the last release of `@zukhruf/coprocess` today   | backlog #6155 |
-| the tests of mutex, single-flight, election and rpc                                                                            | `NodeCommand` and `signal()`                                                      | backlog #6155 |
-| shipped code of git-hooks, nx (the test runner too), ssh, launchd, tcc, mteb, the tools                                        | `Command#run`, `Command#start` with `'inherit'`, `ExitError`                      | backlog #6155 |
-| the `sshd.ts` copies of docker, ssh and testing, and the tests of `@zukhruf/testing`                                           | `Command#start` with a socket as stdio, `signal(name, { to: 'group' })`, `stop()` | backlog #6155 |
-| `runNode` of sdk-it, `cli` and `started` of context-compiler, `run` of text2sql, `collectOutput` of deepagents, `shell` of elt | `Command#run`, `Command#start`, `NodeCommand#run`                                 | backlog #6077 |
+| Consumer                                                                                  | How                                                                                | Record                      |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------- |
+| `@zukhruf/pool` workers                                                                   | `Coprocess`                                                                        | backlog #6155               |
+| elt `VisionWorker` and `TranscriptionWorker`, and elt's `sqlite3` and race launchers      | `Coprocess` over `Command#start`, `Command#run`                                    | backlog #6158               |
+| the tests of mutex, single-flight, election and rpc                                       | `NodeCommand` and `signal()`                                                       | backlog #6155               |
+| shipped code of git-hooks, nx (the test runner too), ssh, launchd, tcc, mteb, the tools   | `Command#run`, `Command#start` with `'inherit'`, `ExitError`                       | backlog #6155               |
+| the `sshd.ts` copies of docker, ssh and testing, and the tests of `@zukhruf/testing`      | `Command#start` with a socket as stdio, `signal(name, { to: 'group' })`, `stop()`  | backlog #6155               |
+| the tests and e2e scripts of sdk-it                                                       | `Command#run` and `Command#start`; its three LSP tests wait for `stdout: 'stream'` | backlog #6156               |
+| `cli` and `started` of context-compiler, `run` of text2sql, `collectOutput` of deepagents | `Command#run`, `Command#start`, `NodeCommand#run`                                  | backlog #6157, #6159, #6160 |
 
 ## The same concepts in other systems
 
@@ -189,7 +209,7 @@ The probes of 2026-11-27 are in [ADR 0008](./docs/adr/0008-execa-starts-the-proc
 ```ts
 import type { ChildProcess } from 'node:child_process';
 import type { Socket } from 'node:net';
-import type { Writable } from 'node:stream';
+import type { Readable, Writable } from 'node:stream';
 
 import type { Clock } from '@zukhruf/async';
 
@@ -231,28 +251,28 @@ export interface RunOptions {
 
 interface Starting {
   readonly signal?: AbortSignal;
-  readonly stderr?: 'pipe' | 'ignore' | 'inherit';
 }
 
-/** The default: stdin and stdout piped. Only this start gives a piped process. */
-export type PipedStartOptions = Starting & {
-  readonly stdin?: 'pipe';
-  readonly stdout?: 'pipe';
-  readonly ready?: { readonly line: string | RegExp };
-};
+export type StdinOption = 'pipe' | 'ignore' | Socket;
+/** 'pipe' gives lines, 'stream' the bytes; 'inherit' writes to the stdout of this program. */
+export type StdoutOption = 'pipe' | 'stream' | 'ignore' | 'inherit' | Socket;
+/** 'pipe' keeps a tail, 'stream' gives the bytes; 'inherit' writes to the stderr of this program. */
+export type StderrOption = 'pipe' | 'stream' | 'ignore' | 'inherit';
 
-export type StartOptions =
-  | PipedStartOptions
-  | (Starting & {
-      readonly stdin: 'ignore' | Socket;
-      readonly stdout?: 'pipe';
-      readonly ready?: { readonly line: string | RegExp };
-    })
-  | (Starting & {
-      readonly stdin?: 'pipe' | 'ignore' | Socket;
-      readonly stdout: 'ignore' | 'inherit' | Socket;
-      readonly ready?: never;
-    });
+/** Each stdio option types the process that start() gives. The default is 'pipe' for each. */
+export interface StartOptions<
+  In extends StdinOption = 'pipe',
+  Out extends StdoutOption = 'pipe',
+  Err extends StderrOption = 'pipe',
+> extends Starting {
+  readonly stdin?: In;
+  readonly stdout?: Out;
+  readonly stderr?: Err;
+  /** Only with stdout 'pipe'. */
+  readonly ready?: [Out] extends ['pipe']
+    ? { readonly line: string | RegExp }
+    : never;
+}
 
 /** What to run. It starts nothing until run() or start(). */
 export class Command {
@@ -260,38 +280,56 @@ export class Command {
   readonly file: string;
   readonly args: readonly string[];
   run(options?: RunOptions): Promise<Completed>;
-  start(options?: PipedStartOptions): Promise<PipedProcess>;
-  start(options: StartOptions): Promise<Process>;
+  start<
+    In extends StdinOption = 'pipe',
+    Out extends StdoutOption = 'pipe',
+    Err extends StderrOption = 'pipe',
+  >(options?: StartOptions<In, Out, Err>): Promise<Process<In, Out, Err>>;
 }
 
-/** A started process. Only start() of a command gives one. */
-export interface Process extends AsyncDisposable {
+/** What every started process has, whatever its stdio. */
+interface StartedBase extends AsyncDisposable {
   readonly name: string;
   /** The pid of the program, which leads its process group. */
   readonly pid: number;
-  /** null when stdin is 'ignore' or a socket. */
-  readonly stdin: Writable | null;
   /** Settles once, with the end. */
   readonly ended: Promise<End>;
-  /** The lines of stdout from the first one, also those before the call. */
-  lines(): AsyncIterable<string>;
-  /** The last 16 384 characters of stderr. */
-  stderrTail(): string;
-  /** SIGTERM and SIGCONT to the group, SIGKILL to the group after the grace. */
   /** Sends name to the program, or with to: 'group' to each member. False when none is left. */
   signal(name: NodeJS.Signals, options?: SignalOptions): boolean;
+  /** SIGTERM and SIGCONT to the group, SIGKILL to the group after the grace. */
   stop(): Promise<End>;
 }
+
+/**
+ * A started process with only the members that its options give. Process
+ * alone is any started process; the default start gives Process<'pipe', 'pipe', 'pipe'>.
+ */
+export type Process<
+  In extends StdinOption = StdinOption,
+  Out extends StdoutOption = StdoutOption,
+  Err extends StderrOption = StderrOption,
+> = StartedBase &
+  ([In] extends ['pipe'] ? { readonly stdin: Writable } : unknown) &
+  ([Out] extends ['pipe']
+    ? { lines(): AsyncIterable<string> }
+    : [Out] extends ['stream']
+      ? { readonly stdout: Readable }
+      : unknown) &
+  ([Err] extends ['pipe']
+    ? { stderrTail(): string }
+    : [Err] extends ['stream']
+      ? { readonly stderr: Readable }
+      : unknown);
 
 export interface SignalOptions {
   /** The program, the default, or each member of its group. */
   readonly to?: 'program' | 'group';
 }
 
-/** A started process with its stdin and stdout piped. */
-export interface PipedProcess extends Process {
-  readonly stdin: Writable;
-}
+/** A started process with its stdin and stdout piped, whatever its stderr. */
+export type PipedProcess =
+  | Process<'pipe', 'pipe', 'pipe'>
+  | Process<'pipe', 'pipe', 'stream' | 'ignore' | 'inherit'>;
 
 export interface Message {
   readonly type: string;
@@ -307,6 +345,7 @@ export interface NodeCommandOptions extends CommandOptions {
 }
 
 export interface NodeStartOptions extends Starting {
+  readonly stderr?: 'pipe' | 'ignore' | 'inherit';
   /** Gets the child before it can send, for example to join it to a coordinator. */
   readonly admit?: (child: ChildProcess) => void;
   readonly ready?:
@@ -321,7 +360,8 @@ export class NodeCommand {
 }
 
 export interface NodeProcess extends AsyncDisposable {
-  readonly process: PipedProcess;
+  /** With stderr not piped, its stderrTail() is ''. */
+  readonly process: Process<'pipe', 'pipe', 'pipe'>;
   /** Each message so far, in order. */
   readonly messages: readonly Message[];
   send(message: Message): void;

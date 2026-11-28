@@ -1,10 +1,14 @@
-import type { Socket } from 'node:net';
-
 import type { Clock } from '@zukhruf/async';
 
 import type { Completed, Environment } from './end.ts';
 import { type Target, runUnderKeeper, startUnderKeeper } from './launch.ts';
-import type { PipedProcess, Process } from './started-process.ts';
+import type {
+  Process,
+  StartedBase,
+  StderrOption,
+  StdinOption,
+  StdoutOption,
+} from './started-process.ts';
 
 export interface CommandOptions {
   /** The whole environment of the process (ADR 0003). */
@@ -28,31 +32,25 @@ export interface RunOptions {
 export interface Starting {
   /** An abort stops the process; before ready, the start rejects with the reason. */
   readonly signal?: AbortSignal;
-  /** 'inherit' writes to the stderr of this program (ADR 0011). */
-  readonly stderr?: 'pipe' | 'ignore' | 'inherit';
 }
 
-/** The default: stdin and stdout piped. Only this start gives a piped process. */
-export type PipedStartOptions = Starting & {
-  readonly stdin?: 'pipe';
-  readonly stdout?: 'pipe';
-  /** The first line of stdout that equals the string or matches the expression. */
-  readonly ready?: { readonly line: string | RegExp };
-};
-
-export type StartOptions =
-  | PipedStartOptions
-  | (Starting & {
-      readonly stdin: 'ignore' | Socket;
-      readonly stdout?: 'pipe';
-      readonly ready?: { readonly line: string | RegExp };
-    })
-  | (Starting & {
-      readonly stdin?: 'pipe' | 'ignore' | Socket;
-      /** 'inherit' writes to the stdout of this program; stdin has no 'inherit' (ADR 0011). */
-      readonly stdout: 'ignore' | 'inherit' | Socket;
-      readonly ready?: never;
-    });
+/**
+ * Each stdio option types the process that `start()` gives (ADR 0016). The
+ * default is 'pipe' for each.
+ */
+export interface StartOptions<
+  In extends StdinOption = 'pipe',
+  Out extends StdoutOption = 'pipe',
+  Err extends StderrOption = 'pipe',
+> extends Starting {
+  readonly stdin?: In;
+  readonly stdout?: Out;
+  readonly stderr?: Err;
+  /** The first line of stdout that equals the string or matches the expression; only with stdout 'pipe'. */
+  readonly ready?: [Out] extends ['pipe']
+    ? { readonly line: string | RegExp }
+    : never;
+}
 
 /** What to run. It starts nothing until `run()` or `start()` (ADR 0010). */
 export class Command {
@@ -71,10 +69,21 @@ export class Command {
     return runUnderKeeper(this.#target, { input, signal, ipc: false });
   }
 
-  /** Starts the command, and resolves when it is ready (ADR 0006). */
-  start(options?: PipedStartOptions): Promise<PipedProcess>;
-  start(options: StartOptions): Promise<Process>;
-  start(options: StartOptions = {}): Promise<Process> {
+  /** Starts the command, and resolves when it is ready (ADR 0006); the options type the process (ADR 0016). */
+  start<
+    In extends StdinOption = 'pipe',
+    Out extends StdoutOption = 'pipe',
+    Err extends StderrOption = 'pipe',
+  >(options?: StartOptions<In, Out, Err>): Promise<Process<In, Out, Err>>;
+  // The signature above ties the type to the options, which no runtime value proves.
+  start(
+    options: Starting & {
+      readonly stdin?: StdinOption;
+      readonly stdout?: StdoutOption;
+      readonly stderr?: StderrOption;
+      readonly ready?: { readonly line: string | RegExp };
+    } = {},
+  ): Promise<StartedBase> {
     const { ready } = options;
     return startUnderKeeper(this.#target, {
       stdin: options.stdin ?? 'pipe',

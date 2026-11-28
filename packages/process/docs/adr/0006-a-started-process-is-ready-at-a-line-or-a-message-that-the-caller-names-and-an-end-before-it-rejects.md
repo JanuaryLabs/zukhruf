@@ -1,5 +1,7 @@
 # A started process is ready at a line or a message that the caller names, and an end before it rejects
 
+Superseded in part on 2026-11-28 (#6442) for the stdout and stderr of a start. A start with `stdout: 'stream'` gives the bytes of stdout and no lines, so it takes no ready line, and the `ProcessEndedError` of a start with `stderr: 'stream'` holds no stderr tail ([ADR 0016](./0016-a-started-process-gives-stdout-and-stderr-as-a-byte-stream-when-the-caller-asks-and-its-type-follows-its-stdio-options.md)).
+
 Status: Accepted 2026-11-27 (backlog #6077).
 
 Changed in part on 2026-11-27 (backlog #6077, Ezz): the error is `ProcessEndedError`, one class for each wait that the end of the process cuts, as the `TargetClosedError` of Playwright is. A start rejects with `<name> ended (<end>) before it was ready`, and `next()` of a `NodeProcess` with `<name> ended (<end>) before it sent '<type>'` (or `a selected message`). The call site already says which wait it was, so a second class would tell the caller nothing more. No consumer used `EndedBeforeReadyError`.

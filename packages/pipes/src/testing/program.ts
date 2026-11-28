@@ -14,7 +14,7 @@ export interface StartProgramOptions {
 export const startProgram = (
   source: string,
   { ready, signal }: StartProgramOptions,
-): Promise<Process> =>
+): Promise<Process<'ignore', 'pipe', 'inherit'>> =>
   new Command(process.execPath, ['--input-type=module', '--eval', source], {
     name: 'program',
     env: process.env,

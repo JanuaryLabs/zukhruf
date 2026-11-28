@@ -1,3 +1,4 @@
+import type { Socket } from 'node:net';
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 
@@ -6,19 +7,20 @@ import { Latch, Lock } from '@zukhruf/async';
 import type { End } from './end.ts';
 import { ProcessEndedError } from './process-ended-error.ts';
 
-/** A started process. Only `start()` of a command gives one (ADR 0010). */
-export interface Process extends AsyncDisposable {
+/** Where stdin of a started process comes from. A started process never reads the stdin of this program (ADR 0011). */
+export type StdinOption = 'pipe' | 'ignore' | Socket;
+/** 'pipe' gives lines, 'stream' gives the bytes (ADR 0016); 'inherit' writes to the stdout of this program. */
+export type StdoutOption = 'pipe' | 'stream' | 'ignore' | 'inherit' | Socket;
+/** 'pipe' keeps a tail, 'stream' gives the bytes (ADR 0016); 'inherit' writes to the stderr of this program. */
+export type StderrOption = 'pipe' | 'stream' | 'ignore' | 'inherit';
+
+/** What every started process has, whatever its stdio. */
+export interface StartedBase extends AsyncDisposable {
   readonly name: string;
   /** The pid of the program, which leads its process group. */
   readonly pid: number;
-  /** null when stdin is 'ignore' or a socket. */
-  readonly stdin: Writable | null;
   /** Settles once, with the end. */
   readonly ended: Promise<End>;
-  /** The lines of stdout from the first one, also those before the call. */
-  lines(): AsyncIterable<string>;
-  /** The last 16 384 characters of stderr. */
-  stderrTail(): string;
   /**
    * Sends `name` to the program alone (ADR 0012), or with `to: 'group'` to
    * each member of its process group (ADR 0015). True when it was sent; false
@@ -29,15 +31,68 @@ export interface Process extends AsyncDisposable {
   stop(): Promise<End>;
 }
 
+/** The stdin of a start with stdin 'pipe'. */
+export interface PipedStdin {
+  readonly stdin: Writable;
+}
+
+/** The stdout of a start with stdout 'pipe'. */
+export interface StdoutLines {
+  /** The lines of stdout from the first one, also those before the call. */
+  lines(): AsyncIterable<string>;
+}
+
+/** The stdout of a start with stdout 'stream'. */
+export interface StdoutStream {
+  /** The bytes of stdout from the first one, also those before the read. */
+  readonly stdout: Readable;
+}
+
+/** The stderr of a start with stderr 'pipe'. */
+export interface StderrTail {
+  /** The last 16 384 characters of stderr. */
+  stderrTail(): string;
+}
+
+/** The stderr of a start with stderr 'stream'. */
+export interface StderrStream {
+  /** The bytes of stderr from the first one, also those before the read. */
+  readonly stderr: Readable;
+}
+
+/**
+ * A started process, typed by its stdio as Bun's `Subprocess<In, Out, Err>`
+ * (ADR 0016): it has only the members that its options give. Only `start()`
+ * of a command gives one (ADR 0010). `Process` alone is any started process,
+ * with the members that every one has; a start with the default options gives
+ * a `Process<'pipe', 'pipe', 'pipe'>`.
+ */
+export type Process<
+  In extends StdinOption = StdinOption,
+  Out extends StdoutOption = StdoutOption,
+  Err extends StderrOption = StderrOption,
+> = StartedBase &
+  ([In] extends ['pipe'] ? PipedStdin : unknown) &
+  ([Out] extends ['pipe']
+    ? StdoutLines
+    : [Out] extends ['stream']
+      ? StdoutStream
+      : unknown) &
+  ([Err] extends ['pipe']
+    ? StderrTail
+    : [Err] extends ['stream']
+      ? StderrStream
+      : unknown);
+
 export interface SignalOptions {
   /** Who gets the signal: the program, the default, or each member of its group. */
   readonly to?: 'program' | 'group';
 }
 
-/** A started process with its stdin and stdout piped. */
-export interface PipedProcess extends Process {
-  readonly stdin: Writable;
-}
+/** A started process with its stdin and stdout piped, whatever its stderr. `Coprocess` takes one. */
+export type PipedProcess =
+  | Process<'pipe', 'pipe', 'pipe'>
+  | Process<'pipe', 'pipe', 'stream' | 'ignore' | 'inherit'>;
 
 /** The size of the stderr tail (ADR 0006). */
 export const TAIL = 16 * 1024;
@@ -103,16 +158,26 @@ interface Child<Stdin> {
   readonly pid: number;
   readonly stdin: Stdin;
   readonly output: Output;
+  /** stdout with stdout 'stream', else null. */
+  readonly stdout: Readable | null;
+  /** stderr with stderr 'stream', else null. */
+  readonly stderr: Readable | null;
   readonly signal: (name: NodeJS.Signals, to: 'program' | 'group') => boolean;
 }
 
-/** The process behind `Process`; with a `Writable` stdin, it is a `PipedProcess`. */
-export class StartedProcess<
-  Stdin extends Writable | null = Writable | null,
-> implements Process {
+/**
+ * The process behind each `Process`. It has every member, and `start()` gives
+ * it as the `Process` of its options, which has only those that apply: with
+ * stdout or stderr not piped, `lines()` is empty and `stderrTail()` is ''.
+ */
+export class StartedProcess<Stdin extends Writable | null = Writable | null>
+  implements StartedBase, StdoutLines, StderrTail
+{
   readonly name: string;
   readonly pid: number;
   readonly stdin: Stdin;
+  readonly stdout: Readable | null;
+  readonly stderr: Readable | null;
   readonly #end = new Latch<End>();
   readonly #stop: () => Promise<void>;
   readonly #output: Output;
@@ -126,6 +191,8 @@ export class StartedProcess<
     this.name = name;
     this.pid = child.pid;
     this.stdin = child.stdin;
+    this.stdout = child.stdout;
+    this.stderr = child.stderr;
     this.#output = child.output;
     this.#signal = child.signal;
     void ended.then((end) => this.#end.open(end));

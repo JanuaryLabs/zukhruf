@@ -4,11 +4,7 @@ import type { Writable } from 'node:stream';
 import { Cond, untilAborted } from '@zukhruf/async';
 
 import { ProcessEndedError } from './process-ended-error.ts';
-import type {
-  PipedProcess,
-  Process,
-  StartedProcess,
-} from './started-process.ts';
+import type { Process, StartedProcess } from './started-process.ts';
 
 /** A value that a Node process and its parent send each other over the IPC channel. */
 export interface Message {
@@ -21,7 +17,8 @@ export type MessageMatch = string | ((message: Message) => boolean);
 
 /** A started process that runs JavaScript source in its own Node.js, with an IPC channel (ADR 0007). */
 export interface NodeProcess extends AsyncDisposable {
-  readonly process: PipedProcess;
+  /** Its stdin, stdout and stderr are piped; with stderr not piped, the tail is ''. */
+  readonly process: Process<'pipe', 'pipe', 'pipe'>;
   /** Each message so far, in order. A value with no string `type` is not a message. */
   readonly messages: readonly Message[];
   /** Sends a message. Throws ERR_IPC_CHANNEL_CLOSED once the channel has closed. */
@@ -85,7 +82,7 @@ export class Channel {
   /** The first message that `match` selects, or ProcessEndedError (`before` says what was waited for). */
   async next(
     match: MessageMatch,
-    process: Process,
+    process: StartedProcess,
     signal: AbortSignal | undefined,
     before: string,
   ): Promise<Message> {
@@ -122,7 +119,7 @@ export class Channel {
 
 /** The process behind `NodeProcess`. */
 export class StartedNodeProcess implements NodeProcess {
-  // A class, not PipedProcess: zukhruf/no-promise-field reads the `ended` of
+  // A class, not Process: zukhruf/no-promise-field reads the `ended` of
   // an interface as a promise kept in a field.
   readonly process: StartedProcess<Writable>;
   readonly #channel: Channel;
