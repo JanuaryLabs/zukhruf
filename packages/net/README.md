@@ -1,6 +1,6 @@
 # @zukhruf/net
 
-> **In build (backlog #6078).** The API on paper was approved on 2026-11-28, and there is no code yet. Each decision is an accepted ADR, and each detail that the review decided is in [Decided in the review](#decided-in-the-review).
+> **In build (backlog #6078).** The API on paper was approved on 2026-11-28, and it is built as the paper shows; it is not on npm yet, and no consumer has moved. Each decision is an accepted ADR, and each detail that the review decided is in [Decided in the review](#decided-in-the-review).
 
 A server of this program that accepts connections, and that ends each one at its end. A `Server` says what to do with each connection. `server.serve(endpoint)` listens on a TCP port of the loopback address or on a pipe, and gives a `Serving`. The serving keeps each socket that it accepted. Its `close()` destroys each one and waits for its close, and its `shutdown(signal)` waits until each one ends by itself and closes the rest at the abort. `@zukhruf/net/http` is the same server for HTTP.
 

@@ -166,6 +166,9 @@
     },
     {
       "path": "./packages/parameterized-test"
+    },
+    {
+      "path": "./packages/net"
     }
   ]
 }
