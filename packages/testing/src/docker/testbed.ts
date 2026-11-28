@@ -60,7 +60,7 @@ interface Engine {
 }
 
 /** The default resources: they protect a shared engine, such as an SSH engine that runs real applications. */
-const RESOURCES = { Memory: 1024 ** 3, NanoCpus: 1e9 };
+export const RESOURCES = { Memory: 1024 ** 3, NanoCpus: 1e9 };
 
 /** The run's labels and the default resources, in the shape of a body. */
 interface Defaults {
