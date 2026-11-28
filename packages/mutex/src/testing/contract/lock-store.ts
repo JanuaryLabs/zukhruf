@@ -1,5 +1,4 @@
 import { acquireModes } from './acquire-modes.ts';
-import { holderCheck } from './holder-check.ts';
 import { singleProcess } from './single-process.ts';
 import type { Host, Subject } from './subject.ts';
 
@@ -7,5 +6,4 @@ import type { Host, Subject } from './subject.ts';
 export function lockStore<H extends Host>(store: Subject<H>): void {
   singleProcess(store);
   acquireModes(store);
-  holderCheck(store);
 }
