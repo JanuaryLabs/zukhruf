@@ -19,14 +19,12 @@ import {
   lockName,
   lockNameArgument,
 } from '../../lock-stores/mysql/get-lock-dialect.ts';
-import type {
-  Partitionable,
-  PoolControl,
-  SessionControl,
-} from '../contract/sessions.ts';
 import {
   type Fixture,
   type Host,
+  type Partitionable,
+  type PoolControl,
+  type SessionControl,
   type StoreModule,
   type Subject,
   sharesWithProcesses,

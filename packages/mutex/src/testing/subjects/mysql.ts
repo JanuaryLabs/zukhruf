@@ -16,14 +16,12 @@ import {
   MysqlStore,
   type MysqlStoreOptions,
 } from '../../lock-stores/mysql/mysql-store.ts';
-import type {
-  Partitionable,
-  PoolControl,
-  SessionControl,
-} from '../contract/sessions.ts';
 import {
   type Fixture,
   type Host,
+  type Partitionable,
+  type PoolControl,
+  type SessionControl,
   type StoreModule,
   type Subject,
   sharesWithProcesses,

@@ -1,78 +1,30 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import type { TestContext } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
 
-import { type Clock, untilAborted } from '@zukhruf/async';
+import { untilAborted } from '@zukhruf/async';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 
-import { LeaseLostError } from '../../index.ts';
-import type { LockStore } from '../../mutex/lock-store.ts';
-import { Mutex } from '../../mutex/mutex.ts';
-import { hold } from '../hold.ts';
-import { uniqueKey } from './keys.ts';
-import type { Host, Subject } from './subject.ts';
-
-/** A store whose locks live on a session of a server, behind a TCP proxy. */
-export interface Partitioned extends AsyncDisposable {
-  readonly store: LockStore;
-  /** Stops forwarding in both directions and closes no socket: the network stopped without a reset. */
-  partition(): void;
-}
-
-/** A store that beats a heartbeat to its server, and can be cut off from it. */
-export interface Partitionable {
-  /** The heartbeat interval of each store that `partitionable` opens. */
-  readonly heartbeatInterval: number;
-  /** A store over `location` that reaches its server through a proxy and beats on `clock`. */
-  partitionable(location: string, clock: Clock): Promise<Partitioned>;
-}
-
-/** A store whose holder's session the server administrator can end. */
-export interface Watched extends AsyncDisposable {
-  readonly store: LockStore;
-  /** Ends, from another session, the session that holds the lease. */
-  killHolder(): Promise<void>;
-}
-
-/** A store over one session that hides the end of its connection and connects again. */
-export interface Reconnecting extends AsyncDisposable {
-  readonly store: LockStore;
-  /** Ends the session's connection from another session. */
-  kill(): Promise<void>;
-  /** Resolves when the new connection is up. */
-  readonly reconnected: Promise<void>;
-  /** Lets the queries on the new connection run. */
-  resume(): void;
-  /** Asks the server from another session which connection holds `key`, once the new connection is up. */
-  holderOf(key: string): Promise<ReconnectHolder>;
-}
-
-/** The connections of a silent reconnect, and the connection that the server reports as the holder of a key. */
-export interface ReconnectHolder {
-  /** The id of the connection that the server ended. */
-  readonly killed: number;
-  /** The id of the new connection. */
-  readonly reconnected: number;
-  /** The id of the connection that holds the key, or `undefined` for a free key. */
-  readonly holder: number | undefined;
-}
-
-/** What the session tests reach on the server of a session lock store. */
-export interface SessionControl {
-  /** A store over `location` with heartbeat `heartbeatInterval`, whose holder's session can be ended. */
-  watched(location: string, heartbeatInterval: number): Promise<Watched>;
-  /** A store over `location` with heartbeat `heartbeatInterval` whose one session reconnects silently. */
-  silentlyReconnecting(
-    location: string,
-    heartbeatInterval: number,
-  ): Promise<Reconnecting>;
-  /** Resolves once a session of the database at `location` waits in the server's lock queue. */
-  untilASessionWaits(t: TestContext, location: string): Promise<void>;
-}
+import { LeaseLostError } from '../index.ts';
+import { Mutex } from '../mutex/mutex.ts';
+import { uniqueKey } from '../testing/contract/keys.ts';
+import type {
+  Host,
+  Partitionable,
+  PoolControl,
+  ReconnectHolder,
+  SessionControl,
+  Subject,
+} from '../testing/contract/subject.ts';
+import { hold } from '../testing/hold.ts';
+import * as dockerEngine from '../testing/subjects/docker-engine.ts';
+import * as mariadb from '../testing/subjects/mariadb.ts';
+import * as mysql from '../testing/subjects/mysql.ts';
+import * as postgres from '../testing/subjects/postgres.ts';
+import * as sqlserver from '../testing/subjects/sqlserver.ts';
 
 function holderReport({ killed, reconnected, holder }: ReconnectHolder) {
   const holds =
@@ -86,21 +38,8 @@ function holderQueryFailed(error: unknown) {
   return `the holder query failed: ${Error.isError(error) ? error.message : String(error)}`;
 }
 
-/** A store over a pool of sessions. */
-export interface Pooled extends AsyncDisposable {
-  readonly store: LockStore;
-  /** Borrows the next session of the pool and tells whether it still holds a lock. */
-  nextBorrowerHoldsALock(): Promise<boolean>;
-}
-
-/** A session lock store whose sessions go back to a pool after a release. */
-export interface PoolControl {
-  /** A store over a pool of at most `size` sessions to the database at `location`. */
-  pooled(location: string, size: number): Pooled;
-}
-
 /** A store that beats a heartbeat: a held key survives one silent interval and is lost at two. */
-export function leaseLoss<H extends Host>(
+function leaseLoss<H extends Host>(
   store: Subject<H>,
   partitionable: Partitionable,
 ): void {
@@ -154,7 +93,7 @@ export function leaseLoss<H extends Host>(
 }
 
 /** A store whose locks live on a session of a server. */
-export function sessions<H extends Host>(
+function sessions<H extends Host>(
   store: Subject<H>,
   control: SessionControl,
 ): void {
@@ -305,7 +244,7 @@ export function sessions<H extends Host>(
 }
 
 /** A session lock store whose sessions go back to a pool after a release. */
-export function pools<H extends Host>(
+function pools<H extends Host>(
   store: Subject<H>,
   control: SessionControl & PoolControl,
 ): void {
@@ -364,3 +303,15 @@ export function pools<H extends Host>(
     });
   });
 }
+
+// Each test opens its own fixture, so the stores run at the same time.
+describe('Sessions', { concurrency: true }, () => {
+  // The stores that beat a heartbeat to their server and can be cut off from it.
+  for (const store of [dockerEngine, mariadb, mysql, postgres, sqlserver])
+    leaseLoss(store.subject, store.partitionable);
+  // The stores whose locks live on a session of the server.
+  for (const store of [mariadb, mysql, postgres]) {
+    sessions(store.subject, store.sessionControl);
+    pools(store.subject, { ...store.sessionControl, ...store.poolControl });
+  }
+});

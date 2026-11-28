@@ -10,10 +10,10 @@ import type { DatabaseOptions } from '@zukhruf/testing/postgres';
 
 import { DockerEngineStore } from '../../lock-stores/docker/docker-engine-store.ts';
 import type { LockStore } from '../../mutex/lock-store.ts';
-import type { Partitionable } from '../contract/sessions.ts';
 import {
   type Fixture,
   type Host,
+  type Partitionable,
   type StoreModule,
   type Subject,
   sharesWithProcesses,

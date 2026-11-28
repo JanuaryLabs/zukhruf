@@ -8,10 +8,10 @@ import {
   type SqlServerSession,
   SqlServerStore,
 } from '../../lock-stores/sqlserver/sqlserver-store.ts';
-import type { Partitionable } from '../contract/sessions.ts';
 import {
   type Fixture,
   type Host,
+  type Partitionable,
   type StoreModule,
   type Subject,
   sharesWithProcesses,
