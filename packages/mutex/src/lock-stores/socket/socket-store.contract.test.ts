@@ -1,4 +1,3 @@
-import { durableTokens } from '../../testing/contract/durable-tokens.ts';
 import { looksTakeNoToken } from '../../testing/contract/holder-check.ts';
 import { lockStore } from '../../testing/contract/lock-store.ts';
 import { onDisk } from '../../testing/contract/on-disk.ts';
@@ -13,7 +12,6 @@ import {
 
 lockStore(subject);
 looksTakeNoToken(subject);
-durableTokens(subject);
 processes(subject, sharing);
 threads(subject, threadSharing);
 onDisk(subject, disk);

@@ -190,11 +190,22 @@ export const { subject, sharing, threadSharing, disk } = sharedByDirectory(
 );
 ```
 
-Then, beside the store, write a `<store>.contract.test.ts` that calls each contract function that the store can run:
+Then add the subject to the rows of each group test file in `src/lock-stores/` whose claim your store keeps. A store whose fixture keeps its token counter goes in `durable-tokens.test.ts`, and a store whose keys live in one database of a server goes in `databases.test.ts`:
+
+```ts
+// src/lock-stores/durable-tokens.test.ts
+import { subject as directoryLock } from '../testing/subjects/directory-lock.ts';
+
+const stores = [
+  // …
+  directoryLock,
+];
+```
+
+The groups that have not moved to a test file of their own yet are still functions (#6459). Beside the store, write a `<store>.contract.test.ts` that calls each of them that the store can run:
 
 ```ts
 // src/lock-stores/directory/directory-lock-store.contract.test.ts
-import { durableTokens } from '../../testing/contract/durable-tokens.ts';
 import { looksTakeNoToken } from '../../testing/contract/holder-check.ts';
 import { lockStore } from '../../testing/contract/lock-store.ts';
 import { onDisk, passiveLooks } from '../../testing/contract/on-disk.ts';
@@ -209,7 +220,6 @@ import {
 
 lockStore(subject);
 looksTakeNoToken(subject);
-durableTokens(subject);
 processes(subject, sharing);
 threads(subject, threadSharing);
 onDisk(subject, disk);
