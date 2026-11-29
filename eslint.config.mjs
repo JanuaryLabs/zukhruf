@@ -559,6 +559,46 @@ export default defineConfig(
       '@typescript-eslint/no-deprecated': 'off',
     },
   },
+  // Every child process of zukhruf starts through @zukhruf/process, so it ends
+  // with its parent (process ADR 0004), runs with the environment it is given
+  // (ADR 0003) and reports its end as a value (ADR 0002). A type import of
+  // ChildProcess stays allowed: the IPC channel of rpc and the IPC store of
+  // mutex take one.
+  {
+    files: ['packages/**/*.ts', 'tools/**/*.ts'],
+    ignores: [
+      'packages/process/**',
+      // @zukhruf/process depends on, or tests with, these packages, so their
+      // tests cannot import it (a cycle in the project graph).
+      'packages/async/src/**',
+      'packages/fs/src/**',
+      'packages/parameterized-test/src/**',
+      'packages/sqlite/open/src/**',
+      // OpenSSH's own process contract: the ProxyCommand is a shell command
+      // whose stdin and stdout are the transport, and SIGHUP ends it.
+      'packages/ssh/src/proxy-command.ts',
+      // A synchronous getter: `pane` runs plutil while it builds an Error.
+      'packages/macos/tcc/src/service.ts',
+      // Windows only: Command#start has no Windows path yet (#6161).
+      'packages/mutex/src/lock-stores/file-system/file-lock-store.test.ts',
+      // Watches the spawns on diagnostics_channel 'child_process' with an
+      // instanceof ChildProcess.
+      'packages/sqlite/notify/src/contract.test.ts',
+    ],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: ['node:child_process', 'child_process'].map((name) => ({
+            name,
+            allowTypeImports: true,
+            message:
+              'Start a child process with Command or NodeCommand of @zukhruf/process (process ADR 0001).',
+          })),
+        },
+      ],
+    },
+  },
 );
 
 /**
