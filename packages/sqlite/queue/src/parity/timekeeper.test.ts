@@ -251,6 +251,11 @@ describe('timekeeper', () => {
         state: 'created',
       })),
     );
+    assert.notEqual(
+      new Date(2026, 0, 1).getTime(),
+      Date.parse(ParityRun.start),
+      'this test needs a time zone that is not UTC: run it with nx run sqlite-queue:test, which sets TZ',
+    );
     assert.deepStrictEqual(
       observed.sendIt.map(
         ({
@@ -280,13 +285,14 @@ describe('timekeeper', () => {
         ['2026-01-01 00:01:00', 60_000, 60_000],
         ['2026-01-01 00:02:00', 120_000, 120_000],
         ['2026-01-01 00:03:00', 180_000, 180_000],
-      ].map(([slot, at, utc]) => ({
+      ].map(([slot, at]) => ({
         createdOn: at,
         completedOn: at,
         state: 'completed',
         singletonKey: 'jobs__',
-        // A zoneless slot read back in the process's zone, Asia/Kolkata.
-        singletonOn: Number(utc) - 19_800_000,
+        // A zoneless slot read back as wall-clock time in the process's zone.
+        singletonOn:
+          new Date(String(slot)).getTime() - Date.parse(ParityRun.start),
         policy: 'standard',
         retryLimit: 2,
         output: null,
