@@ -1,6 +1,7 @@
 import { Future } from '@zukhruf/async';
 import { type Lease, LeaseController } from '@zukhruf/lease';
 
+import { cleanUpAfter } from './clean-up-after.ts';
 import { TermWarning } from './term-warning.ts';
 
 /** What a term needs from its election to end: the backend's steps for the claim it won. */
@@ -76,7 +77,8 @@ export class Term implements Lease, AsyncDisposable {
    * clean shutdown for the next term. A second call waits for the first, and
    * its options do nothing. When a step fails and freeing the claim fails
    * too, it rejects with a `SuppressedError`: its `suppressed` is the step's
-   * error, and its `error` is the failure to free. After a loss, it only waits
+   * error, and its `error` is the failure to free. When both fail with one
+   * error, it rejects with that error. After a loss, it only waits
    * until the claim's resources are free, records nothing, and never rejects.
    */
   async resign(options?: ResignOptions): Promise<void> {
@@ -112,17 +114,16 @@ export class Term implements Lease, AsyncDisposable {
   }
 
   async #giveUp(clean: boolean): Promise<void> {
-    try {
-      this.#watching.dispose();
-      // Before the release: until then no other candidate can hold the claim.
-      if (clean) await this.#steps.recordCleanShutdown();
-      await this.#steps.release();
-    } catch (error) {
-      await using closing = new AsyncDisposableStack();
-      closing.defer(() => this.#steps.close());
-      throw error;
-    }
-    await this.#steps.close();
+    await cleanUpAfter(
+      async () => {
+        this.#watching.dispose();
+        // Before the release: until then no other candidate can hold the claim.
+        if (clean) await this.#steps.recordCleanShutdown();
+        await this.#steps.release();
+      },
+      () => this.#steps.close(),
+      'The term failed to give its claim up, and failed to free it.',
+    );
   }
 
   /**
@@ -130,14 +131,17 @@ export class Term implements Lease, AsyncDisposable {
    * the next leader's claim. It only stops watching and frees the claim's
    * resources. A loss has no caller to report a failure to, so a failure of
    * either step is a process warning, and the term still ends. When both
-   * fail, the warning is a `SuppressedError` of the failure to free over the
-   * failure to stop watching.
+   * fail, the warning's cause is a `SuppressedError` of the failure to free
+   * over the failure to stop watching; when both fail with one error, the
+   * cause is that error.
    */
   async #freeLost(): Promise<void> {
     try {
-      await using freeing = new AsyncDisposableStack();
-      freeing.defer(() => this.#steps.close());
-      this.#watching.dispose();
+      await cleanUpAfter(
+        () => this.#watching.dispose(),
+        () => this.#steps.close(),
+        'The lost term failed to stop watching its claim, and failed to free it.',
+      );
     } catch (error) {
       process.emitWarning(
         new TermWarning(error, { election: this.#election, epoch: this.epoch }),

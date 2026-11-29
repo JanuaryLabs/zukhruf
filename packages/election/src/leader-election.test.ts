@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
 import { setImmediate as drain } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 // A backend is written against the package's public entry, as an outside author would.
 import { type Clock, delay } from '@zukhruf/async';
+import { describe, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { LeaderElection, LeaseLostError, TermWarning } from './index.ts';
@@ -271,6 +271,78 @@ describe('A term that its backend takes away', () => {
     assert.equal(warning.cause.suppressed, unwatching);
   });
 
+  test('a lost term whose watch fails to stop and whose claim fails to free with one error still ends, and its one warning is a TermWarning whose cause is that error', async (t) => {
+    // Arrange: a backend whose connection is gone fails both steps with one error.
+    const emitWarning = t.mock.method(process, 'emitWarning', () => {});
+    const failure = new Error('The connection to the backend is gone');
+    const lease = new AbortController();
+    const election = new ScriptedElection(globalThis, {
+      lose: lease.signal,
+      unwatchFails: failure,
+      closeFails: failure,
+    });
+    const term = await election.campaign();
+    assert.ok(term);
+    lease.abort();
+
+    // Act
+    const resigned = await settle(term.resign());
+
+    // Assert
+    assert.deepEqual(resigned, { value: undefined });
+    assert.equal(emitWarning.mock.callCount(), 1);
+    const [warning] = emitWarning.mock.calls[0]?.arguments ?? [];
+    assert.ok(warning instanceof TermWarning);
+    assert.equal(warning.cause, failure);
+  });
+
+  void test.each(
+    [
+      [
+        'another error',
+        'The watcher of the claim already broke',
+        'The connection to the backend is gone',
+      ],
+      [
+        'another error with the same message',
+        'The connection to the backend is gone',
+        'The connection to the backend is gone',
+      ],
+    ] as const,
+    ([name, unwatchMessage, closeMessage]) =>
+      test(`a lost term whose watch fails to stop, and whose claim fails to free with ${name}, warns once with a SuppressedError of the close’s failure over the watch’s that says both failed`, async (t) => {
+        // Arrange
+        const emitWarning = t.mock.method(process, 'emitWarning', () => {});
+        const unwatching = new Error(unwatchMessage);
+        const freeing = new Error(closeMessage);
+        const lease = new AbortController();
+        const election = new ScriptedElection(globalThis, {
+          lose: lease.signal,
+          unwatchFails: unwatching,
+          closeFails: freeing,
+        });
+        const term = await election.campaign();
+        assert.ok(term);
+        lease.abort();
+
+        // Act
+        const resigned = await settle(term.resign());
+
+        // Assert
+        assert.deepEqual(resigned, { value: undefined });
+        assert.equal(emitWarning.mock.callCount(), 1);
+        const [warning] = emitWarning.mock.calls[0]?.arguments ?? [];
+        assert.ok(warning instanceof TermWarning);
+        assert.ok(warning.cause instanceof SuppressedError);
+        assert.equal(warning.cause.error, freeing);
+        assert.equal(warning.cause.suppressed, unwatching);
+        assert.equal(
+          warning.cause.message,
+          'The lost term failed to stop watching its claim, and failed to free it.',
+        );
+      }),
+  );
+
   test('a loss that comes while the term resigns changes nothing: the signal stays quiet, and the claim is given up and freed once', async () => {
     // Arrange: the backend reports a loss while the release is on its way.
     const losers: Array<(reason: Error) => void> = [];
@@ -436,6 +508,64 @@ describe('A term that its leader resigns', () => {
     assert.equal(result.error.error, freeing);
     assert.deepEqual(election.steps.slice(-2), ['release 1', 'close 1']);
   });
+
+  test('a resign whose release and close fail with one error rejects with that error, not with the error suppressed under itself', async () => {
+    // Arrange: a backend whose connection is gone rejects each call with one error.
+    const failure = new Error('The connection to the backend is gone');
+    const election = new ScriptedElection(globalThis, {
+      releaseFails: failure,
+      closeFails: failure,
+    });
+    const term = await election.campaign();
+    assert.ok(term);
+
+    // Act
+    const result = await settle(term.resign());
+
+    // Assert
+    assert.ok('error' in result);
+    assert.equal(result.error, failure);
+    assert.deepEqual(election.steps.slice(-2), ['release 1', 'close 1']);
+  });
+
+  void test.each(
+    [
+      [
+        'another error',
+        'The backend refused the release',
+        'The connection to the backend is gone',
+      ],
+      [
+        'another error with the same message',
+        'The connection to the backend is gone',
+        'The connection to the backend is gone',
+      ],
+    ] as const,
+    ([name, releaseMessage, closeMessage]) =>
+      test(`a resign whose release fails, and whose close fails with ${name}, rejects with a SuppressedError of the close’s failure over the release’s that says both failed`, async () => {
+        // Arrange
+        const releasing = new Error(releaseMessage);
+        const freeing = new Error(closeMessage);
+        const election = new ScriptedElection(globalThis, {
+          releaseFails: releasing,
+          closeFails: freeing,
+        });
+        const term = await election.campaign();
+        assert.ok(term);
+
+        // Act
+        const result = await settle(term.resign());
+
+        // Assert
+        assert.ok('error' in result && result.error instanceof SuppressedError);
+        assert.equal(result.error.error, freeing);
+        assert.equal(result.error.suppressed, releasing);
+        assert.equal(
+          result.error.message,
+          'The term failed to give its claim up, and failed to free it.',
+        );
+      }),
+  );
 });
 
 describe('A term that its leader resigns clean', () => {

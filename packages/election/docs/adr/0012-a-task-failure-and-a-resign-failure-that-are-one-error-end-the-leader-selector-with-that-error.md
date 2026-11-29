@@ -1,5 +1,7 @@
 # A task failure and a resign failure that are one error end the leader selector with that error
 
+Superseded in part on 2026-11-29 (#6537) for its second consequence. `Term.resign` and a lost term also end with one error when both of their steps fail with it, and `#lead` runs on the same private function, `cleanUpAfter` ([ADR 0013](./0013-a-term-whose-two-steps-fail-with-one-error-ends-with-that-error.md)).
+
 Status: Accepted 2026-11-29 (backlog #6196).
 
 Decision-makers: the zukhruf session 780b5611 decided from the sources below.

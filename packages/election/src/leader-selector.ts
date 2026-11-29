@@ -7,6 +7,7 @@ import {
   untilAborted,
 } from '@zukhruf/async';
 
+import { cleanUpAfter } from './clean-up-after.ts';
 import type { LeaderElection } from './leader-election.ts';
 import { LeaderSelectorWarning } from './leader-selector-warning.ts';
 import type { Term } from './term.ts';
@@ -133,23 +134,11 @@ export class LeaderSelector implements AsyncDisposable {
    * resign fails with the task's own failure, it rejects with that failure.
    */
   async #lead(term: Term, stop: AbortSignal): Promise<void> {
-    try {
-      await this.#task(term, stop);
-    } catch (failure) {
-      await term.resign().catch((resignFailure: unknown) => {
-        // `await using` would suppress the one failure under itself.
-        if (resignFailure === failure) {
-          throw failure;
-        }
-        throw new SuppressedError(
-          resignFailure,
-          failure,
-          'The task failed, and its term failed to resign.',
-        );
-      });
-      throw failure;
-    }
-    await term.resign();
+    await cleanUpAfter(
+      () => this.#task(term, stop),
+      () => term.resign(),
+      'The task failed, and its term failed to resign.',
+    );
   }
 
   /**

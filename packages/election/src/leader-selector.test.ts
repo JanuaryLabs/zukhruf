@@ -299,7 +299,7 @@ describe('A resign that fails', () => {
       ],
     ] as const,
     ([name, taskMessage, resignMessage]) =>
-      test(`a task that fails, and a resign that fails with ${name}, end the selector with the failure to resign over the failure of the task`, async () => {
+      test(`a task that fails, and a resign that fails with ${name}, end the selector with the failure to resign over the failure of the task, which says both failed`, async () => {
         // Arrange
         const taskFailure = new Error(taskMessage);
         const resignFailure = new Error(resignMessage);
@@ -320,7 +320,8 @@ describe('A resign that fails', () => {
           (error) =>
             error instanceof SuppressedError &&
             error.error === resignFailure &&
-            error.suppressed === taskFailure,
+            error.suppressed === taskFailure &&
+            error.message === 'The task failed, and its term failed to resign.',
         );
         assert.deepEqual(endings(election), ['release 1', 'close 1']);
       }),
