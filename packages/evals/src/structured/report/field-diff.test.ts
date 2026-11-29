@@ -98,7 +98,7 @@ void test.each(
     }),
 );
 
-test('each leaf is a pair at its path with positions, in the order of the walk, the expected item beside the stated item that the alignment of the scorers paired with it and an unpaired item on its own side', () => {
+test('each leaf is a pair at its path with positions, in the order of the walk, the expected item beside the actual item that the alignment of the scorers paired with it and an unpaired item on its own side', () => {
   const samples = [
     answered(
       'a',
@@ -203,7 +203,7 @@ void test.each(
     }),
 );
 
-test("with the comparison's nullIsMissing, as offers scores, a stated null is no value, so its expected leaf is only-expected, not disagree", () => {
+test("with the comparison's nullIsMissing, as offers scores, an actual null is no value, so its expected leaf is only-expected, not disagree", () => {
   const samples = [answered('a', { name: 'Acme' }, { name: null })];
 
   const asValue = new FieldDiff(new RunLog(info, samples), {
@@ -230,8 +230,8 @@ test("with the comparison's nullIsMissing, as offers scores, a stated null is no
 });
 
 // A label writes a filler null where an offer of its kind has no such value,
-// so the diff must not show a stated offer beside a label of another kind.
-test("with the comparison's nullIsMissing, a stated discount stands beside the discount label, not beside a support label it shares only filler nulls with", () => {
+// so the diff must not show an actual offer beside a label of another kind.
+test("with the comparison's nullIsMissing, an actual discount stands beside the discount label, not beside a support label it shares only filler nulls with", () => {
   const samples = [
     answered(
       'a',

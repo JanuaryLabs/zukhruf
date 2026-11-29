@@ -8,31 +8,31 @@ import {
   LabelVarsCase,
 } from './index.ts';
 
-const stated = (answer: unknown, expected: number | string | string[]) => [
+const actual = (answer: unknown, expected: number | string | string[]) => [
   ...new LabelComparer({ labels: [expected].flat() }).compare(
     answer,
     new LabelCase({ expected, weight: 1 }),
-  ).stated,
+  ).actual,
 ];
 
 test('LabelComparer reads a JSON array of labels in the text as a set of labels, and other text as one label without its outer white space', () => {
-  assert.deepEqual(stated(' ["pos", "neg", "pos"] ', ['pos']), ['pos', 'neg']);
-  assert.deepEqual(stated('  pos\n', 'pos'), ['pos']);
-  assert.deepEqual(stated('[not json', 'pos'), ['[not json']);
-  assert.deepEqual(stated('[{"a": 1}]', 'pos'), ['[{"a": 1}]']);
-  assert.deepEqual(stated(['a', 'b'], 'a'), ['a', 'b']);
+  assert.deepEqual(actual(' ["pos", "neg", "pos"] ', ['pos']), ['pos', 'neg']);
+  assert.deepEqual(actual('  pos\n', 'pos'), ['pos']);
+  assert.deepEqual(actual('[not json', 'pos'), ['[not json']);
+  assert.deepEqual(actual('[{"a": 1}]', 'pos'), ['[{"a": 1}]']);
+  assert.deepEqual(actual(['a', 'b'], 'a'), ['a', 'b']);
 });
 
 test('LabelComparer reads a number in the text as a number only when each expected label of the case is a number, so "7" matches the label 7 and the label "7"', () => {
-  assert.deepEqual(stated(' 7 ', 7), [7]);
-  assert.deepEqual(stated('7', '7'), ['7']);
-  assert.deepEqual(stated(7, '7'), [7]);
+  assert.deepEqual(actual(' 7 ', 7), [7]);
+  assert.deepEqual(actual('7', '7'), ['7']);
+  assert.deepEqual(actual(7, '7'), [7]);
 });
 
-test('LabelComparer refuses a stated answer that is not a label, a list of labels or text', () => {
+test('LabelComparer refuses an actual answer that is not a label, a list of labels or text', () => {
   assert.throws(
-    () => stated({ label: 'pos' }, 'pos'),
-    /A stated answer is a label, a list of labels or text/,
+    () => actual({ label: 'pos' }, 'pos'),
+    /An actual answer is a label, a list of labels or text/,
   );
 });
 

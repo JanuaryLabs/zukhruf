@@ -24,10 +24,10 @@ test('a key that holds "." or "[" is one step, on each side: {"a.b": 1} is not {
     },
     { comparer: new TreeWalk() },
   );
-  const recall = (stated: unknown, expected: unknown) =>
+  const recall = (actual: unknown, expected: unknown) =>
     scorer
       .score(
-        stated,
+        actual,
         new ConfigCase({
           schema: new JsonSchema(JsonValue.from({ type: 'object' }), {
             draft: '7',

@@ -16,7 +16,7 @@ export class NumberWithin extends TypedComparator<bigint | number> {
     return typeof value === 'bigint' || typeof value === 'number';
   }
 
-  protected compare(stated: bigint | number, expected: bigint | number) {
-    return Math.abs(Number(stated) - Number(expected)) <= this.#tolerance;
+  protected compare(actual: bigint | number, expected: bigint | number) {
+    return Math.abs(Number(actual) - Number(expected)) <= this.#tolerance;
   }
 }

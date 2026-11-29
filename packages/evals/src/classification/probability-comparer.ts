@@ -3,7 +3,7 @@ import type { LabelCase } from './label-case.ts';
 import type { Label } from './label.ts';
 import { ProbabilityComparison } from './probability-comparison.ts';
 
-// Reads the stated probability of each class of an answer and gives its
+// Reads the actual probability of each class of an answer and gives its
 // comparison with the case (Strategy). The answer is a Map of labels, a plain
 // object or the JSON text of an object, whose values are probabilities in
 // [0, 1]. A key of an object is a number label when each expected label of
@@ -12,7 +12,7 @@ export class ProbabilityComparer implements Comparer<
   LabelCase,
   ProbabilityComparison
 > {
-  compare(stated: unknown, testCase: LabelCase): ProbabilityComparison {
+  compare(actual: unknown, testCase: LabelCase): ProbabilityComparison {
     const [expected, ...others] = testCase.expected;
     if (expected === undefined || others.length > 0)
       throw new RangeError(
@@ -20,7 +20,7 @@ export class ProbabilityComparer implements Comparer<
       );
     const numbers = typeof expected === 'number';
     const entries = ProbabilityComparer.#entries(
-      typeof stated === 'string' ? JSON.parse(stated) : stated,
+      typeof actual === 'string' ? JSON.parse(actual) : actual,
     ).map(([key, probability]): [Label, number] => {
       if (
         typeof probability !== 'number' ||
@@ -45,7 +45,7 @@ export class ProbabilityComparer implements Comparer<
     if (typeof value === 'object' && value !== null && !Array.isArray(value))
       return Object.entries(value);
     throw new TypeError(
-      `A stated answer is the probability of each label, as an object, not ${JSON.stringify(value)}`,
+      `An actual answer is the probability of each label, as an object, not ${JSON.stringify(value)}`,
     );
   }
 }

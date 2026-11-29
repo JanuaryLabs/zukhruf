@@ -296,7 +296,7 @@ export abstract class AbsTaskClassification extends SklearnEvaluatorTask<
     const counts = ClassCounts.of({
       labels: uniqueInverse([...yTest, ...yPred]).unique,
       expected: yTest,
-      stated: yPred,
+      actual: yPred,
     });
     const macro = new MacroAverage();
     const weighted = new WeightedAverage();

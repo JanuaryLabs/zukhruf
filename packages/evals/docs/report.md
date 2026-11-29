@@ -177,7 +177,7 @@ promptfoo has no reporter API: its only reporter class prints the progress of a 
 | partial   | both sides have it, they disagree, and they share a word (token overlap > 0) | paired, with some leaves correct and some not |
 | incorrect | both sides have it, they disagree, and they share no word                    | paired, and no leaf is correct                |
 | missed    | only the expected side has it                                                | an unpaired expected item                     |
-| spurious  | only the answer has it                                                       | an unpaired stated item                       |
+| spurious  | only the answer has it                                                       | an unpaired actual item                       |
 
 The field diff pairs the items as the scorer pairs them. jsondiffpatch 0.7.7 pairs by position, or by a hash of each item: on two offers in the other order and one wrong amount, it reported 6 changed fields where `ByBestMatch` finds 1 (probe of 2026-11-27).
 

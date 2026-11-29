@@ -3,9 +3,9 @@ import { test } from 'node:test';
 
 import { BrierScore, LabelCase, ProbabilityComparer } from './index.ts';
 
-const compare = (stated: unknown, expected: number | string | string[]) =>
+const compare = (actual: unknown, expected: number | string | string[]) =>
   new ProbabilityComparer().compare(
-    stated,
+    actual,
     new LabelCase({ expected, weight: 1 }),
   );
 

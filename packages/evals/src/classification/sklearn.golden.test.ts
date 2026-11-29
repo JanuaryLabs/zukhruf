@@ -99,7 +99,7 @@ const expected: Expected = JSON.parse(
   ),
 );
 
-// The answers of a case: one LabelCase and one stated answer for each row. A
+// The answers of a case: one LabelCase and one actual answer for each row. A
 // row of a label indicator matrix is the set of the columns that hold 1.
 const answers = (sklearn: Sklearn) =>
   sklearn.y_true.map((row, index) => {
@@ -112,7 +112,7 @@ const answers = (sklearn: Sklearn) =>
         expected: labels(row),
         weight: sklearn.sample_weight?.[index] ?? 1,
       }),
-      stated: labels(sklearn.y_pred[index] ?? []),
+      actual: labels(sklearn.y_pred[index] ?? []),
     };
   });
 
@@ -133,8 +133,8 @@ const totalsOf = (
     comparer: new LabelComparer({ labels: classes(sklearn) }),
   });
   const totals = new Totals();
-  for (const { testCase, stated } of answers(sklearn))
-    totals.add(scorer.score(stated, testCase), testCase.weight);
+  for (const { testCase, actual } of answers(sklearn))
+    totals.add(scorer.score(actual, testCase), testCase.weight);
   return totals;
 };
 
@@ -190,9 +190,9 @@ test("AllClassMatches pooled by Totals gives scikit-learn's micro precision, rec
   assert.deepEqual(differ, []);
 });
 
-test("a stated label outside the class set, as the answer null of a failed call, is a miss of its expected class and a predicted count of no class: AllClassMatches pooled by Totals and ClassCounts give scikit-learn's micro precision 0.4 and micro recall 1/3 with labels, and its macro precision and recall", () => {
+test("an actual label outside the class set, as the answer null of a failed call, is a miss of its expected class and a predicted count of no class: AllClassMatches pooled by Totals and ClassCounts give scikit-learn's micro precision 0.4 and micro recall 1/3 with labels, and its macro precision and recall", () => {
   const calls = expected.calls.filter(
-    (call) => call.case === 'a stated label outside labels',
+    (call) => call.case === 'an actual label outside labels',
   );
   const [call] = calls;
   assert.ok(call?.kwargs.labels);
@@ -216,7 +216,7 @@ test("a stated label outside the class set, as the answer null of a failed call,
   const counts = ClassCounts.of({
     labels,
     expected: call.y_true,
-    stated: call.y_pred,
+    actual: call.y_pred,
   });
   const averageOf = { micro: new MicroAverage(), macro: new MacroAverage() };
 
@@ -299,7 +299,7 @@ const countsOf = (sklearn: Sklearn): ClassCounts => {
   return sklearn.labels === undefined
     ? ClassCounts.ofIndicators({
         expected: rows(sklearn.y_true),
-        stated: rows(sklearn.y_pred),
+        actual: rows(sklearn.y_pred),
         ...weights,
       })
     : ClassCounts.of({
@@ -308,7 +308,7 @@ const countsOf = (sklearn: Sklearn): ClassCounts => {
           assert.ok(typeof label !== 'object');
           return label;
         }),
-        stated: sklearn.y_pred.map((label) => {
+        actual: sklearn.y_pred.map((label) => {
           assert.ok(typeof label !== 'object');
           return label;
         }),
@@ -331,8 +331,8 @@ const classCountsOf = (sklearn: Sklearn, label: Label): ClassCounts => {
     multilabel: sklearn.labels === undefined,
   });
   const comparer = new LabelComparer({ labels: classes(sklearn) });
-  for (const { testCase, stated } of answers(sklearn))
-    counts.add(comparer.compare(stated, testCase), testCase.weight);
+  for (const { testCase, actual } of answers(sklearn))
+    counts.add(comparer.compare(actual, testCase), testCase.weight);
   return counts;
 };
 
@@ -390,7 +390,7 @@ test("BinaryAverage gives scikit-learn's average='binary' of the positive label 
   assert.deepEqual(differ, []);
 });
 
-test("confusionMatrix gives scikit-learn's confusion_matrix: a row for each expected label and a column for each stated label, in the order of the labels", () => {
+test("confusionMatrix gives scikit-learn's confusion_matrix: a row for each expected label and a column for each actual label, in the order of the labels", () => {
   const differ = expected.multiclass
     .filter((sklearn) => {
       const matrix = countsOf(sklearn).confusionMatrix();
@@ -422,7 +422,7 @@ test("ClassCounts gives scikit-learn's value for each call with labels, zero_div
       const counts = ClassCounts.of({
         labels: classLabels,
         expected: call.y_true,
-        stated: call.y_pred,
+        actual: call.y_pred,
         ...(sample_weight === undefined ? {} : { weights: sample_weight }),
       });
       const options = {
@@ -467,14 +467,14 @@ const probabilitiesOf = (brier: Brier) => {
   );
   return brier.y_true.map((label, index) => {
     const row = brier.y_proba[index] ?? [];
-    const stated =
+    const actual =
       typeof row === 'number'
         ? { [String(brier.pos_label)]: row }
         : Object.fromEntries(
             labels.map((name, column) => [String(name), row[column]]),
           );
     return new ProbabilityComparer().compare(
-      JSON.stringify(stated),
+      JSON.stringify(actual),
       new LabelCase({ expected: label, weight: 1 }),
     );
   });

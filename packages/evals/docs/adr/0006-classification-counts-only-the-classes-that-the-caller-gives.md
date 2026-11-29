@@ -1,5 +1,7 @@
 # Classification counts only the classes that the caller gives
 
+Amended by structured [ADR 0016](structured/0016-the-two-sides-of-a-comparison-are-actual-and-expected.md) (accepted 2026-11-10, backlog #4247): the side of the answer is `actual`: `ClassCounts.of({ labels, expected, actual, weights })` and `ClassCounts.ofIndicators({ expected, actual, weights })`.
+
 Status: Accepted 2026-11-08 by Ezz ("Approve both (Recommended)", backlog #3970). It amends decision 2 of ADR 0003. Ezz gave the rule for it: "design the package and force consumer to change not the other way around." The package part is built (2026-11-08): `./classification`, and the consumers in mutex (`relevance-filtering` and `@zukhruf/mteb`). startup-credits in context-compiler passes its page kinds since ca784c1 (@zukhruf/evals 0.8.9).
 
 ## Context

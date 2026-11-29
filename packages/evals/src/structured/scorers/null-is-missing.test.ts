@@ -32,14 +32,14 @@ test('with nullIsMissing, PathMatches and ValueMatches read a null as no value o
       },
       { comparer: new TreeWalk(new ComparisonSpec({ nullIsMissing })) },
     );
-  // same value, another value, no stated value, no expected value, neither.
-  const stated = { same: 1, other: 2, gone: null, extra: 3, none: null };
+  // same value, another value, no actual value, no expected value, neither.
+  const actual = { same: 1, other: 2, gone: null, extra: 3, none: null };
   const testCase = new ConfigCase().from({
     expected: { same: 1, other: 1, gone: 4, extra: null, none: null },
   });
 
   const ratios = (nullIsMissing: boolean) =>
-    Object.fromEntries(scorer(nullIsMissing).score(stated, testCase).ratios);
+    Object.fromEntries(scorer(nullIsMissing).score(actual, testCase).ratios);
 
   assert.deepEqual(ratios(true), {
     'value recall': new Ratio(1, 3),
@@ -55,7 +55,7 @@ test('with nullIsMissing, PathMatches and ValueMatches read a null as no value o
   });
 });
 
-test('with nullIsMissing, TokenF1 leaves out an expected null and reads a stated null as absentAs, and TypePrecision leaves out a stated null', () => {
+test('with nullIsMissing, TokenF1 leaves out an expected null and reads an actual null as absentAs, and TypePrecision leaves out an actual null', () => {
   const schema = new JsonSchema(
     JsonValue.from({
       type: 'object',
@@ -83,20 +83,20 @@ test('with nullIsMissing, TokenF1 leaves out an expected null and reads a stated
   assert.deepEqual(value.ratios.get('types'), new Ratio(1, 2));
 });
 
-test('with nullIsMissing, AllMatched passes an expected null that the stated item does not have, as a support offer has no value; without it the null is a leaf that the stated item lacks', () => {
+test('with nullIsMissing, AllMatched passes an expected null that the actual item does not have, as a support offer has no value; without it the null is a leaf that the actual item lacks', () => {
   const testCase = new ConfigCase().from({
     expected: { offers: [{ kind: 'support', value: null }] },
   });
-  const stated = { offers: [{ kind: 'support' }] };
+  const actual = { offers: [{ kind: 'support' }] };
 
   const missing = new ScorerSet(
     { perfect: new AllMatched() },
     { comparer: new TreeWalk(new ComparisonSpec({ nullIsMissing: true })) },
-  ).score(stated, testCase);
+  ).score(actual, testCase);
   const value = new ScorerSet(
     { perfect: new AllMatched() },
     { comparer: new TreeWalk() },
-  ).score(stated, testCase);
+  ).score(actual, testCase);
 
   assert.deepEqual(
     [
@@ -108,11 +108,11 @@ test('with nullIsMissing, AllMatched passes an expected null that the stated ite
   );
   assert.deepEqual(
     [value.passed, value.reason],
-    [false, 'perfect: $.offers[0].value: expected null, stated nothing'],
+    [false, 'perfect: $.offers[0].value: expected null, actual nothing'],
   );
 });
 
-test('with nullIsMissing, AllMatched passes a stated null where the expected key is absent, and fails a stated null where a value is expected', () => {
+test('with nullIsMissing, AllMatched passes an actual null where the expected key is absent, and fails an actual null where a value is expected', () => {
   const allMatched = new ScorerSet(
     { perfect: new AllMatched() },
     { comparer: new TreeWalk(new ComparisonSpec({ nullIsMissing: true })) },
@@ -128,7 +128,7 @@ test('with nullIsMissing, AllMatched passes a stated null where the expected key
   );
   assert.deepEqual(
     [nullForValue.passed, nullForValue.reason],
-    [false, 'perfect: $.a: expected 5, stated nothing'],
+    [false, 'perfect: $.a: expected 5, actual nothing'],
   );
 });
 
@@ -140,7 +140,7 @@ test('with nullIsMissing, AllMatched passes a stated null where the expected key
 void test.each(
   [
     {
-      name: 'with nullIsMissing, a stated discount pairs with the discount label, not with the support label it shares only filler nulls with, and no leaf keeps a null side',
+      name: 'with nullIsMissing, an actual discount pairs with the discount label, not with the support label it shares only filler nulls with, and no leaf keeps a null side',
       nullIsMissing: true,
       pairedWith: '$.offers[1]',
       nullSides: 0,
@@ -148,7 +148,7 @@ void test.each(
       precision: new Ratio(1, 1),
     },
     {
-      name: 'with null as a value, a stated discount pairs with the support label whose two nulls agree, and the null leaves count',
+      name: 'with null as a value, an actual discount pairs with the support label whose two nulls agree, and the null leaves count',
       nullIsMissing: false,
       pairedWith: '$.offers[0]',
       nullSides: 4,
@@ -164,7 +164,7 @@ void test.each(
           nullIsMissing,
         }),
       );
-      const stated = {
+      const actual = {
         offers: [{ kind: 'discount', percent: null, value: null }],
       };
       const testCase = new ConfigCase().from({
@@ -176,7 +176,7 @@ void test.each(
         },
       });
 
-      const comparison = walk.compare(stated, testCase);
+      const comparison = walk.compare(actual, testCase);
       const [offers] = comparison.arrays();
       const ratios = Object.fromEntries(
         new ScorerSet(
@@ -185,12 +185,12 @@ void test.each(
             'value precision': new Precision(new ValueMatches()),
           },
           { comparer: walk },
-        ).score(stated, testCase).ratios,
+        ).score(actual, testCase).ratios,
       );
 
       assert.deepEqual(
         offers?.pairs.map((pair) => [
-          `${pair.stated.path}`,
+          `${pair.actual.path}`,
           `${pair.expected.path}`,
         ]),
         [['$.offers[0]', pairedWith]],
@@ -198,7 +198,7 @@ void test.each(
       assert.equal(
         comparison
           .leaves()
-          .flatMap((pair) => [pair.stated, pair.expected])
+          .flatMap((pair) => [pair.actual, pair.expected])
           .filter((leaf) => leaf?.value === null).length,
         nullSides,
       );
@@ -219,9 +219,9 @@ void test.each(
       name: 'with nullIsMissing, two null items by best match are no items, as two empty arrays',
       nullIsMissing: true,
       alignment: new ByBestMatch(),
-      stated: [null],
+      actual: [null],
       expected: [null],
-      counts: { expected: 0, stated: 0, paired: 0 },
+      counts: { expected: 0, actual: 0, paired: 0 },
       extra: [],
       missed: [],
     },
@@ -229,49 +229,49 @@ void test.each(
       name: 'with null as a value, two null items by best match agree and pair',
       nullIsMissing: false,
       alignment: new ByBestMatch(),
-      stated: [null],
+      actual: [null],
       expected: [null],
-      counts: { expected: 1, stated: 1, paired: 1 },
+      counts: { expected: 1, actual: 1, paired: 1 },
       extra: [],
       missed: [],
     },
     {
-      name: 'with nullIsMissing, an expected null by position is no item and keeps its slot, so the stated item beside it is an extra item',
+      name: 'with nullIsMissing, an expected null by position is no item and keeps its slot, so the actual item beside it is an extra item',
       nullIsMissing: true,
       alignment: new ByPosition(),
-      stated: ['a', 'x', 'c'],
+      actual: ['a', 'x', 'c'],
       expected: ['a', null, 'c'],
-      counts: { expected: 2, stated: 3, paired: 2 },
+      counts: { expected: 2, actual: 3, paired: 2 },
       extra: ['$.xs[1]'],
       missed: [],
     },
     {
-      name: 'with nullIsMissing, a stated null by position is no item and keeps its slot, so the expected item beside it is missed',
+      name: 'with nullIsMissing, an actual null by position is no item and keeps its slot, so the expected item beside it is missed',
       nullIsMissing: true,
       alignment: new ByPosition(),
-      stated: ['a', null, 'c'],
+      actual: ['a', null, 'c'],
       expected: ['a', 'b', 'c'],
-      counts: { expected: 3, stated: 2, paired: 2 },
+      counts: { expected: 3, actual: 2, paired: 2 },
       extra: [],
       missed: ['$.xs[1]'],
     },
     {
-      name: 'with null as a value, an expected null by position is an item that pairs with the stated item in its slot',
+      name: 'with null as a value, an expected null by position is an item that pairs with the actual item in its slot',
       nullIsMissing: false,
       alignment: new ByPosition(),
-      stated: ['a', 'x', 'c'],
+      actual: ['a', 'x', 'c'],
       expected: ['a', null, 'c'],
-      counts: { expected: 3, stated: 3, paired: 3 },
+      counts: { expected: 3, actual: 3, paired: 3 },
       extra: [],
       missed: [],
     },
     {
-      name: 'with nullIsMissing, a stated array of nulls against a value that is no array has no items',
+      name: 'with nullIsMissing, an actual array of nulls against a value that is no array has no items',
       nullIsMissing: true,
       alignment: new ByPosition(),
-      stated: [null, null],
+      actual: [null, null],
       expected: 'a',
-      counts: { expected: 0, stated: 0, paired: 0 },
+      counts: { expected: 0, actual: 0, paired: 0 },
       extra: [],
       missed: [],
     },
@@ -280,7 +280,7 @@ void test.each(
     name,
     nullIsMissing,
     alignment,
-    stated,
+    actual,
     expected,
     counts,
     extra,
@@ -293,18 +293,18 @@ void test.each(
 
       const [xs] = walk
         .compare(
-          { xs: stated },
+          { xs: actual },
           new ConfigCase().from({ expected: { xs: expected } }),
         )
         .arrays();
 
       assert.deepEqual(
-        { expected: xs?.expected, stated: xs?.stated, paired: xs?.paired },
+        { expected: xs?.expected, actual: xs?.actual, paired: xs?.paired },
         counts,
       );
       assert.deepEqual(
         {
-          extra: xs?.unpairedStated.map(({ path }) => `${path}`),
+          extra: xs?.unpairedActual.map(({ path }) => `${path}`),
           missed: xs?.unpairedExpected.map(({ path }) => `${path}`),
         },
         { extra, missed },

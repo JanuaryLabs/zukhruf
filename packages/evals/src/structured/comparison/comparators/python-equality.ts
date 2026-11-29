@@ -7,9 +7,9 @@ import { JsonEquality } from './json-equality.ts';
 export class PythonEquality implements Comparator {
   readonly #json = new JsonEquality();
 
-  agrees(stated: LeafValue, expected: LeafValue): boolean {
+  agrees(actual: LeafValue, expected: LeafValue): boolean {
     return this.#json.agrees(
-      PythonEquality.#asInt(stated),
+      PythonEquality.#asInt(actual),
       PythonEquality.#asInt(expected),
     );
   }

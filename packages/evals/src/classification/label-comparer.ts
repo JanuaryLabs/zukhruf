@@ -3,7 +3,7 @@ import type { LabelCase } from './label-case.ts';
 import { LabelComparison } from './label-comparison.ts';
 import { type Label, isLabel } from './label.ts';
 
-// Reads the stated labels of an answer and gives its comparison with the case
+// Reads the actual labels of an answer and gives its comparison with the case
 // (Strategy). A label or a list of labels is read as it is. Text is read so:
 // a JSON array of labels gives those labels; a number gives a number label
 // only when each expected label of the case is a number; any other text,
@@ -18,22 +18,22 @@ export class LabelComparer implements Comparer<LabelCase, LabelComparison> {
     this.#labels = labels;
   }
 
-  compare(stated: unknown, testCase: LabelCase): LabelComparison {
+  compare(actual: unknown, testCase: LabelCase): LabelComparison {
     return new LabelComparison({
-      stated: new Set(LabelComparer.#stated(stated, testCase)),
+      actual: new Set(LabelComparer.#actual(actual, testCase)),
       expected: testCase.expected,
       labels: this.#labels,
     });
   }
 
-  static #stated(stated: unknown, testCase: LabelCase): readonly Label[] {
-    if (Array.isArray(stated) && stated.every(isLabel)) return stated;
-    if (typeof stated === 'number' && isLabel(stated)) return [stated];
-    if (typeof stated !== 'string')
+  static #actual(actual: unknown, testCase: LabelCase): readonly Label[] {
+    if (Array.isArray(actual) && actual.every(isLabel)) return actual;
+    if (typeof actual === 'number' && isLabel(actual)) return [actual];
+    if (typeof actual !== 'string')
       throw new TypeError(
-        `A stated answer is a label, a list of labels or text, not ${JSON.stringify(stated)}`,
+        `An actual answer is a label, a list of labels or text, not ${JSON.stringify(actual)}`,
       );
-    const text = stated.trim();
+    const text = actual.trim();
     const value = LabelComparer.#parse(text);
     if (Array.isArray(value) && value.every(isLabel)) return value;
     if (

@@ -16,7 +16,7 @@ import {
   TreeWalk,
 } from '../index.ts';
 
-test('F1 gives one record the bits of f1_from_counts, 2·p·r/(p + r) = 0.33333333333333337 where part/whole gives 1/3, and its part 2·hits and whole stated + expected add up to the micro F1 over many records', () => {
+test('F1 gives one record the bits of f1_from_counts, 2·p·r/(p + r) = 0.33333333333333337 where part/whole gives 1/3, and its part 2·hits and whole actual + expected add up to the micro F1 over many records', () => {
   const scorer = new ScorerSet(
     { f1: new F1(new PathMatches(), { form: new PrecisionRecallForm() }) },
     { comparer: new TreeWalk() },
@@ -42,7 +42,7 @@ test('F1 gives one record the bits of f1_from_counts, 2·p·r/(p + r) = 0.333333
   assert.equal(totals.get('f1').value, 0.6);
 });
 
-test("F1 gives by default the counts form of scikit-learn's fbeta_score, so the value of one record is its part over its whole: 1/3 for 1 hit of 5 stated and 1 expected", () => {
+test("F1 gives by default the counts form of scikit-learn's fbeta_score, so the value of one record is its part over its whole: 1/3 for 1 hit of 5 actual and 1 expected", () => {
   const scorer = new ScorerSet(
     { f1: new F1(new PathMatches()) },
     { comparer: new TreeWalk() },

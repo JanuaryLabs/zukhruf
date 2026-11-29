@@ -53,9 +53,9 @@ const offersSchema = {
   required: ['offers'],
 };
 
-// ADR 0011 decision 1: an invalid record keeps its stated values in the
-// denominator of precision, Ratio(0, stated), not Ratio(0, 0).
-test('an invalid record gives the part 0 and keeps its wholes: valid 0 of 1, recall 0 of the expected values, precision 0 of the stated values, and the reason names the schema error', () => {
+// ADR 0011 decision 1: an invalid record keeps its actual values in the
+// denominator of precision, Ratio(0, actual), not Ratio(0, 0).
+test('an invalid record gives the part 0 and keeps its wholes: valid 0 of 1, recall 0 of the expected values, precision 0 of the actual values, and the reason names the schema error', () => {
   const valid = new SchemaCompliance();
   const values = new ValueMatches();
   const scorer = new ScorerSet(
@@ -101,7 +101,7 @@ test('an invalid record gives the part 0 and keeps its wholes: valid 0 of 1, rec
   );
 });
 
-// ADR 0011 decision 6: a text answer is unparsed, so it has no stated leaves
+// ADR 0011 decision 6: a text answer is unparsed, so it has no actual leaves
 // and its type precision is Ratio(0, 0), not 0 of 1.
 test('a text answer is unparsed: valid 0 of 1, type precision 0 of 0, and the reason says that it is not a JSON object or array', () => {
   const scorer = new ScorerSet(
@@ -124,7 +124,7 @@ test('a text answer is unparsed: valid 0 of 1, type precision 0 of 0, and the re
   assert.deepEqual(scorecard.ratios.get('type precision'), new Ratio(0, 0));
   assert.equal(
     scorecard.reason,
-    'valid: the stated value is not a JSON object or array',
+    'valid: the actual value is not a JSON object or array',
   );
 });
 
@@ -195,7 +195,7 @@ test('a record with every field right does not pass when the schema rejects it, 
   assert.equal(nothingExpected.passed, false);
 });
 
-test('a valid record whose every leaf is right and every item paired passes with every ratio 1; one more stated item, also an empty one, fails AllMatched', () => {
+test('a valid record whose every leaf is right and every item paired passes with every ratio 1; one more actual item, also an empty one, fails AllMatched', () => {
   const valid = new SchemaCompliance();
   const spec = new ComparisonSpec({
     arrays: { '$.offers': new ByBestMatch() },
@@ -244,7 +244,7 @@ test('a valid record whose every leaf is right and every item paired passes with
   assert.deepEqual(extra.ratios.get('items precision'), new Ratio(2, 3));
   assert.equal(
     extra.reason,
-    'perfect: $.offers: 2 pairs of 2 expected and 3 stated items; $.offers[2].kind: expected nothing, stated "c"; $.offers[2].amount: expected nothing, stated 3',
+    'perfect: $.offers: 2 pairs of 2 expected and 3 actual items; $.offers[2].kind: expected nothing, actual "c"; $.offers[2].amount: expected nothing, actual 3',
   );
   assert.equal(empty.passed, false);
   assert.deepEqual(empty.ratios.get('items precision'), new Ratio(2, 3));
@@ -272,7 +272,7 @@ test('with two set arrays, one expected item without a pair fails the record, an
   assert.equal(scorecard.passed, false);
   assert.equal(
     scorecard.reason,
-    'perfect: $.notes: 0 pairs of 1 expected and 0 stated items',
+    'perfect: $.notes: 0 pairs of 1 expected and 0 actual items',
   );
 });
 
@@ -369,7 +369,7 @@ test('PerField of a wrong value at the right path: present but not right, field 
 });
 
 // ADR 0011 decision 7: one TokenF1, as SQuAD reads words, with the bits of
-// 2·p·r/(p + r); a stated value that is absent is read as absentAs.
+// 2·p·r/(p + r); an actual value that is absent is read as absentAs.
 test('PerField(TokenF1) gives partial credit for shared words, compares a number as its Python text, and gives 0 for a missing value', () => {
   const scorer = new ScorerSet(
     {
@@ -450,9 +450,9 @@ test('the reason names each schema error once, and at most 5 of them with a coun
       }),
     ),
   });
-  const stated = { a: 'x', b: 'x', c: 'x', d: 'x', e: 'x', f: 'x', g: 'x' };
+  const actual = { a: 'x', b: 'x', c: 'x', d: 'x', e: 'x', f: 'x', g: 'x' };
 
-  const seven = scorer.score(stated, sevenNumbers.from({ expected: {} }));
+  const seven = scorer.score(actual, sevenNumbers.from({ expected: {} }));
   const repeated = scorer.score(
     { a: 'x' },
     twoSameBranches.from({ expected: {} }),
@@ -509,15 +509,15 @@ test('each gate explains why a record fails it, the checks are the gates, and th
     scorecard.reason,
     [
       'valid schema: the JSON Schema of the case is not a valid schema of draft 2020-12',
-      'exact: the canonical JSON of the stated value is not that of the expected value',
+      'exact: the canonical JSON of the actual value is not that of the expected value',
       'covered: the value 0.5 is below the threshold 0.75',
-      'perfect: $.b: expected "x", stated "y"; $.c: expected nothing, stated null',
+      'perfect: $.b: expected "x", actual "y"; $.c: expected nothing, actual null',
     ].join('; '),
   );
   assert.equal(scorecard.score, (1 + 0 + 0 + 0 + 0 + 0.5) / 6);
 });
 
-test('ScorerSet reads a stated JSON text as json.loads does, without loss: 1.0 is a float, so it equals 1 but is not canonically equal, while the object {a: 1} is', () => {
+test('ScorerSet reads an actual JSON text as json.loads does, without loss: 1.0 is a float, so it equals 1 but is not canonically equal, while the object {a: 1} is', () => {
   const scorer = new ScorerSet(
     {
       'leaf exact match': new Recall(new ValueMatches()),
@@ -537,7 +537,7 @@ test('ScorerSet reads a stated JSON text as json.loads does, without loss: 1.0 i
   assert.equal(object.ratios.get('canonical equality')?.value, 1);
 });
 
-test('ScorerSet keeps a stated text that is not JSON as an unparsed value: every scorer but ValidSchema gives 0', () => {
+test('ScorerSet keeps an actual text that is not JSON as an unparsed value: every scorer but ValidSchema gives 0', () => {
   const scorer = new ScorerSet(
     {
       ParseSuccess: new ParseSuccess(),
@@ -613,7 +613,7 @@ test('ScorerSet passes a value when each of its gates holds, whatever the other 
   assert.equal(half.score, 0.25);
   assert.equal(
     half.reason,
-    'canonical equality: the canonical JSON of the stated value is not that of the expected value',
+    'canonical equality: the canonical JSON of the actual value is not that of the expected value',
   );
   assert.equal(mixed.passed, true);
   assert.equal(mixed.score, 0.75);
@@ -623,7 +623,7 @@ test('ScorerSet passes a value when each of its gates holds, whatever the other 
   );
 });
 
-test('ScorerSet reads a stated JsonValue as it is: a string candidate that looks like JSON is not parsed again, as evaluate.py reads a string candidate', () => {
+test('ScorerSet reads an actual JsonValue as it is: a string candidate that looks like JSON is not parsed again, as evaluate.py reads a string candidate', () => {
   const scorer = new ScorerSet(
     { 'parse success': new ParseSuccess() },
     { comparer: new TreeWalk() },

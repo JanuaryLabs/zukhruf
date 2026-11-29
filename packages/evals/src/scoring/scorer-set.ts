@@ -7,7 +7,7 @@ import { Grouped } from './grouped.ts';
 import type { ScorecardScorer, Weighted } from './scorecard-scorer.ts';
 import type { Check, Scorecard } from './scorecard.ts';
 
-// Scores a stated value with labelled scorers, on the input that the comparer
+// Scores an actual value with labelled scorers, on the input that the comparer
 // gives: the ratio of each scorer under its label, and of a Grouped scorer
 // under the label of each group, so a ratio of sums of a label adds the parts
 // and the wholes of the records. The record passes when each of its gates
@@ -31,8 +31,8 @@ export class ScorerSet<
     this.#comparer = comparer;
   }
 
-  score(stated: unknown, testCase: Case): Scorecard {
-    const input = this.#comparer.compare(stated, testCase);
+  score(actual: unknown, testCase: Case): Scorecard {
+    const input = this.#comparer.compare(actual, testCase);
     const ratios: [string, Ratio][] = [];
     const mean = new RatioOfSums();
     const checks: Check[] = [];

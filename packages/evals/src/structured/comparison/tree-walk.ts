@@ -7,27 +7,27 @@ import { ComparisonSpec } from './comparison-spec.ts';
 import { Comparison } from './comparison.ts';
 import { Field, type FieldStep } from './field.ts';
 import { type Item, ItemPairs, type Pair } from './item-pairs.ts';
-import { statedData } from './json-value.ts';
+import { actualData } from './json-value.ts';
 import type { Leaf, LeafPair } from './leaf-pair.ts';
 import { Path, type Step } from './path.ts';
 
-// What the walk of one stated value and one expected value finds.
+// What the walk of one actual value and one expected value finds.
 type Found = {
   readonly leaves: LeafPair[];
-  readonly statedPaths: Path[];
+  readonly actualPaths: Path[];
   readonly arrays: ItemPairs[];
 };
 
-// Walks a stated value and the expected value of its case side by side, as
+// Walks an actual value and the expected value of its case side by side, as
 // the spec says, and gives their Comparison. Objects line up by key, and the
 // items of an array pair by the alignment of its field. Every other value is
 // a leaf, null too unless the spec reads null as missing; the comparator of
 // its field says if the two sides agree.
-// A value at the root is no leaf, so a stated value that is not an object or
+// A value at the root is no leaf, so an actual value that is not an object or
 // an array has no leaves. Where the two sides differ in kind, each side is
 // walked alone. An excluded field adds no leaf pair and no item pairs, but its
-// stated values still have their fields. A stated text is read as
-// json.loads reads it; a stated JsonValue stays as it is.
+// actual values still have their fields. An actual text is read as
+// json.loads reads it; an actual JsonValue stays as it is.
 export class TreeWalk implements Comparer<Case, Comparison> {
   readonly #spec: ComparisonSpec;
 
@@ -35,8 +35,8 @@ export class TreeWalk implements Comparer<Case, Comparison> {
     this.#spec = spec;
   }
 
-  compare(stated: unknown, testCase: Case): Comparison {
-    const data = statedData(stated);
+  compare(actual: unknown, testCase: Case): Comparison {
+    const data = actualData(actual);
     const found = TreeWalk.#nothingFound();
     this.#walk(
       data,
@@ -50,7 +50,7 @@ export class TreeWalk implements Comparer<Case, Comparison> {
       testCase,
       data,
       found.leaves,
-      found.statedPaths,
+      found.actualPaths,
       found.arrays,
     );
   }
@@ -58,108 +58,108 @@ export class TreeWalk implements Comparer<Case, Comparison> {
   // The expected side goes first at each step, so the expected leaves come in
   // the order of the expected value, as evaluate.py reads them.
   #walk(
-    stated: JsonData | undefined,
+    actual: JsonData | undefined,
     expected: JsonData | undefined,
-    statedPath: Path,
+    actualPath: Path,
     expectedPath: Path,
     field: Field,
     found: Found,
   ): void {
     if (this.#spec.excludes(field)) {
-      TreeWalk.#statedPaths(stated, statedPath, found);
+      TreeWalk.#actualPaths(actual, actualPath, found);
       return;
     }
     const root = field.steps.length === 0;
-    if (stated !== undefined && !root) found.statedPaths.push(statedPath);
-    if (stated instanceof Map && expected instanceof Map)
-      this.#object(stated, expected, statedPath, expectedPath, field, found);
-    else if (Array.isArray(stated) && Array.isArray(expected))
-      this.#array(stated, expected, statedPath, expectedPath, field, found);
-    else this.#apart(stated, expected, statedPath, expectedPath, field, found);
+    if (actual !== undefined && !root) found.actualPaths.push(actualPath);
+    if (actual instanceof Map && expected instanceof Map)
+      this.#object(actual, expected, actualPath, expectedPath, field, found);
+    else if (Array.isArray(actual) && Array.isArray(expected))
+      this.#array(actual, expected, actualPath, expectedPath, field, found);
+    else this.#apart(actual, expected, actualPath, expectedPath, field, found);
     if (root) return;
     const expectedLeaf = this.#leaf(expected, expectedPath);
-    const statedLeaf = this.#leaf(stated, statedPath);
-    if (expectedLeaf !== undefined && statedLeaf !== undefined)
+    const actualLeaf = this.#leaf(actual, actualPath);
+    if (expectedLeaf !== undefined && actualLeaf !== undefined)
       found.leaves.push({
         expected: expectedLeaf,
-        stated: statedLeaf,
+        actual: actualLeaf,
         agrees: this.#spec
           .comparatorOf(field)
-          .agrees(statedLeaf.value, expectedLeaf.value),
+          .agrees(actualLeaf.value, expectedLeaf.value),
       });
     else if (expectedLeaf !== undefined)
       found.leaves.push({ expected: expectedLeaf });
-    else if (statedLeaf !== undefined)
-      found.leaves.push({ stated: statedLeaf });
+    else if (actualLeaf !== undefined)
+      found.leaves.push({ actual: actualLeaf });
   }
 
   #object(
-    stated: Map<string, JsonData>,
+    actual: Map<string, JsonData>,
     expected: Map<string, JsonData>,
-    statedPath: Path,
+    actualPath: Path,
     expectedPath: Path,
     field: Field,
     found: Found,
   ): void {
     for (const [key, value] of expected)
       this.#walk(
-        stated.get(key),
+        actual.get(key),
         value,
-        statedPath.child(key),
+        actualPath.child(key),
         expectedPath.child(key),
         field.child(key),
         found,
       );
-    for (const [key, value] of stated)
+    for (const [key, value] of actual)
       if (!expected.has(key))
         this.#walk(
           value,
           undefined,
-          statedPath.child(key),
+          actualPath.child(key),
           expectedPath.child(key),
           field.child(key),
           found,
         );
   }
 
-  // The expected items in their order, each with the stated item that the
-  // alignment pairs with it, then the stated items without a pair.
+  // The expected items in their order, each with the actual item that the
+  // alignment pairs with it, then the actual items without a pair.
   #array(
-    stated: readonly JsonData[],
+    actual: readonly JsonData[],
     expected: readonly JsonData[],
-    statedPath: Path,
+    actualPath: Path,
     expectedPath: Path,
     field: Field,
     found: Found,
   ): void {
     const item = field.child(Field.item);
     const agreement: Agreement = {
-      count: (statedItem, expectedItem) =>
-        this.#agreeingLeaves(statedItem, expectedItem, item),
+      count: (actualItem, expectedItem) =>
+        this.#agreeingLeaves(actualItem, expectedItem, item),
     };
     const expectedOf = new Map(
-      this.#spec.alignmentOf(field).pairs(stated, expected, agreement),
+      this.#spec.alignmentOf(field).pairs(actual, expected, agreement),
     );
-    const statedItems = TreeWalk.#items(stated, statedPath);
+    const actualItems = TreeWalk.#items(actual, actualPath);
     const expectedItems = TreeWalk.#items(expected, expectedPath);
-    const statedOf = new Map<number, Item>();
-    for (const [index, statedItem] of statedItems.entries()) {
+    const actualOf = new Map<number, Item>();
+    for (const [index, actualItem] of actualItems.entries()) {
       const expectedIndex = expectedOf.get(index);
-      if (expectedIndex !== undefined) statedOf.set(expectedIndex, statedItem);
+      if (expectedIndex !== undefined) actualOf.set(expectedIndex, actualItem);
     }
     // The alignment pairs the items in their slots, so a null by position
     // does not move the pairs after it; then a pair with a null side keeps
     // its other side as an unpaired item.
     const pairs = expectedItems.flatMap((expectedItem, index): Pair[] => {
-      const statedItem = statedOf.get(index);
-      return statedItem !== undefined &&
-        this.#isItem(statedItem) &&
+      const actualItem = actualOf.get(index);
+      return actualItem !== undefined &&
+        this.#isItem(actualItem) &&
         this.#isItem(expectedItem)
-        ? [{ stated: statedItem, expected: expectedItem }]
+        ? [{ actual: actualItem, expected: expectedItem }]
         : [];
     });
     const paired = new Set(
-      pairs.flatMap((pair) => [pair.stated, pair.expected]),
+      pairs.flatMap((pair) => [pair.actual, pair.expected]),
     );
     const unpaired = (items: readonly Item[]) =>
       items.filter((one) => this.#isItem(one) && !paired.has(one));
@@ -167,27 +167,27 @@ export class TreeWalk implements Comparer<Case, Comparison> {
       new ItemPairs(
         field,
         pairs,
-        unpaired(statedItems),
+        unpaired(actualItems),
         unpaired(expectedItems),
       ),
     );
     for (const [index, value] of expected.entries()) {
-      const statedItem = statedOf.get(index);
+      const actualItem = actualOf.get(index);
       this.#walk(
-        statedItem?.value,
+        actualItem?.value,
         value,
-        statedItem?.path ?? statedPath.child(index),
+        actualItem?.path ?? actualPath.child(index),
         expectedPath.child(index),
         item,
         found,
       );
     }
-    for (const [index, value] of stated.entries())
+    for (const [index, value] of actual.entries())
       if (!expectedOf.has(index))
         this.#walk(
           value,
           undefined,
-          statedPath.child(index),
+          actualPath.child(index),
           expectedPath.child(index),
           item,
           found,
@@ -197,19 +197,19 @@ export class TreeWalk implements Comparer<Case, Comparison> {
   // Two values of different kinds: each side is walked alone. An array on
   // one side has its items, and the other side has none.
   #apart(
-    stated: JsonData | undefined,
+    actual: JsonData | undefined,
     expected: JsonData | undefined,
-    statedPath: Path,
+    actualPath: Path,
     expectedPath: Path,
     field: Field,
     found: Found,
   ): void {
-    if (Array.isArray(stated) || Array.isArray(expected))
+    if (Array.isArray(actual) || Array.isArray(expected))
       found.arrays.push(
         new ItemPairs(
           field,
           [],
-          this.#presentItems(stated, statedPath),
+          this.#presentItems(actual, actualPath),
           this.#presentItems(expected, expectedPath),
         ),
       );
@@ -217,40 +217,40 @@ export class TreeWalk implements Comparer<Case, Comparison> {
       this.#walk(
         undefined,
         value,
-        statedPath.child(step),
+        actualPath.child(step),
         expectedPath.child(step),
         field.child(fieldStep),
         found,
       );
-    for (const [step, fieldStep, value] of TreeWalk.#children(stated))
+    for (const [step, fieldStep, value] of TreeWalk.#children(actual))
       this.#walk(
         value,
         undefined,
-        statedPath.child(step),
+        actualPath.child(step),
         expectedPath.child(step),
         field.child(fieldStep),
         found,
       );
   }
 
-  // The leaf pairs of a stated item and an expected item that agree, by the
+  // The leaf pairs of an actual item and an expected item that agree, by the
   // rules of the spec under the field of the items.
-  #agreeingLeaves(stated: JsonData, expected: JsonData, item: Field): number {
+  #agreeingLeaves(actual: JsonData, expected: JsonData, item: Field): number {
     const found = TreeWalk.#nothingFound();
-    this.#walk(stated, expected, new Path([]), new Path([]), item, found);
+    this.#walk(actual, expected, new Path([]), new Path([]), item, found);
     return found.leaves.filter((pair) => pair.agrees === true).length;
   }
 
-  // The paths of a stated value and of each value under it.
-  static #statedPaths(
-    stated: JsonData | undefined,
+  // The paths of an actual value and of each value under it.
+  static #actualPaths(
+    actual: JsonData | undefined,
     path: Path,
     found: Found,
   ): void {
-    if (stated === undefined) return;
-    if (path.steps.length > 0) found.statedPaths.push(path);
-    for (const [step, , value] of TreeWalk.#children(stated))
-      TreeWalk.#statedPaths(value, path.child(step), found);
+    if (actual === undefined) return;
+    if (path.steps.length > 0) found.actualPaths.push(path);
+    for (const [step, , value] of TreeWalk.#children(actual))
+      TreeWalk.#actualPaths(value, path.child(step), found);
   }
 
   static *#children(
@@ -293,6 +293,6 @@ export class TreeWalk implements Comparer<Case, Comparison> {
   }
 
   static #nothingFound(): Found {
-    return { leaves: [], statedPaths: [], arrays: [] };
+    return { leaves: [], actualPaths: [], arrays: [] };
   }
 }

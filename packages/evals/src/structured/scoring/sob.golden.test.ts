@@ -174,7 +174,7 @@ const weights = new Map<JsonData | undefined, number>([
 const field = (data: JsonData | undefined, key: string) =>
   data instanceof Map ? data.get(key) : undefined;
 
-// Whether a stated value has a leaf: a dict or a list that holds, at any
+// Whether an actual value has a leaf: a dict or a list that holds, at any
 // depth, a value that is not a dict or a list (flatten_leaf_paths).
 const hasLeaf = (value: JsonData | undefined): boolean =>
   (value instanceof Map
@@ -205,8 +205,8 @@ const withoutTypePrecision = (summary: Readonly<Record<string, unknown>>) =>
 
 // A SOB line, read as evaluate_file and evaluate_record read it: a blank line
 // and a line that is not JSON are skipped.
-function sobLines(): { stated: JsonValue; testCase: Case }[] {
-  const read: { stated: JsonValue; testCase: Case }[] = [];
+function sobLines(): { actual: JsonValue; testCase: Case }[] {
+  const read: { actual: JsonValue; testCase: Case }[] = [];
   for (const text of lines) {
     if (text.trim() === '') continue;
     let record: JsonData;
@@ -224,7 +224,7 @@ function sobLines(): { stated: JsonValue; testCase: Case }[] {
       .map((level) => weights.get(level))
       .find((known) => known !== undefined);
     read.push({
-      stated: new JsonValue(
+      actual: new JsonValue(
         field(field(record, 'output'), 'candidate_response') ?? null,
       ),
       // jsonschema's Draft7Validator reads every schema as draft 7.
@@ -246,8 +246,8 @@ void test.each(modalities, ({ modality, oracle, scorers, categories }) =>
     const scorer = new ScorerSet(scorers, { comparer: new TreeWalk(spec) });
     const lines = sobLines();
 
-    const rows = lines.map(({ stated, testCase }) => {
-      const scorecard = scorer.score(stated, testCase);
+    const rows = lines.map(({ actual, testCase }) => {
+      const scorecard = scorer.score(actual, testCase);
       return {
         difficulty_weight: testCase.weight,
         ...Object.fromEntries(
@@ -270,12 +270,12 @@ void test.each(modalities, ({ modality, oracle, scorers, categories }) =>
         // oracle (ADR 0008). By draft 7 a record that agrees with its schema
         // has no leaf of a type that the schema refuses, so SOB's gated
         // type_precision is evaluate.py's own schema_compliance, or 0
-        // (SOB's whenEmpty) for a stated value with no leaf. This proves one
+        // (SOB's whenEmpty) for an actual value with no leaf. This proves one
         // direction only: the walk refuses no type of a valid record. The gate
         // hides what it gives an invalid one; type-precision.test.ts
         // proves that.
         type_precision:
-          row['schema_compliance'] === 1 && hasLeaf(lines[index]?.stated.value)
+          row['schema_compliance'] === 1 && hasLeaf(lines[index]?.actual.value)
             ? 1
             : 0,
       })),
@@ -288,8 +288,8 @@ void test.each(modalities, ({ modality, oracle, scorers, categories }) =>
       { ...scorers, ...categories },
       { comparer: new TreeWalk(spec) },
     );
-    const scored = sobLines().map(({ stated, testCase }) => ({
-      scorecard: scorer.score(stated, testCase),
+    const scored = sobLines().map(({ actual, testCase }) => ({
+      scorecard: scorer.score(actual, testCase),
       weight: testCase.weight,
     }));
 

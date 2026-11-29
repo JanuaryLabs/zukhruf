@@ -175,7 +175,7 @@ No summary: 1 of 5 tests are errors. Run promptfoo retry eval-first-run.
 
 - **The retried run has 6 results and 5 tests.** `latestResults` dropped the error result of test 2, because the result of its retry is not an error.
 - **The counts are scikit-learn's.** Test 3 expects `program` and states `list`. So `program` has the recall 0.5 and the F1 0.667, and `list` has the precision 0.667 and the F1 0.8. `home` has the F1 1. The macro F1 is the mean of the three F1 scores: 0.822. The weighted F1 weights each F1 by its support (2, 1 and 2): 0.787.
-- **A row of the confusion matrix is the expected class, and a column is the stated class**, in the order of the class set. The row of `program` is `[1, 0, 1]`: one answer `program`, and one answer `list`.
+- **A row of the confusion matrix is the expected class, and a column is the actual class**, in the order of the class set. The row of `program` is `[1, 0, 1]`: one answer `program`, and one answer `list`.
 - **Before the retry, the hook writes no scores.** promptfoo does not grade an error result, so its case adds nothing to the counts, and the scores would leave test 2 out.
 
 ## Things to know

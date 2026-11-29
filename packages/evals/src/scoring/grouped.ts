@@ -5,7 +5,7 @@ import type { Scorer } from '../scorers/scorer.ts';
 // its scorer on each group, under the label `${group} ${label}`, and stays
 // out of the score of the record, as a breakdown is not a score of its own.
 // A subclass gives the groups (Template Method): a part of the input, such as
-// one class, or a projection of it, such as the stated items of one kind. A
+// one class, or a projection of it, such as the actual items of one kind. A
 // group gives no ratio when the scorer counts nothing in it (the whole 0): a
 // ratio with the whole 0 adds nothing to a ratio of sums, so the totals stay
 // the same.

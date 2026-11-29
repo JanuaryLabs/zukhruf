@@ -7,40 +7,40 @@ import type { ItemPairs } from './item-pairs.ts';
 import type { LeafPair } from './leaf-pair.ts';
 import type { Path } from './path.ts';
 
-// What a comparison holds of the whole stated value, also when it holds the
+// What a comparison holds of the whole actual value, also when it holds the
 // leaf pairs of one field only.
 type Whole = {
-  readonly stated: JsonData;
-  readonly statedPaths: readonly Path[];
+  readonly actual: JsonData;
+  readonly actualPaths: readonly Path[];
   validation?: Validation;
 };
 
-// The result of the walk for one stated value and its case: the leaf pairs,
-// the item pairs of each array, and if the stated value is parsed. The
+// The result of the walk for one actual value and its case: the leaf pairs,
+// the item pairs of each array, and if the actual value is parsed. The
 // scorers share it, so each fact is computed once.
 export class Comparison {
   readonly case: Case;
   // parse_candidate of SOB's evaluate.py: only an object or an array counts
   // as parsed.
   readonly parsed: boolean;
-  // The stated value when it is parsed, else null (the candidate of
+  // The actual value when it is parsed, else null (the candidate of
   // evaluate.py).
-  readonly stated: JsonData;
+  readonly actual: JsonData;
   #whole: Whole;
   readonly #leaves: readonly LeafPair[];
   readonly #arrays: readonly ItemPairs[];
 
   constructor(
     testCase: Case,
-    stated: JsonData,
+    actual: JsonData,
     leaves: readonly LeafPair[],
-    statedPaths: readonly Path[],
+    actualPaths: readonly Path[],
     arrays: readonly ItemPairs[],
   ) {
     this.case = testCase;
-    this.parsed = stated instanceof Map || Array.isArray(stated);
-    this.stated = this.parsed ? stated : null;
-    this.#whole = { stated, statedPaths };
+    this.parsed = actual instanceof Map || Array.isArray(actual);
+    this.actual = this.parsed ? actual : null;
+    this.#whole = { actual, actualPaths };
     this.#leaves = leaves;
     this.#arrays = arrays;
   }
@@ -61,7 +61,7 @@ export class Comparison {
   fields(): readonly Field[] {
     const fields = new Map<string, Field>();
     for (const pair of this.#leaves) {
-      const field = (pair.expected ?? pair.stated).path.field;
+      const field = (pair.expected ?? pair.actual).path.field;
       if (!fields.has(field.id)) fields.set(field.id, field);
     }
     for (const { field } of this.#arrays)
@@ -70,26 +70,26 @@ export class Comparison {
   }
 
   // The comparison of one field: its leaf pairs and its item pairs. The
-  // facts of the whole stated value stay, so a gate such as SchemaCompliance
+  // facts of the whole actual value stay, so a gate such as SchemaCompliance
   // still reads the whole record.
   only(field: Field): Comparison {
     const comparison = new Comparison(
       this.case,
-      this.#whole.stated,
+      this.#whole.actual,
       this.#leaves.filter(
-        (pair) => (pair.expected ?? pair.stated).path.field.id === field.id,
+        (pair) => (pair.expected ?? pair.actual).path.field.id === field.id,
       ),
-      this.#whole.statedPaths,
+      this.#whole.actualPaths,
       this.#arrays.filter((items) => items.field.id === field.id),
     );
     comparison.#whole = this.#whole;
     return comparison;
   }
 
-  // The field of each value of the stated value under its root, of objects
+  // The field of each value of the actual value under its root, of objects
   // and arrays too.
-  statedFields(): readonly Field[] {
-    return this.#whole.statedPaths.map((path) => path.field);
+  actualFields(): readonly Field[] {
+    return this.#whole.actualPaths.map((path) => path.field);
   }
 
   // The JSON Schema of the case. A scorer that reads it throws for a case
@@ -103,16 +103,16 @@ export class Comparison {
     return schema;
   }
 
-  // schema_compliance of evaluate.py: parsed, a valid schema, and the stated
+  // schema_compliance of evaluate.py: parsed, a valid schema, and the actual
   // value agrees with it.
   get compliant(): boolean {
     return this.parsed && this.schema.valid && this.validation.valid;
   }
 
-  // What the validator says about the stated value; the schema must be
+  // What the validator says about the actual value; the schema must be
   // valid.
   get validation(): Validation {
-    this.#whole.validation ??= this.schema.validate(this.#whole.stated);
+    this.#whole.validation ??= this.schema.validate(this.#whole.actual);
     return this.#whole.validation;
   }
 }

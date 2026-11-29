@@ -34,7 +34,7 @@ test('grade gives each ratio as a named score with its whole as the weight, the 
 
   assert.equal(result.pass, false);
   assert.equal(result.score, 0.25);
-  assert.equal(result.reason, 'perfect: $.b: expected 2, stated 3');
+  assert.equal(result.reason, 'perfect: $.b: expected 2, actual 3');
   assert.deepEqual(result.namedScores, {
     perfect: 0,
     recall: 0.5,
@@ -48,7 +48,7 @@ test('grade gives each ratio as a named score with its whole as the weight, the 
     '$.b by field': 1,
   });
   assert.deepEqual(result.componentResults, [
-    { pass: false, score: 0, reason: 'perfect: $.b: expected 2, stated 3' },
+    { pass: false, score: 0, reason: 'perfect: $.b: expected 2, actual 3' },
   ]);
 });
 

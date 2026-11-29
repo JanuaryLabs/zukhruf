@@ -11,10 +11,10 @@ It does not run the model and does not store results. A runner does that, and `@
 | Part             | Job                                                                                                      |
 | ---------------- | -------------------------------------------------------------------------------------------------------- |
 | `ComparisonSpec` | The rules to compare two values: the alignment of each array, the comparators, and the excluded fields.  |
-| `TreeWalk`       | The comparer of this subpath. It compares a stated value with the expected value of its case.            |
-| `Comparison`     | The leaf pairs and the item pairs of one stated value and its case.                                      |
+| `TreeWalk`       | The comparer of this subpath. It compares an actual value with the expected value of its case.           |
+| `Comparison`     | The leaf pairs and the item pairs of one actual value and its case.                                      |
 | `Scorer`         | Gives one `Ratio` for one comparison, such as `new Recall(new ValueMatches())`.                          |
-| `ScorerSet`      | Of the core. Scores one stated value with labelled scorers. It gives a `Scorecard`.                      |
+| `ScorerSet`      | Of the core. Scores one actual value with labelled scorers. It gives a `Scorecard`.                      |
 | `Scorecard`      | The result for one record: `passed`, `reason`, `checks`, and named `Ratio`s.                             |
 | `Ratio`          | A part and a whole, such as 2 right values of 3 expected values.                                         |
 | `Totals`         | Adds the ratios of many scorecards, name by name: the sum of the parts divided by the sum of the wholes. |
@@ -41,10 +41,10 @@ import {
 import { type JsonData, toJsonParseValue } from '@zukhruf/python';
 
 class SameSentence implements Match {
-  canPair(stated: JsonData, expected: JsonData): boolean {
-    const quote = toJsonParseValue(stated);
+  canPair(actual: JsonData, expected: JsonData): boolean {
+    const quote = toJsonParseValue(actual);
     const mentions = toJsonParseValue(expected);
-    // true when the stated quote and an expected mention are the same sentence
+    // true when the actual quote and an expected mention are the same sentence
   }
 }
 
@@ -80,22 +80,22 @@ The walk reads `JsonData` of @zukhruf/python: an int and a float stay apart, and
 import { ConfigCase, TreeWalk } from '@zukhruf/evals/structured';
 
 const walk = new TreeWalk(offerSpec);
-const comparison = walk.compare(stated, new ConfigCase().from({ expected }));
-comparison.parsed; // true: the stated value is an object or an array
+const comparison = walk.compare(actual, new ConfigCase().from({ expected }));
+comparison.parsed; // true: the actual value is an object or an array
 comparison.leaves(); // the leaf pairs: each side with its own path and value
 comparison.arrays(); // the item pairs of each array
 ```
 
-`arrays()` gives an `ItemPairs` for each array that the walk reached, on either side. An item has its path and its value on its own side. `pairs` holds the pairs that the alignment made, in the order of the expected items. `unpairedStated` and `unpairedExpected` hold the items without a pair, in the order of their side. When one side has no array at the path, each item of the other side has no pair. `expected`, `stated` and `paired` are counts of these lists.
+`arrays()` gives an `ItemPairs` for each array that the walk reached, on either side. An item has its path and its value on its own side. `pairs` holds the pairs that the alignment made, in the order of the expected items. `unpairedActual` and `unpairedExpected` hold the items without a pair, in the order of their side. When one side has no array at the path, each item of the other side has no pair. `expected`, `actual` and `paired` are counts of these lists.
 
 ```ts
 const [offers] = comparison.arrays();
-offers.unpairedStated; // [{ path: $.offers[2], value: the stated offer }]: a stated offer without a pair
+offers.unpairedActual; // [{ path: $.offers[2], value: the actual offer }]: an actual offer without a pair
 ```
 
-A stated value that is not an object or an array is unparsed. It has no stated leaves. null is a leaf.
+An actual value that is not an object or an array is unparsed. It has no actual leaves. null is a leaf.
 
-`compare` reads the stated value itself:
+`compare` reads the actual value itself:
 
 - It reads a text as `json.loads` reads it. A text that is not JSON stays a text, so it is unparsed.
 - It keeps a `JsonValue` as it is. Give a text that you already parsed as `new JsonValue(text)`.
@@ -107,20 +107,20 @@ A stated value that is not an object or an array is unparsed. It has no stated l
 
 A scorer gives a `Ratio` for one comparison. A scorer keeps no result, so one scorer scores any number of records.
 
-`Precision`, `Recall` and `F1` read the counts of a `Matches`: the hits, the stated and the expected.
+`Precision`, `Recall` and `F1` read the counts of a `Matches`: the hits, the actual and the expected.
 
-| Matches        | Hits                                      | Stated            | Expected            |
+| Matches        | Hits                                      | Actual            | Expected            |
 | -------------- | ----------------------------------------- | ----------------- | ------------------- |
-| `PathMatches`  | the leaf pairs with a value on both sides | the stated leaves | the expected leaves |
-| `ValueMatches` | the leaf pairs whose two values agree     | the stated leaves | the expected leaves |
-| `ItemMatches`  | the item pairs                            | the stated items  | the expected items  |
+| `PathMatches`  | the leaf pairs with a value on both sides | the actual leaves | the expected leaves |
+| `ValueMatches` | the leaf pairs whose two values agree     | the actual leaves | the expected leaves |
+| `ItemMatches`  | the item pairs                            | the actual items  | the expected items  |
 
 ```ts
 import { F1, Precision, Recall } from '@zukhruf/evals';
 import { PathMatches, ValueMatches } from '@zukhruf/evals/structured';
 
 new Recall(new ValueMatches()).score(comparison); // Ratio { part: 2, whole: 3 }: 2 right of 3 expected
-new Precision(new PathMatches()).score(comparison); // Ratio { part: 3, whole: 4 }: 3 present of 4 stated
+new Precision(new PathMatches()).score(comparison); // Ratio { part: 3, whole: 4 }: 3 present of 4 actual
 new F1(new ValueMatches()).score(comparison); // a ratio { part: 4, whole: 7 }, with the value 4 / 7
 ```
 
@@ -128,23 +128,23 @@ new F1(new ValueMatches()).score(comparison); // a ratio { part: 4, whole: 7 }, 
 
 A leaf has no value when its key is absent. A spec with `nullIsMissing: true` also reads a null as no value, on both sides, for `ValueMatches`, `PathMatches`, `TokenF1`, `TypePrecision`, the gate `AllMatched` and the alignment that pairs the items:
 
-| Expected | Stated         | Counts                        |
+| Expected | Actual         | Counts                        |
 | -------- | -------------- | ----------------------------- |
-| value    | the same value | expected, stated, path, value |
-| value    | another value  | expected, stated, path        |
+| value    | the same value | expected, actual, path, value |
+| value    | another value  | expected, actual, path        |
 | value    | no value       | expected                      |
-| no value | value          | stated                        |
+| no value | value          | actual                        |
 | no value | no value       | nothing                       |
 
-The ratio of `F1` has the part 2 × hits and the whole stated + expected, so many F1 ratios add up to the micro F1. Its form gives its value (ADR 0003). The default form, `CountsForm`, gives part / whole, as scikit-learn does. `new F1(matches, { form: new PrecisionRecallForm() })` gives 0 with no hits, else 2·p·r/(p + r), the arithmetic of SOB's evaluate.py. That value can differ from part / whole in the last bit.
+The ratio of `F1` has the part 2 × hits and the whole actual + expected, so many F1 ratios add up to the micro F1. Its form gives its value (ADR 0003). The default form, `CountsForm`, gives part / whole, as scikit-learn does. `new F1(matches, { form: new PrecisionRecallForm() })` gives 0 with no hits, else 2·p·r/(p + r), the arithmetic of SOB's evaluate.py. That value can differ from part / whole in the last bit.
 
 The other scorers:
 
 | Scorer              | Ratio for one comparison                                                                                                                                                                                                                                                                                                                   |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `TokenF1`           | the sum of the token F1 of each expected leaf and its stated value, over the expected leaves. `whenNoWords` is the value of a leaf where neither value has a word, and `absentAs` is the stated value of a leaf with no stated side.                                                                                                       |
-| `TypePrecision`     | the stated leaves whose type the schema allows at their path, over the stated leaves, by the rules of the draft of the schema (ADR 0008 for draft 7). It has no gate.                                                                                                                                                                      |
-| `RequiredKeyRecall` | the required paths of the schema that the stated value has, over the required paths. It reads `properties` and `items` only, as SOB does. SOB requires the keys of an item also of an array with no item, so `{ offers: [] }` lacks them; with `statedItemsOnly` they are required only under an array where the stated value has an item. |
+| `TokenF1`           | the sum of the token F1 of each expected leaf and its actual value, over the expected leaves. `whenNoWords` is the value of a leaf where neither value has a word, and `absentAs` is the actual value of a leaf with no actual side.                                                                                                       |
+| `TypePrecision`     | the actual leaves whose type the schema allows at their path, over the actual leaves, by the rules of the draft of the schema (ADR 0008 for draft 7). It has no gate.                                                                                                                                                                      |
+| `RequiredKeyRecall` | the required paths of the schema that the actual value has, over the required paths. It reads `properties` and `items` only, as SOB does. SOB requires the keys of an item also of an array with no item, so `{ offers: [] }` lacks them; with `actualItemsOnly` they are required only under an array where the actual value has an item. |
 
 `TokenF1` reads words as SQuAD's `normalize_answer` does: lower case, punctuation and the articles a, an and the become spaces, and a word is a run of Python's `\w`. A value that is not text becomes its text as Python's `str()` gives it.
 
@@ -156,14 +156,14 @@ A gate is a scorer whose ratio is 1 of 1 or 0 of 1. A gate extends `Gate` (Templ
 
 | Gate               | Holds when                                                                      |
 | ------------------ | ------------------------------------------------------------------------------- |
-| `ParseSuccess`     | the stated value is an object or an array                                       |
+| `ParseSuccess`     | the actual value is an object or an array                                       |
 | `ValidSchema`      | the schema of the case is a valid schema of its draft                           |
-| `SchemaCompliance` | the stated value is parsed and agrees with a valid schema                       |
+| `SchemaCompliance` | the actual value is parsed and agrees with a valid schema                       |
 | `ExactMatch`       | its canonical JSON (sorted keys) equals that of the expected value              |
 | `AtLeast`          | `new AtLeast(scorer, threshold)`: the value of the scorer reaches the threshold |
 | `AllMatched`       | every leaf pair agrees and every item has a pair                                |
 
-`new Penalized(scorer, ...gates)` multiplies the part of the ratio by each gate, for each record (Decorator). The whole stays. So an invalid record keeps its expected values in the denominator of recall and its stated values in the denominator of precision:
+`new Penalized(scorer, ...gates)` multiplies the part of the ratio by each gate, for each record (Decorator). The whole stays. So an invalid record keeps its expected values in the denominator of recall and its actual values in the denominator of precision:
 
 ```ts
 const valid = new SchemaCompliance();
@@ -219,7 +219,7 @@ The validator is cfworker's. The validator and `SchemaTypeWalk` read the schema 
 
 ## Score a record with a scorer set
 
-A `ScorerSet` of the core holds labelled scorers and gives a `Scorecard`. Its comparer compares the stated value with the case once, and each scorer reads that comparison. In this subpath, the comparer is `new TreeWalk(spec)`. The comparer is required: the core has no default comparer, because it cannot know a family.
+A `ScorerSet` of the core holds labelled scorers and gives a `Scorecard`. Its comparer compares the actual value with the case once, and each scorer reads that comparison. In this subpath, the comparer is `new TreeWalk(spec)`. The comparer is required: the core has no default comparer, because it cannot know a family.
 
 ```ts
 import { F1, Penalized, Precision, Recall, ScorerSet } from '@zukhruf/evals';
@@ -246,7 +246,7 @@ export const offerScorer = new ScorerSet(
   { comparer: new TreeWalk(offerSpec) },
 );
 
-const scorecard = offerScorer.score(stated, testCase);
+const scorecard = offerScorer.score(actual, testCase);
 scorecard.passed; // true when each gate holds
 scorecard.reason; // the explanations of the gates that fail
 scorecard.ratios.get('recall'); // Ratio { part: 2, whole: 3 }
@@ -626,6 +626,9 @@ bootstrap.interval(run, 'truth'); // { low, high, resamples, nResamples }, or un
 - [ADR 0011: one comparison core: the alignment of each array is a Strategy, and SOB is a configuration in its caller](adr/structured/0011-one-comparison-core-alignment-per-array-and-sob-is-a-configuration.md)
 - [ADR 0012: a penalty multiplies the part of a ratio, and the caller scores each subset with its own scorers](adr/structured/0012-a-penalty-multiplies-the-part-of-a-ratio-and-the-caller-scores-each-subset-with-its-own-scorers.md)
 - [ADR 0013: a scorer assertion reaches promptfoo as a file reference to a function of its assertion module](adr/structured/0013-a-scorer-assertion-reaches-promptfoo-as-a-file-reference-to-a-function-of-its-assertion-module.md)
+- [ADR 0014: field errors have five classes, and the field diff pairs items as the scorer pairs them](adr/structured/0014-field-errors-have-five-classes-and-the-field-diff-pairs-items-as-the-scorer-pairs-them.md)
+- [ADR 0015: the null rule is a setting of the comparison, so the alignment and every scorer read null alike](adr/structured/0015-the-null-rule-is-a-setting-of-the-comparison-so-the-alignment-and-every-scorer-read-null-alike.md)
+- [ADR 0016: the two sides of a comparison are actual and expected](adr/structured/0016-the-two-sides-of-a-comparison-are-actual-and-expected.md)
 
 ## Development
 

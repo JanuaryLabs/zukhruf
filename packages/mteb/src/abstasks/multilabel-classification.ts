@@ -202,7 +202,7 @@ export abstract class AbsTaskMultilabelClassification extends ClassificationTask
     return {
       accuracy,
       lrap: labelRankingAveragePrecisionScore(yTest, yPred),
-      f1: ClassCounts.ofIndicators({ expected: yTest, stated: yPred }).fBeta({
+      f1: ClassCounts.ofIndicators({ expected: yTest, actual: yPred }).fBeta({
         beta: 1,
         average: new MacroAverage(),
       }),

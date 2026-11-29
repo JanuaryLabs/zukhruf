@@ -99,14 +99,14 @@ test('a schema read as draft 7 by the caller ignores prefixItems and the keyword
     },
     $defs: { text: { type: 'string' } },
   };
-  const stated = { xs: [1, 2], a: 'x' };
+  const actual = { xs: [1, 2], a: 'x' };
   const draft7 = new TextVarsCase({
     schema: (value) => new JsonSchema(value, { draft: '7' }),
   });
 
-  const forced = scorer.score(stated, draft7.from({ expected: '{}', schema }));
+  const forced = scorer.score(actual, draft7.from({ expected: '{}', schema }));
   const own = scorer.score(
-    stated,
+    actual,
     new TextVarsCase().from({ expected: '{}', schema }),
   );
 
@@ -189,7 +189,7 @@ test('a format is an annotation: a value that breaks its format agrees with the 
     definitions: { u: { type: 'string', format: 'uri' } },
     patternProperties: { '^u': { $ref: '#/definitions/u' } },
   };
-  const stated = { d: 'nope', e: 'nope', xs: ['nope'], u: 'nope' };
+  const actual = { d: 'nope', e: 'nope', xs: ['nope'], u: 'nope' };
 
   const values = [
     new JsonSchema(JsonValue.from(latest)),
@@ -197,7 +197,7 @@ test('a format is an annotation: a value that breaks its format agrees with the 
   ].map(
     (schema) =>
       scorer
-        .score(stated, new ConfigCase({ schema }).from({ expected: {} }))
+        .score(actual, new ConfigCase({ schema }).from({ expected: {} }))
         .ratios.get('valid')?.value,
   );
 

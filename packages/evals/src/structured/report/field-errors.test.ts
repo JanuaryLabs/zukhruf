@@ -118,7 +118,7 @@ void test.each(
       row: ['$.offers items', '0', '0', '0', '1', '0'],
     },
     {
-      name: 'spurious when a stated item has no pair',
+      name: 'spurious when an actual item has no pair',
       expected: [],
       answer: [{ kind: 'credit', amount: 1 }],
       row: ['$.offers items', '0', '0', '0', '0', '1'],
@@ -193,7 +193,7 @@ test('a failed sample is the answer null, so each of its expected leaves and ite
   ]);
 });
 
-test("with the comparison's nullIsMissing, as offers scores, a stated null is no value, so its expected leaf is missed, not incorrect", () => {
+test("with the comparison's nullIsMissing, as offers scores, an actual null is no value, so its expected leaf is missed, not incorrect", () => {
   const samples = [answered('a', { name: 'Acme' }, { name: null })];
 
   const asValue = new FieldErrors(new RunLog(info, samples), {
@@ -208,8 +208,8 @@ test("with the comparison's nullIsMissing, as offers scores, a stated null is no
 });
 
 // A label writes a filler null where an offer of its kind has no such value,
-// so two nulls must not pair a stated offer with a label of another kind.
-test("with the comparison's nullIsMissing, the kind of a stated discount is correct against the discount label, not incorrect against a support label it shares only filler nulls with", () => {
+// so two nulls must not pair an actual offer with a label of another kind.
+test("with the comparison's nullIsMissing, the kind of an actual discount is correct against the discount label, not incorrect against a support label it shares only filler nulls with", () => {
   const samples = [
     answered(
       'a',

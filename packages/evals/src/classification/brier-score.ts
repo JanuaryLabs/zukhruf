@@ -8,7 +8,7 @@ import type { ProbabilityComparison } from './probability-comparison.ts';
 
 // scikit-learn 1.9.1's brier_score_loss. For one answer, the sum over the
 // classes of (1 when the class is the expected label, else 0, minus the
-// stated probability) squared, with numpy's pairwise sum over the classes in
+// actual probability) squared, with numpy's pairwise sum over the classes in
 // their sorted order; times 0.5 for two classes. With a positive label, the
 // answer gives the probability p of that label only, and the two classes are
 // 1 - p and p, as scikit-learn reads a one-dimensional y_proba; the form

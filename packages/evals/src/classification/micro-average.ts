@@ -12,7 +12,7 @@ export class MicroAverage implements Average {
     return score(
       new Counts({
         hits: total(({ hits }) => hits),
-        stated: total(({ stated }) => stated),
+        actual: total(({ actual }) => actual),
         expected: total(({ expected }) => expected),
       }),
     );

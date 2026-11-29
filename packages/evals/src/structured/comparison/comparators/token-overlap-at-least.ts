@@ -26,8 +26,8 @@ export class TokenOverlapAtLeast extends TypedComparator<string> {
     return typeof value === 'string';
   }
 
-  protected compare(stated: string, expected: string): boolean {
-    const counts = BagOfWords.of(expected).shared(BagOfWords.of(stated));
+  protected compare(actual: string, expected: string): boolean {
+    const counts = BagOfWords.of(expected).shared(BagOfWords.of(actual));
     return this.#form.of(counts, 1) >= this.#threshold;
   }
 }

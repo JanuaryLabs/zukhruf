@@ -8,13 +8,13 @@ export abstract class TypedComparator<
 > implements Comparator {
   protected abstract accepts(value: LeafValue): value is T;
 
-  protected abstract compare(stated: T, expected: T): boolean;
+  protected abstract compare(actual: T, expected: T): boolean;
 
-  agrees(stated: LeafValue, expected: LeafValue): boolean {
+  agrees(actual: LeafValue, expected: LeafValue): boolean {
     return (
-      this.accepts(stated) &&
+      this.accepts(actual) &&
       this.accepts(expected) &&
-      this.compare(stated, expected)
+      this.compare(actual, expected)
     );
   }
 }

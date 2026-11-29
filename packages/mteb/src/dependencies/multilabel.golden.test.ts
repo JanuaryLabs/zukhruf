@@ -126,7 +126,7 @@ void test.each(expected.metrics, (testCase) =>
   test(`accuracy, macro F1, LRAP and MTEB's hamming score of label indicator matrices equal Python's to the last bit: ${testCase.case}`, () => {
     const { y_true: yTrue, y_pred: yPred } = testCase;
 
-    const counts = ClassCounts.ofIndicators({ expected: yTrue, stated: yPred });
+    const counts = ClassCounts.ofIndicators({ expected: yTrue, actual: yPred });
 
     const scores = {
       accuracy: counts.accuracy(),

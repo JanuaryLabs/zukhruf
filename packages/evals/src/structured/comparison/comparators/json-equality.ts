@@ -5,12 +5,12 @@ import type { LeafValue } from '../leaf-pair.ts';
 // 4.2.2): the same type and the same value. A number is one type, so the int
 // 1 agrees with the float 1.0, exactly; true does not agree with 1.
 export class JsonEquality implements Comparator {
-  agrees(stated: LeafValue, expected: LeafValue): boolean {
-    if (typeof stated === 'bigint' && typeof expected === 'number')
-      return JsonEquality.#intIsFloat(stated, expected);
-    if (typeof stated === 'number' && typeof expected === 'bigint')
-      return JsonEquality.#intIsFloat(expected, stated);
-    return stated === expected;
+  agrees(actual: LeafValue, expected: LeafValue): boolean {
+    if (typeof actual === 'bigint' && typeof expected === 'number')
+      return JsonEquality.#intIsFloat(actual, expected);
+    if (typeof actual === 'number' && typeof expected === 'bigint')
+      return JsonEquality.#intIsFloat(expected, actual);
+    return actual === expected;
   }
 
   // An int equals a float when the float is integral and has the same value,

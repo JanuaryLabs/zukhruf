@@ -202,7 +202,7 @@ test('Penalized throws a RangeError for a factor above 1, below 0 or NaN, so a p
 });
 
 test('Penalized multiplies the part by each factor in the order of its arguments and keeps the whole, as evaluate.py multiplies raw × hardening × coverage_gate', () => {
-  // Path F1 4 hits of 7 stated and 6 expected: 0.6153846153846153. Its
+  // Path F1 4 hits of 7 actual and 6 expected: 0.6153846153846153. Its
   // factors are 0.46752867265687764 for the target 0.9 and
   // 0.7728535201062673 for 0.7, and the recall of the values is 2 of 6.
   const keys = new SampleAveraged(

@@ -10,7 +10,7 @@ type JsonType =
 
 type SchemaObject = Readonly<Record<string, unknown>>;
 
-// The types that a JSON Schema allows for the value at a path of a stated
+// The types that a JSON Schema allows for the value at a path of an actual
 // value, such as offers, 0, value, amount, by the rules of the draft that
 // reads the schema. The walk reads the schema as JSON.parse gives it:
 // properties, patternProperties and additionalProperties for a name; for an
@@ -239,10 +239,10 @@ export class SchemaTypeWalk {
     );
   }
 
-  // The draft 7 type of a stated value or of a value in the schema: an int,
+  // The draft 7 type of an actual value or of a value in the schema: an int,
   // or a float with a zero fraction such as 1.0, is an integer (validation
   // section 6.1.1), though Python reads 1.0 as a float (ADR 0008). An object
-  // is a Map of a stated value, or an object of the schema.
+  // is a Map of an actual value, or an object of the schema.
   static #typeOf(value: unknown): JsonType {
     if (value === null) return 'null';
     if (Array.isArray(value)) return 'array';

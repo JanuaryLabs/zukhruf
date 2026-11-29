@@ -46,16 +46,16 @@ test('ShortfallPenalty gives min(1, (value / target) ** power) with the bits of 
   const testCase = new ConfigCase().from({
     expected: { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 },
   });
-  // The path F1 of each stated value: 1, 0, 0.5 (3 hits of 6 stated and 6
-  // expected) and 0.6153846153846153 (4 hits of 7 stated).
-  const stated = [
+  // The path F1 of each actual value: 1, 0, 0.5 (3 hits of 6 actual and 6
+  // expected) and 0.6153846153846153 (4 hits of 7 actual).
+  const actual = [
     { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 },
     { g: 7 },
     { a: 1, b: 2, c: 3, g: 7, h: 8, i: 9 },
     { a: 1, b: 2, c: 3, d: 4, g: 7, h: 8, i: 9 },
   ];
 
-  const factors = stated.map((value) => {
+  const factors = actual.map((value) => {
     const scorecard = scorer.score(value, testCase);
     return ['coverage', 'atTarget', 'cubed'].map(
       (name) => scorecard.ratios.get(name)?.value,

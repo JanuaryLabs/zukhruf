@@ -43,7 +43,7 @@ export function scores(
   const counts = ClassCounts.of({
     labels: [NOT_RELEVANT, RELEVANT],
     expected: relevant.map(Number),
-    stated: accepted.map(Number),
+    actual: accepted.map(Number),
   });
   const matrix = counts.confusionMatrix();
   const tp = matrix.count(RELEVANT, RELEVANT);
