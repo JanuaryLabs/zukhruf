@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
-import { type ChildProcess, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fsPromises, { mkdir, readdir, rm } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import type { Socket } from 'node:net';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import type { TestContext } from 'node:test';
 import { setImmediate, setTimeout } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -18,6 +16,7 @@ import { Latch, type WallClock, delay, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { NoServerError, PipeAddress } from '@zukhruf/pipes';
+import { Command, type Process } from '@zukhruf/process';
 import { NotificationsThread } from '@zukhruf/sqlite-notify/thread';
 import { open } from '@zukhruf/sqlite-open';
 import {
@@ -63,7 +62,8 @@ const queue = 'echo.r1';
 const TOUCH_INTERVAL_MS = 5_000;
 
 // A host: a program that builds PoolWorkers of the "echo" kind on the store
-// of argv[1], with the settings of argv[2], and reports to the test over IPC.
+// of argv[1], with the settings of argv[2], and reports to the test on JSON
+// lines of stdout; the test sends its commands on lines of stdin.
 // Its workers live in the host: run reports the job and answers with the
 // host's pid after input.ms, throws input.fail, and never answers in the host
 // whose pid is input.hangIn. A worker of a host with closeHangs never ends
@@ -72,11 +72,15 @@ const TOUCH_INTERVAL_MS = 5_000;
 // the kind, runs that input (or only starts it, with settings.start), and
 // reports once it sent the job.
 const host = `
+import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Fixed, NoEviction, Parallel, Pool, PoolWorkers, WorkerKind } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
 
 const [store, json] = process.argv.slice(1);
 const settings = JSON.parse(json);
+const report = (value) =>
+  new Promise((resolve) => process.stdout.write(JSON.stringify(value) + '\\n', resolve));
+const commands = createInterface({ input: process.stdin });
 
 if (settings.call) {
   const pool = new Pool({
@@ -86,13 +90,13 @@ if (settings.call) {
   });
   if (settings.start) await pool.start(settings.call);
   else void pool.run(settings.call).catch(() => {});
-  process.send({ called: true });
+  void report({ called: true });
   setInterval(() => {}, 60_000);
   // "block" stops the event loop, as a busy program does: no JS runs, so no
   // SQLite transaction is open, and the kernel queues the connects.
-  process.on('message', (message) => {
-    if (message === 'block')
-      process.send({ blocking: true }, () =>
+  commands.on('line', (command) => {
+    if (command === 'block')
+      void report({ blocking: true }).then(() =>
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600_000),
       );
   });
@@ -101,7 +105,7 @@ if (settings.call) {
 class HostWorker {
   #exit = Promise.withResolvers();
   async run(input) {
-    process.send({ started: input.id });
+    void report({ started: input.id });
     if (input.hangIn === process.pid) await new Promise(() => {});
     if (input.fail) throw new Error(input.fail);
     await sleep(input.ms ?? 0);
@@ -122,7 +126,7 @@ try {
     store,
     clock: globalThis,
     create: () => {
-      process.send({ created: true });
+      void report({ created: true });
       return new HostWorker();
     },
     size: new Fixed(settings.workers),
@@ -130,14 +134,17 @@ try {
     eviction: new NoEviction(),
   });
 } catch (error) {
-  process.send({ refused: error.name });
+  await report({ refused: error.name });
   process.exit(1);
 }
-process.send({ constructed: true });
-process.once('message', async () => {
+void report({ constructed: true });
+commands.once('line', async () => {
+  // The host reads no more commands, so stdin keeps it alive no longer.
+  commands.close();
+  process.stdin.destroy();
   await workers[Symbol.asyncDispose]();
   if (settings.linger) setInterval(() => {}, 60_000);
-  process.send({ disposed: true });
+  void report({ disposed: true });
 });
 }
 `;
@@ -151,87 +158,84 @@ type Report =
   | { called: true }
   | { blocking: true };
 
-/** A host process; its disposal kills it when it still runs. */
+/** A host process and its reports; its disposal stops it when it still runs. */
 class Host implements AsyncDisposable {
   readonly reports: Report[] = [];
-  readonly #child: ChildProcess;
-  readonly #exit = new Latch<number | null>();
+  readonly process: Process<'pipe', 'pipe', 'inherit'>;
 
-  constructor(
-    store: string,
-    settings: {
-      workers: number;
-      retryLimit: number;
-      policy?: 'standard' | 'exclusive';
-      linger?: boolean;
-      closeHangs?: boolean;
-      call?: { id: string };
-      start?: boolean;
-    },
-    cwd?: string,
-  ) {
-    this.#child = spawn(
-      process.execPath,
-      [
-        '--no-warnings',
-        // No --input-type: the threads of the store take the host's flags,
-        // and Node refuses --input-type in a thread. The import syntax makes
-        // the script a module.
-        '--eval',
-        host,
-        store,
-        JSON.stringify(settings),
-      ],
-      { cwd, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
-    );
-    this.#child.on('message', (report: Report) => this.reports.push(report));
-    this.#child.once('close', (code: number | null) => this.#exit.open(code));
+  constructor(started: Process<'pipe', 'pipe', 'inherit'>) {
+    this.process = started;
+    void this.#record();
   }
 
-  /** Resolves with the exit code once the process ended, or null after a signal. */
-  closed(): Promise<number | null> {
-    return this.#exit.wait();
-  }
-
-  get pid(): number {
-    return this.#child.pid!;
-  }
-
-  get running(): boolean {
-    return this.#child.exitCode === null && this.#child.signalCode === null;
-  }
-
-  /** Resolves with the first report that matches, as soon as it arrives. */
-  async report(
-    match: (report: Report) => boolean,
-    { signal }: { signal: AbortSignal },
-  ): Promise<Report> {
-    const found = this.reports.find(match);
-    if (found) return found;
-    const arrived = Promise.withResolvers<Report>();
-    const listener = (report: Report) => {
-      if (match(report)) arrived.resolve(report);
-    };
-    this.#child.on('message', listener);
-    try {
-      return await untilAborted(arrived.promise, signal);
-    } finally {
-      this.#child.off('message', listener);
+  async #record(): Promise<void> {
+    for await (const line of this.process.lines()) {
+      const report: Report = JSON.parse(line);
+      this.reports.push(report);
     }
   }
 
-  send(message: string): void {
-    this.#child.send(message);
+  /** Resolves with the first report that matches, as soon as it arrives. */
+  report(
+    match: (report: Report) => boolean,
+    { signal }: { signal: AbortSignal },
+  ): Promise<Report> {
+    return untilAborted(this.#first(match), signal);
   }
 
-  kill(): void {
-    this.#child.kill('SIGKILL');
+  async #first(match: (report: Report) => boolean): Promise<Report> {
+    for await (const line of this.process.lines()) {
+      const report: Report = JSON.parse(line);
+      if (match(report)) return report;
+    }
+    throw new Error(
+      `The host ended (${JSON.stringify(await this.process.ended)}) before the report`,
+    );
+  }
+
+  send(command: string): void {
+    this.process.stdin.write(`${command}\n`);
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
-    if (this.running) this.kill();
-    await this.closed();
+    await this.process[Symbol.asyncDispose]();
   }
+}
+
+/** Starts a host on `store` with `settings`, and resolves once it runs. */
+async function startHost(
+  store: string,
+  settings: {
+    workers: number;
+    retryLimit: number;
+    policy?: 'standard' | 'exclusive';
+    linger?: boolean;
+    closeHangs?: boolean;
+    call?: { id: string };
+    start?: boolean;
+  },
+  cwd?: string,
+): Promise<Host> {
+  const command = new Command(
+    process.execPath,
+    [
+      '--no-warnings',
+      // No --input-type: the threads of the store take the host's flags,
+      // and Node refuses --input-type in a thread. The import syntax makes
+      // the script a module.
+      '--eval',
+      host,
+      store,
+      JSON.stringify(settings),
+    ],
+    {
+      name: 'host',
+      env: process.env,
+      clock: globalThis,
+      ...(cwd !== undefined && { cwd }),
+    },
+  );
+  return new Host(await command.start({ stdin: 'pipe', stderr: 'inherit' }));
 }
 
 /** The kind that each host builds, as the host program does, for a Pool of the test. */
@@ -270,7 +274,7 @@ const constructed = (report: Report) => 'constructed' in report;
 describe('PoolWorkers', { concurrency: true }, () => {
   test('a host whose store is a postgres:// address is refused and opens no file', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
-    await using refused = new Host(
+    await using refused = await startHost(
       'postgres://localhost/pool',
       { workers: 1, retryLimit: 0 },
       folder.path,
@@ -281,7 +285,7 @@ describe('PoolWorkers', { concurrency: true }, () => {
     });
 
     assert.deepEqual(report, { refused: 'TypeError' });
-    assert.equal(await refused.closed(), 1);
+    assert.equal((await refused.process.ended).exitCode, 1);
     assert.deepEqual(await readdir(folder.path, { recursive: true }), []);
   });
 
@@ -314,9 +318,12 @@ describe('PoolWorkers', { concurrency: true }, () => {
     const store = join(folder.path, 'store.sqlite');
     // Disposed after the hosts, so it removes the pipe of the last owner.
     await using _successor = succeedLastOwner(store);
-    await using owner = new Host(store, { workers: 2, retryLimit: 0 });
+    await using owner = await startHost(store, { workers: 2, retryLimit: 0 });
     await owner.report(owns, { signal: t.signal });
-    await using standby = new Host(store, { workers: 2, retryLimit: 0 });
+    await using standby = await startHost(store, {
+      workers: 2,
+      retryLimit: 0,
+    });
     await standby.report(constructed, { signal: t.signal });
     await using pool = new Pool({
       kind: hostKind({ retryLimit: 0 }),
@@ -331,7 +338,7 @@ describe('PoolWorkers', { concurrency: true }, () => {
 
     assert.deepEqual(
       outputs,
-      ids.map((id) => ({ host: owner.pid, id })),
+      ids.map((id) => ({ host: owner.process.pid, id })),
     );
     assert.deepEqual(standby.reports, [{ constructed: true }]);
   });
@@ -341,7 +348,7 @@ describe('PoolWorkers', { concurrency: true }, () => {
     const store = join(folder.path, 'store.sqlite');
     // Disposed after the hosts, so it removes the pipe of the last owner.
     await using _successor = succeedLastOwner(store);
-    await using owner = new Host(store, {
+    await using owner = await startHost(store, {
       workers: 1,
       retryLimit: 3,
       policy: 'exclusive',
@@ -368,7 +375,7 @@ describe('PoolWorkers', { concurrency: true }, () => {
     const store = join(folder.path, 'store.sqlite');
     // Disposed after the hosts, so it removes the pipe of the last owner.
     await using _successor = succeedLastOwner(store);
-    await using owner = new Host(store, { workers: 2, retryLimit: 0 });
+    await using owner = await startHost(store, { workers: 2, retryLimit: 0 });
     await owner.report(owns, { signal: t.signal });
     await using pool = new Pool({
       kind: hostKind({ retryLimit: 0 }),
@@ -383,7 +390,7 @@ describe('PoolWorkers', { concurrency: true }, () => {
 
     assert.deepEqual(done, {
       status: 'fulfilled',
-      value: { host: owner.pid, id: 'done' },
+      value: { host: owner.process.pid, id: 'done' },
     });
     assert.equal(broken.status, 'rejected');
     assert.ok(broken.reason instanceof JobFailedError);
@@ -395,7 +402,7 @@ describe('PoolWorkers', { concurrency: true }, () => {
     const store = join(folder.path, 'store.sqlite');
     // Disposed after the hosts, so it removes the pipe of the last owner.
     await using _successor = succeedLastOwner(store);
-    await using owner = new Host(store, { workers: 2, retryLimit: 0 });
+    await using owner = await startHost(store, { workers: 2, retryLimit: 0 });
     await owner.report(owns, { signal: t.signal });
     await using pool = new Pool({
       kind: hostKind({ retryLimit: 0 }),
@@ -437,24 +444,30 @@ describe('PoolWorkers', { concurrency: true }, () => {
     const store = join(folder.path, 'store.sqlite');
     // Disposed after the hosts, so it removes the pipe of the last owner.
     await using _successor = succeedLastOwner(store);
-    await using owner = new Host(store, { workers: 1, retryLimit: 1 });
+    await using owner = await startHost(store, { workers: 1, retryLimit: 1 });
     await owner.report(owns, { signal: t.signal });
-    await using standby = new Host(store, { workers: 1, retryLimit: 1 });
+    await using standby = await startHost(store, {
+      workers: 1,
+      retryLimit: 1,
+    });
     await standby.report(constructed, { signal: t.signal });
     await using pool = new Pool({
       kind: hostKind({ retryLimit: 1 }),
       store,
       clock: globalThis,
     });
-    const held = await pool.start({ id: 'held', hangIn: owner.pid });
+    const held = await pool.start({ id: 'held', hangIn: owner.process.pid });
     await owner.report((report) => 'started' in report, { signal: t.signal });
 
-    owner.kill();
-    await owner.closed();
+    owner.process.signal('SIGKILL');
+    await owner.process.ended;
 
     // The job comes back by its heartbeat of 10 s, found by a supervise and
     // monitor pass each second: the defaults of 60 s miss this bound.
-    assert.deepEqual(await held.result(), { host: standby.pid, id: 'held' });
+    assert.deepEqual(await held.result(), {
+      host: standby.process.pid,
+      id: 'held',
+    });
   });
 
   test('an owner that disposes finishes its running job, then resigns while its process lives', async (t) => {
@@ -462,13 +475,16 @@ describe('PoolWorkers', { concurrency: true }, () => {
     const store = join(folder.path, 'store.sqlite');
     // Disposed after the hosts, so it removes the pipe of the last owner.
     await using _successor = succeedLastOwner(store);
-    await using owner = new Host(store, {
+    await using owner = await startHost(store, {
       workers: 1,
       retryLimit: 0,
       linger: true,
     });
     await owner.report(owns, { signal: t.signal });
-    await using standby = new Host(store, { workers: 1, retryLimit: 0 });
+    await using standby = await startHost(store, {
+      workers: 1,
+      retryLimit: 0,
+    });
     await standby.report(constructed, { signal: t.signal });
     await using pool = new Pool({
       kind: hostKind({ retryLimit: 0 }),
@@ -482,14 +498,17 @@ describe('PoolWorkers', { concurrency: true }, () => {
     await owner.report((report) => 'disposed' in report, { signal: t.signal });
 
     assert.deepEqual(await pool.run({ id: 'next' }), {
-      host: standby.pid,
+      host: standby.process.pid,
       id: 'next',
     });
     assert.deepEqual(await running.result(), {
-      host: owner.pid,
+      host: owner.process.pid,
       id: 'running',
     });
-    assert.equal(owner.running, true);
+    assert.equal(
+      await Promise.race([owner.process.ended, setImmediate('running')]),
+      'running',
+    );
   });
 
   test('an owner that disposes resigns once its running job ends, before its workers close', async (t) => {
@@ -497,13 +516,16 @@ describe('PoolWorkers', { concurrency: true }, () => {
     const store = join(folder.path, 'store.sqlite');
     // Disposed after the hosts, so it removes the pipe of the last owner.
     await using _successor = succeedLastOwner(store);
-    await using owner = new Host(store, {
+    await using owner = await startHost(store, {
       workers: 1,
       retryLimit: 0,
       closeHangs: true,
     });
     await owner.report(owns, { signal: t.signal });
-    await using standby = new Host(store, { workers: 1, retryLimit: 0 });
+    await using standby = await startHost(store, {
+      workers: 1,
+      retryLimit: 0,
+    });
     await standby.report(constructed, { signal: t.signal });
     await using pool = new Pool({
       kind: hostKind({ retryLimit: 0 }),
@@ -520,11 +542,11 @@ describe('PoolWorkers', { concurrency: true }, () => {
     assert.equal(whenOwned?.state, 'completed');
 
     assert.deepEqual(await pool.run({ id: 'next' }), {
-      host: standby.pid,
+      host: standby.process.pid,
       id: 'next',
     });
     assert.deepEqual(await running.result(), {
-      host: owner.pid,
+      host: owner.process.pid,
       id: 'running',
     });
     assert.equal(
@@ -536,12 +558,15 @@ describe('PoolWorkers', { concurrency: true }, () => {
   test('a host that disposes its PoolWorkers exits by itself', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    await using owner = new Host(store, { workers: 1, retryLimit: 0 });
+    await using owner = await startHost(store, { workers: 1, retryLimit: 0 });
     await owner.report(owns, { signal: t.signal });
 
     owner.send('dispose');
 
-    assert.equal(await untilAborted(owner.closed(), t.signal), 0);
+    assert.equal(
+      (await untilAborted(owner.process.ended, t.signal)).exitCode,
+      0,
+    );
   });
 });
 
@@ -667,7 +692,7 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
     assert.equal(created.length, 3);
     assert.equal(await job, 'during warm-up');
 
-    process.kill(created[1]!.pid, 'SIGKILL');
+    process.kill(await created[1]!.pid(), 'SIGKILL');
     await created[1]!.exited();
     const results = await Promise.all(
       Array.from({ length: 3 }, (_, index) => pool.run(String(index))),
@@ -846,7 +871,7 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
     await using pool = new Pool({ kind: echo(), store, clock: globalThis });
     await workers.ready();
 
-    process.kill(created[0]!.pid, 'SIGKILL');
+    process.kill(await created[0]!.pid(), 'SIGKILL');
     await waitFor(() => assert.equal(created.length, 3), {
       signal: t.signal,
       interval: 10,
@@ -2863,7 +2888,7 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
         second.open();
         await jobs[1]!.result();
 
-        assert.equal(await pool.run('pid'), String(created[1]!.pid));
+        assert.equal(await pool.run('pid'), String(await created[1]!.pid()));
         assert.equal(created.length, 2);
       },
     );
@@ -2891,7 +2916,7 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
       created[0]!.kill();
       await created[0]!.exited();
 
-      assert.equal(await pool.run('pid'), String(created[1]!.pid));
+      assert.equal(await pool.run('pid'), String(await created[1]!.pid()));
       assert.equal(created.length, 2);
     });
 
@@ -2916,7 +2941,7 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
       created[0]!.kill();
       await created[0]!.exited();
 
-      assert.equal(await pool.run('pid'), String(created[1]!.pid));
+      assert.equal(await pool.run('pid'), String(await created[1]!.pid()));
       assert.equal(created.length, 2);
     });
 
@@ -2946,7 +2971,7 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
           interval: 10,
         });
 
-        assert.equal(await pool.run('pid'), String(created[1]!.pid));
+        assert.equal(await pool.run('pid'), String(await created[1]!.pid()));
         assert.equal(created.length, 2);
       } finally {
         created[0]!.release();
@@ -2975,7 +3000,7 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
 
     for (let job = 0; job < 4; job++) {
       await runFor(clock, 500);
-      assert.equal(await pool.run('pid'), String(created[0]!.pid));
+      assert.equal(await pool.run('pid'), String(await created[0]!.pid()));
     }
     await Promise.all([created[1]!.exited(), created[2]!.exited()]);
     assert.deepEqual(owner.stats, {
@@ -4771,15 +4796,15 @@ describe(
       const owner = heldOwner(store, workers, 'standard');
       try {
         await owner.ready();
-        await using caller = new Host(store, {
+        await using caller = await startHost(store, {
           workers: 0,
           retryLimit: 0,
           call: { id: 'gone' },
         });
         await untilRunning(t, workers, 'gone');
 
-        caller.kill();
-        await caller.closed();
+        caller.process.signal('SIGKILL');
+        await caller.process.ended;
 
         await waitFor(() => assert.equal(workers.killed('gone'), true), {
           signal: t.signal,
@@ -4820,7 +4845,7 @@ describe(
         await using sending = await sender(store);
         const busy = await pool.start({ id: 'busy' });
         await untilRunning(t, workers, 'busy');
-        await using caller = new Host(store, {
+        await using caller = await startHost(store, {
           workers: 0,
           retryLimit: 0,
           call: { id: 'late' },
@@ -4832,8 +4857,8 @@ describe(
           { signal: t.signal, interval: 10 },
         );
 
-        caller.kill();
-        await caller.closed();
+        caller.process.signal('SIGKILL');
+        await caller.process.ended;
         workers.answer('busy');
 
         assert.deepEqual(await busy.result(), { id: 'busy' });
@@ -4861,7 +4886,7 @@ describe(
       const owner = heldOwner(store, workers, 'exclusive');
       try {
         await owner.ready();
-        await using caller = new Host(store, {
+        await using caller = await startHost(store, {
           workers: 0,
           retryLimit: 0,
           policy: 'exclusive',
@@ -4869,8 +4894,8 @@ describe(
         });
         await untilRunning(t, workers, 'shared');
 
-        caller.kill();
-        await caller.closed();
+        caller.process.signal('SIGKILL');
+        await caller.process.ended;
         workers.answer('shared');
 
         await using sending = await sender(store);
@@ -4940,7 +4965,7 @@ describe(
       const owner = heldOwner(store, workers, 'standard');
       try {
         await owner.ready();
-        await using starter = new Host(store, {
+        await using starter = await startHost(store, {
           workers: 0,
           retryLimit: 0,
           call: { id: 'started' },
@@ -4948,8 +4973,8 @@ describe(
         });
         await untilRunning(t, workers, 'started');
 
-        starter.kill();
-        await starter.closed();
+        starter.process.signal('SIGKILL');
+        await starter.process.ended;
         workers.answer('started');
 
         await using sending = await sender(store);
@@ -4977,7 +5002,7 @@ describe(
       async (t) => {
         await using folder = await new TemporaryFiles().directory('pool-');
         const store = join(folder.path, 'store.sqlite');
-        await using caller = new Host(store, {
+        await using caller = await startHost(store, {
           workers: 0,
           retryLimit: 0,
           call: { id: 'busy' },
@@ -5067,7 +5092,7 @@ describe(
       async (t) => {
         await using folder = await new TemporaryFiles().directory('pool-');
         const store = join(folder.path, 'store.sqlite');
-        await using caller = new Host(store, {
+        await using caller = await startHost(store, {
           workers: 0,
           retryLimit: 0,
           call: { id: 'stopped' },
@@ -5111,8 +5136,8 @@ describe(
           await owner.ready();
           await untilRunning(t, workers, 'stopped');
 
-          caller.kill();
-          await caller.closed();
+          caller.process.signal('SIGKILL');
+          await caller.process.ended;
 
           // The owner reads the presence at its next touch, 5 s on.
           await waitFor(
@@ -5164,7 +5189,7 @@ describe(
       await using sending = await sender(store);
       {
         // The disposal of a Host kills its program.
-        await using _caller = new Host(store, {
+        await using _caller = await startHost(store, {
           workers: 0,
           retryLimit: 0,
           call: { id: 'killed' },
@@ -5863,29 +5888,36 @@ lines.on('line', (line) => {
 `;
 
 class EchoWorker implements Worker<string, string> {
-  readonly #child = spawn(process.execPath, ['-e', script]);
+  readonly #process = new Latch<Process<'pipe', 'pipe', 'pipe'>>();
   readonly #waiting: ((line: string) => void)[] = [];
-  readonly #exit = new Latch();
   readonly #warm = new Latch<PromiseSettledResult<void>>();
+  // Dead once the pool kills it or its process ends.
+  #phase: 'running' | 'killed' | 'ended' = 'running';
 
   constructor() {
-    createInterface({ input: this.#child.stdout }).on('line', (line) =>
-      this.#waiting.shift()?.(line),
-    );
-    this.#child.once('close', () => this.#exit.open());
+    void new Command(process.execPath, ['-e', script], {
+      name: 'echo worker',
+      env: process.env,
+      clock: globalThis,
+    })
+      .start()
+      .then(async (echo) => {
+        this.#process.open(echo);
+        void echo.ended.then(() => (this.#phase = 'ended'));
+        for await (const line of echo.lines()) this.#waiting.shift()?.(line);
+      });
     this.#next().then(
       () => this.#warm.open({ status: 'fulfilled', value: undefined }),
       (reason: unknown) => this.#warm.open({ status: 'rejected', reason }),
     );
   }
 
-  get pid(): number {
-    return this.#child.pid!;
+  async pid(): Promise<number> {
+    return (await this.#process.wait()).pid;
   }
 
   get dead(): boolean {
-    const child = this.#child;
-    return child.killed || child.exitCode !== null || child.signalCode !== null;
+    return this.#phase !== 'running';
   }
 
   async ready(): Promise<void> {
@@ -5893,39 +5925,45 @@ class EchoWorker implements Worker<string, string> {
     if (warm.status === 'rejected') throw warm.reason;
   }
 
-  exited(): Promise<void> {
-    return this.#exit.wait();
+  async exited(): Promise<void> {
+    await (
+      await this.#process.wait()
+    ).ended;
   }
 
   release(): void {
-    this.#child.stdin.write('go\n');
+    this.#write('go');
   }
 
   fail(): void {
-    this.#child.stdin.write('fail\n');
+    this.#write('fail');
   }
 
   run(text: string): Promise<string> {
-    this.#child.stdin.write(`${text}\n`);
+    this.#write(text);
     return this.#next();
+  }
+
+  #write(line: string): void {
+    void this.#process.wait().then((echo) => echo.stdin.write(`${line}\n`));
   }
 
   #next(): Promise<string> {
     return new Promise((resolve, reject) => {
       this.#waiting.push(resolve);
-      void this.#exit
-        .wait()
-        .then(() => reject(new Error('Echo worker exited')));
+      void this.exited().then(() => reject(new Error('Echo worker exited')));
     });
   }
 
   kill(): void {
-    this.#child.kill();
+    if (this.#phase === 'running') this.#phase = 'killed';
+    void this.#process.wait().then((echo) => echo.signal('SIGTERM'));
   }
 
   async close(): Promise<void> {
-    this.#child.stdin.end();
-    await this.#exit.wait();
+    const echo = await this.#process.wait();
+    echo.stdin.end();
+    await echo.ended;
   }
 }
 
@@ -6007,7 +6045,7 @@ class Pid extends EchoWorker {
 
   override async run(text: string): Promise<string> {
     await this.#holds[text]?.wait();
-    return text === 'pid' ? String(this.pid) : super.run(text);
+    return text === 'pid' ? String(await this.pid()) : super.run(text);
   }
 }
 
