@@ -21,8 +21,8 @@ export class ParentPortConnection<
   }
 
   /** `postMessage` throws a `DataCloneError` for a value that it cannot clone, and sends nothing. */
-  send(message: Outgoing): Promise<void> {
-    this.#port.postMessage(this.envelope.wrap(message));
+  protected deliver(envelope: Record<string, unknown>): Promise<void> {
+    this.#port.postMessage(envelope);
     return Promise.resolve();
   }
 
@@ -34,9 +34,5 @@ export class ParentPortConnection<
 
   unref() {
     this.stopListening();
-  }
-
-  async close() {
-    this.unref();
   }
 }

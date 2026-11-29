@@ -11,6 +11,10 @@ export interface ConnectionEvents {
  * A message channel to one peer. Adapters wrap IPC channels and sockets.
  * Subscribe in the task that receives the connection: a message that arrives
  * while nobody listens is not kept.
+ *
+ * A connection is one-shot: it lasts from its making to its loss or to its
+ * `close()`, and nothing opens it again. A replacement is another connection,
+ * which a `Connector` makes (rpc ADR 0006).
  */
 export interface Connection<Outgoing> extends EventEmitter<ConnectionEvents> {
   /**
@@ -26,6 +30,10 @@ export interface Connection<Outgoing> extends EventEmitter<ConnectionEvents> {
   ref(): void;
   /** Lets the process exit; messages and closure are still reported while it runs. */
   unref(): void;
-  /** Resolves once this end let the connection go. */
+  /**
+   * Resolves once this end let the connection go, for good: from then on,
+   * `send` rejects with `ConnectionClosedError` and sends nothing, no message
+   * is emitted, and `ref` does nothing.
+   */
   close(): Promise<void>;
 }

@@ -25,15 +25,20 @@ export interface SupervisorEvents {
  * connection that is lost, and stops for good when its connector has no peer
  * left. It never reads the messages it carries: what a replacement must be
  * told again is for its listener to decide.
+ *
+ * It takes a `Connector`, which makes its connections, or one
+ * `Connection`, as StreamJsonRpc's `JsonRpc(stream)` takes its one stream:
+ * then it connects to that connection once, and is unavailable after its
+ * loss (rpc ADR 0006).
  */
 export class ConnectionSupervisor<
   Outgoing,
 > extends EventEmitter<SupervisorEvents> {
   readonly #supervision: Supervision<Outgoing>;
 
-  constructor(connector: Connector<Outgoing>) {
+  constructor(source: Connector<Outgoing> | Connection<Outgoing>) {
     super();
-    this.#supervision = new Supervision(connector, this);
+    this.#supervision = new Supervision(connectorOf(source), this);
   }
 
   get status(): SupervisorStatus {
@@ -72,6 +77,19 @@ export class ConnectionSupervisor<
   }
 }
 
+/**
+ * The connector of `source`: itself, or, for one connection, a connector that
+ * gives it once and then no peer. Only a connector has `connect`, as
+ * vscode-jsonrpc tells a reader from a stream by what the value has.
+ */
+function connectorOf<Outgoing>(
+  source: Connector<Outgoing> | Connection<Outgoing>,
+): Connector<Outgoing> {
+  if ('connect' in source) return source;
+  const connections = [source].values();
+  return { connect: async () => connections.next().value };
+}
+
 /** What a connection is told about the process: keep it alive, or let it exit. */
 type Reference = (connection: Referable) => void;
 
@@ -97,6 +115,8 @@ class Supervision<Outgoing> {
   state: State<Outgoing>;
   /** Whether a hold is out. Each new connection takes it on, whatever its adapter starts with. */
   reference: Reference = letExit;
+  /** Every connection that the connector gave, so it cannot give one again. */
+  readonly #had = new WeakSet<Connection<Outgoing>>();
   /** The one count of the link: its first hold refs the link, and the release of its last unrefs it. */
   readonly holds = new RefCount({
     ref: () => this.refer(keepAlive),
@@ -110,6 +130,13 @@ class Supervision<Outgoing> {
     this.connector = connector;
     this.events = events;
     this.state = new Idle(this);
+  }
+
+  /** Whether the connector gave `connection` before; records it if not. */
+  hadBefore(connection: Connection<Outgoing>): boolean {
+    if (this.#had.has(connection)) return true;
+    this.#had.add(connection);
+    return false;
   }
 
   /** A state that stopped being current must not act on what it started. */
@@ -183,6 +210,17 @@ class Connecting<Outgoing> implements State<Outgoing> {
     }
     if (!supervision.isCurrent(this)) {
       void connection?.close();
+      return;
+    }
+    // A connection is one-shot, as JsonRpc refuses a second StartListening.
+    if (connection && supervision.hadBefore(connection)) {
+      supervision.become(new Idle(supervision));
+      supervision.events.emit(
+        'failed',
+        new TypeError(
+          'The connector gave a connection that the supervisor had before; a connection is one-shot, so each connect must give a new one (rpc ADR 0006).',
+        ),
+      );
       return;
     }
     supervision.become(

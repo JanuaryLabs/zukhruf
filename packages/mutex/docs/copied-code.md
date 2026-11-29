@@ -8,12 +8,6 @@ The paths are in `packages/mutex/src/lock-stores`. The code that the single flig
 
 ## In two places
 
-**A connector that gives its one connection once.**
-
-- Places: `ParentPortConnector` in `thread/thread-store.ts`, and `ProcessChannelConnector` in `ipc/ipc-store.ts`.
-- Same: each connector keeps its one connection in an iterator. The first `connect` gives the connection. Each later `connect` gives `undefined`: the coordinator is gone, and nothing can replace it.
-- Differs: the IPC connector first checks `process.connected`. When the channel to the parent closed, it gives `undefined` at once. A worker's port lasts as long as the worker, so the thread connector has no such check.
-
 **The message of a closed client.**
 
 - Places: `close` and `#assertUsable` of `RemoteLockClient` (`remote/remote-lock-client.ts`).
