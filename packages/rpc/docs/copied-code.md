@@ -16,7 +16,7 @@ The paths are in `packages/rpc/src`.
 
 - Places: the constructor, `ref` and `unref` of `WorkerConnection` (`channel/worker-connection.ts`) and of `ChildProcessConnection` (`channel/child-process-connection.ts`).
 - Same: the constructor calls `listen`. `ref` and `unref` do nothing, because the peer keeps this process alive while it runs.
-- Differs: the event that tells that the peer is gone: `exit` of the worker, or `disconnect` of the child.
+- Differs: the events that tell that the peer is gone, and the reason each gives (ADR 0007): the worker's error (heard through `errorMonitor`) or its `exit`, with the exit code; or `disconnect` of the child, with no reason.
 
 `close` is in one place, `SharedChannelConnection` (`channel/shared-channel-connection.ts`), for the four adapters: it is final, so `send` rejects with `ConnectionClosedError` after it, and `listen` does nothing after a close or a loss (ADR 0006).
 

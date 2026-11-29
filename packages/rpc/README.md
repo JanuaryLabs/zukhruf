@@ -109,7 +109,7 @@ A connection is one-shot: it lasts until it is lost or closed, and nothing opens
 
 ## Decide what happens to a call that was in flight
 
-`PendingCalls` is the table of the calls that wait for an answer, for a protocol of its own (the mutex's lock requests, the single flight's runs). The owner reports each loss (`interrupt()`) and each new connection (`resume()`), so it can send its own messages first. Each call has a policy for a loss:
+`PendingCalls` is the table of the calls that wait for an answer, for a protocol of its own (the mutex's lock requests, the single flight's runs). The owner reports each loss with its reason (`interrupt(reason)`) and each new connection (`resume()`), so it can send its own messages first. Each call has a policy for a loss:
 
 | Policy            | What happens                                                                                                                                                | Who uses it                                           |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -129,7 +129,7 @@ A call holds the link from its add until it is taken, so the process exits only 
 
 | Adapter                    | End                              | Tells of a lost peer by                | Keeps the process alive |
 | -------------------------- | -------------------------------- | -------------------------------------- | ----------------------- |
-| `WorkerConnection`         | The thread that started a worker | `exit`                                 | The worker does         |
+| `WorkerConnection`         | The thread that started a worker | the worker's error, or `exit`          | The worker does         |
 | `ParentPortConnection`     | A worker thread                  | never: the thread ends with its parent | While ref'd             |
 | `ChildProcessConnection`   | A parent process                 | `disconnect`                           | The child does          |
 | `ProcessChannelConnection` | A child process                  | `disconnect`                           | While ref'd             |
@@ -198,7 +198,7 @@ export class PendingCalls<Request, Answer> {
   send(id: string): void;
   take(id: string): TakenCall<Request, Answer> | undefined;
   resume(): void;
-  interrupt(): void;
+  interrupt(reason: unknown): void;
   rejectAll(reason: (request: Request) => unknown): void;
 }
 export class Client<Remote extends Methods<Remote>> implements AsyncDisposable {
