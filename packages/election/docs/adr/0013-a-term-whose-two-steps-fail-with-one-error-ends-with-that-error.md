@@ -1,5 +1,7 @@
 # A term whose two steps fail with one error ends with that error
 
+Superseded in part on 2026-11-30 (#6538) for its third consequence. The campaign no longer frees with `await using`: `#attempt` and `#begin` of `src/leader-election.ts` clean up with `cleanUpAfterFailure` of `src/clean-up-after.ts`, so a campaign whose step and cleanup fail with one error rejects with that error ([ADR 0014](./0014-a-campaign-whose-step-and-cleanup-fail-with-one-error-rejects-with-that-error.md)).
+
 Status: Accepted 2026-11-29 (backlog #6537).
 
 Decision-makers: the zukhruf session mutex-a6 decided from the sources of [ADR 0012](./0012-a-task-failure-and-a-resign-failure-that-are-one-error-end-the-leader-selector-with-that-error.md). Ezz chose a message of our own over V8's for two distinct failures, the one split that the sources leave open ("Go, new message", asked for #6196 and #6537 together).

@@ -778,6 +778,117 @@ describe('A campaign', () => {
     assert.deepEqual(election.steps, ['open 1', 'try 1', 'close 1']);
   });
 
+  test('a step and a close that fail with one error make the campaign reject with that error, not with the error suppressed under itself', async () => {
+    // Arrange: a backend whose connection is gone rejects each call with one error.
+    const failure = new Error('The connection to the backend is gone');
+    const election = new ScriptedElection(globalThis, {
+      tries: [failure],
+      closeFails: failure,
+    });
+
+    // Act
+    const result = await settle(election.campaign());
+
+    // Assert
+    assert.equal('error' in result && result.error, failure);
+    assert.deepEqual(election.steps, ['open 1', 'try 1', 'close 1']);
+  });
+
+  void test.each(
+    [
+      [
+        'another error',
+        'The backend is unreachable',
+        'The connection to the backend is gone',
+      ],
+      [
+        'another error with the same message',
+        'The connection to the backend is gone',
+        'The connection to the backend is gone',
+      ],
+    ] as const,
+    ([name, stepMessage, closeMessage]) =>
+      test(`a step that fails, and a close that fails with ${name}, make the campaign reject with a SuppressedError of the close’s failure over the step’s that says both failed`, async () => {
+        // Arrange
+        const failure = new Error(stepMessage);
+        const freeing = new Error(closeMessage);
+        const election = new ScriptedElection(globalThis, {
+          tries: [failure],
+          closeFails: freeing,
+        });
+
+        // Act
+        const result = await settle(election.campaign());
+
+        // Assert
+        assert.ok('error' in result && result.error instanceof SuppressedError);
+        assert.equal(result.error.error, freeing);
+        assert.equal(result.error.suppressed, failure);
+        assert.equal(
+          result.error.message,
+          'The campaign failed while it tried its claim, and failed to free its attempt.',
+        );
+      }),
+  );
+
+  void test.each(
+    [
+      [
+        'a watch that fails to start',
+        (failure: Error) => ({ watchFails: failure }),
+        ['open 1', 'try 1', 'watch 1', 'release 1', 'close 1'],
+      ],
+      [
+        'a caller that leaves while the claim is won with a reason',
+        (failure: Error, stop: AbortController) => ({
+          duringTry: () => stop.abort(failure),
+        }),
+        ['open 1', 'try 1', 'release 1', 'close 1'],
+      ],
+    ] as const,
+    ([name, script, steps]) =>
+      test(`${name}, and a release and a close that fail with that one error, make the campaign reject with that error, not with the error suppressed under itself`, async () => {
+        // Arrange: a backend whose connection is gone rejects each call with one error.
+        const stop = new AbortController();
+        const failure = new Error('The connection to the backend is gone');
+        const election = new ScriptedElection(globalThis, {
+          ...script(failure, stop),
+          releaseFails: failure,
+          closeFails: failure,
+        });
+
+        // Act
+        const result = await settle(election.campaign({ signal: stop.signal }));
+
+        // Assert
+        assert.equal('error' in result && result.error, failure);
+        assert.deepEqual(election.steps, steps);
+      }),
+  );
+
+  test('a watch that fails to start, and a release and a close that fail with one other error, make the campaign reject with a SuppressedError of that error over the watch’s', async () => {
+    // Arrange
+    const failure = new Error('The lease renewal could not start');
+    const gone = new Error('The connection to the backend is gone');
+    const election = new ScriptedElection(globalThis, {
+      watchFails: failure,
+      releaseFails: gone,
+      closeFails: gone,
+    });
+
+    // Act
+    const result = await settle(election.campaign());
+
+    // Assert
+    assert.ok('error' in result && result.error instanceof SuppressedError);
+    assert.equal(result.error.error, gone);
+    assert.equal(result.error.suppressed, failure);
+    assert.equal(
+      result.error.message,
+      'The campaign failed to begin the term of its won claim, and failed to give the claim up and free it.',
+    );
+  });
+
   test('a watch that fails to start gives the won claim up and frees it, and when giving up and freeing fail, the campaign rejects with a SuppressedError of both failures over the watch’s error', async () => {
     // Arrange
     const failure = new Error('The lease renewal could not start');
@@ -883,4 +994,50 @@ describe('A campaign that its caller stops', () => {
       'close 1',
     ]);
   });
+
+  void test.each(
+    [
+      [
+        'a watch that fails to start',
+        (failure: Error) => ({ watchFails: failure }),
+      ],
+      [
+        'a caller that leaves while the claim is won',
+        (failure: Error, stop: AbortController) => ({
+          duringTry: () => stop.abort(failure),
+        }),
+      ],
+    ] as const,
+    ([name, script]) =>
+      test(`${name}, and a release and a close that fail with two errors, make the campaign reject with SuppressedErrors that say which steps failed`, async () => {
+        // Arrange
+        const stop = new AbortController();
+        const failure = new Error('The term could not begin');
+        const releasing = new Error('The release failed');
+        const freeing = new Error('The close failed');
+        const election = new ScriptedElection(globalThis, {
+          ...script(failure, stop),
+          releaseFails: releasing,
+          closeFails: freeing,
+        });
+
+        // Act
+        const result = await settle(election.campaign({ signal: stop.signal }));
+
+        // Assert
+        assert.ok('error' in result && result.error instanceof SuppressedError);
+        assert.equal(result.error.suppressed, failure);
+        assert.equal(
+          result.error.message,
+          'The campaign failed to begin the term of its won claim, and failed to give the claim up and free it.',
+        );
+        assert.ok(result.error.error instanceof SuppressedError);
+        assert.equal(result.error.error.error, freeing);
+        assert.equal(result.error.error.suppressed, releasing);
+        assert.equal(
+          result.error.error.message,
+          'The campaign failed to give its won claim up, and failed to free it.',
+        );
+      }),
+  );
 });

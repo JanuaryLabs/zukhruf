@@ -1,5 +1,6 @@
 import { type Clock, timeout as deadlineAfter } from '@zukhruf/async';
 
+import { cleanUpAfter, cleanUpAfterFailure } from './clean-up-after.ts';
 import { Term } from './term.ts';
 
 export interface CampaignOptions {
@@ -119,9 +120,11 @@ export abstract class LeaderElection<Claim> {
     try {
       won = await this.#tryUntil(claim, deadline, signal);
     } catch (error) {
-      await using closing = new AsyncDisposableStack();
-      closing.defer(() => this.close(claim));
-      throw error;
+      return cleanUpAfterFailure(
+        error,
+        () => this.close(claim),
+        'The campaign failed while it tried its claim, and failed to free its attempt.',
+      );
     }
     if (won === undefined) {
       await this.close(claim);
@@ -185,11 +188,16 @@ export abstract class LeaderElection<Claim> {
         },
       );
     } catch (error) {
-      // Disposed last in, first out: the release, then the close.
-      await using giveUp = new AsyncDisposableStack();
-      giveUp.defer(() => this.close(claim));
-      giveUp.defer(() => this.release(claim));
-      throw error;
+      return cleanUpAfterFailure(
+        error,
+        () =>
+          cleanUpAfter(
+            () => this.release(claim),
+            () => this.close(claim),
+            'The campaign failed to give its won claim up, and failed to free it.',
+          ),
+        'The campaign failed to begin the term of its won claim, and failed to give the claim up and free it.',
+      );
     }
     return term.signal.aborted ? 'lost' : term;
   }
