@@ -21,7 +21,7 @@ import { mainScore } from './metrics/metrics.ts';
 import { type Role, decide } from './roles.ts';
 import { partitions, score } from './score.ts';
 import { Scoreboard } from './scoreboard.ts';
-import { SOURCES } from './texts/sources.ts';
+import { textSources } from './texts/sources.ts';
 
 // Builds the designs of a research round from its selection rule and the
 // training sets alone, with the detector of the package, and applies the
@@ -47,6 +47,7 @@ if (values.help || round === undefined || positionals.length > 1) {
   process.exit(values.help ? 0 : 1);
 }
 const started = performance.now();
+const sources = textSources(process.env);
 const folder = join(import.meta.dirname, 'rounds', round);
 const ruleBytes = readFileSync(join(folder, 'selection-rule.json'));
 const rule: SelectionRule = JSON.parse(ruleBytes.toString('utf8'));
@@ -269,7 +270,7 @@ async function load(
         `${name} has the role ${decision.run ? decision.role : metadata.role}, and the rule names it a ${role} set. The fit refuses it.`,
       );
     const set = readSet(name);
-    const { texts, vanished, changed } = await SOURCES[metadata.text].texts(
+    const { texts, vanished, changed } = await sources[metadata.text].texts(
       set,
       false,
     );

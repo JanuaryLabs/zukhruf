@@ -18,7 +18,7 @@ import { committed, currentPin } from './pin.ts';
 import { decide } from './roles.ts';
 import { type SetScore, score } from './score.ts';
 import { type Entry, Scoreboard, type SetEntry } from './scoreboard.ts';
-import { SOURCES } from './texts/sources.ts';
+import { textSources } from './texts/sources.ts';
 import { verdict } from './verdict.ts';
 
 // Runs a design of the package on the evaluation sets, and compares each
@@ -61,9 +61,10 @@ if (values.exam && positionals.length > 0)
   );
 
 const scoreboard = Scoreboard.read();
-const pin = currentPin(DESIGN);
+const sources = textSources(process.env);
+const pin = await currentPin(DESIGN, process.env);
 if (values.accept !== undefined) {
-  if (!committed())
+  if (!(await committed(process.env)))
     throw new Error(
       `--accept pins the design to commit ${pin.commit}, but src/ has changes that are not committed. Commit the design first.`,
     );
@@ -108,7 +109,7 @@ for (const name of positionals.length > 0 ? positionals : setNames()) {
     continue;
   }
   const set = readSet(name);
-  const texts = await SOURCES[set.metadata.text].texts(set, values.refresh);
+  const texts = await sources[set.metadata.text].texts(set, values.refresh);
   using caches = new DisposableStack();
   // The vectors of a design: the cache of its model for the set.
   const vectorsOf = async (design: Design) =>
