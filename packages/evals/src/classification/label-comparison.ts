@@ -1,23 +1,23 @@
 import type { Label } from './label.ts';
 
-// The stated labels of one answer, the expected labels of its case, and the
+// The actual labels of one answer, the expected labels of its case, and the
 // class set: the classes of the task, in the order that the caller gives
 // (scikit-learn's labels). A label outside the class set counts in no class.
 export class LabelComparison {
-  readonly stated: ReadonlySet<Label>;
+  readonly actual: ReadonlySet<Label>;
   readonly expected: ReadonlySet<Label>;
   readonly #labels: readonly Label[];
 
   constructor({
-    stated,
+    actual,
     expected,
     labels,
   }: {
-    readonly stated: ReadonlySet<Label>;
+    readonly actual: ReadonlySet<Label>;
     readonly expected: ReadonlySet<Label>;
     readonly labels: readonly Label[];
   }) {
-    this.stated = stated;
+    this.actual = actual;
     this.expected = expected;
     this.#labels = labels;
   }
@@ -32,7 +32,7 @@ export class LabelComparison {
   only(label: Label): LabelComparison {
     const one = new Set([label]);
     return new LabelComparison({
-      stated: this.stated.intersection(one),
+      actual: this.actual.intersection(one),
       expected: this.expected.intersection(one),
       labels: [label],
     });

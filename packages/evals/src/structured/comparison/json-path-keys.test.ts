@@ -116,7 +116,7 @@ test('a quoted name is one step, also when it holds ".", "[" or "]" or is empty;
     'x]': 1,
     '': 1,
   };
-  const stated = JsonValue.from({
+  const actual = JsonValue.from({
     'a.b': 1.4,
     a: { b: 1.4 },
     'a[0]': 1.4,
@@ -128,7 +128,7 @@ test('a quoted name is one step, also when it holds ".", "[" or "]" or is empty;
     new TreeWalk(
       new ComparisonSpec({ fields: { [key]: new NumberWithin(0.5) } }),
     )
-      .compare(stated, new ConfigCase().from({ expected }))
+      .compare(actual, new ConfigCase().from({ expected }))
       .leaves()
       .filter((pair) => pair.agrees)
       .map((pair) => pair.expected?.path.steps);
@@ -203,7 +203,7 @@ test("exclude and arrays read the same keys: an excluded quoted name keeps the p
       .leaves()
       .map((pair) => [
         pair.expected?.path.steps,
-        pair.stated?.path.steps,
+        pair.actual?.path.steps,
         pair.agrees,
       ]),
     [
@@ -225,14 +225,14 @@ test('a quoted name reads the escapes of RFC 9535: \\\' \\" \\\\ \\/ \\b \\f \\n
     '\u{1F600}',
   ];
   const expected = Object.fromEntries(names.map((name) => [name, 1]));
-  const stated = JsonValue.from(
+  const actual = JsonValue.from(
     Object.fromEntries(names.map((name) => [name, 1.4])),
   );
   const agreeing = (key: string) =>
     new TreeWalk(
       new ComparisonSpec({ fields: { [key]: new NumberWithin(0.5) } }),
     )
-      .compare(stated, new ConfigCase().from({ expected }))
+      .compare(actual, new ConfigCase().from({ expected }))
       .leaves()
       .filter((pair) => pair.agrees)
       .map((pair) => pair.expected?.path.steps);
@@ -280,7 +280,7 @@ test('a label writes each field as JSONPath, with the bracket form of a Normaliz
     _id: 1,
     a1: 1,
   };
-  const stated = JsonValue.from({
+  const actual = JsonValue.from({
     xs: [{ k: 1.4 }],
     'a.b': 1.4,
     '': 1.4,
@@ -305,14 +305,14 @@ test('a label writes each field as JSONPath, with the bracket form of a Normaliz
       },
       { comparer: new TreeWalk() },
     )
-      .score(new JsonValue(stated), testCase)
+      .score(new JsonValue(actual), testCase)
       .ratios.keys(),
   ].map((label) => label.replace(/ (leaves|items)$/u, ''));
   const named = labels.map((label) =>
     new TreeWalk(
       new ComparisonSpec({ fields: { [label]: new NumberWithin(0.5) } }),
     )
-      .compare(new JsonValue(stated), testCase)
+      .compare(new JsonValue(actual), testCase)
       .leaves()
       .filter((pair) => pair.agrees)
       .map((pair) => String(pair.expected?.path.field)),
@@ -350,11 +350,11 @@ test('a label writes each field as JSONPath, with the bracket form of a Normaliz
 // A lone surrogate is a valid JSON key but has no JSONPath form, so the text
 // escapes it for people to read, and no spec key can name it.
 test('an explanation writes each path as JSONPath, with an index selector for each position: at the root, after a name and after a position; a lone surrogate in a key is escaped', () => {
-  const explain = (stated: unknown, expected: unknown) =>
+  const explain = (actual: unknown, expected: unknown) =>
     new ScorerSet(
       { perfect: new AllMatched() },
       { comparer: new TreeWalk() },
-    ).score(stated, new ConfigCase().from({ expected })).reason;
+    ).score(actual, new ConfigCase().from({ expected })).reason;
 
   const reasons = [
     explain([1, 3], [1, 2]),
@@ -363,8 +363,8 @@ test('an explanation writes each path as JSONPath, with an index selector for ea
   ];
 
   assert.deepEqual(reasons, [
-    'perfect: $[1]: expected 2, stated 3',
-    "perfect: $.m[0][1]: expected 2, stated 3; $['a.b'][0]: expected 4, stated 5",
-    "perfect: $['\\ud83d']: expected 1, stated 2",
+    'perfect: $[1]: expected 2, actual 3',
+    "perfect: $.m[0][1]: expected 2, actual 3; $['a.b'][0]: expected 4, actual 5",
+    "perfect: $['\\ud83d']: expected 1, actual 2",
   ]);
 });

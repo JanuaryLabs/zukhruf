@@ -10,7 +10,7 @@ import {
   TreeWalk,
 } from '../index.ts';
 
-test('Recall and Precision of PathMatches count the leaf paths that both values have, whatever their values, of the expected paths and of the stated paths; a path that only one value has is no hit', () => {
+test('Recall and Precision of PathMatches count the leaf paths that both values have, whatever their values, of the expected paths and of the actual paths; a path that only one value has is no hit', () => {
   const scorer = new ScorerSet(
     {
       recall: new Recall(new PathMatches()),

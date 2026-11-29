@@ -2,7 +2,7 @@ import { Ratio } from '../aggregation/ratio.ts';
 import type { Matches } from './matches.ts';
 import type { Scorer } from './scorer.ts';
 
-// The hits of the stated values: Ratio(hits, stated).
+// The hits of the actual values: Ratio(hits, actual).
 export class Precision<Input> implements Scorer<Input> {
   readonly #matches: Matches<Input>;
 
@@ -11,7 +11,7 @@ export class Precision<Input> implements Scorer<Input> {
   }
 
   score(input: Input): Ratio {
-    const { hits, stated } = this.#matches.counts(input);
-    return new Ratio(hits, stated);
+    const { hits, actual } = this.#matches.counts(input);
+    return new Ratio(hits, actual);
   }
 }

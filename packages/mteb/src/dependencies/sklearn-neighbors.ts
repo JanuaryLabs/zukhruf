@@ -177,7 +177,7 @@ export class FittedKNeighborsClassifier {
   score(x: Embeddings, y: LabelIndicator): number {
     return ClassCounts.ofIndicators({
       expected: y,
-      stated: this.predict(x),
+      actual: this.predict(x),
     }).accuracy();
   }
 }

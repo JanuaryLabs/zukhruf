@@ -20,7 +20,7 @@ type ScoreOptions = {
 // The running counts of one class, added in the order of the answers.
 class Tally {
   hits = 0;
-  stated = 0;
+  actual = 0;
   expected = 0;
 
   counts(): Counts {
@@ -30,7 +30,7 @@ class Tally {
 
 // The counts of each class of the class set over many answers, as
 // scikit-learn's multilabel_confusion_matrix gives them with its labels: the
-// true positives (hits), the predicted (stated) and the true (expected), each
+// true positives (hits), the predicted (actual) and the true (expected), each
 // the sum of the weights of the answers in their order, as numpy's bincount
 // adds them. Add each
 // comparison, then read the metrics of a whole run (torchmetrics' update and
@@ -65,23 +65,23 @@ export class ClassCounts {
   static of({
     labels,
     expected,
-    stated,
+    actual,
     weights,
   }: {
     readonly labels: readonly Label[];
     readonly expected: readonly Label[];
-    readonly stated: readonly Label[];
+    readonly actual: readonly Label[];
     readonly weights?: readonly number[];
   }): ClassCounts {
     const counts = new ClassCounts({ labels, multilabel: false });
-    for (const [expectedLabel, statedLabel, weight] of ClassCounts.#answers(
+    for (const [expectedLabel, actualLabel, weight] of ClassCounts.#answers(
       expected,
-      stated,
+      actual,
       weights,
     ))
       counts.add(
         new LabelComparison({
-          stated: new Set([statedLabel]),
+          actual: new Set([actualLabel]),
           expected: new Set([expectedLabel]),
           labels,
         }),
@@ -95,11 +95,11 @@ export class ClassCounts {
   // when no answer has it.
   static ofIndicators({
     expected,
-    stated,
+    actual,
     weights,
   }: {
     readonly expected: readonly (readonly number[])[];
-    readonly stated: readonly (readonly number[])[];
+    readonly actual: readonly (readonly number[])[];
     readonly weights?: readonly number[];
   }): ClassCounts {
     const columns = expected[0]?.length ?? 0;
@@ -117,14 +117,14 @@ export class ClassCounts {
         row.flatMap((value, column) => (value === 1 ? [column] : [])),
       );
     };
-    for (const [expectedRow, statedRow, weight] of ClassCounts.#answers(
+    for (const [expectedRow, actualRow, weight] of ClassCounts.#answers(
       expected,
-      stated,
+      actual,
       weights,
     ))
       counts.add(
         new LabelComparison({
-          stated: labels(statedRow),
+          actual: labels(actualRow),
           expected: labels(expectedRow),
           labels: classes,
         }),
@@ -133,23 +133,23 @@ export class ClassCounts {
     return counts;
   }
 
-  // The expected side, the stated side and the weight of each answer. An
+  // The expected side, the actual side and the weight of each answer. An
   // answer without a weight weighs 1.
   static *#answers<Side>(
     expected: readonly Side[],
-    stated: readonly Side[],
+    actual: readonly Side[],
     weights: readonly number[] | undefined,
   ): Generator<[Side, Side, number]> {
     const unequal = new RangeError(
-      `The expected labels, the stated labels and the weights have ${expected.length}, ${stated.length} and ${weights?.length ?? expected.length} answers.`,
+      `The expected labels, the actual labels and the weights have ${expected.length}, ${actual.length} and ${weights?.length ?? expected.length} answers.`,
     );
     if (
-      stated.length !== expected.length ||
+      actual.length !== expected.length ||
       (weights !== undefined && weights.length !== expected.length)
     )
       throw unequal;
     for (const [index, side] of expected.entries()) {
-      const other = stated[index];
+      const other = actual[index];
       if (other === undefined) throw unequal;
       yield [side, other, weights?.[index] ?? 1];
     }
@@ -159,33 +159,33 @@ export class ClassCounts {
   // counts. Multiclass counts refuse an answer with no label or more than one
   // label on a side.
   add(comparison: LabelComparison, weight: number): void {
-    const { stated, expected } = comparison;
-    if (!this.#multilabel && (stated.size !== 1 || expected.size !== 1))
+    const { actual, expected } = comparison;
+    if (!this.#multilabel && (actual.size !== 1 || expected.size !== 1))
       throw new RangeError(
-        `Multiclass counts take one stated and one expected label for each answer, not ${JSON.stringify([...stated])} and ${JSON.stringify([...expected])}.`,
+        `Multiclass counts take one actual and one expected label for each answer, not ${JSON.stringify([...actual])} and ${JSON.stringify([...expected])}.`,
       );
-    for (const label of stated.union(expected)) {
+    for (const label of actual.union(expected)) {
       const tally = this.#classes.get(label);
       if (tally === undefined) continue;
-      if (stated.has(label)) tally.stated += weight;
+      if (actual.has(label)) tally.actual += weight;
       if (expected.has(label)) tally.expected += weight;
-      if (stated.has(label) && expected.has(label)) tally.hits += weight;
+      if (actual.has(label) && expected.has(label)) tally.hits += weight;
     }
-    const right = stated.size === expected.size && stated.isSubsetOf(expected);
+    const right = actual.size === expected.size && actual.isSubsetOf(expected);
     this.#rights.push(right ? weight : 0);
     this.#weights.push(weight);
     if (this.#multilabel) return;
     const [expectedLabel] = expected;
-    const [statedLabel] = stated;
+    const [actualLabel] = actual;
     if (
       expectedLabel === undefined ||
-      statedLabel === undefined ||
+      actualLabel === undefined ||
       !this.#classes.has(expectedLabel) ||
-      !this.#classes.has(statedLabel)
+      !this.#classes.has(actualLabel)
     )
       return;
     const row = this.#pairs.getOrInsertComputed(expectedLabel, () => new Map());
-    row.set(statedLabel, (row.get(statedLabel) ?? 0) + weight);
+    row.set(actualLabel, (row.get(actualLabel) ?? 0) + weight);
   }
 
   // The class set, in the order that the caller gives.
@@ -195,16 +195,16 @@ export class ClassCounts {
 
   // accuracy_score: the weight of the right answers over the weight of all
   // answers, each with numpy's pairwise sum. An answer is right when its
-  // stated labels are its expected labels (the subset accuracy for a set of
+  // actual labels are its expected labels (the subset accuracy for a set of
   // classes).
   accuracy(): number {
     return sum(this.#rights) / sum(this.#weights);
   }
 
-  // precision_score: hits / stated of each class, then the average.
+  // precision_score: hits / actual of each class, then the average.
   precision(options: ScoreOptions): number {
-    return this.#score(options, ({ hits, stated }) =>
-      stated === 0 ? undefined : hits / stated,
+    return this.#score(options, ({ hits, actual }) =>
+      actual === 0 ? undefined : hits / actual,
     );
   }
 
@@ -217,7 +217,7 @@ export class ClassCounts {
 
   // fbeta_score: the F-beta of each class in the form (scikit-learn's
   // CountsForm by default), then the average. Its denominator is
-  // β²·expected + stated.
+  // β²·expected + actual.
   fBeta({
     beta,
     form = new CountsForm(),
@@ -227,7 +227,7 @@ export class ClassCounts {
     readonly form?: FMeasureForm;
   }): number {
     return this.#score(options, (counts) =>
-      beta ** 2 * counts.expected + counts.stated === 0
+      beta ** 2 * counts.expected + counts.actual === 0
         ? undefined
         : form.of(counts, beta),
     );

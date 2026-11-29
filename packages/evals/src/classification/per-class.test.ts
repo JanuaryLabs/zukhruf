@@ -9,7 +9,7 @@ import {
   PerClass,
 } from './index.ts';
 
-test('PerClass gives a ratio only for the classes of the class set of the comparer, in its order: a stated or expected label outside it has no column', () => {
+test('PerClass gives a ratio only for the classes of the class set of the comparer, in its order: an actual or expected label outside it has no column', () => {
   const scorer = new ScorerSet(
     { recall: new PerClass(new Recall(new AllClassMatches())) },
     { comparer: new LabelComparer({ labels: [3, 1] }) },

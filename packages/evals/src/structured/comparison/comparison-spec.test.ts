@@ -105,7 +105,7 @@ test('ByBestMatch pairs a reordered list item by item, so each value and each it
   assert.deepEqual(byPosition[1], ['value recall', 2, 6]);
 });
 
-test('ByBestMatch takes the pairing with the most agreeing leaves, where pairing each stated item with its best match first would leave one unpaired', () => {
+test('ByBestMatch takes the pairing with the most agreeing leaves, where pairing each actual item with its best match first would leave one unpaired', () => {
   const scorer = new ScorerSet(
     {
       'item recall': new Recall(new ItemMatches()),
@@ -144,12 +144,12 @@ test('ByBestMatch takes the pairing with the most agreeing leaves, where pairing
   );
 });
 
-test('a match gets the stated item first and the expected item second, as JSON data; a pair that it forbids leaves both items unpaired, even when their leaves agree', () => {
+test('a match gets the actual item first and the expected item second, as JSON data; a pair that it forbids leaves both items unpaired, even when their leaves agree', () => {
   const sameOffer = {
-    canPair: (stated: unknown, expected: unknown) =>
-      stated instanceof Map &&
+    canPair: (actual: unknown, expected: unknown) =>
+      actual instanceof Map &&
       expected instanceof Map &&
-      stated.get('id') === 1n &&
+      actual.get('id') === 1n &&
       expected.get('ref') === 1n,
   };
   const scorer = new ScorerSet(
@@ -222,7 +222,7 @@ test('without a match, ByBestMatch leaves items that agree on nothing unpaired',
   ]);
 });
 
-test('ItemMatches adds the items of every array: an expected item without a pair in one array, and a stated array that the expected value does not have', () => {
+test('ItemMatches adds the items of every array: an expected item without a pair in one array, and an actual array that the expected value does not have', () => {
   const scorer = new ScorerSet(
     {
       'item recall': new Recall(new ItemMatches()),
@@ -254,7 +254,7 @@ test('ItemMatches adds the items of every array: an expected item without a pair
   ]);
 });
 
-test('Precision, Recall and F1 of ItemMatches count the paired items of the stated items, of the expected items, and as 2·paired of stated + expected; a nested array pairs by the alignment of its own field', () => {
+test('Precision, Recall and F1 of ItemMatches count the paired items of the actual items, of the expected items, and as 2·paired of actual + expected; a nested array pairs by the alignment of its own field', () => {
   const scorers = {
     'item precision': new Precision(new ItemMatches()),
     'item recall': new Recall(new ItemMatches()),
@@ -291,7 +291,7 @@ test('Precision, Recall and F1 of ItemMatches count the paired items of the stat
   assert.deepEqual(byPosition[3], ['value recall', 1, 3]);
 });
 
-test('each side of a leaf pair keeps its own path: a stated item that ByBestMatch pairs with an expected item at another position keeps its stated position, and TypePrecision reads the schema there', () => {
+test('each side of a leaf pair keeps its own path: an actual item that ByBestMatch pairs with an expected item at another position keeps its actual position, and TypePrecision reads the schema there', () => {
   const spec = new ComparisonSpec({ arrays: { '$.xs': new ByBestMatch() } });
   const testCase = new ConfigCase({
     schema: new JsonSchema(
@@ -307,9 +307,9 @@ test('each side of a leaf pair keeps its own path: a stated item that ByBestMatc
       { draft: '7' },
     ),
   }).from({ expected: { xs: ['x', 1] } });
-  const stated = JsonValue.parse('{"xs": [1, "x"]}');
+  const actual = JsonValue.parse('{"xs": [1, "x"]}');
 
-  const comparison = new TreeWalk(spec).compare(stated, testCase);
+  const comparison = new TreeWalk(spec).compare(actual, testCase);
   const precision = new TypePrecision().score(comparison);
 
   assert.deepEqual(
@@ -317,7 +317,7 @@ test('each side of a leaf pair keeps its own path: a stated item that ByBestMatc
       .leaves()
       .map((pair) => [
         pair.expected?.path.steps,
-        pair.stated?.path.steps,
+        pair.actual?.path.steps,
         pair.agrees,
       ]),
     [
@@ -402,7 +402,7 @@ test('TokenOverlapAtLeast on a field agrees when the F1 of the words, as SQuAD r
   assert.deepEqual(values, [1, 0.5]);
 });
 
-test('TokenOverlapAtLeast compares the F1 in the counts form by default, and in the form of its caller: 1 shared word of 5 stated and 1 expected is 1/3, below 0.33333333333333337, which the precision-recall form gives', () => {
+test('TokenOverlapAtLeast compares the F1 in the counts form by default, and in the form of its caller: 1 shared word of 5 actual and 1 expected is 1/3, below 0.33333333333333337, which the precision-recall form gives', () => {
   const scorer = new ScorerSet(
     { recall: new Recall(new ValueMatches()) },
     {
@@ -423,9 +423,9 @@ test('TokenOverlapAtLeast compares the F1 in the counts form by default, and in 
     schema: new JsonSchema(JsonValue.from({}), { draft: '7' }),
   }).from({ expected: { a: 'X', b: 'X', c: 'X' } });
 
-  const stated = 'x b c d e';
+  const actual = 'x b c d e';
   const recall = scorer
-    .score({ a: stated, b: stated, c: stated }, testCase)
+    .score({ a: actual, b: actual, c: actual }, testCase)
     .ratios.get('recall');
 
   assert.deepEqual([recall?.part, recall?.whole], [2, 3]);

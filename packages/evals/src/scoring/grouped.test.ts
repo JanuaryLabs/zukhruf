@@ -10,8 +10,8 @@ import {
 } from '../structured/index.ts';
 
 // A breakdown whose group is a projection of the input, not the input: for
-// each kind of a closed list, the stated items of that kind without a pair,
-// over all stated items. startup-credits explains its false alarms this way
+// each kind of a closed list, the actual items of that kind without a pair,
+// over all actual items. startup-credits explains its false alarms this way
 // (#3882), so a record with no false alarm still gives a 0 for each kind.
 type Share = { readonly part: number; readonly whole: number };
 
@@ -21,10 +21,10 @@ class UnpairedByKind extends Grouped<Comparison, Share> {
   protected *groups(comparison: Comparison): Iterable<[string, Share]> {
     for (const items of comparison.arrays())
       for (const kind of falseAlarmKinds) {
-        const unpaired = items.unpairedStated.filter(
+        const unpaired = items.unpairedActual.filter(
           ({ value }) => value instanceof Map && value.get('kind') === kind,
         );
-        yield [kind, { part: unpaired.length, whole: items.stated }];
+        yield [kind, { part: unpaired.length, whole: items.actual }];
       }
   }
 }

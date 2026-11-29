@@ -21,18 +21,18 @@ export class AllMatched extends Gate<Comparison> {
         .arrays()
         .filter(
           (items) =>
-            items.paired !== items.expected || items.paired !== items.stated,
+            items.paired !== items.expected || items.paired !== items.actual,
         )
         .map(
           (items) =>
-            `${items.field}: ${items.paired} pairs of ${items.expected} expected and ${items.stated} stated items`,
+            `${items.field}: ${items.paired} pairs of ${items.expected} expected and ${items.actual} actual items`,
         ),
       ...comparison
         .leaves()
         .filter((pair) => pair.agrees !== true)
         .map(
           (pair) =>
-            `${(pair.expected ?? pair.stated).path}: expected ${AllMatched.#shown(pair.expected)}, stated ${AllMatched.#shown(pair.stated)}`,
+            `${(pair.expected ?? pair.actual).path}: expected ${AllMatched.#shown(pair.expected)}, actual ${AllMatched.#shown(pair.actual)}`,
         ),
     ];
   }

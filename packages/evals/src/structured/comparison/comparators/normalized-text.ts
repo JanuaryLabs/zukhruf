@@ -9,7 +9,7 @@ export class NormalizedText extends TypedComparator<string> {
     return typeof value === 'string';
   }
 
-  protected compare(stated: string, expected: string): boolean {
-    return normalized(stated) === normalized(expected);
+  protected compare(actual: string, expected: string): boolean {
+    return normalized(actual) === normalized(expected);
   }
 }

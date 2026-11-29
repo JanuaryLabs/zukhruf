@@ -10,10 +10,10 @@ import {
   TypePrecision,
 } from '../index.ts';
 
-// The type precision of a stated value under a schema, with no gate: the
+// The type precision of an actual value under a schema, with no gate: the
 // share of its leaves whose type the schema allows at their path, by the
 // rules of JSON Schema draft 7 (ADR 0008).
-const typePrecision = (schema: object, stated: unknown): number | undefined =>
+const typePrecision = (schema: object, actual: unknown): number | undefined =>
   new ScorerSet(
     {
       precision: new TypePrecision(),
@@ -21,7 +21,7 @@ const typePrecision = (schema: object, stated: unknown): number | undefined =>
     { comparer: new TreeWalk() },
   )
     .score(
-      stated,
+      actual,
       new ConfigCase({
         schema: new JsonSchema(JsonValue.from(schema), { draft: '7' }),
       }).from({ expected: {} }),
@@ -291,7 +291,7 @@ test('a float with a zero fraction, such as 1.0, is an integer, as draft 7 says,
   assert.equal(value, 3 / 4);
 });
 
-test('TypePrecision counts over the stated leaves, and a stated value that has no leaf gives a ratio with the whole 0, which SampleAveraged gives the whenEmpty of its caller', () => {
+test('TypePrecision counts over the actual leaves, and an actual value that has no leaf gives a ratio with the whole 0, which SampleAveraged gives the whenEmpty of its caller', () => {
   const scorer = new ScorerSet(
     {
       precision: new TypePrecision(),

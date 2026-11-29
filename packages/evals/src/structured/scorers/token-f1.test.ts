@@ -13,7 +13,7 @@ import {
 
 const schema = { type: 'object' };
 
-test('TokenF1 gives the token F1 of a leaf with the arithmetic of token_f1: 2·p·r/(p + r) gives 0.33333333333333337 where 2·overlap/(stated + expected) gives 1/3', () => {
+test('TokenF1 gives the token F1 of a leaf with the arithmetic of token_f1: 2·p·r/(p + r) gives 0.33333333333333337 where 2·overlap/(actual + expected) gives 1/3', () => {
   const scorer = new ScorerSet(
     {
       f1: new TokenF1({
@@ -36,7 +36,7 @@ test('TokenF1 gives the token F1 of a leaf with the arithmetic of token_f1: 2·p
   assert.deepEqual([ratio?.part, ratio?.whole], [0.33333333333333337, 1]);
 });
 
-test('TokenF1 gives by default the token F1 in the counts form of scikit-learn: 1/3 for one shared word of 5 stated words and 1 expected word', () => {
+test('TokenF1 gives by default the token F1 in the counts form of scikit-learn: 1/3 for one shared word of 5 actual words and 1 expected word', () => {
   const scorer = new ScorerSet(
     { f1: new TokenF1({ whenNoWords: 1, absentAs: null }) },
     { comparer: new TreeWalk() },
@@ -151,7 +151,7 @@ test('TokenF1 gives the whenNoWords of its caller for a leaf where neither value
   );
 });
 
-test('TokenF1 reads a path that the stated value does not have as the absentAs of its caller, and a stated null as null', () => {
+test('TokenF1 reads a path that the actual value does not have as the absentAs of its caller, and an actual null as null', () => {
   const scorer = new ScorerSet(
     {
       none: new TokenF1({ whenNoWords: 1, absentAs: null }),

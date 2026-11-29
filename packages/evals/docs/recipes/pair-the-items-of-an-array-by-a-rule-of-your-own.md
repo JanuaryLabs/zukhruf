@@ -1,12 +1,12 @@
 # Recipe: Pair the items of an array by a rule of your own
 
-**Use case.** An answer states the offers of a web page, and the label of the page gives the expected offers. The offers have no order, so the array is a set array, and `ByBestMatch` pairs its items. Without a match, `ByBestMatch` pairs two items when their leaves agree. A stated offer can then pair with an expected offer because its amount is the same, also when it quotes another sentence of the page, such as a referral bonus. Item precision and item recall count that pair as a hit. A match is your rule that says if two items can be a pair. Two consumers write their own: startup-credits has `SameSentence` (`context-compiler/apps/startup-credits/promptfoo/assertions/offers.ts`), and ipay has `sameLine` and `sameLineExact` (`offers-evals/apps/ipay/src/scores/pairing.ts`).
+**Use case.** An answer states the offers of a web page, and the label of the page gives the expected offers. The offers have no order, so the array is a set array, and `ByBestMatch` pairs its items. Without a match, `ByBestMatch` pairs two items when their leaves agree. An actual offer can then pair with an expected offer because its amount is the same, also when it quotes another sentence of the page, such as a referral bonus. Item precision and item recall count that pair as a hit. A match is your rule that says if two items can be a pair. Two consumers write their own: startup-credits has `SameSentence` (`context-compiler/apps/startup-credits/promptfoo/assertions/offers.ts`), and ipay has `sameLine` and `sameLineExact` (`offers-evals/apps/ipay/src/scores/pairing.ts`).
 
 **What you need.** A class or an object that implements `Match`, and `ByBestMatch`, `ComparisonSpec`, `TreeWalk` and `ItemMatches` of `@zukhruf/evals/structured`. `toJsonParseValue` of `@zukhruf/python` reads the items as plain JavaScript.
 
 ## The steps
 
-1. Write a `Match` with one method, `canPair(stated, expected)`. It gets the stated item first and the expected item second, as `JsonData`.
+1. Write a `Match` with one method, `canPair(actual, expected)`. It gets the actual item first and the expected item second, as `JsonData`.
 2. Give the match to the alignment of the array: `arrays: { '$.offers': new ByBestMatch(match) }`.
 3. Exclude the fields that only the match reads, such as the quote and the mentions.
 4. Compare the answer with its case through `new TreeWalk(spec)`, and score the comparison with `new Precision(new ItemMatches())` and `new Recall(new ItemMatches())`.
@@ -28,13 +28,13 @@ import {
 } from '@zukhruf/evals/structured';
 import { type JsonData, toJsonParseValue } from '@zukhruf/python';
 
-// A stated offer and an expected offer are one offer when the quote of the
-// stated offer is one of the sentences that the label marks. The walk gives
+// An actual offer and an expected offer are one offer when the quote of the
+// actual offer is one of the sentences that the label marks. The walk gives
 // JSON data, whose objects are Maps, so the rule reads them as JSON.parse
 // would give them.
 class SameSentence implements Match {
-  canPair(stated: JsonData, expected: JsonData): boolean {
-    const offer = toJsonParseValue(stated);
+  canPair(actual: JsonData, expected: JsonData): boolean {
+    const offer = toJsonParseValue(actual);
     const label = toJsonParseValue(expected);
     if (typeof offer !== 'object' || offer === null || Array.isArray(offer))
       return false;
@@ -91,10 +91,10 @@ for (const [name, spec] of Object.entries(specs)) {
   const comparison = new TreeWalk(spec).compare(answer, testCase);
   console.log(`${name}:`);
   for (const offers of comparison.arrays()) {
-    for (const { stated, expected } of offers.pairs)
-      console.log(`  pair ${stated.path} with ${expected.path}`);
-    for (const item of offers.unpairedStated)
-      console.log(`  no pair for stated ${item.path}`);
+    for (const { actual, expected } of offers.pairs)
+      console.log(`  pair ${actual.path} with ${expected.path}`);
+    for (const item of offers.unpairedActual)
+      console.log(`  no pair for actual ${item.path}`);
     for (const item of offers.unpairedExpected)
       console.log(`  no pair for expected ${item.path}`);
   }
@@ -120,7 +120,7 @@ by leaves:
   value recall: 2 of 2
 by same sentence:
   pair $.offers[0] with $.offers[0]
-  no pair for stated $.offers[1]
+  no pair for actual $.offers[1]
   no pair for expected $.offers[1]
   item precision: 1 of 2
   item recall: 1 of 2
@@ -129,9 +129,9 @@ by same sentence:
 
 ## What the output shows
 
-- **Without a match, the leaves make the pairs.** The second stated offer has the amount 1000, the same as the second expected offer. So `ByBestMatch` pairs them, and item precision and item recall are 2 of 2. The answer gets credit for an offer that the page does not state.
+- **Without a match, the leaves make the pairs.** The second actual offer has the amount 1000, the same as the second expected offer. So `ByBestMatch` pairs them, and item precision and item recall are 2 of 2. The answer gets credit for an offer that the page does not state.
 - **With the match, the referral bonus has no pair.** Its quote is not a sentence of the second label, so `SameSentence` forbids the pair. The two items stay without a pair, and each ratio is 1 of 2.
-- **The match also changes the leaf scores.** The leaves of an item without a pair have no other side. With the match, the amount of the second expected offer has no stated side, so value recall is 1 of 2.
+- **The match also changes the leaf scores.** The leaves of an item without a pair have no other side. With the match, the amount of the second expected offer has no actual side, so value recall is 1 of 2.
 
 ## Things to know
 

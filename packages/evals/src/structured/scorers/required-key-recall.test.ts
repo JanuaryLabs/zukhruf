@@ -40,39 +40,39 @@ const offers = new JsonSchema(
   { draft: '7' },
 );
 
-const ratios = (stated: unknown, schema: JsonSchema = offers) =>
+const ratios = (actual: unknown, schema: JsonSchema = offers) =>
   Object.fromEntries(
     new ScorerSet(
       {
         'as evaluate.py': new RequiredKeyRecall(),
-        'stated items only': new RequiredKeyRecall({ statedItemsOnly: true }),
+        'actual items only': new RequiredKeyRecall({ actualItemsOnly: true }),
       },
       { comparer: new TreeWalk() },
-    ).score(stated, new ConfigCase({ schema }).from({ expected: {} })).ratios,
+    ).score(actual, new ConfigCase({ schema }).from({ expected: {} })).ratios,
   );
 
-test('with statedItemsOnly, an answer with an empty array has every required key, as the keys of an item are required only of an item; without it the keys of the items count, as evaluate.py counts them', () => {
+test('with actualItemsOnly, an answer with an empty array has every required key, as the keys of an item are required only of an item; without it the keys of the items count, as evaluate.py counts them', () => {
   assert.deepEqual(ratios({ offers: [] }), {
     'as evaluate.py': new Ratio(1, 3),
-    'stated items only': new Ratio(1, 1),
+    'actual items only': new Ratio(1, 1),
   });
 });
 
-test('with statedItemsOnly, an answer without the array lacks the array alone', () => {
+test('with actualItemsOnly, an answer without the array lacks the array alone', () => {
   assert.deepEqual(ratios({}), {
     'as evaluate.py': new Ratio(0, 3),
-    'stated items only': new Ratio(0, 1),
+    'actual items only': new Ratio(0, 1),
   });
 });
 
-test('with statedItemsOnly, an item that lacks a required key still lacks it', () => {
+test('with actualItemsOnly, an item that lacks a required key still lacks it', () => {
   assert.deepEqual(ratios({ offers: [{ kind: 'credits' }] }), {
     'as evaluate.py': new Ratio(2, 3),
-    'stated items only': new Ratio(2, 3),
+    'actual items only': new Ratio(2, 3),
   });
 });
 
-test('with statedItemsOnly, the keys of the items of an inner array are required only where an item of the outer array has an item of the inner one', () => {
+test('with actualItemsOnly, the keys of the items of an inner array are required only where an item of the outer array has an item of the inner one', () => {
   const tiersRequired = new JsonSchema(
     JsonValue.from({
       type: 'object',
@@ -102,10 +102,10 @@ test('with statedItemsOnly, the keys of the items of an inner array are required
 
   assert.deepEqual(ratios({ offers: [{ tiers: [] }] }, tiersRequired), {
     'as evaluate.py': new Ratio(2, 3),
-    'stated items only': new Ratio(2, 2),
+    'actual items only': new Ratio(2, 2),
   });
   assert.deepEqual(ratios({ offers: [{ tiers: [{}] }] }, tiersRequired), {
     'as evaluate.py': new Ratio(2, 3),
-    'stated items only': new Ratio(2, 3),
+    'actual items only': new Ratio(2, 3),
   });
 });

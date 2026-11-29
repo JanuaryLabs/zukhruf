@@ -1,5 +1,7 @@
 # The core is generic over the answer
 
+Amended by structured [ADR 0016](structured/0016-the-two-sides-of-a-comparison-are-actual-and-expected.md) (accepted 2026-11-10, backlog #4247): the counts of one input are the hits, the actual and the expected: `Counts({ hits, actual, expected })`.
+
 Status: Accepted 2026-11-07 by Ezz ("Approved, start #3888").
 
 ## Context

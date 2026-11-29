@@ -18,7 +18,7 @@ test('the answer null with number labels is a miss of its expected class and a w
   const counts = ClassCounts.of({
     labels: [0, 1],
     expected: [1, 0, 1],
-    stated: ['null', 0, 1],
+    actual: ['null', 0, 1],
   });
   const scorer = new ScorerSet(
     {
@@ -87,11 +87,11 @@ test('the answer null with number labels is a miss of its expected class and a w
   );
 });
 
-test('the confusion matrix and the support have the classes of the class set in its order, and the matrix has no pair with a stated label outside it', () => {
+test('the confusion matrix and the support have the classes of the class set in its order, and the matrix has no pair with an actual label outside it', () => {
   const counts = ClassCounts.of({
     labels: ['b', 'a'],
     expected: ['a', 'b', 'a', 'b'],
-    stated: ['b', 'b', 'null', 'a'],
+    actual: ['b', 'b', 'null', 'a'],
   });
 
   const matrix = counts.confusionMatrix();
@@ -125,14 +125,14 @@ test('BinaryAverage reads the class set and throws as scikit-learn raises: for a
   const multiclass = ClassCounts.of({
     labels: [0, 1, 2],
     expected: [0, 1, 1],
-    stated: [0, 1, 1],
+    actual: [0, 1, 1],
   });
   const multilabel = ClassCounts.ofIndicators({
     expected: [
       [1, 0],
       [1, 1],
     ],
-    stated: [
+    actual: [
       [1, 0],
       [0, 1],
     ],
@@ -140,7 +140,7 @@ test('BinaryAverage reads the class set and throws as scikit-learn raises: for a
   const binary = ClassCounts.of({
     labels: [0, 1],
     expected: [0, 1],
-    stated: [2, 1],
+    actual: [2, 1],
   });
 
   assert.throws(
@@ -163,11 +163,11 @@ test('the class set is required: counts, a comparer and a score without it, or a
     // @ts-expect-error The counts take the class set.
     () => new ClassCounts({ multilabel: false }),
     // @ts-expect-error The counts of two arrays take the class set.
-    () => ClassCounts.of({ expected: [0], stated: [0] }),
+    () => ClassCounts.of({ expected: [0], actual: [0] }),
     // @ts-expect-error The comparer takes the class set.
     () => new LabelComparer(),
     () =>
-      ClassCounts.of({ labels: [0], expected: [0], stated: [0] }).precision({
+      ClassCounts.of({ labels: [0], expected: [0], actual: [0] }).precision({
         average: new MicroAverage(),
         // @ts-expect-error The counts have one class set.
         labels: [0],
@@ -182,16 +182,16 @@ test('a set of classes has no confusion matrix, and ClassCounts refuses answers 
     () =>
       ClassCounts.ofIndicators({
         expected: [[1, 0]],
-        stated: [[1, 1]],
+        actual: [[1, 1]],
       }).confusionMatrix(),
     /no confusion matrix/,
   );
   assert.throws(
-    () => ClassCounts.of({ labels: [0, 1], expected: [0, 1], stated: [0] }),
+    () => ClassCounts.of({ labels: [0, 1], expected: [0, 1], actual: [0] }),
     /have 2, 1 and 2 answers/,
   );
   assert.throws(
-    () => ClassCounts.of({ labels: [0, 1], expected: [0], stated: [0, 1] }),
+    () => ClassCounts.of({ labels: [0, 1], expected: [0], actual: [0, 1] }),
     /have 1, 2 and 1 answers/,
   );
   assert.throws(
@@ -199,20 +199,20 @@ test('a set of classes has no confusion matrix, and ClassCounts refuses answers 
       ClassCounts.of({
         labels: [0],
         expected: [0],
-        stated: [0],
+        actual: [0],
         weights: [1, 1],
       }),
     /have 1, 1 and 2 answers/,
   );
   assert.throws(
-    () => ClassCounts.ofIndicators({ expected: [[1, 2]], stated: [[1, 0]] }),
+    () => ClassCounts.ofIndicators({ expected: [[1, 2]], actual: [[1, 0]] }),
     /holds 2 values of 0 or 1, not \[1,2\]/,
   );
 });
 
 test('multiclass counts refuse an answer with no label or more than one label on a side, which multilabel counts take', () => {
   const answer = new LabelComparison({
-    stated: new Set(['a', 'b']),
+    actual: new Set(['a', 'b']),
     expected: new Set(['a']),
     labels: ['b', 'a'],
   });
@@ -220,7 +220,7 @@ test('multiclass counts refuse an answer with no label or more than one label on
   assert.throws(
     () =>
       new ClassCounts({ labels: ['b', 'a'], multilabel: false }).add(answer, 1),
-    /Multiclass counts take one stated and one expected label for each answer, not \["a","b"\] and \["a"\]/,
+    /Multiclass counts take one actual and one expected label for each answer, not \["a","b"\] and \["a"\]/,
   );
   const multilabel = new ClassCounts({ labels: ['b', 'a'], multilabel: true });
   multilabel.add(answer, 1);
@@ -240,7 +240,7 @@ test('an expected label outside the class set counts in no class: it is not a tr
   const counts = ClassCounts.of({
     labels: ['b', 'a'],
     expected: ['a', 'x'],
-    stated: ['a', 'a'],
+    actual: ['a', 'a'],
   });
   const comparison = new LabelComparer({ labels: ['b', 'a'] }).compare(
     'a',
@@ -258,7 +258,7 @@ test('an expected label outside the class set counts in no class: it is not a tr
       accuracy: counts.accuracy(),
       recall: counts.recall({ average: new MicroAverage() }),
       precision: counts.precision({ average: new MicroAverage() }),
-      matches: [matches.hits, matches.stated, matches.expected],
+      matches: [matches.hits, matches.actual, matches.expected],
     },
     {
       support: [
@@ -282,7 +282,7 @@ test('a class set that holds the label "null" reads the answer null as that clas
   const counts = ClassCounts.of({
     labels: ['a', 'null'],
     expected: ['a', 'a'],
-    stated: ['a', 'null'],
+    actual: ['a', 'null'],
   });
 
   assert.deepEqual(
@@ -305,11 +305,11 @@ test('a class set that holds the label "null" reads the answer null as that clas
   );
 });
 
-test('BinaryAverage reads a stated label outside a class set of two classes as a miss of the positive class, not as a third class', () => {
+test('BinaryAverage reads an actual label outside a class set of two classes as a miss of the positive class, not as a third class', () => {
   const counts = ClassCounts.of({
     labels: [0, 1],
     expected: [1, 1, 0],
-    stated: [1, 'null', 1],
+    actual: [1, 'null', 1],
   });
 
   assert.deepEqual(

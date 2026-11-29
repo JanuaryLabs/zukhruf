@@ -59,7 +59,7 @@ test("with PythonEquality in the spec, ValueMatches compares leaves as Python's 
   assert.deepEqual([ratio?.part, ratio?.whole], [6, 8]);
 });
 
-test('Precision, Recall and F1 of ValueMatches count the leaf pairs whose two values are equal, of the stated leaves, of the expected leaves, and as 2·hits of stated + expected', () => {
+test('Precision, Recall and F1 of ValueMatches count the leaf pairs whose two values are equal, of the actual leaves, of the expected leaves, and as 2·hits of actual + expected', () => {
   const scorer = new ScorerSet(
     {
       precision: new Precision(new ValueMatches()),

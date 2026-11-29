@@ -11,7 +11,7 @@ The answers of evals have different shapes: a structured record, a label, a rank
 | `@zukhruf/evals`                    | The core: scorers, ratios, gates, scorer sets, scorecards, totals, bootstrap intervals, runs and paired bootstraps.                                                                                                                                                                                                                  |
 | `@zukhruf/evals/promptfoo`          | The adapter that makes a scorer or a scorer set a promptfoo assertion, and reads the rows of a promptfoo run as the samples of a run log.                                                                                                                                                                                            |
 | `@zukhruf/evals/structured`         | Compares a structured value with the value that a person labelled.                                                                                                                                                                                                                                                                   |
-| `@zukhruf/evals/classification`     | Compares the stated labels of an answer with its expected labels, as scikit-learn's `sklearn.metrics` does (ADR 0003).                                                                                                                                                                                                               |
+| `@zukhruf/evals/classification`     | Compares the actual labels of an answer with its expected labels, as scikit-learn's `sklearn.metrics` does (ADR 0003).                                                                                                                                                                                                               |
 | `@zukhruf/evals/ranking` (later)    | Compares a ranked list with judged items, as trec_eval does.                                                                                                                                                                                                                                                                         |
 | `@zukhruf/evals/clustering` (later) | Compares a partition with a labelled partition, as the CoNLL reference scorer does.                                                                                                                                                                                                                                                  |
 | `@zukhruf/evals/report`             | Pages that a host composes from building blocks over one run, a run pair or many runs, and their renderers: `Page`, `HtmlRenderer`, `MarkdownRenderer`, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `CostAndLatency`, `Verdicts`, `TestsMoved`, `Trend` and `Influence` are built ([docs/report.md](docs/report.md), #6108). |
@@ -24,7 +24,7 @@ The core holds the parts that all families share: the ratios, the scorers, the p
 
 ## Score one answer
 
-A family compares a stated answer with its case. The result is the input of its scorers: a `Comparison` in `./structured`, a `LabelComparison` in `./classification`. A scorer reads that input and gives one `Ratio`.
+A family compares an actual answer with its case. The result is the input of its scorers: a `Comparison` in `./structured`, a `LabelComparison` in `./classification`. A scorer reads that input and gives one `Ratio`.
 
 ```ts
 import { F1, Precision, Recall } from '@zukhruf/evals';
@@ -42,11 +42,11 @@ new Recall(new ClassMatches('program')).score(comparison); // Ratio { part: 0, w
 new Precision(new ClassMatches('home')).score(comparison); // Ratio { part: 0, whole: 1 }
 ```
 
-A `Ratio` is a part and a whole. Its value is the part divided by the whole, and 0 when the whole is 0. `Precision`, `Recall`, `F1` and `FBeta` read the counts of a `Matches`: the hits, the stated and the expected. Each family gives its own matches, and these scorers take any of them.
+A `Ratio` is a part and a whole. Its value is the part divided by the whole, and 0 when the whole is 0. `Precision`, `Recall`, `F1` and `FBeta` read the counts of a `Matches`: the hits, the actual and the expected. Each family gives its own matches, and these scorers take any of them.
 
-The ratio of `new FBeta(matches, { beta, form })` has the part (1 + β²) × hits and the whole β² × expected + stated, so many of them add up to the micro F-measure. `F1` is `FBeta` with β = 1. The form gives the value (ADR 0003):
+The ratio of `new FBeta(matches, { beta, form })` has the part (1 + β²) × hits and the whole β² × expected + actual, so many of them add up to the micro F-measure. `F1` is `FBeta` with β = 1. The form gives the value (ADR 0003):
 
-- `new CountsForm()` is the default. It is scikit-learn's arithmetic, and its value is the part divided by the whole: 0 when the whole is 0. So 1 hit of 5 stated and 1 expected gives 1/3.
+- `new CountsForm()` is the default. It is scikit-learn's arithmetic, and its value is the part divided by the whole: 0 when the whole is 0. So 1 hit of 5 actual and 1 expected gives 1/3.
 - `new PrecisionRecallForm()` is (1 + β²)·P·R / (β²·P + R): 0 when there are no hits. SOB's evaluate.py uses it. The same counts give 0.33333333333333337.
 
 ## Combine scorers
@@ -63,7 +63,7 @@ A penalty is a factor in [0, 1] for one input, as BLEU's brevity penalty is. The
 
 A `ScorerSet` holds labelled scorers and gives a `Scorecard`: passed, reason, checks and one named ratio for each label. It passes when each of its gates holds. Each gate gives a check, whose `name` is the label of the gate. The `comparer` of the family is required, because the core cannot know a family: `new ScorerSet(scorers, { comparer: new LabelComparer({ labels }) })`. It makes the input once, and each scorer reads it.
 
-A grouped scorer gives one ratio for each group of an input, under the label `${group} ${label}`: `PerField` gives one for each field in `./structured`, and `PerClass` gives one for each class in `./classification`. Both extend `Grouped` of the core: a subclass gives its groups with `groups(input)`, and `ratios` drops a group whose whole is 0. So a `ScorerSet` holds them beside plain scorers (Inspect AI's `grouped()` applies a metric to each group in the same way). A group can also be a projection of the input, of another type: `Grouped<Input, Group>` takes a `Scorer<Group>`, such as a count of the stated items without a pair, for each of their kinds. A grouped scorer is a breakdown, so its ratios stay out of the score of the record, which is the mean of the plain scorers.
+A grouped scorer gives one ratio for each group of an input, under the label `${group} ${label}`: `PerField` gives one for each field in `./structured`, and `PerClass` gives one for each class in `./classification`. Both extend `Grouped` of the core: a subclass gives its groups with `groups(input)`, and `ratios` drops a group whose whole is 0. So a `ScorerSet` holds them beside plain scorers (Inspect AI's `grouped()` applies a metric to each group in the same way). A group can also be a projection of the input, of another type: `Grouped<Input, Group>` takes a `Scorer<Group>`, such as a count of the actual items without a pair, for each of their kinds. A grouped scorer is a breakdown, so its ratios stay out of the score of the record, which is the mean of the plain scorers.
 
 ```ts
 import { Recall, ScorerSet } from '@zukhruf/evals';
@@ -100,7 +100,7 @@ const run = new Run();
 for (const answer of answers)
   run.add(
     answer.testId,
-    scorer.score(answer.stated, answer.case),
+    scorer.score(answer.actual, answer.case),
     answer.case.weight,
   );
 
@@ -135,13 +135,13 @@ const change = new Run();
 for (const answer of baselineAnswers)
   baseline.add(
     answer.testId,
-    scorer.score(answer.stated, answer.case),
+    scorer.score(answer.actual, answer.case),
     answer.case.weight,
   );
 for (const answer of changeAnswers)
   change.add(
     answer.testId,
-    scorer.score(answer.stated, answer.case),
+    scorer.score(answer.actual, answer.case),
     answer.case.weight,
   );
 
@@ -259,7 +259,7 @@ It needs two optional peers: `npm install @zukhruf/evals @cfworker/json-schema m
 
 ## Score labels
 
-`./classification` compares the stated labels of an answer with its expected labels. One label is a set of one label, so one model serves multiclass answers (one class) and multilabel answers (a set of classes). The arithmetic follows scikit-learn 1.9.1, bit for bit (ADR 0003). The golden tests compare each number with the output of `src/classification/fixtures/sklearn/generate.py`.
+`./classification` compares the actual labels of an answer with its expected labels. One label is a set of one label, so one model serves multiclass answers (one class) and multilabel answers (a set of classes). The arithmetic follows scikit-learn 1.9.1, bit for bit (ADR 0003). The golden tests compare each number with the output of `src/classification/fixtures/sklearn/generate.py`.
 
 It needs no peer: `npm install @zukhruf/evals`. Its sums are `sum` and `mean` of `@zukhruf/statistics`, which give `numpy.sum` and `numpy.mean` bit for bit.
 
@@ -267,7 +267,7 @@ It needs no peer: `npm install @zukhruf/evals`. Its sums are `sum` and `mean` of
 
 A case holds the expected labels and the weight: `new LabelCase({ expected, weight })`. `expected` is a label or a list of labels. `LabelVarsCase` reads `vars.expected` and `vars.weight` of a test (a test without a weight weighs 1). `LabelConfigCase` reads `config.expected` of an assertion, with the weight 1.
 
-`new LabelComparer({ labels })` reads the stated labels of an answer and gives a `LabelComparison`. `labels` is the class set (see [The class set](#the-class-set)), and each comparison holds it. The comparer reads a label or a list of labels as they are. It reads text in this order:
+`new LabelComparer({ labels })` reads the actual labels of an answer and gives a `LabelComparison`. `labels` is the class set (see [The class set](#the-class-set)), and each comparison holds it. The comparer reads a label or a list of labels as they are. It reads text in this order:
 
 1. A JSON array of labels gives those labels.
 2. A number gives a number label, but only when each expected label of the case is a number. So `"7"` matches the label `7` and the label `"7"`.
@@ -277,12 +277,12 @@ A case holds the expected labels and the weight: `new LabelCase({ expected, weig
 
 The matches of a comparison count one answer:
 
-| Matches                   | Hits                             | Stated                   | Expected               |
+| Matches                   | Hits                             | Actual                   | Expected               |
 | ------------------------- | -------------------------------- | ------------------------ | ---------------------- |
 | `new ClassMatches(label)` | 1 when both sides have the label | 1 when the answer has it | 1 when the case has it |
-| `new AllClassMatches()`   | the classes that both sides have | the stated classes       | the expected classes   |
+| `new AllClassMatches()`   | the classes that both sides have | the actual classes       | the expected classes   |
 
-`AllClassMatches` counts only the classes of the class set of the comparison. `LabelsMatch` is a gate: it holds when the stated labels are the expected labels. `new PerClass(scorer)` gives one ratio for each class of the class set, under the label `${class} ${label}`, in the order of the class set.
+`AllClassMatches` counts only the classes of the class set of the comparison. `LabelsMatch` is a gate: it holds when the actual labels are the expected labels. `new PerClass(scorer)` gives one ratio for each class of the class set, under the label `${class} ${label}`, in the order of the class set.
 
 `Totals` of these ratios gives scikit-learn's numbers, bit for bit, for integer weights:
 
@@ -294,7 +294,7 @@ So a promptfoo run gives the micro precision, recall and F1, and the score of ea
 
 ### For a whole run
 
-A macro average or a weighted average is not a ratio of sums: it needs the score of each class first. `ClassCounts` keeps the counts of each class: the true positives (hits), the predicted (stated) and the true (expected). It adds the weight of each answer in the order of the answers, as numpy's `bincount` does. torchmetrics does the same with `update()` and `compute()`.
+A macro average or a weighted average is not a ratio of sums: it needs the score of each class first. `ClassCounts` keeps the counts of each class: the true positives (hits), the predicted (actual) and the true (expected). It adds the weight of each answer in the order of the answers, as numpy's `bincount` does. torchmetrics does the same with `update()` and `compute()`.
 
 ```ts
 import {
@@ -308,7 +308,7 @@ import {
 const counts = ClassCounts.of({
   labels: ['a', 'b'],
   expected: ['a', 'b', 'b'],
-  stated: ['a', 'a', 'b'],
+  actual: ['a', 'a', 'b'],
 });
 
 counts.accuracy(); // accuracy_score
@@ -323,8 +323,8 @@ const comparer = new LabelComparer({ labels: ['a', 'b'] });
 run.add(comparer.compare('a', testCase), testCase.weight);
 ```
 
-- `ClassCounts.of({ labels, expected, stated, weights })` builds multiclass counts from two arrays of labels. `labels` is the class set. `weights` is optional, and an answer without a weight weighs 1.
-- `ClassCounts.ofIndicators({ expected, stated, weights })` builds multilabel counts from two label indicator matrices. Each column is a class, also when no answer has it.
+- `ClassCounts.of({ labels, expected, actual, weights })` builds multiclass counts from two arrays of labels. `labels` is the class set. `weights` is optional, and an answer without a weight weighs 1.
+- `ClassCounts.ofIndicators({ expected, actual, weights })` builds multilabel counts from two label indicator matrices. Each column is a class, also when no answer has it.
 - `new ClassCounts({ labels, multilabel })` starts empty, and `add(comparison, weight)` adds one answer to the classes of the class set of the counts. Multiclass counts refuse an answer with no label or more than one label on a side.
 - `labels()`, `support()` and `confusionMatrix()` give the classes of the class set, in its order.
 - `average` is a Strategy: `new MicroAverage()`, `new MacroAverage()`, `new WeightedAverage()` or `new BinaryAverage(positiveLabel)`. `Average.of(classes, score)` gives one number from the score of each class. The micro average adds the counts with numpy's pairwise sum. The macro average is numpy's `nanmean`. The weighted average is scikit-learn's `_nanaverage`: it drops each NaN score with its weight, and it gives the plain mean when the weights add up to 0. `BinaryAverage` reads the class set. It throws for multilabel counts, for a class set of more than two classes, and for a positive label outside the class set. The samples average is a `SampleAveraged` scorer, because it needs the value of each answer.
@@ -344,11 +344,11 @@ const comparer = new LabelComparer({ labels: pageKinds });
 const counts = new ClassCounts({ labels: pageKinds, multilabel: false });
 ```
 
-A label outside the class set counts in no class, as scikit-learn gives it when the caller gives `labels`. A stated label outside it is a miss of the expected class, and it is not a predicted count of any class. `LabelsMatch` still reads it as a wrong answer. `PerClass` and `AllClassMatches` read the class set of the comparison, so they take no `labels`. `ClassCounts.ofIndicators` takes its classes from the columns. To port a scikit-learn call with `labels=None`, give the sorted labels of both sides.
+A label outside the class set counts in no class, as scikit-learn gives it when the caller gives `labels`. An actual label outside it is a miss of the expected class, and it is not a predicted count of any class. `LabelsMatch` still reads it as a wrong answer. `PerClass` and `AllClassMatches` read the class set of the comparison, so they take no `labels`. `ClassCounts.ofIndicators` takes its classes from the columns. To port a scikit-learn call with `labels=None`, give the sorted labels of both sides.
 
 ### Probabilities
 
-`ProbabilityComparer` reads the stated probability of each class of an answer and gives a `ProbabilityComparison`. The answer is a `Map`, a plain object or the JSON text of an object. A key is a number label when the expected label is a number. A probability outside [0, 1] throws a `RangeError`. The case has one expected label.
+`ProbabilityComparer` reads the actual probability of each class of an answer and gives a `ProbabilityComparison`. The answer is a `Map`, a plain object or the JSON text of an object. A key is a number label when the expected label is a number. A probability outside [0, 1] throws a `RangeError`. The case has one expected label.
 
 `BrierScore` follows scikit-learn's `brier_score_loss`. For one answer, it adds the squares of (1 for the expected label, else 0, minus the probability) over the classes in sorted order, with numpy's pairwise sum. For two classes, it multiplies the sum by 0.5. `new BrierScore({ positiveLabel })` reads only the probability p of the positive label, and the two classes are 1 − p and p. `form` is the arithmetic of the score of p (ADR 0003). `new TwoColumnForm()` is scikit-learn's and the default: 0.5 × the sum of the squares of the two classes. `new SquaredErrorForm()` is (p − y)², as numpy gives `np.mean((p - y) ** 2)`. The two forms can differ in the last bit. A form needs `positiveLabel`. Its ratio is the score of one answer over 1. `brierScore.mean(comparisons, weights)` gives the score of a whole run with numpy's pairwise sum, bit for bit.
 
@@ -473,8 +473,8 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `Error`               | `paired.verdict` gets a name that no scorecard of the baseline run or of the change run gives.                                                                                                                                                                              |
 | `Error`               | `LabelVarsCase` or `LabelConfigCase` reads an expected value that is not a label or a list of labels. `LabelVarsCase` reads a `vars.weight` that is not a number.                                                                                                           |
 | `TypeError`           | `BrierScore` without a `positiveLabel` sorts the labels of an answer, and they mix a number and a string, which scikit-learn refuses.                                                                                                                                       |
-| `TypeError`           | `LabelComparer` gets a stated answer that is not a label, a list of labels or text, such as a `Map` or a `Set`.                                                                                                                                                             |
-| `TypeError`           | `ProbabilityComparer` gets a stated answer that is not a `Map`, a plain object or the JSON text of an object.                                                                                                                                                               |
+| `TypeError`           | `LabelComparer` gets an actual answer that is not a label, a list of labels or text, such as a `Map` or a `Set`.                                                                                                                                                            |
+| `TypeError`           | `ProbabilityComparer` gets an actual answer that is not a `Map`, a plain object or the JSON text of an object.                                                                                                                                                              |
 
 ## What the package does not do
 
@@ -516,11 +516,11 @@ export interface Scorer<Input> {
   score(input: Input): Ratio;
 }
 
-/** The hits, the stated and the expected of one input. */
+/** The hits, the actual and the expected of one input. */
 export class Counts {
-  constructor(counts: { hits: number; stated: number; expected: number });
+  constructor(counts: { hits: number; actual: number; expected: number });
   readonly hits: number;
-  readonly stated: number;
+  readonly actual: number;
   readonly expected: number;
 }
 /** The counts of one input that precision, recall and the F-measure read. */
@@ -534,14 +534,14 @@ export class Precision<Input> implements Scorer<Input> {
 export class Recall<Input> implements Scorer<Input> {
   constructor(matches: Matches<Input>);
 }
-/** Its part is (1 + β²) × hits and its whole is β² × expected + stated. Its value comes from its form. */
+/** Its part is (1 + β²) × hits and its whole is β² × expected + actual. Its value comes from its form. */
 export class FBeta<Input> implements Scorer<Input> {
   constructor(
     matches: Matches<Input>,
     options: { beta: number; form?: FMeasureForm },
   );
 }
-/** FBeta with β = 1: its part is 2 × hits and its whole is expected + stated. */
+/** FBeta with β = 1: its part is 2 × hits and its whole is expected + actual. */
 export class F1<Input> implements Scorer<Input> {
   constructor(matches: Matches<Input>, options?: { form?: FMeasureForm });
 }
@@ -583,7 +583,7 @@ export class MeanOf<Input> implements Scorer<Input> {
   constructor(scorer: Scorer<Input>, ...scorers: Scorer<Input>[]);
 }
 
-/** What one test gives a scorer besides the stated answer. */
+/** What one test gives a scorer besides the actual answer. */
 export interface Weighted {
   readonly weight: number;
 }
@@ -591,9 +591,9 @@ export interface Weighted {
 export interface CaseReader<Case extends Weighted> {
   from(source: Readonly<Record<string, unknown>>): Case;
 }
-/** Compares a stated answer with its case, and gives the input of the scorers of a family. */
+/** Compares an actual answer with its case, and gives the input of the scorers of a family. */
 export interface Comparer<Case extends Weighted, Input> {
-  compare(stated: unknown, testCase: Case): Input;
+  compare(actual: unknown, testCase: Case): Input;
 }
 
 export type Check = {
@@ -609,9 +609,9 @@ export type Scorecard = {
   readonly checks: readonly Check[];
   readonly ratios: ReadonlyMap<string, Ratio>;
 };
-/** Scores one stated answer against its case and gives a scorecard. */
+/** Scores one actual answer against its case and gives a scorecard. */
 export interface ScorecardScorer<Case extends Weighted> {
-  score(stated: unknown, testCase: Case): Scorecard;
+  score(actual: unknown, testCase: Case): Scorecard;
 }
 /** Gives one ratio for each group of an input, such as each field or each class. */
 export abstract class Grouped<Input, Group = Input> {
@@ -876,18 +876,18 @@ export class LabelConfigCase implements CaseReader<LabelCase> {}
 
 export class LabelComparison {
   constructor(sides: {
-    stated: ReadonlySet<Label>;
+    actual: ReadonlySet<Label>;
     expected: ReadonlySet<Label>;
     labels: readonly Label[];
   });
-  readonly stated: ReadonlySet<Label>;
+  readonly actual: ReadonlySet<Label>;
   readonly expected: ReadonlySet<Label>;
   /** The class set, in the order that the caller gives. */
   labels(): Label[];
   /** The comparison of one class: its class set is [label]. */
   only(label: Label): LabelComparison;
 }
-/** Reads the stated labels: a label, a list of labels, a JSON array of labels, a number, or one string label. */
+/** Reads the actual labels: a label, a list of labels, a JSON array of labels, a number, or one string label. */
 export class LabelComparer implements Comparer<LabelCase, LabelComparison> {
   /** labels: the class set. */
   constructor(options: { labels: readonly Label[] });
@@ -898,7 +898,7 @@ export class ClassMatches implements Matches<LabelComparison> {
 }
 /** Counts only the classes of the class set of the comparison. */
 export class AllClassMatches implements Matches<LabelComparison> {}
-/** Holds when the stated labels are the expected labels. */
+/** Holds when the actual labels are the expected labels. */
 export class LabelsMatch extends Gate<LabelComparison> {}
 /** A ratio for each class of the class set of the comparison. */
 export class PerClass extends Grouped<LabelComparison> {
@@ -932,12 +932,12 @@ export class ClassCounts {
   static of(answers: {
     labels: readonly Label[];
     expected: readonly Label[];
-    stated: readonly Label[];
+    actual: readonly Label[];
     weights?: readonly number[];
   }): ClassCounts;
   static ofIndicators(answers: {
     expected: readonly (readonly number[])[];
-    stated: readonly (readonly number[])[];
+    actual: readonly (readonly number[])[];
     weights?: readonly number[];
   }): ClassCounts;
   add(comparison: LabelComparison, weight: number): void;
@@ -953,11 +953,11 @@ export class ClassCounts {
 }
 export class ConfusionMatrix {
   readonly labels: readonly Label[];
-  count(expected: Label, stated: Label): number;
+  count(expected: Label, actual: Label): number;
   rows(): number[][];
 }
 
-/** The stated probability of each class of one answer, and its expected label. */
+/** The actual probability of each class of one answer, and its expected label. */
 export class ProbabilityComparison {
   readonly probabilities: ReadonlyMap<Label, number>;
   readonly expected: Label;

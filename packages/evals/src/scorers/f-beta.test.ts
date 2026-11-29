@@ -15,7 +15,7 @@ test("FBeta at β = 0.5 gives the bits of relevance-filtering's T11F, 1.25·tp /
       for (let fp = 0; fp <= 30; fp++) {
         const t11f = tp === 0 ? 0 : (1.25 * tp) / (1.25 * tp + 0.25 * fn + fp);
         const value = f05.score(
-          new Counts({ hits: tp, stated: tp + fp, expected: tp + fn }),
+          new Counts({ hits: tp, actual: tp + fp, expected: tp + fn }),
         ).value;
         if (!Object.is(value, t11f)) differ.push([tp, fn, fp]);
       }
@@ -26,13 +26,13 @@ test("FBeta at β = 0.5 gives the bits of relevance-filtering's T11F, 1.25·tp /
   );
 });
 
-test('the ratios of FBeta add up to the micro F-beta: the part is (1 + β²)·hits and the whole is β²·expected + stated', () => {
+test('the ratios of FBeta add up to the micro F-beta: the part is (1 + β²)·hits and the whole is β²·expected + actual', () => {
   const f2 = new FBeta(counted, { beta: 2 });
 
   const pooled = RatioOfSums.of(
     [
-      new Counts({ hits: 1, stated: 2, expected: 4 }),
-      new Counts({ hits: 3, stated: 3, expected: 3 }),
+      new Counts({ hits: 1, actual: 2, expected: 4 }),
+      new Counts({ hits: 3, actual: 3, expected: 3 }),
     ].map((counts) => f2.score(counts)),
   ).ratio;
 

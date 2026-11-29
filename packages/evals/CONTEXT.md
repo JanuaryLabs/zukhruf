@@ -49,10 +49,10 @@ _Avoid_: metric (a metric adds the values of many answers)
 A part and a whole, such as 2 right labels of 3 expected labels. Its value is the part divided by the whole, and 0 when the whole is 0.
 
 **Matches**:
-The counts of one input that precision, recall and the F-measure read: the hits, the stated and the expected. Each family gives its own matches.
+The counts of one input that precision, recall and the F-measure read: the hits, the actual and the expected. Each family gives its own matches.
 
 **F-measure**:
-The weighted harmonic mean of precision and recall, with a weight β: F1 when β is 1, F0.5 when precision counts more. Its part is (1 + β²) × hits, and its whole is β² × expected + stated.
+The weighted harmonic mean of precision and recall, with a weight β: F1 when β is 1, F0.5 when precision counts more. Its part is (1 + β²) × hits, and its whole is β² × expected + actual.
 
 **F-measure form**:
 The arithmetic that gives the value of an F-measure. Two forms give the same number in algebra and different numbers in the last bit: the counts form (scikit-learn) and the precision-recall form (van Rijsbergen, SOB). These two names are the names of this package.
@@ -67,7 +67,7 @@ The penalty whose factor is 0 or 1. A gate says what it checks and why it fails.
 A scorer whose part is multiplied by the factor of each of its penalties, for each answer. Its whole stays.
 
 **Grouped scorer**:
-A scorer that gives one ratio for each group of an input, such as each field (`PerField`) or each class (`PerClass`), under the label of the group and its own label. A group is a part of the input or a projection of it, such as the stated items of one kind. It is a breakdown, so its ratios stay out of the score of the record.
+A scorer that gives one ratio for each group of an input, such as each field (`PerField`) or each class (`PerClass`), under the label of the group and its own label. A group is a part of the input or a projection of it, such as the actual items of one kind. It is a breakdown, so its ratios stay out of the score of the record.
 
 **Scorer set**:
 A scorecard scorer that holds labelled scorers and grouped scorers. Its comparer makes the input once. It passes when each of its gates holds.
@@ -144,7 +144,7 @@ A model call that failed for its one test, also after its retries, such as a tim
 _Avoid_: error row, failed sample
 
 **Answer null**:
-The answer of a failed call: the text `null`. Each family reads it as no answer: in `./structured` it is unparsed, and in `./classification` it is a stated label outside the class set.
+The answer of a failed call: the text `null`. Each family reads it as no answer: in `./structured` it is unparsed, and in `./classification` it is an actual label outside the class set.
 
 **Failure of the run**:
 A failure that each call would have, such as a 401. It is not a failed call. The provider throws it, so the result stays an error result, and `promptfoo retry` runs it again. HELM calls it a fatal error.
@@ -162,7 +162,7 @@ _Avoid_: thrown assertion (the reader cannot tell a throw from a failure)
 The class that an answer states or that a case expects: an int or a string, as scikit-learn reads a label.
 _Avoid_: category, tag, target
 
-**Stated labels** and **expected labels**:
+**Actual labels** and **expected labels**:
 The labels of an answer and the labels of its case. One label is a set of one label.
 
 **Multiclass**:
@@ -172,13 +172,13 @@ Each answer and each case has one label of many classes.
 Each answer and each case has a set of zero or more labels.
 
 **Label indicator matrix**:
-Multilabel labels as a matrix of 0 and 1: a row for each answer and a column for each class. A 1 says that the answer has the class of its column. scikit-learn's `type_of_target` calls this layout `multilabel-indicator`. `ClassCounts.ofIndicators` reads an expected matrix and a stated matrix. Each column is a class, also when no answer has it. A row of another length or with a value that is not 0 or 1 gives a `RangeError` (`src/classification/class-counts.ts`; `class-counts.test.ts` checks the value).
+Multilabel labels as a matrix of 0 and 1: a row for each answer and a column for each class. A 1 says that the answer has the class of its column. scikit-learn's `type_of_target` calls this layout `multilabel-indicator`. `ClassCounts.ofIndicators` reads an expected matrix and an actual matrix. Each column is a class, also when no answer has it. A row of another length or with a value that is not 0 or 1 gives a `RangeError` (`src/classification/class-counts.ts`; `class-counts.test.ts` checks the value).
 
 **Class**:
 One label that the counts follow, such as `program` of the page kinds.
 
 **Class set**:
-The classes of the task, in the order that the caller gives. scikit-learn calls it `labels`. The caller gives it, and the answers never add a class. A label outside the class set counts in no class. So a stated label outside it, such as the answer null, is a miss of the expected class (ADR 0006).
+The classes of the task, in the order that the caller gives. scikit-learn calls it `labels`. The caller gives it, and the answers never add a class. A label outside the class set counts in no class. So an actual label outside it, such as the answer null, is a miss of the expected class (ADR 0006).
 
 **Positive label**:
 The class whose scores a binary average gives.
@@ -199,16 +199,16 @@ The mean of the scores of the classes, weighted by their support.
 The score of the positive label only.
 
 **Confusion matrix**:
-The count of each pair of an expected class and a stated class, with the classes of the class set in its order. A pair with a label outside the class set has no count.
+The count of each pair of an expected class and an actual class, with the classes of the class set in its order. A pair with a label outside the class set has no count.
 
 **Accuracy**:
-The answers whose stated labels are their expected labels, divided by the answers. For multilabel answers, scikit-learn calls it the subset accuracy.
+The answers whose actual labels are their expected labels, divided by the answers. For multilabel answers, scikit-learn calls it the subset accuracy.
 
 **Probability**:
-The stated chance of one class in an answer: a number in [0, 1].
+The chance of one class that an answer gives: a number in [0, 1].
 
 **Brier score**:
-The mean squared difference between the stated probability of each class and its expected label, as scikit-learn's `brier_score_loss` gives it.
+The mean squared difference between the probability of each class in the answer and its expected label, as scikit-learn's `brier_score_loss` gives it.
 
 ### Structured
 
@@ -220,15 +220,15 @@ _Avoid_: output, response (they are runner words)
 The record that a person labelled for one test.
 _Avoid_: ground truth, gold (two words for one thing)
 
-**Stated record**:
+**Actual record**:
 The record that the harness gave for that test.
-_Avoid_: prediction, actual
+_Avoid_: prediction, stated
 
 **JSON data**:
-The value model of the package, `JsonData` of @zukhruf/python. An int and a float stay apart, and a dict keeps the order of its keys. A JavaScript value or JSON text becomes JSON data at the boundary, through `JsonValue`. A scorer set and a scorer assertion read a stated text as JSON text.
+The value model of the package, `JsonData` of @zukhruf/python. An int and a float stay apart, and a dict keeps the order of its keys. A JavaScript value or JSON text becomes JSON data at the boundary, through `JsonValue`. A scorer set and a scorer assertion read an actual text as JSON text.
 
 **Unparsed**:
-A stated value that is not an object or an array, such as text that is not JSON. An unparsed value has no stated leaves. The answer null is unparsed, because JSON null is not an object or an array. SOB's `None` is the same.
+An actual value that is not an object or an array, such as text that is not JSON. An unparsed value has no actual leaves. The answer null is unparsed, because JSON null is not an object or an array. SOB's `None` is the same.
 
 **Path**:
 The steps to one value: keys and item positions, such as `offers`, `1`, `value`, `amount`. A path is its steps, not a string. `$.offers[1].value.amount` is only how a path is written.
@@ -255,10 +255,10 @@ A field that the walk does not compare.
 How a comparison reads null. Without it, a null is a value, as JSON reads it and SOB's evaluate.py compares `None == None`. With `nullIsMissing` of the comparison spec, a null is no value, as an absent key is none: the walk gives it no leaf, so the alignment, every scorer and every report read it alike, and a null item of an array is no item (structured ADR 0015).
 
 **Comparison**:
-The result of the walk for one stated value and its case: the leaf pairs, the item pairs, and if the stated value is parsed.
+The result of the walk for one actual value and its case: the leaf pairs, the item pairs, and if the actual value is parsed.
 
 **Leaf pair**:
-One expected leaf and one stated leaf at the same field, or one leaf with no other side. Each side keeps its own path.
+One expected leaf and one actual leaf at the same field, or one leaf with no other side. Each side keeps its own path.
 
 **Alignment**:
 The rule that pairs the items of one array: by position or by best match.
@@ -279,10 +279,10 @@ An array whose items pair by best match.
 A rule that says if two items of a set array can be a pair, such as "the two quotes are the same sentence".
 
 **Item**:
-One element of an array on one side, with its path and its value. An item that has no pair is a stated item or an expected item without a pair.
+One element of an array on one side, with its path and its value. An item that has no pair is an actual item or an expected item without a pair.
 
 **Pair**:
-One stated item and one expected item that the walk compares leaf by leaf.
+One actual item and one expected item that the walk compares leaf by leaf.
 
 **Comparator**:
 A rule that says if two leaves agree, such as JSON equality, Python equality, a number in a tolerance, normalized text, or a token overlap.
@@ -294,16 +294,16 @@ Two values agree when JSON Schema calls them equal: `1` agrees with `1.0`, and `
 Two values agree as Python's `==` says: `true` agrees with `1` and with `1.0`. SOB's caller gives it.
 
 **Presence**:
-The expected record and the stated record both have a value at one path. The two values can be different. A path match counts presence.
+The expected record and the actual record both have a value at one path. The two values can be different. A path match counts presence.
 
 **F1 of SOB**:
 SOB's evaluate.py gives each F1 as 2·p·r/(p + r): the precision-recall form of the F-measure. SOB's caller gives that form to `F1` and `TokenF1`. The default form, the counts form, gives the part divided by the whole.
 
 **Token F1**:
-The F1 of the words that a stated value shares with its expected value, as SQuAD reads words. It gives partial credit to text.
+The F1 of the words that an actual value shares with its expected value, as SQuAD reads words. It gives partial credit to text.
 
 **Type precision**:
-The stated leaves whose type the JSON Schema allows at their path, by the rules of its draft, divided by the stated leaves. It reads the stated record as the harness gave it, also when the record is invalid.
+The actual leaves whose type the JSON Schema allows at their path, by the rules of its draft, divided by the actual leaves. It reads the actual record as the harness gave it, also when the record is invalid.
 
 **Shortfall penalty**:
 The penalty `min(1, (value / target) ** power)` of the value of a scorer. It is 1 when the value reaches the target. SOB gives it to image and audio records, with the F1 of the paths, the target 0.90 and the power 2.
@@ -313,7 +313,7 @@ A part of a dataset that the caller scores with its own scorers, such as the mod
 _Avoid_: modality (a word of SOB), split (train and test are splits)
 
 **Schema compliance**:
-The stated record is parsed and agrees with a valid JSON Schema. A scorer that is gated by schema compliance gives an invalid record the part 0 and keeps its whole.
+The actual record is parsed and agrees with a valid JSON Schema. A scorer that is gated by schema compliance gives an invalid record the part 0 and keeps its whole.
 
 **All matched**:
 Every leaf pair of a comparison agrees, and every item has a pair. Under the null rule, a null leaf does not count on either side.

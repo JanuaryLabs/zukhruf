@@ -11,11 +11,11 @@ test('Totals adds the scorecards of a run into micro averages: all right values 
   );
   const totals = new Totals();
 
-  for (const [stated, expected] of [
+  for (const [actual, expected] of [
     [{ a: 1 }, { a: 1 }],
     [{ a: 1 }, { a: 1, b: 2, c: 3 }],
   ] as const)
-    totals.add(scorer.score(stated, new ConfigCase().from({ expected })), 1);
+    totals.add(scorer.score(actual, new ConfigCase().from({ expected })), 1);
 
   assert.equal(totals.get('recall').value, 2 / 4);
 });

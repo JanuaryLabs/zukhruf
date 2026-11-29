@@ -162,7 +162,7 @@ test('the result of a FailedCall response is graded, not an error result, and it
   assert.equal(exported.results.prompts[0]?.metrics.testErrorCount, 0);
 });
 
-test('./structured reads the answer null as an unparsed answer: no parse, and no stated value', () => {
+test('./structured reads the answer null as an unparsed answer: no parse, and no actual value', () => {
   const scorer = new ScorerSet(
     {
       'parse success': new ParseSuccess(),

@@ -23,7 +23,7 @@ import { Linear, PercentileInterval } from '@zukhruf/statistics';
 // One row for each test: its id, the expected offers, and for each run the
 // offers that the answer stated and the hits among them.
 const tests = [
-  // id         expected  baseline [stated, hits]  change [stated, hits]
+  // id         expected  baseline [actual, hits]  change [actual, hits]
   ['page-01', 4, [3, 2], [4, 3]],
   ['page-02', 2, [2, 1], [2, 2]],
   ['page-03', 5, [4, 3], [5, 4]],
@@ -41,11 +41,11 @@ const tests = [
 // A scorecard of one answer: only its ratios matter to a run.
 const scorecard = (
   expected: number,
-  [stated, hits]: readonly [number, number],
+  [actual, hits]: readonly [number, number],
 ) => ({
   ratios: new Map([
     ['recall', new Ratio(hits, expected)],
-    ['precision', new Ratio(hits, stated)],
+    ['precision', new Ratio(hits, actual)],
   ]),
 });
 
@@ -108,7 +108,7 @@ Each resample draws 12 tests with replacement, and both runs read the same draw.
 
 - **The two runs must have the same test ids.** A test id in one run only is a `RangeError` that names each such id. A test whose weight is not the same in the two runs is also a `RangeError` (`src/scoring/paired-bootstrap.test.ts`).
 - **A second `add` of a test id is one more epoch of that test.** The run takes the mean of the epochs of a test, name by name, and the test stays the unit of the resample (ADR 0004, decision 2). An epoch with another weight is a `RangeError`.
-- **A run reads only the ratios of a scorecard.** So a host that scores without a scorer of this package adds `{ ratios }` alone, as this program does (`src/scoring/paired-bootstrap.test.ts`). With a `ScorerSet`, add the scorecard that `scorer.score(stated, case)` gives.
+- **A run reads only the ratios of a scorecard.** So a host that scores without a scorer of this package adds `{ ratios }` alone, as this program does (`src/scoring/paired-bootstrap.test.ts`). With a `ScorerSet`, add the scorecard that `scorer.score(actual, case)` gives.
 - **The p-value has no correction.** This program tests two names, so a caller that reads the p-values corrects them, such as with Holm. A caller that tests one name does not apply a correction (ADR 0004, decision 7).
 - **The generator is an input.** The order of the calls is the order of the draws: the precision verdict reads the generator after the recall verdict. A new seed gives other ends of the interval. With `defaultRng` of `@zukhruf/random`, the draws are the draws of NumPy's `default_rng` (`src/scoring/paired-bootstrap.golden.test.ts`).
 - **Give `higherIsBetter: false` for a name where lower is better**, such as the Brier score. Then better and worse change places (ADR 0004, decision 5).

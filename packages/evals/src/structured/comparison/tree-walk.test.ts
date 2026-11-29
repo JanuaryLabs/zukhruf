@@ -10,15 +10,15 @@ import {
   TreeWalk,
 } from '../index.ts';
 
-// JSON.stringify gives {} for a Map and a Set, so a stated dict of the
+// JSON.stringify gives {} for a Map and a Set, so an actual dict of the
 // package's own JsonData would be scored as an empty answer.
-test('a stated Map or Set is refused with a TypeError that names what to give, and a JsonValue of the same data is compared', () => {
+test('an actual Map or Set is refused with a TypeError that names what to give, and a JsonValue of the same data is compared', () => {
   const testCase = new ConfigCase().from({ expected: { a: 1 } });
   const data = JsonValue.from({ a: 1 }).value;
   const walk = new TreeWalk();
 
-  const refusals = [data, new Set([1])].map((stated) => () => {
-    walk.compare(stated, testCase);
+  const refusals = [data, new Set([1])].map((actual) => () => {
+    walk.compare(actual, testCase);
   });
   const agreeing = walk
     .compare(new JsonValue(data), testCase)
@@ -37,12 +37,12 @@ test('a stated Map or Set is refused with a TypeError that names what to give, a
   assert.equal(agreeing, 1);
 });
 
-// A consumer explains a stated item with no pair (a wrong offer) by its value,
+// A consumer explains an actual item with no pair (a wrong offer) by its value,
 // so each array of a comparison names its items by path and value.
 const shown = (items: readonly Item[]) =>
   items.map(({ path, value }) => [`${path}`, value]);
 
-test('a set array by best match names the stated item that has no pair, with its path and its value, and pairs the others', () => {
+test('a set array by best match names the actual item that has no pair, with its path and its value, and pairs the others', () => {
   const credits = { kind: 'credits', amount: 5000 };
   const discount = { kind: 'discount', percent: 50 };
   const lookalike = {
@@ -61,13 +61,13 @@ test('a set array by best match names the stated item that has no pair, with its
     )
     .arrays();
 
-  assert.deepEqual(shown(offers?.unpairedStated ?? []), [
+  assert.deepEqual(shown(offers?.unpairedActual ?? []), [
     ['$.offers[0]', JsonValue.from(lookalike).value],
   ]);
   assert.deepEqual(shown(offers?.unpairedExpected ?? []), []);
   assert.deepEqual(
-    offers?.pairs.map(({ stated, expected }) => [
-      shown([stated]),
+    offers?.pairs.map(({ actual, expected }) => [
+      shown([actual]),
       shown([expected]),
     ]),
     [
@@ -82,12 +82,12 @@ test('a set array by best match names the stated item that has no pair, with its
     ],
   );
   assert.deepEqual(
-    [offers?.expected, offers?.stated, offers?.paired],
+    [offers?.expected, offers?.actual, offers?.paired],
     [2, 3, 2],
   );
 });
 
-test('an array by position leaves the stated item after the last expected item without a pair', () => {
+test('an array by position leaves the actual item after the last expected item without a pair', () => {
   const [tags] = new TreeWalk()
     .compare(
       { tags: ['a', 'b', 'c'] },
@@ -95,12 +95,12 @@ test('an array by position leaves the stated item after the last expected item w
     )
     .arrays();
 
-  assert.deepEqual(shown(tags?.unpairedStated ?? []), [['$.tags[2]', 'c']]);
+  assert.deepEqual(shown(tags?.unpairedActual ?? []), [['$.tags[2]', 'c']]);
   assert.deepEqual(shown(tags?.unpairedExpected ?? []), []);
   assert.deepEqual(tags?.paired, 2);
 });
 
-test('an array by position leaves each expected item after the last stated item without a pair', () => {
+test('an array by position leaves each expected item after the last actual item without a pair', () => {
   const [tags] = new TreeWalk()
     .compare(
       { tags: ['a'] },
@@ -112,11 +112,11 @@ test('an array by position leaves each expected item after the last stated item 
     ['$.tags[1]', 'b'],
     ['$.tags[2]', 'c'],
   ]);
-  assert.deepEqual(shown(tags?.unpairedStated ?? []), []);
-  assert.deepEqual([tags?.expected, tags?.stated, tags?.paired], [3, 1, 1]);
+  assert.deepEqual(shown(tags?.unpairedActual ?? []), []);
+  assert.deepEqual([tags?.expected, tags?.actual, tags?.paired], [3, 1, 1]);
 });
 
-test('a stated item that has a pair and a field its expected item lacks is not unpaired', () => {
+test('an actual item that has a pair and a field its expected item lacks is not unpaired', () => {
   const [offers] = new TreeWalk()
     .compare(
       { offers: [{ kind: 'credits', note: 'extra' }] },
@@ -124,14 +124,14 @@ test('a stated item that has a pair and a field its expected item lacks is not u
     )
     .arrays();
 
-  assert.deepEqual(shown(offers?.unpairedStated ?? []), []);
+  assert.deepEqual(shown(offers?.unpairedActual ?? []), []);
   assert.deepEqual(offers?.paired, 1);
 });
 
 test('when one side has no array at the path, each item of the other side has no pair', () => {
   const walk = new TreeWalk();
 
-  const [statedOnly] = walk
+  const [actualOnly] = walk
     .compare(
       { offers: ['a', 'b'] },
       new ConfigCase().from({ expected: { offers: null } }),
@@ -143,8 +143,8 @@ test('when one side has no array at the path, each item of the other side has no
 
   assert.deepEqual(
     [
-      shown(statedOnly?.unpairedStated ?? []),
-      shown(statedOnly?.unpairedExpected ?? []),
+      shown(actualOnly?.unpairedActual ?? []),
+      shown(actualOnly?.unpairedExpected ?? []),
     ],
     [
       [
@@ -156,14 +156,14 @@ test('when one side has no array at the path, each item of the other side has no
   );
   assert.deepEqual(
     [
-      shown(expectedOnly?.unpairedStated ?? []),
+      shown(expectedOnly?.unpairedActual ?? []),
       shown(expectedOnly?.unpairedExpected ?? []),
     ],
     [[], [['$.offers[0]', 'c']]],
   );
 });
 
-test('an array inside a paired item names its unpaired stated item at the stated position of that item', () => {
+test('an array inside a paired item names its unpaired actual item at the actual position of that item', () => {
   const walk = new TreeWalk(
     new ComparisonSpec({ arrays: { '$.offers': new ByBestMatch() } }),
   );
@@ -189,13 +189,13 @@ test('an array inside a paired item names its unpaired stated item at the stated
     .filter((items) => `${items.field}` === '$.offers[*].tags');
 
   assert.deepEqual(
-    tags.map((items) => shown(items.unpairedStated)),
+    tags.map((items) => shown(items.unpairedActual)),
     [[['$.offers[1].tags[1]', 'extra']], []],
   );
   assert.deepEqual(
     tags.map((items) =>
-      items.pairs.map(({ stated, expected }) => [
-        `${stated.path}`,
+      items.pairs.map(({ actual, expected }) => [
+        `${actual.path}`,
         `${expected.path}`,
       ]),
     ),

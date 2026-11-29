@@ -37,19 +37,19 @@ export class JsonValue {
   }
 }
 
-// What a stated value is to the walk: a value that JsonValue.parse or
+// What an actual value is to the walk: a value that JsonValue.parse or
 // JsonValue.from read, as it is; a text read as json.loads reads it, and a text
 // that is not JSON kept as that text, as the runner of a benchmark keeps it;
-// any other value read as json.loads reads its JSON text. So a stated string
+// any other value read as json.loads reads its JSON text. So an actual string
 // that a caller already parsed enters as a JsonValue. Only a SyntaxError says
 // that the text is not JSON.
-export function statedData(stated: unknown): JsonData {
-  if (stated instanceof JsonValue) return stated.value;
-  if (typeof stated !== 'string') return JsonValue.from(stated).value;
+export function actualData(actual: unknown): JsonData {
+  if (actual instanceof JsonValue) return actual.value;
+  if (typeof actual !== 'string') return JsonValue.from(actual).value;
   try {
-    return JsonValue.parse(stated).value;
+    return JsonValue.parse(actual).value;
   } catch (error) {
-    if (error instanceof SyntaxError) return stated;
+    if (error instanceof SyntaxError) return actual;
     throw error;
   }
 }

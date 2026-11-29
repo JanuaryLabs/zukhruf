@@ -59,7 +59,7 @@ type Options<C extends Case> = {
 // spurious. The answers come most errors first, an answer with no error is
 // left out, and at most `worst` are shown, each as ValuePairs: one pair for
 // each leaf in the order of the walk, at its path with positions, so the
-// expected item stands beside the stated item that the alignment paired with
+// expected item stands beside the actual item that the alignment paired with
 // it, and a leaf of an unpaired item stands on its own side. Of a RunPair, it
 // shows the two answers of a test and epoch that both runs answered, each
 // beside the case, when the leaves of the two have other marks: the answers
@@ -211,17 +211,17 @@ export class FieldDiff<C extends Case> implements Section {
     );
   }
 
-  // The pair of a leaf at the path of its expected side, or of its stated
+  // The pair of a leaf at the path of its expected side, or of its actual
   // side when only the answer has it: missed when only the expected side has
   // it, spurious when only the answer has it, else marked by its class.
   static #pair(pair: LeafPair): Pair {
     if (pair.expected === undefined)
       return {
-        path: pair.stated.path.toString(),
+        path: pair.actual.path.toString(),
         mark: 'only-actual',
-        actual: FieldDiff.#text(pair.stated.value),
+        actual: FieldDiff.#text(pair.actual.value),
       };
-    if (pair.stated === undefined)
+    if (pair.actual === undefined)
       return {
         path: pair.expected.path.toString(),
         mark: 'only-expected',
@@ -231,7 +231,7 @@ export class FieldDiff<C extends Case> implements Section {
       path: pair.expected.path.toString(),
       mark: marks[FieldDiff.#leafClass(pair)],
       expected: FieldDiff.#text(pair.expected.value),
-      actual: FieldDiff.#text(pair.stated.value),
+      actual: FieldDiff.#text(pair.actual.value),
     };
   }
 
@@ -242,7 +242,7 @@ export class FieldDiff<C extends Case> implements Section {
   static #leafClass(pair: BothSides): keyof typeof marks {
     if (pair.agrees) return 'correct';
     const shared = BagOfWords.of(pair.expected.value).shared(
-      BagOfWords.of(pair.stated.value),
+      BagOfWords.of(pair.actual.value),
     );
     return shared.hits > 0 ? 'partial' : 'incorrect';
   }

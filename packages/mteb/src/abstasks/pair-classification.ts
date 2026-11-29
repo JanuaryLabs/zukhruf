@@ -39,7 +39,7 @@ export type PairClassificationMetrics = {
 const MAX_METRICS = ['f1', 'ap', 'precision', 'recall', 'accuracy'];
 
 // The counts of one threshold: the duplicates above it (hits), the pairs
-// above it (stated) and all duplicates (expected).
+// above it (actual) and all duplicates (expected).
 const THRESHOLD_COUNTS: Matches<Counts> = { counts: (counts) => counts };
 const PRECISION = new Precision(THRESHOLD_COUNTS);
 const RECALL = new Recall(THRESHOLD_COUNTS);
@@ -223,7 +223,7 @@ export abstract class AbsTaskPairClassification extends AbsTask<Dataset> {
       if (score === next) continue;
       const counts = new Counts({
         hits: ncorrect,
-        stated: i + 1,
+        actual: i + 1,
         expected: totalNumDuplicates,
       });
       // With no hits the F1 is 0, which is never above the best F1.

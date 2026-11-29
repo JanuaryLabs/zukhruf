@@ -42,13 +42,13 @@ export class BagOfWords {
     );
   }
 
-  // The words that this expected bag shares with a stated bag, as often as
+  // The words that this expected bag shares with an actual bag, as often as
   // both have them (Counter & Counter), with the size of each bag.
-  shared(stated: BagOfWords): Counts {
+  shared(actual: BagOfWords): Counts {
     let hits = 0;
     for (const [word, count] of this.#counts)
-      hits += Math.min(count, stated.#counts.get(word) ?? 0);
-    return new Counts({ hits, stated: stated.size, expected: this.size });
+      hits += Math.min(count, actual.#counts.get(word) ?? 0);
+    return new Counts({ hits, actual: actual.size, expected: this.size });
   }
 
   // str() of a leaf, with None and bool as evaluate.py names them.

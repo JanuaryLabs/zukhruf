@@ -17,14 +17,14 @@ export class ByBestMatch implements Alignment {
   }
 
   pairs(
-    stated: readonly JsonData[],
+    actual: readonly JsonData[],
     expected: readonly JsonData[],
     agreement: Agreement,
   ): Pairs {
-    if (stated.length === 0 || expected.length === 0) return [];
-    const weights = stated.map((statedItem) =>
+    if (actual.length === 0 || expected.length === 0) return [];
+    const weights = actual.map((actualItem) =>
       expected.map((expectedItem) =>
-        this.#weight(statedItem, expectedItem, agreement),
+        this.#weight(actualItem, expectedItem, agreement),
       ),
     );
     return munkres(
@@ -33,10 +33,10 @@ export class ByBestMatch implements Alignment {
     ).filter(([row, column]) => (weights[row]?.[column] ?? 0) > 0);
   }
 
-  #weight(stated: JsonData, expected: JsonData, agreement: Agreement) {
-    if (this.#match === undefined) return agreement.count(stated, expected);
-    return this.#match.canPair(stated, expected)
-      ? agreement.count(stated, expected) + 1
+  #weight(actual: JsonData, expected: JsonData, agreement: Agreement) {
+    if (this.#match === undefined) return agreement.count(actual, expected);
+    return this.#match.canPair(actual, expected)
+      ? agreement.count(actual, expected) + 1
       : 0;
   }
 }

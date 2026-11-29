@@ -91,10 +91,10 @@ export class FieldErrors<C extends Case> implements Section {
         for (const pair of items.pairs)
           count(label, FieldErrors.#itemClass(pair, leaves));
         count(label, 'missed', items.unpairedExpected.length);
-        count(label, 'spurious', items.unpairedStated.length);
+        count(label, 'spurious', items.unpairedActual.length);
       };
       for (const pair of leaves) {
-        const { field } = (pair.expected ?? pair.stated).path;
+        const { field } = (pair.expected ?? pair.actual).path;
         for (const [index, step] of field.steps.entries())
           if (step === Field.item)
             countArray(new Field(field.steps.slice(0, index)));
@@ -123,10 +123,10 @@ export class FieldErrors<C extends Case> implements Section {
   // (docs/copied-code.md).
   static #leafClass(pair: LeafPair): ErrorClass {
     if (pair.expected === undefined) return 'spurious';
-    if (pair.stated === undefined) return 'missed';
+    if (pair.actual === undefined) return 'missed';
     if (pair.agrees) return 'correct';
     const shared = BagOfWords.of(pair.expected.value).shared(
-      BagOfWords.of(pair.stated.value),
+      BagOfWords.of(pair.actual.value),
     );
     return shared.hits > 0 ? 'partial' : 'incorrect';
   }
@@ -139,8 +139,8 @@ export class FieldErrors<C extends Case> implements Section {
       (leaf) =>
         (leaf.expected !== undefined &&
           FieldErrors.#isUnder(leaf.expected.path, pair.expected)) ||
-        (leaf.stated !== undefined &&
-          FieldErrors.#isUnder(leaf.stated.path, pair.stated)),
+        (leaf.actual !== undefined &&
+          FieldErrors.#isUnder(leaf.actual.path, pair.actual)),
     );
     const correct = under.filter(
       (leaf) => FieldErrors.#leafClass(leaf) === 'correct',
