@@ -295,13 +295,13 @@ test('a case without a schema passes when its scorers read none, and gives no sc
 });
 
 test('PerField gives a ratio for each field that its scorer counts a value in, under "<field> <label>": null and an absent key both mean no value with nullIsMissing, so a field of nulls gives no ratio', () => {
-  const values = new ValueMatches({ nullIsMissing: true });
+  const values = new ValueMatches();
   const scorer = new ScorerSet(
     {
       recall: new PerField(new Recall(values)),
       precision: new PerField(new Precision(values)),
     },
-    { comparer: new TreeWalk() },
+    { comparer: new TreeWalk(new ComparisonSpec({ nullIsMissing: true })) },
   );
 
   const scorecard = scorer.score(

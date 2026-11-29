@@ -203,7 +203,7 @@ void test.each(
     }),
 );
 
-test("with the scorers' nullIsMissing, as offers scores, a stated null is no value, so its expected leaf is only-expected, not disagree", () => {
+test("with the comparison's nullIsMissing, as offers scores, a stated null is no value, so its expected leaf is only-expected, not disagree", () => {
   const samples = [answered('a', { name: 'Acme' }, { name: null })];
 
   const asValue = new FieldDiff(new RunLog(info, samples), {
@@ -211,8 +211,7 @@ test("with the scorers' nullIsMissing, as offers scores, a stated null is no val
     worst: 20,
   });
   const asMissing = new FieldDiff(new RunLog(info, samples), {
-    comparer: new TreeWalk(),
-    nullIsMissing: true,
+    comparer: new TreeWalk(new ComparisonSpec({ nullIsMissing: true })),
     worst: 20,
   });
 
@@ -228,6 +227,52 @@ test("with the scorers' nullIsMissing, as offers scores, a stated null is no val
       asMissing: [{ path: '$.name', mark: 'only-expected', expected: 'Acme' }],
     },
   );
+});
+
+// A label writes a filler null where an offer of its kind has no such value,
+// so the diff must not show a stated offer beside a label of another kind.
+test("with the comparison's nullIsMissing, a stated discount stands beside the discount label, not beside a support label it shares only filler nulls with", () => {
+  const samples = [
+    answered(
+      'a',
+      {
+        offers: [
+          { kind: 'support', percent: null, value: null },
+          { kind: 'discount' },
+        ],
+      },
+      { offers: [{ kind: 'discount', percent: null, value: null }] },
+    ),
+  ];
+
+  const section = new FieldDiff(new RunLog(info, samples), {
+    comparer: new TreeWalk(
+      new ComparisonSpec({
+        arrays: { '$.offers': new ByBestMatch() },
+        nullIsMissing: true,
+      }),
+    ),
+    worst: 20,
+  });
+
+  assert.deepEqual(shown(section), [
+    {
+      title: 'a',
+      pairs: [
+        {
+          path: '$.offers[0].kind',
+          mark: 'only-expected',
+          expected: 'support',
+        },
+        {
+          path: '$.offers[1].kind',
+          mark: 'agree',
+          expected: 'discount',
+          actual: 'discount',
+        },
+      ],
+    },
+  ]);
 });
 
 void test.each(
@@ -346,14 +391,17 @@ test('a FieldDiff section renders as HTML and Markdown with its claim and with n
 const pairDiff = (
   baseline: readonly Sample<unknown, Case>[],
   change: readonly Sample<unknown, Case>[],
-  { worst = 20, nullIsMissing = false } = {},
+  {
+    worst = 20,
+    spec,
+  }: { readonly worst?: number; readonly spec?: ComparisonSpec } = {},
 ) =>
   new FieldDiff(
     new RunPair(
       new RunLog({ ...info, id: 'haiku', label: 'Haiku' }, baseline),
       new RunLog({ ...info, id: 'deepseek', label: 'DeepSeek' }, change),
     ),
-    { comparer: new TreeWalk(), nullIsMissing, worst },
+    { comparer: new TreeWalk(spec), worst },
   );
 
 test('of a run pair, the two answers of a test and epoch that both runs answered stand beside the case, the baseline first, each titled with its run and epoch', () => {
@@ -450,12 +498,14 @@ test('of a run pair, the answers come most gained errors first, then most errors
   );
 });
 
-test("of a run pair, the scorers' nullIsMissing reaches both sides", () => {
+test("of a run pair, the comparison's nullIsMissing reaches both sides", () => {
   const baseline = [answered('a', { name: 'Acme' }, { name: null })];
   const change = [answered('a', { name: 'Acme' }, {})];
 
   const asValue = pairDiff(baseline, change);
-  const asMissing = pairDiff(baseline, change, { nullIsMissing: true });
+  const asMissing = pairDiff(baseline, change, {
+    spec: new ComparisonSpec({ nullIsMissing: true }),
+  });
 
   assert.deepEqual(
     { asValue: shown(asValue), asMissing: asMissing.primitives },

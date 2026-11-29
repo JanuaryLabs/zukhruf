@@ -46,23 +46,9 @@ export class Comparison {
   }
 
   // The leaf pairs: the expected leaves in the order of the expected value,
-  // as evaluate.py reads them. With nullIsMissing, a null side is no value,
-  // so a pair keeps only its other side, and a pair of two nulls goes.
-  leaves(
-    { nullIsMissing }: { readonly nullIsMissing: boolean } = {
-      nullIsMissing: false,
-    },
-  ): readonly LeafPair[] {
-    if (!nullIsMissing) return this.#leaves;
-    return this.#leaves.flatMap((pair): LeafPair[] => {
-      const expected =
-        pair.expected?.value === null ? undefined : pair.expected;
-      const stated = pair.stated?.value === null ? undefined : pair.stated;
-      if (expected !== undefined && stated !== undefined) return [pair];
-      if (expected !== undefined) return [{ expected }];
-      if (stated !== undefined) return [{ stated }];
-      return [];
-    });
+  // as evaluate.py reads them.
+  leaves(): readonly LeafPair[] {
+    return this.#leaves;
   }
 
   // The item pairs of each array that the walk reached, on either side.

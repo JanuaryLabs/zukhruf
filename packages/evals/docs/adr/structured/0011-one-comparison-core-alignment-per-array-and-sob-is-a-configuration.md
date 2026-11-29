@@ -4,6 +4,8 @@ Status: Accepted 2026-11-06 by Ezz (backlog #3884), as a whole and with three fi
 
 Amended by [ADR 0012](0012-a-penalty-multiplies-the-part-of-a-ratio-and-the-caller-scores-each-subset-with-its-own-scorers.md) (accepted 2026-11-06): `Penalized` replaces `Gated`, and a gate is a penalty with the factor 1 or 0.
 
+Amended by [ADR 0015](0015-the-null-rule-is-a-setting-of-the-comparison-so-the-alignment-and-every-scorer-read-null-alike.md) (accepted 2026-11-29): `nullIsMissing` is a setting of `ComparisonSpec`, not a parameter of each scorer.
+
 ## Context
 
 The package has two engines. `src/paths` scores a stated value leaf by leaf, as SOB's evaluate.py does. `src/records` compares a stated record with an expected record field by field. Each engine has its own copy of the same knowledge:

@@ -20,7 +20,6 @@ export type { Field, FieldStep } from './comparison/field.ts';
 export type { Path, Step } from './comparison/path.ts';
 export { TreeWalk } from './comparison/tree-walk.ts';
 export { ExactMatch } from './scorers/exact-match.ts';
-export type { LeafOptions } from './scorers/leaf-matches.ts';
 export { PathMatches } from './scorers/path-matches.ts';
 export { ValueMatches } from './scorers/value-matches.ts';
 export { ItemMatches } from './scorers/item-matches.ts';

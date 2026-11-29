@@ -4,7 +4,14 @@ import { test } from '@zukhruf/parameterized-test';
 
 import { RunLog, type Sample, Table } from '../../index.ts';
 import { render } from '../../testing/render.ts';
-import { Case, FieldErrors, JsonValue, TreeWalk } from '../index.ts';
+import {
+  ByBestMatch,
+  Case,
+  ComparisonSpec,
+  FieldErrors,
+  JsonValue,
+  TreeWalk,
+} from '../index.ts';
 
 const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };
 
@@ -186,19 +193,49 @@ test('a failed sample is the answer null, so each of its expected leaves and ite
   ]);
 });
 
-test("with the scorers' nullIsMissing, as offers scores, a stated null is no value, so its expected leaf is missed, not incorrect", () => {
+test("with the comparison's nullIsMissing, as offers scores, a stated null is no value, so its expected leaf is missed, not incorrect", () => {
   const samples = [answered('a', { name: 'Acme' }, { name: null })];
 
   const asValue = new FieldErrors(new RunLog(info, samples), {
     comparer: new TreeWalk(),
   });
   const asMissing = new FieldErrors(new RunLog(info, samples), {
-    comparer: new TreeWalk(),
-    nullIsMissing: true,
+    comparer: new TreeWalk(new ComparisonSpec({ nullIsMissing: true })),
   });
 
   assert.deepEqual(rows(asValue), [['$.name', '0', '0', '1', '0', '0']]);
   assert.deepEqual(rows(asMissing), [['$.name', '0', '0', '0', '1', '0']]);
+});
+
+// A label writes a filler null where an offer of its kind has no such value,
+// so two nulls must not pair a stated offer with a label of another kind.
+test("with the comparison's nullIsMissing, the kind of a stated discount is correct against the discount label, not incorrect against a support label it shares only filler nulls with", () => {
+  const samples = [
+    answered(
+      'a',
+      {
+        offers: [
+          { kind: 'support', percent: null, value: null },
+          { kind: 'discount' },
+        ],
+      },
+      { offers: [{ kind: 'discount', percent: null, value: null }] },
+    ),
+  ];
+
+  const section = new FieldErrors(new RunLog(info, samples), {
+    comparer: new TreeWalk(
+      new ComparisonSpec({
+        arrays: { '$.offers': new ByBestMatch() },
+        nullIsMissing: true,
+      }),
+    ),
+  });
+
+  assert.deepEqual(
+    rows(section).find(([field]) => field === '$.offers[*].kind'),
+    ['$.offers[*].kind', '1', '0', '0', '1', '0'],
+  );
 });
 
 test('the answer of each epoch counts', () => {

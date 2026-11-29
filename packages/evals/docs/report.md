@@ -106,9 +106,9 @@ const page = new Page('offers · eval-ove', [
   new Influence(log, { scores, slices }),
   new Slices(log, { scores, slices, bootstrap }),
   new RepeatSpread(log, { scores, widest: 20 }),
-  // The leaf options of offers' scorers, so a leaf is classed as they count it.
-  new FieldErrors(log, { comparer, nullIsMissing: true }),
-  new FieldDiff(log, { comparer, nullIsMissing: true, worst: 20 }),
+  // The comparer of offers' scorers, so a leaf is classed as they count it.
+  new FieldErrors(log, { comparer }),
+  new FieldDiff(log, { comparer, worst: 20 }),
 ]);
 await writeFile(`reports/${log.info.id}.html`, new HtmlRenderer().render(page));
 ```
@@ -124,7 +124,7 @@ const page = new Page('Haiku and DeepSeek on 7eea4f3', [
   new Verdicts(pair, { scores, bootstrap, primary: 'values_f1' }),
   new Influence(pair, { scores, slices }),
   new TestsMoved(pair, { scores, widest: 20 }),
-  new FieldDiff(pair, { comparer, nullIsMissing: true, worst: 20 }),
+  new FieldDiff(pair, { comparer, worst: 20 }),
 ]);
 ```
 
