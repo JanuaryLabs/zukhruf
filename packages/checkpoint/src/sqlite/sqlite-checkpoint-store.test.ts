@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
+import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
 import { ConsumerGroup, CorruptCheckpointError } from '../index.ts';
-import { SqliteCheckpointStore } from '../sqlite.ts';
-import { position } from '../testing/formats.ts';
+import { SqliteCheckpointStore, type SqliteWrite } from '../sqlite.ts';
+import { position, text } from '../testing/formats.ts';
 
 const inbox = { stream: 'messages', partition: 'inbox' };
 
@@ -67,3 +67,62 @@ test('a stored position that is not JSON makes the claim reject with CorruptChec
     return true;
   });
 });
+
+// More rows than one page of the store's reads, so a paused read has rows left.
+const names = Array.from(
+  { length: 2500 },
+  (_, index) => `k${String(index).padStart(4, '0')}`,
+);
+
+void test.each(
+  [
+    {
+      read: 'the entries of a map state',
+      values: async (group: ConsumerGroup<SqliteWrite>) => {
+        const context = await group.claim(inbox, position);
+        for (const name of names) context.state('seen', text).set(name, name);
+        await context.commit(1);
+        const reader = await group.claim(inbox, position);
+        return mapIterable(
+          reader.state('seen', text).entries(),
+          ([key]) => key,
+        );
+      },
+    },
+    {
+      read: 'the list of a consumer group',
+      values: async (group: ConsumerGroup<SqliteWrite>) => {
+        for (const name of names)
+          await (
+            await group.claim({ stream: 'messages', partition: name }, position)
+          ).commit(1);
+        return mapIterable(group.list(), ({ partition }) => partition);
+      },
+    },
+  ],
+  ({ read, values }) =>
+    test(`the host drops a table while ${read} is paused, and the read then gives every row`, async () => {
+      using database = open(':memory:');
+      database.exec('CREATE TEMP TABLE stage (row TEXT)');
+      const group = new ConsumerGroup(
+        'copy',
+        new SqliteCheckpointStore({ database }),
+      );
+      const iterator = (await values(group))[Symbol.asyncIterator]();
+      const first = await iterator.next();
+
+      database.exec('DROP TABLE temp.stage');
+      const rest = await Array.fromAsync({
+        [Symbol.asyncIterator]: () => iterator,
+      });
+
+      assert.deepEqual([first.value, ...rest], names);
+    }),
+);
+
+async function* mapIterable<T>(
+  source: AsyncIterable<T>,
+  pick: (item: T) => string,
+): AsyncIterable<string> {
+  for await (const item of source) yield pick(item);
+}

@@ -52,6 +52,8 @@ for await (const page of readMessages(from)) {
 
 `readMessages` and `insertRows` are the reader's own code. The rows and the position commit in one SQLite transaction, or neither does.
 
+The SQLite store reads `entries` and `list` in pages of 1000 rows and holds no open statement between two values, so the host can write to its database or drop a table there while it iterates.
+
 ## Resume a reader from its checkpoint
 
 `group.claim(partition, format)` takes the partition for this reader and reads its checkpoint ([ADR 0005](./docs/adr/0005-a-claim-gives-the-saved-checkpoint-or-none-and-the-reader-picks-its-start-when-it-has-none.md)).
