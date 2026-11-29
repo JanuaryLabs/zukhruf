@@ -1,5 +1,6 @@
 // The worker thread of a NotificationsThread: it runs the notifications on
 // the file and serves them to the host over the port to its parent.
+import { setImmediate } from 'node:timers/promises';
 import { parentPort } from 'node:worker_threads';
 
 import {
@@ -82,6 +83,16 @@ class NotifyThread implements ThreadMethods {
 
   fire(timer: number) {
     this.#clock.fire(timer);
+  }
+
+  /**
+   * A TestClock gives its targets a turn of the event loop before it asks
+   * them (clock.js:193-200). The notifications' loop is this thread's, so the
+   * turn is taken here: a backstop that a fire woke has read the file and
+   * sent its notifications before this answer.
+   */
+  async idle() {
+    await setImmediate();
   }
 
   async end() {

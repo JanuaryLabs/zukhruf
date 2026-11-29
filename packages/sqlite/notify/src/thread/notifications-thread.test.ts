@@ -79,6 +79,51 @@ function watchThreads() {
 }
 
 /**
+ * A sinon clock that the threads attach their idle() to, and that settles as
+ * pg-boss's TestClock does before each move (clock.js:191-200): it repeats a
+ * turn of the event loop and every target's idle() until none waited in the
+ * same pass.
+ */
+function attachable(clock: ReturnType<typeof createClock>) {
+  const targets = new Set<() => Promise<boolean>>();
+  const idle = async (): Promise<boolean> => {
+    const waited = await Promise.all([...targets].map((target) => target()));
+    return waited.includes(true);
+  };
+  return Object.assign(clock, {
+    targets,
+    async attach(target: {
+      idle?: () => Promise<boolean>;
+    }): Promise<AsyncDisposable> {
+      const { idle: own } = target;
+      if (own) targets.add(own);
+      return {
+        [Symbol.asyncDispose]: async () => {
+          if (own) targets.delete(own);
+        },
+      };
+    },
+    /** One pass: whether a target had to wait. */
+    idle,
+    async settle(): Promise<void> {
+      for (;;) {
+        await setImmediate();
+        if (!(await idle())) return;
+      }
+    },
+  });
+}
+
+/** Whether the promise has settled, read at once. */
+function settledFlag(promise: Promise<unknown>): { readonly settled: boolean } {
+  const flag = { settled: false };
+  void Promise.allSettled([promise]).then(() => {
+    flag.settled = true;
+  });
+  return flag;
+}
+
+/**
  * Runs `scenario` in a host process of its own, from a file: a host started
  * with --eval cannot start a thread of a file, since the thread inherits its
  * --input-type. The scenario writes its report as a JSON line of stdout.
@@ -789,6 +834,173 @@ describe('NotificationsThread', () => {
       // Assert
       assert.ok(whileListening > 0, "The listener's backstop waits on it");
       assert.equal(armed.size, 0);
+    });
+
+    describe("that has attach, as pg-boss's TestClock", () => {
+      it('waits in idle() for the first thread while create opens it', async () => {
+        // Arrange
+        await using folder = await new TemporaryFiles().directory('notify-');
+        const clock = attachable(createClock());
+
+        // Act
+        const creating = NotificationsThread.create({
+          path: join(folder.path, 'app.sqlite'),
+          clock,
+        });
+        const created = settledFlag(creating);
+        const waited = await clock.idle();
+        const opened = created.settled;
+        await using _notifications = await creating;
+
+        // Assert
+        assert.deepEqual({ waited, opened }, { waited: true, opened: true });
+      });
+
+      it('waits in idle() for a listen that is out, says it waited, and then says it is quiet', async () => {
+        // Arrange
+        await using folder = await new TemporaryFiles().directory('notify-');
+        const clock = attachable(createClock());
+        await using notifications = await NotificationsThread.create({
+          path: join(folder.path, 'app.sqlite'),
+          clock,
+        });
+
+        // Act
+        const listening = settledFlag(notifications.listen('jobs'));
+        const waited = await clock.idle();
+        const listened = listening.settled;
+        const after = await clock.idle();
+
+        // Assert
+        assert.deepEqual(
+          { targets: clock.targets.size, waited, listened, after },
+          { targets: 1, waited: true, listened: true, after: false },
+        );
+      });
+
+      it('gives a notification that the backstop reads on a tick to the listener before the clock settles', async (t) => {
+        // Arrange: a sender killed before its wake leaves the row to the backstop.
+        await using folder = await new TemporaryFiles().directory('notify-');
+        const path = join(folder.path, 'app.sqlite');
+        const clock = attachable(createClock());
+        await using notifications = await NotificationsThread.create({
+          path,
+          clock,
+        });
+        const heard = hear(notifications);
+        await notifications.listen('jobs');
+        await using sender = await startProgram(path, { signal: t.signal });
+        sender.do({
+          do: 'notify and die',
+          channel: 'jobs',
+          payload: 'durable',
+        });
+        assert.equal((await sender.process.ended).signal, 'SIGKILL');
+
+        // Act
+        await clock.tickAsync(1000);
+        await clock.settle();
+
+        // Assert
+        assert.deepEqual(
+          heard.notifications.map((n) => n.payload),
+          ['durable'],
+        );
+      });
+
+      it('says in idle() that it waited when a notification reached the host since the last idle(), so the clock asks every thread again', async (t) => {
+        // Arrange: a sender killed before its wake leaves the row to the
+        // backstop, so no call of the host is out when it reads the row.
+        await using folder = await new TemporaryFiles().directory('notify-');
+        const path = join(folder.path, 'app.sqlite');
+        const clock = attachable(createClock());
+        await using notifications = await NotificationsThread.create({
+          path,
+          clock,
+        });
+        const heard = hear(notifications);
+        await notifications.listen('jobs');
+        await clock.settle();
+        await using sender = await startProgram(path, { signal: t.signal });
+        sender.do({
+          do: 'notify and die',
+          channel: 'jobs',
+          payload: 'durable',
+        });
+        assert.equal((await sender.process.ended).signal, 'SIGKILL');
+
+        // Act: the fire of the backstop goes to the thread before the idle.
+        await clock.tickAsync(1000);
+        const arrived = await clock.idle();
+        const delivered = heard.notifications.length;
+        const after = await clock.idle();
+
+        // Assert
+        assert.deepEqual(
+          { arrived, delivered, after },
+          { arrived: true, delivered: 1, after: false },
+        );
+      });
+
+      it('says in idle() that it is quiet during the backoff of a restart, and a tick past it waits for the new thread to open', async (t) => {
+        // Arrange
+        await using folder = await new TemporaryFiles().directory('notify-');
+        const clock = attachable(createClock());
+        using threads = watchThreads();
+        await using notifications = await NotificationsThread.create({
+          path: join(folder.path, 'app.sqlite'),
+          clock,
+        });
+        await threads.workers.at(-1)?.terminate();
+        const listening = settledFlag(notifications.listen('jobs'));
+
+        // Act
+        const backoff = await untilAborted(clock.idle(), t.signal);
+        await clock.tickAsync(1000);
+        const opening = await clock.idle();
+        const listened = listening.settled;
+        const after = await clock.idle();
+
+        // Assert
+        assert.deepEqual(
+          {
+            backoff,
+            opening,
+            listened,
+            after,
+            threads: threads.workers.length,
+          },
+          {
+            backoff: false,
+            opening: true,
+            listened: true,
+            after: false,
+            threads: 2,
+          },
+        );
+      });
+
+      it('detaches its idle() from the clock before the dispose closes the thread', async () => {
+        // Arrange
+        await using folder = await new TemporaryFiles().directory('notify-');
+        const clock = attachable(createClock());
+        const notifications = await NotificationsThread.create({
+          path: join(folder.path, 'app.sqlite'),
+          clock,
+        });
+        const attached = clock.targets.size;
+
+        // Act
+        const disposing = notifications[Symbol.asyncDispose]();
+        const whileDisposing = clock.targets.size;
+        await disposing;
+
+        // Assert
+        assert.deepEqual(
+          { attached, whileDisposing, after: clock.targets.size },
+          { attached: 1, whileDisposing: 0, after: 0 },
+        );
+      });
     });
   });
 

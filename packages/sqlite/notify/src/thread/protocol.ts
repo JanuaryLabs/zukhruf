@@ -51,6 +51,8 @@ export interface ThreadMethods {
   time(now: number): void;
   /** A timer that the host armed for the thread is due. */
   fire(timer: number): void;
+  /** Answers after a turn of the thread's event loop, once what the messages before it started has gone out. */
+  idle(): Promise<void>;
   /** Lets the thread exit: nothing more comes. */
   end(): Promise<void>;
 }
@@ -87,6 +89,7 @@ export const threadParams = {
     params.length === 1 && isNumber(params[0]),
   fire: (params): params is [number] =>
     params.length === 1 && isNumber(params[0]),
+  idle: (params): params is [] => params.length === 0,
   end: (params): params is [] => params.length === 0,
 } satisfies {
   [M in keyof ThreadMethods]: (
@@ -123,6 +126,7 @@ export const threadAnswers = {
   dispose: isVoid,
   time: isVoid,
   fire: isVoid,
+  idle: isVoid,
   end: isVoid,
 } satisfies {
   [M in keyof ThreadMethods]: (

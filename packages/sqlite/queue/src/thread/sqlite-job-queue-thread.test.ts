@@ -24,6 +24,9 @@ import {
 } from '../index.ts';
 import { SqliteJobQueueThread } from './index.ts';
 
+/** What an attachable clock is given: pg-boss names the type but does not export it. */
+type Target = Parameters<TestClock['attach']>[0];
+
 /** What a caller reads of a thrown value: its class, its text and its own fields. */
 function seen(thrown: unknown) {
   if (!Error.isError(thrown)) return { value: thrown };
@@ -255,6 +258,38 @@ describe('SqliteJobQueueThread', () => {
       });
     });
 
+    it('of a TestClock, a tick past the 1 s backoff waits for the restart that opens a new thread', async (t) => {
+      // Arrange
+      await using dir = await new TemporaryFiles().directory('sqlite-queue-');
+
+      // Act: a send made while the thread is lost waits for the restart.
+      await using child = await host(
+        dir.path,
+        `
+          const clock = new TestClock('2026-01-01T00:00:00.000Z');
+          ${queueOn('clock,')}
+          await queue.createQueue('jobs');
+          await outcome(queue.send('jobs', tooLarge));
+          let answered = false;
+          const sent = queue.send('jobs', { n: 1 }).then(() => {
+            answered = true;
+          });
+          await clock.tick(1000);
+          const afterTick = answered;
+          await sent;
+          report({ afterTick, errors });
+          await queue[Symbol.asyncDispose]();
+        `,
+      );
+      const report = await child.report(t.signal);
+
+      // Assert
+      assert.deepEqual(report, {
+        afterTick: true,
+        errors: ['ERR_WORKER_OUT_OF_MEMORY'],
+      });
+    });
+
     it("waits 1 s, doubling up to 30 s, on the queue's clock before each attempt, gives each failed attempt to 'error' and to the calls that waited for it", async (t) => {
       // Arrange
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
@@ -475,6 +510,30 @@ describe('SqliteJobQueueThread', () => {
   });
 
   describe('on a clock', () => {
+    it("of pg-boss's TestClock, a tick during start() waits for the first thread to open and the engine to start", async () => {
+      // Arrange
+      await using dir = await new TemporaryFiles().directory('sqlite-queue-');
+      const clock = new TestClock('2026-01-01T00:00:00.000Z');
+      await using queue = new SqliteJobQueueThread({
+        path: join(dir.path, 'queue.db'),
+        schedule: false,
+        supervise: false,
+        clock,
+      });
+
+      // Act
+      let started = false;
+      const starting = queue.start().then(() => {
+        started = true;
+      });
+      await clock.tick(0);
+      const afterTick = started;
+      await starting;
+
+      // Assert
+      assert.equal(afterTick, true);
+    });
+
     it("of pg-boss's TestClock, settles each tick across the thread and stamps the jobs with the clock's time", async (t) => {
       // Arrange
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
@@ -506,6 +565,102 @@ describe('SqliteJobQueueThread', () => {
       assert.deepEqual(
         { state: job?.state, createdOn: job?.createdOn.toISOString() },
         { state: 'completed', createdOn: '2026-01-01T00:00:00.500Z' },
+      );
+    });
+
+    it("of pg-boss's TestClock, a tick waits for each call that the answer of an earlier call made, as a statement's caller makes the next one on the main thread", async () => {
+      // Arrange
+      await using dir = await new TemporaryFiles().directory('sqlite-queue-');
+      const clock = new TestClock('2026-01-01T00:00:00.000Z');
+      await using queue = new SqliteJobQueueThread({
+        path: join(dir.path, 'queue.db'),
+        schedule: false,
+        supervise: false,
+        clock,
+      });
+      await queue.start();
+      await queue.createQueue('jobs');
+      let sent = 0;
+      const send = async (): Promise<void> => {
+        await queue.send('jobs', { n: sent });
+        sent++;
+        if (sent < 50) await send();
+      };
+
+      // Act
+      const sending = send();
+      await clock.tick(0);
+      const afterTick = sent;
+      await sending;
+
+      // Assert
+      assert.equal(afterTick, 50);
+    });
+
+    it("of pg-boss's TestClock, an idle() that the clock asks as the dispose detaches the queue settles quiet, though the thread ends before it answers", async (t) => {
+      // Arrange: a settle of the clock that runs beside the stop.
+      await using dir = await new TemporaryFiles().directory('sqlite-queue-');
+      let asked: Promise<boolean> | undefined;
+      const clock = new (class extends TestClock {
+        override async attach(target: Target): Promise<AsyncDisposable> {
+          const attachment = await super.attach(target);
+          return {
+            [Symbol.asyncDispose]: async () => {
+              asked = target.idle?.();
+              await attachment[Symbol.asyncDispose]();
+            },
+          };
+        }
+      })('2026-01-01T00:00:00.000Z');
+      const queue = new SqliteJobQueueThread({
+        path: join(dir.path, 'queue.db'),
+        schedule: false,
+        supervise: false,
+        clock,
+      });
+      await queue.start();
+
+      // Act
+      await queue[Symbol.asyncDispose]();
+      assert.ok(asked, 'The dispose detaches the queue from the clock');
+      const answer = await untilAborted(asked, t.signal);
+
+      // Assert
+      assert.equal(answer, false);
+    });
+
+    it("of pg-boss's TestClock, holds the queue's idle() while it runs and none after the dispose", async () => {
+      // Arrange
+      await using dir = await new TemporaryFiles().directory('sqlite-queue-');
+      const clock = new (class extends TestClock {
+        readonly targets = new Set<Target>();
+        override async attach(target: Target): Promise<AsyncDisposable> {
+          const attachment = await super.attach(target);
+          this.targets.add(target);
+          return {
+            [Symbol.asyncDispose]: async () => {
+              this.targets.delete(target);
+              await attachment[Symbol.asyncDispose]();
+            },
+          };
+        }
+      })('2026-01-01T00:00:00.000Z');
+      const queue = new SqliteJobQueueThread({
+        path: join(dir.path, 'queue.db'),
+        schedule: false,
+        supervise: false,
+        clock,
+      });
+      await queue.start();
+      const whileRunning = [...clock.targets].filter((t) => t.idle).length;
+
+      // Act
+      await queue[Symbol.asyncDispose]();
+
+      // Assert
+      assert.deepEqual(
+        { whileRunning, after: clock.targets.size },
+        { whileRunning: 1, after: 0 },
       );
     });
 
