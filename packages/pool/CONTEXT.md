@@ -89,7 +89,7 @@ A host that offers its workers and does not own. It starts no workers until it o
 _Avoid_: Follower, candidate (election terms), replica
 
 **Store**:
-The durable place of the jobs of a pool, which every host writes to: a SQLite file on one computer, a Postgres database across computers (not built yet, ADR 0025).
+The durable place of the jobs of a pool, which every host writes to: a SQLite file on one computer, a Postgres database across computers (not built yet, ADR 0025). A host reaches a SQLite store through two worker threads, one for its queue and one for its notifications (ADR 0028).
 _Avoid_: Queue (one name in the store), database, broker
 
 **Worker kind**:

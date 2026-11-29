@@ -1,15 +1,11 @@
-import { mkdirSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
 
 import type { WallClock } from '@zukhruf/async';
 import { assertLocalDirectory } from '@zukhruf/fs';
-import { Notifications } from '@zukhruf/sqlite-notify';
-import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
-import {
-  SqliteJobQueue,
-  type SqliteJobQueueOptions,
-} from '@zukhruf/sqlite-queue';
+import { NotificationsThread } from '@zukhruf/sqlite-notify/thread';
+import type { SqliteJobQueueOptions } from '@zukhruf/sqlite-queue';
+import { SqliteJobQueueThread } from '@zukhruf/sqlite-queue/thread';
 
 import { DeprecatedRevisionError } from './errors.ts';
 import { PoolWarning } from './pool-warning.ts';
@@ -28,53 +24,77 @@ export const TOUCH_INTERVAL = (HEARTBEAT_SECONDS * 1_000) / 2;
 type BossClock = NonNullable<SqliteJobQueueOptions['clock']>;
 
 /**
- * The store of one computer: a SQLite file, which its job queue and its
- * notifications use on one connection, and the folder of the file, where the
- * election keeps its claim files (ADR 0015). Each pass of the queue's
- * supervisor runs every second, and its monitor in each pass, so a job whose
- * heartbeat ended goes back about a second later (ADR 0017).
+ * The SQLite file of the store of one computer, and its folder, where the
+ * election keeps its claim files (ADR 0015). Only this form of the store is
+ * built: a `postgres://` address throws at once (ADR 0025), so `new Pool` and
+ * `new PoolWorkers` refuse it before any thread starts.
  */
-export class Store implements AsyncDisposable {
-  /** The path of the SQLite file of the store. */
+export class StoreFile {
   readonly path: string;
   readonly folder: string;
-  readonly queue: SqliteJobQueue;
-  readonly notifications: Notifications;
-  readonly #database: DatabaseSync;
 
-  constructor(address: string, clock: WallClock) {
+  constructor(address: string) {
     if (/^postgres(?:ql)?:\/\//.test(address))
       throw new TypeError(
         'A postgres:// store is not built yet: the store of one computer is the path of a SQLite file (ADR 0025).',
       );
     this.path = address;
     this.folder = dirname(address);
-    mkdirSync(this.folder, { recursive: true });
-    // The journal of @zukhruf/sqlite-queue's own file (its ADR 0005).
-    this.#database = open(address, {
-      journal: new WriteAheadLog({ synchronous: 'full' }),
-    });
-    this.queue = new SqliteJobQueue({
-      database: this.#database,
-      clock: bossClock(clock),
+  }
+}
+
+/**
+ * The store of one computer: its job queue and its notifications, each in a
+ * worker thread of its own with its own connection to the SQLite file, so
+ * the commits, fsyncs and busy waits of the file never block the host (ADR
+ * 0028). Each pass of the queue's supervisor runs every second, and its
+ * monitor in each pass, so a job whose heartbeat ended goes back about a
+ * second later (ADR 0017).
+ */
+export class Store implements AsyncDisposable {
+  /** The path of the SQLite file of the store. */
+  readonly path: string;
+  readonly queue: SqliteJobQueueThread;
+  readonly notifications: NotificationsThread;
+
+  private constructor(
+    file: StoreFile,
+    queue: SqliteJobQueueThread,
+    notifications: NotificationsThread,
+  ) {
+    this.path = file.path;
+    this.queue = queue;
+    this.notifications = notifications;
+  }
+
+  /**
+   * Opens the store on the file. It first rejects with `NetworkDirectoryError`
+   * when the folder is on a network file system, before the folder or the
+   * file exists (#6197): the locks of the SQLite file and of the election's
+   * claim files do not hold there, and no retry changes that. The queue's
+   * thread starts with `start`; the thread of the notifications starts here.
+   */
+  static async open(file: StoreFile, clock: WallClock): Promise<Store> {
+    await assertLocalDirectory(file.folder);
+    await mkdir(file.folder, { recursive: true });
+    const queue = new SqliteJobQueueThread({
+      path: file.path,
+      // With no clock, pg-boss's own when the pool's is globalThis: the
+      // thread then keeps its timers itself, and asks the host for none.
+      ...(clock !== globalThis && { clock: bossClock(clock) }),
       superviseIntervalSeconds: 1,
       monitorIntervalSeconds: 1,
       schedule: false,
     });
-    this.notifications = new Notifications({
-      database: this.#database,
+    const notifications = await NotificationsThread.create({
+      path: file.path,
       clock,
     });
+    return new Store(file, queue, notifications);
   }
 
-  /**
-   * Starts the queue, and creates the queue of the kind's revision with the
-   * kind's rules. It first rejects with `NetworkDirectoryError` when the
-   * folder is on a network file system: the locks of the SQLite file and of
-   * the election's claim files do not hold there, and no retry changes that.
-   */
+  /** Starts the queue, and creates the queue of the kind's revision with the kind's rules. */
   async start<Input, Output>(kind: WorkerKind<Input, Output>): Promise<void> {
-    await assertLocalDirectory(this.folder);
     await this.queue.start();
     await this.queue.createQueue(kind.queue, {
       policy: kind.policy,
@@ -121,19 +141,23 @@ export class Store implements AsyncDisposable {
    * the backstop finds (ADR 0018): a warning, not a failure of the caller.
    */
   tell(channel: string, payload: string): void {
-    try {
-      this.notifications.notify(channel, payload);
-    } catch (error) {
+    this.notifications.notify(channel, payload).catch((error: unknown) =>
       process.emitWarning(
-        new PoolWarning(error, { code: 'ZUKHRUF_POOL_NOTIFY_FAILED', channel }),
-      );
-    }
+        new PoolWarning(error, {
+          code: 'ZUKHRUF_POOL_NOTIFY_FAILED',
+          channel,
+        }),
+      ),
+    );
   }
 
+  /** Ends both threads. */
   async [Symbol.asyncDispose](): Promise<void> {
-    await this.notifications[Symbol.asyncDispose]();
-    await this.queue.stop();
-    this.#database.close();
+    try {
+      await this.notifications[Symbol.asyncDispose]();
+    } finally {
+      await this.queue.stop();
+    }
   }
 }
 

@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-20 (backlog #3527). `computerStore` is built (2026-11-16), with the ledger in `docs/copied-code.md`. `PoolWorkers` takes the path of a SQLite file and opens it, with its folder; a `postgres://` address throws a `TypeError` until [ADR 0025](./0025-many-computers-share-one-postgres-store-and-each-computer-keeps-its-own-owner.md) is built. `Pool` takes the same path (2026-11-20), and refuses a `postgres://` address the same way. The start of the store refuses a folder on a network file system with `NetworkDirectoryError` of `@zukhruf/fs` (2026-11-27, backlog #5427): the SQLite file and the claim files of the election lock files there, and a retry cannot fix the folder, so the host ends ([ADR 0024](./0024-a-hung-owner-is-ended-by-the-election-and-its-late-acts-are-fenced.md)).
 
+Superseded in part on 2026-11-28 (#4984, #6197) for the time of the check: the open of the store checks the folder before it makes the folder or the file, and a `Pool` takes its caller presence after the open ([ADR 0028](./0028-the-store-opens-its-queue-and-its-notifications-each-in-a-thread-of-its-own-after-the-check-of-its-folder.md)).
+
 Map tickets 04, 05 and 08 said that a pool with no setting finds the store of the computer by itself, in the user's data folder. Map ticket 18 found what that does to a test. A test in elt or context-compiler that builds the `vision` pool sends its jobs to the user's real owner, or becomes the owner of the user's real jobs. A name that only the test uses keeps the jobs apart, but the test still writes to the user's store file.
 
 Every job queue takes its store as an input, and every test setup gives a store of its own (research 18):
