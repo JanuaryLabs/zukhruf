@@ -1,16 +1,17 @@
 import {
   type Primitive,
   RunLog,
+  RunPair,
   type Sample,
   type Section,
   Table,
 } from '../index.ts';
-import { runTests, testUnit } from '../scoring/run.ts';
+import { pairTests, runTests, testUnit } from '../scoring/run.ts';
 import { fixed, percent, plain, signed } from './data-tables.ts';
 import { barSlice } from './part.ts';
 import type { Score, Slice } from './summary.ts';
 
-// The test that moves a row most when it is left out.
+// The test that moves a row of one run most when it is left out.
 type Mover = {
   readonly test: string;
   // The test's part of the row's whole: its weight in the ratio of sums.
@@ -19,6 +20,7 @@ type Mover = {
   readonly value: number;
   // The row's value over every other test.
   readonly without: number;
+  readonly move: number;
 };
 
 // A row has no mover when fewer than two of its tests have a whole, since
@@ -29,7 +31,27 @@ type Row = {
   readonly mover: Mover | undefined;
 };
 
-const dashes = [plain('—'), plain('—'), plain('—'), plain('—'), plain('—')];
+// The test that moves a row's difference, change less baseline, most when it
+// is left out of both runs.
+type PairMover = {
+  readonly test: string;
+  // The test's part of the wholes of both runs.
+  readonly share: number;
+  readonly baseline: number;
+  readonly change: number;
+  // The difference over every other test.
+  readonly without: number;
+  readonly move: number;
+};
+
+type PairRow = {
+  readonly label: string;
+  readonly difference: number;
+  readonly mover: PairMover | undefined;
+};
+
+const dashes = (count: number) =>
+  Array.from({ length: count }, () => plain('—'));
 
 // Does one test carry a score? For each row of Summary (each score over the
 // run, and a score whose bar is on a slice also on that slice), the test whose
@@ -41,6 +63,9 @@ const dashes = [plain('—'), plain('—'), plain('—'), plain('—'), plain('�
 // unit, exact, with no resampling. The tests are ranked by how far the value
 // moves, not by share: a heavy test whose own value is near the row's moves
 // it little, and a lighter one far from it moves it more (report ADR 0006).
+// Of a run pair, the same for the difference, change less baseline, that
+// Verdicts tests: the test whose leaving out of both runs moves it most, so a
+// page says when one test carries a lead (#6462).
 // The claim reads the first score over the run and says no more than its
 // numbers (report ADR 0002).
 export class Influence<Answer, C> implements Section {
@@ -49,7 +74,7 @@ export class Influence<Answer, C> implements Section {
   readonly primitives: readonly Primitive[];
 
   constructor(
-    log: RunLog<Answer, C>,
+    input: RunLog<Answer, C> | RunPair<Answer, C>,
     {
       scores,
       slices,
@@ -58,29 +83,56 @@ export class Influence<Answer, C> implements Section {
       readonly slices: readonly Slice<Answer, C>[];
     },
   ) {
-    // Run#total throws for a score that no sample of the run gives, as in
+    // Run#total throws for a score that no sample of a run gives, as in
     // Summary, so a misspelt score is an error, not a row of dashes.
-    const run = log.run();
-    for (const { name } of scores) run.total(name);
-    const rows = scores.flatMap((score) => {
-      const whole = Influence.#row(log, score.name, score.name, log.samples);
-      const onSlice = barSlice(score, slices);
-      return onSlice === undefined
-        ? [whole]
-        : [
-            whole,
-            Influence.#row(
-              log,
-              onSlice.label,
-              score.name,
-              log.samples.filter(onSlice.keeps),
-            ),
-          ];
-    });
-    const [head] = rows;
-    if (head === undefined)
-      throw new RangeError('An Influence section needs a score to show');
-    this.claim = Influence.#claim(head);
+    const logs =
+      input instanceof RunPair ? [input.baseline, input.change] : [input];
+    for (const log of logs) {
+      const run = log.run();
+      for (const { name } of scores) run.total(name);
+    }
+    if (input instanceof RunPair) {
+      const rows = Influence.#rows(scores, slices, (label, name, keeps) =>
+        Influence.#pairRow(input, label, name, keeps),
+      );
+      this.claim = Influence.#pairClaim(rows, {
+        baseline: input.baseline.info.label,
+        change: input.change.info.label,
+      });
+      this.primitives = [
+        new Table(
+          [
+            'score',
+            'difference',
+            'test',
+            'share',
+            'baseline',
+            'change',
+            'without it',
+            'move',
+          ],
+          rows.map(({ label, difference, mover }) => [
+            plain(label),
+            plain(Number.isNaN(difference) ? '—' : signed(difference)),
+            ...(mover === undefined
+              ? dashes(6)
+              : [
+                  plain(mover.test),
+                  plain(percent(mover.share)),
+                  plain(fixed(mover.baseline)),
+                  plain(fixed(mover.change)),
+                  plain(signed(mover.without)),
+                  plain(signed(mover.move)),
+                ]),
+          ]),
+        ),
+      ];
+      return;
+    }
+    const rows = Influence.#rows(scores, slices, (label, name, keeps) =>
+      Influence.#row(input, label, name, input.samples.filter(keeps)),
+    );
+    this.claim = Influence.#claim(rows);
     this.primitives = [
       new Table(
         [
@@ -96,17 +148,54 @@ export class Influence<Answer, C> implements Section {
           plain(label),
           plain(fixed(value)),
           ...(mover === undefined
-            ? dashes
+            ? dashes(5)
             : [
                 plain(mover.test),
                 plain(percent(mover.share)),
                 plain(fixed(mover.value)),
                 plain(fixed(mover.without)),
-                plain(signed(mover.without - value)),
+                plain(signed(mover.move)),
               ]),
         ]),
       ),
     ];
+  }
+
+  // The rows of Summary: each score over the run, and a score whose bar is on
+  // a slice also on that key.
+  static #rows<Answer, C, R>(
+    scores: readonly Score[],
+    slices: readonly Slice<Answer, C>[],
+    row: (
+      label: string,
+      name: string,
+      keeps: (sample: Sample<Answer, C>) => boolean,
+    ) => R,
+  ): readonly [R, ...R[]] {
+    const scoreRows = (score: Score): readonly [R, ...R[]] => {
+      const whole = row(score.name, score.name, () => true);
+      const onSlice = barSlice(score, slices);
+      return onSlice === undefined
+        ? [whole]
+        : [whole, row(onSlice.label, score.name, onSlice.keeps)];
+    };
+    const [first, ...rest] = scores;
+    if (first === undefined)
+      throw new RangeError('An Influence section needs a score to show');
+    return [...scoreRows(first), ...rest.flatMap(scoreRows)];
+  }
+
+  // The mover that moves the row farthest; the first of equal moves.
+  static #most<M extends { readonly move: number }>(
+    movers: readonly M[],
+  ): M | undefined {
+    return movers.reduce<M | undefined>(
+      (most, next) =>
+        most === undefined || Math.abs(next.move) > Math.abs(most.move)
+          ? next
+          : most,
+      undefined,
+    );
   }
 
   // A row of no sample that gives the score, or of no whole, has no value
@@ -128,27 +217,69 @@ export class Influence<Answer, C> implements Section {
       const unit = testUnit(epochs, name);
       const rest = whole - unit.whole;
       if (unit.whole === 0 || rest === 0) return [];
+      const without = (part - unit.part) / rest;
       return [
         {
           test,
           share: unit.whole / whole,
           value: unit.part / unit.whole,
-          without: (part - unit.part) / rest,
+          without,
+          move: without - value,
         },
       ];
     });
-    const mover = movers.reduce<Mover | undefined>(
-      (most, next) =>
-        most === undefined ||
-        Math.abs(next.without - value) > Math.abs(most.without - value)
-          ? next
-          : most,
-      undefined,
-    );
-    return { label, value, mover };
+    return { label, value, mover: Influence.#most(movers) };
   }
 
-  static #claim({ label, value, mover }: Row): string {
+  // A row where either run has no sample that gives the score, or no whole,
+  // has no difference. A test with no whole in either run moves nothing, and
+  // one that holds the whole of a run leaves no difference without it.
+  static #pairRow<Answer, C>(
+    pair: RunPair<Answer, C>,
+    label: string,
+    name: string,
+    keeps: (sample: Sample<Answer, C>) => boolean,
+  ): PairRow {
+    const none = { label, difference: Number.NaN, mover: undefined };
+    const baseline = pair.baseline.samples.filter(keeps);
+    const change = pair.change.samples.filter(keeps);
+    if (
+      ![baseline, change].every((samples) =>
+        samples.some(({ scorecard }) => scorecard.ratios.has(name)),
+      )
+    )
+      return none;
+    const before = new RunLog(pair.baseline.info, baseline).run();
+    const after = new RunLog(pair.change.info, change).run();
+    const b = before.total(name).ratio;
+    const c = after.total(name).ratio;
+    if (b.whole === 0 || c.whole === 0) return none;
+    const difference = c.part / c.whole - b.part / b.whole;
+    const movers = pairTests(before, after, 'An Influence section').flatMap(
+      (test): PairMover[] => {
+        const bu = testUnit(test.baseline, name);
+        const cu = testUnit(test.change, name);
+        const bRest = b.whole - bu.whole;
+        const cRest = c.whole - cu.whole;
+        if ((bu.whole === 0 && cu.whole === 0) || bRest === 0 || cRest === 0)
+          return [];
+        const without = (c.part - cu.part) / cRest - (b.part - bu.part) / bRest;
+        return [
+          {
+            test: test.id,
+            share: (bu.whole + cu.whole) / (b.whole + c.whole),
+            baseline: bu.quotient ?? Number.NaN,
+            change: cu.quotient ?? Number.NaN,
+            without,
+            move: without - difference,
+          },
+        ];
+      },
+    );
+    return { label, difference, mover: Influence.#most(movers) };
+  }
+
+  static #claim([{ label, value, mover }]: readonly [Row, ...Row[]]): string {
     if (Number.isNaN(value))
       return `${label} has no value, so no test can be left out`;
     if (mover === undefined)
@@ -157,5 +288,23 @@ export class Influence<Answer, C> implements Section {
     if (fixed(mover.without) === fixed(value))
       return `No test moves ${label} when it is left out: it stays ${fixed(value)}`;
     return `Leaving out ${mover.test} (${percent(mover.share)} of the whole) moves ${label} most, from ${fixed(value)} to ${fixed(mover.without)}`;
+  }
+
+  // The claim names the runs by their labels, as Verdicts does (#6402).
+  static #pairClaim(
+    [{ label, difference, mover }]: readonly [PairRow, ...PairRow[]],
+    {
+      baseline,
+      change,
+    }: { readonly baseline: string; readonly change: string },
+  ): string {
+    const over = `difference of ${change} over ${baseline} on ${label}`;
+    if (Number.isNaN(difference))
+      return `The ${over} has no value, so no test can be left out`;
+    if (mover === undefined)
+      return `The ${over} has one test with a whole in both runs, so no test can be left out`;
+    if (signed(mover.without) === signed(difference))
+      return `No test moves the ${over} when it is left out: it stays ${signed(difference)}`;
+    return `Leaving out ${mover.test} (${percent(mover.share)} of the whole) moves the ${over} most, from ${signed(difference)} to ${signed(mover.without)}`;
   }
 }

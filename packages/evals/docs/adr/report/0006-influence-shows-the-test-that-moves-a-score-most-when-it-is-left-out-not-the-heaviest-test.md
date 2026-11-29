@@ -2,6 +2,8 @@
 
 Status: accepted (2026-11-28, offers-evals #4282). Built in `src/report/influence.ts`.
 
+Status, 2026-11-29 (#6462): `Influence` also takes a `RunPair`, as `FieldDiff` takes one. Its rows are those of the run form, and each gives the difference, change less baseline, that `Verdicts` tests (the observed difference of `PairedBootstrap`), with the test whose leaving out of both runs moves it most, its share of the wholes of both runs, its value in each run and the difference without it. The ranking and the exact sums of points 2 and 3 hold for the difference. On offers-evals' eval-kzy (Haiku) and eval-ove (DeepSeek), DeepSeek's recall lead is +0.046, and without `firstbase.io/rewards` it is +0.012. The last consequence below, that a run pair has no influence section, no longer holds.
+
 ## Context
 
 A score per item is a ratio of sums: the parts of every test over the wholes of every test. So it is a mean of the tests' values, each weighted by its share of the whole, and one test with a large whole can carry it. The interval of `Summary` shows that a score is uncertain, but not why.
