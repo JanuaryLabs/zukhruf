@@ -3,7 +3,11 @@ import { dirname } from 'node:path';
 
 import type { WallClock } from '@zukhruf/async';
 import { assertLocalDirectory } from '@zukhruf/fs';
-import { NotificationsThread } from '@zukhruf/sqlite-notify/thread';
+import {
+  type AttachableClock,
+  NotificationsThread,
+  isAttachable,
+} from '@zukhruf/sqlite-notify/thread';
 import type { SqliteJobQueueOptions } from '@zukhruf/sqlite-queue';
 import { SqliteJobQueueThread } from '@zukhruf/sqlite-queue/thread';
 
@@ -161,9 +165,13 @@ export class Store implements AsyncDisposable {
   }
 }
 
-/** pg-boss's clock, which the queue takes, on the clock of the pool. */
+/**
+ * pg-boss's clock, which the queue takes, on the clock of the pool. A clock
+ * that has pg-boss's `attach` keeps it, so the queue's thread attaches its
+ * idle() as the notifications' thread does.
+ */
 function bossClock(clock: WallClock): BossClock {
-  return {
+  const boss: BossClock = {
     now: () => clock.Date.now(),
     setTimeout: (callback, ms) => clock.setTimeout(callback, ms),
     clearTimeout: (timer) => clock.clearTimeout(timer),
@@ -172,6 +180,9 @@ function bossClock(clock: WallClock): BossClock {
       if (interval instanceof Interval) interval.clear();
     },
   };
+  if (!isAttachable(clock)) return boss;
+  const attach: AttachableClock['attach'] = (target) => clock.attach(target);
+  return Object.assign(boss, { attach });
 }
 
 /** A repeating timer made of one timer at a time on the clock. */

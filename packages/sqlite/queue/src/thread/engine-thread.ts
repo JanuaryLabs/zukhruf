@@ -64,6 +64,9 @@ export class EngineThread {
   /** How many handlers have settled, so `idle` knows that an answer is on its way to the thread. */
   #settledHandlers = 0;
   #settledAtIdle = 0;
+  /** What reached the host from the thread, counted: the answers and the thread's own calls and events. */
+  #arrivals = 0;
+  #arrivalsAtIdle = 0;
   readonly #exited = new Latch();
   /** Whether the host still talks to the thread, or let it go. */
   #phase: { kind: 'serving' } | { kind: 'ending' } = { kind: 'serving' };
@@ -102,7 +105,12 @@ export class EngineThread {
     params: Parameters<ThreadMethods[M]>,
   ): Promise<Awaited<ReturnType<ThreadMethods[M]>>> {
     this.#stamp();
-    return this.#client.call(method, params);
+    const answer = this.#client.call(method, params);
+    const answered = () => {
+      this.#arrivals++;
+    };
+    answer.then(answered, answered);
+    return answer;
   }
 
   /** Nothing goes to a thread that is ending: a timer or a clock may still move meanwhile. */
@@ -116,16 +124,26 @@ export class EngineThread {
   }
 
   /**
-   * Whether the engine had statements to wait for, or a handler settled
-   * since the last call: its answer, on its way to the thread, starts the
-   * engine's next statements there, as a handler's end starts them on the
-   * main thread within the same turn.
+   * Whether the engine had statements to wait for, or since the last idle()
+   * something reached the host or a handler settled. What reached the host
+   * (an answer, a batch, an event) runs on in the host and may make its next
+   * call, here or to another thread whose idle() already said quiet, as a
+   * statement's caller makes the next one on the main thread; that `true`
+   * makes the clock ask every target again (clock.js:191-192). A handler's
+   * answer, on its way to the thread, starts the engine's next statements
+   * there, as a handler's end starts them on the main thread within the same
+   * turn. It does not wait for the calls that are out: a graceful stop waits
+   * for the batches in flight, which wait for the clock. A call sent before
+   * this one reaches the thread first, so its statements or its answer count.
    */
   async idle(): Promise<boolean> {
-    const waited = await this.call('idle', []);
+    this.#stamp();
+    const waited = await this.#client.call('idle', []);
+    const arrived = this.#arrivals !== this.#arrivalsAtIdle;
+    this.#arrivalsAtIdle = this.#arrivals;
     const settled = this.#settledHandlers !== this.#settledAtIdle;
     this.#settledAtIdle = this.#settledHandlers;
-    return waited || settled;
+    return waited || arrived || settled;
   }
 
   /** Sends the host's time before the next message, when the engine runs on the host's clock. */
@@ -144,7 +162,9 @@ export class EngineThread {
         if (!(error instanceof ConnectionLostError)) throw error;
         await this.#worker.terminate();
       }
-      await this.#link.close();
+      // The link's own close leaves a call that is out waiting forever; the
+      // client's dispose closes the link and rejects it with ConnectionLostError.
+      await this.#client[Symbol.asyncDispose]();
     }
     await this.#exited.wait();
   }
@@ -181,6 +201,7 @@ export class EngineThread {
     const host = this.#host;
     return {
       handle: async (key: number, batch: number, jobs: CrossingJob[]) => {
+        this.#arrivals++;
         // Each job's controller stays until its signal aborts in the thread,
         // which it does once the batch settles, also after the handler.
         const controllers = new Map<string, AbortController>();
@@ -222,10 +243,22 @@ export class EngineThread {
         });
       },
       disarm: (timer) => this.#disarm(timer),
-      error: (error) => host.error(errors.decode(error)),
-      warning: (warning) => host.warning(warning),
-      wip: (workers) => host.wip(workers),
-      stopped: () => host.stopped(),
+      error: (error) => {
+        this.#arrivals++;
+        host.error(errors.decode(error));
+      },
+      warning: (warning) => {
+        this.#arrivals++;
+        host.warning(warning);
+      },
+      wip: (workers) => {
+        this.#arrivals++;
+        host.wip(workers);
+      },
+      stopped: () => {
+        this.#arrivals++;
+        host.stopped();
+      },
       processWarning: (warning) => {
         // The thread's warning goes on as it is, with the code it has.
         const decoded = errors.decode(warning);

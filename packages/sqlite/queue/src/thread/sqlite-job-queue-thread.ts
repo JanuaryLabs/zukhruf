@@ -85,12 +85,13 @@ const backoff = (failures: number) => Math.min(2 ** failures, 30) * 1000;
 const unattached: AsyncDisposable = { async [Symbol.asyncDispose]() {} };
 
 /**
- * Where the session's thread is: an attempt that spawns one and opens the
- * engine on it (the first, or one that replaces a lost thread), or the thread
- * that runs.
+ * Where the session's thread is: an attempt that waits its backoff on the
+ * clock, an attempt that spawns one and opens the engine on it in real time
+ * (the first, or one that replaces a lost thread), or the thread that runs.
  */
 type ThreadPhase =
-  | { kind: 'attempting'; attempt: Future<EngineThread>; restart: boolean }
+  | { kind: 'backoff'; attempt: Future<EngineThread> }
+  | { kind: 'opening'; attempt: Future<EngineThread>; restart: boolean }
   | { kind: 'live'; thread: EngineThread };
 
 /** Whether the engine of a session runs, and with which options of start(). */
@@ -108,18 +109,21 @@ class Session {
   #phase: ThreadPhase;
   #failures = 0;
   #attachment = unattached;
-  readonly #launch: (session: Session, wait: number) => Promise<EngineThread>;
+  readonly #clock: Clock;
+  readonly #launch: (session: Session) => Promise<EngineThread>;
   readonly #failed: (error: unknown) => void;
 
   /**
-   * `launch` spawns a thread after `wait` ms of the clock and opens the
-   * engine on it. `failed` hears each restart that failed; the first
-   * attempt's failure goes to the call that waits for it.
+   * `launch` spawns a thread and opens the engine on it, after the backoff
+   * on `clock`. `failed` hears each restart that failed; the first attempt's
+   * failure goes to the call that waits for it.
    */
   constructor(
-    launch: (session: Session, wait: number) => Promise<EngineThread>,
+    clock: Clock,
+    launch: (session: Session) => Promise<EngineThread>,
     failed: (error: unknown) => void,
   ) {
+    this.#clock = clock;
     this.#launch = launch;
     this.#failed = failed;
     this.#phase = this.#attempt(0, false);
@@ -139,7 +143,21 @@ class Session {
 
   /** Whether a lost thread is being replaced. */
   get restarting(): boolean {
-    return this.#phase.kind === 'attempting' && this.#phase.restart;
+    const phase = this.#phase;
+    return (
+      phase.kind === 'backoff' || (phase.kind === 'opening' && phase.restart)
+    );
+  }
+
+  /**
+   * Waits for an attempt that opens a thread in real time: `true` if one
+   * was. A backoff is a timer of the clock, which the clock must move.
+   */
+  async opened(): Promise<boolean> {
+    const phase = this.#phase;
+    if (phase.kind !== 'opening') return false;
+    await Promise.allSettled([phase.attempt.wait()]);
+    return true;
   }
 
   /** Attaches the host's clock once for the session: a start after a stop keeps it. */
@@ -163,7 +181,15 @@ class Session {
   }
 
   #attempt(wait: number, restart: boolean): ThreadPhase {
-    const attempt = Future.run(() => this.#launch(this, wait));
+    const attempt: Future<EngineThread> = Future.run(async () => {
+      if (wait > 0) {
+        await Timers.delay(this.#clock, wait, undefined, this.ended);
+        // The attempt leaves its backoff for the real time of its thread.
+        if (this.#phase.kind === 'backoff' && this.#phase.attempt === attempt)
+          this.#phase = { kind: 'opening', attempt, restart };
+      }
+      return this.#launch(this);
+    });
     void attempt.wait().then(
       (thread) => {
         this.#failures = 0;
@@ -177,7 +203,9 @@ class Session {
         this.#failed(error);
       },
     );
-    return { kind: 'attempting', attempt, restart };
+    return wait > 0
+      ? { kind: 'backoff', attempt }
+      : { kind: 'opening', attempt, restart };
   }
 }
 
@@ -243,31 +271,36 @@ export class SqliteJobQueueThread
    */
   async start(options: StartOptions = {}): Promise<this> {
     const session = await this.#session();
-    let thread: EngineThread;
+    const clock = this.#clock;
+    // Attached before the first thread opens, so the clock waits for it too,
+    // and awaited only with the start: a stop that comes meanwhile then
+    // reaches the thread after this start, as on the main thread.
+    const attaching =
+      this.#remote && Activity.isAttachable(clock)
+        ? Future.run(() =>
+            session.attachOnce(() =>
+              clock.attach({
+                // The clock tells its database each time it moves: the thread hears it.
+                db: {
+                  executeSql: async () => {
+                    session.live?.stamp();
+                    return { rows: [] };
+                  },
+                },
+                schema: 'sqlite job queue thread',
+                idle: () => this.#idle(session),
+              }),
+            ),
+          )
+        : undefined;
     try {
-      thread = await session.thread();
-      await thread.call('start', [options]);
+      const thread = await session.thread();
+      await Promise.all([thread.call('start', [options]), attaching?.wait()]);
     } catch (error) {
       if (session.engine.kind === 'unstarted') await this.#close(session);
       throw error;
     }
     session.engine = { kind: 'started', options };
-    const clock = this.#clock;
-    if (this.#remote && Activity.isAttachable(clock)) {
-      await session.attachOnce(() =>
-        clock.attach({
-          // The clock tells its database each time it moves: the thread hears it.
-          db: {
-            executeSql: async () => {
-              session.live?.stamp();
-              return { rows: [] };
-            },
-          },
-          schema: 'sqlite job queue thread',
-          idle: () => this.#idle(session),
-        }),
-      );
-    }
     return this;
   }
 
@@ -499,7 +532,8 @@ export class SqliteJobQueueThread
       return this.#session();
     }
     const session = new Session(
-      (starting, wait) => this.#launch(starting, wait),
+      this.#clock,
+      (starting) => this.#launch(starting),
       (error) => this.#host.error(error),
     );
     this.#phase = { kind: 'open', session };
@@ -525,15 +559,12 @@ export class SqliteJobQueueThread
   }
 
   /**
-   * Waits `wait` ms on the clock, spawns a thread and opens the engine with
-   * the host's error listeners. A restart then starts it with the last
-   * options of start(), and registers each work() again. A thread whose
-   * attempt failed or whose session ended meanwhile does not stay.
+   * Spawns a thread and opens the engine with the host's error listeners. A
+   * restart then starts it with the last options of start(), and registers
+   * each work() again. A thread whose attempt failed or whose session ended
+   * meanwhile does not stay.
    */
-  async #launch(session: Session, wait: number): Promise<EngineThread> {
-    if (wait > 0) {
-      await Timers.delay(this.#clock, wait, undefined, session.ended);
-    }
+  async #launch(session: Session): Promise<EngineThread> {
     if (session.ended.signal.aborted) throw notOpened();
     const thread = new EngineThread(this.#host, this.#resourceLimits);
     try {
@@ -567,13 +598,15 @@ export class SqliteJobQueueThread
     return thread;
   }
 
+  /** What an attached clock waits for: a thread that opens, and the engine's statements on the thread that runs. */
   async #idle(session: Session): Promise<boolean> {
+    const opened = await session.opened();
     const thread = session.live;
-    if (!thread) return false;
+    if (!thread) return opened;
     try {
-      return await thread.idle();
+      return (await thread.idle()) || opened;
     } catch (error) {
-      if (error instanceof ConnectionLostError) return false;
+      if (error instanceof ConnectionLostError) return opened;
       throw error;
     }
   }

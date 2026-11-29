@@ -1,7 +1,7 @@
 import { extname } from 'node:path';
 import { Worker } from 'node:worker_threads';
 
-import { type Clock, Latch } from '@zukhruf/async';
+import { type Clock, Cond, Latch } from '@zukhruf/async';
 import {
   Client,
   ConnectionLostError,
@@ -60,6 +60,13 @@ export class EngineThread {
   /** The timers the thread armed on the host's clock, by the thread's id. */
   readonly #timers = new Map<number, unknown>();
   readonly #exited = new Latch<Exit>();
+  /** How many calls sent to the thread have not answered. */
+  #out = 0;
+  /** Broadcasts each answer, so that `idle` waits while calls are out. */
+  readonly #answered = new Cond();
+  /** What reached the host from the thread, counted: the answers, the notifications and the errors. */
+  #arrivals = 0;
+  #arrivalsAtIdle = 0;
   /** Whether the host still talks to the thread, or let it go. */
   #phase: { kind: 'serving' } | { kind: 'ending' } = { kind: 'serving' };
 
@@ -100,7 +107,34 @@ export class EngineThread {
     params: Parameters<ThreadMethods[M]>,
   ): Promise<Awaited<ReturnType<ThreadMethods[M]>>> {
     this.#stamp();
-    return this.#client.call(method, params);
+    const answer = this.#client.call(method, params);
+    this.#out++;
+    const answered = () => {
+      this.#out--;
+      this.#arrivals++;
+      this.#answered.broadcast();
+    };
+    answer.then(answered, answered);
+    return answer;
+  }
+
+  /**
+   * pg-boss's idle (activity.js:78-94): resolves once no call is out and the
+   * thread has answered a round trip, `true` if it had to wait or something
+   * reached the host since the last idle(). That `true` makes the clock ask
+   * every target again (clock.js:191-192): a notification that came may have
+   * made the host call another thread, whose idle() already said quiet.
+   */
+  async idle(): Promise<boolean> {
+    let waited = false;
+    while (this.#out > 0) {
+      waited = true;
+      await this.#answered.wait({ signal: undefined });
+    }
+    await this.#client.call('idle', []);
+    const arrived = this.#arrivals !== this.#arrivalsAtIdle;
+    this.#arrivalsAtIdle = this.#arrivals;
+    return waited || arrived;
   }
 
   /** Disposes the thread's notifications, lets the thread exit, and waits until it has. */
@@ -135,7 +169,9 @@ export class EngineThread {
         if (!(error instanceof ConnectionLostError)) throw error;
         await this.#worker.terminate();
       }
-      await this.#link.close();
+      // The link's own close leaves a call that is out waiting forever; the
+      // client's dispose closes the link and rejects it with ConnectionLostError.
+      await this.#client[Symbol.asyncDispose]();
     }
     await this.#exited.wait();
   }
@@ -169,8 +205,14 @@ export class EngineThread {
   #served(): HostMethods {
     const host = this.#host;
     return {
-      notification: (notification) => host.notification(notification),
-      error: (error) => host.error(errors.decode(error)),
+      notification: (notification) => {
+        this.#arrivals++;
+        host.notification(notification);
+      },
+      error: (error) => {
+        this.#arrivals++;
+        host.error(errors.decode(error));
+      },
       arm: (timer, ms) => {
         this.#timers.set(
           timer,
