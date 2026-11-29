@@ -1,3 +1,5 @@
+import { hash } from 'node:crypto';
+
 import { FencingToken } from '@zukhruf/fencing';
 
 import type { CheckpointStore } from '../checkpoint-store.ts';
@@ -35,7 +37,10 @@ const PAGE = 1000;
 /**
  * Keeps checkpoints in two tables of a Postgres schema (ADR 0011). A
  * destination in the same database commits its output with the checkpoint,
- * in the `write` of the commit.
+ * in the `write` of the commit. An entry of a Postgres index holds at most
+ * about 2700 bytes, so each row is keyed by the SHA-256 of its names, as the
+ * SQL Server store keys its rows, and the names are kept in columns that no
+ * index holds.
  */
 export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
   readonly #session: PostgresSession;
@@ -65,12 +70,12 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
         signalOf(options),
       );
       await session.query(
-        `CREATE TABLE IF NOT EXISTS ${store.#checkpoints} (consumer_group text NOT NULL, stream text NOT NULL, partition text NOT NULL, epoch bigint NOT NULL, checkpoint_id bigint, version integer, position text, PRIMARY KEY (consumer_group, stream, partition))`,
+        `CREATE TABLE IF NOT EXISTS ${store.#checkpoints} (id bytea PRIMARY KEY, consumer_group text NOT NULL, stream text NOT NULL, partition text NOT NULL, group_id bytea NOT NULL, stream_id bytea NOT NULL, epoch bigint NOT NULL, checkpoint_id bigint, version integer, position text)`,
         [],
         signalOf(options),
       );
       await session.query(
-        `CREATE TABLE IF NOT EXISTS ${store.#states} (consumer_group text NOT NULL, stream text NOT NULL, partition text NOT NULL, state text NOT NULL, key text NOT NULL, version integer NOT NULL, value text NOT NULL, PRIMARY KEY (consumer_group, stream, partition, state, key))`,
+        `CREATE TABLE IF NOT EXISTS ${store.#states} (id bytea NOT NULL, state_id bytea NOT NULL, key_id bytea NOT NULL, key text NOT NULL, version integer NOT NULL, value text NOT NULL, PRIMARY KEY (id, state_id, key_id))`,
         [],
         signalOf(options),
       );
@@ -83,9 +88,16 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
     options?: SignalOption,
   ): Promise<FencingToken> {
     const [row] = await this.#session.query(
-      `INSERT INTO ${this.#checkpoints} AS c (consumer_group, stream, partition, epoch) VALUES ($1, $2, $3, 1)
-       ON CONFLICT (consumer_group, stream, partition) DO UPDATE SET epoch = c.epoch + 1 RETURNING epoch`,
-      [key.consumerGroup, key.stream, key.partition],
+      `INSERT INTO ${this.#checkpoints} AS c (id, consumer_group, stream, partition, group_id, stream_id, epoch) VALUES ($1, $2, $3, $4, $5, $6, 1)
+       ON CONFLICT (id) DO UPDATE SET epoch = c.epoch + 1 RETURNING epoch`,
+      [
+        checkpointId(key),
+        key.consumerGroup,
+        key.stream,
+        key.partition,
+        groupId(key.consumerGroup),
+        streamId(key.consumerGroup, key.stream),
+      ],
       signalOf(options),
     );
     return new FencingToken(integer(key, row, 'epoch'));
@@ -97,8 +109,8 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
   ): Promise<StoredCheckpoint | undefined> {
     const [row] = await this.#session.query(
       `SELECT checkpoint_id, version, position FROM ${this.#checkpoints}
-       WHERE consumer_group = $1 AND stream = $2 AND partition = $3 AND checkpoint_id IS NOT NULL`,
-      [key.consumerGroup, key.stream, key.partition],
+       WHERE id = $1 AND checkpoint_id IS NOT NULL`,
+      [checkpointId(key)],
       signalOf(options),
     );
     if (row === undefined) return undefined;
@@ -117,8 +129,8 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
   ): Promise<ReadonlyMap<string, StoredValue>> {
     const rows = await this.#session.query(
       `SELECT key, version, value FROM ${this.#states}
-       WHERE consumer_group = $1 AND stream = $2 AND partition = $3 AND state = $4 AND key = ANY($5::text[])`,
-      [key.consumerGroup, key.stream, key.partition, state, keys.map(stored)],
+       WHERE id = $1 AND state_id = $2 AND key_id = ANY($3::bytea[])`,
+      [checkpointId(key), digest(state), keys.map(digest)],
       signalOf(options),
     );
     return new Map(rows.map((row) => [named(key, row), value(key, row)]));
@@ -132,24 +144,24 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
     return this.#pages(key, state, null, options);
   }
 
-  /** The values of one map state in key order, one page after another. */
+  /** The values of one map state in the order of their key hashes, page by page. */
   async *#pages(
     key: CheckpointKey,
     state: string,
-    after: string | null,
+    after: Buffer | null,
     options?: SignalOption,
   ): AsyncIterable<readonly [string, StoredValue]> {
     const rows = await this.#session.query(
-      `SELECT key, version, value FROM ${this.#states}
-       WHERE consumer_group = $1 AND stream = $2 AND partition = $3 AND state = $4 AND ($5::text IS NULL OR key > $5)
-       ORDER BY key LIMIT ${PAGE}`,
-      [key.consumerGroup, key.stream, key.partition, state, after],
+      `SELECT key_id, key, version, value FROM ${this.#states}
+       WHERE id = $1 AND state_id = $2 AND ($3::bytea IS NULL OR key_id > $3)
+       ORDER BY key_id LIMIT ${PAGE}`,
+      [checkpointId(key), digest(state), after],
       signalOf(options),
     );
     for (const row of rows) yield [named(key, row), value(key, row)];
-    const last = rows.at(-1);
-    if (rows.length === PAGE && last !== undefined)
-      yield* this.#pages(key, state, text(key, last, 'key'), options);
+    const last = rows.at(-1)?.['key_id'];
+    if (rows.length === PAGE && Buffer.isBuffer(last))
+      yield* this.#pages(key, state, last, options);
   }
 
   async commit(
@@ -159,11 +171,11 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
     changes: StateChanges,
     options?: SignalOption & { readonly write?: PostgresWrite },
   ): Promise<void> {
-    const where = [key.consumerGroup, key.stream, key.partition];
+    const id = checkpointId(key);
     await this.#session.transaction(async (session) => {
       const [row] = await session.query(
-        `SELECT epoch FROM ${this.#checkpoints} WHERE consumer_group = $1 AND stream = $2 AND partition = $3 FOR UPDATE`,
-        where,
+        `SELECT epoch FROM ${this.#checkpoints} WHERE id = $1 FOR UPDATE`,
+        [id],
         signalOf(options),
       );
       if (row === undefined || integer(key, row, 'epoch') !== epoch.value)
@@ -171,26 +183,27 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
       await options?.write?.(session);
       if (changes.cleared.size > 0)
         await session.query(
-          `DELETE FROM ${this.#states} WHERE consumer_group = $1 AND stream = $2 AND partition = $3 AND state = ANY($4::text[])`,
-          [...where, [...changes.cleared]],
+          `DELETE FROM ${this.#states} WHERE id = $1 AND state_id = ANY($2::bytea[])`,
+          [id, [...changes.cleared].map(digest)],
           signalOf(options),
         );
       for (const [state, keys] of changes.deleted)
         await session.query(
-          `DELETE FROM ${this.#states} WHERE consumer_group = $1 AND stream = $2 AND partition = $3 AND state = $4 AND key = ANY($5::text[])`,
-          [...where, state, [...keys].map(stored)],
+          `DELETE FROM ${this.#states} WHERE id = $1 AND state_id = $2 AND key_id = ANY($3::bytea[])`,
+          [id, digest(state), [...keys].map(digest)],
           signalOf(options),
         );
       for (const [state, values] of changes.set) {
         const entries = [...values];
         await session.query(
-          `INSERT INTO ${this.#states} (consumer_group, stream, partition, state, key, version, value)
-           SELECT $1, $2, $3, $4, k, v, j FROM unnest($5::text[], $6::integer[], $7::text[]) AS t(k, v, j)
-           ON CONFLICT (consumer_group, stream, partition, state, key) DO UPDATE SET version = excluded.version, value = excluded.value`,
+          `INSERT INTO ${this.#states} (id, state_id, key_id, key, version, value)
+           SELECT $1, $2, i, k, v, j FROM unnest($3::bytea[], $4::text[], $5::integer[], $6::text[]) AS t(i, k, v, j)
+           ON CONFLICT (id, state_id, key_id) DO UPDATE SET version = excluded.version, value = excluded.value`,
           [
-            ...where,
-            state,
-            entries.map(([name]) => stored(name)),
+            id,
+            digest(state),
+            entries.map(([name]) => digest(name)),
+            entries.map(([name]) => JSON.stringify(name)),
             entries.map(([, stored]) => stored.version),
             entries.map(([, stored]) => JSON.stringify(stored.json)),
           ],
@@ -198,10 +211,9 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
         );
       }
       await session.query(
-        `UPDATE ${this.#checkpoints} SET checkpoint_id = $4, version = $5, position = $6
-         WHERE consumer_group = $1 AND stream = $2 AND partition = $3`,
+        `UPDATE ${this.#checkpoints} SET checkpoint_id = $2, version = $3, position = $4 WHERE id = $1`,
         [
-          ...where,
+          id,
           checkpoint.checkpointId,
           checkpoint.version,
           JSON.stringify(checkpoint.json),
@@ -217,9 +229,14 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
   ): AsyncIterable<CheckpointSummary> {
     const rows = await this.#session.query(
       `SELECT stream, partition, checkpoint_id, epoch FROM ${this.#checkpoints}
-       WHERE consumer_group = $1 AND ($2::text IS NULL OR stream = $2) AND checkpoint_id IS NOT NULL
+       WHERE group_id = $1 AND ($2::bytea IS NULL OR stream_id = $2) AND checkpoint_id IS NOT NULL
        ORDER BY stream, partition`,
-      [consumerGroup, options?.stream ?? null],
+      [
+        groupId(consumerGroup),
+        options?.stream === undefined
+          ? null
+          : streamId(consumerGroup, options.stream),
+      ],
       signalOf(options),
     );
     for (const row of rows) {
@@ -242,18 +259,27 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
     target: { readonly stream: string; readonly partition?: string },
     options?: SignalOption,
   ): Promise<void> {
-    const partition = target.partition ?? null;
+    const parameters = [
+      streamId(consumerGroup, target.stream),
+      target.partition === undefined
+        ? null
+        : checkpointId({
+            consumerGroup,
+            ...target,
+            partition: target.partition,
+          }),
+    ];
     await this.#session.transaction(async (session) => {
       await session.query(
         `UPDATE ${this.#checkpoints} SET epoch = epoch + 1, checkpoint_id = NULL, version = NULL, position = NULL
-         WHERE consumer_group = $1 AND stream = $2 AND ($3::text IS NULL OR partition = $3)`,
-        [consumerGroup, target.stream, partition],
+         WHERE stream_id = $1 AND ($2::bytea IS NULL OR id = $2)`,
+        parameters,
         signalOf(options),
       );
       await session.query(
-        `DELETE FROM ${this.#states}
-         WHERE consumer_group = $1 AND stream = $2 AND ($3::text IS NULL OR partition = $3)`,
-        [consumerGroup, target.stream, partition],
+        `DELETE FROM ${this.#states} AS s USING ${this.#checkpoints} AS c
+         WHERE c.id = s.id AND c.stream_id = $1 AND ($2::bytea IS NULL OR c.id = $2)`,
+        parameters,
         signalOf(options),
       );
     });
@@ -262,6 +288,32 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
 
 function identifier(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
+}
+
+/**
+ * The hash of the JSON text of a value. UTF-8 replaces a lone surrogate, so
+ * the hash of the raw text would give a name with one the hash of the name
+ * with U+FFFD in its place; JSON escapes the surrogate. The key column keeps
+ * JSON text too, because Postgres text refuses a NUL byte.
+ */
+function sha256OfJson(value: unknown): Buffer {
+  return hash('sha256', JSON.stringify(value), 'buffer');
+}
+
+function digest(name: string): Buffer {
+  return sha256OfJson(name);
+}
+
+function checkpointId(key: CheckpointKey): Buffer {
+  return sha256OfJson([key.consumerGroup, key.stream, key.partition]);
+}
+
+function groupId(consumerGroup: string): Buffer {
+  return sha256OfJson([consumerGroup]);
+}
+
+function streamId(consumerGroup: string, stream: string): Buffer {
+  return sha256OfJson([consumerGroup, stream]);
 }
 
 function integer(
@@ -328,15 +380,6 @@ function toJson(parsed: unknown): Json {
 /** The signal of a call, without its other options, for the host's query. */
 function signalOf(options?: SignalOption): SignalOption {
   return options?.signal === undefined ? {} : { signal: options.signal };
-}
-
-/**
- * A map state key as the key column keeps it: JSON text. Postgres text refuses
- * a NUL byte, and UTF-8 would replace a lone surrogate, so a raw key would not
- * come back as it went in.
- */
-function stored(name: string): string {
-  return JSON.stringify(name);
 }
 
 function named(key: CheckpointKey, row: Record<string, unknown>): string {
