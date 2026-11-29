@@ -25,6 +25,10 @@ export type SqliteWrite = (database: DatabaseSync) => undefined;
 
 type Row = Record<string, SQLOutputValue>;
 
+// A read takes its rows a page at a time with all(), so no statement of the
+// host's database stays open while the caller holds a row (#6514).
+const PAGE = 1000;
+
 // Rows 'keep': a newer version of the package keeps the saved checkpoints.
 const tables = new Declaration(
   [
@@ -111,13 +115,24 @@ export class SqliteCheckpointStore implements CheckpointStore<SqliteWrite> {
     options?: SignalOption,
   ): AsyncIterable<readonly [string, StoredValue]> {
     options?.signal?.throwIfAborted();
-    const rows = this.#database
-      .prepare(
+    const where = [key.consumerGroup, key.stream, key.partition, state];
+    const select = (after: string) =>
+      this.#database.prepare(
         `SELECT key, version, value FROM zukhruf_checkpoint_states
-         WHERE consumer_group = ? AND stream = ? AND partition = ? AND state = ? ORDER BY key`,
-      )
-      .iterate(key.consumerGroup, key.stream, key.partition, state);
-    for (const row of rows) yield [named(key, row), value(key, row)];
+         WHERE consumer_group = ? AND stream = ? AND partition = ? AND state = ? ${after}
+         ORDER BY key LIMIT ${PAGE}`,
+      );
+    const next = select('AND key > ?');
+    let rows = select('').all(...where);
+    for (;;) {
+      let last = '';
+      for (const row of rows) {
+        yield [named(key, row), value(key, row)];
+        last = text(key, row, 'key');
+      }
+      if (rows.length < PAGE) return;
+      rows = next.all(...where, last);
+    }
   }
 
   async commit(
@@ -189,25 +204,33 @@ export class SqliteCheckpointStore implements CheckpointStore<SqliteWrite> {
     options?: SignalOption & { readonly stream?: string },
   ): AsyncIterable<CheckpointSummary> {
     options?.signal?.throwIfAborted();
-    const rows = this.#database
-      .prepare(
+    const stream = options?.stream ?? null;
+    const where = [consumerGroup, stream, stream];
+    const select = (after: string) =>
+      this.#database.prepare(
         `SELECT stream, partition, checkpoint_id, epoch FROM zukhruf_checkpoints
-         WHERE consumer_group = ? AND (? IS NULL OR stream = ?) AND checkpoint_id IS NOT NULL
-         ORDER BY stream, partition`,
-      )
-      .iterate(consumerGroup, options?.stream ?? null, options?.stream ?? null);
-    for (const row of rows) {
-      const key = {
-        consumerGroup,
-        stream: String(row['stream']),
-        partition: String(row['partition']),
-      };
-      yield {
-        stream: key.stream,
-        partition: key.partition,
-        checkpointId: Number(integer(key, row, 'checkpoint_id')),
-        epoch: new FencingToken(integer(key, row, 'epoch')),
-      };
+         WHERE consumer_group = ? AND (? IS NULL OR stream = ?) AND checkpoint_id IS NOT NULL ${after}
+         ORDER BY stream, partition LIMIT ${PAGE}`,
+      );
+    const next = select('AND (stream, partition) > (?, ?)');
+    let rows = select('').all(...where);
+    for (;;) {
+      let last = { consumerGroup, stream: '', partition: '' };
+      for (const row of rows) {
+        last = {
+          consumerGroup,
+          stream: String(row['stream']),
+          partition: String(row['partition']),
+        };
+        yield {
+          stream: last.stream,
+          partition: last.partition,
+          checkpointId: Number(integer(last, row, 'checkpoint_id')),
+          epoch: new FencingToken(integer(last, row, 'epoch')),
+        };
+      }
+      if (rows.length < PAGE) return;
+      rows = next.all(...where, last.stream, last.partition);
     }
   }
 
