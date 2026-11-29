@@ -175,9 +175,14 @@ describe('queue policies and throttling', () => {
       return { ...sends, afterCancel, negativeWidth, negativeNextSlot };
     });
 
-    // The slot is 00:00 UTC stored without a zone and read back in the suite's
-    // pinned zone (UTC+05:30), as the Postgres drivers read it.
-    const slot = -(5 * 60 + 30) * 60 * 1000;
+    // pg-boss stores the slot, 00:00 UTC, as a timestamp without a zone, and
+    // the Postgres drivers read it back as wall-clock time in the process's zone.
+    const slot = new Date(2026, 0, 1).getTime() - Date.parse(ParityRun.start);
+    assert.notEqual(
+      slot,
+      0,
+      'this test needs a time zone that is not UTC: run it with nx run sqlite-queue:test, which sets TZ',
+    );
     assert.deepStrictEqual(observed, {
       first: { startAfter: 10_000, singletonOn: slot },
       sameSlot: null,
