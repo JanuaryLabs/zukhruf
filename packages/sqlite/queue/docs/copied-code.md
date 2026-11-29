@@ -43,3 +43,11 @@ The thread form of `@zukhruf/sqlite-notify` copies parts of this package's threa
 - `src/thread/engine-thread.ts` → sqlite-notify `src/thread/engine-thread.ts`: the host side of the clock and the thread's lifecycle.
 - `backoff` of `src/thread/sqlite-job-queue-thread.ts` → sqlite-notify `src/thread/notifications-thread.ts`.
 - `seen` and `startHost` of `src/thread/sqlite-job-queue-thread.test.ts` → sqlite-notify `src/thread/notifications-thread.test.ts`.
+
+## Copied from `@zukhruf/election`
+
+**`cleanUpAfter` and `cleanUpAfterFailure`, which never suppress an error under itself.**
+
+- Places: `packages/election/src/clean-up-after.ts` (the source, [election ADR 0012](../../../election/docs/adr/0012-a-task-failure-and-a-resign-failure-that-are-one-error-end-the-leader-selector-with-that-error.md) to 0014) and `src/parity/clean-up-after.ts`, for `bareDatabase` in `src/parity/backends.ts` (backlog #6563). Strike 2 across packages (backlog #6621): mirror every fix in both copies and name both files in the commit.
+- Same: `cleanUpAfterFailure`, byte for byte.
+- Differs: this `cleanUpAfter` gives the value of its body, because `bareDatabase` gives PGlite's dump. Why a copy: Ezz chose it over public API in `@zukhruf/async` while two packages use it (2026-11-30).
