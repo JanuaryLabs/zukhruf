@@ -44,25 +44,23 @@ test(
       const vectors = Array.from({ length: 50 }, (_, row) =>
         Vector.from(wave(row, 384)),
       );
-      const gaps: unknown[] = [];
 
-      // Act
-      for (const vector of vectors) {
-        const result = await pool
-          .request()
-          .input('ours', mssql.NVarChar(mssql.MAX), toSql(vector))
-          .input(
-            'full',
-            mssql.NVarChar(mssql.MAX),
-            JSON.stringify(Array.from(vector.values)),
-          )
-          .query(
-            `SELECT VECTOR_DISTANCE('euclidean', CAST(@ours AS ${sqlType(vector)}), CAST(@full AS VECTOR(384))) AS gap`,
-          );
-        gaps.push(result.recordset[0]?.['gap']);
-      }
+      // Act: one request for the 50 rows, so one round trip to the server.
+      const request = pool.request();
+      const rows = vectors.map((vector, row) => {
+        request.input(`ours${row}`, mssql.NVarChar(mssql.MAX), toSql(vector));
+        request.input(
+          `full${row}`,
+          mssql.NVarChar(mssql.MAX),
+          JSON.stringify(Array.from(vector.values)),
+        );
+        return `SELECT VECTOR_DISTANCE('euclidean', CAST(@ours${row} AS ${sqlType(vector)}), CAST(@full${row} AS VECTOR(384))) AS gap`;
+      });
+      const result = await request.query(rows.join(' UNION ALL '));
+      const gaps: unknown[] = result.recordset.map((record) => record['gap']);
 
       // Assert
+      assert.equal(gaps.length, vectors.length);
       assert.deepEqual([...new Set(gaps)], [0]);
     } finally {
       await pool.close();
