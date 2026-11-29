@@ -334,7 +334,9 @@ void test.each(
             signal: t.signal,
           });
           try {
-            await shared?.stop();
+            // SQL Server outlasts Docker's 10 s grace period (a stop took
+            // 10.6 s), and the claim holds for any stop, so it gets none.
+            await shared?.stop({ t: 0 });
             await destroyed.find(
               (event: EngineApi.EventMessage) => event.Action === 'destroy',
             );
