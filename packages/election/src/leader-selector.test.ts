@@ -258,6 +258,73 @@ describe('A resign that fails', () => {
       message: 'This leader selector ended, so it leads no more.',
     });
   });
+
+  test('a task that fails, and a resign that fails with the same error, end the selector with that error, not with the error suppressed under itself', async () => {
+    // Arrange: one lost connection fails the task's write and the release.
+    const failure = new Error('The connection to the backend was lost');
+    const election = new ScriptedElection(globalThis, {
+      releaseFails: failure,
+    });
+
+    // Act
+    const selector = LeaderSelector.start(election, {
+      takeLeadership: async () => {
+        throw failure;
+      },
+    });
+
+    // Assert
+    await assert.rejects(selector.ended, (error) => error === failure);
+    assert.deepEqual(endings(election), ['release 1', 'close 1']);
+    assert.throws(() => selector.requeue(), {
+      message: 'This leader selector ended, so it leads no more.',
+    });
+    await assert.rejects(
+      selector[Symbol.asyncDispose](),
+      (error) => error === failure,
+    );
+  });
+
+  void test.each(
+    [
+      [
+        'another error',
+        'The warehouse write failed',
+        'The backend lost its connection while it released the claim',
+      ],
+      [
+        'another error with the same message',
+        'The connection to the backend was lost',
+        'The connection to the backend was lost',
+      ],
+    ] as const,
+    ([name, taskMessage, resignMessage]) =>
+      test(`a task that fails, and a resign that fails with ${name}, end the selector with the failure to resign over the failure of the task`, async () => {
+        // Arrange
+        const taskFailure = new Error(taskMessage);
+        const resignFailure = new Error(resignMessage);
+        const election = new ScriptedElection(globalThis, {
+          releaseFails: resignFailure,
+        });
+
+        // Act
+        const selector = LeaderSelector.start(election, {
+          takeLeadership: async () => {
+            throw taskFailure;
+          },
+        });
+
+        // Assert
+        await assert.rejects(
+          selector.ended,
+          (error) =>
+            error instanceof SuppressedError &&
+            error.error === resignFailure &&
+            error.suppressed === taskFailure,
+        );
+        assert.deepEqual(endings(election), ['release 1', 'close 1']);
+      }),
+  );
 });
 
 describe('The dispose', () => {
