@@ -192,20 +192,16 @@ void test.each(
             ['f', Vector.from([0.987654321, 0.123456789, 0.0234567891])],
             ['g', Vector.from([0.876543219, 0.234567891, -0.0345678912])],
           ];
-          await pool
-            .request()
-            .query(
-              'CREATE TABLE chunks (id NVARCHAR(10) PRIMARY KEY, embedding VECTOR(3) NOT NULL)',
-            );
-          for (const [id, vector] of rows) {
-            await pool
-              .request()
-              .input('id', mssql.NVarChar(10), id)
-              .input('v', mssql.NVarChar(mssql.MAX), toSql(vector))
-              .query(
-                `INSERT INTO chunks VALUES (@id, CAST(@v AS ${sqlType(vector)}))`,
-              );
-          }
+          // One request creates the table and inserts the rows, so one round trip.
+          const insert = pool.request();
+          const values = rows.map(([id, vector], row) => {
+            insert.input(`id${row}`, mssql.NVarChar(10), id);
+            insert.input(`v${row}`, mssql.NVarChar(mssql.MAX), toSql(vector));
+            return `(@id${row}, CAST(@v${row} AS ${sqlType(vector)}))`;
+          });
+          await insert.query(
+            `CREATE TABLE chunks (id NVARCHAR(10) PRIMARY KEY, embedding VECTOR(3) NOT NULL); INSERT INTO chunks VALUES ${values.join(', ')}`,
+          );
           const query = Vector.from([0.991234567, 0.112345678, 0.00456789123]);
 
           // Act
