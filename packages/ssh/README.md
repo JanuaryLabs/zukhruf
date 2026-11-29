@@ -72,7 +72,7 @@ await using client = await config.dial({
 
 ## Connect with a config that you build
 
-`Client.dial(address, config)` is Go's `ssh.Dial`. It needs no `ssh` binary and reads no file. The caller gives each input.
+`Client.dial(address, config)` is Go's `ssh.Dial`. It needs no `ssh` binary and reads no file. The caller gives each input. Its TCP socket sets `TCP_NODELAY`, as OpenSSH does, so each exchange through a channel costs one round trip.
 
 ```ts
 import { connect } from 'node:net';
