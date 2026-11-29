@@ -237,10 +237,10 @@ The steps to one value: keys and item positions, such as `offers`, `1`, `value`,
 A path without its item positions, such as `$.offers[*].value.amount`. The package can count per field. A key of a comparison spec writes a field as a JSONPath query (RFC 9535) of name selectors and the wildcard selector.
 
 **Leaf**:
-A value at a path that is not an object or an array: a string, a number, a boolean or null.
+A value at a path that is not an object or an array: a string, a number, a boolean or null. Under the null rule, a null is no leaf.
 
 **Comparison spec**:
-The rules to compare two values of one kind: the alignment of each array, the comparator of all leaves, the comparator of each field, and the excluded fields.
+The rules to compare two values of one kind: the alignment of each array, the comparator of all leaves, the comparator of each field, the excluded fields, and the null rule.
 
 **Draft**:
 The version of JSON Schema that reads a schema: draft 7 or 2020-12. The `$schema` keyword names it, else it is 2020-12. `JsonSchema` can set it. The validator and the type walk read one schema with the same draft, so one schema has one meaning.
@@ -250,6 +250,9 @@ A regular expression in a JSON Schema: the value of `pattern`, or a name in `pat
 
 **Excluded field**:
 A field that the walk does not compare.
+
+**Null rule**:
+How a comparison reads null. Without it, a null is a value, as JSON reads it and SOB's evaluate.py compares `None == None`. With `nullIsMissing` of the comparison spec, a null is no value, as an absent key is none: the walk gives it no leaf, so the alignment, every scorer and every report read it alike, and a null item of an array is no item (structured ADR 0015).
 
 **Comparison**:
 The result of the walk for one stated value and its case: the leaf pairs, the item pairs, and if the stated value is parsed.
@@ -313,7 +316,7 @@ _Avoid_: modality (a word of SOB), split (train and test are splits)
 The stated record is parsed and agrees with a valid JSON Schema. A scorer that is gated by schema compliance gives an invalid record the part 0 and keeps its whole.
 
 **All matched**:
-Every leaf pair of a comparison agrees, and every item has a pair. When it reads null as no value, as `nullIsMissing` says, a null leaf does not count on either side.
+Every leaf pair of a comparison agrees, and every item has a pair. Under the null rule, a null leaf does not count on either side.
 
 ### Reports
 

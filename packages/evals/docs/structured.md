@@ -52,6 +52,7 @@ export const offerSpec = new ComparisonSpec({
   arrays: { '$.offers': new ByBestMatch(new SameSentence()) },
   fields: { '$.offers[*].value.amount': new NumberWithin(0) },
   exclude: ['$.offers[*].quote', '$.offers[*].span', '$.offers[*].mentions'],
+  nullIsMissing: true,
 });
 ```
 
@@ -59,6 +60,7 @@ export const offerSpec = new ComparisonSpec({
 - `comparator`: the comparator of all leaves (a Strategy). The default is `new JsonEquality()`: two values agree when JSON Schema calls them equal, so `1` agrees with `1.0`, and `true` does not agree with `1`. `new PythonEquality()` agrees as Python's `==` does, so `true` agrees with `1`.
 - `fields`: the comparator of one field, in place of `comparator`. The package has `new NumberWithin(tolerance)`, `new NormalizedText()` and `new TokenOverlapAtLeast(threshold, { form })`, whose `form` is the arithmetic of its F1 (`CountsForm` when you give none). Your own comparator implements `Comparator`.
 - `exclude`: the fields that the walk does not compare.
+- `nullIsMissing`: with `true`, a null is no value, as an absent key is none. The walk gives it no leaf, and a null item of an array is no item, so the alignment of each array, every scorer and every report read null alike ([ADR 0015](adr/structured/0015-the-null-rule-is-a-setting-of-the-comparison-so-the-alignment-and-every-scorer-read-null-alike.md)). Without it, a null is a value, as JSON reads it and SOB's evaluate.py compares `None == None`.
 
 A field is a path without its item positions, such as `$.offers[*].value.amount`. A `Path` is a list of steps, so `{"a.b": 1}` and `{"a": {"b": 1}}` have different paths.
 
@@ -124,7 +126,7 @@ new F1(new ValueMatches()).score(comparison); // a ratio { part: 4, whole: 7 }, 
 
 `PathMatches` and `ValueMatches` read the same leaf pairs, and each one says only what a hit is (Template Method). `Precision`, `Recall` and `F1` take any `Matches`.
 
-A leaf has no value when its key is absent. `new ValueMatches({ nullIsMissing: true })` also reads a null as no value, on both sides. `PathMatches`, `TokenF1`, `TypePrecision` and the gate `AllMatched` take the same option:
+A leaf has no value when its key is absent. A spec with `nullIsMissing: true` also reads a null as no value, on both sides, for `ValueMatches`, `PathMatches`, `TokenF1`, `TypePrecision`, the gate `AllMatched` and the alignment that pairs the items:
 
 | Expected | Stated         | Counts                        |
 | -------- | -------------- | ----------------------------- |
@@ -230,12 +232,12 @@ import {
 } from '@zukhruf/evals/structured';
 
 const valid = new SchemaCompliance();
-const values = new ValueMatches({ nullIsMissing: true });
+const values = new ValueMatches();
 
 export const offerScorer = new ScorerSet(
   {
     valid,
-    perfect: new AllMatched({ nullIsMissing: true }),
+    perfect: new AllMatched(),
     precision: new Penalized(new Precision(values), valid),
     recall: new Penalized(new Recall(values), valid),
     f1: new Penalized(new F1(values), valid),
@@ -251,7 +253,7 @@ scorecard.ratios.get('recall'); // Ratio { part: 2, whole: 3 }
 scorecard.ratios.get('$.offers[*].kind recall_by_field'); // Ratio { part: 2, whole: 2 }
 ```
 
-`new PerField(scorer)` extends `Grouped` of the core. It gives one ratio for each field, under the label `${field} ${label}`. A field gets no ratio when the scorer counts nothing in it, that is, when the whole of its ratio is 0. So a scorer of leaves gives no ratio for an array such as `$.offers`, and a field of null leaves under `nullIsMissing` gets no ratio. `ItemMatches` gives a ratio for each array. A ratio with the whole 0 adds nothing to a ratio of sums, so the totals do not change. A gate in a `PerField` still reads the whole record. The score of the scorecard is the mean of the values of its scorers, without the ratios of a `PerField`. The checks of the scorecard are its gates.
+`new PerField(scorer)` extends `Grouped` of the core. It gives one ratio for each field, under the label `${field} ${label}`. A field gets no ratio when the scorer counts nothing in it, that is, when the whole of its ratio is 0. So a scorer of leaves gives no ratio for an array such as `$.offers`, and a field of null leaves under the null rule gets no ratio. `ItemMatches` gives a ratio for each array. A ratio with the whole 0 adds nothing to a ratio of sums, so the totals do not change. A gate in a `PerField` still reads the whole record. The score of the scorecard is the mean of the values of its scorers, without the ratios of a `PerField`. The checks of the scorecard are its gates.
 
 ```ts
 import { Totals } from '@zukhruf/evals';

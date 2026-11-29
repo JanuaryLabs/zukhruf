@@ -12,7 +12,6 @@ import { Field } from '../comparison/field.ts';
 import type { Item, Pair } from '../comparison/item-pairs.ts';
 import type { LeafPair } from '../comparison/leaf-pair.ts';
 import type { Path } from '../comparison/path.ts';
-import type { LeafOptions } from '../scorers/leaf-matches.ts';
 import type { Case } from '../scoring/case.ts';
 
 // The five classes of a leaf and of an item of an array (structured ADR 0014),
@@ -54,12 +53,9 @@ export class FieldErrors<C extends Case> implements Section {
 
   constructor(
     log: RunLog<unknown, C>,
-    // The leaf options of the eval's scorers, such as nullIsMissing, so that a
-    // leaf is classed as the scores count it (structured ADR 0014, point 1).
-    {
-      comparer,
-      nullIsMissing = false,
-    }: { readonly comparer: Comparer<C, Comparison> } & LeafOptions,
+    // The comparer of the eval's scorers, so that a leaf is classed as the
+    // scores count it (structured ADR 0014, point 1).
+    { comparer }: { readonly comparer: Comparer<C, Comparison> },
   ) {
     if (log.samples.length === 0)
       throw new RangeError('A FieldErrors section needs a sample to compare');
@@ -83,7 +79,7 @@ export class FieldErrors<C extends Case> implements Section {
     };
     for (const sample of log.samples) {
       const comparison = comparer.compare(sample.answer, sample.case);
-      const leaves = comparison.leaves({ nullIsMissing });
+      const leaves = comparison.leaves();
       const allItems = comparison.arrays();
       const arrays = new Map(allItems.map((items) => [items.field.id, items]));
       const counted = new Set<string>();

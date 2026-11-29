@@ -21,7 +21,8 @@ type Found = {
 // Walks a stated value and the expected value of its case side by side, as
 // the spec says, and gives their Comparison. Objects line up by key, and the
 // items of an array pair by the alignment of its field. Every other value is
-// a leaf, null too; the comparator of its field says if the two sides agree.
+// a leaf, null too unless the spec reads null as missing; the comparator of
+// its field says if the two sides agree.
 // A value at the root is no leaf, so a stated value that is not an object or
 // an array has no leaves. Where the two sides differ in kind, each side is
 // walked alone. An excluded field adds no leaf pair and no item pairs, but its
@@ -76,8 +77,8 @@ export class TreeWalk implements Comparer<Case, Comparison> {
       this.#array(stated, expected, statedPath, expectedPath, field, found);
     else this.#apart(stated, expected, statedPath, expectedPath, field, found);
     if (root) return;
-    const expectedLeaf = TreeWalk.#leaf(expected, expectedPath);
-    const statedLeaf = TreeWalk.#leaf(stated, statedPath);
+    const expectedLeaf = this.#leaf(expected, expectedPath);
+    const statedLeaf = this.#leaf(stated, statedPath);
     if (expectedLeaf !== undefined && statedLeaf !== undefined)
       found.leaves.push({
         expected: expectedLeaf,
@@ -139,24 +140,36 @@ export class TreeWalk implements Comparer<Case, Comparison> {
     const expectedOf = new Map(
       this.#spec.alignmentOf(field).pairs(stated, expected, agreement),
     );
+    const statedItems = TreeWalk.#items(stated, statedPath);
+    const expectedItems = TreeWalk.#items(expected, expectedPath);
     const statedOf = new Map<number, Item>();
-    const unpairedStated: Item[] = [];
-    for (const [index, value] of stated.entries()) {
-      const statedItem = { path: statedPath.child(index), value };
+    for (const [index, statedItem] of statedItems.entries()) {
       const expectedIndex = expectedOf.get(index);
-      if (expectedIndex === undefined) unpairedStated.push(statedItem);
-      else statedOf.set(expectedIndex, statedItem);
+      if (expectedIndex !== undefined) statedOf.set(expectedIndex, statedItem);
     }
-    const pairs: Pair[] = [];
-    const unpairedExpected: Item[] = [];
-    for (const [index, value] of expected.entries()) {
-      const expectedItem = { path: expectedPath.child(index), value };
+    // The alignment pairs the items in their slots, so a null by position
+    // does not move the pairs after it; then a pair with a null side keeps
+    // its other side as an unpaired item.
+    const pairs = expectedItems.flatMap((expectedItem, index): Pair[] => {
       const statedItem = statedOf.get(index);
-      if (statedItem === undefined) unpairedExpected.push(expectedItem);
-      else pairs.push({ stated: statedItem, expected: expectedItem });
-    }
+      return statedItem !== undefined &&
+        this.#isItem(statedItem) &&
+        this.#isItem(expectedItem)
+        ? [{ stated: statedItem, expected: expectedItem }]
+        : [];
+    });
+    const paired = new Set(
+      pairs.flatMap((pair) => [pair.stated, pair.expected]),
+    );
+    const unpaired = (items: readonly Item[]) =>
+      items.filter((one) => this.#isItem(one) && !paired.has(one));
     found.arrays.push(
-      new ItemPairs(field, pairs, unpairedStated, unpairedExpected),
+      new ItemPairs(
+        field,
+        pairs,
+        unpaired(statedItems),
+        unpaired(expectedItems),
+      ),
     );
     for (const [index, value] of expected.entries()) {
       const statedItem = statedOf.get(index);
@@ -196,8 +209,8 @@ export class TreeWalk implements Comparer<Case, Comparison> {
         new ItemPairs(
           field,
           [],
-          TreeWalk.#items(stated, statedPath),
-          TreeWalk.#items(expected, expectedPath),
+          this.#presentItems(stated, statedPath),
+          this.#presentItems(expected, expectedPath),
         ),
       );
     for (const [step, fieldStep, value] of TreeWalk.#children(expected))
@@ -251,17 +264,31 @@ export class TreeWalk implements Comparer<Case, Comparison> {
   }
 
   // The items of a value that is an array, else none.
-  static #items(value: JsonData | undefined, path: Path): Item[] {
+  static #items(
+    value: JsonData | readonly JsonData[] | undefined,
+    path: Path,
+  ): Item[] {
     if (!Array.isArray(value)) return [];
-    return value.map((item, index) => ({
+    return value.map((item: JsonData, index) => ({
       path: path.child(index),
       value: item,
     }));
   }
 
-  static #leaf(value: JsonData | undefined, path: Path): Leaf | undefined {
+  // Under the null rule, a null item of an array is no item, as Stickler
+  // leaves an absent element out of a list.
+  #isItem({ value }: Item): boolean {
+    return value !== null || !this.#spec.nullIsMissing;
+  }
+
+  #presentItems(value: JsonData | undefined, path: Path): Item[] {
+    return TreeWalk.#items(value, path).filter((one) => this.#isItem(one));
+  }
+
+  #leaf(value: JsonData | undefined, path: Path): Leaf | undefined {
     if (value === undefined || value instanceof Map || Array.isArray(value))
       return undefined;
+    if (value === null && this.#spec.nullIsMissing) return undefined;
     return { path, value };
   }
 

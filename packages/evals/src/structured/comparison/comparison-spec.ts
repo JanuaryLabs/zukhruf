@@ -15,6 +15,11 @@ export type ComparisonSpecOptions = {
   readonly fields?: Readonly<Record<string, Comparator>>;
   // The fields that the walk does not compare, each with all its children.
   readonly exclude?: readonly string[];
+  // With nullIsMissing, a null is no value, as an absent key is none: the walk
+  // gives it no leaf, so the alignment of each array, every scorer and every
+  // report read null alike. Without it a null is a value, as JSON reads it and
+  // SOB's evaluate.py compares None == None.
+  readonly nullIsMissing?: boolean;
 };
 
 // The rules to compare two values of one kind. A key is a field written as a
@@ -28,6 +33,7 @@ export class ComparisonSpec {
   readonly #arrays: ReadonlyMap<string, Alignment>;
   readonly #fields: ReadonlyMap<string, Comparator>;
   readonly #exclude: ReadonlySet<string>;
+  readonly nullIsMissing: boolean;
 
   constructor(options: ComparisonSpecOptions = {}) {
     this.#comparator = options.comparator ?? new JsonEquality();
@@ -36,6 +42,7 @@ export class ComparisonSpec {
     this.#exclude = new Set(
       (options.exclude ?? []).map((key) => new JsonPathQuery(key).field.id),
     );
+    this.nullIsMissing = options.nullIsMissing ?? false;
   }
 
   alignmentOf(field: Field): Alignment {

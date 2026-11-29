@@ -68,7 +68,7 @@ Changes: `FieldDiff.#pair` sorts out the leaves of one side, since their marks (
 
 ### Not copied
 
-The item classes of `FieldErrors` (`#itemClass`, `#isUnder`) are not copied: `FieldDiff` shows leaves, and a leaf of an unpaired item is on its own side by its own class. The leaf options (`nullIsMissing`) and the comparison (`Comparer#compare`, `Comparison#leaves`) are the parts both call, so neither copies them.
+The item classes of `FieldErrors` (`#itemClass`, `#isUnder`) are not copied: `FieldDiff` shows leaves, and a leaf of an unpaired item is on its own side by its own class. The comparison (`Comparer#compare`, `Comparison#leaves`) is the part both call, and its spec holds the null rule, so neither copies them.
 
 ## Copies in test files
 

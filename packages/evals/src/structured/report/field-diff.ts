@@ -17,7 +17,6 @@ import type {
   LeafPair,
   LeafValue,
 } from '../comparison/leaf-pair.ts';
-import type { LeafOptions } from '../scorers/leaf-matches.ts';
 import type { Case } from '../scoring/case.ts';
 
 // The marks of a leaf with both sides by its class (structured ADR 0014):
@@ -51,7 +50,7 @@ type Changed = {
 type Options<C extends Case> = {
   readonly comparer: Comparer<C, Comparison>;
   readonly worst: number;
-} & LeafOptions;
+};
 
 // The answers of a run with the most errors, each beside its case
 // (structured ADR 0014, point 5). Each answer, of each epoch, is compared
@@ -73,9 +72,9 @@ export class FieldDiff<C extends Case> implements Section {
 
   constructor(
     input: RunLog<unknown, C> | RunPair<unknown, C>,
-    // The leaf options of the eval's scorers, such as nullIsMissing, so that a
-    // leaf is classed as the scores count it (structured ADR 0014, point 1).
-    { comparer, nullIsMissing = false, worst }: Options<C>,
+    // The comparer of the eval's scorers, so that a leaf is classed as the
+    // scores count it (structured ADR 0014, point 1).
+    { comparer, worst }: Options<C>,
   ) {
     if (input instanceof RunLog && input.samples.length === 0)
       throw new RangeError('A FieldDiff section needs a sample to compare');
@@ -84,9 +83,7 @@ export class FieldDiff<C extends Case> implements Section {
         `A FieldDiff section shows a positive whole number of answers, not ${worst}`,
       );
     const compare = ({ answer, case: testCase }: Sample<unknown, C>) =>
-      FieldDiff.#compared(
-        comparer.compare(answer, testCase).leaves({ nullIsMissing }),
-      );
+      FieldDiff.#compared(comparer.compare(answer, testCase).leaves());
     const { claim, primitives } =
       input instanceof RunPair
         ? FieldDiff.#ofPair(input, compare, worst)
