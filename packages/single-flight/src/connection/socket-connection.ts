@@ -17,7 +17,9 @@ import { leaveErrorsToClose } from './leave-errors-to-close.ts';
  * Newline-delimited JSON over a stream socket. A stream has no message
  * boundaries (writes arrive merged and split), so each message is one line
  * (see `jsonLine`). A line that is not JSON breaks the framing, so it closes
- * the connection; any JSON value goes to the listener, which checks it.
+ * the connection; any JSON value goes to the listener, which checks it. Its
+ * `close` names the error of the socket, such as `ECONNRESET`, when one ended
+ * it (rpc ADR 0007).
  */
 export class SocketConnection<Outgoing>
   extends EventEmitter<ConnectionEvents>
@@ -45,7 +47,8 @@ export class SocketConnection<Outgoing>
     });
     // readline re-emits the socket's errors (e.g. EPIPE when the peer died).
     leaveErrorsToClose(lines);
-    socket.once('close', () => this.emit('close'));
+    // Every error of the socket comes before its 'close', and `errored` keeps it.
+    socket.once('close', () => this.emit('close', socket.errored ?? undefined));
   }
 
   /**

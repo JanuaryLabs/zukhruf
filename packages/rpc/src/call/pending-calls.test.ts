@@ -33,7 +33,7 @@ function pendingOver(threads: ReturnType<typeof threadConnector<Request>>) {
   const link = new ConnectionSupervisor(threads.connector);
   const calls = new PendingCalls<Request, string>(link);
   link.on('connected', () => calls.resume());
-  link.on('disconnected', () => calls.interrupt());
+  link.on('disconnected', (reason) => calls.interrupt(reason));
   return { link, calls };
 }
 

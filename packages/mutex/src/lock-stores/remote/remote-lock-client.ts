@@ -64,9 +64,9 @@ export class RemoteLockClient implements LockStore {
     link.on('message', (message) => {
       if (isLockResponse(message)) this.#receive(message);
     });
-    link.on('disconnected', () => {
-      this.#requests.interrupt();
-      this.#looks.interrupt();
+    link.on('disconnected', (reason) => {
+      this.#requests.interrupt(reason);
+      this.#looks.interrupt(reason);
     });
     // Held keys stay exclusive: no coordinator is left to grant them to anyone else.
     link.on('unavailable', () =>

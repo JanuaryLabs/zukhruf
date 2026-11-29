@@ -26,6 +26,12 @@ The paths are in `packages/rpc/src`.
 - Same: `deliver` calls the channel's `send` in its callback form, so a message that the channel refuses throws there, and an error of the callback rejects the promise with `ConnectionClosedError`, with that error as its `cause`.
 - Differs: only the call. The child's `send(message, callback)` takes the callback second; the process's `send(message, sendHandle, options, callback)` takes it fourth.
 
+**The loss of an IPC channel names no reason.** Written in both adapters by #6431 (ADR 0007).
+
+- Places: the constructor of `ChildProcessConnection` (`channel/child-process-connection.ts`) and of `ProcessChannelConnection` (`channel/process-channel-connection.ts`).
+- Same: each gives `SharedChannelConnection` the event `{ name: 'disconnect', reason: () => undefined }`. `disconnect` tells no reason, and the other end may still run: the exit of a child is not known yet when it comes, and a parent that disconnects goes on.
+- Differs: nothing in the event. The channel is the child for one and `process` for the other.
+
 **`pipes` of a test.** Counts the `PipeWrap` entries of a list of `process.getActiveResourcesInfo()`, which tells whether an IPC channel is ref'd (#4984 step 1b).
 
 - Places: `call/client.test.ts` and `connection/connection-supervisor.test.ts`.

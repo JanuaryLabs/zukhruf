@@ -172,7 +172,7 @@ describe('SqliteJobQueueThread', () => {
       await queue.start();
     `;
 
-    it('rejects the call in flight with ConnectionLostError, reports the end, and does not send the call again', async (t) => {
+    it("rejects the call in flight with ConnectionLostError caused by the thread's ERR_WORKER_OUT_OF_MEMORY, reports the end, and does not send the call again", async (t) => {
       // Arrange
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
 
@@ -182,7 +182,10 @@ describe('SqliteJobQueueThread', () => {
         `
           ${queueOn()}
           await queue.createQueue('jobs');
-          const lost = await outcome(queue.send('jobs', tooLarge));
+          const lost = await queue.send('jobs', tooLarge).then(
+            (value) => ({ value }),
+            (error) => ({ name: error.name, message: error.message, cause: error.cause?.code }),
+          );
           // The next call waits for the new thread, which a send sent again would reach first.
           await queue.send('jobs', { n: 2 });
           const after = await queue.findJobs('jobs');
@@ -197,6 +200,8 @@ describe('SqliteJobQueueThread', () => {
         lost: {
           name: 'ConnectionLostError',
           message: 'The connection was lost before the call was answered.',
+          // rpc ADR 0007: the loss names the error that ended the thread.
+          cause: 'ERR_WORKER_OUT_OF_MEMORY',
         },
         jobs: [{ n: 2 }],
         errors: ['ERR_WORKER_OUT_OF_MEMORY'],

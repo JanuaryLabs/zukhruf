@@ -7,8 +7,17 @@ import { type ChannelOptions, Envelope } from './envelope.ts';
 /** The end of a message channel in Node: a worker, a child process, the process itself, or a worker port. */
 interface ChannelEnd {
   on(event: string, listener: (envelope: unknown) => void): unknown;
-  once(event: string, listener: () => void): unknown;
-  off(event: string, listener: (envelope: unknown) => void): unknown;
+  once(event: string | symbol, listener: (...args: unknown[]) => void): unknown;
+  off(event: string | symbol, listener: (...args: unknown[]) => void): unknown;
+}
+
+/**
+ * An event of the channel that tells that the peer is gone, and why, from the
+ * event's arguments: `undefined` when the event tells no reason (rpc ADR 0007).
+ */
+export interface GoneEvent {
+  readonly name: string | symbol;
+  reason(...args: unknown[]): unknown;
 }
 
 /** Writes an envelope to the channel. */
@@ -84,8 +93,11 @@ export abstract class SharedChannelConnection<Outgoing>
 {
   readonly #envelope: Envelope;
   readonly #channel: ChannelEnd;
-  /** The events of the channel that tell that the peer is gone. */
-  readonly #goneEvents: readonly string[];
+  /** A listener for each event of the channel that tells that the peer is gone; the first to hear reports the loss. */
+  readonly #goneListeners: readonly {
+    readonly name: string | symbol;
+    readonly listener: (...args: unknown[]) => void;
+  }[];
   readonly #deliver: Deliver = (envelope) => this.deliver(envelope);
   #state: State = new Open(this.#deliver, () => this.#addListeners());
 
@@ -94,20 +106,17 @@ export abstract class SharedChannelConnection<Outgoing>
     if (message !== undefined) this.emit('message', message);
   };
 
-  readonly #onGone = () => {
-    this.#state = new Lost(this.#deliver);
-    this.stopListening();
-    this.emit('close');
-  };
-
   protected constructor(
     channel: ChannelEnd,
-    goneEvents: readonly string[],
+    goneEvents: readonly GoneEvent[],
     { tag }: ChannelOptions,
   ) {
     super();
     this.#channel = channel;
-    this.#goneEvents = goneEvents;
+    this.#goneListeners = goneEvents.map(({ name, reason }) => ({
+      name,
+      listener: (...args: unknown[]) => this.#gone(reason(...args)),
+    }));
     this.#envelope = new Envelope(tag);
   }
 
@@ -141,15 +150,21 @@ export abstract class SharedChannelConnection<Outgoing>
 
   protected stopListening() {
     this.#channel.off('message', this.#onMessage);
-    for (const event of this.#goneEvents) {
-      this.#channel.off(event, this.#onGone);
+    for (const { name, listener } of this.#goneListeners) {
+      this.#channel.off(name, listener);
     }
   }
 
   #addListeners() {
     this.#channel.on('message', this.#onMessage);
-    for (const event of this.#goneEvents) {
-      this.#channel.once(event, this.#onGone);
+    for (const { name, listener } of this.#goneListeners) {
+      this.#channel.once(name, listener);
     }
+  }
+
+  #gone(reason: unknown) {
+    this.#state = new Lost(this.#deliver);
+    this.stopListening();
+    this.emit('close', reason);
   }
 }

@@ -25,19 +25,25 @@ export interface CallOptions {
   signal?: AbortSignal | undefined;
 }
 
-/** The peer may have run a call that was in flight, so the call is not sent again. */
+/** The peer may have run a call that was in flight, so the call is not sent again. Its error names why the connection was lost, when the connection told. */
 const rejectLost: LostCallPolicy<unknown> = {
-  atLoss: (call) => call.reject(new ConnectionLostError()),
+  atLoss: (call, reason) =>
+    call.reject(
+      reason === undefined
+        ? new ConnectionLostError()
+        : new ConnectionLostError({ cause: reason }),
+    ),
 };
 
 /**
  * Calls the methods of a peer's `Server` over a supervised connection. A
  * call waits for its answer, or rejects with `ConnectionLostError` as soon as
- * the connection it went out on is lost. A call made while no connection is
- * open goes on the next one. A call whose value the channel refuses rejects
- * with the channel's error, and the link goes on. The client holds the
- * connection only while a call or a notification waits, so it keeps the
- * process alive no longer.
+ * the connection it went out on is lost, with the reason of the loss as its
+ * `cause` when the connection told one (rpc ADR 0007). A call made while no
+ * connection is open goes on the next one. A call whose value the channel
+ * refuses rejects with the channel's error, and the link goes on. The client
+ * holds the connection only while a call or a notification waits, so it keeps
+ * the process alive no longer.
  */
 export class Client<Remote extends Methods<Remote>> implements AsyncDisposable {
   readonly #link: ConnectionSupervisor<RpcMessage>;
@@ -63,7 +69,7 @@ export class Client<Remote extends Methods<Remote>> implements AsyncDisposable {
     link.on('message', (message) => {
       if (isRpcResponse(message)) this.#receive(message);
     });
-    link.on('disconnected', () => this.#calls.interrupt());
+    link.on('disconnected', (reason) => this.#calls.interrupt(reason));
     link.on('unavailable', () => this.#fail(new ConnectionLostError()));
     link.on('failed', (error) => this.#fail(error));
   }

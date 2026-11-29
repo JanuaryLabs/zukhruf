@@ -12,7 +12,7 @@ import { ConnectionClosedError } from '@zukhruf/rpc';
 import { SocketConnection } from './socket-connection.ts';
 
 describe('Socket connection', () => {
-  test('a peer that dies while this side writes is reported as closed, not thrown', async (t) => {
+  test("a peer that dies while this side writes is reported as closed, with the socket's error as the reason, not thrown", async (t) => {
     // Arrange: a connection whose peer accepts and then destroys its end at once.
     await using directory = await new TemporaryFiles().directory('flights-');
     const socketPath =
@@ -44,8 +44,11 @@ describe('Socket connection', () => {
       }
 
       // Assert: the loss arrives as `close`, and the process did not crash.
-      await untilAborted(closing, t.signal);
+      const [reason]: unknown[] = await untilAborted(closing, t.signal);
       assert.equal(closed, true);
+      // rpc ADR 0007: the reason is the error that ended the socket.
+      assert.ok(Error.isError(reason));
+      assert.equal(reason, socket.errored);
     } finally {
       socket.destroy();
       server.close();
