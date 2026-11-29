@@ -8,6 +8,7 @@ import { Command, ExitError } from '@zukhruf/process';
 
 import { DockerTestbed, type ServiceContainer } from '../docker/index.ts';
 import { Postgres } from './postgres.ts';
+import { sqlserver as sqlserverCollector } from './sqlserver-collector.ts';
 import { SqlServer } from './sqlserver.ts';
 
 const docker = new DockerTestbed({ environment: process.env });
@@ -271,8 +272,11 @@ void test.each(
             );
             return result.value;
           });
-          const restarted = await run(false);
-          const failed = await run(true);
+          // Each needs only the first processes ended, so they run at once.
+          const [restarted, failed] = await Promise.all([
+            run(false),
+            run(true),
+          ]);
           const handles = [...first, restarted, failed];
           const [server] = handles;
           assert.ok(server);
@@ -311,34 +315,14 @@ void test.each(
             ]);
             assert.equal(stdout.trim(), '0');
           } else {
-            const { default: sql } = await import('mssql');
-            // Worker-local forwarded ports expire with their scope. Acquire a
-            // connection in this process to inspect the same persistent server.
-            await using inspector = await new SqlServer({
-              ...config,
-              environment: process.env,
-              labels,
-            }).database();
-            assert.equal(inspector.containerId, server.containerId);
-            const pool = new sql.ConnectionPool({
-              server: inspector.host,
-              port: inspector.port,
-              user: server.user,
-              password: server.password,
-              database: 'master',
-              options: { trustServerCertificate: true, encrypt: false },
-            });
-            try {
-              await pool.connect();
-              const result = await pool
-                .request()
-                .query(
-                  `SELECT COUNT(*) AS count FROM sys.databases WHERE name IN (${names})`,
-                );
-              assert.equal(result.recordset[0].count, 0);
-            } finally {
-              await pool.close();
-            }
+            const stdout = await execIn(
+              server.containerId,
+              sqlserverCollector.command(
+                server.password,
+                `SELECT COUNT(*) FROM sys.databases WHERE name IN (${names})`,
+              ),
+            );
+            assert.equal(stdout.trim(), '0');
           }
 
           const client = await docker.client();
