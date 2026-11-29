@@ -13,15 +13,30 @@ export async function cleanUpAfter(
   try {
     await body();
   } catch (failure) {
-    try {
-      await cleanup();
-    } catch (cleanupFailure) {
-      if (cleanupFailure === failure) {
-        throw failure;
-      }
-      throw new SuppressedError(cleanupFailure, failure, message);
-    }
-    throw failure;
+    return cleanUpAfterFailure(failure, cleanup, message);
   }
   await cleanup();
+}
+
+/**
+ * Runs `cleanup` after `failure`, and rejects with `failure`. When `cleanup`
+ * fails with another error, it rejects with a `SuppressedError` of that
+ * error over `failure`, with `message`. When `cleanup` fails with `failure`
+ * itself, it rejects with `failure`, not with the error suppressed under
+ * itself (ADR 0012).
+ */
+export async function cleanUpAfterFailure(
+  failure: unknown,
+  cleanup: () => Promise<void>,
+  message: string,
+): Promise<never> {
+  try {
+    await cleanup();
+  } catch (cleanupFailure) {
+    if (cleanupFailure === failure) {
+      throw failure;
+    }
+    throw new SuppressedError(cleanupFailure, failure, message);
+  }
+  throw failure;
 }
