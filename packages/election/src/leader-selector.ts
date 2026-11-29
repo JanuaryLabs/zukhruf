@@ -126,12 +126,38 @@ export class LeaderSelector implements AsyncDisposable {
   }
 
   /**
-   * Runs the task while the term lasts, and resigns the term after it. The
-   * signal of the task aborts at the dispose, at `interruptLeadership()` and
-   * at a loss. Only a failure of the task, or of the resign, rejects.
+   * Runs the task while the term lasts, and resigns the term after it. Only
+   * a failure of the task, or of the resign, rejects. When both fail, it
+   * rejects with a `SuppressedError` whose `error` is the failure to resign
+   * and whose `suppressed` is the task's, as `await using` does; when the
+   * resign fails with the task's own failure, it rejects with that failure.
    */
-  async #lead(won: Term, stop: AbortSignal): Promise<void> {
-    await using term = won;
+  async #lead(term: Term, stop: AbortSignal): Promise<void> {
+    try {
+      await this.#task(term, stop);
+    } catch (failure) {
+      await term.resign().catch((resignFailure: unknown) => {
+        // `await using` would suppress the one failure under itself.
+        if (resignFailure === failure) {
+          throw failure;
+        }
+        throw new SuppressedError(
+          resignFailure,
+          failure,
+          'The task failed, and its term failed to resign.',
+        );
+      });
+      throw failure;
+    }
+    await term.resign();
+  }
+
+  /**
+   * Runs the task. Its signal aborts at the dispose, at
+   * `interruptLeadership()` and at a loss. Rejects only with a failure of
+   * the task.
+   */
+  async #task(term: Term, stop: AbortSignal): Promise<void> {
     const interrupt = new AbortController();
     const signal = AbortSignal.any([stop, interrupt.signal, term.signal]);
     this.#state = new Leading(interrupt);
