@@ -10,7 +10,8 @@ type ProcessSend = NonNullable<NodeJS.Process['send']>;
  * `disconnect` listeners to decide whether the channel keeps the process alive,
  * so this adapter listens only while referenced. That leaves the application's
  * own listeners in charge of the process lifetime. Messages that arrive while
- * not listening are buffered by Node and delivered on the next `ref`.
+ * not listening are buffered by Node and delivered on the next `ref`. The
+ * loss names no reason: `disconnect` tells none (rpc ADR 0007).
  */
 export class ProcessChannelConnection<
   Outgoing,
@@ -18,7 +19,7 @@ export class ProcessChannelConnection<
   readonly #send: ProcessSend;
 
   constructor(send: ProcessSend, options: ChannelOptions) {
-    super(process, ['disconnect'], options);
+    super(process, [{ name: 'disconnect', reason: () => undefined }], options);
     this.#send = send;
   }
 

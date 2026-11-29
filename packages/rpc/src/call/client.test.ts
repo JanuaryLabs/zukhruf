@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
+import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { describe, test } from 'node:test';
+import { describe } from 'node:test';
 
 import { untilAborted } from '@zukhruf/async';
+import { test } from '@zukhruf/parameterized-test';
+import { NodeCommand } from '@zukhruf/process';
 
 import {
   ChildProcessConnection,
   Client,
   ClientWarning,
+  ConnectionClosedError,
   ConnectionLostError,
   ConnectionSupervisor,
   ErrorCodec,
@@ -15,6 +19,7 @@ import {
   Server,
   WorkerConnection,
 } from '../index.ts';
+import { scriptedPeer } from '../testing/scripted-peer.ts';
 import {
   report,
   serving,
@@ -23,6 +28,8 @@ import {
   tag,
   threadConnector,
 } from '../testing/threads.ts';
+
+const rpcUrl = new URL('../index.ts', import.meta.url);
 
 const isVoid = (answer: unknown): answer is void => answer === undefined;
 const isString = (answer: unknown): answer is string =>
@@ -130,6 +137,200 @@ describe('A call whose connection is lost', () => {
     // Assert: an `exit` sent again would have ended the second thread too.
     assert.equal(answer, 'pong');
     assert.equal(threads.threads.length, 2, 'Only one thread must have ended');
+  });
+
+  void test.each(
+    [
+      {
+        thread: 'throws an error that nothing in it catches',
+        body: `throw Object.assign(new Error('boom'), { code: 'E_BOOM' });`,
+        cause: { class: 'Error', code: 'E_BOOM', message: 'boom' },
+      },
+      {
+        thread: 'cannot load a module',
+        body: `await import('@zukhruf/no-such-package');`,
+        cause: {
+          class: 'Error',
+          code: 'ERR_MODULE_NOT_FOUND',
+          message: "Cannot find package '@zukhruf/no-such-package'",
+        },
+      },
+    ],
+    (row) =>
+      test(`has the error as its cause when its thread ${row.thread}, the error that the thread's own 'error' listener hears`, async (t) => {
+        // Arrange: the call goes out on the port at once, and the thread ends before it answers.
+        await using thread = startThread(row.body);
+        const heard: unknown[] = [];
+        thread.on('error', (error) => heard.push(error));
+        await using client = new Client<{ ping(): string }>(
+          new ConnectionSupervisor(new WorkerConnection(thread, { tag })),
+          { errors: new ErrorCodec([]), answers: { ping: isString } },
+        );
+
+        // Act
+        const lost: unknown = await untilAborted(
+          client.call('ping', []),
+          t.signal,
+        ).catch((error: unknown) => error);
+
+        // Assert: rpc ADR 0007, the loss names why, as Piscina rejects a lost worker's task with its error.
+        assert.ok(lost instanceof ConnectionLostError);
+        const cause = lost.cause;
+        // A thread's error crosses by Node's serializer, which gives an object of Error.prototype without the slot that Error.isError reads.
+        // eslint-disable-next-line unicorn/prefer-error-is-error
+        assert.ok(cause instanceof Error);
+        assert.deepEqual(
+          {
+            class: cause.constructor.name,
+            code: Reflect.get(cause, 'code'),
+            message: cause.message.slice(0, row.cause.message.length),
+          },
+          row.cause,
+        );
+        assert.equal(heard.length, 1);
+        assert.equal(
+          heard[0],
+          cause,
+          "The cause must be the error that the thread's 'error' listener heard",
+        );
+      }),
+  );
+
+  test('has an Error that names the exit code as its cause when its thread exits by itself', async (t) => {
+    // Arrange
+    await using thread = startThread('process.exit(3);');
+    await using client = new Client<{ ping(): string }>(
+      new ConnectionSupervisor(new WorkerConnection(thread, { tag })),
+      { errors: new ErrorCodec([]), answers: { ping: isString } },
+    );
+
+    // Act
+    const lost: unknown = await untilAborted(
+      client.call('ping', []),
+      t.signal,
+    ).catch((error: unknown) => error);
+
+    // Assert: rpc ADR 0007, as Piscina's "worker exited with code".
+    assert.ok(lost instanceof ConnectionLostError);
+    assert.ok(Error.isError(lost.cause));
+    assert.equal(lost.cause.message, 'The worker thread exited with code 3.');
+  });
+
+  test('has no cause when its child process is killed after the call reached it, because the IPC channel closes before the end of the child is known', async (t) => {
+    // Arrange: a child that tells when the call reached it, and never answers.
+    const admitted = Promise.withResolvers<ChildProcess>();
+    await using peer = await new NodeCommand(
+      `process.on('message', () => process.send({ type: 'reached' }));`,
+      { name: 'peer', env: process.env, clock: globalThis },
+    ).start({ admit: admitted.resolve, signal: t.signal });
+    await using client = new Client<{ ping(): string }>(
+      new ConnectionSupervisor(
+        new ChildProcessConnection(await admitted.promise, { tag }),
+      ),
+      { errors: new ErrorCodec([]), answers: { ping: isString } },
+    );
+    const call = client.call('ping', []);
+    await peer.next('reached', { signal: t.signal });
+
+    // Act
+    peer.process.signal('SIGKILL');
+    const lost: unknown = await untilAborted(call, t.signal).catch(
+      (error: unknown) => error,
+    );
+
+    // Assert: rpc ADR 0007, a reason made up from a code that is not known yet would mislead.
+    assert.ok(lost instanceof ConnectionLostError);
+    assert.equal(Object.hasOwn(lost, 'cause'), false);
+  });
+
+  test("has no cause in a child whose parent disconnects its IPC channel, and the link's disconnected hears no reason, because 'disconnect' tells none", async (t) => {
+    // Arrange: the parent disconnects the channel once the child's call reached it.
+    // The channel is gone, so the child reports on stdout.
+    await using asker = await new NodeCommand(
+      `
+        import * as rpc from ${JSON.stringify(rpcUrl.href)};
+        const link = new rpc.ConnectionSupervisor(new rpc.ProcessChannelConnection(process.send.bind(process), { tag: ${JSON.stringify(tag)} }));
+        const heard = [];
+        link.on('disconnected', (reason) => heard.push(reason === undefined ? 'none' : String(reason)));
+        const client = new rpc.Client(link, { errors: new rpc.ErrorCodec([]), answers: { ping: (answer) => typeof answer === 'string' } });
+        const lost = await client.call('ping', []).catch((error) => error);
+        console.log(JSON.stringify({ lost: lost.constructor.name, hasCause: Object.hasOwn(lost, 'cause'), disconnected: heard }));
+      `,
+      { name: 'asker', env: process.env, clock: globalThis },
+    ).start({
+      admit: (child) => child.once('message', () => child.disconnect()),
+      signal: t.signal,
+    });
+
+    // Act
+    const reported: unknown[] = [];
+    for await (const line of asker.process.lines()) {
+      reported.push(JSON.parse(line));
+      break;
+    }
+
+    // Assert: rpc ADR 0007, the loss came through 'disconnected', with no reason, so the call has no cause.
+    assert.deepEqual(
+      reported,
+      [
+        {
+          lost: 'ConnectionLostError',
+          hasCause: false,
+          disconnected: ['none'],
+        },
+      ],
+      asker.process.stderrTail(),
+    );
+  });
+
+  // Kept as a double: a real channel reports its close too, and which of the two reaches the supervisor first is a race (rpc ADR 0007).
+  test("has as its cause the rejection of a send to a connection whose peer is gone before the connection reports its close, the reason that the link's disconnected hears", async (t) => {
+    // Arrange: a connection that rejects each send, as an adapter rejects a send to a dead peer (rpc ADR 0005), and never emits close.
+    const refusal = new ConnectionClosedError({ cause: new Error('EPIPE') });
+    const peer = scriptedPeer<RpcMessage, RpcMessage>(async () => {
+      throw refusal;
+    });
+    const link = new ConnectionSupervisor(peer.connection);
+    const heard: unknown[] = [];
+    link.on('disconnected', (reason) => heard.push(reason));
+    await using client = new Client<{ ping(): string }>(link, {
+      errors: new ErrorCodec([]),
+      answers: { ping: isString },
+    });
+
+    // Act
+    const lost: unknown = await untilAborted(
+      client.call('ping', []),
+      t.signal,
+    ).catch((error: unknown) => error);
+
+    // Assert
+    assert.ok(lost instanceof ConnectionLostError);
+    assert.equal(lost.cause, refusal);
+    assert.equal(heard.length, 1);
+    assert.equal(heard[0], refusal);
+  });
+
+  test("leaves the thread's error to the host: a host that does not listen to its thread's 'error' still ends with it", async (t) => {
+    // Arrange: a host whose thread throws, with a WorkerConnection on it and no 'error' listener.
+    await using host = await new NodeCommand(
+      `
+        import { Worker } from 'node:worker_threads';
+        import * as rpc from ${JSON.stringify(rpcUrl.href)};
+        const thread = new Worker("throw new Error('boom from the thread')", { eval: true });
+        new rpc.ConnectionSupervisor(new rpc.WorkerConnection(thread, { tag: ${JSON.stringify(tag)} })).open();
+        // A host that the error did not end exits by itself, with 0.
+        setTimeout(() => process.exit(0), 10_000);
+      `,
+      { name: 'host', env: process.env, clock: globalThis },
+    ).start({ signal: t.signal });
+
+    // Act
+    const end = await untilAborted(host.process.ended, t.signal);
+
+    // Assert: listening to 'error' would handle the error, and the host would run on without its thread.
+    assert.deepEqual(end, { exitCode: 1 });
+    assert.match(host.process.stderrTail(), /boom from the thread/);
   });
 });
 

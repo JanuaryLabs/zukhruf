@@ -12,8 +12,13 @@ export interface SupervisorEvents {
   /** A connection is open: the first one, or the replacement for a lost one. */
   connected: [];
   message: [message: unknown];
-  /** The open connection is gone and a replacement is on its way. Nothing sent on it will be answered. */
-  disconnected: [];
+  /**
+   * The open connection is gone and a replacement is on its way. Nothing sent
+   * on it will be answered. `reason` is why: the reason of the connection's
+   * `close`, or the rejection of a send to it, whichever came first;
+   * `undefined` when the connection told none (rpc ADR 0007).
+   */
+  disconnected: [reason?: unknown];
   /** The connector can never connect again. */
   unavailable: [];
   /** One attempt to connect failed; the next `open` tries again. */
@@ -264,7 +269,7 @@ class Connected<Outgoing> implements State<Outgoing> {
       if (supervision.isCurrent(this))
         supervision.events.emit('message', message);
     });
-    this.#connection.once('close', () => this.#lose());
+    this.#connection.once('close', (reason) => this.#lose(reason));
     this.reference();
     supervision.events.emit('connected');
   }
@@ -278,7 +283,7 @@ class Connected<Outgoing> implements State<Outgoing> {
    * is checked after the call.
    */
   send(message: Outgoing): boolean {
-    this.#connection.send(message).catch(() => this.#lose());
+    this.#connection.send(message).catch((error: unknown) => this.#lose(error));
     return this.#supervision.isCurrent(this);
   }
 
@@ -291,14 +296,14 @@ class Connected<Outgoing> implements State<Outgoing> {
     await this.#connection.close();
   }
 
-  /** A close event and a send to the closed connection can both report one loss; only the first counts. */
-  #lose() {
+  /** A close event and a send to the closed connection can both report one loss; only the first counts, with its reason. */
+  #lose(reason: unknown) {
     const supervision = this.#supervision;
     if (!supervision.isCurrent(this)) return;
     void this.#connection.close();
     // Leave this state before the listener hears of the loss, so its sends wait for the replacement.
     supervision.become(new Connecting(supervision));
-    supervision.events.emit('disconnected');
+    supervision.events.emit('disconnected', reason);
   }
 }
 

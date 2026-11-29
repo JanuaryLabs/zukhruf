@@ -102,7 +102,7 @@ export class FlightClient {
     link.on('message', (message) => {
       if (isFlightResponse(message)) this.#receive(message);
     });
-    link.on('disconnected', () => this.#interrupt());
+    link.on('disconnected', (reason) => this.#interrupt(reason));
     link.on('failed', (error) => this.#fail(error));
   }
 
@@ -332,12 +332,12 @@ export class FlightClient {
    * again on the next one. A run that waits for its key's lock had not led
    * yet: the next coordinator may not know its flight, so it goes again too.
    */
-  #interrupt() {
+  #interrupt(reason: unknown) {
     for (const run of this.#runs.values()) {
       run.locking?.abort();
       run.locking = undefined;
     }
-    this.#calls.interrupt();
+    this.#calls.interrupt(reason);
   }
 
   /** No coordinator heard the reassertions, so the flights this process leads may be interrupted already. */

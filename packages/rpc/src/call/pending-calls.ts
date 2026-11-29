@@ -13,9 +13,10 @@ export type LostCallPolicy<Answer> =
   /**
    * The call leaves the table at the loss, and `atLoss` settles it at once:
    * the peer may have run it, so the caller decides whether to make it again
-   * (StreamJsonRpc's `ConnectionLostException`).
+   * (StreamJsonRpc's `ConnectionLostException`). `reason` is why the
+   * connection was lost, as the link's `disconnected` gave it.
    */
-  | { atLoss(call: Settler<Answer>): void }
+  | { atLoss(call: Settler<Answer>, reason: unknown): void }
   /**
    * The call waits, unsent, until the next connection opens, and
    * `atReconnect` settles it then: its answer needs a peer, and a reconnect
@@ -137,13 +138,13 @@ export class PendingCalls<Request, Answer> {
     }
   }
 
-  /** The open connection is lost: each call that went out on it follows its policy. */
-  interrupt() {
+  /** The open connection is lost, for `reason`: each call that went out on it follows its policy. */
+  interrupt(reason: unknown) {
     for (const [id, call] of this.#calls) {
       if (call.delivery.kind !== 'sent') continue;
       const { onLost } = call;
       if (onLost === 'resend') call.delivery = queued;
-      else if ('atLoss' in onLost) onLost.atLoss(this.take(id)!);
+      else if ('atLoss' in onLost) onLost.atLoss(this.take(id)!, reason);
       else call.delivery = { kind: 'lost', atReconnect: onLost.atReconnect };
     }
   }

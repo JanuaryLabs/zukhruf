@@ -5,7 +5,7 @@ One end of a program calls methods of another end: a worker thread, a child proc
 ## Language
 
 **Connection**:
-A message channel to one peer, through an adapter of a worker, a port, an IPC channel or a socket. It reports each message and, once, that the peer is gone. It is one-shot: it lasts until it is lost or closed, and nothing opens it again (ADR 0006).
+A message channel to one peer, through an adapter of a worker, a port, an IPC channel or a socket. It reports each message and, once, that the peer is gone, with why when the channel tells (ADR 0007). It is one-shot: it lasts until it is lost or closed, and nothing opens it again (ADR 0006).
 _Avoid_: Channel (the Node object that an adapter wraps), link, socket
 
 **Connector**:

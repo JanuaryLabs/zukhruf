@@ -3,8 +3,13 @@ import type { EventEmitter } from 'node:events';
 export interface ConnectionEvents {
   /** Unchecked: the protocol owner that listens checks each message before it reads it. */
   message: [message: unknown];
-  /** Emitted once, when the peer is gone. */
-  close: [];
+  /**
+   * Emitted once, when the peer is gone, with why when the channel tells: the
+   * error that ended the peer, or the end that the channel reports, such as
+   * the exit code of a worker thread. `undefined` when the channel tells no
+   * reason (rpc ADR 0007).
+   */
+  close: [reason?: unknown];
 }
 
 /**

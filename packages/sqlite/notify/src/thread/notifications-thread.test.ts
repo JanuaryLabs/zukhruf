@@ -12,7 +12,7 @@ import { type Clock, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { it } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
-import { ServerWarning } from '@zukhruf/rpc';
+import { ConnectionLostError, ServerWarning } from '@zukhruf/rpc';
 import { open, sqliteResultCode } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 
@@ -179,7 +179,7 @@ describe('NotificationsThread', () => {
   });
 
   describe('when its thread ends', () => {
-    it('rejects the call in flight with ConnectionLostError and does not send it again', async (t) => {
+    it('rejects the call in flight with ConnectionLostError caused by the exit of the thread, and does not send it again', async (t) => {
       // Arrange: the lock keeps the notify from committing until the thread is gone.
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = join(folder.path, 'app.sqlite');
@@ -210,9 +210,12 @@ describe('NotificationsThread', () => {
         await untilAborted(notifications.notify('jobs', 'next'), t.signal);
 
         // Assert
-        assert.deepEqual(
-          { name: Reflect.get(Object(outcome), 'name') },
-          { name: 'ConnectionLostError' },
+        assert.ok(outcome instanceof ConnectionLostError);
+        // rpc ADR 0007: terminate() ends a thread with exit code 1, and the loss names it.
+        assert.ok(Error.isError(outcome.cause));
+        assert.equal(
+          outcome.cause.message,
+          'The worker thread exited with code 1.',
         );
         assert.deepEqual(
           (await listener.heard(1)).map((n) => n.payload),
