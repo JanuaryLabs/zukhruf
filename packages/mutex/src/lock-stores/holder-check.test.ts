@@ -37,9 +37,10 @@ const lastPlusOne: Subject[] = [
   thread,
 ];
 
-// Every store looks with isHeld. Each test opens its own fixture, so the
-// stores run at the same time.
-describe('Holder check', { concurrency: true }, () => {
+// Every store looks with isHeld.
+// The rows run one after another: with every row at once, the server-backed
+// rows time out on CI's 4-processor runner (#6567).
+describe('Holder check', () => {
   void describe.each([dockerEngine, ...lastPlusOne], (store) =>
     describe(`Holder check with ${store.name}`, () => {
       test('a key reads as held only while a task holds it', async () => {

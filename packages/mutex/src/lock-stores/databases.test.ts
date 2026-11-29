@@ -10,9 +10,10 @@ import { subject as mysql } from '../testing/subjects/mysql.ts';
 import { subject as postgres } from '../testing/subjects/postgres.ts';
 import { subject as sqlserver } from '../testing/subjects/sqlserver.ts';
 
-// The stores whose keys live in one database of a server. Each test opens its
-// own databases, so the stores run at the same time.
-describe('Databases', { concurrency: true }, () => {
+// The stores whose keys live in one database of a server.
+// The rows run one after another: with every row at once, the server-backed
+// rows time out on CI's 4-processor runner (#6567).
+describe('Databases', () => {
   void describe.each([mariadb, mysql, postgres, sqlserver], (store) =>
     describe(`Databases with ${store.name}`, () => {
       test('two stores in different databases on one server do not share a key', async () => {

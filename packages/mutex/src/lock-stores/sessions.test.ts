@@ -304,8 +304,9 @@ function pools<H extends Host>(
   });
 }
 
-// Each test opens its own fixture, so the stores run at the same time.
-describe('Sessions', { concurrency: true }, () => {
+// The rows run one after another: with every row at once, the server-backed
+// rows time out on CI's 4-processor runner (#6567).
+describe('Sessions', () => {
   // The stores that beat a heartbeat to their server and can be cut off from it.
   for (const store of [dockerEngine, mariadb, mysql, postgres, sqlserver])
     leaseLoss(store.subject, store.partitionable);
