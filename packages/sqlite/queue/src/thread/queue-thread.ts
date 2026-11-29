@@ -193,10 +193,9 @@ class QueueThread implements ThreadMethods {
 if (!parentPort) {
   throw new Error('The queue thread runs only as a worker thread.');
 }
-const connection = new ParentPortConnection<RpcMessage>(parentPort, { tag });
-const link = new ConnectionSupervisor<RpcMessage>({
-  connect: async () => connection,
-});
+const link = new ConnectionSupervisor(
+  new ParentPortConnection<RpcMessage>(parentPort, { tag }),
+);
 const host = new Client<HostMethods>(link, { errors, answers: hostAnswers });
 
 // Node prints a warning of this thread itself; the host emits it again, under

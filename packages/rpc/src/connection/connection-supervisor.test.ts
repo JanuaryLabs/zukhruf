@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { describe, test } from 'node:test';
+import { describe } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { untilAborted } from '@zukhruf/async';
+import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
+import { ChildProcessConnection } from '../channel/child-process-connection.ts';
+import { WorkerConnection } from '../channel/worker-connection.ts';
 import { isRecord } from '../shared/is-record.ts';
 import { scriptedConnector, scriptedPeer } from '../testing/scripted-peer.ts';
+import { startThread, tag } from '../testing/threads.ts';
 import { watch } from '../testing/watch.ts';
 import { ConnectionClosedError } from './connection-closed-error.ts';
 import { ConnectionSupervisor } from './connection-supervisor.ts';
@@ -277,7 +281,7 @@ describe('A process whose supervisor connects over its IPC channel', () => {
 				import { ConnectionSupervisor } from ${JSON.stringify(supervisorUrl.href)};
 				import { ProcessChannelConnection } from ${JSON.stringify(processChannelConnectionUrl.href)};
 				const channel = new ProcessChannelConnection(process.send.bind(process), { tag: '@test' });
-				const supervisor = new ConnectionSupervisor({ connect: async () => channel });
+				const supervisor = new ConnectionSupervisor(channel);
 				const held = supervisor.hold();
 				supervisor.on('connected', () => process.send({ type: 'connected' }));
 				supervisor.on('message', (message) => {
@@ -317,7 +321,7 @@ describe('A process whose supervisor connects over its IPC channel', () => {
 				import { ConnectionSupervisor } from ${JSON.stringify(supervisorUrl.href)};
 				import { ProcessChannelConnection } from ${JSON.stringify(processChannelConnectionUrl.href)};
 				const channel = new ProcessChannelConnection(process.send.bind(process), { tag: '@test' });
-				const supervisor = new ConnectionSupervisor({ connect: async () => channel });
+				const supervisor = new ConnectionSupervisor(channel);
 				const first = supervisor.hold();
 				const second = supervisor.hold();
 				supervisor.open();
@@ -350,5 +354,143 @@ describe('A process whose supervisor connects over its IPC channel', () => {
       { exitCode: 0 },
       holder.process.stderrTail(),
     );
+  });
+});
+
+/** A real adapter to a peer that runs until `lose` ends it. */
+interface LosablePeer extends AsyncDisposable {
+  readonly connection:
+    ChildProcessConnection<Message> | WorkerConnection<Message>;
+  lose(): Promise<void>;
+}
+
+/** What a supervisor told, in order: each event, and the class of a failure. */
+function record(supervisor: ConnectionSupervisor<Message>): string[] {
+  const events: string[] = [];
+  supervisor.on('connected', () => events.push('connected'));
+  supervisor.on('disconnected', () => events.push('disconnected'));
+  supervisor.on('unavailable', () => events.push('unavailable'));
+  supervisor.on('failed', (error) =>
+    events.push(
+      `failed: ${Error.isError(error) ? error.constructor.name : typeof error}`,
+    ),
+  );
+  return events;
+}
+
+describe('A connector that gives a connection it gave before', () => {
+  void test.each(
+    [
+      {
+        adapter: 'WorkerConnection',
+        loss: 'its thread is terminated',
+        start(): Promise<LosablePeer> {
+          // A port listener keeps the thread alive until it is terminated.
+          const thread = startThread(`parentPort.on('message', () => {});`);
+          return Promise.resolve({
+            connection: new WorkerConnection<Message>(thread, { tag }),
+            async lose() {
+              await thread.terminate();
+            },
+            [Symbol.asyncDispose]: () => thread[Symbol.asyncDispose](),
+          });
+        },
+      },
+      {
+        adapter: 'ChildProcessConnection',
+        loss: 'its child is killed',
+        async start(signal: AbortSignal): Promise<LosablePeer> {
+          const admitted = Promise.withResolvers<ChildProcess>();
+          // A message listener keeps the child alive until it is killed.
+          const peer = await new NodeCommand(
+            `process.on('message', () => {});`,
+            { name: 'peer', env: process.env, clock: globalThis },
+          ).start({ admit: admitted.resolve, signal });
+          const child = await admitted.promise;
+          return {
+            connection: new ChildProcessConnection<Message>(child, { tag }),
+            async lose() {
+              peer.process.signal('SIGKILL');
+              await untilAborted(peer.process.ended, signal);
+            },
+            [Symbol.asyncDispose]: () => peer[Symbol.asyncDispose](),
+          };
+        },
+      },
+    ],
+    (row) =>
+      test(`over a ${row.adapter} whose peer is gone because ${row.loss}, the next attempt fails with a TypeError, so the link is never connected on a dead channel`, async (t) => {
+        // Arrange: a connector that gives the same adapter on every connect, and its first connection.
+        await using peer = await row.start(t.signal);
+        const supervisor = new ConnectionSupervisor<Message>({
+          connect: async () => peer.connection,
+        });
+        const events = record(supervisor);
+        try {
+          supervisor.open();
+          await waitFor(() => assert.notEqual(events.length, 0), {
+            signal: t.signal,
+          });
+          assert.deepEqual(events, ['connected']);
+
+          // Act
+          await peer.lose();
+
+          // Assert: rpc ADR 0006, a connection is one-shot, and the supervisor refuses one that it had before.
+          await waitFor(
+            () =>
+              assert.ok(
+                events.length >= 3,
+                'The loss must be followed by an attempt',
+              ),
+            { signal: t.signal },
+          );
+          await delay(settle);
+          assert.deepEqual(events, [
+            'connected',
+            'disconnected',
+            'failed: TypeError',
+          ]);
+          assert.equal(
+            supervisor.status,
+            'idle',
+            'A refused connection must not be kept',
+          );
+        } finally {
+          await supervisor.close();
+        }
+      }),
+  );
+});
+
+describe('A supervisor of one connection', () => {
+  test('is unavailable once that connection is lost, and connects to it no more', async (t) => {
+    // Arrange: a supervisor that takes the adapter itself, and its connection.
+    await using thread = startThread(`parentPort.on('message', () => {});`);
+    const supervisor = new ConnectionSupervisor(
+      new WorkerConnection<Message>(thread, { tag }),
+    );
+    const events = record(supervisor);
+    try {
+      supervisor.open();
+      await waitFor(() => assert.notEqual(events.length, 0), {
+        signal: t.signal,
+      });
+      assert.deepEqual(events, ['connected']);
+
+      // Act
+      await thread.terminate();
+
+      // Assert: rpc ADR 0006, as a closed MessageConnection and a disconnected JsonRpc are final.
+      await waitFor(
+        () => assert.ok(events.length >= 3, 'The loss must end the link'),
+        { signal: t.signal },
+      );
+      await delay(settle);
+      assert.deepEqual(events, ['connected', 'disconnected', 'unavailable']);
+      assert.equal(supervisor.status, 'unavailable');
+    } finally {
+      await supervisor.close();
+    }
   });
 });

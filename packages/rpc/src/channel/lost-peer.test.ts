@@ -108,3 +108,43 @@ void test.each(
       });
     }),
 );
+
+void test('ProcessChannelConnection: a ref() after the IPC channel of its process disconnected adds no listener to the process and keeps no pipe open', async (t) => {
+  // Arrange: the child refs the adapter, disconnects its channel and waits for the loss; act: it refs the adapter again.
+  // The channel is gone, so the child reports on stdout.
+  await using peer = await new NodeCommand(
+    `
+			import * as rpc from ${JSON.stringify(rpcUrl.href)};
+			const connection = new rpc.ProcessChannelConnection(process.send.bind(process), { tag: ${JSON.stringify(tag)} });
+			const lost = new Promise((resolve) => connection.once('close', resolve));
+			connection.ref();
+			process.disconnect();
+			await lost;
+			const held = () => ({
+				message: process.listenerCount('message'),
+				disconnect: process.listenerCount('disconnect'),
+				resources: process.getActiveResourcesInfo(),
+			});
+			const before = held();
+			connection.ref();
+			const after = held();
+			console.log(JSON.stringify(before));
+			console.log(JSON.stringify(after));
+		`,
+    { name: 'peer', env: process.env, clock: globalThis },
+  ).start({ signal: t.signal });
+  const held: unknown[] = [];
+  for await (const line of peer.process.lines()) {
+    held.push(JSON.parse(line));
+    if (held.length === 2) break;
+  }
+
+  // Assert: rpc ADR 0006, a lost connection stays lost; a listener or a ref'd channel would keep the child alive.
+  assert.equal(
+    held.length,
+    2,
+    `The peer reported ${held.length} of 2 lines.\n${peer.process.stderrTail()}`,
+  );
+  const [before, after] = held;
+  assert.deepEqual(after, before);
+});

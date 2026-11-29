@@ -9,7 +9,7 @@ import { NodeCommand } from '@zukhruf/process';
 import {
   ChildProcessConnection,
   Client,
-  type ConnectionSupervisor,
+  ConnectionSupervisor,
   ErrorCodec,
   RemoteSerializationError,
   Server,
@@ -17,7 +17,6 @@ import {
   WorkerConnection,
 } from '../index.ts';
 import {
-  linkTo,
   report,
   serving,
   startAsker,
@@ -52,7 +51,11 @@ describe('A server', () => {
               ping: () => 'pong',
             },
             { methods: { ping: noParams }, errors: new ErrorCodec([]) },
-          ).serve(linkTo(new ChildProcessConnection(child, { tag }))),
+          ).serve(
+            new ConnectionSupervisor(
+              new ChildProcessConnection(child, { tag }),
+            ),
+          ),
         signal: t.signal,
       },
     );
@@ -95,7 +98,11 @@ describe('A server', () => {
               },
               errors: new ErrorCodec([]),
             },
-          ).serve(linkTo(new ChildProcessConnection(child, { tag }))),
+          ).serve(
+            new ConnectionSupervisor(
+              new ChildProcessConnection(child, { tag }),
+            ),
+          ),
         signal: t.signal,
       },
     );
@@ -120,7 +127,7 @@ describe('A server', () => {
     try {
       await using thread = startThread(`
 				const port = new rpc.ParentPortConnection(parentPort, { tag: ${JSON.stringify(tag)} });
-				const client = new rpc.Client(new rpc.ConnectionSupervisor({ connect: async () => port }), {
+				const client = new rpc.Client(new rpc.ConnectionSupervisor(port), {
 					errors: new rpc.ErrorCodec([]),
 					answers: { fail: (answer) => answer === undefined, ping: (answer) => answer === 'pong' },
 				});
@@ -138,7 +145,7 @@ describe('A server', () => {
           methods: { fail: noParams, ping: noParams },
           errors: new ErrorCodec([]),
         },
-      ).serve(linkTo(new WorkerConnection(thread, { tag })));
+      ).serve(new ConnectionSupervisor(new WorkerConnection(thread, { tag })));
 
       // Act
       const reported = await report(thread, t.signal);
@@ -167,7 +174,7 @@ describe('A server', () => {
 			parentPort.postMessage({ ${JSON.stringify(tag)}: { id: 'y', method: 'ping' } });
 			parentPort.postMessage({ ${JSON.stringify(tag)}: { id: 7, method: 'ping', params: [] } });
 			const port = new rpc.ParentPortConnection(parentPort, { tag: ${JSON.stringify(tag)} });
-			const client = new rpc.Client(new rpc.ConnectionSupervisor({ connect: async () => port }), {
+			const client = new rpc.Client(new rpc.ConnectionSupervisor(port), {
 				errors: new rpc.ErrorCodec([]),
 				answers: { ping: (answer) => typeof answer === 'number' },
 			});
@@ -176,7 +183,7 @@ describe('A server', () => {
     new Server(
       { ping: () => ++pings },
       { methods: { ping: noParams }, errors: new ErrorCodec([]) },
-    ).serve(linkTo(new WorkerConnection(thread, { tag })));
+    ).serve(new ConnectionSupervisor(new WorkerConnection(thread, { tag })));
 
     // Act
     const reported = await (async () => {
@@ -196,7 +203,7 @@ describe('A thread that serves', () => {
     // Arrange: the thread serves `ping` and asks `add` through one link; this process does both on its end.
     await using thread = startThread(`
 			const connection = new rpc.ParentPortConnection(parentPort, { tag: ${JSON.stringify(tag)} });
-			const link = new rpc.ConnectionSupervisor({ connect: async () => connection });
+			const link = new rpc.ConnectionSupervisor(connection);
 			new rpc.Server({ ping: () => 'pong' }, { methods: { ping: (p) => p.length === 0 }, errors: new rpc.ErrorCodec([]) }).serve(link);
 			const client = new rpc.Client(link, {
 				errors: new rpc.ErrorCodec([]),
@@ -204,7 +211,9 @@ describe('A thread that serves', () => {
 			});
 			parentPort.postMessage({ sum: await client.call('add', [1, 2]) });
 		`);
-    const link = linkTo(new WorkerConnection(thread, { tag }));
+    const link = new ConnectionSupervisor(
+      new WorkerConnection(thread, { tag }),
+    );
     new Server(
       { add: (a: number, b: number) => a + b },
       {
@@ -234,7 +243,7 @@ describe('A thread that serves', () => {
     // Arrange: the thread only serves; its `close` closes its link after the answer goes, and reports what still listens on its port.
     await using thread = startThread(`
 			const connection = new rpc.ParentPortConnection(parentPort, { tag: ${JSON.stringify(tag)} });
-			const link = new rpc.ConnectionSupervisor({ connect: async () => connection });
+			const link = new rpc.ConnectionSupervisor(connection);
 			const close = () => {
 				setImmediate(async () => {
 					await link.close();
@@ -248,7 +257,7 @@ describe('A thread that serves', () => {
 		`);
     const exited = once(thread, 'exit');
     await using client = new Client<{ ping(): string; close(): void }>(
-      linkTo(new WorkerConnection(thread, { tag })),
+      new ConnectionSupervisor(new WorkerConnection(thread, { tag })),
       {
         errors: new ErrorCodec([]),
         answers: { ping: isString, close: isVoid },
@@ -274,7 +283,7 @@ describe('A process that serves over its IPC channel', () => {
       `
 				import * as rpc from ${JSON.stringify(rpcUrl.href)};
 				const channel = new rpc.ProcessChannelConnection(process.send.bind(process), { tag: ${JSON.stringify(tag)} });
-				const link = new rpc.ConnectionSupervisor({ connect: async () => channel });
+				const link = new rpc.ConnectionSupervisor(channel);
 				new rpc.Server({ ping: () => 'pong' }, { methods: { ping: (p) => p.length === 0 }, errors: new rpc.ErrorCodec([]) }).serve(link);
 				const client = new rpc.Client(link, {
 					errors: new rpc.ErrorCodec([]),
@@ -285,7 +294,9 @@ describe('A process that serves over its IPC channel', () => {
       { name: 'peer', env: process.env, clock: globalThis },
     ).start({
       admit: (child) => {
-        const link = linkTo(new ChildProcessConnection(child, { tag }));
+        const link = new ConnectionSupervisor(
+          new ChildProcessConnection(child, { tag }),
+        );
         new Server(
           { add: (a: number, b: number) => a + b },
           {
@@ -322,7 +333,7 @@ describe('A process that serves over its IPC channel', () => {
       `
 				import * as rpc from ${JSON.stringify(rpcUrl.href)};
 				const channel = new rpc.ProcessChannelConnection(process.send.bind(process), { tag: ${JSON.stringify(tag)} });
-				const link = new rpc.ConnectionSupervisor({ connect: async () => channel });
+				const link = new rpc.ConnectionSupervisor(channel);
 				const close = () => {
 					setImmediate(async () => {
 						await link.close();
@@ -337,7 +348,9 @@ describe('A process that serves over its IPC channel', () => {
       { name: 'peer', env: process.env, clock: globalThis },
     ).start({ admit: admitted.resolve, signal: t.signal });
     await using client = new Client<{ ping(): string; close(): void }>(
-      linkTo(new ChildProcessConnection(await admitted.promise, { tag })),
+      new ConnectionSupervisor(
+        new ChildProcessConnection(await admitted.promise, { tag }),
+      ),
       {
         errors: new ErrorCodec([]),
         answers: { ping: isString, close: isVoid },
@@ -371,8 +384,7 @@ describe('A process that serves over its IPC channel', () => {
 				import * as rpc from ${JSON.stringify(rpcUrl.href)};
 				const tag = ${JSON.stringify(tag)};
 				const channel = new rpc.ProcessChannelConnection(process.send.bind(process), { tag });
-				let given = false;
-				const link = new rpc.ConnectionSupervisor({ connect: async () => (given ? undefined : ((given = true), channel)) });
+				const link = new rpc.ConnectionSupervisor(channel);
 				const gone = once(process, 'disconnect');
 				const server = new rpc.Server(
 					{
@@ -388,9 +400,9 @@ describe('A process that serves over its IPC channel', () => {
 				server.serve(link);
 				await gone;
 				const { port1, port2 } = new MessageChannel();
-				const served = new rpc.ConnectionSupervisor({ connect: async () => new rpc.ParentPortConnection(port1, { tag }) });
+				const served = new rpc.ConnectionSupervisor(new rpc.ParentPortConnection(port1, { tag }));
 				server.serve(served);
-				const client = new rpc.Client(new rpc.ConnectionSupervisor({ connect: async () => new rpc.ParentPortConnection(port2, { tag }) }), {
+				const client = new rpc.Client(new rpc.ConnectionSupervisor(new rpc.ParentPortConnection(port2, { tag })), {
 					errors: new rpc.ErrorCodec([]),
 					answers: { ping: (answer) => answer === 'pong' },
 				});
@@ -403,7 +415,7 @@ describe('A process that serves over its IPC channel', () => {
     ).start({ admit: admitted.resolve, signal: t.signal });
     const child = await admitted.promise;
     await using client = new Client<{ late(): string }>(
-      linkTo(new ChildProcessConnection(child, { tag })),
+      new ConnectionSupervisor(new ChildProcessConnection(child, { tag })),
       { errors: new ErrorCodec([]), answers: { late: isString } },
     );
     const late = client.call('late', []).catch((error: unknown) => error);
@@ -434,7 +446,7 @@ describe('An answer that the channel refuses', () => {
     await using client = new Client<{
       weak(): WeakMap<object, unknown>;
       ping(): string;
-    }>(linkTo(new WorkerConnection(thread, { tag })), {
+    }>(new ConnectionSupervisor(new WorkerConnection(thread, { tag })), {
       errors: new ErrorCodec([]),
       answers: {
         weak: (answer): answer is WeakMap<object, unknown> =>
@@ -479,7 +491,11 @@ describe('An answer that the channel refuses', () => {
               methods: { weak: noParams, ping: noParams },
               errors: new ErrorCodec([]),
             },
-          ).serve(linkTo(new ChildProcessConnection(child, { tag }))),
+          ).serve(
+            new ConnectionSupervisor(
+              new ChildProcessConnection(child, { tag }),
+            ),
+          ),
         signal: t.signal,
       },
     );

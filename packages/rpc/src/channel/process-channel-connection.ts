@@ -27,9 +27,9 @@ export class ProcessChannelConnection<
    * throws here, and nothing is sent. A write after the channel closed
    * reports its error through the callback.
    */
-  send(message: Outgoing): Promise<void> {
+  protected deliver(envelope: Record<string, unknown>): Promise<void> {
     const { promise, resolve, reject } = Promise.withResolvers<void>();
-    this.#send(this.envelope.wrap(message), undefined, undefined, (error) => {
+    this.#send(envelope, undefined, undefined, (error) => {
       if (error) reject(new ConnectionClosedError({ cause: error }));
       else resolve();
     });
@@ -44,9 +44,5 @@ export class ProcessChannelConnection<
 
   unref() {
     this.stopListening();
-  }
-
-  async close() {
-    this.unref();
   }
 }

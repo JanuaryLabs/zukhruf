@@ -66,15 +66,9 @@ export class EngineThread {
   constructor(host: ThreadHost) {
     this.#host = host;
     this.#worker = new Worker(entry);
-    const connection = new WorkerConnection<RpcMessage>(this.#worker, { tag });
-    let given = false;
-    this.#link = new ConnectionSupervisor<RpcMessage>({
-      connect: async () => {
-        if (given) return undefined;
-        given = true;
-        return connection;
-      },
-    });
+    this.#link = new ConnectionSupervisor(
+      new WorkerConnection<RpcMessage>(this.#worker, { tag }),
+    );
     this.#client = new Client<ThreadMethods>(this.#link, {
       errors,
       answers: threadAnswers,

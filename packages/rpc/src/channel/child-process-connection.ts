@@ -25,9 +25,9 @@ export class ChildProcessConnection<
    * died (EPIPE) or after the channel closed (ERR_IPC_CHANNEL_CLOSED),
    * reports its error through the callback.
    */
-  send(message: Outgoing): Promise<void> {
+  protected deliver(envelope: Record<string, unknown>): Promise<void> {
     const { promise, resolve, reject } = Promise.withResolvers<void>();
-    this.#child.send(this.envelope.wrap(message), (error) => {
+    this.#child.send(envelope, (error) => {
       if (error) reject(new ConnectionClosedError({ cause: error }));
       else resolve();
     });
@@ -38,8 +38,4 @@ export class ChildProcessConnection<
   ref() {}
 
   unref() {}
-
-  async close() {
-    this.stopListening();
-  }
 }

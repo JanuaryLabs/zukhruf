@@ -9,7 +9,6 @@ import {
 } from '@zukhruf/process';
 
 import { WorkerConnection } from '../channel/worker-connection.ts';
-import { ConnectionSupervisor } from '../connection/connection-supervisor.ts';
 import type { Connection } from '../connection/connection.ts';
 
 const rpcUrl = new URL('../index.ts', import.meta.url);
@@ -40,23 +39,9 @@ function threadSource(body: string) {
 export function serving(target: string, methods: string, classes = '[]') {
   return `
 		const connection = new rpc.ParentPortConnection(parentPort, { tag: ${JSON.stringify(tag)} });
-		const link = new rpc.ConnectionSupervisor({ connect: async () => connection });
+		const link = new rpc.ConnectionSupervisor(connection);
 		new rpc.Server(${target}, { methods: ${methods}, errors: new rpc.ErrorCodec(${classes}) }).serve(link);
 	`;
-}
-
-/** A supervisor of `connection` alone: once it is lost, the supervisor is unavailable. */
-export function linkTo<Outgoing>(
-  connection: Connection<Outgoing>,
-): ConnectionSupervisor<Outgoing> {
-  let given = false;
-  return new ConnectionSupervisor({
-    connect: async () => {
-      if (given) return undefined;
-      given = true;
-      return connection;
-    },
-  });
 }
 
 /** A thread of the tests; Node's Worker terminates it at the dispose if it still runs. */
@@ -132,7 +117,7 @@ export function startAsker(
     `
 		import * as rpc from ${JSON.stringify(rpcUrl.href)};
 		const channel = new rpc.ProcessChannelConnection(process.send.bind(process), { tag: ${JSON.stringify(tag)} });
-		const client = new rpc.Client(new rpc.ConnectionSupervisor({ connect: async () => channel }), {
+		const client = new rpc.Client(new rpc.ConnectionSupervisor(channel), {
 			errors: new rpc.ErrorCodec([]),
 			answers: ${answers},
 		});

@@ -8,28 +8,34 @@ The paths are in `packages/rpc/src`.
 
 **Listeners only while the connection is referenced.** Moved from the mutex with the adapters (#4984).
 
-- Places: `ref`, `unref` and `close` of `ParentPortConnection` (`channel/parent-port-connection.ts`) and of `ProcessChannelConnection` (`channel/process-channel-connection.ts`).
-- Same: `ref` calls `stopListening` and then `listen`, so a second `ref` does not listen twice. `unref` calls `stopListening`. `close` calls `unref`.
+- Places: `ref` and `unref` of `ParentPortConnection` (`channel/parent-port-connection.ts`) and of `ProcessChannelConnection` (`channel/process-channel-connection.ts`).
+- Same: `ref` calls `stopListening` and then `listen`, so a second `ref` does not listen twice. `unref` calls `stopListening`.
 - Differs: only the events that tell that the peer is gone. The process channel gives `disconnect` to `SharedChannelConnection` (`channel/shared-channel-connection.ts`). The port gives no event, because the thread that started the worker cannot stop while its workers run.
 
 **Listeners from the start until `close`.** Moved from the mutex with the adapters (#4984).
 
-- Places: the constructor, `ref`, `unref` and `close` of `WorkerConnection` (`channel/worker-connection.ts`) and of `ChildProcessConnection` (`channel/child-process-connection.ts`).
-- Same: the constructor calls `listen`. `ref` and `unref` do nothing, because the peer keeps this process alive while it runs. `close` calls `stopListening`.
+- Places: the constructor, `ref` and `unref` of `WorkerConnection` (`channel/worker-connection.ts`) and of `ChildProcessConnection` (`channel/child-process-connection.ts`).
+- Same: the constructor calls `listen`. `ref` and `unref` do nothing, because the peer keeps this process alive while it runs.
 - Differs: the event that tells that the peer is gone: `exit` of the worker, or `disconnect` of the child.
 
-`close` stops the listeners, but it does not emit `close`, and a later `ref` does not listen again in these two adapters while it does in the other two. Backlog #6358 decides what `close` means for every adapter. A fix goes into both places.
+`close` is in one place, `SharedChannelConnection` (`channel/shared-channel-connection.ts`), for the four adapters: it is final, so `send` rejects with `ConnectionClosedError` after it, and `listen` does nothing after a close or a loss (ADR 0006).
 
 **The send of an IPC channel.** Written in both adapters by #6336 (ADR 0005).
 
-- Places: `send` of `ChildProcessConnection` (`channel/child-process-connection.ts`) and of `ProcessChannelConnection` (`channel/process-channel-connection.ts`).
-- Same: `send` calls the channel's `send` in its callback form, so a message that the channel refuses throws there, and an error of the callback rejects the promise with `ConnectionClosedError`, with that error as its `cause`.
+- Places: `deliver` of `ChildProcessConnection` (`channel/child-process-connection.ts`) and of `ProcessChannelConnection` (`channel/process-channel-connection.ts`).
+- Same: `deliver` calls the channel's `send` in its callback form, so a message that the channel refuses throws there, and an error of the callback rejects the promise with `ConnectionClosedError`, with that error as its `cause`.
 - Differs: only the call. The child's `send(message, callback)` takes the callback second; the process's `send(message, sendHandle, options, callback)` takes it fourth.
 
 **`pipes` of a test.** Counts the `PipeWrap` entries of a list of `process.getActiveResourcesInfo()`, which tells whether an IPC channel is ref'd (#4984 step 1b).
 
 - Places: `call/client.test.ts` and `connection/connection-supervisor.test.ts`.
 - Same: the whole function. Differs: nothing.
+
+**The event recorder of the supervisor's tests.** Written a second time by #6358.
+
+- Places: `supervised()` and `record()` in `connection/connection-supervisor.test.ts`.
+- Same: each listens to `connected`, `disconnected`, `unavailable` and `failed`, and pushes one string for each event, in order, into the array that it returns.
+- Differs: `supervised()` makes its own supervisor over a scripted connector, records each `message` too, and writes a failure as `failed: ` and its `String(error)`. `record()` takes a supervisor that a test made over a real adapter, records no message, and writes a failure by its class, as `failed: TypeError`.
 
 ## In more than two places
 

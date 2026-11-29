@@ -16,7 +16,6 @@ import {
   WorkerConnection,
 } from '../index.ts';
 import {
-  linkTo,
   report,
   serving,
   startAsker,
@@ -154,7 +153,11 @@ describe('A call that waits', () => {
           new Server(
             { ping: () => (++pings === 1 ? 'first' : second.promise) },
             { methods: { ping: noParams }, errors: new ErrorCodec([]) },
-          ).serve(linkTo(new ChildProcessConnection(child, { tag }))),
+          ).serve(
+            new ConnectionSupervisor(
+              new ChildProcessConnection(child, { tag }),
+            ),
+          ),
         signal: t.signal,
       },
     );
@@ -193,7 +196,11 @@ describe('A call that waits', () => {
           new Server(
             { hang: () => new Promise<void>(() => {}) },
             { methods: { hang: noParams }, errors: new ErrorCodec([]) },
-          ).serve(linkTo(new ChildProcessConnection(child, { tag }))),
+          ).serve(
+            new ConnectionSupervisor(
+              new ChildProcessConnection(child, { tag }),
+            ),
+          ),
         signal: t.signal,
       },
     );
@@ -307,7 +314,11 @@ describe('A notification', () => {
               },
               errors: new ErrorCodec([]),
             },
-          ).serve(linkTo(new ChildProcessConnection(child, { tag }))),
+          ).serve(
+            new ConnectionSupervisor(
+              new ChildProcessConnection(child, { tag }),
+            ),
+          ),
         signal: t.signal,
       },
     );
@@ -374,7 +385,7 @@ describe('A value that the channel refuses', () => {
     // Arrange: a link of one connection, so a loss would leave it unavailable; one call is in flight.
     await using thread = startThread(echoing);
     await using client = new Client<Echoing>(
-      linkTo(new WorkerConnection(thread, { tag })),
+      new ConnectionSupervisor(new WorkerConnection(thread, { tag })),
       { errors: new ErrorCodec([]), answers: echoingAnswers },
     );
     assert.equal(
@@ -404,7 +415,7 @@ describe('A value that the channel refuses', () => {
     // Arrange: a link of one connection that is not open yet.
     await using thread = startThread(echoing);
     await using client = new Client<Echoing>(
-      linkTo(new WorkerConnection(thread, { tag })),
+      new ConnectionSupervisor(new WorkerConnection(thread, { tag })),
       { errors: new ErrorCodec([]), answers: echoingAnswers },
     );
 
@@ -444,7 +455,11 @@ describe('A value that the channel refuses', () => {
               },
               errors: new ErrorCodec([]),
             },
-          ).serve(linkTo(new ChildProcessConnection(child, { tag }))),
+          ).serve(
+            new ConnectionSupervisor(
+              new ChildProcessConnection(child, { tag }),
+            ),
+          ),
         signal: t.signal,
       },
     );
@@ -472,7 +487,7 @@ describe('A value that the channel refuses', () => {
     // Arrange: the link is open.
     await using thread = startThread(echoing);
     await using client = new Client<Echoing>(
-      linkTo(new WorkerConnection(thread, { tag })),
+      new ConnectionSupervisor(new WorkerConnection(thread, { tag })),
       { errors: new ErrorCodec([]), answers: echoingAnswers },
     );
     await untilAborted(client.call('echo', ['open']), t.signal);
@@ -494,7 +509,7 @@ describe('A value that the channel refuses', () => {
     try {
       await using thread = startThread(echoing);
       await using client = new Client<Echoing>(
-        linkTo(new WorkerConnection(thread, { tag })),
+        new ConnectionSupervisor(new WorkerConnection(thread, { tag })),
         { errors: new ErrorCodec([]), answers: echoingAnswers },
       );
       const recorded: unknown[] = [];

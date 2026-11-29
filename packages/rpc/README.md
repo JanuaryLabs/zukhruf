@@ -63,12 +63,9 @@ import {
   Server,
 } from '@zukhruf/rpc';
 
-const connection = new ParentPortConnection<RpcMessage>(parentPort!, {
-  tag: '@greeter',
-});
-const link = new ConnectionSupervisor<RpcMessage>({
-  connect: async () => connection,
-});
+const link = new ConnectionSupervisor(
+  new ParentPortConnection<RpcMessage>(parentPort!, { tag: '@greeter' }),
+);
 new Server(
   { greet: (name: string) => `Hello, ${name}` },
   {
@@ -106,6 +103,8 @@ Each end can run a `Client` and a `Server` on one link, as StreamJsonRpc's `Json
 
 `ConnectionSupervisor` keeps one connection open at a time. It connects on `open`, replaces a connection that is lost, and stops for good when its `Connector` gives `undefined`. It emits `connected`, `message`, `disconnected`, `unavailable` and `failed`.
 
+A connection is one-shot: it lasts until it is lost or closed, and nothing opens it again. So each `connect` of a `Connector` gives a new one, as grpc-js's subchannel connector gives a new transport. A connector that gives a connection the supervisor had before gets `failed` with a `TypeError`. A link that has only one connection, such as a worker's port to its parent, takes that connection in place of a connector, as StreamJsonRpc's `JsonRpc(stream)` takes its one stream: `new ConnectionSupervisor(connection)` connects to it once, and is `unavailable` after its loss (ADR 0006).
+
 `link.hold()` keeps the process alive through the open connection, and each one that replaces it, until the token it gives is disposed. The supervisor counts the holds of everyone who works on the link, so the release of one does not unref the work of another. A supervisor that nobody holds lets the process exit, as an unref'd socket does (ADR 0004).
 
 ## Decide what happens to a call that was in flight
@@ -126,7 +125,7 @@ A call holds the link from its add until it is taken, so the process exits only 
 
 ## Share a channel with the application
 
-`WorkerConnection`, `ParentPortConnection`, `ChildProcessConnection` and `ProcessChannelConnection` carry each message in the envelope of their `tag`: `{ [tag]: message }`. The application's own messages, and those of another tag, are not read, so they share the channel. The mutex's tag is `'@lock'`.
+`WorkerConnection`, `ParentPortConnection`, `ChildProcessConnection` and `ProcessChannelConnection` carry each message in the envelope of their `tag`: `{ [tag]: message }`. The application's own messages, and those of another tag, are not read, so they share the channel. The mutex's tag is `'@lock'`. An adapter's `close()` is final: its `send` then rejects with `ConnectionClosedError` and sends nothing, and it emits no message, even after `ref()`.
 
 | Adapter                    | End                              | Tells of a lost peer by                | Keeps the process alive |
 | -------------------------- | -------------------------------- | -------------------------------------- | ----------------------- |
@@ -141,10 +140,10 @@ A call holds the link from its add until it is taken, so the process exits only 
 | ----------------------- | ------------------------------------------------------------------------------------------------------- |
 | `ConnectionLostError`   | A call was in flight on a connection that was lost, the client was disposed, or no peer can come again. |
 | `ServerError`           | The peer threw an error of a class that this end's codec does not list.                                 |
-| `ConnectionClosedError` | A send of an adapter cannot reach the peer, because the connection is closed.                           |
+| `ConnectionClosedError` | A send of an adapter cannot reach the peer, because the peer is gone or this end closed the connection. |
 | `RemoteSerializationError` | The peer ran the method, and its channel could not carry the answer. The `cause` is the channel's error. |
 | The channel's own error | A call or a notification has a value that the channel cannot carry. Nothing is sent, and the link goes on. |
-| `TypeError`             | The server has no such method, the parameters fail its check, or the answer fails the client's check.   |
+| `TypeError`             | The server has no such method, the parameters fail its check, or the answer fails the client's check. As `failed` of a supervisor: its connector gave a connection that it had before. |
 | `RangeError`            | Two classes of an `ErrorCodec` have one name, or `PendingCalls.add` gets an id that waits already.      |
 
 ## What the package does not do
@@ -180,7 +179,7 @@ comlink 4.4.2, birpc 4.2.0 and vscode-jsonrpc 10.0.2 were probed on Node 26.13.1
 export class ConnectionSupervisor<
   Outgoing,
 > extends EventEmitter<SupervisorEvents> {
-  constructor(connector: Connector<Outgoing>);
+  constructor(source: Connector<Outgoing> | Connection<Outgoing>);
   readonly status: SupervisorStatus;
   open(): void;
   send(message: Outgoing): boolean;

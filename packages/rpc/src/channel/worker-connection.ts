@@ -21,7 +21,7 @@ export class WorkerConnection<
   }
 
   /** `postMessage` throws a `DataCloneError` for a value that it cannot clone, and sends nothing. */
-  send(message: Outgoing): Promise<void> {
+  protected deliver(envelope: Record<string, unknown>): Promise<void> {
     // A stopped worker drops messages without an error; its thread id is -1 from then on.
     if (this.#worker.threadId === -1) {
       return Promise.reject(
@@ -30,7 +30,7 @@ export class WorkerConnection<
         }),
       );
     }
-    this.#worker.postMessage(this.envelope.wrap(message));
+    this.#worker.postMessage(envelope);
     return Promise.resolve();
   }
 
@@ -38,8 +38,4 @@ export class WorkerConnection<
   ref() {}
 
   unref() {}
-
-  async close() {
-    this.stopListening();
-  }
 }

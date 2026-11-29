@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 
+import { ConnectionClosedError } from '../connection/connection-closed-error.ts';
 import type { Connection, ConnectionEvents } from '../connection/connection.ts';
 import { type ChannelOptions, Envelope } from './envelope.ts';
 
@@ -8,6 +9,66 @@ interface ChannelEnd {
   on(event: string, listener: (envelope: unknown) => void): unknown;
   once(event: string, listener: () => void): unknown;
   off(event: string, listener: (envelope: unknown) => void): unknown;
+}
+
+/** Writes an envelope to the channel. */
+type Deliver = (envelope: Record<string, unknown>) => Promise<void>;
+
+/**
+ * Where a connection is in its one life (rpc ADR 0006), as a state object
+ * (mutex ADR 0009): open, lost because the peer is gone, or closed by this
+ * end. Each state does its own part of `send` and `listen`.
+ */
+interface State {
+  send(envelope: Record<string, unknown>): Promise<void>;
+  listen(): void;
+}
+
+/** Sends, and listens when the adapter asks: in its constructor or at a `ref`. */
+class Open implements State {
+  readonly #deliver: Deliver;
+  readonly #addListeners: () => void;
+
+  constructor(deliver: Deliver, addListeners: () => void) {
+    this.#deliver = deliver;
+    this.#addListeners = addListeners;
+  }
+
+  send(envelope: Record<string, unknown>): Promise<void> {
+    return this.#deliver(envelope);
+  }
+
+  listen() {
+    this.#addListeners();
+  }
+}
+
+/**
+ * The peer is gone. A send still goes to the channel, which rejects it with
+ * the channel's own error as the cause (rpc ADR 0005). It never listens again,
+ * so a `ref` leaves nothing that keeps the process alive.
+ */
+class Lost implements State {
+  readonly #deliver: Deliver;
+
+  constructor(deliver: Deliver) {
+    this.#deliver = deliver;
+  }
+
+  send(envelope: Record<string, unknown>): Promise<void> {
+    return this.#deliver(envelope);
+  }
+
+  listen() {}
+}
+
+/** This end closed the connection: a send rejects and sends nothing, and it never listens again. */
+class Closed implements State {
+  send(): Promise<void> {
+    return Promise.reject(new ConnectionClosedError());
+  }
+
+  listen() {}
 }
 
 /**
@@ -21,17 +82,20 @@ export abstract class SharedChannelConnection<Outgoing>
   extends EventEmitter<ConnectionEvents>
   implements Connection<Outgoing>
 {
-  protected readonly envelope: Envelope;
+  readonly #envelope: Envelope;
   readonly #channel: ChannelEnd;
   /** The events of the channel that tell that the peer is gone. */
   readonly #goneEvents: readonly string[];
+  readonly #deliver: Deliver = (envelope) => this.deliver(envelope);
+  #state: State = new Open(this.#deliver, () => this.#addListeners());
 
   readonly #onMessage = (envelope: unknown) => {
-    const message = this.envelope.unwrap(envelope);
+    const message = this.#envelope.unwrap(envelope);
     if (message !== undefined) this.emit('message', message);
   };
 
   readonly #onGone = () => {
+    this.#state = new Lost(this.#deliver);
     this.stopListening();
     this.emit('close');
   };
@@ -44,29 +108,48 @@ export abstract class SharedChannelConnection<Outgoing>
     super();
     this.#channel = channel;
     this.#goneEvents = goneEvents;
-    this.envelope = new Envelope(tag);
+    this.#envelope = new Envelope(tag);
   }
 
-  /** Throws the channel's refusal before anything is sent; rejects only with `ConnectionClosedError`. */
-  abstract send(message: Outgoing): Promise<void>;
+  /**
+   * Rejects with `ConnectionClosedError` once this end closed the
+   * connection, and sends nothing. Otherwise the channel throws its refusal
+   * here, before anything is sent, and rejects only with
+   * `ConnectionClosedError` (rpc ADR 0005).
+   */
+  send(message: Outgoing): Promise<void> {
+    return this.#state.send(this.#envelope.wrap(message));
+  }
 
   abstract ref(): void;
 
   abstract unref(): void;
 
-  abstract close(): Promise<void>;
+  /** Final: the connection stops listening, and neither `send` nor `ref` opens it again. */
+  async close() {
+    this.#state = new Closed();
+    this.stopListening();
+  }
 
+  /** Writes `envelope` to the channel. */
+  protected abstract deliver(envelope: Record<string, unknown>): Promise<void>;
+
+  /** Listens to the channel while the connection is open; does nothing after its loss or its close. */
   protected listen() {
-    this.#channel.on('message', this.#onMessage);
-    for (const event of this.#goneEvents) {
-      this.#channel.once(event, this.#onGone);
-    }
+    this.#state.listen();
   }
 
   protected stopListening() {
     this.#channel.off('message', this.#onMessage);
     for (const event of this.#goneEvents) {
       this.#channel.off(event, this.#onGone);
+    }
+  }
+
+  #addListeners() {
+    this.#channel.on('message', this.#onMessage);
+    for (const event of this.#goneEvents) {
+      this.#channel.once(event, this.#onGone);
     }
   }
 }
