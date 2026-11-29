@@ -1,6 +1,7 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+import { Command, type Environment, ExitError } from '@zukhruf/process';
 
 import type { AnswerRow, Text } from '../answer-key.ts';
 import { detokenize } from './detokenize.ts';
@@ -25,13 +26,26 @@ const ENTITIES: Record<string, string> = {
 // token elements, one line for each sentence. ECB+ has no titles, so the
 // detector takes the first real sentence as the title.
 export class EcbPlusCorpus extends TextSource {
+  readonly #env: Environment;
+
+  // env: the environment of unzip, which unpacks the corpus.
+  constructor(env: Environment) {
+    super();
+    this.#env = env;
+  }
+
   protected async fetch(
     rows: readonly AnswerRow[],
   ): Promise<Map<string, { text: Text; from: string } | Missing>> {
     const { path } = await pinnedFile('ECB+.zip', FILE, SHA256);
     const folder = `${path}.unzipped`;
-    if (!existsSync(folder))
-      execFileSync('unzip', ['-q', '-o', path, '-d', folder]);
+    if (!existsSync(folder)) {
+      const run = await new Command('unzip', ['-q', '-o', path, '-d', folder], {
+        env: this.#env,
+        clock: globalThis,
+      }).run();
+      if (run.exitCode !== 0) throw new ExitError('unzip', run);
+    }
     return new Map(
       rows.map((row) => {
         const file = join(

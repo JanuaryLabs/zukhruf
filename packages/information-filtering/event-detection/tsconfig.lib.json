@@ -25,6 +25,9 @@
     },
     {
       "path": "../../parameterized-test/tsconfig.lib.json"
+    },
+    {
+      "path": "../../process/tsconfig.lib.json"
     }
   ]
 }
