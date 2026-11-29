@@ -208,7 +208,7 @@ In a group whose rows need a capability, the row is the subject module itself, s
 // src/lock-stores/processes.test.ts
 import * as directoryLock from '../testing/subjects/directory-lock.ts';
 
-describe('Processes', { concurrency: true }, () => {
+describe('Processes', () => {
   for (const store of [/* … */ directoryLock])
     processes(store.subject, store.sharing);
 });

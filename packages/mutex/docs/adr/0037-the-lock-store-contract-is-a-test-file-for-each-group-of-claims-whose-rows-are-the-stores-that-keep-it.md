@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-29 (backlog #6459). It supersedes [ADR 0030](./0030-each-lock-store-runs-the-lock-store-contract-from-its-own-tests-and-a-capability-is-a-typed-parameter.md) for its structure. Its typed capabilities stay.
 
+Amended on 2026-11-29 (#6567) for item 3: the rows of the eight groups with server-backed stores run one after another again (51579394). With every row at once, their server-backed rows timed out on CI's 4-processor runner on every push since 85aeefd2. Only `on-disk`, whose stores are file stores, keeps its rows at once. Rows at once for the other groups wait on the load-sensitive waits of #6495.
+
 Decision-makers: Ezz set the rule ("we shall never import test files"), refused the split by layer, and approved the plan "move only". The study session study-2d moved the groups.
 
 Under ADR 0030, each store's `<store>.contract.test.ts` called functions from `src/testing/contract/*.ts`, and those functions registered the tests. Thus a test file imported its tests from modules that were not test files. Two facts of node:test made this a problem:
