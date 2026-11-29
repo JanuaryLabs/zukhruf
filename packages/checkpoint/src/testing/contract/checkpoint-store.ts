@@ -409,6 +409,53 @@ export function checkpointStoreContract<W>(subject: StoreSubject<W>): void {
       assert.deepEqual(await streams('copy '), ['messages']);
     });
 
+    test('a map state key and a stream name of 5000 characters each round-trip through commit, get, entries, list and reset', async () => {
+      await using opened = await subject.open();
+      const group = new ConsumerGroup('copy', opened.store);
+      // Characters that do not repeat, so that no compression of the database
+      // makes the text short.
+      const long = (offset: number) =>
+        Array.from({ length: 5000 }, (_, index) =>
+          String.fromCodePoint(0x4e00 + ((index * 7919 + offset) % 20000)),
+        ).join('');
+      const stream = long(0);
+      const key = long(1);
+      const writer = await group.claim({ ...inbox, stream }, position);
+      writer.state('seen', text).set(key, 'long');
+      await writer.commit(1);
+      const neighbour = await group.claim(inbox, position);
+      neighbour.state('seen', text).set(key, 'short');
+      await neighbour.commit(2);
+
+      const reader = await group.claim({ ...inbox, stream }, position);
+      const read = await reader.state('seen', text).get(key);
+      const entries = await Array.fromAsync(
+        reader.state('seen', text).entries(),
+      );
+      const listed = (await Array.fromAsync(group.list({ stream }))).map(
+        (checkpoint) => [checkpoint.stream, checkpoint.partition],
+      );
+      await group.reset({ stream });
+
+      assert.equal(read, 'long');
+      assert.deepEqual(entries, [[key, 'long']]);
+      assert.deepEqual(listed, [[stream, 'inbox']]);
+      assert.deepEqual(
+        (await Array.fromAsync(group.list())).map(
+          (checkpoint) => checkpoint.stream,
+        ),
+        ['messages'],
+      );
+      assert.equal(
+        (await group.claim({ ...inbox, stream }, position)).checkpoint,
+        undefined,
+      );
+      assert.equal(
+        await (await group.claim(inbox, position)).state('seen', text).get(key),
+        'short',
+      );
+    });
+
     test('a reset of one partition keeps the partitions whose names differ only in case or a trailing space', async () => {
       await using opened = await subject.open();
       const group = new ConsumerGroup('copy', opened.store);

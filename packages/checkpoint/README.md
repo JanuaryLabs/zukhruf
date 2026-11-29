@@ -137,6 +137,14 @@ if (position) await context.commit(position);
 - The function marks the batch done and gives the highest position below which each batch is done, or `undefined` while no batch is done from the first one on. A batch that ends while an earlier one is open does not move it, as `Highest` of `Jeffail/checkpoint` does not.
 - `CappedTracker` waits in `track` while more than its capacity is open. `UncappedTracker` never waits.
 
+## Keep checkpoints in Postgres or SQL Server
+
+`PostgresCheckpointStore.open` and `SqlServerCheckpointStore.open` create two tables in the schema when they are missing: `zukhruf_checkpoints` and `zukhruf_checkpoint_states` ([ADR 0011](./docs/adr/0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md)). An entry of a Postgres index holds about 2700 bytes, and a key of a SQL Server index 900 bytes, so each row is keyed by the SHA-256 of the JSON text of its names. A consumer group, a stream, a partition or a map state key of any length fits. The names are kept as text in columns that no index holds, for `list` and `entries`.
+
+- `entries` of these stores gives the keys in the order of their hashes.
+- `list` and `reset` find a consumer group and a stream by their hashes, so names that differ only in case or a trailing space stay apart.
+- The tables of a Postgres store before this version are keyed by the text of the names. The store does not read them, and its first query on them fails. Drop the two tables, and `open` creates them again; each partition then starts with no checkpoint.
+
 ## Write your own store
 
 A store is an implementation of `CheckpointStore` ([ADR 0011](./docs/adr/0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md)). `ConsumerGroup` is the only caller of a store.
