@@ -54,3 +54,7 @@ Three test helpers are in the tests of this package and in the tests of two othe
 - **The back-off.** The wait of `SqliteElection` after a failed connect is `Backoff` of `@zukhruf/async`, so this package keeps no copy. The `ElectingConnector` of `@zukhruf/mutex` and its copy in `@zukhruf/single-flight` are the other two places of the design, and they use `Backoff` too when they move to the observer.
 - **`LosableElection`.** The three copies differ only in their file names.
 - **No copy of `notify()`.** The first version of this paper made the campaign a second copy of pg-boss's `notify()`, after the port in `packages/sqlite/queue/src/timers.ts` and `src/worker.ts:157-165`. The campaign no longer waits on a period, so that copy does not come.
+
+## Copied by `@zukhruf/sqlite-queue`
+
+`src/clean-up-after.ts` is copied to `packages/sqlite/queue/src/parity/clean-up-after.ts`, strike 2 across packages (backlog #6621, #6563): mirror every fix in both copies and name both files in the commit. `cleanUpAfterFailure` is the same byte for byte; the copy's `cleanUpAfter` gives the value of its body. The ledger with what is the same and what differs is in [sqlite-queue's copied-code.md](../../sqlite/queue/docs/copied-code.md).

@@ -19,6 +19,7 @@ import type { JobQueue } from '../index.ts';
 import { SqliteJobQueue } from '../index.ts';
 import { DateFollowsClock } from '../testing/date-follows-clock.ts';
 import { SqliteJobQueueThread } from '../thread/index.ts';
+import { cleanUpAfter } from './clean-up-after.ts';
 
 export type WipWorker = Omit<WipData, 'options' | 'lastError'> & {
   options: Record<string, unknown>;
@@ -192,16 +193,22 @@ export class ParityRun {
 // A fresh PGlite runs initdb, about 0.5 s of CPU per run on a CPU-bound CI, so
 // each run instead unpacks this one dump of a bare database into its own
 // in-memory instance; the dump is read-only and no run shares a database.
-const bareDatabase = (async () => {
-  await using pglite = new PGlite();
-  // @electric-sql/pglite 0.5.17: a dumpDataDir() before the instance is ready
-  // never settles, and every run waits on this dump (CI run 44818283000 hung
-  // 6 h). After waitReady it settles at once. 0.5.10 made the dump wait for
-  // running queries (367ee2f).
-  await pglite.waitReady;
-
-  return await pglite.dumpDataDir('none');
-})();
+const pglite = new PGlite();
+// Closed with cleanUpAfter, not `await using`: PGlite's close() waits for
+// waitReady again, so a start that fails would end as its error suppressed
+// under itself (#6563).
+const bareDatabase = cleanUpAfter(
+  async () => {
+    // @electric-sql/pglite 0.5.17: a dumpDataDir() before the instance is
+    // ready never settles, and every run waits on this dump (CI run
+    // 44818283000 hung 6 h). After waitReady it settles at once. 0.5.10 made
+    // the dump wait for running queries (367ee2f).
+    await pglite.waitReady;
+    return await pglite.dumpDataDir('none');
+  },
+  () => pglite.close(),
+  'The parity suite failed to dump its bare database, and its PGlite failed to close.',
+);
 
 // The oracle: real pg-boss on an in-memory PGlite, which pg-boss runs its own
 // suite against (node_modules/pg-boss/package.json `test:pglite`).
