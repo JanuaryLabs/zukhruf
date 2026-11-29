@@ -592,9 +592,10 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
   });
 }
 
-// Every lock store. Each test opens its own fixture, so the stores run at
-// the same time.
-describe('Single process', { concurrency: true }, () => {
+// Every lock store.
+// The rows run one after another: with every row at once, the server-backed
+// rows time out on CI's 4-processor runner (#6567).
+describe('Single process', () => {
   for (const store of [
     dockerEngine,
     ipc,

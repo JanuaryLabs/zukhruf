@@ -16,8 +16,7 @@ import { subject as sqlserver } from '../testing/subjects/sqlserver.ts';
 import { subject as ticketQueueFile } from '../testing/subjects/ticket-queue-file.ts';
 
 // The stores whose fixture keeps its token counter: a new store over it keeps
-// issuing newer tokens. Each test opens its own fixture, so the stores run at
-// the same time.
+// issuing newer tokens.
 const stores = [
   dockerEngine,
   lockFile,
@@ -30,7 +29,9 @@ const stores = [
   sqlserver,
 ];
 
-describe('Durable tokens', { concurrency: true }, () => {
+// The rows run one after another: with every row at once, the server-backed
+// rows time out on CI's 4-processor runner (#6567).
+describe('Durable tokens', () => {
   void describe.each(stores, (store) =>
     describe(`Single-process mutex with ${store.name}`, () => {
       void test.each(['product:42', longKey], (key) =>

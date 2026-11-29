@@ -253,9 +253,10 @@ function threads<H extends Host>(
 }
 
 // The stores whose worker threads share their locks: all but MemoryStore and
-// IpcStore. Each test opens its own fixture, so the stores run at the same
-// time.
-describe('Threads', { concurrency: true }, () => {
+// IpcStore.
+// The rows run one after another: with every row at once, the server-backed
+// rows time out on CI's 4-processor runner (#6567).
+describe('Threads', () => {
   for (const store of [
     dockerEngine,
     lockFile,
