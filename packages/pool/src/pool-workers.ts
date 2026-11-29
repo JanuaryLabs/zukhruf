@@ -13,9 +13,14 @@ import type { PoolStats } from './pool-stats.ts';
 import { PoolWarning } from './pool-warning.ts';
 import type { Sizing } from './sizing.ts';
 import type { Startup } from './startup.ts';
-import { Store } from './store.ts';
+import { Store, StoreFile } from './store.ts';
 import { type WorkerKind, newJobChannel } from './worker-kind.ts';
 import type { Worker } from './worker.ts';
+
+// The slots of a host whose store has not opened: a standby's.
+const STANDBY: { readonly stats: PoolStats } = {
+  stats: { starting: 0, idle: 0, lent: 0, waiting: 0 },
+};
 
 // client-go's RetryPeriod, which "core clients default ... to 2 seconds", with
 // its JitterFactor of 1.2: each wait after a failed campaign is 2 s plus up to
@@ -40,9 +45,10 @@ const CAMPAIGN_RETRY = new Backoff({
 export class PoolWorkers<Input, Output> implements AsyncDisposable {
   readonly #kind: WorkerKind<Input, Output>;
   readonly #clock: WallClock;
-  readonly #store: Store;
   readonly #election: SqliteElection;
-  readonly #owner: Owner<Input, Output>;
+  // The owner of this host's workers once the store opened, which reads the
+  // slots of the term that runs.
+  #role: { readonly stats: PoolStats } = STANDBY;
   readonly #disposed = new AbortController();
   // Aborts, with a DeprecatedRevisionError, once the store holds a newer
   // revision of the kind: the host then offers its workers no more (ADR 0022).
@@ -74,52 +80,14 @@ export class PoolWorkers<Input, Output> implements AsyncDisposable {
   }) {
     this.#kind = options.kind;
     this.#clock = options.clock;
-    this.#store = new Store(options.store, options.clock);
-    this.#owner = new Owner({
-      kind: options.kind,
-      store: this.#store,
-      clock: options.clock,
-      create: options.create,
-      size: options.size,
-      startup: options.startup,
-      eviction: options.eviction,
-    });
-    const { queue } = options.kind;
-    this.#store.queue.on('error', (error) =>
-      process.emitWarning(
-        new PoolWarning(error, { code: 'ZUKHRUF_POOL_QUEUE_ERROR', queue }),
-      ),
-    );
-    this.#store.notifications.on('error', (error) =>
-      process.emitWarning(
-        new PoolWarning(error, {
-          code: 'ZUKHRUF_POOL_NOTIFICATIONS_ERROR',
-          queue,
-        }),
-      ),
-    );
-    const newJob = newJobChannel(options.kind);
-    this.#store.notifications.on('notification', ({ channel, payload }) => {
-      if (channel !== newJob) return;
-      // A wake only says "read the store", and the store decides whether a
-      // newer revision took over (ADR 0022).
-      if (Number(payload) > options.kind.revision) {
-        const read = this.#reads.add();
-        void this.#learn().finally(() => read[Symbol.dispose]());
-      }
-      this.#owner.hear();
-    });
+    const file = new StoreFile(options.store);
     this.#election = new SqliteElection({
-      directory: this.#store.folder,
+      directory: file.folder,
       claimFile: `${options.kind.name}.claim`,
       epochFile: `${options.kind.name}.epoch`,
       clock: options.clock,
     });
-    this.#ended = Future.run(() => this.#live());
-    this.#owner.ready().then(
-      () => this.#ready.resolve(),
-      (error: unknown) => this.#ready.reject(error),
-    );
+    this.#ended = Future.run(() => this.#live(file, options));
     this.#ended.wait().then(
       () => this.#ready.reject(this.#offering.reason),
       (error: unknown) => this.#ready.reject(error),
@@ -128,7 +96,7 @@ export class PoolWorkers<Input, Output> implements AsyncDisposable {
 
   /** This host's slots: zero in each count while it does not own (ADR 0013). */
   get stats(): PoolStats {
-    return this.#owner.stats;
+    return this.#role.stats;
   }
 
   /**
@@ -141,34 +109,90 @@ export class PoolWorkers<Input, Output> implements AsyncDisposable {
 
   // Offers the workers until the disposal or the deprecation of its revision,
   // and then closes the store, so every disposal waits for the one end. A
-  // store that fails to start ends the host with its failure.
-  async #live(): Promise<void> {
+  // store that fails to open or to start ends the host with its failure; a
+  // folder on a network file system is refused before anything exists in it
+  // (#6197).
+  async #live(
+    file: StoreFile,
+    options: {
+      create: () => Worker<Input, Output>;
+      size: Sizing;
+      startup: Startup;
+      eviction: Eviction;
+    },
+  ): Promise<void> {
     const offering = this.#offering;
+    const store = await Store.open(file, this.#clock);
     try {
-      await this.#store.start(this.#kind);
+      const owner = new Owner({
+        kind: this.#kind,
+        store,
+        clock: this.#clock,
+        create: options.create,
+        size: options.size,
+        startup: options.startup,
+        eviction: options.eviction,
+      });
+      this.#role = owner;
+      owner.ready().then(
+        () => this.#ready.resolve(),
+        (error: unknown) => this.#ready.reject(error),
+      );
+      const { queue } = this.#kind;
+      store.queue.on('error', (error) =>
+        process.emitWarning(
+          new PoolWarning(error, { code: 'ZUKHRUF_POOL_QUEUE_ERROR', queue }),
+        ),
+      );
+      store.notifications.on('error', (error) =>
+        process.emitWarning(
+          new PoolWarning(error, {
+            code: 'ZUKHRUF_POOL_NOTIFICATIONS_ERROR',
+            queue,
+          }),
+        ),
+      );
+      const newJob = newJobChannel(this.#kind);
+      store.notifications.on('notification', ({ channel, payload }) => {
+        if (channel !== newJob) return;
+        // A wake only says "read the store", and the store decides whether a
+        // newer revision took over (ADR 0022).
+        if (Number(payload) > this.#kind.revision) {
+          const read = this.#reads.add();
+          void this.#learn(store).finally(() => read[Symbol.dispose]());
+        }
+        owner.hear();
+      });
+      await store.start(this.#kind);
       // Listens before its first fetch, so a job sent in between is not lost.
-      await this.#store.notifications.listen(newJobChannel(this.#kind));
+      await store.notifications.listen(newJob);
       // A host of a deprecated revision never campaigns (ADR 0022).
-      await this.#learn();
+      await this.#learn(store);
       // It tells of its revision, so an older owner steps down and an older
       // standby ends its campaign with no job of this revision sent.
-      this.#store.tell(newJobChannel(this.#kind), String(this.#kind.revision));
-      await this.#lead(offering);
+      store.tell(newJob, String(this.#kind.revision));
+      await this.#lead(offering, store, owner);
     } catch (error) {
       if (error !== offering.reason) throw error;
     } finally {
       await this.#reads.wait({ signal: undefined });
-      await this.#store[Symbol.asyncDispose]();
+      await store[Symbol.asyncDispose]();
     }
   }
 
   // Leads until the host stops offering its workers: then the dispose of the
   // selector ends the term that runs and starts no round after it.
-  async #lead(offering: AbortSignal): Promise<void> {
+  async #lead(
+    offering: AbortSignal,
+    store: Store,
+    owner: Owner<Input, Output>,
+  ): Promise<void> {
     offering.throwIfAborted();
     await using selector = LeaderSelector.start(
       this.#election,
-      { takeLeadership: (term, signal) => this.#own(term, signal) },
+      {
+        takeLeadership: (term, signal) => this.#own(store, owner, term, signal),
+      },
       { autoRequeue: { backoff: CAMPAIGN_RETRY, clock: this.#clock } },
     );
     // Waits until the host stops offering its workers, or a failure ended
@@ -184,20 +208,22 @@ export class PoolWorkers<Input, Output> implements AsyncDisposable {
   // A standby whose wake of a newer revision came after the owner resigned,
   // or was lost, learns of it before it starts a worker. The deprecation
   // reaches the owner at once, before the dispose of the selector does.
-  async #own(term: Term, signal: AbortSignal): Promise<void> {
-    await this.#learn();
-    await this.#owner.takeLeadership(
-      term,
-      AbortSignal.any([signal, this.#offering]),
-    );
+  async #own(
+    store: Store,
+    owner: Owner<Input, Output>,
+    term: Term,
+    signal: AbortSignal,
+  ): Promise<void> {
+    await this.#learn(store);
+    await owner.takeLeadership(term, AbortSignal.any([signal, this.#offering]));
   }
 
   // Deprecates this host for good once the store holds a newer revision of
   // the kind (ADR 0022). A read that fails is a warning, and the next turn or
   // wake reads again.
-  async #learn(): Promise<void> {
+  async #learn(store: Store): Promise<void> {
     try {
-      const deprecated = await this.#store.deprecation(this.#kind);
+      const deprecated = await store.deprecation(this.#kind);
       if (deprecated !== undefined) this.#deprecated.abort(deprecated);
     } catch (error) {
       process.emitWarning(

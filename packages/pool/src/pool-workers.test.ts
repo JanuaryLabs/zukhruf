@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { TestContext } from 'node:test';
 import { setImmediate, setTimeout } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 
 import { createClock } from '@sinonjs/fake-timers';
 import PQueue from 'p-queue';
@@ -17,11 +18,13 @@ import { Latch, type WallClock, delay, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { NoServerError, PipeAddress } from '@zukhruf/pipes';
+import { NotificationsThread } from '@zukhruf/sqlite-notify/thread';
 import { open } from '@zukhruf/sqlite-open';
 import {
   SqliteJobQueue,
   type SqliteJobQueueOptions,
 } from '@zukhruf/sqlite-queue';
+import { SqliteJobQueueThread } from '@zukhruf/sqlite-queue/thread';
 import { waitFor } from '@zukhruf/testing/async';
 
 import {
@@ -171,7 +174,9 @@ class Host implements AsyncDisposable {
       process.execPath,
       [
         '--no-warnings',
-        '--input-type=module',
+        // No --input-type: the threads of the store take the host's flags,
+        // and Node refuses --input-type in a thread. The import syntax makes
+        // the script a module.
         '--eval',
         host,
         store,
@@ -1980,7 +1985,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
       const worker = created.at(-1)!;
       worker.kill();
       await worker.exited();
-      await clock.tickAsync(wait - 1);
+      await runFor(clock, wait - 1);
       assert.deepEqual(
         owner.stats,
         { starting: 0, idle: 0, lent: 0, waiting: 0 },
@@ -1988,7 +1993,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
       );
       // The passes of the Pool's store end on the clock at the same moment,
       // and the event loop turns between them, so the worker may be warm.
-      await clock.tickAsync(1);
+      await runFor(clock, 1);
       assert.equal(holds(owner), 1, `the owner starts at ${wait} ms`);
       assert.equal(await pool.run('up'), 'up');
     }
@@ -2021,7 +2026,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
         interval: 5,
       });
       const started = created.length;
-      await clock.tickAsync(wait - 1);
+      await runFor(clock, wait - 1);
       assert.deepEqual(
         owner.stats,
         { starting: 0, idle: 0, lent: 0, waiting: 0 },
@@ -2030,7 +2035,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
       // The passes of the store end on the clock at the same moment, and the
       // event loop turns between them, so the new worker may already have
       // failed its warm-up: the test counts the workers the owner created.
-      await clock.tickAsync(1);
+      await runFor(clock, 1);
       // The worker is created a microtask after its slot starts.
       await setImmediate();
       assert.equal(
@@ -2074,12 +2079,12 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
       'the other worker starts once the leader failed',
     );
 
-    await clock.tickAsync(1_000);
+    await runFor(clock, 1_000);
     await waitFor(() => assert.equal(owner.stats.idle, 2), {
       signal: t.signal,
       interval: 5,
     });
-    await clock.tickAsync(60_000);
+    await runFor(clock, 60_000);
     assert.equal(created.length, 3, 'no worker starts twice');
     assert.deepEqual(owner.stats, {
       starting: 0,
@@ -2108,10 +2113,11 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     });
     await using pool = new Pool({ kind: echo(), store, clock });
     await owner.ready();
-    // The Pool listens once its store started, and the owner rests on its
-    // backstop once the event loop turns.
+    // The Pool listens once its store started. The owner rests on its
+    // backstop once its first fetch answered: ready() waits for its workers
+    // only, and the fetch runs in the store's thread on real time.
     await pool.stats();
-    await setImmediate();
+    await storeCalls.answered();
     const quiet = clock.countTimers();
     // An early exit puts the slot in a back-off of 1 s.
     created[0]!.kill();
@@ -2133,13 +2139,13 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
       { signal: t.signal, interval: 5 },
     );
 
-    await clock.tickAsync(1_999);
+    await runFor(clock, 1_999);
     assert.deepEqual(
       owner.stats,
       { starting: 0, idle: 0, lent: 0, waiting: 0 },
       'the second early exit in a row waits 2 s',
     );
-    await clock.tickAsync(1);
+    await runFor(clock, 1);
     await waitFor(() => assert.equal(owner.stats.idle, 1), {
       signal: t.signal,
       interval: 5,
@@ -2187,7 +2193,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
         ),
       { signal: t.signal, interval: 5 },
     );
-    await clock.tickAsync(60_000);
+    await runFor(clock, 60_000);
     assert.equal(created.length, 2);
     assert.deepEqual(owner.stats, {
       starting: 0,
@@ -2220,7 +2226,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
 
     await owner[Symbol.asyncDispose]();
     assert.equal(clock.countTimers(), 0);
-    await clock.tickAsync(60_000);
+    await runFor(clock, 60_000);
     assert.equal(created.length, 1);
   });
 
@@ -2244,7 +2250,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     await using pool = new Pool({ kind: echo(), store, clock });
     await assert.rejects(pool.run('first'), /Echo worker exited/);
 
-    await clock.tickAsync(60_000);
+    await runFor(clock, 60_000);
     assert.equal(created.length, 1, 'no worker starts by itself');
     assert.equal(await pool.run('second'), 'second');
     assert.equal(created.length, 2);
@@ -2280,7 +2286,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     // The timers do not move, so the job cannot wait out the back-off. A job
     // that waits anyway fails at the limit of the test, t.signal.
     assert.equal(await pool.run('now'), 'now');
-    await clock.tickAsync(60_000);
+    await runFor(clock, 60_000);
     assert.equal(created.length, 2);
     assert.deepEqual(owner.stats, {
       starting: 0,
@@ -2306,6 +2312,8 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
       },
     });
     await owner.ready();
+    // The owner rests on its backstop once its first fetch answered.
+    await storeCalls.answered();
     const before = clock.countTimers();
     created[0]!.kill();
     await created[0]!.exited();
@@ -2343,11 +2351,11 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     await owner.ready();
     created[0]!.kill();
     await created[0]!.exited();
-    await clock.tickAsync(1_000);
+    await runFor(clock, 1_000);
     assert.equal(await pool.run('up'), 'up');
 
     // The worker runs ten minutes on the clock.
-    await clock.tickAsync(600_000);
+    await runFor(clock, 600_000);
     created[1]!.kill();
     await created[1]!.exited();
     assert.equal(owner.stats.starting, 1);
@@ -2392,7 +2400,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     assert.deepEqual(await Promise.all([run('c'), run('d')]), ['c', 'd']);
     assert.equal(created.length, 3);
 
-    await clock.tickAsync(60_000);
+    await runFor(clock, 60_000);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 2,
@@ -2428,7 +2436,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     });
     await owner.ready();
 
-    await clock.tickAsync(999);
+    await runFor(clock, 999);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 1,
@@ -2437,7 +2445,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     });
     assert.equal(created[0]!.dead, false);
 
-    await clock.tickAsync(1);
+    await runFor(clock, 1);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 0,
@@ -2468,13 +2476,14 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     await using pool = new Pool({ kind: echo(), store, clock });
     await owner.ready();
     const first = clock.now + 1_000;
-    // The Pool listens once its store started, and the owner rests on its
-    // backstop once the event loop turns.
+    // The Pool listens once its store started. The owner rests on its
+    // backstop once its first fetch answered: ready() waits for its workers
+    // only, and the fetch runs in the store's thread on real time.
     await pool.stats();
-    await setImmediate();
+    await storeCalls.answered();
     const quiet = clock.countTimers();
 
-    await clock.tickAsync(999);
+    await runFor(clock, 999);
     assert.equal(await pool.run('busy'), 'busy');
     // The worker idles again before the first idle timeout would end. As many
     // timers wait as before the job: the job stopped the first idle timeout,
@@ -2489,7 +2498,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
       { signal: t.signal, interval: 5 },
     );
     // The job stopped the first idle timeout: at its end the worker stays.
-    await clock.tickAsync(first - clock.now);
+    await runFor(clock, first - clock.now);
     assert.deepEqual(
       owner.stats,
       { starting: 0, idle: 1, lent: 0, waiting: 0 },
@@ -2497,7 +2506,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     );
 
     // The end of the job started a new idle timeout of 1 s.
-    await clock.tickAsync(ends[0]! + 999 - clock.now);
+    await runFor(clock, ends[0]! + 999 - clock.now);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 1,
@@ -2505,7 +2514,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
       waiting: 0,
     });
     assert.equal(created[0]!.dead, false);
-    await clock.tickAsync(1);
+    await runFor(clock, 1);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 0,
@@ -2543,7 +2552,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
         signal: t.signal,
         interval: 5,
       });
-      await clock.tickAsync(deadline + 1 - clock.now);
+      await runFor(clock, deadline + 1 - clock.now);
       assert.equal(created[0]!.dead, false, 'the lent worker was evicted');
       assert.deepEqual(owner.stats, {
         starting: 0,
@@ -2556,14 +2565,14 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
       assert.equal(await held.result(), 'held');
     }
 
-    await clock.tickAsync(ends[0]! + 999 - clock.now);
+    await runFor(clock, ends[0]! + 999 - clock.now);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 1,
       lent: 0,
       waiting: 0,
     });
-    await clock.tickAsync(1);
+    await runFor(clock, 1);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 0,
@@ -2599,9 +2608,9 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
         await using pool = new Pool({ kind: echo(), store, clock });
         await owner.ready();
 
-        await clock.tickAsync(1_000);
+        await runFor(clock, 1_000);
         await Promise.all(created.map((worker) => worker.exited()));
-        await clock.tickAsync(60_000);
+        await runFor(clock, 60_000);
         assert.equal(created.length, 2, `${startup.constructor.name} replaced`);
         assert.deepEqual(owner.stats, {
           starting: 0,
@@ -2653,7 +2662,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     });
     await owner.ready();
 
-    await clock.tickAsync(3_600_000);
+    await runFor(clock, 3_600_000);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 2,
@@ -2700,7 +2709,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
         signal: t.signal,
         interval: 5,
       });
-      await clock.tickAsync(5_000);
+      await runFor(clock, 5_000);
       assert.equal(created[1]!.dead, false, 'the kept worker was evicted');
     } finally {
       gate.open();
@@ -2709,14 +2718,14 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
 
     sizing.current = 2;
     assert.equal(await run('b'), 'b');
-    await clock.tickAsync(ends.at(-1)! + 999 - clock.now);
+    await runFor(clock, ends.at(-1)! + 999 - clock.now);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 2,
       lent: 0,
       waiting: 0,
     });
-    await clock.tickAsync(1);
+    await runFor(clock, 1);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 0,
@@ -2790,21 +2799,21 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     // An early exit starts the back-off.
     created[0]!.kill();
     await created[0]!.exited();
-    await clock.tickAsync(1_000);
+    await runFor(clock, 1_000);
     await waitFor(() => assert.equal(owner.stats.idle, 1), {
       signal: t.signal,
       interval: 5,
     });
 
-    await clock.tickAsync(660_000);
+    await runFor(clock, 660_000);
     await created[1]!.exited();
     assert.equal(await pool.run('again'), 'again');
 
     created[2]!.kill();
     await created[2]!.exited();
-    await clock.tickAsync(999);
+    await runFor(clock, 999);
     assert.equal(owner.stats.starting, 0, 'the owner still waits at 999 ms');
-    await clock.tickAsync(1);
+    await runFor(clock, 1);
     assert.equal(owner.stats.starting, 1, 'the owner starts at 1 s, not 2 s');
   });
 });
@@ -2848,7 +2857,8 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
         });
         first.open();
         await jobs[0]!.result();
-        await clock.tickAsync(30_000);
+        // The touches of the second job answer while the clock moves.
+        await runFor(clock, 30_000);
         await created[0]!.exited();
         second.open();
         await jobs[1]!.result();
@@ -2926,9 +2936,13 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
         },
       });
       await using pool = new Pool({ kind: echo(), store, clock: globalThis });
+      // ready() waits for the warm-up that never ends, so it can only reject:
+      // an owner whose store failed to open never has an idle worker.
+      const failed = new AbortController();
+      owner.ready().catch((error: unknown) => failed.abort(error));
       try {
         await waitFor(() => assert.ok(owner.stats.idle > 0), {
-          signal: st.signal,
+          signal: AbortSignal.any([st.signal, failed.signal]),
           interval: 10,
         });
 
@@ -2960,7 +2974,7 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
     await owner.ready();
 
     for (let job = 0; job < 4; job++) {
-      await clock.tickAsync(500);
+      await runFor(clock, 500);
       assert.equal(await pool.run('pid'), String(created[0]!.pid));
     }
     await Promise.all([created[1]!.exited(), created[2]!.exited()]);
@@ -3002,7 +3016,7 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
     await owner.ready();
 
     assert.equal(await pool.run('done'), 'done');
-    await clock.tickAsync(999);
+    await runFor(clock, 999);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 0,
@@ -3011,7 +3025,7 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
     });
     // The passes of the Pool's store end on the clock at the same moment,
     // and the event loop turns between them, so the worker may be warm.
-    await clock.tickAsync(1);
+    await runFor(clock, 1);
     assert.equal(holds(owner), 1, 'the owner starts at 1 s');
     // The worker is created a microtask after its slot starts.
     await setImmediate();
@@ -3052,7 +3066,8 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
       signal: t.signal,
       interval: 5,
     });
-    await clock.tickAsync(30_000);
+    // The touches of the job answer while the clock moves.
+    await runFor(clock, 30_000);
     await created[1]!.exited();
     // An early exit during the job puts the first slot in a back-off of 1 s
     // once the job ends.
@@ -3061,7 +3076,7 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
 
     assert.equal(await pool.run('empty'), 'empty');
     assert.equal(created.length, 3);
-    await clock.tickAsync(1_000);
+    await runFor(clock, 1_000);
     // The worker is created a microtask after its slot starts.
     await setImmediate();
     assert.equal(created.length, 4, 'the back-off starts its own worker');
@@ -3150,15 +3165,21 @@ describe('PoolWorkers when its store fails', () => {
     const holder = open(store);
     try {
       // Act: a pass of the Pool's queue waits 5 s for the lock, and fails.
+      // The notify of the start's new job may meet the lock too, with a
+      // warning of its own.
       holder.exec('BEGIN IMMEDIATE');
-      await waitFor(() => assert.ok(warnings.length > 0, 'a pass failed'), {
-        signal: t.signal,
-        interval: 50,
-      });
+      const passFailed = (warning: Error) =>
+        warning.message.startsWith(
+          'The queue of the store failed, and the pool goes on',
+        );
+      await waitFor(
+        () => assert.ok(warnings.some(passFailed), 'a pass failed'),
+        { signal: t.signal, interval: 50 },
+      );
       holder.exec('ROLLBACK');
 
       // Assert
-      const [warning] = warnings;
+      const warning = warnings.find(passFailed);
       assert.ok(warning instanceof PoolWarning);
       assert.deepEqual(
         { ...warning },
@@ -3173,6 +3194,14 @@ describe('PoolWorkers when its store fails', () => {
         warning.message,
         `The queue of the store failed, and the pool goes on: ${warning.cause.message}`,
       );
+      for (const each of warnings)
+        assert.ok(
+          each instanceof PoolWarning &&
+            ['ZUKHRUF_POOL_QUEUE_ERROR', 'ZUKHRUF_POOL_NOTIFY_FAILED'].includes(
+              each.code,
+            ),
+          `only the pass and the notify meet the lock: ${String(each)}`,
+        );
     } finally {
       if (holder.isTransaction) holder.exec('ROLLBACK');
       holder.close();
@@ -3380,29 +3409,35 @@ describe('PoolWorkers when its campaign fails', () => {
     );
     const ready = host.offered.ready();
     const readied = settledFlag(ready);
-    // client-go's RetryPeriod of 2 s with its JitterFactor of 1.2: the next
-    // campaign starts 2 s to 4.4 s after `from`. The clock stands still while
-    // the campaign's real I/O runs.
-    const campaignsAgain = async (from: number, campaigned: () => boolean) => {
-      await clock.tickAsync(from + 1_999 - clock.now);
-      await setTimeout(CAMPAIGN_IO_MS);
-      assert.ok(!campaigned(), 'No campaign before 2 s');
-      await clock.tickAsync(from + 4_400 - clock.now);
-      await waitFor(() => assert.ok(campaigned(), 'A campaign by 4.4 s'), {
-        signal: t.signal,
-      });
-    };
+    // The clock runs one timer at a time and stands still while the campaign
+    // that a timer started runs its real I/O, until the next campaign: it
+    // gives the time of that campaign on the clock. The wait after a failure
+    // is random, so a window of the clock would also run the campaign after.
+    const nextCampaign = (campaigned: () => boolean) =>
+      waitFor(
+        async () => {
+          if (campaigned()) return clock.now;
+          if (storeCalls.settled()) await clock.nextAsync();
+          assert.fail('No campaign yet');
+        },
+        { signal: t.signal, interval: CAMPAIGN_IO_MS },
+      );
 
     // Act: two campaigns fail, and then the fault is gone: the next campaign
     // creates the claim file.
     await drive(clock, [], () => failures.length === 1, 10_000);
-    await campaignsAgain(failures[0]!.at, () => failures.length === 2);
+    await nextCampaign(() => failures.length >= 2);
     const stillUnready = !readied.settled;
     await rm(claim, { recursive: true });
-    await campaignsAgain(failures[1]!.at, () => existsSync(claim));
+    const owned = await nextCampaign(() => existsSync(claim));
     await driveUntil(clock, ready, 10_000);
 
-    // Assert
+    // Assert: client-go's RetryPeriod of 2 s with its JitterFactor of 1.2,
+    // so each campaign starts 2 s to 4.4 s after the failure before it.
+    const waits = [failures[1]!.at - failures[0]!.at, owned - failures[1]!.at];
+    for (const wait of waits)
+      assert.ok(wait >= 2_000 && wait <= 4_400, `A wait of ${wait} ms`);
+    assert.equal(failures.length, 2);
     assert.ok(stillUnready, 'A failed campaign must not end the host');
     const { warning } = failures[0]!;
     assert.ok(warning instanceof LeaderSelectorWarning);
@@ -3447,7 +3482,7 @@ describe('PoolWorkers when its campaign fails', () => {
     await waitFor(
       async () => {
         const failed = failures.length >= 7;
-        if (!failed) await clock.nextAsync();
+        if (!failed && storeCalls.settled()) await clock.nextAsync();
         assert.ok(failed, `${failures.length} failed campaigns`);
       },
       { signal: t.signal, interval: CAMPAIGN_IO_MS },
@@ -3581,6 +3616,90 @@ describe('PoolWorkers in a folder on a network file system', () => {
         syncBuiltinESMExports();
       }
     },
+  );
+
+  // The check of the folder comes before the store makes the folder or its
+  // file, and before a Pool takes its caller presence beside the store
+  // (#6197).
+  void test.each(
+    [
+      {
+        host: 'PoolWorkers',
+        refused: async (store: string) => {
+          const workers = lending(store, {
+            size: new Fixed(1),
+            startup: new Parallel(),
+            eviction: new NoEviction(),
+            // A warm worker, so a host that opened its store anyway is ready.
+            create: () => {
+              const worker = new EchoWorker();
+              worker.release();
+              return worker;
+            },
+          });
+          try {
+            await assert.rejects(workers.ready(), NetworkDirectoryError);
+          } finally {
+            await assert.rejects(
+              workers[Symbol.asyncDispose](),
+              NetworkDirectoryError,
+            );
+          }
+        },
+      },
+      {
+        host: 'Pool',
+        refused: async (store: string) => {
+          await using pool = new Pool({
+            kind: echo(),
+            store,
+            clock: globalThis,
+          });
+          // A start ends once the job is in the store, with no owner.
+          await assert.rejects(pool.start('never'), NetworkDirectoryError);
+        },
+      },
+    ],
+    ({ host, refused }) =>
+      test(
+        `a ${host} whose store is in a folder on a network file system leaves no file and no folder there`,
+        {
+          skip:
+            process.platform === 'linux'
+              ? false
+              : 'Only Linux statfs reports a stable file system type',
+        },
+        async (t) => {
+          // Arrange: statfs reports NFS for the folder, as the kernel does
+          // for a mount. The store's own folder does not exist yet.
+          await using folder = await new TemporaryFiles().directory('pool-');
+          const realStatfs = fsPromises.statfs;
+          t.mock.method(
+            fsPromises,
+            'statfs',
+            async (path: string, options: { bigint: true }) => {
+              const stats = await realStatfs(path, options);
+              return path.startsWith(folder.path)
+                ? { ...stats, type: 0x6969n }
+                : stats;
+            },
+          );
+          syncBuiltinESMExports();
+          try {
+            // Act
+            await refused(join(folder.path, 'pool', 'store.sqlite'));
+
+            // Assert
+            assert.deepEqual(
+              await readdir(folder.path, { recursive: true }),
+              [],
+            );
+          } finally {
+            t.mock.restoreAll();
+            syncBuiltinESMExports();
+          }
+        },
+      ),
   );
 });
 
@@ -3771,12 +3890,12 @@ describe(
       // slot 1 go, which leaves its slot empty.
       created[0]!.kill();
       await created[0]!.exited();
-      await clock.tickAsync(1_000);
+      await runFor(clock, 1_000);
       await waitFor(() => assert.equal(created.length, 3), {
         signal: t.signal,
         interval: 5,
       });
-      await clock.tickAsync(30_000);
+      await runFor(clock, 30_000);
       await created[1]!.exited();
       assert.deepEqual(owner.stats, {
         starting: 1,
@@ -4108,13 +4227,13 @@ describe(
       const reading = new Latch();
       const answer = new Latch();
       let holding = true;
-      const fetch = SqliteJobQueue.prototype.fetch;
+      const fetch = SqliteJobQueueThread.prototype.fetch;
       t.mock.method(
-        SqliteJobQueue.prototype,
+        SqliteJobQueueThread.prototype,
         'fetch',
         async function (
-          this: SqliteJobQueue,
-          ...args: Parameters<SqliteJobQueue['fetch']>
+          this: SqliteJobQueueThread,
+          ...args: Parameters<SqliteJobQueueThread['fetch']>
         ) {
           const jobs = await fetch.apply(this, args);
           if (holding && jobs.length > 0) {
@@ -4178,13 +4297,13 @@ describe(
       const reading = new Latch();
       const answer = new Latch();
       let holding = true;
-      const findJobs = SqliteJobQueue.prototype.findJobs;
+      const findJobs = SqliteJobQueueThread.prototype.findJobs;
       t.mock.method(
-        SqliteJobQueue.prototype,
+        SqliteJobQueueThread.prototype,
         'findJobs',
         async function (
-          this: SqliteJobQueue,
-          ...args: Parameters<SqliteJobQueue['findJobs']>
+          this: SqliteJobQueueThread,
+          ...args: Parameters<SqliteJobQueueThread['findJobs']>
         ) {
           const jobs = await findJobs.apply(this, args);
           if (holding && args[1]?.id === started.id) {
@@ -4249,6 +4368,373 @@ describe(
     });
   },
 );
+
+// A disposal that comes while the store has not answered a call of the Pool.
+// Each test mocks a method of SqliteJobQueueThread.prototype, which every
+// test of the process shares, and a test that ends restores the method that
+// it found: these tests run one at a time, so none restores the mock of
+// another.
+describe('Pool disposed while the store has not answered', () => {
+  test('disposing a Pool while the store has not answered the sends of its runs cancels their jobs, and the runs end with DisposedError', async (t) => {
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    const pool = new Pool({ kind: echo(), store, clock: globalThis });
+    await using sending = await sender(store);
+    const inputs: string[] = [randomUUID(), randomUUID()];
+    // The send of each run has the job in the store, and gives its id back
+    // only when the test lets it, as a store on a slow disk does.
+    let held = 0;
+    const sent = new Latch();
+    const answer = new Latch();
+    const send = SqliteJobQueueThread.prototype.send;
+    t.mock.method(
+      SqliteJobQueueThread.prototype,
+      'send',
+      async function (
+        this: SqliteJobQueueThread,
+        ...args: Parameters<SqliteJobQueueThread['send']>
+      ) {
+        const id = await send.apply(this, args);
+        const [, data] = args;
+        if (
+          typeof data === 'object' &&
+          data !== null &&
+          'input' in data &&
+          inputs.includes(String(data.input))
+        ) {
+          if (++held === inputs.length) sent.open();
+          await answer.wait();
+        }
+        return id;
+      },
+    );
+    try {
+      const ended = Promise.all(
+        inputs.map((input) => assert.rejects(pool.run(input), DisposedError)),
+      );
+      await untilAborted(sent.wait(), t.signal);
+
+      const disposed = pool[Symbol.asyncDispose]();
+      answer.open();
+      await disposed;
+
+      await ended;
+      assert.deepEqual(
+        (await sending.jobs.findJobs(queue)).map(({ state }) => state),
+        ['cancelled', 'cancelled'],
+      );
+    } finally {
+      answer.open();
+      await pool[Symbol.asyncDispose]();
+    }
+  });
+
+  test('disposing a Pool while the send of a run fails ends the disposal, and the run rejects with the failure of the send', async (t) => {
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    const pool = new Pool({ kind: echo(), store, clock: globalThis });
+    await using sending = await sender(store);
+    const input = randomUUID();
+    const failure = new Error('disk I/O error');
+    // The send of the run fails only when the test lets it, as a store on a
+    // failing disk does.
+    const sent = new Latch();
+    const answer = new Latch();
+    const send = SqliteJobQueueThread.prototype.send;
+    t.mock.method(
+      SqliteJobQueueThread.prototype,
+      'send',
+      async function (
+        this: SqliteJobQueueThread,
+        ...args: Parameters<SqliteJobQueueThread['send']>
+      ) {
+        const [, data] = args;
+        if (
+          typeof data === 'object' &&
+          data !== null &&
+          'input' in data &&
+          data.input === input
+        ) {
+          sent.open();
+          await answer.wait();
+          throw failure;
+        }
+        return send.apply(this, args);
+      },
+    );
+    try {
+      const ended = assert.rejects(pool.run(input), failure);
+      await untilAborted(sent.wait(), t.signal);
+
+      const disposed = pool[Symbol.asyncDispose]();
+      answer.open();
+      await disposed;
+
+      await ended;
+      assert.deepEqual(await sending.jobs.findJobs(queue), []);
+    } finally {
+      answer.open();
+      await pool[Symbol.asyncDispose]();
+    }
+  });
+
+  test('disposing a Pool while the store has not answered the send of a start rejects the start with DisposedError, and its job stays in the store', async (t) => {
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    const pool = new Pool({ kind: echo(), store, clock: globalThis });
+    await using sending = await sender(store);
+    const input = randomUUID();
+    const { held, answer } = holdAnswers(t, 'send', ([, data]) =>
+      isDeepStrictEqual(data, { input }),
+    );
+    try {
+      const ended = assert.rejects(pool.start(input), DisposedError);
+      await untilAborted(held.wait(), t.signal);
+
+      const disposed = pool[Symbol.asyncDispose]();
+      answer.open();
+      await disposed;
+
+      await ended;
+      assert.deepEqual(
+        (await sending.jobs.findJobs(queue)).map(({ state }) => state),
+        ['created'],
+      );
+      await assert.rejects(pool.start('late'), DisposedError);
+    } finally {
+      answer.open();
+      await pool[Symbol.asyncDispose]();
+    }
+  });
+
+  test('disposing a Pool keeps its store open while the send of a start is out, so a start that shares a job rejects with DisposedError, not with the error of a closed store, and the shared job stays', async (t) => {
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    const pool = new Pool({
+      kind: echoOf(1, { policy: 'exclusive' }),
+      store,
+      clock: globalThis,
+    });
+    await using sending = await sender(store);
+    const input = { id: randomUUID() };
+    const first = await pool.start(input);
+    // The second send meets the job of the key.
+    const { held, answer, stopped } = holdAnswers(t, 'send', ([, data]) =>
+      isDeepStrictEqual(data, { input }),
+    );
+    try {
+      const ended = assert.rejects(pool.start(input), DisposedError);
+      await untilAborted(held.wait(), t.signal);
+
+      const disposed = pool[Symbol.asyncDispose]();
+      assert.equal(await storeAfter(stopped, t.signal), 'open');
+      answer.open();
+      await disposed;
+
+      await ended;
+      assert.deepEqual(
+        (await sending.jobs.findJobs(queue)).map(({ id, state }) => ({
+          id,
+          state,
+        })),
+        [{ id: first.id, state: 'created' }],
+      );
+    } finally {
+      answer.open();
+      await pool[Symbol.asyncDispose]();
+    }
+  });
+
+  test('disposing a Pool while a start reads the revisions in the store rejects the start with DisposedError, and sends no job', async (t) => {
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    const kind = new WorkerKind<string, string>({
+      name: 'revisions',
+      revision: 1,
+      policy: 'standard',
+      retryLimit: 0,
+      expireInSeconds: 60,
+    });
+    const pool = new Pool({ kind, store, clock: globalThis });
+    await using sending = await sender(store);
+    // The read of the revisions of the kind.
+    const { held, answer } = holdAnswers(
+      t,
+      'getQueues',
+      ([, options]) =>
+        typeof options === 'object' &&
+        options !== null &&
+        'after' in options &&
+        String(options.after).startsWith(`${kind.name}.`),
+    );
+    try {
+      const ended = assert.rejects(pool.start('late'), DisposedError);
+      await untilAborted(held.wait(), t.signal);
+
+      const disposed = pool[Symbol.asyncDispose]();
+      answer.open();
+      await disposed;
+
+      await ended;
+      assert.deepEqual(await sending.jobs.findJobs(kind.queue), []);
+    } finally {
+      answer.open();
+      await pool[Symbol.asyncDispose]();
+    }
+  });
+
+  test('disposing a Pool keeps its store open while the read of a result is out, and the result rejects with DisposedError, not with the output that the read found', async (t) => {
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    await using owner = lending(store, {
+      size: new Fixed(1),
+      startup: new Parallel(),
+      eviction: new NoEviction(),
+      create: () => {
+        const worker = new EchoWorker();
+        worker.release();
+        return worker;
+      },
+    });
+    const pool = new Pool({ kind: echo(), store, clock: globalThis });
+    await owner.ready();
+    const handle = await pool.start('done');
+    assert.equal(await handle.result(), 'done');
+    const { held, answer, stopped } = holdAnswers(
+      t,
+      'findJobs',
+      ([, options]) =>
+        typeof options === 'object' &&
+        options !== null &&
+        'id' in options &&
+        options.id === handle.id,
+    );
+    try {
+      const ended = assert.rejects(handle.result(), DisposedError);
+      await untilAborted(held.wait(), t.signal);
+
+      const disposed = pool[Symbol.asyncDispose]();
+      assert.equal(await storeAfter(stopped, t.signal), 'open');
+      answer.open();
+      await disposed;
+
+      await ended;
+      await assert.rejects(handle.result(), DisposedError);
+    } finally {
+      answer.open();
+      await pool[Symbol.asyncDispose]();
+    }
+  });
+
+  test('disposing a Pool keeps its store open while a cancel is out, and the cancel rejects with DisposedError', async (t) => {
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    const pool = new Pool({ kind: echo(), store, clock: globalThis });
+    const handle = await pool.start('cancelled');
+    const { held, answer, stopped } = holdAnswers(
+      t,
+      'cancel',
+      ([, id]) => id === handle.id,
+    );
+    try {
+      const ended = assert.rejects(handle.cancel(), DisposedError);
+      await untilAborted(held.wait(), t.signal);
+
+      const disposed = pool[Symbol.asyncDispose]();
+      assert.equal(await storeAfter(stopped, t.signal), 'open');
+      answer.open();
+      await disposed;
+
+      await ended;
+      await assert.rejects(handle.cancel(), DisposedError);
+    } finally {
+      answer.open();
+      await pool[Symbol.asyncDispose]();
+    }
+  });
+
+  test('disposing a Pool keeps its store open while a read of its stats is out, and the stats reject with DisposedError, not with the counts of a closed store', async (t) => {
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    const pool = new Pool({ kind: echo(), store, clock: globalThis });
+    const { held, answer, stopped } = holdAnswers(
+      t,
+      'getQueueStats',
+      ([name]) => name === queue,
+    );
+    try {
+      const ended = assert.rejects(pool.stats(), DisposedError);
+      await untilAborted(held.wait(), t.signal);
+
+      const disposed = pool[Symbol.asyncDispose]();
+      assert.equal(await storeAfter(stopped, t.signal), 'open');
+      answer.open();
+      await disposed;
+
+      await ended;
+      await assert.rejects(pool.stats(), DisposedError);
+    } finally {
+      answer.open();
+      await pool[Symbol.asyncDispose]();
+    }
+  });
+});
+
+/**
+ * Holds each answer of the store's queue to a call of `method` that `holds`
+ * picks: the call runs in the store, and its answer comes back only once
+ * `answer` opens, as from a store on a slow disk. `held` opens at the first
+ * held answer, and `stopped` at the stop of a queue whose answer it held,
+ * which is the close of the pool's store.
+ */
+function holdAnswers(
+  t: TestContext,
+  method: 'send' | 'getQueues' | 'findJobs' | 'cancel' | 'getQueueStats',
+  holds: (args: unknown[]) => boolean,
+) {
+  const held = new Latch();
+  const answer = new Latch();
+  const stopped = new Latch();
+  const queues = new WeakSet<SqliteJobQueueThread>();
+  const call = SqliteJobQueueThread.prototype[method];
+  t.mock.method(
+    SqliteJobQueueThread.prototype,
+    method,
+    async function (this: SqliteJobQueueThread, ...args: unknown[]) {
+      const answered: unknown = await Reflect.apply(call, this, args);
+      if (holds(args)) {
+        queues.add(this);
+        held.open();
+        await answer.wait();
+      }
+      return answered;
+    },
+  );
+  const stop = SqliteJobQueueThread.prototype.stop;
+  t.mock.method(
+    SqliteJobQueueThread.prototype,
+    'stop',
+    async function (
+      this: SqliteJobQueueThread,
+      ...args: Parameters<SqliteJobQueueThread['stop']>
+    ) {
+      await stop.apply(this, args);
+      if (queues.has(this)) stopped.open();
+    },
+  );
+  return { held, answer, stopped };
+}
+
+/** Whether the store of a held answer stopped within 500 ms. */
+function storeAfter(
+  stopped: Latch,
+  signal: AbortSignal,
+): Promise<'stopped' | 'open'> {
+  return Promise.race([
+    stopped.wait().then(() => 'stopped' as const),
+    setTimeout(500, 'open' as const, { signal }),
+  ]);
+}
 
 // A caller whose program is gone cancels its jobs (ADR 0021). The owner runs
 // in the test process with HeldWorkers, on the real clock, since each caller
@@ -4727,7 +5213,13 @@ describe('PoolWorkers on a fake clock', { concurrency: true }, () => {
     await untilRunning(t, workers, 'a', 'b');
 
     await a.cancel();
-    await runFor(clock, 5_000);
+    await runFor(clock, TOUCH_INTERVAL_MS - 10);
+    assert.equal(
+      workers.killed('a'),
+      false,
+      'a keeps its worker until the touch',
+    );
+    await runFor(clock, 10);
 
     assert.equal(workers.killed('a'), true);
     assert.equal(workers.killed('b'), false);
@@ -5294,15 +5786,18 @@ async function ownerOn(
 }
 
 /**
- * Moves the fake clock `ms` milliseconds, 10 ms at a time, with a turn of the
- * event loop after each step for the store's SQLite work.
+ * Moves the fake clock `ms` milliseconds, at most 10 ms at a time, and only
+ * while no call of the store is out, so the store's real time takes no time
+ * on the clock. It returns once the calls that the last step made answered.
  */
 async function runFor(clock: FakeClock, ms: number): Promise<void> {
   const end = clock.now + ms;
   while (clock.now < end) {
-    await clock.tickAsync(10);
+    if (storeCalls.settled())
+      await clock.tickAsync(Math.min(10, end - clock.now));
     await setImmediate();
   }
+  await storeCalls.answered();
 }
 
 /**
@@ -5563,11 +6058,74 @@ async function drive(
   while (!done()) {
     if (clock.now >= end)
       throw new Error(`Not done after ${limit} ms on the clock`);
-    if (owners.every((owner) => owner.stats.starting === 0))
+    if (
+      owners.every((owner) => owner.stats.starting === 0) &&
+      storeCalls.settled()
+    )
       await clock.tickAsync(10);
     await setImmediate();
   }
 }
+
+/**
+ * The calls of the stores of this file that the host made to their threads
+ * and that have not answered; the passes that a thread runs by itself on a
+ * timer of the clock are not counted. On the main thread the store answered each call in the turn
+ * that made it; in its threads it answers in real time. A fake clock that
+ * moves while a call is out gives the store's real time to the jobs, which
+ * the tests time on the clock, so runFor and drive move it only once no call
+ * is out. A call out for longer than the busy timeout of the store's file and
+ * the start of a thread together is stuck: settled throws, and names it.
+ */
+const storeCalls = (() => {
+  const out = new Set<{ readonly name: string; readonly since: number }>();
+  // The methods of each thread form, and NotificationsThread.create, which
+  // opens the thread of the notifications.
+  for (const target of [
+    SqliteJobQueueThread.prototype,
+    NotificationsThread.prototype,
+    NotificationsThread,
+  ]) {
+    for (const key of Reflect.ownKeys(target)) {
+      const descriptor = Object.getOwnPropertyDescriptor(target, key)!;
+      const method: unknown = descriptor.value;
+      if (key === 'constructor' || typeof method !== 'function') continue;
+      Object.defineProperty(target, key, {
+        ...descriptor,
+        value(this: unknown, ...args: unknown[]) {
+          const call = { name: String(key), since: performance.now() };
+          out.add(call);
+          let answer: unknown;
+          try {
+            answer = Reflect.apply(method, this, args);
+          } catch (error) {
+            out.delete(call);
+            throw error;
+          }
+          return Promise.resolve(answer).finally(() => out.delete(call));
+        },
+      });
+    }
+  }
+  const settled = (): boolean => {
+    const stuck = [...out].filter(
+      ({ since }) => performance.now() - since > 30_000,
+    );
+    if (stuck.length > 0)
+      throw new Error(
+        `The store calls ${stuck.map(({ name }) => name).join(', ')} are out for more than 30 s`,
+      );
+    return out.size === 0;
+  };
+  return {
+    settled,
+    /** Resolves in the turn after the last call answered, once the host did what it does with the answers. */
+    async answered(): Promise<void> {
+      while (!settled()) await setImmediate();
+      await setImmediate();
+    },
+  };
+})();
 
 /**
  * A closed load of `clients` clients, as loops over Pool.run make: it starts
