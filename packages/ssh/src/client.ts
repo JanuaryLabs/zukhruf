@@ -316,9 +316,15 @@ export class Client implements AsyncDisposable {
   ): Promise<Client> {
     const { host, port } = splitHostPort(address);
     return Client.#start(address, config, options.signal, () => {
+      // TCP_NODELAY, as OpenSSH sets it: with Nagle's algorithm a small
+      // packet, such as a channel's next request, waits for the ACK of the
+      // one before it, so each exchange through a forward cost one more
+      // round trip (a Postgres SELECT 1 over a 70 ms link: about 150 ms, and
+      // about 75 ms with it).
       const socket = connect({
         host,
         port,
+        noDelay: true,
         ...(options.family && { family: options.family }),
       });
       return { stream: socket, owned: socket };
