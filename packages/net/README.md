@@ -1,6 +1,6 @@
 # @zukhruf/net
 
-> **In build (backlog #6078).** The API on paper was approved on 2026-11-28, and it is built as the paper shows. It is on npm, and the test files of sdk-it, finetuning, mteb, deepagents and offers-evals moved onto it; the other consumers move next (see [Who uses it](#who-uses-it)). Each decision is an accepted ADR, and each detail that the review decided is in [Decided in the review](#decided-in-the-review).
+> **In build (backlog #6078).** The API on paper was approved on 2026-11-28, and it is built as the paper shows. It is on npm, and the test files of sdk-it, text2sql, finetuning, mteb, deepagents and offers-evals moved onto it; the other consumers move next (see [Who uses it](#who-uses-it)). Each decision is an accepted ADR, and each detail that the review decided is in [Decided in the review](#decided-in-the-review).
 
 A server of this program that accepts connections, and that ends each one at its end. A `Server` says what to do with each connection. `server.serve(endpoint)` listens on a TCP port of the loopback address or on a pipe, and gives a `Serving`. The serving keeps each socket that it accepted. Its `close()` destroys each one and waits for its close, and its `shutdown(signal)` waits until each one ends by itself and closes the rest at the abort. `@zukhruf/net/http` is the same server for HTTP.
 
@@ -115,16 +115,16 @@ The package has no error class of its own. A caller does not do a different next
 
 ## Who uses it
 
-| Consumer                                                                                    | How                                                  | Record        |
-| ------------------------------------------------------------------------------------------- | ---------------------------------------------------- | ------------- |
-| 36 test files of sdk-it (18), finetuning (9), mteb (6), deepagents (2) and offers-evals (1) | `HttpServer` on a `TcpEndpoint`                      | backlog #6078 |
-| 70 test files of elt (49), text2sql (20) and context-compiler (1)                           | `HttpServer`, today from `@zukhruf/testing/http`     | backlog #6078 |
-| docker's 12 test files of the engine                                                        | `HttpServer` on a `PipeEndpoint`, today `fakeEngine` | backlog #6078 |
-| ssh's `client`, `config-dial-route` and `config-dial` tests                                 | `Server` with no handler, today `startSilentServer`  | backlog #6078 |
-| 6 mutex and 3 single-flight test files                                                      | `Server` on a `PipeEndpoint`, today `standInServer`  | backlog #6078 |
-| ssh `control.test.ts`, `owner-death.test.ts`                                                | `Server` with `allowHalfOpen`, today `listen`        | backlog #6078 |
-| 13 files of docker, ssh, testing and tools/eslint-rules                                     | `serving.address.port`, today `portOf`               | backlog #5947 |
-| `@zukhruf/chaos`                                                                            | `Proxy` is a handler that a `Server` serves          | backlog #6078 |
+| Consumer                                                                                                   | How                                                  | Record        |
+| ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- | ------------- |
+| 56 test files of sdk-it (18), text2sql (20), finetuning (9), mteb (6), deepagents (2) and offers-evals (1) | `HttpServer` on a `TcpEndpoint`                      | backlog #6078 |
+| 50 test files of elt (49) and context-compiler (1)                                                         | `HttpServer`, today from `@zukhruf/testing/http`     | backlog #6078 |
+| docker's 12 test files of the engine                                                                       | `HttpServer` on a `PipeEndpoint`, today `fakeEngine` | backlog #6078 |
+| ssh's `client`, `config-dial-route` and `config-dial` tests                                                | `Server` with no handler, today `startSilentServer`  | backlog #6078 |
+| 6 mutex and 3 single-flight test files                                                                     | `Server` on a `PipeEndpoint`, today `standInServer`  | backlog #6078 |
+| ssh `control.test.ts`, `owner-death.test.ts`                                                               | `Server` with `allowHalfOpen`, today `listen`        | backlog #6078 |
+| 13 files of docker, ssh, testing and tools/eslint-rules                                                    | `serving.address.port`, today `portOf`               | backlog #5947 |
+| `@zukhruf/chaos`                                                                                           | `Proxy` is a handler that a `Server` serves          | backlog #6078 |
 
 ## The same concepts in other systems
 
