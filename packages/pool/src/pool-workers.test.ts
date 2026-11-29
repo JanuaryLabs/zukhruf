@@ -4394,6 +4394,68 @@ describe(
   },
 );
 
+// #4984: node:sqlite is synchronous. Before the store's threads (ADR 0028), a
+// send that waited for the write lock of another connection (open.ts
+// busy_timeout) stopped every timer of the host until the lock freed, and the
+// host could not commit the other connection meanwhile.
+describe('A Pool host while another connection holds the write lock of the store', () => {
+  test("keeps the host's timers on time while a run's send waits for the lock, and the run ends with its output once the lock frees", async (t) => {
+    // Arrange: an owner of one worker, and a Pool that has run once, so its
+    // store is open and started before the lock is taken.
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    await using owner = lending(store, {
+      size: new Fixed(1),
+      startup: new Parallel(),
+      eviction: new NoEviction(),
+      create: () => {
+        const worker = new EchoWorker();
+        worker.release();
+        return worker;
+      },
+    });
+    await owner.ready();
+    await using pool = new Pool({ kind: echo(), store, clock: globalThis });
+    assert.equal(await untilAborted(pool.run('warm'), t.signal), 'warm');
+    const holder = open(store);
+    let latest = performance.now();
+    let worstDrift = 0;
+    const interval = setInterval(() => {
+      const now = performance.now();
+      worstDrift = Math.max(worstDrift, now - latest - 50);
+      latest = now;
+    }, 50);
+    try {
+      holder.exec('BEGIN IMMEDIATE');
+
+      // Act: the run's send waits for the lock, which frees after 2 s, within
+      // the 5 s busy_timeout of open.ts.
+      const outcome = pool.run('held').then(
+        (output) => ({ output }),
+        (error: unknown) => ({ error: String(error) }),
+      );
+      const ended = settledFlag(outcome);
+      await setTimeout(2000);
+      const waitedForTheLock = !ended.settled;
+      holder.exec('COMMIT');
+      const result = await untilAborted(outcome, t.signal);
+
+      // Assert: a blocked host is late by the whole wait (seconds); 500 ms
+      // leaves room for a starved runner's scheduler.
+      assert.ok(
+        worstDrift < 500,
+        `A 50 ms timer of the host ran ${Math.round(worstDrift)} ms late`,
+      );
+      assert.ok(waitedForTheLock, 'the run ended before the lock freed');
+      assert.deepEqual(result, { output: 'held' });
+    } finally {
+      clearInterval(interval);
+      if (holder.isTransaction) holder.exec('ROLLBACK');
+      holder.close();
+    }
+  });
+});
+
 // A disposal that comes while the store has not answered a call of the Pool.
 // Each test mocks a method of SqliteJobQueueThread.prototype, which every
 // test of the process shares, and a test that ends restores the method that
