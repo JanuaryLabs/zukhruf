@@ -45,6 +45,9 @@
       "path": "../net/tsconfig.lib.json"
     },
     {
+      "path": "../chaos/tsconfig.lib.json"
+    },
+    {
       "path": "../docker/tsconfig.lib.json"
     }
   ]

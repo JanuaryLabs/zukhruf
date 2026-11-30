@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import mysql from 'mysql2/promise';
 
 import type { Clock } from '@zukhruf/async';
+import { Proxy, Timeout } from '@zukhruf/chaos';
+import { Server as NetServer, TcpEndpoint } from '@zukhruf/net';
 import { waitFor } from '@zukhruf/testing/async';
 import { Mysql, mysqlPool } from '@zukhruf/testing/mysql';
 import type { DatabaseOptions } from '@zukhruf/testing/postgres';
@@ -27,7 +29,6 @@ import {
   sharesWithProcesses,
   sharesWithThreads,
 } from '../contract/subject.ts';
-import { proxyTo } from '../tcp-proxy.ts';
 import { type Server, serverAt, serverFixture } from './server.ts';
 
 /** A new database with the token table that the app creates before it starts. */
@@ -105,20 +106,31 @@ export const partitionable: Partitionable = {
   heartbeatInterval: 200,
   async partitionable(location, clock) {
     const server = serverAt(location);
-    const proxy = await proxyTo(server);
+    const proxy = new Proxy(server, { clock: globalThis });
+    const hop = await new NetServer(proxy.forward, {
+      allowHalfOpen: true,
+    }).serve(new TcpEndpoint());
     const stack = new AsyncDisposableStack();
     const host = stack.use(
-      mysqlPool({ ...server, host: proxy.host, port: proxy.port }),
+      mysqlPool({
+        ...server,
+        host: hop.address.address,
+        port: hop.address.port,
+      }),
     );
     // Closed first: the closed sockets end the sessions, so the pool can end.
     stack.use(proxy);
+    stack.use(hop);
     return {
       store: storeOn(
         () => host.pool.getConnection(),
         this.heartbeatInterval,
         clock,
       ),
-      partition: () => proxy.partition(),
+      partition: () => {
+        proxy.add(new Timeout({ stream: 'upstream', timeout: 0 }));
+        proxy.add(new Timeout({ stream: 'downstream', timeout: 0 }));
+      },
       [Symbol.asyncDispose]: () => stack.disposeAsync(),
     };
   },
