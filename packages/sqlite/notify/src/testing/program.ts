@@ -210,20 +210,22 @@ export async function startProgram(
       for (const watcher of watchers) watcher();
     }
   })();
-  const until = <T>(check: () => T | undefined): Promise<T> => {
-    const found = Promise.withResolvers<T>();
-    const watcher = () => {
-      const value = check();
-      if (value !== undefined) found.resolve(value);
-    };
-    watchers.add(watcher);
-    watcher();
-    return untilAborted(found.promise, signal).finally(() =>
-      watchers.delete(watcher),
-    );
-  };
   const notifications = () =>
     printed.filter((value) => value.event === 'notification');
+  const until = <T>(
+    check: () => T | undefined,
+    waited: () => string,
+  ): Promise<T> =>
+    stallReported(signal, watchers, check, () => {
+      const others = printed
+        .filter((value) => value.event !== 'notification')
+        .map(describeEvent);
+      return [
+        `program ${String(started.pid)} ${waited()}`,
+        ...series(notifications().map((n) => n.payload)),
+        `its other events: ${others.join(', ') || 'none'}`,
+      ].join('\n');
+    });
   const program: Program = {
     process: started,
     pid: started.pid,
@@ -235,13 +237,20 @@ export async function startProgram(
       started.stdin.write(`${JSON.stringify(command)}\n`);
     },
     printedOne(match) {
-      return until(() => printed.find(match));
+      return until(
+        () => printed.find(match),
+        () => `waited for a printed line that ${String(match)} accepts`,
+      );
     },
     heard(count) {
-      return until(() => {
-        const heard = notifications();
-        return heard.length >= count ? heard : undefined;
-      });
+      return until(
+        () => {
+          const heard = notifications();
+          return heard.length >= count ? heard : undefined;
+        },
+        () =>
+          `waited for ${String(count)} notifications and heard ${String(notifications().length)}`,
+      );
     },
     async [Symbol.asyncDispose]() {
       if (started.signal('SIGCONT')) {
@@ -258,6 +267,56 @@ export async function startProgram(
     },
   };
   return program;
+}
+
+/**
+ * Resolves with the first value that `check` gives, now or after a watcher
+ * call. When `signal` aborts first, rejects with an Error whose message is
+ * `report()`, its cause the reason, and writes the message to stderr: a
+ * node:test timeout aborts `t.signal` but reports only that the test timed
+ * out, and drops the rejection.
+ */
+function stallReported<T>(
+  signal: AbortSignal,
+  watchers: Set<() => void>,
+  check: () => T | undefined,
+  report: () => string,
+): Promise<T> {
+  const found = Promise.withResolvers<T>();
+  const watcher = () => {
+    const value = check();
+    if (value !== undefined) found.resolve(value);
+  };
+  watchers.add(watcher);
+  watcher();
+  return untilAborted(found.promise, signal)
+    .catch((reason: unknown) => {
+      const stalled = new Error(report(), { cause: reason });
+      process.stderr.write(`${stalled.message}\n`);
+      throw stalled;
+    })
+    .finally(() => watchers.delete(watcher));
+}
+
+/** One line per series of payloads (a payload without its trailing digits): its count and its last payload. */
+function series(payloads: readonly unknown[]): string[] {
+  const bySeries = new Map<string, { count: number; last: string }>();
+  for (const payload of payloads) {
+    const text = String(payload);
+    const name = text.replace(/\d+$/, '');
+    const seen = bySeries.get(name);
+    bySeries.set(name, { count: (seen?.count ?? 0) + 1, last: text });
+  }
+  return [...bySeries].map(
+    ([name, { count, last }]) =>
+      `  series ${JSON.stringify(name)}: ${String(count)}, last ${JSON.stringify(last)}`,
+  );
+}
+
+function describeEvent(printed: Printed): string {
+  return printed.event === 'error'
+    ? `error (${String(printed['message'])})`
+    : printed.event;
 }
 
 /** The address of each listener row of the program with the process id. */
@@ -300,14 +359,16 @@ export function hear(
     notifications: heard,
     errors,
     count(count, { signal }) {
-      const reached = Promise.withResolvers<readonly Notification[]>();
-      const watcher = () => {
-        if (heard.length >= count) reached.resolve(heard);
-      };
-      watchers.add(watcher);
-      watcher();
-      return untilAborted(reached.promise, signal).finally(() =>
-        watchers.delete(watcher),
+      return stallReported(
+        signal,
+        watchers,
+        () => (heard.length >= count ? heard : undefined),
+        () =>
+          [
+            `the test process waited for ${String(count)} notifications and heard ${String(heard.length)}`,
+            ...series(heard.map((n) => n.payload)),
+            `its errors: ${errors.map(String).join(', ') || 'none'}`,
+          ].join('\n'),
       );
     },
   };
