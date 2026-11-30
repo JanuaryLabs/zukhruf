@@ -89,6 +89,7 @@ Check the code of the error of Node.js with `isErrno` of [`@zukhruf/fs`](../fs/R
 | `new PipeAddress(path)`                       | The path as it is. Checks nothing.                                                                                                                           | The path as it is. Checks nothing.                                                        |
 | `endpoint.listen`, plain name                 | Makes the default folder with mode `0700` if it is missing, and checks it. Removes the file at the path. Listens.                                            | Listens.                                                                                  |
 | `endpoint.listen`, rooted name                | Removes the file at the path. Listens.                                                                                                                       | Listens.                                                                                  |
+| `endpoint.listen(listener, options)`          | `pauseOnConnect` and `highWaterMark` go to `net.createServer`, as `@zukhruf/net` gives them (its ADR 0008). Node's defaults when absent.                     | The same.                                                                                 |
 | `server.address`                              | The address of its endpoint, where clients connect, as Go's `Listener.Addr()`; so a `PipeEndpoint` serves as an `Endpoint` of `@zukhruf/net` (its ADR 0003). | The same.                                                                                 |
 | `server.close()`, or the end of `await using` | Stops listening. Node removes the file at the path. Open connections stay open.                                                                              | Windows removes the pipe. Open connections stay open.                                     |
 | The server's program crashes                  | The file stays. A connect rejects with `NoServerError`, cause `ECONNREFUSED`.                                                                                | Windows removes the pipe. A connect rejects with `NoServerError`, cause `ENOENT`.         |
@@ -210,7 +211,18 @@ export class PipeEndpoint {
   /** Where other programs connect; publish `address.path` for them. */
   readonly address: PipeAddress;
   /** Removes the file at the path (ADR 0003), listens, and resolves when listening. */
-  listen(connectionListener: (socket: Socket) => void): Promise<PipeServer>;
+  listen(
+    connectionListener: (socket: Socket) => void,
+    options?: PipeListenOptions,
+  ): Promise<PipeServer>;
+}
+
+/** How the server accepts each socket, as the options of net.createServer. */
+export interface PipeListenOptions {
+  /** Each accepted socket reads nothing until resumed, so a child process that gets it reads the client's first bytes. Default false, as node:net. */
+  readonly pauseOnConnect?: boolean;
+  /** The readableHighWaterMark and writableHighWaterMark of each accepted socket, which exist only from its creation. Default node's. */
+  readonly highWaterMark?: number;
 }
 
 /** Where to connect: the path of a pipe on this system, as a program published it. Go's net.UnixAddr. */

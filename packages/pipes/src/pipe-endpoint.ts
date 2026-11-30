@@ -13,6 +13,14 @@ export interface PipeEndpointOptions {
   prefix: string;
 }
 
+/** How the server accepts each socket, as the options of `net.createServer`. */
+export interface PipeListenOptions {
+  /** Each accepted socket reads nothing until resumed, so a child process that gets it reads the client's first bytes. Default false, as node:net. */
+  readonly pauseOnConnect?: boolean;
+  /** The `readableHighWaterMark` and `writableHighWaterMark` of each accepted socket, which exist only from its creation. Default node's. */
+  readonly highWaterMark?: number;
+}
+
 /** An endpoint that this program owns: it may listen on it. Made from a name (a rooted name is the full path; any other name goes into /tmp/<prefix>-<uid>). */
 export class PipeEndpoint {
   /** Where other programs connect; publish `address.path` for them. */
@@ -29,9 +37,13 @@ export class PipeEndpoint {
   /** Removes the file at the path (ADR 0003), listens, and resolves when listening. */
   async listen(
     connectionListener: (socket: Socket) => void,
+    { pauseOnConnect, highWaterMark }: PipeListenOptions = {},
   ): Promise<PipeServer> {
     await this.#placement.prepare();
-    const server = createServer(connectionListener);
+    const server = createServer(
+      { pauseOnConnect, highWaterMark },
+      connectionListener,
+    );
     try {
       server.listen(this.address.path);
       await once(server, 'listening');

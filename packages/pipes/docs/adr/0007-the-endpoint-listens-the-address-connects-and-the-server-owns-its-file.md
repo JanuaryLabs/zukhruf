@@ -1,5 +1,7 @@
 # The endpoint listens, the address connects, and the server owns its file
 
+Superseded in part on 2026-11-30 (#6078) for the signature of `listen`. `endpoint.listen(connectionListener, options?)` also takes `PipeListenOptions`, `pauseOnConnect` and `highWaterMark`, which go to `net.createServer` ([net ADR 0008](../../../net/docs/adr/0008-an-endpoint-takes-the-socket-options-that-exist-only-from-the-accept.md)).
+
 Superseded in part on 2026-11-28 (#6078) for the members of a `PipeServer`. It also has `address`, the address of its endpoint, as Go's `Listener.Addr()`, so a `PipeEndpoint` serves as an `Endpoint` of `@zukhruf/net` ([net ADR 0003](../../../net/docs/adr/0003-an-endpoint-listens-and-gives-a-listener-that-never-ends-an-accepted-socket.md)).
 
 The first paper (commit abfa1508) gave two lone functions: `listenPipe(endpoint, listener)` and `connectPipe(path, options)`. They took their names from go-winio's `ListenPipe` and `DialPipe`, and their style from Go's `net.Listen` and Node's `net.createServer`. Ezz objected on 2026-11-14: no lone functions here.

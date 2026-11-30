@@ -7,6 +7,7 @@ import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { PipeAddress, PipeEndpoint } from '@zukhruf/pipes';
+import { Command } from '@zukhruf/process';
 
 import { type Endpoint, Server, type Serving, TcpEndpoint } from './index.ts';
 
@@ -292,4 +293,58 @@ test('a PipeEndpoint is an endpoint: its serving has its PipeAddress, and close 
   assert.equal(path, join(directory.path, 'net.sock'));
   assert.equal(accepted[0]?.closed, true);
   await peerClosed;
+});
+
+/** After an async step, as sshd.ts of ssh, starts a child whose stdin and stdout are the socket, and closes this process's handle of it; the child copies what it reads back, and its exit ends the connection. */
+async function copyInChild(socket: Socket) {
+  await setImmediate();
+  const child = await new Command(
+    process.execPath,
+    ['--eval', 'process.stdin.pipe(process.stdout)'],
+    { env: process.env, clock: globalThis },
+  ).start({ stdin: socket, stdout: socket, stderr: 'ignore' });
+  socket.destroy();
+  return child;
+}
+
+test('with pauseOnConnect, a child process that gets the socket after an async step reads the first bytes of the client', async () => {
+  const children: ReturnType<typeof copyInChild>[] = [];
+  const server = new Server(
+    (socket) => {
+      children.push(copyInChild(socket));
+    },
+    { pauseOnConnect: true },
+  );
+  await using serving = await server.serve(new TcpEndpoint());
+  try {
+    const socket = await client(serving.address);
+
+    socket.end('banner\n');
+
+    assert.equal(await readAll(socket), 'banner\n');
+  } finally {
+    for (const child of await Promise.all(children)) {
+      await child[Symbol.asyncDispose]();
+    }
+  }
+});
+
+test('highWaterMark is the readable and writable high-water mark of each accepted socket', async () => {
+  const accepted: Socket[] = [];
+  const server = new Server(
+    (socket) => {
+      accepted.push(socket);
+    },
+    { highWaterMark: 1 },
+  );
+  await using serving = await server.serve(new TcpEndpoint());
+  const peer = await client(serving.address);
+
+  await accepts(accepted, 1);
+
+  assert.deepEqual(
+    [accepted[0]?.readableHighWaterMark, accepted[0]?.writableHighWaterMark],
+    [1, 1],
+  );
+  peer.destroy();
 });
