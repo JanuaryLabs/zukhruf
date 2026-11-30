@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 
+import { Latency, Proxy } from '@zukhruf/chaos';
+import { Server, TcpEndpoint } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
 
 import { DockerTestbed } from '../docker/index.ts';
-import { slowProxy } from '../testing/slow-proxy.ts';
 import { Postgres, type PostgresDatabase, postgresPool } from './postgres.ts';
 
 const postgres = new Postgres({ environment: process.env });
@@ -26,24 +27,31 @@ async function exists(
 test('the disposal of a database waits until every client of its pools has closed before the drop, so no client gets the error of the drop', async () => {
   // Arrange: four idle clients of a pool that reaches the server through a proxy that forwards their goodbye 1 s late.
   await using observer = await postgres.database();
-  await using proxy = await slowProxy(observer);
+  await using proxy = new Proxy(observer, { clock: globalThis });
+  await using hop = await new Server(proxy.forward, {
+    allowHalfOpen: true,
+  }).serve(new TcpEndpoint());
   const errors: Error[] = [];
   let name: string;
   {
     await using database = await postgres.database();
     name = database.database;
-    const pool = database.pool({ host: proxy.host, port: proxy.port, max: 4 });
+    const pool = database.pool({
+      host: hop.address.address,
+      port: hop.address.port,
+      max: 4,
+    });
     pool.on('error', (error) => errors.push(error));
     const clients = await Promise.all(
       Array.from({ length: 4 }, () => pool.connect()),
     );
     for (const client of clients) client.release();
     assert.equal(
-      proxy.connections(),
+      hop.connections,
       4,
       'The pool must reach the server through the proxy',
     );
-    proxy.slowDown(1_000);
+    proxy.add(new Latency({ stream: 'upstream', latency: 1_000 }));
 
     // Act: the end of the scope disposes the database.
   }
