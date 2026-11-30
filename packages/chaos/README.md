@@ -1,6 +1,6 @@
 # @zukhruf/chaos
 
-> **In build (backlog #6078).** The API on paper was approved on 2026-11-28, and it is built as the paper shows, with `Link.signal` added on 2026-11-28 ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)); no consumer has moved yet. Each decision is an accepted ADR, and each detail that the review decided is in [Decided in the review](#decided-in-the-review).
+> **In build (backlog #6078).** The API on paper was approved on 2026-11-28, and it is built as the paper shows, with `Link.signal` added on 2026-11-28 ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)); testing's database tests, mutex's fault hops and elt's two SQL Server tests moved onto it (#6078). Each decision is an accepted ADR, and each detail that the review decided is in [Decided in the review](#decided-in-the-review).
 
 Put faults between a client of a test and a real server. A `Proxy` forwards each connection to its upstream, the real server. A `Server` of `@zukhruf/net` serves it on a free port, and the client connects to that port in place of the server's. `proxy.add(toxic)` puts a fault on one stream of each connection, also of each connection that is open: a latency, a partition, a reset, a stall after a count of bytes, a side that vanishes. The model is [Toxiproxy](https://github.com/Shopify/toxiproxy), in the process of the test ([ADR 0001](./docs/adr/0001-a-tool-package-on-net-holds-the-faults-that-a-proxy-injects-between-a-client-and-a-real-server.md)).
 
@@ -117,12 +117,12 @@ The package has no error class of its own.
 
 ## Who uses it
 
-| Consumer                                                                                 | How                                                                | Record         |
-| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | -------------- |
-| mutex subjects mariadb, mysql, postgres, sqlserver (`partitionable`)                     | `Timeout` with `timeout: 0` on both streams, in place of `proxyTo` | backlog #6078  |
-| testing database tests mariadb, mysql, postgres, sqlserver                               | `Latency` on `upstream`, in place of `slowProxy`                   | backlog #6078  |
-| mutex `sqlserver-store.vanished-holder.test.ts`                                          | `Vanish` on both streams, in place of `vanishingHop`               | mutex ADR 0035 |
-| elt `sql-server-request.test.ts`, `sql-server-source.test.ts` (later, after the release) | `StallAfter` on `downstream`, today `relay`                        | backlog #6078  |
+| Consumer                                                             | How                                                                | Record         |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------ | -------------- |
+| mutex subjects mariadb, mysql, postgres, sqlserver (`partitionable`) | `Timeout` with `timeout: 0` on both streams, in place of `proxyTo` | backlog #6078  |
+| testing database tests mariadb, mysql, postgres, sqlserver           | `Latency` on `upstream`, in place of `slowProxy`                   | backlog #6078  |
+| mutex `sqlserver-store.vanished-holder.test.ts`                      | `Vanish` on both streams, in place of `vanishingHop`               | mutex ADR 0035 |
+| elt `sql-server-request.test.ts`, `sql-server-source.test.ts`        | `StallAfter` on `downstream`, in place of `relay`                  | backlog #6078  |
 
 ## The same concepts in other systems
 
@@ -229,7 +229,9 @@ Each item is a detail that a caller sees. Ezz approved each proposal on 2026-11-
 6. **Milliseconds for each time.** Toxiproxy's `slicer` takes `delay` in microseconds, and its other toxics take milliseconds. Proposal: milliseconds for each, as `setTimeout` and the `Clock` of `@zukhruf/async`.
 7. **No `jitter` and no `toxicity` now.** Toxiproxy has both. Proposal: later, when a consumer needs one; each takes a source of random numbers as an input then.
 8. **What `StallAfter.reached` gives.** elt's `stallAfter` resolves with the bytes that the client had sent. Proposal: `Promise<void>`; a count of bytes is a fact of the connection, not of the toxic. elt's move decides it.
+   Decided 2026-11-30 by elt's move (elt 8e50f20a): `Promise<void>` holds. The tests read the bytes of each connection from its accepted `net.Socket` (`bytesWritten`, `bytesRead`), which a recording handler keeps.
 9. **The count of `StallAfter` is for each connection, and it acts on later connections too.** elt counts over all connections and lets a later connection pass. Proposal: Toxiproxy's model, one state for each link; the move of elt's two tests proves it is enough, or names the gap.
+   Decided 2026-11-30 by elt's move (elt 8e50f20a): the count for each connection is enough. A toxic added to an open connection counts from its add, so a test that must stall one later phase adds the toxic when the request it waits for arrives, and asserts the shape of the requests it measured.
 10. **npm candidates.** Probed on 2026-11-28: `toxy` and `@fetchkit/chaos-proxy` are HTTP proxies and cannot carry raw TCP, so the package builds its own proxy.
 11. **The `link.reset()` side.** Toxiproxy's `reset_peer` closes its stub ([reset_peer.go](https://github.com/Shopify/toxiproxy/blob/main/toxics/reset_peer.go)). Proposal: `resetAndDestroy()` on both sockets, so the client and the server each see `ECONNRESET`.
 12. **The class name `Proxy` hides the global `Proxy` of JavaScript** in each module that imports it. The record names it `class Proxy(upstream)`, after Toxiproxy's proxy. Proposal: keep the name, because a test file seldom uses the global `Proxy`; the other choice is `TcpProxy`, which names the transport as Go names `TCPConn`.
