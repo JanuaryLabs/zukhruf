@@ -16,17 +16,6 @@ export type PreparedRow = Readonly<Record<string, unknown>> & {
   readonly text: string;
 };
 
-// A dataloader of plain texts.
-export function createDataloaderFromTexts(
-  texts: readonly string[],
-  options: { readonly batchSize?: number } = {},
-): BatchedInput[] {
-  return collate(
-    texts.map((text) => ({ text })),
-    options.batchSize ?? 32,
-  );
-}
-
 // A document is its title and its text joined; body keeps the text. Python's
 // Dataset.map keeps the other columns of the row.
 function corpusToDict(row: CorpusRow): PreparedRow {

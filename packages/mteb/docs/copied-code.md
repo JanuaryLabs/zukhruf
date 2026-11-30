@@ -19,29 +19,3 @@ Both read a file from `.../<repository>/resolve/<revision>/<path>` of the endpoi
 Changes: `hubFile` reads a model repository, so its URL has no `datasets/` part, and its default cache folder is `~/.cache/mteb/models`. MTEB reads the tokenizer at `main`, a branch, so `hubFile` does what `hf_hub_download` does for a branch: a HEAD request gives the commit (`X-Repo-Commit`) and the content id (the `ETag`), the file stays under the commit, and `refs/main` keeps the commit. When the Hub cannot be reached, `refs/main` gives the commit and the file. `hubFile` downloads from the `Location` of the HEAD response, and it checks the bytes against the content id. `HubRepository` reads a dataset at a fixed commit, so it needs none of these.
 
 @huggingface/hub 2.17.10 cannot replace either copy. For a branch, `downloadFileToCacheDir` keeps the file under the last commit that changed the file, not under the commit of the branch (`src/lib/download-file-to-cache-dir.ts`: `const snapshotId = commitHash ?? info.lastCommit?.id ?? etag;`). It asks the Hub before it reads the cache, so it cannot load a branch without the network, and it does not check the bytes.
-
-## Test helpers in two places
-
-The golden tests of the abstract tasks keep these copies. A fix in one copy goes into the other copy, and the commit names both files.
-
-**`codePointEncoder` that gives shares.**
-
-- Places: `src/abstasks/classification.golden.test.ts` and `src/abstasks/multilabel-classification.golden.test.ts`.
-- Same: the value at k is the float32 share of the code points of the text.
-- Not counted: `embedCodePointCounts` and `codePointEncoder` in `src/testing/encoders.ts` give counts, so they have other knowledge.
-
-**`assertClose` of a number of Python.**
-
-- Places: `src/abstasks/clustering.golden.test.ts` and `src/abstasks/sts.golden.test.ts`.
-- Same: each asserts that the actual value and the Python value are numbers, and that their difference is within the tolerance, with a message that names the score and both values.
-- Differs: clustering's tolerance is relative (`tolerance * max(1, |python|)`), since the expected mutual information is a sum of large terms; sts's tolerance is absolute, since its tolerances are units in the last place of correlations, which lie in [-1, 1].
-
-**The test of the undersampling.**
-
-- Places: `src/abstasks/classification.golden.test.ts` and `src/abstasks/multilabel-classification.golden.test.ts`.
-- Same: the test compares the experiments of a task with `expected.json`.
-- Not counted: the test in `src/abstasks/regression.golden.test.ts` reads each subset of a task.
-
-## Same name, other knowledge
-
-`recordingEncoder` in `src/models/cache-wrappers/cache-wrapper.golden.test.ts` keeps its own body. It builds the encoder of a different `generate.py`, and it records the texts that reached the model, not the calls of the encoder.

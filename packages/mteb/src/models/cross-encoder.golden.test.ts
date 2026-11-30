@@ -8,10 +8,10 @@ import type { RerankingModelV4 } from '@ai-sdk/provider';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
+import { AbsTask } from '../abstasks/abstask.ts';
 import { AbsTaskRetrieval } from '../abstasks/retrieval.ts';
 import { TaskMetadata } from '../abstasks/task-metadata.ts';
 import { evaluate } from '../evaluate.ts';
-import { STSBenchmarkSTS } from '../tasks/sts/eng/sts-benchmark-sts.ts';
 import { TimingStack } from '../timing.ts';
 import { AiSdkReranker } from './ai-sdk-reranker.ts';
 import { HybridSearch } from './hybrid-wrappers.ts';
@@ -268,11 +268,38 @@ test('a cross-encoder throws on a task without candidates, as MTEB raises', asyn
   );
 });
 
-// AbsTask.evaluate checks the model before it loads the data, so the task
-// reaches no network.
-test('a cross-encoder on a task that is not a retrieval task throws the TypeError of MTEB', async () => {
+// A task of a user that keeps the default of AbsTask: no cross-encoders.
+// AbsTask.evaluate checks the model before it loads the data, so neither
+// method runs.
+class EncoderOnlyTask extends AbsTask {
+  constructor() {
+    super({
+      metadata: new TaskMetadata({
+        name: 'EncoderOnlyTask',
+        description: 'A task of a user that takes only encoders.',
+        dataset: { path: join(FIXTURE, 'dataset'), revision: '1' },
+        type: 'STS',
+        category: 't2t',
+        modalities: ['text'],
+        evalSplits: ['test'],
+        evalLangs: ['eng-Latn'],
+        mainScore: 'cosine_spearman',
+      }),
+    });
+  }
+
+  protected override loadSplits(): never {
+    throw new Error('The model check comes before the data.');
+  }
+
+  protected override evaluateSubset(): never {
+    throw new Error('The model check comes before the data.');
+  }
+}
+
+test('a cross-encoder on a task that does not support cross-encoders throws the TypeError of MTEB', async () => {
   await assert.rejects(
-    new STSBenchmarkSTS().evaluate(
+    new EncoderOnlyTask().evaluate(
       noRerankingBaseline.loadModel(),
       'test',
       null,
@@ -282,7 +309,7 @@ test('a cross-encoder on a task that is not a retrieval task throws the TypeErro
       },
     ),
     new TypeError(
-      'Model mteb/baseline-no-reranking is a CrossEncoder, but this task STSBenchmark does not support CrossEncoders. Please use a Encoder model instead.',
+      'Model mteb/baseline-no-reranking is a CrossEncoder, but this task EncoderOnlyTask does not support CrossEncoders. Please use a Encoder model instead.',
     ),
   );
 });

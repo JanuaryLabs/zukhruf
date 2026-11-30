@@ -6,7 +6,9 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 
 ## Use it
 
-This package has the retrieval, reranking, pair classification, STS, clustering, classification, multilabel classification and regression tasks, for text. MTEB's tasks ArguAna, SCIDOCS, SprintDuplicateQuestions, STSBenchmark, BiorxivClusteringS2S, BiorxivClusteringS2S.v2, Banking77Classification, Banking77Classification.v2, KorHateSpeechMLClassification, RuSciBenchCitedCountRegression and RuSciBenchYearPublRegression are ported, with their datasets from the HuggingFace Hub, and so are the models EmbeddingGemma 2 and Qwen3-Embedding with the prompts of MTEB, and the cross-encoders BGE-Reranker-v2-m3, Jina-Reranker-v2, the ms-marco cross-encoders and Qwen3-Reranker. A task of your own keeps its dataset in a folder on disk, and its metadata names that folder as the dataset path.
+This package has the retrieval and reranking tasks, for text. MTEB's tasks ArguAna and SCIDOCS are ported, with their datasets from the HuggingFace Hub, and so are the models EmbeddingGemma 2 and Qwen3-Embedding with the prompts of MTEB, and the cross-encoders BGE-Reranker-v2-m3, Jina-Reranker-v2, the ms-marco cross-encoders and Qwen3-Reranker. A task of your own keeps its dataset in a folder on disk, and its metadata names that folder as the dataset path.
+
+For the pair classification, STS, clustering, classification, multilabel classification and regression tasks, use Python MTEB 2.26.28. Commit 7da1ff6f of this repository holds their TypeScript ports ([ADR 0003](./docs/adr/0003-the-package-keeps-the-retrieval-and-reranking-tasks-only.md)).
 
 The package is private: it is not on npm. A project of this workspace names it in the dependencies of its `package.json`, with `ai`, and npm links the workspace package:
 
@@ -306,92 +308,6 @@ The server applies the activation and the precision of the model, so the scores 
 The cross-encoder sends one pair in each call, and it sends the calls one after the other, as MTEB does. A server that gets calls at the same time scores them in one batch, and a batch changes the scores. Thus a task with 100 queries and 20 top ranked documents for each query makes 2,000 calls. The cross-encoder gives every top ranked document a score, so `topK` of the task has no effect. A response without exactly one score stops the evaluation with an error.
 
 `HybridSearch` takes a cross-encoder as one of its models.
-
-## Classify pairs of texts
-
-In a pair classification task, each row of a split is a pair: two texts and a label. The label is 1 when the texts are similar, and 0 when they are not. The task gives each pair five scores: the cosine similarity, the Euclidean distance, the Manhattan distance, the similarity of the model and the dot product. For each score, it finds the threshold with the best accuracy and the threshold with the best F1, and it calculates the average precision. The main score of MTEB's pair classification tasks is `max_ap`, the best average precision of the five scores.
-
-```ts
-import { SprintDuplicateQuestionsPC, evaluate } from '@zukhruf/mteb';
-
-const result = await evaluate(encoder, new SprintDuplicateQuestionsPC(), {
-  clock: globalThis,
-});
-```
-
-A task of your own extends `AbsTaskPairClassification`. Its dataset has the columns `sentence1`, `sentence2` and `labels`. For other column names, set `input1ColumnName`, `input2ColumnName` and `labelColumnName`, or change the names with `renameColumn` in `datasetTransform`.
-
-## Score the similarity of two texts
-
-In an STS (semantic textual similarity) task, each row of a split is a pair: two texts and a gold score. The gold score tells how similar the texts are, from `minScore` to `maxScore` (by default 0 to 5). The task gives each pair four scores: the cosine similarity, the negative Manhattan distance, the negative Euclidean distance and the similarity of the model. For each score, it calculates the Pearson and the Spearman correlation with the gold scores. The main score of MTEB's STS tasks is `cosine_spearman`.
-
-```ts
-import { STSBenchmarkSTS, evaluate } from '@zukhruf/mteb';
-
-const result = await evaluate(encoder, new STSBenchmarkSTS(), {
-  clock: globalThis,
-});
-```
-
-A task of your own extends `AbsTaskSTS`. Its dataset has the columns `sentence1`, `sentence2` and `score`. For other text columns, set `columnNames`. For another range of gold scores, set `minScore` and `maxScore`.
-
-## Cluster texts
-
-In a clustering task, each row of a split is a text and its label. The task embeds a sample of the texts. Then it clusters the embeddings with k-means (`MiniBatchKMeans` of scikit-learn), and compares the clusters with the labels. The V-measure is 1 when each cluster holds the texts of one label only and each label is in one cluster only. `AbsTaskClustering` (MTEB's v2 tasks) embeds 4% of the split, and clusters 10 samples of 16384 embeddings. Its main score is `v_measure`, the mean V-measure of the 10 samples. `ami` is the mean adjusted mutual information. When a text has a list of labels, one for each level of a hierarchy, the task scores each level.
-
-```ts
-import { BiorxivClusteringS2SFast, evaluate } from '@zukhruf/mteb';
-
-const result = await evaluate(encoder, new BiorxivClusteringS2SFast(), {
-  clock: globalThis,
-});
-```
-
-A task of your own extends `AbsTaskClustering`. Its dataset has the columns `sentences` and `labels`. For other columns, set `inputColumnName` and `labelColumnName`. To embed another part of the split, set `maxFractionOfDocumentsToEmbed` or `maxDocumentToEmbed`. `nClusters` sets the number of samples to cluster, and `maxDocumentsPerCluster` the size of each sample. `AbsTaskClusteringLegacy` is MTEB's older form: each row is a set of texts with a list of labels, and the task clusters each set.
-
-## Classify texts
-
-In a classification task, each row of a split is a text and its label. The task trains a classifier (`LogisticRegression` of scikit-learn) on the embeddings of 8 training rows of each label. Then the classifier predicts the label of each row of the evaluation split. The task does this 10 times, with other training rows each time, and gives the mean of the scores. The scores are the accuracy, and the F1, precision and recall with the macro and the weighted average. For two labels, the task also gives the average precision (`ap`). The main score of Banking77Classification is `accuracy`.
-
-```ts
-import { Banking77ClassificationV2, evaluate } from '@zukhruf/mteb';
-
-const result = await evaluate(encoder, new Banking77ClassificationV2(), {
-  clock: globalThis,
-});
-```
-
-A task of your own extends `AbsTaskClassification`. Its dataset has a `train` split and the columns `text` and `label`. For other columns, set `inputColumnName` and `labelColumnName`. For another training split, set `trainSplit`. `samplesPerLabel` sets the number of training rows of each label, and `nExperiments` the number of experiments.
-
-## Give each text a set of labels
-
-In a multilabel classification task, each row of a split is a text and its label set: a list of zero or more labels. The task selects training rows in a random order until each label has 8 rows. Then it trains a classifier (`KNeighborsClassifier` of scikit-learn, with 5 neighbours) on their embeddings, and the classifier predicts the label set of each row of the evaluation split. An evaluation split of more than 3000 rows keeps 3000 rows, with the same mix of labels. The task does this 10 times, with other training rows each time, and gives the mean of the scores. The scores are the accuracy (the share of rows with all labels right), the label ranking average precision (`lrap`), the F1 with the macro average, and the Hamming score (`hamming`: the labels that the prediction and the row share, divided by the labels that one of them has). The main score of KorHateSpeechMLClassification is `accuracy`.
-
-```ts
-import { KorHateSpeechMLClassification, evaluate } from '@zukhruf/mteb';
-
-const result = await evaluate(encoder, new KorHateSpeechMLClassification(), {
-  clock: globalThis,
-});
-```
-
-A task of your own extends `AbsTaskMultilabelClassification`. Its dataset has a `train` split, a column `text` and a column `label` with a list of labels in each row. The fields of a classification task set the columns, the training split, the rows of each label and the number of experiments. `maxEvalSamples` sets the largest evaluation split, and `null` keeps the whole split.
-
-## Predict a number from a text
-
-In a regression task, each row of a split is a text and its value: a number. The task trains a linear model (`LinearRegression` of scikit-learn) on the embeddings of the training rows. Then the model predicts the value of each row of the evaluation split. When the training split has more than 2048 rows, the task keeps 2048 of them, with the same share of each tenth of the values. The task does this 10 times, with other training rows each time, and gives the mean of the scores. The scores are the mean squared error (`mse`), the mean absolute error (`mae`), the coefficient of determination (`r2`), Kendall's tau (`kendalltau`) and the square root of `mse` (`rmse`). The main score of the RuSciBench tasks is `kendalltau`.
-
-```ts
-import { RuSciBenchCitedCountRegression, evaluate } from '@zukhruf/mteb';
-
-const result = await evaluate(encoder, new RuSciBenchCitedCountRegression(), {
-  clock: globalThis,
-});
-```
-
-A task of your own extends `AbsTaskRegression`. Its dataset has a `train` split and the columns `text` and `value`. The fields of a classification task set the columns, the training split and the number of experiments. `nSamples` sets the largest number of training rows of an experiment.
-
-The linear model can predict values that differ from MTEB's in their last float32 bits, so `mse`, `mae`, `r2` and `rmse` can differ from MTEB's in their last bits (by less than 1e-5 of their size on the data of the tests). When the embeddings have as many dimensions as the training split has rows, or more, the model of MTEB depends on the LAPACK library, and the scores of this package can differ more. See [docs/ported-from-mteb.md](./docs/ported-from-mteb.md).
 
 ## Compare models on MTEB's tasks
 
@@ -747,21 +663,6 @@ export {
   type MTEBModels,
   AbsTaskRetrieval,
   type RetrievalSplitData,
-  AbsTaskPairClassification,
-  type PairClassificationMetrics,
-  AbsTaskSTS,
-  type STSMetrics,
-  AbsTaskClustering,
-  AbsTaskClusteringLegacy,
-  AbsTaskClassification,
-  type ClassificationMetrics,
-  type Undersampling,
-  AbsTaskMultilabelClassification,
-  type MultilabelClassificationMetrics,
-  type MultilabelClassifierModel,
-  type MultilabelUndersampling,
-  AbsTaskRegression,
-  type RegressionMetrics,
   RetrievalDatasetLoader,
 }; // tasks
 export {
@@ -800,14 +701,6 @@ export {
   loadDataset,
   renameColumn,
 }; // datasets
-export {
-  type PairClassificationDistances,
-  type STSEvaluatorScores,
-  type ClassifierModel,
-  type RegressorModel,
-  type ClassLabel,
-  type LabelIndicator,
-}; // evaluators
 export { LoadExperimentEnum, type LoadExperimentName, ResultCache }; // result cache
 export {
   AbsEncoder,
@@ -919,19 +812,7 @@ export {
   TaskResult,
 }; // results and tables
 export { cosSim, dotScore, type PhaseTiming, TimingStack }; // similarity functions and timings
-export {
-  ArguAna,
-  SCIDOCS,
-  SprintDuplicateQuestionsPC,
-  STSBenchmarkSTS,
-  BiorxivClusteringS2S,
-  BiorxivClusteringS2SFast,
-  Banking77Classification,
-  Banking77ClassificationV2,
-  RuSciBenchCitedCountRegression,
-  RuSciBenchYearPublRegression,
-  KorHateSpeechMLClassification,
-}; // ported tasks
+export { ArguAna, SCIDOCS }; // ported tasks
 export {
   type HFSubset,
   type SplitName,
@@ -1020,6 +901,7 @@ export { type ModelScores, type ReportData, type SplitReport };
 
 - [ADR 0001](./docs/adr/0001-the-package-is-a-port-of-mteb.md): the package is a port of MTEB.
 - [ADR 0002](./docs/adr/0002-the-package-is-private-and-is-reached-through-a-workspace-path.md): the package is private and is reached through a workspace path.
+- [ADR 0003](./docs/adr/0003-the-package-keeps-the-retrieval-and-reranking-tasks-only.md): the package keeps the retrieval and reranking tasks only.
 
 **Port**: [Ported from MTEB](./docs/ported-from-mteb.md) names the Python source module of each TypeScript module, and gives the differences from MTEB.
 

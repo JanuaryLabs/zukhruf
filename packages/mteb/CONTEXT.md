@@ -24,30 +24,6 @@ _Avoid_: Labels, answers, ground truth
 The candidates of each query in a reranking task. The model ranks only these documents.
 _Avoid_: Shortlist, candidates list
 
-**Pair**:
-Two inputs and a label in a pair classification task. The label is 1 when the two inputs are similar, and 0 when they are not. The task gives each pair five scores and measures how well a threshold on each score separates the labels. In an STS task, a pair has two inputs and a gold score. In a reranking task, a pair is a query and one of its top ranked documents, and a cross-encoder gives it a score.
-_Avoid_: Sample, example, couple
-
-**Gold score**:
-The similarity of the two inputs of a pair in an STS task, from human annotators. It is a number from the minimum score to the maximum score of the task (0 to 5 for STSBenchmark). The task scales each gold score to 0 to 1, and calculates the Pearson and Spearman correlations of the gold scores with each score of the pairs.
-_Avoid_: Label, target, ground truth
-
-**Cluster**:
-A group of inputs that k-means makes in a clustering task. Each input has a label, or a list of labels for the levels of a hierarchy. The V-measure compares the clusters with the labels. It is 1 when each cluster holds the inputs of one label only and each label is in one cluster only.
-_Avoid_: Group, class (the label of an input)
-
-**Label**:
-The class of an input in a classification task: an int or a string. The task trains a classifier on the embeddings of some inputs of each label. Then the classifier predicts the label of each input of the evaluation split, and the metrics compare the predictions with the labels.
-_Avoid_: Category, target, ground truth
-
-**Label set**:
-The labels of an input in a multilabel classification task: a list of zero or more labels. The classifier predicts a label set for each input of the evaluation split.
-_Avoid_: Tags, multi-label target
-
-**Value**:
-The number of an input in a regression task, such as the citations of an article. The task trains a linear model on the embeddings of the training inputs. Then the model predicts the value of each input of the evaluation split, and the scores compare the predictions with the values.
-_Avoid_: Label, target, score (a score is a number of a result)
-
 **Encoder**:
 The model wrapper that gives one embedding for each input. `AiSdkEncoder` is an encoder over an AI SDK embedding model.
 _Avoid_: Embedder, model (for the wrapper)
