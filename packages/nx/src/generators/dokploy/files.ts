@@ -488,6 +488,11 @@ env:
 jobs:
   ci:
     runs-on: ubuntu-latest
+    # On a push to main, the read-write token of the shared Nx cache, which only
+    # main may use. deployment: false reads its secret without a deployment record.
+    environment:
+      name: \${{ github.event_name == 'push' && 'nx-cache' || '' }}
+      deployment: false
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -506,6 +511,9 @@ jobs:
 
       - name: Set up the workspace
         uses: JanuaryLabs/zukhruf/.github/actions/setup-workspace@main
+        with:
+          nx-cache-server: \${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
+          nx-cache-token: \${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN }}
 
       # Before the first green run, everything counts as changed.
       - name: Find what changed

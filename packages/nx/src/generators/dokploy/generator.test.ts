@@ -604,6 +604,16 @@ test('a new CI workflow checks the infra project with OpenTofu and audits the wo
   assert.match(ci, /uses: zizmorcore\/zizmor-action@v0\.8\.1/);
   assert.match(
     ci,
+    /\n {2}ci:\n {4}runs-on: ubuntu-latest\n(?: {4}#.*\n)* {4}environment:\n {6}name: \$\{\{ github\.event_name == 'push' && 'nx-cache' \|\| '' \}\}\n {6}deployment: false\n {4}steps:\n/,
+  );
+  assert.match(
+    ci,
+    /uses: JanuaryLabs\/zukhruf\/\.github\/actions\/setup-workspace@main\n {8}with:\n {10}nx-cache-server: \$\{\{ vars\.NX_SELF_HOSTED_REMOTE_CACHE_SERVER \}\}\n {10}nx-cache-token: \$\{\{ secrets\.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN \}\}\n/,
+  );
+  // The deploy's gate job runs no Nx task, so the deploy reads no cache.
+  assert.doesNotMatch(read(tree, '.github/workflows/deploy.yml'), /nx-cache/);
+  assert.match(
+    ci,
     /wait: tofu\n[\s\S]*npx nx affected -t lint typecheck test build\n/,
   );
 });
