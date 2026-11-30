@@ -4,9 +4,11 @@ import { test } from 'node:test';
 
 import mariadb, { SqlError } from 'mariadb';
 
+import { Latency, Proxy } from '@zukhruf/chaos';
+import { Server, TcpEndpoint } from '@zukhruf/net';
+
 import { waitFor } from '../async/wait-for.ts';
 import { DockerTestbed } from '../docker/index.ts';
-import { slowProxy } from '../testing/slow-proxy.ts';
 import { Mariadb, type MariadbDatabase, mariadbPool } from './mariadb.ts';
 
 const docker = new DockerTestbed({ environment: process.env });
@@ -88,18 +90,24 @@ async function untilItWaits(
 test('the disposal of a database waits until the server has ended each connection that is still checked out, and then drops the database', async (t) => {
   // Arrange: a leaked connection waits for a lock, through a proxy that forwards what clients send 1 s late.
   await using observer = await mariadbServer.database();
-  await using proxy = await slowProxy(observer);
+  await using proxy = new Proxy(observer, { clock: globalThis });
+  await using hop = await new Server(proxy.forward, {
+    allowHalfOpen: true,
+  }).serve(new TcpEndpoint());
   const lock = randomUUID();
   await using holder = await observer.pool().getConnection();
   await holder.query('SELECT GET_LOCK(?, 0)', [lock]);
   const database = await mariadbServer.database();
   // The kill connects through the proxy too, so its handshake takes seconds.
-  const pool = database.pool({ host: proxy.host, port: proxy.port });
+  const pool = database.pool({
+    host: hop.address.address,
+    port: hop.address.port,
+  });
   const waiter = await pool.getConnection();
   const leaked = waiter.query('SELECT GET_LOCK(?, 600)', [lock]);
   leaked.catch(() => undefined);
   await untilItWaits(observer, waiter.threadId, t.signal);
-  proxy.slowDown(1_000);
+  proxy.add(new Latency({ stream: 'upstream', latency: 1_000 }));
 
   // Act
   const disposal = database.cleanup();
@@ -150,9 +158,15 @@ test('the disposal of a MariaDB database ends the connections that are still che
 test('a pool of a MariaDB database connects through a link whose handshake takes longer than 1 s', async () => {
   // Arrange: the proxy forwards what the client sends 1.5 s late, as a slow link to an ssh:// engine does.
   await using database = await mariadbServer.database();
-  await using proxy = await slowProxy(database);
-  proxy.slowDown(1_500);
-  const pool = database.pool({ host: proxy.host, port: proxy.port });
+  await using proxy = new Proxy(database, { clock: globalThis });
+  await using hop = await new Server(proxy.forward, {
+    allowHalfOpen: true,
+  }).serve(new TcpEndpoint());
+  proxy.add(new Latency({ stream: 'upstream', latency: 1_500 }));
+  const pool = database.pool({
+    host: hop.address.address,
+    port: hop.address.port,
+  });
 
   // Act
   const [row] = await pool.query('SELECT 1 AS one');
@@ -164,11 +178,14 @@ test('a pool of a MariaDB database connects through a link whose handshake takes
 test('a MariaDB pool whose options set connectTimeout gives up after that time', async () => {
   // Arrange
   await using database = await mariadbServer.database();
-  await using proxy = await slowProxy(database);
-  proxy.slowDown(1_500);
+  await using proxy = new Proxy(database, { clock: globalThis });
+  await using hop = await new Server(proxy.forward, {
+    allowHalfOpen: true,
+  }).serve(new TcpEndpoint());
+  proxy.add(new Latency({ stream: 'upstream', latency: 1_500 }));
   const pool = database.pool({
-    host: proxy.host,
-    port: proxy.port,
+    host: hop.address.address,
+    port: hop.address.port,
     connectTimeout: 500,
     acquireTimeout: 1_000,
   });

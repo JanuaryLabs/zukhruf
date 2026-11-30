@@ -3,8 +3,10 @@ import { test } from 'node:test';
 
 import type sql from 'mssql';
 
+import { Latency, Proxy } from '@zukhruf/chaos';
+import { Server, TcpEndpoint } from '@zukhruf/net';
+
 import { waitFor } from '../async/wait-for.ts';
-import { slowProxy } from '../testing/slow-proxy.ts';
 import { SqlServer, type SqlServerDatabase } from './sqlserver.ts';
 
 const sqlServer = new SqlServer({ environment: process.env });
@@ -48,25 +50,33 @@ const busy = (pool: sql.ConnectionPool, count: number) =>
 test('the disposal of a SQL Server database closes every connection of its pools before the drop, so no connection gets the error of the drop', async () => {
   // Arrange: four idle connections of a pool that reaches the server through a proxy that forwards their goodbye 1 s late.
   await using observer = await sqlServer.database();
-  await using proxy = await slowProxy(observer);
+  await using proxy = new Proxy(observer, { clock: globalThis });
+  let accepted = 0;
+  await using hop = await new Server(
+    (socket) => {
+      accepted += 1;
+      proxy.forward(socket);
+    },
+    { allowHalfOpen: true },
+  ).serve(new TcpEndpoint());
   let name: string;
   let watched: ReturnType<typeof watch>;
   {
     await using database = await sqlServer.database();
     name = database.database;
     const pool = await database.pool({
-      server: proxy.host,
-      port: proxy.port,
+      server: hop.address.address,
+      port: hop.address.port,
       pool: { max: 4 },
     });
     watched = watch(pool);
     await busy(pool, 4);
     assert.equal(
-      proxy.connections(),
+      accepted,
       5,
       'The pool must reach the server through the proxy: the probe of connect() and four connections',
     );
-    proxy.slowDown(1_000);
+    proxy.add(new Latency({ stream: 'upstream', latency: 1_000 }));
 
     // Act: the end of the scope disposes the database.
   }

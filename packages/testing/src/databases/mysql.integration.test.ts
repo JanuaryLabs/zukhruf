@@ -5,9 +5,11 @@ import { test } from 'node:test';
 
 import mysql, { type RowDataPacket } from 'mysql2/promise';
 
+import { Latency, Proxy } from '@zukhruf/chaos';
+import { Server, TcpEndpoint } from '@zukhruf/net';
+
 import { waitFor } from '../async/wait-for.ts';
 import { DockerTestbed } from '../docker/index.ts';
-import { slowProxy } from '../testing/slow-proxy.ts';
 import { Mysql, type MysqlDatabase, mysqlPool } from './mysql.ts';
 
 const docker = new DockerTestbed({ environment: process.env });
@@ -64,14 +66,17 @@ async function serverState(observer: MysqlDatabase, name: string) {
 test('the disposal of a database waits until the server has closed every connection of its pools, and then drops the database', async () => {
   // Arrange: four idle connections of a pool that reaches the server through a proxy that forwards their Quit 1 s late.
   await using observer = await mysqlServer.database();
-  await using proxy = await slowProxy(observer);
+  await using proxy = new Proxy(observer, { clock: globalThis });
+  await using hop = await new Server(proxy.forward, {
+    allowHalfOpen: true,
+  }).serve(new TcpEndpoint());
   let name: string;
   {
     await using database = await mysqlServer.database();
     name = database.database;
     const pool = database.pool({
-      host: proxy.host,
-      port: proxy.port,
+      host: hop.address.address,
+      port: hop.address.port,
       connectionLimit: 4,
     });
     const connections = await Promise.all(
@@ -79,11 +84,11 @@ test('the disposal of a database waits until the server has closed every connect
     );
     for (const connection of connections) connection.release();
     assert.equal(
-      proxy.connections(),
+      hop.connections,
       4,
       'The pool must reach the server through the proxy',
     );
-    proxy.slowDown(1_000);
+    proxy.add(new Latency({ stream: 'upstream', latency: 1_000 }));
 
     // Act: the end of the scope disposes the database.
   }

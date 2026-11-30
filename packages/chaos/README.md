@@ -120,7 +120,7 @@ The package has no error class of its own.
 | Consumer                                                                                 | How                                                          | Record         |
 | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------ | -------------- |
 | mutex subjects mariadb, mysql, postgres, sqlserver (`partitionable`)                     | `Timeout` with `timeout: 0` on both streams, today `proxyTo` | backlog #6078  |
-| testing database tests mariadb, mysql, postgres, sqlserver                               | `Latency` on `upstream`, today `slowProxy`                   | backlog #6078  |
+| testing database tests mariadb, mysql, postgres, sqlserver                               | `Latency` on `upstream`, in place of `slowProxy`             | backlog #6078  |
 | mutex `sqlserver-store.vanished-holder.test.ts`                                          | `Vanish` on both streams, today `vanishingHop`               | mutex ADR 0035 |
 | elt `sql-server-request.test.ts`, `sql-server-source.test.ts` (later, after the release) | `StallAfter` on `downstream`, today `relay`                  | backlog #6078  |
 

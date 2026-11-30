@@ -28,6 +28,9 @@
     },
     {
       "path": "../net/tsconfig.lib.json"
+    },
+    {
+      "path": "../chaos/tsconfig.lib.json"
     }
   ]
 }
