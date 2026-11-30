@@ -5,24 +5,33 @@ import { join, relative, sep } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { test as parameterized } from '@zukhruf/parameterized-test';
 
+import type { EmissionsData } from './codecarbon-output.ts';
 import {
   type CloudDetails,
   ConstantCpu,
+  type GeoMetadata,
+  type Place,
   RAPLFile,
   cloudEmissions,
+  cloudGeography,
   cloudMetadataFrom,
   cpuPowerFromRegistry,
   cpuPowerTable,
+  emissionsData,
   energyFromPowerAndTime,
   energyFromUjoules,
+  geoFromGeoJsAnswer,
   geoMetadata,
   impactTable,
   powerFromWatts,
   powermetricsPower,
   privateInfraEmissions,
+  ramPower,
   tdpOf,
 } from './codecarbon.ts';
+import { platformOf } from './python-platform.ts';
 
 // fixtures/codecarbon/expected.json holds what codecarbon 2.8.4 gave for
 // fixed inputs: the sha256 of its data files, the tables that pandas reads,
@@ -68,12 +77,95 @@ const expected: {
     readonly number[],
   ])[];
   readonly powermetrics: readonly (readonly [string, Value, Value])[];
+  readonly rapl_power: readonly number[];
+  readonly ram_power: readonly (readonly [number, number])[];
+  readonly geojs: readonly (readonly [
+    unknown,
+    { readonly value: PythonGeo } | { readonly backup: PythonGeo },
+  ])[];
+  readonly cloud_geography: readonly (readonly [
+    string,
+    (
+      | {
+          readonly value: {
+            readonly country_name: string;
+            readonly country_iso_code: string;
+            readonly region: string | null;
+          };
+        }
+      | { readonly error: string; readonly message: string }
+    ),
+  ])[];
+  readonly platforms: readonly (readonly [
+    readonly [string, string, string, string, string, string],
+    string,
+  ])[];
+  readonly emissions_data: readonly (readonly [
+    DataCase,
+    (
+      | { readonly value: EmissionsData }
+      | { readonly error: string; readonly message: string }
+    ),
+  ])[];
 } = JSON.parse(
   readFileSync(
     join(import.meta.dirname, 'fixtures/codecarbon/expected.json'),
     'utf8',
   ),
 );
+
+type PythonGeo = {
+  readonly country_iso_code: string;
+  readonly country_name: string;
+  readonly region: string;
+  readonly latitude: number;
+  readonly longitude: number;
+  readonly country_2letter_iso_code: string | null;
+};
+
+// The state of a tracker that _prepare_emissions_data reads, in Python's
+// names: energies in kWh, powers in kW.
+type DataCase = {
+  readonly now: readonly [number, number, number, number, number, number];
+  readonly start: number;
+  readonly perf: number;
+  readonly project: string;
+  readonly run_id: string;
+  readonly experiment_id: string;
+  readonly totals: {
+    readonly energy: number;
+    readonly cpu_energy: number;
+    readonly gpu_energy: number;
+    readonly ram_energy: number;
+    readonly cpu_power: number;
+    readonly gpu_power: number;
+    readonly ram_power: number;
+  };
+  readonly geo: PythonGeo | null;
+  readonly cloud: string | null;
+  readonly conf: {
+    readonly os: string;
+    readonly python_version: string;
+    readonly codecarbon_version: string;
+    readonly cpu_count: number;
+    readonly cpu_model: string;
+    readonly gpu_count: number | null;
+    readonly gpu_model: string | null;
+    readonly ram_total_size: number;
+    readonly tracking_mode: 'machine' | 'process';
+  };
+};
+
+function geoOf(python: PythonGeo): GeoMetadata {
+  return {
+    countryIsoCode: python.country_iso_code,
+    countryName: python.country_name,
+    region: python.region,
+    latitude: python.latitude,
+    longitude: python.longitude,
+    country2letterIsoCode: python.country_2letter_iso_code,
+  };
+}
 
 // The JavaScript error of each Python exception.
 const ERRORS: Readonly<Record<string, ErrorConstructor>> = {
@@ -165,7 +257,17 @@ test('the emissions of each country and each region of the USA and Canada are th
   assert.ok(expected.private_infra.length > 213);
   for (const [iso, region, emissions] of expected.private_infra)
     assert.equal(
-      privateInfraEmissions(expected.kwh, geoMetadata(iso, region)),
+      privateInfraEmissions(
+        expected.kwh,
+        geoMetadata({
+          countryIsoCode: iso,
+          countryName: '',
+          region,
+          latitude: 0,
+          longitude: 0,
+          country2letterIsoCode: null,
+        }),
+      ),
       emissions,
       `${iso} ${region}`,
     );
@@ -227,10 +329,11 @@ test('the TDP and the CPU power of model strings are those of codecarbon', () =>
   }
 });
 
-test('a RAPL file gives the energy of codecarbon for each reading, also when its counter wraps', async () => {
+test('a RAPL file gives the energy and the power of codecarbon for each reading, also when its counter wraps', async () => {
   await using folder = await new TemporaryFiles().directory('codecarbon-rapl-');
   const energy = join(folder.path, 'energy_uj');
   const maxEnergy = join(folder.path, 'max_energy_range_uj');
+  const watts: number[] = [];
   for (const [maxText, [startText, ...readings], kWh] of expected.rapl) {
     writeFileSync(maxEnergy, maxText);
     writeFileSync(energy, startText ?? '');
@@ -239,12 +342,14 @@ test('a RAPL file gives the energy of codecarbon for each reading, also when its
 
     const deltas = readings.map((reading) => {
       writeFileSync(energy, reading);
-      file.delta();
+      file.delta(1);
+      watts.push(file.power * 1000);
       return file.energyDelta;
     });
 
     assert.deepEqual(deltas, kWh, `${startText} then ${readings.join(', ')}`);
   }
+  assert.deepEqual(watts, expected.rapl_power);
 });
 
 test('a powermetrics log gives the mean CPU and GPU power of codecarbon', () => {
@@ -255,3 +360,93 @@ test('a powermetrics log gives the mean CPU and GPU power of codecarbon', () => 
       log,
     );
 });
+
+test('the power of RAM is the power of codecarbon for each total memory', () => {
+  assert.deepEqual(
+    expected.ram_power.map(([gb]) => [gb, ramPower(gb)]),
+    expected.ram_power,
+  );
+});
+
+void parameterized.each(expected.geojs, ([answer, wanted]) =>
+  test(`a geojs answer gives the GeoMetadata of codecarbon, or sends it to the backup: ${JSON.stringify(answer)}`, () => {
+    if ('backup' in wanted) assert.throws(() => geoFromGeoJsAnswer(answer));
+    else assert.deepEqual(geoFromGeoJsAnswer(answer), geoOf(wanted.value));
+  }),
+);
+
+test('the country name, ISO code and region of each GCP region are those of codecarbon, and a region the table lacks throws', () => {
+  assert.ok(expected.cloud_geography.length > 40);
+  for (const [region, wanted] of expected.cloud_geography) {
+    const cloud = { provider: 'gcp', region } as const;
+    if ('error' in wanted)
+      assert.throws(() => cloudGeography(cloud), {
+        name: 'RangeError',
+        message: wanted.message,
+      });
+    else
+      assert.deepEqual(
+        cloudGeography(cloud),
+        {
+          countryName: wanted.value.country_name,
+          countryIsoCode: wanted.value.country_iso_code,
+          region: wanted.value.region,
+        },
+        region,
+      );
+  }
+});
+
+void parameterized.each(expected.platforms, ([facts, wanted]) =>
+  test(`platform.platform() of ${facts.join(' ')} is ${wanted}`, () => {
+    const [system, release, machine, processor, macRelease, libc] = facts;
+    assert.equal(
+      platformOf({ system, release, machine, processor, macRelease, libc }),
+      wanted,
+    );
+  }),
+);
+
+function placeOf(run: DataCase): Place {
+  if (run.geo !== null) return { geo: geoOf(run.geo) };
+  assert.ok(run.cloud !== null);
+  return { cloud: { provider: 'gcp', region: run.cloud } };
+}
+
+void parameterized.each(expected.emissions_data, ([run, wanted]) =>
+  test(`the EmissionsData of a run is the one of codecarbon's _prepare_emissions_data: ${run.geo?.country_iso_code ?? run.cloud ?? ''}, ${run.perf - run.start} s`, () => {
+    const [year, month, day, hours, minutes, seconds] = run.now;
+    const build = () =>
+      emissionsData({
+        now: new Date(year, month - 1, day, hours, minutes, seconds),
+        duration: run.perf - run.start,
+        projectName: run.project,
+        runId: run.run_id,
+        experimentId: run.experiment_id,
+        totals: {
+          energy: run.totals.energy,
+          cpuEnergy: run.totals.cpu_energy,
+          gpuEnergy: run.totals.gpu_energy,
+          ramEnergy: run.totals.ram_energy,
+          cpuPower: run.totals.cpu_power,
+          gpuPower: run.totals.gpu_power,
+          ramPower: run.totals.ram_power,
+        },
+        place: placeOf(run),
+        conf: {
+          os: run.conf.os,
+          pythonVersion: run.conf.python_version,
+          codecarbonVersion: run.conf.codecarbon_version,
+          cpuCount: run.conf.cpu_count,
+          cpuModel: run.conf.cpu_model,
+          gpuCount: run.conf.gpu_count,
+          gpuModel: run.conf.gpu_model,
+          ramTotalSize: run.conf.ram_total_size,
+          trackingMode: run.conf.tracking_mode,
+        },
+      });
+    if ('error' in wanted)
+      assert.throws(build, { name: 'RangeError', message: wanted.message });
+    else assert.deepEqual(build(), wanted.value);
+  }),
+);

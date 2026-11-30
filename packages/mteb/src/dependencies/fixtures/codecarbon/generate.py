@@ -11,7 +11,10 @@
 # region of the USA and Canada and each GCP region, the CPU region of a GCP
 # zone and the cloud of each metadata answer, the TDP of each name of the CPU
 # table and of CPU model strings, the readings of RAPL files and the power that
-# powermetrics logs give. No call goes to the network, to sudo or to the lock.
+# powermetrics logs give, the power of RAM, the GeoMetadata of geojs answers,
+# the country and region of each GCP region, platform.platform() of uname
+# facts, and the EmissionsData that _prepare_emissions_data builds from fixed
+# tracker state. No call goes to the network, to sudo or to the lock.
 # Never edit expected.json by hand: run this script again.
 import hashlib
 import importlib.metadata
@@ -40,6 +43,8 @@ from codecarbon.core.emissions import Emissions  # noqa: E402
 from codecarbon.core.powermetrics import ApplePowermetrics  # noqa: E402
 from codecarbon.core.rapl import RAPLFile  # noqa: E402
 from codecarbon.core.units import Energy, Power, Time  # noqa: E402
+from codecarbon import emissions_tracker  # noqa: E402
+from codecarbon.emissions_tracker import EmissionsTracker  # noqa: E402
 from codecarbon.external import geography  # noqa: E402
 from codecarbon.external.geography import CloudMetadata, GeoMetadata  # noqa: E402
 from codecarbon.external.hardware import CPU, RAM  # noqa: E402
@@ -218,6 +223,7 @@ RAPL_CASES = [
     ["262143328850\n", ["7\n", "9\n", "8\n"]],
 ]
 rapl = []
+rapl_power = []
 with tempfile.TemporaryDirectory() as folder:
     for max_text, readings in RAPL_CASES:
         energy, max_energy = Path(folder, "energy_uj"), Path(folder, "max_energy_range_uj")
@@ -230,6 +236,7 @@ with tempfile.TemporaryDirectory() as folder:
             energy.write_text(reading)
             file.delta(Time(1.0))
             deltas.append(file.energy_delta.kWh)
+            rapl_power.append(file.power.W)
         rapl.append([max_text, readings, deltas])
 
 # Logs of powermetrics.
@@ -250,6 +257,209 @@ with tempfile.TemporaryDirectory() as folder:
         reader._log_values = lambda: None
         details = reader.get_details()
         powermetrics.append([log, number(details["CPU Power"]), number(details["GPU Power"])])
+
+# The power of RAM in machine mode for a total memory, in kW.
+ram_power = []
+for gb in [48.0, 16.0, 7.6, 0.0, 1 / 3]:
+    with mock.patch.object(RAM, "machine_memory_GB", new_callable=mock.PropertyMock, return_value=gb):
+        ram_power.append([gb, RAM(tracking_mode="machine").total_power().kW])
+
+
+# The GeoMetadata that from_geo_js makes of a geojs answer. A backup marks
+# the answers that send it to ip-api, which fails here, so the default of
+# Canada follows.
+def geo_fields(geo):
+    return {
+        "country_iso_code": geo.country_iso_code,
+        "country_name": geo.country_name,
+        "region": geo.region,
+        "latitude": geo.latitude,
+        "longitude": geo.longitude,
+        "country_2letter_iso_code": geo.country_2letter_iso_code,
+    }
+
+
+GEOJS = [
+    {"country_code3": "fra", "country": "France", "region": "Île-de-France", "latitude": "48.8582", "longitude": "2.3387", "country_code": "fr"},
+    {"country_code3": "USA", "country": "United States", "region": "New York", "latitude": 40.7, "longitude": -74.0, "country_code": "US"},
+    {"country_code3": "JOR", "country": "Jordan", "latitude": "31.95", "longitude": "35.93", "country_code": ""},
+    {"country_code3": "CAN", "country": "Canada", "region": "Quebec", "latitude": 46, "longitude": -71},
+    {"country": "France", "region": "x", "latitude": "1", "longitude": "2"},
+    {"country_code3": "FRA", "region": "x", "latitude": "1", "longitude": "2"},
+    {"country_code3": "FRA", "country": "France", "region": "x", "latitude": "north", "longitude": "2"},
+    {"country_code3": "FRA", "country": "France", "region": "x", "longitude": "2"},
+    {"country_code3": 7, "country": "France", "region": "x", "latitude": "1", "longitude": "2"},
+    [],
+]
+
+
+def geojs_outcome(answer):
+    calls = []
+
+    def get(url, timeout):
+        calls.append(url)
+        if "geojs" not in url:
+            raise OSError("offline")
+        response = mock.Mock()
+        response.json.return_value = answer
+        return response
+
+    with mock.patch("requests.get", side_effect=get):
+        geo = GeoMetadata.from_geo_js("https://get.geojs.io/v1/ip/geo.json")
+    return {"backup": geo_fields(geo)} if len(calls) > 1 else {"value": geo_fields(geo)}
+
+
+geojs = [[answer, geojs_outcome(answer)] for answer in GEOJS]
+
+
+# The country name, ISO code and region of each GCP region; NaN is null.
+def nan_none(value):
+    return None if isinstance(value, float) and math.isnan(value) else value
+
+
+def geography_of(region):
+    cloud = CloudMetadata(provider="gcp", region=region)
+    return {
+        "country_name": nan_none(emissions.get_cloud_country_name(cloud)),
+        "country_iso_code": nan_none(emissions.get_cloud_country_iso_code(cloud)),
+        "region": nan_none(emissions.get_cloud_geo_region(cloud)),
+    }
+
+
+def geography_outcome(region):
+    try:
+        return {"value": geography_of(region)}
+    except Exception as error:  # noqa: BLE001
+        return {"error": type(error).__name__, "message": str(error)}
+
+
+cloud_geography = [[region, geography_outcome(region)] for region in list(impact["region"]) + ["mars-north1"]]
+
+
+# platform.platform() of uname facts: system, release, machine, processor,
+# the ProductVersion of mac_ver and libc_ver.
+PLATFORMS = [
+    ["Darwin", "27.2.0", "arm64", "arm", "27.2", ""],
+    ["Darwin", "24.6.0", "x86_64", "i386", "15.6.1", ""],
+    ["Darwin", "24.6.0", "arm64", "arm", "", ""],
+    ["Linux", "6.8.0-49-generic", "x86_64", "x86_64", "", "glibc2.39"],
+    ["Linux", "6.10.14-linuxkit", "aarch64", "unknown", "", "glibc2.36"],
+    ["Linux", "5.15.0", "x86_64", "", "", ""],
+    ["FreeBSD", "14.1-RELEASE", "amd64", "amd64", "", ""],
+    ["Linux", "6.1 (custom)", "x86_64", "AMD Ryzen: 9", "", "glibc2.31"],
+]
+
+
+def platform_of(system, release, machine, processor, mac_release, libc):
+    libc_name, libc_version = ("glibc", libc[len("glibc") :]) if libc else ("", "")
+    with (
+        mock.patch.object(platform, "uname", return_value=(system, "host", release, "#1", machine, processor)),
+        mock.patch.object(platform, "mac_ver", return_value=(mac_release, ("", "", ""), "")),
+        mock.patch.object(platform, "libc_ver", return_value=(libc_name, libc_version)),
+        mock.patch.object(platform, "architecture", return_value=("64bit", "")),
+        mock.patch.object(platform, "_platform_cache", {}),
+    ):
+        return platform.platform()
+
+
+platforms = [[facts, platform_of(*facts)] for facts in PLATFORMS]
+
+
+# The EmissionsData of _prepare_emissions_data on fixed tracker state: the
+# energies in kWh, the powers in kW, the place, the conf, the start and the
+# perf_counter and datetime.now of the call.
+class FixedNow(emissions_tracker.datetime):
+    moment = None
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.moment
+
+
+CONF = {
+    "os": "macOS-27.2-arm64-arm-64bit",
+    "python_version": "26.0.0",
+    "codecarbon_version": codecarbon.__version__,
+    "cpu_count": 14,
+    "cpu_model": "Apple M4 Pro",
+    "gpu_count": None,
+    "gpu_model": None,
+    "ram_total_size": 48.0,
+    "tracking_mode": "machine",
+}
+TOTALS = {
+    "energy": 0.0123456789,
+    "cpu_energy": 0.0071,
+    "gpu_energy": 0.0,
+    "ram_energy": 0.0052456789,
+    "cpu_power": 0.0425,
+    "gpu_power": 0.0,
+    "ram_power": 0.018,
+}
+FRANCE = {"country_iso_code": "FRA", "country_name": "France", "region": "île-de-france", "latitude": 48.8582, "longitude": 2.3387, "country_2letter_iso_code": "FR"}
+NEW_YORK = {"country_iso_code": "USA", "country_name": "United States", "region": "new york", "latitude": 40.7, "longitude": -74.0, "country_2letter_iso_code": None}
+DATA_CASES = [
+    {"now": [2026, 11, 30, 19, 5, 7], "start": 100.0, "perf": 1342.5, "project": "codecarbon", "run_id": "6f1c2b9a-0000-4000-8000-000000000001", "experiment_id": "5b0fa12a-3dd7-45bb-9766-cc326314d9f1", "totals": TOTALS, "geo": FRANCE, "cloud": None, "conf": CONF},
+    {"now": [2027, 1, 2, 3, 4, 5], "start": 0.25, "perf": 15.75, "project": "mteb", "run_id": "eval-2026-11-30T19:05:07", "experiment_id": "x", "totals": {**TOTALS, "gpu_energy": 0.001, "gpu_power": 0.0031}, "geo": NEW_YORK, "cloud": None, "conf": {**CONF, "gpu_count": 1, "gpu_model": "Apple M4 Pro"}},
+    {"now": [2026, 6, 1, 0, 0, 0], "start": 10.0, "perf": 70.0, "project": "codecarbon", "run_id": "r", "experiment_id": "e", "totals": TOTALS, "geo": None, "cloud": "europe-west2", "conf": {**CONF, "os": "Linux-6.8.0-x86_64-with-glibc2.39", "cpu_model": "Intel(R) Xeon(R) CPU @ 2.20GHz", "cpu_count": 8, "ram_total_size": 31.35}},
+    {"now": [2026, 6, 1, 0, 0, 0], "start": 10.0, "perf": 70.0, "project": "codecarbon", "run_id": "r", "experiment_id": "e", "totals": TOTALS, "geo": None, "cloud": "us-central1", "conf": CONF},
+    {"now": [2026, 6, 1, 0, 0, 0], "start": 10.0, "perf": 10.0, "project": "codecarbon", "run_id": "r", "experiment_id": "e", "totals": TOTALS, "geo": FRANCE, "cloud": None, "conf": CONF},
+    {"now": [2026, 6, 1, 0, 0, 0], "start": 10.0, "perf": 70.0, "project": "codecarbon", "run_id": "r", "experiment_id": "e", "totals": TOTALS, "geo": None, "cloud": "mars-north1", "conf": CONF},
+]
+
+
+def prepared(case):
+    tracker = object.__new__(EmissionsTracker)
+    tracker._start_time = case["start"]
+    tracker._emissions = emissions
+    tracker._project_name = case["project"]
+    tracker.run_id = case["run_id"]
+    tracker._experiment_id = case["experiment_id"]
+    totals = case["totals"]
+    tracker._total_energy = Energy(totals["energy"])
+    tracker._total_cpu_energy = Energy(totals["cpu_energy"])
+    tracker._total_gpu_energy = Energy(totals["gpu_energy"])
+    tracker._total_ram_energy = Energy(totals["ram_energy"])
+    tracker._cpu_power = Power(totals["cpu_power"])
+    tracker._gpu_power = Power(totals["gpu_power"])
+    tracker._ram_power = Power(totals["ram_power"])
+    tracker._pue = float(1.0)
+    tracker._conf = dict(case["conf"])
+    if case["geo"] is None:
+        tracker._cloud = CloudMetadata(provider="gcp", region=case["cloud"])
+        tracker._geo = None
+    else:
+        tracker._cloud = CloudMetadata(provider=None, region=None)
+        geo = case["geo"]
+        tracker._geo = GeoMetadata(
+            country_iso_code=geo["country_iso_code"],
+            country_name=geo["country_name"],
+            region=geo["region"],
+            latitude=geo["latitude"],
+            longitude=geo["longitude"],
+            country_2letter_iso_code=geo["country_2letter_iso_code"],
+        )
+        tracker._conf["longitude"] = geo["longitude"]
+        tracker._conf["latitude"] = geo["latitude"]
+    FixedNow.moment = emissions_tracker.datetime(*case["now"])
+    with (
+        mock.patch.object(emissions_tracker, "datetime", FixedNow),
+        mock.patch.object(emissions_tracker.time, "perf_counter", return_value=case["perf"]),
+    ):
+        data = tracker._prepare_emissions_data()
+    row = {field: nan_none(value) for field, value in vars(data).items()}
+    assert type(row["pue"]) is float, row["pue"]
+    return row
+
+
+def prepared_outcome(case):
+    try:
+        return {"value": prepared(case)}
+    except Exception as error:  # noqa: BLE001
+        return {"error": type(error).__name__, "message": str(error)}
+
+
+emissions_data = [[case, prepared_outcome(case)] for case in DATA_CASES]
 
 generator = (
     f"codecarbon {VERSIONS['codecarbon']}, pandas {VERSIONS['pandas']}, numpy {VERSIONS['numpy']}, "
@@ -274,6 +484,12 @@ generator = (
             "models": models,
             "rapl": rapl,
             "powermetrics": powermetrics,
+            "rapl_power": rapl_power,
+            "ram_power": ram_power,
+            "geojs": geojs,
+            "cloud_geography": cloud_geography,
+            "platforms": platforms,
+            "emissions_data": emissions_data,
         },
         ensure_ascii=False,
         indent=1,

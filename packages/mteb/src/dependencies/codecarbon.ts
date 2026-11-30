@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   existsSync,
@@ -13,13 +14,15 @@ import { isMainThread } from 'node:worker_threads';
 import { bestMatch, createScorer, normalizeText, search } from 'rapidfuzz-js';
 import { ratio, tokenSetRatio } from 'rapidfuzz-js/fuzz';
 
-import { type Clock, delay, timeout } from '@zukhruf/async';
+import { type Clock, type WallClock, delay, timeout } from '@zukhruf/async';
 import { Command, ExitError } from '@zukhruf/process';
 import { NeumaierSum } from '@zukhruf/python';
 import { mean } from '@zukhruf/statistics';
 
+import type { EmissionsData } from './codecarbon-output.ts';
 import { LockWarning } from './lock-warning.ts';
 import { PeriodicSchedulerWarning } from './periodic-scheduler-warning.ts';
+import { platformFacts, platformOf } from './python-platform.ts';
 import {
   asciiDigits,
   pythonFloat,
@@ -43,6 +46,16 @@ const WATTS_TO_KILO_WATTS = 0.001;
 
 export function powerFromWatts(watts: number): number {
   return watts * WATTS_TO_KILO_WATTS;
+}
+
+// Power.from_energies_and_delay: the mean power between two energies.
+function powerFromEnergiesAndDelay(
+  e1: number,
+  e2: number,
+  seconds: number,
+): number {
+  const hours = seconds * SECONDS_TO_HOURS;
+  return hours !== 0 ? Math.abs(e2 - e1) / hours : 0;
 }
 
 // Energy.from_power_and_time.
@@ -116,20 +129,49 @@ function csvRows(text: string): string[][] {
 type ImpactRow = {
   readonly provider: string;
   readonly region: string;
+  readonly countryName: string;
+  readonly countryIsoCode: string;
+  // NaN (null) where the field is empty, as pandas reads it.
+  readonly state: string | null;
+  readonly city: string | null;
   readonly impact: number;
 };
 
-// cloud/impact.csv: the provider, region and impact (gCO2eq/kWh) columns.
+// cloud/impact.csv: the provider, region, country_name, countryIsoCode,
+// state, city and impact (gCO2eq/kWh) columns.
 function readImpactTable(): readonly ImpactRow[] {
   return csvRows(dataFile('cloud/impact.csv')).map(
-    ([provider, , , region, , , , , , impact]) => {
+    ([
+      provider,
+      ,
+      ,
+      region,
+      ,
+      countryName,
+      countryIsoCode,
+      state,
+      city,
+      impact,
+    ]) => {
       if (
         provider === undefined ||
         region === undefined ||
+        countryName === undefined ||
+        countryIsoCode === undefined ||
+        state === undefined ||
+        city === undefined ||
         impact === undefined
       )
         throw new RangeError('cloud/impact.csv has a short row');
-      return { provider, region, impact: Number(impact) };
+      return {
+        provider,
+        region,
+        countryName,
+        countryIsoCode,
+        state: state === '' ? null : state,
+        city: city === '' ? null : city,
+        impact: Number(impact),
+      };
     },
   );
 }
@@ -155,26 +197,37 @@ export function cpuPowerTable(): readonly CpuPowerRow[] {
   return data.cpuPower();
 }
 
-// external/geography.py GeoMetadata, as EmissionsTracker makes it from geojs
-// or its backup: the region is a string there, never None.
+// external/geography.py GeoMetadata, as EmissionsTracker makes it from geojs,
+// its backup or the Canadian default: the country name, the region, the
+// latitude and the longitude are always there.
 export type GeoMetadata = {
   readonly countryIsoCode: string;
+  readonly countryName: string;
   readonly region: string;
+  readonly latitude: number;
+  readonly longitude: number;
+  readonly country2letterIsoCode: string | null;
 };
 
-export function geoMetadata(
-  countryIsoCode: string,
-  region: string,
-): GeoMetadata {
+// GeoMetadata.__init__: the codes in upper case, the region in lower case,
+// and an empty two-letter code becomes None.
+export function geoMetadata(fields: GeoMetadata): GeoMetadata {
   return {
-    countryIsoCode: countryIsoCode.toUpperCase(),
-    region: region.toLowerCase(),
+    ...fields,
+    countryIsoCode: fields.countryIsoCode.toUpperCase(),
+    region: fields.region.toLowerCase(),
+    country2letterIsoCode: fields.country2letterIsoCode
+      ? fields.country2letterIsoCode.toUpperCase()
+      : null,
   };
 }
 
 // core/emissions.py Emissions.get_private_infra_emissions, without a CO2
 // Signal token.
-export function privateInfraEmissions(kWh: number, geo: GeoMetadata): number {
+export function privateInfraEmissions(
+  kWh: number,
+  geo: Pick<GeoMetadata, 'countryIsoCode' | 'region'>,
+): number {
   if (geo.countryIsoCode === 'USA' || geo.countryIsoCode === 'CAN') {
     const regional = regionEmissionsPerKWh(geo);
     if (regional !== null) return regional * kWh;
@@ -189,7 +242,9 @@ function worldAverage(): number {
 // get_region_emissions, or null where Python raises and falls back on the
 // country: a region the data does not have, or the _unit entry of
 // usa_emissions.json, whose emissions are the string lbs/MWh.
-function regionEmissionsPerKWh(geo: GeoMetadata): number | null {
+function regionEmissionsPerKWh(
+  geo: Pick<GeoMetadata, 'countryIsoCode' | 'region'>,
+): number | null {
   if (geo.countryIsoCode === 'USA') {
     const usa = data.usaEmissions();
     const region = Object.hasOwn(usa, geo.region) ? usa[geo.region] : undefined;
@@ -323,6 +378,30 @@ export function cloudEmissions(
   kWh: number,
   cloud: Extract<CloudMetadata, { provider: 'gcp' }>,
 ): number {
+  return cloudRow(cloud).impact * G_KWH_TO_KG_KWH * kWh;
+}
+
+// get_cloud_country_name, get_cloud_country_iso_code and
+// get_cloud_geo_region. The state that pandas reads is NaN, never None,
+// where the field is empty, so the region is the state and never the city.
+export function cloudGeography(
+  cloud: Extract<CloudMetadata, { provider: 'gcp' }>,
+): {
+  readonly countryName: string;
+  readonly countryIsoCode: string;
+  readonly region: string | null;
+} {
+  const row = cloudRow(cloud);
+  return {
+    countryName: row.countryName,
+    countryIsoCode: row.countryIsoCode,
+    region: row.state,
+  };
+}
+
+function cloudRow(
+  cloud: Extract<CloudMetadata, { provider: 'gcp' }>,
+): ImpactRow {
   const row = data
     .impact()
     .find(
@@ -332,7 +411,7 @@ export function cloudEmissions(
     throw new RangeError(
       `Unable to find country name for cloud_provider=${cloud.provider}, cloud_region=${cloud.region}`,
     );
-  return row.impact * G_KWH_TO_KG_KWH * kWh;
+  return row;
 }
 
 // core/cpu.py TDP._get_cpu_power_from_registry and _get_matching_cpu with
@@ -398,6 +477,7 @@ const CONSUMPTION_PERCENTAGE_CONSTANT = 0.5;
 // CPU in "constant" mode, as ResourceTracker.set_CPU_tracking makes it from
 // a TDP.
 export class ConstantCpu {
+  readonly kind = 'cpu';
   readonly #tdp: number;
 
   constructor(tdp: number | null) {
@@ -410,20 +490,21 @@ export class ConstantCpu {
 
   start(): void {}
 
-  async measureEnergy(lastDuration: number): Promise<number> {
-    return energyFromPowerAndTime(this.totalPower(), lastDuration);
+  async measurePowerAndEnergy(lastDuration: number): Promise<Reading> {
+    const power = this.totalPower();
+    return { power, energy: energyFromPowerAndTime(power, lastDuration) };
   }
 }
 
 // core/rapl.py RAPLFile: a counter of microjoules and the range at which it
-// wraps. The power of a reading is not ported: only the energy reaches the
-// emissions.
+// wraps, and the mean power of the last reading in kW.
 export class RAPLFile {
   readonly name: string;
   readonly #path: string;
   readonly #maxEnergyReading: number;
   #lastEnergy: number;
   energyDelta = 0;
+  power = 0;
 
   constructor(name: string, path: string, maxPath: string) {
     this.name = name;
@@ -440,14 +521,15 @@ export class RAPLFile {
     this.#lastEnergy = this.#getValue();
   }
 
-  // The energy since the last reading. A reading below the last one means
-  // that the counter wrapped.
-  delta(): void {
+  // The energy and the power over the seconds since the last reading. A
+  // reading below the last one means that the counter wrapped.
+  delta(seconds: number): void {
     const newLastEnergy = this.#getValue();
     const energy =
       this.#lastEnergy > newLastEnergy
         ? newLastEnergy + this.#maxEnergyReading
         : newLastEnergy;
+    this.power = powerFromEnergiesAndDelay(energy, this.#lastEnergy, seconds);
     this.energyDelta = energy - this.#lastEnergy;
     this.#lastEnergy = newLastEnergy;
   }
@@ -484,12 +566,16 @@ export function powermetricsPower(logfile: string): {
   return { cpu: watts('CPU'), gpu: watts('GPU') };
 }
 
-// external/hardware.py: what _do_measurements of the tracker reads from each
-// hardware. Only the energy reaches the emissions, so the power, the totals
-// for each kind of hardware and the PUE (always 1.0) are not ported.
+// What measure_power_and_energy of a hardware gives: the power in kW and
+// the energy in kWh since the last measurement.
+type Reading = { readonly power: number; readonly energy: number };
+
+// external/hardware.py: a hardware of _do_measurements, and the totals of
+// the tracker it counts in. An AppleSiliconChip counts as its chip part.
 type Hardware = {
+  readonly kind: 'cpu' | 'gpu' | 'ram';
   start(): void;
-  measureEnergy(lastDuration: number): Promise<number>;
+  measurePowerAndEnergy(lastDuration: number): Promise<Reading>;
 };
 
 // core/util.py detect_cpu_model: brand_raw of py-cpuinfo, which reads the
@@ -502,12 +588,23 @@ function detectCpuModel(): string {
 const B_TO_GB = 1024 * 1024 * 1024;
 const POWER_PER_GB = 3 / 8;
 
+// RAM.machine_memory_GB, without SLURM.
+function machineMemoryGB(): number {
+  return totalmem() / B_TO_GB;
+}
+
+export function ramPower(memoryGB: number): number {
+  return powerFromWatts(memoryGB * POWER_PER_GB);
+}
+
 class Ram {
+  readonly kind = 'ram';
+
   start(): void {}
 
-  async measureEnergy(lastDuration: number): Promise<number> {
-    const power = powerFromWatts((totalmem() / B_TO_GB) * POWER_PER_GB);
-    return energyFromPowerAndTime(power, lastDuration);
+  async measurePowerAndEnergy(lastDuration: number): Promise<Reading> {
+    const power = ramPower(machineMemoryGB());
+    return { power, energy: energyFromPowerAndTime(power, lastDuration) };
   }
 }
 
@@ -548,19 +645,23 @@ class IntelRAPL {
     for (const file of this.#files) file.start();
   }
 
-  // The energy of the packages since the last reading. get_cpu_details
-  // gives no energy when a file cannot be read.
-  energy(): number {
+  // CPU._get_energy_from_cpus, then total_power on the details it left:
+  // the energy and the power of the packages since the last reading.
+  // get_cpu_details gives no details when a file cannot be read.
+  reading(seconds: number): Reading {
     try {
-      for (const file of this.#files) file.delta();
+      for (const file of this.#files) file.delta(seconds);
     } catch {
-      return 0;
+      return { power: powerFromWatts(0), energy: 0 };
     }
     let energy = 0;
+    let watts = 0;
     for (const file of this.#files)
-      if (/^Processor Energy Delta_\d/.test(file.name))
+      if (/^Processor Energy Delta_\d/.test(file.name)) {
         energy += file.energyDelta;
-    return energy;
+        watts += file.power * 1000;
+      }
+    return { power: powerFromWatts(watts), energy };
   }
 }
 
@@ -575,14 +676,15 @@ function isRaplAvailable(): boolean {
 
 // CPU in "intel_rapl" mode.
 class RaplCpu {
+  readonly kind = 'cpu';
   readonly #rapl = new IntelRAPL();
 
   start(): void {
     this.#rapl.start();
   }
 
-  async measureEnergy(): Promise<number> {
-    return this.#rapl.energy();
+  async measurePowerAndEnergy(lastDuration: number): Promise<Reading> {
+    return this.#rapl.reading(lastDuration);
   }
 }
 
@@ -645,18 +747,18 @@ class ApplePowermetrics {
 // The CPU or the GPU part of an Apple chip, as powermetrics reads it.
 class AppleSiliconChip {
   readonly #interface = new ApplePowermetrics();
-  readonly #chipPart: 'cpu' | 'gpu';
+  readonly kind: 'cpu' | 'gpu';
 
   constructor(chipPart: 'cpu' | 'gpu') {
-    this.#chipPart = chipPart;
+    this.kind = chipPart;
   }
 
   start(): void {}
 
-  async measureEnergy(lastDuration: number): Promise<number> {
-    const power = await this.#interface.power();
-    const watts = power === null ? 0 : 0 + power[this.#chipPart];
-    return energyFromPowerAndTime(powerFromWatts(watts), lastDuration);
+  async measurePowerAndEnergy(lastDuration: number): Promise<Reading> {
+    const details = await this.#interface.power();
+    const power = powerFromWatts(details === null ? 0 : 0 + details[this.kind]);
+    return { power, energy: energyFromPowerAndTime(power, lastDuration) };
   }
 }
 
@@ -693,18 +795,40 @@ async function hasPowermetricsSudo(): Promise<boolean> {
   return true;
 }
 
+// What set_CPU_GPU_ram_tracking writes in the conf of the tracker: the
+// models, and the GPU count, None without a GPU.
+type TrackedHardware = {
+  readonly hardware: readonly Hardware[];
+  readonly cpuModel: string;
+  readonly gpu: { readonly model: string; readonly count: number } | null;
+};
+
 // core/resource_tracker.py set_CPU_GPU_ram_tracking: the RAM, then the CPU
 // from the first source that works. Intel Power Gadget and NVIDIA GPUs are
-// not ported.
-async function trackedHardware(): Promise<Hardware[]> {
-  if (isRaplAvailable()) return [new Ram(), new RaplCpu()];
+// not ported. TDP._main names a CPU that cpuinfo does not detect Unknown.
+async function trackedHardware(): Promise<TrackedHardware> {
+  const model = detectCpuModel();
+  if (isRaplAvailable())
+    return {
+      hardware: [new Ram(), new RaplCpu()],
+      cpuModel: model,
+      gpu: null,
+    };
   if (await isPowermetricsAvailable())
-    return [
-      new Ram(),
-      new AppleSiliconChip('cpu'),
-      new AppleSiliconChip('gpu'),
-    ];
-  return [new Ram(), new ConstantCpu(tdpOf(detectCpuModel()))];
+    return {
+      hardware: [
+        new Ram(),
+        new AppleSiliconChip('cpu'),
+        new AppleSiliconChip('gpu'),
+      ],
+      cpuModel: model,
+      gpu: { model, count: 1 },
+    };
+  return {
+    hardware: [new Ram(), new ConstantCpu(tdpOf(model))],
+    cpuModel: model === '' ? 'Unknown' : model,
+    gpu: null,
+  };
 }
 
 // core/cloud.py get_env_cloud_details: the metadata server of AWS, Azure
@@ -766,18 +890,9 @@ function withoutAttributes(metadata: unknown): unknown {
 // api.first.org for the three-letter code, 0.5 s each, then Quebec, Canada.
 async function geoFromGeoJs(clock: Clock): Promise<GeoMetadata> {
   try {
-    const response = await getJson(
-      'https://get.geojs.io/v1/ip/geo.json',
-      clock,
+    return geoFromGeoJsAnswer(
+      await getJson('https://get.geojs.io/v1/ip/geo.json', clock),
     );
-    return geoOf(response, {
-      countryIsoCode: pythonUpper(pythonSubscript(response, 'country_code3')),
-      country: 'country',
-      region: 'region',
-      latitude: 'latitude',
-      longitude: 'longitude',
-      countryCode: 'country_code',
-    });
   } catch (error) {
     // The backup API.
     if (!isUnusableAnswer(error)) throw error;
@@ -809,8 +924,28 @@ async function geoFromGeoJs(clock: Clock): Promise<GeoMetadata> {
       countryCode: 'countryCode',
     });
   } catch {
-    return geoMetadata('CAN', 'Quebec');
+    return geoMetadata({
+      countryIsoCode: 'CAN',
+      countryName: 'Canada',
+      region: 'Quebec',
+      latitude: 46.8,
+      longitude: -71.2,
+      country2letterIsoCode: 'CA',
+    });
   }
+}
+
+// The GeoMetadata of an answer of geojs, or the error that sends Python to
+// the backup API.
+export function geoFromGeoJsAnswer(response: unknown): GeoMetadata {
+  return geoOf(response, {
+    countryIsoCode: pythonUpper(pythonSubscript(response, 'country_code3')),
+    country: 'country',
+    region: 'region',
+    latitude: 'latitude',
+    longitude: 'longitude',
+    countryCode: 'country_code',
+  });
 }
 
 // What Python's `except Exception` catches of an API that gives no usable
@@ -836,6 +971,8 @@ async function getJson(url: string, clock: Clock): Promise<unknown> {
 
 // The fields of a GeoMetadata that Python reads from an answer. Each read
 // raises on a value of another type, and the tracker tries the next API.
+// Python keeps a country of any JSON type as the country name; here a
+// country that is not a string is an unusable answer.
 function geoOf(
   response: unknown,
   keys: {
@@ -847,13 +984,26 @@ function geoOf(
     readonly countryCode: string;
   },
 ): GeoMetadata {
-  pythonSubscript(response, keys.country);
-  const region = pythonGet(response, keys.region, '');
-  pythonFloatOf(pythonGet(response, keys.latitude, null));
-  pythonFloatOf(pythonGet(response, keys.longitude, null));
+  const countryName = pythonSubscript(response, keys.country);
+  const region = pythonLower(pythonGet(response, keys.region, ''));
+  const latitude = pythonFloatOf(pythonGet(response, keys.latitude, null));
+  const longitude = pythonFloatOf(pythonGet(response, keys.longitude, null));
   const countryCode = pythonGet(response, keys.countryCode, null);
-  if (pythonTruthy(countryCode)) pythonUpper(countryCode);
-  return geoMetadata(keys.countryIsoCode, pythonLower(region));
+  const country2letterIsoCode = pythonTruthy(countryCode)
+    ? pythonUpper(countryCode)
+    : null;
+  if (typeof countryName !== 'string')
+    throw new TypeError(
+      `a country of type '${pythonTypeName(countryName)}' is not a country name`,
+    );
+  return geoMetadata({
+    countryIsoCode: keys.countryIsoCode,
+    countryName,
+    region,
+    latitude,
+    longitude,
+    country2letterIsoCode,
+  });
 }
 
 function pythonUpper(value: unknown): string {
@@ -1037,48 +1187,195 @@ function perfCounter(clock: Clock): number {
 
 // Where the grid intensity comes from: the country and region of private
 // infrastructure, or the GCP region.
-type Place =
+export type Place =
   | { readonly geo: GeoMetadata }
   | { readonly cloud: Extract<CloudMetadata, { provider: 'gcp' }> };
+
+// What the tracker writes in its _conf and EmissionsData reads. The
+// python_version of a run is the version of the runtime that tracks it,
+// here Node's. The tracking mode is always machine.
+export type TrackerConf = {
+  readonly os: string;
+  readonly pythonVersion: string;
+  readonly codecarbonVersion: string;
+  readonly cpuCount: number;
+  readonly cpuModel: string;
+  readonly gpuCount: number | null;
+  readonly gpuModel: string | null;
+  readonly ramTotalSize: number;
+  readonly trackingMode: 'machine' | 'process';
+};
+
+// The energies in kWh since start, and the power in kW of the last
+// measurement of each kind of hardware.
+export type Totals = {
+  energy: number;
+  cpuEnergy: number;
+  gpuEnergy: number;
+  ramEnergy: number;
+  cpuPower: number;
+  gpuPower: number;
+  ramPower: number;
+};
+
+// The pue of the tracker: float(1.0) of _set_from_conf.
+const PUE = 1;
+
+// _prepare_emissions_data: the EmissionsData of a run at a moment. `now` is
+// datetime.now(), formatted in local time; the duration is in seconds.
+export function emissionsData(run: {
+  readonly now: Date;
+  readonly duration: number;
+  readonly projectName: string;
+  readonly runId: string;
+  readonly experimentId: string;
+  readonly totals: Readonly<Totals>;
+  readonly place: Place;
+  readonly conf: TrackerConf;
+}): EmissionsData {
+  const { totals, place, conf } = run;
+  const where =
+    'geo' in place
+      ? {
+          emissions: privateInfraEmissions(totals.energy, place.geo),
+          country_name: place.geo.countryName,
+          country_iso_code: place.geo.countryIsoCode,
+          region: place.geo.region,
+          on_cloud: 'N' as const,
+          cloud_provider: '',
+          cloud_region: '',
+          longitude: place.geo.longitude,
+          latitude: place.geo.latitude,
+        }
+      : cloudWhere(totals.energy, place.cloud);
+  if (run.duration === 0) throw new RangeError('float division by zero');
+  return {
+    timestamp: strftimeIso(run.now),
+    project_name: run.projectName,
+    run_id: run.runId,
+    experiment_id: run.experimentId,
+    duration: run.duration,
+    emissions: where.emissions,
+    emissions_rate: where.emissions / run.duration,
+    cpu_power: totals.cpuPower * 1000,
+    gpu_power: totals.gpuPower * 1000,
+    ram_power: totals.ramPower * 1000,
+    cpu_energy: totals.cpuEnergy,
+    gpu_energy: totals.gpuEnergy,
+    ram_energy: totals.ramEnergy,
+    energy_consumed: totals.energy,
+    country_name: where.country_name,
+    country_iso_code: where.country_iso_code,
+    region: where.region,
+    cloud_provider: where.cloud_provider,
+    cloud_region: where.cloud_region,
+    os: conf.os,
+    python_version: conf.pythonVersion,
+    codecarbon_version: conf.codecarbonVersion,
+    cpu_count: conf.cpuCount,
+    cpu_model: conf.cpuModel,
+    gpu_count: conf.gpuCount,
+    gpu_model: conf.gpuModel,
+    longitude: where.longitude,
+    latitude: where.latitude,
+    ram_total_size: conf.ramTotalSize,
+    tracking_mode: conf.trackingMode,
+    on_cloud: where.on_cloud,
+    pue: PUE,
+  };
+}
+
+// The cloud branch: the tracker never reads the location on a cloud, so
+// the longitude and the latitude are None.
+function cloudWhere(
+  kWh: number,
+  cloud: Extract<CloudMetadata, { provider: 'gcp' }>,
+) {
+  const emissions = cloudEmissions(kWh, cloud);
+  const geography = cloudGeography(cloud);
+  return {
+    emissions,
+    country_name: geography.countryName,
+    country_iso_code: geography.countryIsoCode,
+    region: geography.region,
+    on_cloud: 'Y' as const,
+    cloud_provider: cloud.provider,
+    cloud_region: cloud.region,
+    longitude: null,
+    latitude: null,
+  };
+}
+
+// strftime("%Y-%m-%dT%H:%M:%S") in local time.
+function strftimeIso(date: Date): string {
+  const two = (value: number) => String(value).padStart(2, '0');
+  return `${String(date.getFullYear()).padStart(4, '0')}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
+}
 
 type Measurement = {
   readonly lock: Lock;
   readonly hardware: readonly Hardware[];
   readonly place: Place;
+  readonly conf: TrackerConf;
   readonly scheduler: PeriodicScheduler;
 };
 
 type Started = Measurement & {
   readonly startTime: number;
   lastMeasuredTime: number;
-  totalEnergy: number;
+  readonly totals: Totals;
 };
 
 type TrackerState =
   | { readonly kind: 'another-instance'; readonly cause: Error }
   | { readonly kind: 'initialized'; readonly measurement: Measurement }
   | { readonly kind: 'started'; readonly run: Started }
-  | { readonly kind: 'stopped'; readonly finalEmissions: number }
+  | { readonly kind: 'stopped'; readonly finalEmissionsData: EmissionsData }
   | { readonly kind: 'failed'; readonly cause: unknown };
 
-// emissions_tracker.py EmissionsTracker with the arguments of MTEB:
-// save_to_file=False, save_to_api=False, allow_multiple_runs=False. Their
-// output handlers and allow_multiple_runs=True are not ported, nor the
-// configuration files and CODECARBON_ variables.
+// emissions_tracker.py EmissionsTracker with save_to_file=False,
+// save_to_api=False and allow_multiple_runs=False: stop keeps the
+// EmissionsData of the run as final_emissions_data, and a caller writes it
+// with FileOutput of codecarbon-output.ts. allow_multiple_runs=True, the
+// tasks, the other output handlers, the configuration files and the
+// CODECARBON_ variables are not ported.
 export class EmissionsTracker {
   #state: TrackerState;
-  readonly #clock: Clock;
+  readonly #clock: WallClock;
+  readonly #projectName: string;
+  readonly #experimentId: string;
+  // run_id: uuid4 without the API, which the caller may replace before
+  // stop, as Python's attribute.
+  runId: string = randomUUID();
 
-  private constructor(state: TrackerState, clock: Clock) {
+  private constructor(
+    state: TrackerState,
+    options: {
+      readonly clock: WallClock;
+      readonly projectName: string;
+      readonly experimentId: string;
+    },
+  ) {
     this.#state = state;
-    this.#clock = clock;
+    this.#clock = options.clock;
+    this.#projectName = options.projectName;
+    this.#experimentId = options.experimentId;
   }
 
-  // __init__: the lock, the hardware, the cloud and the place. A constructor
-  // cannot wait for the network and for sudo, so this is async. When
-  // another run holds the lock, the tracker does nothing and has no final
-  // emissions.
-  static async create({ clock }: { clock: Clock }): Promise<EmissionsTracker> {
+  // __init__: the lock, the hardware, the conf, the cloud and the place. A
+  // constructor cannot wait for the network and for sudo, so this is async.
+  // When another run holds the lock, the tracker does nothing and has no
+  // final emissions.
+  static async create({
+    clock,
+    projectName = 'codecarbon',
+    experimentId = '5b0fa12a-3dd7-45bb-9766-cc326314d9f1',
+  }: {
+    readonly clock: WallClock;
+    readonly projectName?: string;
+    readonly experimentId?: string;
+  }): Promise<EmissionsTracker> {
+    const options = { clock, projectName, experimentId };
     const lock = lockUnlessHeld();
     if (lock === null)
       return new EmissionsTracker(
@@ -1088,9 +1385,12 @@ export class EmissionsTracker {
             `Another instance of codecarbon is probably running as we find \`${LOCKFILE}\`. Turn off the other instance to be able to run this one or use \`allow_multiple_runs\` or delete the file. Exiting.`,
           ),
         },
-        clock,
+        options,
       );
-    const hardware = await trackedHardware();
+    const os = platformOf(await platformFacts());
+    const cpuCount = cpus().length;
+    const ramTotalSize = machineMemoryGB();
+    const tracked = await trackedHardware();
     const cloud = cloudMetadataFrom(await envCloudDetails(clock));
     const place: Place =
       cloud.provider === null ? { geo: await geoFromGeoJs(clock) } : { cloud };
@@ -1099,12 +1399,23 @@ export class EmissionsTracker {
         kind: 'initialized',
         measurement: {
           lock,
-          hardware,
+          hardware: tracked.hardware,
           place,
+          conf: {
+            os,
+            pythonVersion: process.versions.node,
+            codecarbonVersion: '2.8.4',
+            cpuCount,
+            cpuModel: tracked.cpuModel,
+            gpuCount: tracked.gpu?.count ?? null,
+            gpuModel: tracked.gpu?.model ?? null,
+            ramTotalSize,
+            trackingMode: 'machine',
+          },
           scheduler: new PeriodicScheduler(15, () => tracker.#measure(), clock),
         },
       },
-      clock,
+      options,
     );
     return tracker;
   }
@@ -1118,7 +1429,15 @@ export class EmissionsTracker {
       ...this.#state.measurement,
       startTime: now,
       lastMeasuredTime: now,
-      totalEnergy: 0,
+      totals: {
+        energy: 0,
+        cpuEnergy: 0,
+        gpuEnergy: 0,
+        ramEnergy: 0,
+        cpuPower: powerFromWatts(0),
+        gpuPower: powerFromWatts(0),
+        ramPower: powerFromWatts(0),
+      },
     };
     this.#state = { kind: 'started', run };
     try {
@@ -1135,10 +1454,10 @@ export class EmissionsTracker {
     }
   }
 
-  // stop: the lock goes, a last measurement runs, and the emissions of the
-  // energy since start become the final emissions. Python suppresses its
-  // errors, and the tracker then has no final emissions. A second stop does
-  // nothing; MTEB stops each tracker once.
+  // stop: the lock goes, a last measurement runs, and the EmissionsData of
+  // the run becomes the final emissions data. Python suppresses its errors,
+  // and the tracker then has no final emissions. A second stop does
+  // nothing.
   async stop(): Promise<void> {
     const state = this.#state;
     if (state.kind === 'initialized') {
@@ -1155,45 +1474,65 @@ export class EmissionsTracker {
     }
     if (state.kind !== 'started') return;
     try {
-      state.run.lock.release();
-      state.run.scheduler.stop();
+      const { run } = state;
+      run.lock.release();
+      run.scheduler.stop();
       await this.#measure();
       this.#state = {
         kind: 'stopped',
-        finalEmissions: emissionsOf(state.run.totalEnergy, state.run.place),
+        finalEmissionsData: emissionsData({
+          now: new Date(this.#clock.Date.now()),
+          duration: perfCounter(this.#clock) - run.startTime,
+          projectName: this.#projectName,
+          runId: this.runId,
+          experimentId: this.#experimentId,
+          totals: run.totals,
+          place: run.place,
+          conf: run.conf,
+        }),
       };
     } catch (error) {
       this.#state = { kind: 'failed', cause: error };
     }
   }
 
-  // final_emissions in kg CO2eq. Python sets it only at the end of stop, so
+  // final_emissions_data. Python sets it only at the end of stop, so
   // reading it after a stop that did not finish raises AttributeError; the
   // cause says why.
+  get finalEmissionsData(): EmissionsData {
+    if (this.#state.kind === 'stopped') return this.#state.finalEmissionsData;
+    throw this.#missing('final_emissions_data');
+  }
+
+  // final_emissions in kg CO2eq: the emissions of final_emissions_data.
   get finalEmissions(): number {
-    if (this.#state.kind === 'stopped') return this.#state.finalEmissions;
-    throw new TypeError(
-      "'EmissionsTracker' object has no attribute 'final_emissions'",
+    if (this.#state.kind === 'stopped')
+      return this.#state.finalEmissionsData.emissions;
+    throw this.#missing('final_emissions');
+  }
+
+  #missing(attribute: string): TypeError {
+    return new TypeError(
+      `'EmissionsTracker' object has no attribute '${attribute}'`,
       'cause' in this.#state ? { cause: this.#state.cause } : {},
     );
   }
 
-  // _measure_power_and_energy: the energy of each hardware since the last
-  // measurement.
+  // _measure_power_and_energy and _do_measurements: the power and the
+  // energy of each hardware since the last measurement, with the PUE
+  // applied to the energy, in the totals of its kind.
   async #measure(): Promise<void> {
     if (this.#state.kind !== 'started') return;
     const { run } = this.#state;
+    const { totals } = run;
     for (const hardware of run.hardware) {
       const lastDuration = perfCounter(this.#clock) - run.lastMeasuredTime;
-      run.totalEnergy += await hardware.measureEnergy(lastDuration);
+      const reading = await hardware.measurePowerAndEnergy(lastDuration);
+      const energy = reading.energy * PUE;
+      totals.energy += energy;
+      totals[`${hardware.kind}Energy`] += energy;
+      totals[`${hardware.kind}Power`] = reading.power;
     }
     run.lastMeasuredTime = perfCounter(this.#clock);
   }
-}
-
-// _prepare_emissions_data: the emissions of the energy at the place.
-function emissionsOf(kWh: number, place: Place): number {
-  return 'geo' in place
-    ? privateInfraEmissions(kWh, place.geo)
-    : cloudEmissions(kWh, place.cloud);
 }

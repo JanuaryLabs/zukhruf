@@ -29,7 +29,8 @@ export type EmissionsData = {
   readonly energy_consumed: number;
   readonly country_name: string;
   readonly country_iso_code: string;
-  readonly region: string;
+  // NaN (null) on a GCP region whose state cloud/impact.csv leaves empty.
+  readonly region: string | null;
   readonly cloud_provider: string;
   readonly cloud_region: string;
   readonly os: string;
@@ -48,7 +49,7 @@ export type EmissionsData = {
   readonly ram_total_size: number;
   readonly tracking_mode: string;
   readonly on_cloud: 'N' | 'Y';
-  // An int: the tracker's default pue of 1. A float pue is not ported.
+  // A float: the tracker sets pue to 1.0 (_set_from_conf(pue, "pue", 1.0, float)).
   readonly pue: number;
 };
 
@@ -88,7 +89,7 @@ const FIELDS = [
   ['ram_total_size', 'float'],
   ['tracking_mode', 'str'],
   ['on_cloud', 'str'],
-  ['pue', 'int'],
+  ['pue', 'float'],
 ] as const satisfies readonly (readonly [keyof EmissionsData, Kind])[];
 
 // A value of a frame: the text of a str, a number, a bool, or NaN (null).

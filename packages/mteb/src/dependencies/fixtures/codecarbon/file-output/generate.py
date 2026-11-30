@@ -39,7 +39,7 @@ HERE = Path(__file__).resolve().parent
 
 # A record on private infrastructure without a GPU, as the tracker of this
 # port gives it: gpu_count, gpu_model, longitude and latitude are None until
-# the port reads them, and pue is the int 1.
+# the port reads them, and pue is the float 1.0, as the tracker sets it.
 BASE = {
     "timestamp": "2026-11-30T12:00:00",
     "project_name": "codecarbon",
@@ -72,7 +72,7 @@ BASE = {
     "ram_total_size": 16.0,
     "tracking_mode": "machine",
     "on_cloud": "N",
-    "pue": 1,
+    "pue": 1.0,
 }
 HEADER = ",".join(BASE)
 LINE = os.linesep
