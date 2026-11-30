@@ -593,13 +593,14 @@ The driver is msw 3 (`msw ^3.0.7`, with its experimental `msw/experimental` API)
 
 ## Run promptfoo in a folder
 
-A test of promptfoo code, such as an assertion, a provider or an extension, runs the promptfoo CLI of the project. `PromptfooFolder.create({ files })` writes the files into a new temporary folder. `run(args)` runs `promptfoo <args>` in the folder. `eval(args)` runs `promptfoo eval -c promptfooconfig.ts --no-cache --no-table --no-progress-bar -o out.json` with the args after these flags, and gives the `results` of `out.json`. The commands run one after the other in the same folder, as the commands of Go's [testscript](https://pkg.go.dev/github.com/rogpeppe/go-internal/testscript) run in `$WORK`. Thus `eval --retry-errors` and `export eval latest` read the database of the eval before them.
+A test of promptfoo code, such as an assertion, a provider or an extension, runs the promptfoo CLI of the project. `PromptfooFolder.create({ files, environment })` writes the files into a new temporary folder. `run(args)` runs `promptfoo <args>` in the folder. `eval(args)` runs `promptfoo eval -c promptfooconfig.ts --no-cache --no-table --no-progress-bar -o out.json` with the args after these flags, and gives the `results` of `out.json`. The commands run one after the other in the same folder, as the commands of Go's [testscript](https://pkg.go.dev/github.com/rogpeppe/go-internal/testscript) run in `$WORK`. Thus `eval --retry-errors` and `export eval latest` read the database of the eval before them.
 
 ```ts
 import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
 test('a retry runs the error rows again', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: { 'promptfooconfig.ts': config, 'provider.ts': provider },
   });
 
@@ -612,7 +613,8 @@ test('a retry runs the error rows again', async (t) => {
 });
 ```
 
-- The environment of each run has only these values: `HOME` is the folder, `PROMPTFOO_CONFIG_DIR` is `.promptfoo` in the folder, `PROMPTFOO_DISABLE_TELEMETRY=1`, `PROMPTFOO_DISABLE_UPDATE=1`, `PROMPTFOO_DISABLE_SHARING=true` and `PROMPTFOO_PASS_RATE_THRESHOLD=0`. The `env` of `create` comes after them, so a value there replaces one of them. Thus no run writes to the `~/.promptfoo` of the user, and no API key of the test process gets to promptfoo.
+- The environment of each run has only these values: the `NODE_OPTIONS` of `environment`, when it has one, `HOME` is the folder, `PROMPTFOO_CONFIG_DIR` is `.promptfoo` in the folder, `PROMPTFOO_DISABLE_TELEMETRY=1`, `PROMPTFOO_DISABLE_UPDATE=1`, `PROMPTFOO_DISABLE_SHARING=true` and `PROMPTFOO_PASS_RATE_THRESHOLD=0`. The `env` of `create` comes after them, so a value there replaces one of them. Thus no run writes to the `~/.promptfoo` of the user, and no API key of the test process gets to promptfoo.
+- `environment` is the environment of the test process, such as `process.env`, as a database fixture takes it. The folder keeps only its `NODE_OPTIONS`, which carries the instrumentation of the test run, such as the `--import` of a mutation prover, into the code that promptfoo runs. Node passes `NODE_V8_COVERAGE` to each child itself, so coverage needs nothing more ([ADR 0040](./docs/adr/0040-a-promptfoo-folder-takes-the-environment-and-passes-only-its-node-options-to-each-run.md)).
 - The environment has no `PATH`, because promptfoo does not need one. Give `env: { PATH: process.env.PATH }` when a provider starts a command.
 - With the pass rate threshold 0, an eval whose assertions fail exits with 0. An exit code other than 0 is an `ExitError` of `@zukhruf/process`, with the exit code and the stderr of promptfoo.
 - `nodeFlags` go to node before the promptfoo bin, for example `['--import', './preload.mjs']`. A relative path is relative to the folder.
@@ -895,9 +897,10 @@ class Msw {
 }
 
 // @zukhruf/testing/promptfoo
-// Completed is of @zukhruf/process, EvaluateSummaryV3 of promptfoo.
+// Completed and Environment are of @zukhruf/process, EvaluateSummaryV3 of promptfoo.
 interface PromptfooFolderOptions {
   files: Readonly<Record<string, string>>;
+  environment: Environment;
   env?: Readonly<Record<string, string>>;
   nodeFlags?: readonly string[];
 }
@@ -966,6 +969,7 @@ function globalTeardown(): void;
 - [ADR 0037](./docs/adr/0037-a-postgres-servers-data-directory-is-an-eighth-of-the-engines-memory-and-its-memory-limit-grows-by-that-disk.md): a Postgres server's data directory is an eighth of the engine's memory, and its memory limit grows by that disk.
 - [ADR 0038](./docs/adr/0038-a-postgres-template-is-built-once-for-each-server-and-key-under-an-advisory-lock-and-each-database-of-it-is-a-file-copy-clone.md): a Postgres template is built once for each server and key, under an advisory lock, and each `database()` of it is a FILE_COPY clone.
 - [ADR 0039](./docs/adr/0039-a-test-container-takes-the-lowest-cpu-weight-and-no-cpu-quota.md): a test container takes the lowest CPU weight and no CPU quota.
+- [ADR 0040](./docs/adr/0040-a-promptfoo-folder-takes-the-environment-and-passes-only-its-node-options-to-each-run.md): a promptfoo folder takes the environment and passes only its NODE_OPTIONS to each run.
 
 **Copied code**: [Code copied into this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 

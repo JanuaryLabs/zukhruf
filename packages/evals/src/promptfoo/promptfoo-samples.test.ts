@@ -103,6 +103,7 @@ export default class {
 
 test('an answered row is a sample with its case, its answer, its ratios, its metadata and the usage of its call', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: evaluation({
       callApi: `return {
         output: '{"a": 1}',
@@ -174,6 +175,7 @@ test('an answered row is a sample with its case, its answer, its ratios, its met
 
 test('a row whose provider answered with a FailedCall is a failed sample with the reason', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: evaluation({
       callApi: `return new FailedCall('the call timed out').response();`,
       tests: [{ q: 'a', expected: { a: 1 } }],
@@ -196,6 +198,7 @@ test('a row whose provider answered with a FailedCall is a failed sample with th
 
 test('the repeats of a test are its epochs, in the order of the tests and then of the epochs, whatever the order of the rows', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: evaluation({
       callApi: `return { output: '{"a": 1}' };`,
       tests: [
@@ -224,6 +227,7 @@ test('the repeats of a test are its epochs, in the order of the tests and then o
 
 test('a row that the provider replayed keeps the usage that the provider gave, and a replay with no tokens and no cost has no usage', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: evaluation({
       callApi: `if (prompt === 'a')
         return { output: '{"a": 1}', cached: true, tokenUsage: { prompt: 10, completion: 5, total: 15 }, cost: 0.01 };
@@ -265,6 +269,7 @@ test('a row that the provider replayed keeps the usage that the provider gave, a
 
 test('the ratio of sums of the samples is the number that promptfoo gives the run', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: evaluation({
       callApi: `return { output: prompt === 'a' ? '{"a": 1}' : '{"b": 9}' };`,
       tests: [
@@ -308,6 +313,7 @@ test('each writer stores the whole that its scorer gave, and Run weighs each tes
   // Arrange
   const source = (path: string) => new URL(path, import.meta.url).href;
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: {
       'assertion.ts': `import { Recall, ScorerSet } from '${source('../index.ts')}';
 import { ExactMatch, TextVarsCase, TreeWalk, ValueMatches } from '${source('../structured/index.ts')}';
@@ -387,6 +393,7 @@ export default {
 
 test('the rows of two prompts are refused, since a run of two providers is two logs', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: evaluation({
       callApi: `return { output: '{"a": 1}' };`,
       tests: [{ q: 'a', expected: { a: 1 } }],
@@ -403,6 +410,7 @@ test('the rows of two prompts are refused, since a run of two providers is two l
 
 test('a run whose error rows were neither retried nor graded is refused, and the error names each of their tests', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: evaluation({
       callApi: `if (prompt !== 'a') throw new Error('401 Unauthorized');
       return { output: '{"a": 1}' };`,
@@ -429,6 +437,7 @@ test('a run whose error rows were neither retried nor graded is refused, and the
 
 test('a run in which an assertion threw is refused with an UnscoredAnswerError that holds each test and epoch it threw on, with the reason promptfoo wrote', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: evaluation({
       callApi: `return { output: '{"a": 1}' };`,
       assertion: `if (context.vars['q'] === 'b') throw new Error('the scorer broke');
@@ -464,6 +473,7 @@ test('a run in which an assertion threw is refused with an UnscoredAnswerError t
 
 test('a run in which an assertion returned false with no score is refused with an UnscoredAnswerError that holds the test, with the reason promptfoo wrote', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: evaluation({
       callApi: `return { output: '{"a": 1}' };`,
       assertion: `if (context.vars['q'] === 'b') return false;
@@ -492,6 +502,7 @@ test('a run in which an assertion returned false with no score is refused with a
 
 test('a row whose assertion failed on its scores is an answered sample with those scores, and a row whose assertion passed with no score is one with no scores', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: evaluation({
       callApi: `return { output: '{"a": 1}' };`,
       assertion: `if (context.vars['q'] === 'c') return true;
@@ -535,6 +546,7 @@ test('a row whose assertion failed on its scores is an answered sample with thos
 
 test('after --retry-errors, the stale error row of each retried epoch gives way to its retried row', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: {
       ...evaluation({
         // The call of b fails until the run of --retry-errors, as a 503 would.
@@ -598,6 +610,7 @@ export async function afterEach({ test, result }) {
 
 test('an error row that an afterEach hook graded is a failed sample with its error and its scores, each of the weight 1 that promptfoo gives it', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: {
       ...evaluation({
         callApi: `if (prompt === 'b') return { error: '503 Service Unavailable' };
@@ -653,6 +666,7 @@ test('an error row that an afterEach hook graded is a failed sample with its err
 
 test('after --retry-errors, the graded error row of a failed call gives way to the row of the call that answered', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: {
       ...evaluation({
         // The call of b fails until the run of --retry-errors, as a 503 would.
@@ -706,6 +720,7 @@ export async function afterAll(context) {
 
 test('the rows that promptfoo hands an afterAll extension, an answered row and a graded error row, are its samples as they are', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: {
       ...evaluation({
         callApi: `if (prompt === 'b') return { error: '503 Service Unavailable' };
@@ -798,6 +813,7 @@ test("promptfoo's own rows, of evaluate and of an afterAll extension, are the in
 
 test('two rows of one test that are not errors are refused, since promptfoo does not tell which is the newest', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: evaluation({
       callApi: `return { output: '{"a": 1}' };`,
       tests: [{ q: 'a', expected: { a: 1 } }],
@@ -816,6 +832,7 @@ test('two rows of one test that are not errors are refused, since promptfoo does
 
 test('two error rows of one test with other scores are refused, since promptfoo does not tell which is the newest', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: evaluation({
       callApi: `throw new Error('503 Service Unavailable');`,
       tests: [{ q: 'a', expected: { a: 1 } }],
@@ -841,6 +858,7 @@ test('two error rows of one test with other scores are refused, since promptfoo 
 
 test('a graded error row with no error is refused, since promptfoo writes the error of each error row', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: {
       ...evaluation({
         callApi: `return { error: '503 Service Unavailable' };`,
@@ -862,6 +880,7 @@ test('a graded error row with no error is refused, since promptfoo writes the er
 
 test('a score with no weight is refused, since promptfoo writes the weight of each score', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: evaluation({
       callApi: `return { output: '{"a": 1}' };`,
       tests: [{ q: 'a', expected: { a: 1 } }],

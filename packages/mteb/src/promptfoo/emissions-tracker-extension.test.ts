@@ -147,6 +147,7 @@ test("the extension appends codecarbon's emissions.csv row of each eval, whose r
   // Arrange
   await using temporary = await new TemporaryFiles().directory('mteb-co2-');
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: FILES,
     env: isolated(temporary.path),
   });
@@ -188,6 +189,7 @@ test("while another codecarbon run holds the lock, the eval passes, emissions.cs
     files: { '.codecarbon.lock': '' },
   });
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: FILES,
     env: isolated(temporary.path),
   });

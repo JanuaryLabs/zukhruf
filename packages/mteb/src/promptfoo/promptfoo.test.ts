@@ -97,7 +97,10 @@ export default {
 
 test("a promptfoo run of a retrieval task gives each query the scores that MTEB's evaluation gives it", async (t) => {
   // Arrange
-  await using folder = await PromptfooFolder.create({ files: FILES });
+  await using folder = await PromptfooFolder.create({
+    environment: process.env,
+    files: FILES,
+  });
 
   // Act
   const summary = await folder.eval([], { signal: t.signal });
@@ -121,7 +124,10 @@ const ROUNDED = /^(?:ndcg|map|recall|precision|hit_rate)_at_\d+$|^accuracy$/u;
 
 test("MtebScores gives the score dict of MTEB's evaluate from the rows of a promptfoo run", async (t) => {
   // Arrange
-  await using folder = await PromptfooFolder.create({ files: FILES });
+  await using folder = await PromptfooFolder.create({
+    environment: process.env,
+    files: FILES,
+  });
   const summary = await folder.eval([], { signal: t.signal });
   const task = new Bm25Fixture();
 
@@ -234,6 +240,7 @@ export default () => retrievalTests(new SkipFirstResultFixture());
 test('a promptfoo run of a task that skips the first result drops the best document of each query, of a tie the one its search lists first, as MTEB does', async (t) => {
   // Arrange
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: SKIP_FIRST_FILES,
   });
 

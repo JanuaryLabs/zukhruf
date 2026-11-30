@@ -21,6 +21,7 @@ test('a row that promptfoo eval --retry-errors runs again gets the named scores 
   // Arrange
   const source = (path: string) => new URL(path, import.meta.url).href;
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: {
       'scorers.ts': `import { Recall } from '${source('../index.ts')}';
 import { ExactMatch, PathMatches, TextVarsCase, TreeWalk } from '${source('../structured/index.ts')}';

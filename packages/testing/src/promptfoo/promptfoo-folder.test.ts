@@ -10,7 +10,10 @@ import { ExitError } from '@zukhruf/process';
 import { PromptfooFolder } from './index.ts';
 
 test('a run that exits with a code other than 0 is an ExitError with the exit code and the stderr of promptfoo', async (t) => {
-  await using folder = await PromptfooFolder.create({ files: {} });
+  await using folder = await PromptfooFolder.create({
+    environment: process.env,
+    files: {},
+  });
 
   await assert.rejects(
     folder.run(['eval', '-c', 'missing.ts'], { signal: t.signal }),
@@ -35,6 +38,7 @@ void test.each<
     test(`${method} given an aborted signal rejects with its reason, as the run of a Command does`, async () => {
       const reason = new Error('the caller gave up');
       await using folder = await PromptfooFolder.create({
+        environment: process.env,
         files: {
           'promptfooconfig.ts': `export default {
   prompts: ['{{q}}'],
@@ -54,6 +58,7 @@ void test.each<
 
 test('create writes the files of the tree into the folder, and read gives each one', async () => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: { 'promptfooconfig.ts': 'export default {};\n', 'data/q.txt': 'a' },
   });
 
@@ -69,7 +74,10 @@ test('run gives the end and the stdout of the command', async (t) => {
   const { version }: { version: string } = JSON.parse(
     await readFile(manifest, 'utf8'),
   );
-  await using folder = await PromptfooFolder.create({ files: {} });
+  await using folder = await PromptfooFolder.create({
+    environment: process.env,
+    files: {},
+  });
 
   const completed = await folder.run(['--version'], { signal: t.signal });
 
@@ -78,6 +86,7 @@ test('run gives the end and the stdout of the command', async (t) => {
 
 test('the disposal of the folder removes it', async () => {
   const folder = await PromptfooFolder.create({
+    environment: process.env,
     files: { 'promptfooconfig.ts': 'export default {};\n' },
   });
   assert.equal(await folder.read('promptfooconfig.ts'), 'export default {};\n');
@@ -89,6 +98,7 @@ test('the disposal of the folder removes it', async () => {
 
 test('a folder under await using is removed also when a run in it throws an ExitError', async (t) => {
   const folder = await PromptfooFolder.create({
+    environment: process.env,
     files: { 'promptfooconfig.ts': 'export default {};\n' },
   });
   assert.equal(await folder.read('promptfooconfig.ts'), 'export default {};\n');
@@ -103,6 +113,8 @@ test('a folder under await using is removed also when a run in it throws an Exit
 
 test("the child's environment holds only a home and a promptfoo config directory in the folder, the switches of promptfoo and the caller's env, and the promptfoo database is in the folder", async (t) => {
   await using folder = await PromptfooFolder.create({
+    // An environment of the test, so the keys do not depend on the NODE_OPTIONS of the test process.
+    environment: {},
     files: {
       'promptfooconfig.ts': `export default {
   prompts: ['{{q}}'],
@@ -166,8 +178,50 @@ export default class {
   );
 });
 
+test('of the environment that the folder is given, only NODE_OPTIONS reaches the child, with its value', async (t) => {
+  await using folder = await PromptfooFolder.create({
+    environment: {
+      NODE_OPTIONS: '--no-deprecation',
+      SECRET: 'a value of the test process',
+    },
+    files: {
+      'promptfooconfig.ts': `export default {
+  prompts: ['{{q}}'],
+  providers: ['file://provider.ts'],
+  tests: [{ vars: { q: 'a' } }],
+};
+`,
+      'provider.ts': `import { writeFileSync } from 'node:fs';
+
+export default class {
+  id() {
+    return 'provider';
+  }
+  async callApi() {
+    writeFileSync('env.json', JSON.stringify({
+      nodeOptions: process.env.NODE_OPTIONS ?? null,
+      secret: process.env.SECRET ?? null,
+    }));
+    return { output: 'a' };
+  }
+}
+`,
+    },
+  });
+
+  await folder.run(['eval', '-c', 'promptfooconfig.ts', '--no-cache'], {
+    signal: t.signal,
+  });
+
+  assert.deepEqual(JSON.parse(await folder.read('env.json')), {
+    nodeOptions: '--no-deprecation',
+    secret: null,
+  });
+});
+
 test("the caller's node flags and env reach the child", async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: {
       'preload.mjs': "globalThis.preloaded = 'preloaded';\n",
       'promptfooconfig.ts': `export default {
@@ -202,6 +256,7 @@ export default class {
 
 test("the caller's env comes after the defaults, so a caller's value replaces a default", async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: {
       'promptfooconfig.ts': `export default {
   prompts: ['{{q}}'],
@@ -226,6 +281,7 @@ test("the caller's env comes after the defaults, so a caller's value replaces a 
 
 test("eval of a config whose assertions pass gives promptfoo's result rows", async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: {
       'promptfooconfig.ts': `export default {
   prompts: ['{{q}}'],
@@ -254,6 +310,7 @@ test("eval of a config whose assertions pass gives promptfoo's result rows", asy
 
 test("eval passes the caller's arguments after its own flags", async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: {
       'promptfooconfig.ts': `export default {
   prompts: ['{{q}}'],
@@ -323,6 +380,7 @@ void test.each(
   ({ name, provider, files, assertion, row }) =>
     test(`an eval in which ${name} exits 0 and gives its rows`, async (t) => {
       await using folder = await PromptfooFolder.create({
+        environment: process.env,
         files: {
           'promptfooconfig.ts': `export default {
   prompts: ['{{q}}'],
@@ -350,6 +408,7 @@ void test.each(
 
 test('a run of eval --retry-errors after eval in the same folder runs the error rows of that eval again', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: {
       'promptfooconfig.ts': `export default {
   prompts: ['{{q}}'],
@@ -408,6 +467,7 @@ export default class {
 
 test('a run of export writes the file of the eval, and read gives it', async (t) => {
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: {
       'promptfooconfig.ts': `export default {
   prompts: ['{{q}}'],
