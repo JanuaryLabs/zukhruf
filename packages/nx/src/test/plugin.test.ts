@@ -4,6 +4,7 @@ import { dirname, extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { test } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
 
 import {
   workspace as temporaryWorkspace,
@@ -17,6 +18,7 @@ interface TestTarget {
   options: { command: string; cwd: string; args?: string };
   outputs: string[];
   cache: boolean;
+  inputs: (string | { runtime: string } | { env: string })[];
   dependsOn: string[];
 }
 
@@ -47,10 +49,19 @@ const reporters =
 const runner = (workspaceRoot: string, root: string) =>
   `node "${relative(join(workspaceRoot, root), join(dirname(pluginEntry), `run${extname(pluginEntry)}`))}" --test --no-warnings`;
 
+// The key of every test target (ADR 0023).
+const testInputs = [
+  'default',
+  '^default',
+  { runtime: 'node -p process.version+process.platform+process.arch' },
+  { env: 'DOCKER_CONTEXT' },
+  { env: 'DOCKER_HOST' },
+];
+
 const testCases = (report: string) =>
   [...report.matchAll(/<testcase name="([^"]+)"/g)].map(([, name]) => name);
 
-test('a project that owns test files gets the test target with one glob for each top-level folder', async (t) => {
+test('a project that owns test files gets the test target with one glob for each top-level folder, cached and keyed by the Node version, the platform, the CPU type and the Docker engine', async (t) => {
   await using probe = await workspace(t.signal, {
     'packages/a/package.json': packageJson('a'),
     'packages/a/src/deep/x.test.ts': passing('x'),
@@ -75,7 +86,8 @@ test('a project that owns test files gets the test target with one glob for each
       cwd: 'packages/a',
     },
     outputs: ['{projectRoot}/test-results.xml'],
-    cache: false,
+    cache: true,
+    inputs: testInputs,
     dependsOn: ['^build'],
   });
   assert.equal(a?.['test']?.options.args, undefined);
@@ -84,6 +96,51 @@ test('a project that owns test files gets the test target with one glob for each
     inner?.['test']?.options.command,
     `${runner(probe.path, 'packages/a/fixtures/inner')} --test-timeout=300000 ${reporters} --selection="src/**/*.test.ts" {args}`,
   );
+});
+
+test('the key of the test target names the Node version, the platform and the CPU type of the Node that runs it', async (t) => {
+  await using probe = await workspace(t.signal, {
+    'packages/a/package.json': packageJson('a'),
+    'packages/a/src/x.test.ts': passing('x'),
+  });
+
+  const runtime = (await probe.targets('a'))['test']?.inputs.find(
+    (input) => typeof input === 'object' && 'runtime' in input,
+  );
+  assert.ok(
+    runtime && 'runtime' in runtime,
+    'the test target has no runtime input',
+  );
+  // Nx runs a runtime input in the shell, with the Node of the run first on PATH.
+  const printed = await new Command('sh', ['-c', runtime.runtime], {
+    cwd: probe.path,
+    env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
+    clock: globalThis,
+  }).run({ signal: t.signal });
+
+  assert.equal(
+    printed.stdout,
+    `${process.version}${process.platform}${process.arch}\n`,
+  );
+});
+
+test('a second run of tests whose inputs did not change replays their result instead of running them', async (t) => {
+  await using probe = await workspace(t.signal, {
+    // The ignore line of every repo (init's .gitignore), and the file that the
+    // test writes: Nx hashes no ignored file, so what the first run writes is
+    // not in the key of the second.
+    '.gitignore': 'test-results.xml\nruns\n',
+    'packages/a/package.json': packageJson('a'),
+    'packages/a/src/x.test.ts':
+      "import { appendFileSync } from 'node:fs';\nimport { test } from 'node:test';\ntest('x', () => appendFileSync('../../runs', 'ran\\n'));\n",
+  });
+
+  const first = await probe.nx('run', 'a:test');
+  const second = await probe.nx('run', 'a:test');
+
+  assert.equal(first.exitCode, 0, first.output);
+  assert.equal(second.exitCode, 0, second.output);
+  assert.equal(await probe.read('runs'), 'ran\n');
 });
 
 test('the source plugin runs its source script with the source condition of zukhruf', async (t) => {
@@ -194,7 +251,7 @@ test('the timeout and flags options change the command, and a Docker flag in fla
   );
 });
 
-test('a test:docker project gets its own global setup, else the one of @zukhruf/testing, with force-exit and no cache', async (t) => {
+test('a test:docker project gets its own global setup, else the one of @zukhruf/testing, with force-exit, and the same cached and keyed target as any other project', async (t) => {
   const testing = join(zukhrufModules, '@zukhruf/testing');
   await using probe = await workspace(t.signal, {
     'packages/own/package.json': packageJson('own', ['test:docker']),
@@ -218,15 +275,18 @@ test('a test:docker project gets its own global setup, else the one of @zukhruf/
     shown.map((targets) => [
       targets['test']?.options.command,
       targets['test']?.cache,
+      targets['test']?.inputs,
     ]),
     [
       [
         `${runner(probe.path, 'packages/own')} --test-timeout=300000 --test-global-setup=src/testing/docker-global-setup.ts --test-force-exit ${reporters} --selection="src/**/*.test.ts" {args}`,
-        false,
+        true,
+        testInputs,
       ],
       [
         `${runner(probe.path, 'packages/shared')} --test-timeout=300000 --test-global-setup=${packageSetup} --test-force-exit ${reporters} --selection="src/**/*.test.ts" {args}`,
-        false,
+        true,
+        testInputs,
       ],
     ],
   );

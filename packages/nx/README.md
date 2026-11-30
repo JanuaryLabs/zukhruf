@@ -297,14 +297,15 @@ The 2026-10-29 audit of the 7 repos measured the effect. The rule matches each `
 | Command     | `node "<run.js>" --test --no-warnings --test-timeout=<timeout> <flags> --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results.xml --selection="<glob>"… {args}` |
 | `cwd`       | `{projectRoot}`                                                                                                                                                                                                                 |
 | `outputs`   | `["{projectRoot}/test-results.xml"]`                                                                                                                                                                                            |
-| `cache`     | `false`                                                                                                                                                                                                                         |
+| `cache`     | `true`                                                                                                                                                                                                                          |
+| `inputs`    | `["default", "^default", { "runtime": "node -p process.version+process.platform+process.arch" }, { "env": "DOCKER_CONTEXT" }, { "env": "DOCKER_HOST" }]`                                                                        |
 | `dependsOn` | `["^build"]`                                                                                                                                                                                                                    |
 
 - `--no-warnings`: 5 of the 7 repos use it.
 - `--test-timeout`: the default is 300 s. `@zukhruf/testing` starts a shared database server the first time that a test calls `database()`, and it sets a time limit for each cold start: Postgres 60 s, MySQL and MariaDB 90 s, SQL Server 180 s. In a run, the first call of a test process also holds the reaper of the run, with a readiness bound of 60 s. One test can pay both in a row, so its own time limit must be longer than their sum. 300 s is the hold, 60 s, plus the slowest server, SQL Server 180 s, plus 60 s for the work of the test. The old default, 60 s, stopped a test before the readiness bound: on 2026-10-30 a MySQL test of text2sql and the SQL Server tests of deepagents stopped at 60 s. When `@zukhruf/testing` changes a readiness bound, change this default with it. A repo that wants a shorter limit sets the `timeout` option. One project sets `--test-timeout` in its `args`. No time limit is drift. See [ADR 0004](./docs/adr/0004-node-test-target-from-test-files.md).
 - Two reporters: `spec` to the terminal and `junit` to `test-results.xml`. zukhruf, deepagents and text2sql use both.
 - `^build`: a test imports the built output of the packages that the project depends on. factory, whatisgoingon and text2sql test from the source, so `^build` is sufficient for them. A repo whose tests also need the project's own `build` adds it (see [Prerequisites of the test area](#prerequisites-of-the-test-area)).
-- No cache: the plugin gives `cache: false`. A repo that wants a cache sets `cache: true` in `targetDefaults.test`, which comes after the plugin. zukhruf does this since commit 03ae010f (#4831), with `{ "runtime": "node --version" }` in the `inputs`, so a new Node version runs the tests again.
+- Cached: the key is the files of the project and of its dependencies, the Node version, the platform, the CPU type and the Docker engine (`DOCKER_CONTEXT`, `DOCKER_HOST`). Nx puts neither the platform nor the CPU type in a key, so without them a shared cache serves a macOS pass to a Linux run. The key relies on the ignore line `test-results.xml` that `init` writes: Nx hashes no ignored file. A repo turns the cache off with `"cache": false` in `targetDefaults.test`, which comes after the plugin. These are not in the key: an engine that `docker context use` selects, a floating image tag that moves, and a test that reads the network, another variable or the clock. A run that proves a change uses `--skip-nx-cache`. See [ADR 0023](./docs/adr/0023-the-test-target-is-cached-keyed-by-node-platform-cpu-and-docker-engine.md).
 
 The base command has no `--test-force-exit` and no `--experimental-test-module-mocks`. Only Docker tests and tests with open handles need `--test-force-exit`. Only deepagents and the text2sql electron app use module mocks. A repo adds these flags with the `flags` option. One project adds them in its own `args` (see [Override the test target of a project](#override-the-test-target-of-a-project)).
 
@@ -342,13 +343,12 @@ A glob that matches no file gives exit code 0. Thus a wrong narrowing passes wit
 
 ### Docker tests
 
-A project with the tag `test:docker` starts Docker containers in its tests. zukhruf and deepagents already use this tag. The plugin adds three items to the `test` target of such a project:
+A project with the tag `test:docker` starts Docker containers in its tests. zukhruf and deepagents already use this tag. The plugin adds two items to the `test` target of such a project:
 
 - `--test-global-setup=<path>`. The global setup of `@zukhruf/testing` makes one run of all the test processes, and it removes what a killed run leaves.
 - `--test-force-exit`. The teardown of the global setup is synchronous on purpose, so it runs also under `--test-force-exit` (`packages/testing/src/scripts/docker-global-setup.ts:99-104`).
-- `cache: false`. The result depends on the engine, not only on the files.
 
-`cache: false` is the default, not a guarantee. The base target has no cache too. `targetDefaults` and the project files come after the plugin, so a repo can set `cache: true` on both.
+The test target of such a project is cached like each other test target, with the Docker engine in its key (see [What the test target runs](#what-the-test-target-runs) and [ADR 0023](./docs/adr/0023-the-test-target-is-cached-keyed-by-node-platform-cpu-and-docker-engine.md)).
 
 The plugin selects the path in this order:
 
@@ -1538,8 +1538,8 @@ The decisions are in [ADR 0011](./docs/adr/0011-the-dokploy-generator-writes-the
 - [ADR 0001](./docs/adr/0001-inferred-targets-not-copied-defaults.md): an inference plugin gives each project its format targets.
 - [ADR 0002](./docs/adr/0002-a-check-never-writes.md): a check target never writes.
 - [ADR 0003](./docs/adr/0003-which-roots-get-targets.md): the plugin gives targets to the projects of Nx, by the matcher of Nx.
-- [ADR 0004](./docs/adr/0004-node-test-target-from-test-files.md): the plugin gives the test target to each project root that owns node:test files (superseded in part by ADR 0006 for the project roots, and for the default timeout by the owner, #4205).
-- [ADR 0005](./docs/adr/0005-docker-tests-get-the-global-setup.md): a project with the tag test:docker gets the global setup of @zukhruf/testing.
+- [ADR 0004](./docs/adr/0004-node-test-target-from-test-files.md): the plugin gives the test target to each project root that owns node:test files (superseded in part by ADR 0006 for the project roots, and for the default timeout by the owner, #4205, and by ADR 0023 for the cache).
+- [ADR 0005](./docs/adr/0005-docker-tests-get-the-global-setup.md): a project with the tag test:docker gets the global setup of @zukhruf/testing (superseded in part by ADR 0023 for the cache).
 - [ADR 0006](./docs/adr/0006-lint-inputs-from-the-eslint-package.md): the plugin adds the packages of @zukhruf/eslint to the inputs of lint.
 - [ADR 0007](./docs/adr/0007-opentofu-targets-from-environments-with-no-apply.md): an inference plugin gives each OpenTofu project its targets, and no apply target.
 - [ADR 0008](./docs/adr/0008-prisma-targets-from-prisma-config-with-outputs-from-the-schema.md): an inference plugin gives each Prisma project its targets, with the outputs that the schema names (superseded in part by ADR 0019).
@@ -1557,6 +1557,7 @@ The decisions are in [ADR 0011](./docs/adr/0011-the-dokploy-generator-writes-the
 - [ADR 0020](./docs/adr/0020-two-nightly-checks-run-the-generated-workspace-and-compare-an-upgraded-one-with-a-fresh-one.md): two nightly checks run the generated workspace and compare an upgraded one with a fresh one.
 - [ADR 0021](./docs/adr/0021-the-sdk-it-client-depends-on-its-backend-and-runs-after-the-builds-of-the-backends-dependencies.md): the sdk-it client depends on its backend and runs after the builds of the backend's dependencies.
 - [ADR 0022](./docs/adr/0022-a-tsconfig-type-checks-every-generated-ts-file-and-typed-lint-has-no-default-project.md): a tsconfig type-checks every generated .ts file, and typed lint has no default project.
+- [ADR 0023](./docs/adr/0023-the-test-target-is-cached-keyed-by-node-platform-cpu-and-docker-engine.md): the test target is cached, keyed by the Node version, the platform, the CPU type and the Docker engine.
 
 **Copied code**
 

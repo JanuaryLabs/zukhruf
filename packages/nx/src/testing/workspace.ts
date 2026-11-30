@@ -126,7 +126,14 @@ export async function workspace<Target>({
       );
     }
   }
+  // A mutation proof of the write-test skill carries its mutant in these two
+  // variables. nx loads the plugin under test, so a proof run gives them to
+  // nx; every other run keeps the environment below and no more.
+  const { WRITE_TEST_MUTANT, NODE_OPTIONS } = process.env;
   const environment = {
+    ...(WRITE_TEST_MUTANT !== undefined && NODE_OPTIONS !== undefined
+      ? { WRITE_TEST_MUTANT, NODE_OPTIONS }
+      : {}),
     PATH: [
       ...new Set([
         dirname(process.execPath),
