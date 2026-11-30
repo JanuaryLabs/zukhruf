@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
-import { defaultRng } from '@zukhruf/random';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
 import { Bootstrap, Line, Ratio, RunLog, type Sample } from '../index.ts';
 import { higher } from '../testing/higher.ts';
 import { render } from '../testing/render.ts';
 import { sample } from '../testing/sample.ts';
+import { seeded } from '../testing/seeded.ts';
 import { Trend } from './index.ts';
 import { measure } from './part.ts';
 
@@ -22,19 +22,6 @@ const log = (id: string, day: string, samples: Sample<string, null>[]) =>
 // so the interval of a value v is [v, v].
 const single = (id: string, day: string, ratios: Record<string, Ratio>) =>
   log(id, day, [sample('a', ratios)]);
-
-const seeded = (seed: number) => {
-  const generator = defaultRng(seed);
-  return new Bootstrap({
-    nResamples: 200,
-    randomIndex: (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
-    interval: new PercentileInterval({
-      low: 0.025,
-      high: 0.975,
-      method: new Linear(),
-    }),
-  });
-};
 
 const first = () =>
   new Bootstrap({
