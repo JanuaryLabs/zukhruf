@@ -12,6 +12,7 @@ import { ClaimTimer } from './claim-timer.ts';
 import { CurrentOperation } from './in-flight.ts';
 import { JobSettler } from './job-settler.ts';
 import { LockWait } from './lock-wait.ts';
+import type { Plan } from './plan.ts';
 import { QueueStatsCache } from './queue-stats-cache.ts';
 import { Row } from './rows.ts';
 import { SqlValues } from './sql-values.ts';
@@ -133,7 +134,9 @@ export class Supervisor extends EventEmitter<
 
   async #supervise(): Promise<void> {
     try {
-      const names = await this.#query((db) => Supervisor.#queueNames(db));
+      const names = await this.#query('getQueues', (db) =>
+        Supervisor.#queueNames(db),
+      );
       if (!this.#stopped) {
         await this.#supervisePass(names);
       }
@@ -166,7 +169,7 @@ export class Supervisor extends EventEmitter<
     if (this.#stopped) {
       return;
     }
-    const claimed = await this.#query((db, now) =>
+    const claimed = await this.#query('trySetQueueMonitorTime', (db, now) =>
       Supervisor.#claim(
         db,
         names,
@@ -179,7 +182,7 @@ export class Supervisor extends EventEmitter<
     if (this.#stopped || claimed.length === 0) {
       return;
     }
-    const stats = await this.#query((db, now) =>
+    const stats = await this.#query('cacheQueueStats', (db, now) =>
       Supervisor.#cacheQueueStats(db, claimed, now, this.#clock),
     );
     if (this.#stopped) {
@@ -202,7 +205,7 @@ export class Supervisor extends EventEmitter<
     }
     const queues = JSON.stringify(claimed);
     // failJobsByTimeout (plans.js:3106-3110, 3117-3120)
-    await this.#query((db, now) =>
+    await this.#query('failJobsByTimeout', (db, now) =>
       JobSettler.failJobs(
         db,
         [
@@ -220,7 +223,7 @@ export class Supervisor extends EventEmitter<
       return;
     }
     // failJobsByHeartbeat (plans.js:3111-3116, 3121-3124)
-    await this.#query((db, now) =>
+    await this.#query('failJobsByHeartbeat', (db, now) =>
       JobSettler.failJobs(
         db,
         [
@@ -242,7 +245,7 @@ export class Supervisor extends EventEmitter<
     if (this.#stopped) {
       return;
     }
-    const claimed = await this.#query((db, now) =>
+    const claimed = await this.#query('trySetQueueDeletionTime', (db, now) =>
       Supervisor.#claim(
         db,
         names,
@@ -260,11 +263,11 @@ export class Supervisor extends EventEmitter<
       // completed and cancelled jobs it keeps that finished by DELTA_LAG
       // before it started, and sets retained_count to them. One statement
       // deletes from every claimed queue, so each walk covers its whole queue.
-      const before = await this.#query((db, now) => {
+      const before = await this.#query('deletion', (db, now) => {
         Supervisor.#deletion(db, claimed, now);
         return new Date(now.getTime() - QueueStatsCache.deltaLagSeconds * 1000);
       });
-      await this.#query((db, now) => {
+      await this.#query('setRetainedCount', (db, now) => {
         for (const name of claimed) {
           QueueStatsCache.setRetained(db, name, before, now);
         }
@@ -273,19 +276,18 @@ export class Supervisor extends EventEmitter<
   }
 
   // A statement on the clock's now, run when issued and settled one counted
-  // turn later. Each pass is pg-boss's locked() work, which waits 30 s for
-  // its lock.
-  #query<T>(statement: (db: DatabaseSync, now: Date) => T): Promise<T> {
+  // turn later. `plan` is the pg-boss plan that the statement ports: boss.js
+  // runs some in locked(), which wait 30 s for a lock, and some plain.
+  #query<T>(
+    plan: Plan,
+    statement: (db: DatabaseSync, now: Date) => T,
+  ): Promise<T> {
     const now = new Date(this.#clock.now());
-    return LockWait.run(
-      this.#activity,
-      this.#lockWaits(),
-      () =>
-        this.#activity.query(() => {
-          assert(this.#phase.kind !== 'unstarted', 'Database not opened.');
-          return statement(this.#phase.database, now);
-        }),
-      LockWait.lockedTimeout,
+    return LockWait.run(this.#activity, this.#lockWaits(), plan, () =>
+      this.#activity.query(() => {
+        assert(this.#phase.kind !== 'unstarted', 'Database not opened.');
+        return statement(this.#phase.database, now);
+      }),
     );
   }
 

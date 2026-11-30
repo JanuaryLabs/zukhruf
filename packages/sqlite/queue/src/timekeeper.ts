@@ -396,6 +396,7 @@ export class Timekeeper extends EventEmitter<
       const { priorCronOn, elapsed, claimed, claimedOn } = await LockWait.run(
         this.#activity,
         phase.lockWaits(),
+        'trySetCronTime',
         () =>
           this.#activity.query(() =>
             Timekeeper.#trySetCronTime(

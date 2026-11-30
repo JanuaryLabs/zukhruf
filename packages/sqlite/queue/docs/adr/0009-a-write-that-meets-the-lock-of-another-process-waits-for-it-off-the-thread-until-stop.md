@@ -1,5 +1,7 @@
 # A write that meets the lock of another process waits for it off the thread, until stop()
 
+Superseded in part on 2026-11-30 (#6693) for which writes wait 30 s. A write waits 30 s only when it ports a plan that pg-boss runs in `locked()` or `transaction()`: `createQueue`, `deleteQueue`, the migrations (`create`), and the supervisor's `cacheQueueStats`, `failJobsByTimeout`, `failJobsByHeartbeat` and `deletion`. The refresh of `getQueueStats` (`refreshQueueStats`) and the supervisor's claims (`trySetQueueMonitorTime`, `trySetQueueDeletionTime`) and `setRetainedCount` are plain statements in pg-boss, so they wait with no limit; this ADR had given them 30 s. Each write now names the plan it ports (`src/plan.ts`), its limit follows from that plan, and `src/plan.test.ts` checks each plan's kind against pg-boss's own `plans.js`, the oracle. The two refinements named under Consequences need no change: the port's single writer cannot lose `refreshQueueStats`'s try-lock to another scan, and pg-boss tries `deleteQueue` again only for the `NOWAIT` lock of a queue with its own table, which the port does not have.
+
 Status: Accepted 2026-11-30 (backlog #4355).
 
 Decision-makers: Ezz, on the split between a wait off the thread and a longer busy timeout ("Async retry until stop", 2026-11-30); the zukhruf session 29a02f72 from the evidence for the rest.

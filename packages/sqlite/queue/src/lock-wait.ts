@@ -4,6 +4,7 @@ import { Backoff } from '@zukhruf/async';
 import { SQLITE_BUSY, sqliteResultCode } from '@zukhruf/sqlite-open';
 
 import type { Activity } from './activity.ts';
+import { type Plan, lockedPlans } from './plan.ts';
 import { Timers } from './timers.ts';
 
 // The sleeps of SQLite's own busy handler, 1 ms up to 100 ms (main.c
@@ -28,9 +29,9 @@ const backoff = new Backoff({
 // counted in `activity`, as pg-boss counts a statement that waits for its
 // lock as in flight, so an attached test clock moves no time on during it.
 export class LockWait {
-  // pg-boss's locked() work waits this long for its lock: SET LOCAL
+  // pg-boss's locked() and transaction() wait this long for a lock: SET LOCAL
   // lock_timeout = 30000 (plans.js:4704-4716).
-  static readonly lockedTimeout = 30_000;
+  static readonly #lockedTimeout = 30_000;
 
   // No wait: a write that meets the lock fails with its SQLITE_BUSY.
   static readonly none: AbortController = (() => {
@@ -39,12 +40,16 @@ export class LockWait {
     return aborted;
   })();
 
+  // `plan` is the pg-boss plan that `write` ports: its wait follows pg-boss's.
   static run<T>(
     activity: Activity,
     waits: AbortController,
+    plan: Plan,
     write: () => T | Promise<T>,
-    timeout = Number.POSITIVE_INFINITY,
   ): Promise<T> {
+    const timeout = lockedPlans.has(plan)
+      ? LockWait.#lockedTimeout
+      : Number.POSITIVE_INFINITY;
     return activity.track(() => LockWait.#retry(waits, write, timeout));
   }
 
