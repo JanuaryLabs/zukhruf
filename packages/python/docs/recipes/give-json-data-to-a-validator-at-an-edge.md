@@ -78,7 +78,7 @@ JSON.parse gives the same: true
 
 ## Things to know
 
-- **Convert only at the edge, and keep the `JsonData` for all other code.** Code that needs the order of the keys or the exact int reads the `JsonData`. The predictions file of `@zukhruf/mteb` needs the order: when two scores are equal at the `topK` cut, the order of the documents selects them ([ADR 0002](../adr/0002-json-data-has-one-way-out-at-an-edge.md)).
+- **Convert only at the edge, and keep the `JsonData` for all other code.** Code that needs the order of the keys or the exact int reads the `JsonData`. [ADR 0002](../adr/0002-json-data-has-one-way-out-at-an-edge.md) records the case that needed the order: the predictions file of `@zukhruf/mteb`, where the order of the documents chose between equal scores at the `topK` cut, until 790b088e deleted that file.
 - **Call `toJsonParseValue` in the function that calls the schema.** The scorers of the offers evals do this: a `Match` takes two `JsonData` values and calls `schema.safeParse(toJsonParseValue(value))` in `canPair`.
 - **A validator compares the nearest number for an int beyond 2^53.** zod reads `12345678901234567000` in the output above, and the JSON Schema validators cfworker and Ajv do the same. Python's `jsonschema` compares the exact int ([ADR 0002](../adr/0002-json-data-has-one-way-out-at-an-edge.md), Consequences).
 - **The int `-0` gives `0`.** `JSON.parse` gives `-0`, but an int of Python has no negative zero (`src/to-json-parse-value.test.ts`).
