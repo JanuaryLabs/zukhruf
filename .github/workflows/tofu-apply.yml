@@ -37,22 +37,6 @@ on:
         required: false
         type: string
         default: latest
-      before_plan_script:
-        description: >-
-          A repository path of an executable that runs in the environment
-          directory after init and before plan, with the TF_ENV variables, the
-          encryption passphrase and the Dokploy key in its environment. It
-          writes KEY=VALUE lines, one per variable, to the file named by
-          $TOFU_APPLY_ENV_FILE; each value is masked and exported to plan and
-          apply. For a value made at run time, such as a key that a bootstrap
-          reads from a service an earlier root deployed in the same workflow:
-          a secret is fixed before the run, and GitHub drops a job output that
-          holds a masked value, so neither can carry it here. Read an earlier root's outputs with
-          `tofu -chdir=<its directory> output -json` after its init. Print no
-          value: a value is masked only after the script exits.
-        required: false
-        type: string
-        default: ''
     secrets:
       TF_ENCRYPTION_PASSPHRASE:
         description: The key of the committed state, as TF_VAR_tf_encryption_passphrase.
@@ -155,32 +139,6 @@ jobs:
           : "${TF_VAR_tf_encryption_passphrase:?TF_ENCRYPTION_PASSPHRASE secret missing}"
           . "$RUNNER_TEMP/tf-env.sh"
           tofu init -input=false
-
-      # The script's lines are checked, masked and turned into exports in the
-      # same file the TF_ENV exports went to, so only the tofu steps see them.
-      - name: Run the before-plan script
-        if: ${{ inputs.before_plan_script != '' }}
-        env:
-          BEFORE_PLAN_SCRIPT: ${{ inputs.before_plan_script }}
-        run: |
-          . "$RUNNER_TEMP/tf-env.sh"
-          export TOFU_APPLY_ENV_FILE="$RUNNER_TEMP/before-plan.env"
-          : > "$TOFU_APPLY_ENV_FILE"
-          "$GITHUB_WORKSPACE/$BEFORE_PLAN_SCRIPT"
-          while IFS= read -r line || [ -n "$line" ]; do
-            [ -z "$line" ] && continue
-            key=${line%%=*}
-            if [ "$key" = "$line" ] || ! [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-              echo "$BEFORE_PLAN_SCRIPT wrote a line that is not KEY=VALUE with an environment variable name as KEY." >&2
-              exit 1
-            fi
-            value=${line#*=}
-            if [ -n "$value" ]; then
-              echo "::add-mask::$value"
-            fi
-            printf 'export %s=%s\n' "$key" "$(jq -Rnr --arg v "$value" '$v | @sh')" >> "$RUNNER_TEMP/tf-env.sh"
-          done < "$TOFU_APPLY_ENV_FILE"
-          rm "$TOFU_APPLY_ENV_FILE"
 
       - name: Plan
         id: plan
