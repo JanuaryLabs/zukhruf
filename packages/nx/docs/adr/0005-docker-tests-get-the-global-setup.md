@@ -1,5 +1,7 @@
 # A project with the tag test:docker gets the global setup of @zukhruf/testing
 
+Superseded in part on 2026-11-30 (#6677) for `cache: false`. A project with the tag `test:docker` is cached like each other project, and every test target keys on the Docker engine ([ADR 0023](./0023-the-test-target-is-cached-keyed-by-node-platform-cpu-and-docker-engine.md)).
+
 A Docker test starts containers through `@zukhruf/testing`. The global setup of `@zukhruf/testing/docker-global-setup` makes the test processes of one `node --test` process into one run. Its teardown removes what the run made, also when a test process was killed. The audit of 2026-10-29 found a Docker variant of the `test` target in 5 repos. These facts select the design:
 
 - Node 26 resolves the value of `--test-global-setup` with `path.resolve(cwd, value)` (`internal/test_runner/utils`, `setupGlobalSetupTeardownFunctions`). A package name does not work. Any absolute path, or a path relative to `cwd`, works.

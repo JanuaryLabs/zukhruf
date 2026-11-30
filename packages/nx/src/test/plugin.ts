@@ -29,11 +29,23 @@ const run = join(import.meta.dirname, `run${extname(import.meta.filename)}`);
 const node =
   extname(run) === '.ts' ? 'node --conditions=@zukhruf/source' : 'node';
 
+// A test result holds only for the machine and the Docker engine that ran it
+// (ADR 0023): Nx hashes neither the Node version, the platform nor the CPU
+// type by default, so a cache would serve a macOS pass to a Linux run.
+const inputs: TargetConfiguration['inputs'] = [
+  'default',
+  '^default',
+  { runtime: 'node -p process.version+process.platform+process.arch' },
+  { env: 'DOCKER_CONTEXT' },
+  { env: 'DOCKER_HOST' },
+];
+
 /**
  * Gives the `test` target, a `node --test` run, to each project root that
- * owns test files and is not a Vitest project (ADR 0004). A project with the
- * tag `test:docker` also gets the global setup of `@zukhruf/testing` (ADR
- * 0005).
+ * owns test files and is not a Vitest project (ADR 0004), cached and keyed by
+ * the Node version, the platform, the CPU type and the Docker engine (ADR
+ * 0023). A project with the tag `test:docker` also gets the global setup of
+ * `@zukhruf/testing` (ADR 0005).
  */
 export const createNodes: CreateNodes<TestOptions> = [
   '{package.json,**/package.json,project.json,**/project.json,**/*.test.{ts,mts,cts,js,mjs},**/{vite,vitest}.config.{js,ts,mjs,mts,cjs,cts}}',
@@ -102,7 +114,8 @@ export const createNodes: CreateNodes<TestOptions> = [
           executor: 'nx:run-commands',
           options: { command, cwd: '{projectRoot}' },
           outputs: ['{projectRoot}/test-results.xml'],
-          cache: false,
+          cache: true,
+          inputs,
           dependsOn: ['^build'],
         };
         return { projects: { [root]: { targets: { test } } } };
