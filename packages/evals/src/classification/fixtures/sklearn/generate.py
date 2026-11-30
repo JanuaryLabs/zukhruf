@@ -12,14 +12,15 @@
 #   labels, accuracy_score, precision_recall_fscore_support with average=None,
 #   "micro", "macro" and "weighted", with average="binary" for a case of two
 #   labels or fewer, and confusion_matrix. The first 12 cases are the cases
-#   of @zukhruf/mteb's fixtures/classification-metrics, with the same
-#   random.Random(3243).
+#   of the fixtures/classification-metrics that @zukhruf/mteb held until
+#   a45224e0, with the same random.Random(3243).
 # - calls: one call of a metric with its keyword arguments (labels,
 #   zero_division, beta, average, pos_label, sample_weight) and its value.
 # - multilabel: label indicator rows and the same metrics, without
-#   confusion_matrix. The first 3 cases are cases of @zukhruf/mteb's
-#   fixtures/multilabel, and its 200-row cases draw the same rows, because
-#   the script draws from random.Random(3243) in the order of that script.
+#   confusion_matrix. The first 3 cases are cases of the fixtures/multilabel
+#   that @zukhruf/mteb held until 8b3b34e8, and its 200-row cases draw the
+#   same rows, because the script draws from random.Random(3243) in the order
+#   of that script.
 #   The last case adds float sample weights.
 # - brier: the true labels, the probabilities (of the positive label, or a
 #   row for each answer with a column for each sorted label), the sample
@@ -110,7 +111,8 @@ def noisy(y_true, labels, share):
     return [rng.choice(labels) if rng.random() < share else label for label in y_true]
 
 
-# The cases of @zukhruf/mteb's classification-metrics/generate.py, in its order.
+# The cases of the classification-metrics/generate.py that @zukhruf/mteb held
+# until a45224e0, in its order.
 banking = [rng.randrange(77) for _ in range(3080)]
 binary = [rng.randrange(2) for _ in range(301)]
 ten = [rng.randrange(10) for _ in range(500)]
@@ -225,8 +227,9 @@ def multilabel(name, y_true, y_pred, sample_weight=None):
                   **scores(true, pred, sample_weight, None)})
 
 
-# @zukhruf/mteb's fixtures/multilabel/generate.py draws from its own
-# random.Random(3243) before its metrics cases; this replays those draws.
+# The fixtures/multilabel/generate.py that @zukhruf/mteb held until 8b3b34e8
+# drew from its own random.Random(3243) before its metrics cases; this
+# replays those draws.
 mteb = random.Random(3243)
 for count, bound in ((300, 2000), (1500, 9000), (200, 10**9)):
     for _ in range(count):

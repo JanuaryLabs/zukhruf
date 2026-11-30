@@ -10,7 +10,7 @@ import { DimensionMismatchError } from './dimension-mismatch-error.ts';
 const NORM_EPSILON = 1e-12;
 
 // The CommonJS entry of cephes compiles its WebAssembly synchronously, so
-// erf requires it at its first call (as mteb's scipy.ts does).
+// erf requires it at its first call.
 const require = createRequire(import.meta.url);
 
 // A question whose options are centered and whose part of the "none" network

@@ -94,18 +94,12 @@ uv run --no-project --with numpy==2.5.4 python -I packages/random/src/fixtures/g
 
 ## Who uses each part
 
-| User                                      | Part                                                                   | Place                                                                                  |
-| ----------------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| mteb, the paired bootstrap test           | `Generator.integers`, through the `randomIndex` of statistics          | `packages/mteb/src/significance/paired-bootstrap.ts:62`, `:67`                         |
-| mteb, multilabel classification           | `Generator.shuffle`                                                    | `packages/mteb/src/abstasks/multilabel-classification.ts:77`, `:218`                   |
-| mteb, the stratified split of datasets    | `Generator.permutation`, `Generator.choice`                            | `packages/mteb/src/dependencies/datasets-train-test-split.ts:26`, `:74`, `:75`, `:100` |
-| mteb, the regression golden test          | `Generator.integers`                                                   | `packages/mteb/src/dependencies/regression.golden.test.ts:83`                          |
-| mteb, scikit-learn's MiniBatchKMeans      | `RandomState.randint`, `choice` with `p`, `choice` without replacement | `packages/mteb/src/dependencies/sklearn-kmeans.ts:64`, `:67`, `:70`, `:148`, `:238`    |
-| mteb, classification                      | `RandomState.shuffle`                                                  | `packages/mteb/src/abstasks/classification.ts:316`                                     |
-| mteb, the iterative stratification        | `RandomState.choice`                                                   | `packages/mteb/src/abstasks/stratification.ts:57`, `:142`, `:158`                      |
-| relevance-filtering eval, topic bootstrap | `Generator.integers`, through the `randomIndex` of statistics          | `packages/information-filtering/relevance-filtering/eval/bootstrap.ts:38`, `:43`       |
-| relevance-filtering eval, article weights | `Generator.integers`                                                   | `packages/information-filtering/relevance-filtering/eval/bootstrap.ts:59`, `:67`       |
-| relevance-filtering eval, random labels   | `Generator.integers`                                                   | `packages/information-filtering/relevance-filtering/eval/daily.ts:280`                 |
+| User                                      | Part                                                          | Place                                                                            |
+| ----------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| mteb, the paired bootstrap test           | `Generator.integers`, through the `randomIndex` of statistics | `packages/mteb/src/significance/paired-bootstrap.ts:62`, `:67`                   |
+| relevance-filtering eval, topic bootstrap | `Generator.integers`, through the `randomIndex` of statistics | `packages/information-filtering/relevance-filtering/eval/bootstrap.ts:38`, `:43` |
+| relevance-filtering eval, article weights | `Generator.integers`                                          | `packages/information-filtering/relevance-filtering/eval/bootstrap.ts:59`, `:67` |
+| relevance-filtering eval, random labels   | `Generator.integers`                                          | `packages/information-filtering/relevance-filtering/eval/daily.ts:280`           |
 
 `@zukhruf/statistics` does not depend on this package. Its `IidBootstrap` takes a `randomIndex` function, and each user gives `(n) => generator.integers(0, n, 1)[0]`.
 
