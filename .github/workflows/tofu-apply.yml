@@ -89,6 +89,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # The checkout is the commit that started the run, which a rerun keeps
+      # and a run that waited in the queue started with. When main has moved
+      # past it, the state here can be older than main's: the plan creates
+      # again what exists, and the commit step loses the new state in a rebase
+      # conflict (ezzabuzaid/nx-cache Consumers run 46443662888, attempt 2). So
+      # the run stops, also when only an apply's state commit moved main, and a
+      # new run starts on main's head (#6727).
+      - name: Stop when main moved past this run
+        working-directory: ${{ github.workspace }}
+        run: |
+          git fetch --no-tags --depth=1 origin main
+          run_commit=$(git rev-parse HEAD)
+          main_commit=$(git rev-parse FETCH_HEAD)
+          if [ "$run_commit" != "$main_commit" ]; then
+            echo "::error::main moved past this run ($run_commit, main at $main_commit): start a new run on main."
+            exit 1
+          fi
+
       - uses: opentofu/setup-opentofu@v2
         with:
           tofu_version: ${{ inputs.tofu_version }}
