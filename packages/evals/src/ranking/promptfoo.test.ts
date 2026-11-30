@@ -1,15 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
-import { findPackageJSON } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { TemporaryFiles } from '@zukhruf/fs';
-import { Command, ExitError } from '@zukhruf/process';
+import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
 import { RunLog, Totals } from '../index.ts';
-import { type PromptfooResult, PromptfooSamples } from '../promptfoo/index.ts';
+import { PromptfooSamples } from '../promptfoo/index.ts';
 import { QrelsVarsCase } from './index.ts';
 
 type Pairs<Value> = readonly (readonly [string, Value])[];
@@ -40,11 +37,10 @@ test("a promptfoo run of one row for each query scores each query as pytrec_eval
       documents.map(([id, score]) => ({ id, score })),
     ]),
   );
-  await using folder = await new TemporaryFiles().directory('ranking-');
   const source = (path: string) => new URL(path, import.meta.url).href;
-  await writeFile(
-    join(folder.path, 'scorers.ts'),
-    `import { Precision, Recall, SampleAveraged } from '${source('../index.ts')}';
+  await using folder = await PromptfooFolder.create({
+    files: {
+      'scorers.ts': `import { Precision, Recall, SampleAveraged } from '${source('../index.ts')}';
 import { AssertionModule, ScorerAssertion } from '${source('../promptfoo/index.ts')}';
 import { AveragePrecision, NormalizedDcg, QrelsVarsCase, RankedMatches, RankingComparer, ReciprocalRank } from '${source('./index.ts')}';
 
@@ -60,10 +56,7 @@ export const scorers = new AssertionModule(import.meta.url, {
 });
 export default scorers.functions;
 `,
-  );
-  await writeFile(
-    join(folder.path, 'provider.ts'),
-    `const runs = ${JSON.stringify(runs)};
+      'provider.ts': `const runs = ${JSON.stringify(runs)};
 
 export default class {
   id() {
@@ -74,10 +67,7 @@ export default class {
   }
 }
 `,
-  );
-  await writeFile(
-    join(folder.path, 'promptfooconfig.ts'),
-    `import { scorers } from './scorers.ts';
+      'promptfooconfig.ts': `import { scorers } from './scorers.ts';
 
 export default {
   prompts: ['{{q}}'],
@@ -92,49 +82,14 @@ export default {
   )},
 };
 `,
-  );
-  const manifest = findPackageJSON('promptfoo', import.meta.url);
-  assert.ok(manifest, 'promptfoo is a devDependency of the package');
-  const { bin }: { bin: { promptfoo: string } } = JSON.parse(
-    await readFile(manifest, 'utf8'),
-  );
+    },
+  });
 
   // Act
-  const evaluated = await new Command(
-    process.execPath,
-    [
-      join(manifest, '..', bin.promptfoo),
-      'eval',
-      '-c',
-      'promptfooconfig.ts',
-      '--no-cache',
-      '--no-table',
-      '--no-progress-bar',
-      '-o',
-      'out.json',
-    ],
-    {
-      cwd: folder.path,
-      clock: globalThis,
-      env: {
-        ...process.env,
-        PROMPTFOO_CONFIG_DIR: join(folder.path, 'promptfoo'),
-        PROMPTFOO_DISABLE_TELEMETRY: '1',
-        PROMPTFOO_DISABLE_UPDATE: '1',
-        PROMPTFOO_DISABLE_SHARING: 'true',
-        PROMPTFOO_PASS_RATE_THRESHOLD: '0',
-      },
-    },
-  ).run({ signal: t.signal });
-  // promptfoo exits 100 when a test fails; the export is written.
-  if (evaluated.exitCode !== 0 && evaluated.exitCode !== 100)
-    throw new ExitError('promptfoo eval', evaluated);
-  const exported: {
-    readonly results: { readonly results: readonly PromptfooResult[] };
-  } = JSON.parse(await readFile(join(folder.path, 'out.json'), 'utf8'));
+  const summary = await folder.eval([], { signal: t.signal });
   const log = new RunLog(
     { id: 'eval', label: 'provider', createdAt: new Date(0) },
-    new PromptfooSamples(exported.results.results, {
+    new PromptfooSamples(summary.results, {
       test: (result) => String(result.vars['q']),
       cases: new QrelsVarsCase(),
       answer: (output) => output,

@@ -22,6 +22,7 @@ Each area has its own import path, so a test loads only the drivers it uses. The
 | `@zukhruf/testing/bigquery`            | `BigQuery`                                                          | `@google-cloud/bigquery`   |
 | `@zukhruf/testing/streams`             | `StreamHarness`                                                     |                            |
 | `@zukhruf/testing/msw`                 | `Msw`                                                               | `msw`                      |
+| `@zukhruf/testing/promptfoo`           | `PromptfooFolder`                                                   | `promptfoo`                |
 | `@zukhruf/testing/preload`             | `notInstalled`                                                      |                            |
 | `@zukhruf/testing/docker-global-setup` | `globalSetup`, `globalTeardown` (see [A killed run](#a-killed-run)) |                            |
 
@@ -541,6 +542,38 @@ Do not use a catch-all handler, such as `http.all('*', …)`, that returns nothi
 
 The driver is msw 3 (`msw ^3.0.7`, with its experimental `msw/experimental` API) and `@mswjs/interceptors` `^0.45.12`. msw needs Node.js 22.12 or later. Install both next to this package.
 
+## Run promptfoo in a folder
+
+A test of promptfoo code, such as an assertion, a provider or an extension, runs the promptfoo CLI of the project. `PromptfooFolder.create({ files })` writes the files into a new temporary folder. `run(args)` runs `promptfoo <args>` in the folder. `eval(args)` runs `promptfoo eval -c promptfooconfig.ts --no-cache --no-table --no-progress-bar -o out.json` with the args after these flags, and gives the `results` of `out.json`. The commands run one after the other in the same folder, as the commands of Go's [testscript](https://pkg.go.dev/github.com/rogpeppe/go-internal/testscript) run in `$WORK`. Thus `eval --retry-errors` and `export eval latest` read the database of the eval before them.
+
+```ts
+import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
+
+test('a retry runs the error rows again', async (t) => {
+  await using folder = await PromptfooFolder.create({
+    files: { 'promptfooconfig.ts': config, 'provider.ts': provider },
+  });
+
+  const summary = await folder.eval(['--repeat', '2'], { signal: t.signal });
+  await folder.run(['eval', '--retry-errors'], { signal: t.signal });
+  await folder.run(['export', 'eval', 'latest', '--output', 'retried.json'], {
+    signal: t.signal,
+  });
+  const retried = JSON.parse(await folder.read('retried.json'));
+});
+```
+
+- The environment of each run has only these values: `HOME` is the folder, `PROMPTFOO_CONFIG_DIR` is `.promptfoo` in the folder, `PROMPTFOO_DISABLE_TELEMETRY=1`, `PROMPTFOO_DISABLE_UPDATE=1`, `PROMPTFOO_DISABLE_SHARING=true` and `PROMPTFOO_PASS_RATE_THRESHOLD=0`. The `env` of `create` comes after them, so a value there replaces one of them. Thus no run writes to the `~/.promptfoo` of the user, and no API key of the test process gets to promptfoo.
+- The environment has no `PATH`, because promptfoo does not need one. Give `env: { PATH: process.env.PATH }` when a provider starts a command.
+- With the pass rate threshold 0, an eval whose assertions fail exits with 0. An exit code other than 0 is an `ExitError` of `@zukhruf/process`, with the exit code and the stderr of promptfoo.
+- `nodeFlags` go to node before the promptfoo bin, for example `['--import', './preload.mjs']`. A relative path is relative to the folder.
+- `eval` gives the type of promptfoo, `EvaluateSummaryV3`: `results` holds the rows, and `prompts` holds the metrics of the run.
+- The folder runs the promptfoo bin of the project with the node of the test process. promptfoo is an optional peer dependency.
+- promptfoo runs in a child process, not through its `evaluate()` in the test process. In promptfoo 0.126.0, `evaluate()` has no retry and no export, and promptfoo reads `PROMPTFOO_CONFIG_DIR` once, when it is imported (#6628).
+- The disposal removes the folder, also after a run that threw.
+
+[src/promptfoo/promptfoo-folder.test.ts](./src/promptfoo/promptfoo-folder.test.ts) proves each item.
+
 ## API
 
 ```ts
@@ -802,6 +835,27 @@ class NetConnectNotAllowedError extends Error {
 }
 class Msw {
   intercept(...handlers: AnyHandler[]): MswInterception;
+}
+
+// @zukhruf/testing/promptfoo
+// Completed is of @zukhruf/process, EvaluateSummaryV3 of promptfoo.
+interface PromptfooFolderOptions {
+  files: Readonly<Record<string, string>>;
+  env?: Readonly<Record<string, string>>;
+  nodeFlags?: readonly string[];
+}
+class PromptfooFolder implements AsyncDisposable {
+  static create(options: PromptfooFolderOptions): Promise<PromptfooFolder>;
+  run(
+    args: readonly string[],
+    options?: { signal?: AbortSignal },
+  ): Promise<Completed>;
+  eval(
+    args?: readonly string[],
+    options?: { signal?: AbortSignal },
+  ): Promise<EvaluateSummaryV3>;
+  read(file: string): Promise<string>;
+  [Symbol.asyncDispose](): Promise<void>;
 }
 
 // @zukhruf/testing/preload

@@ -1,14 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
-import { findPackageJSON } from 'node:module';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import type { Assertion } from 'promptfoo';
 
-import { TemporaryFiles } from '@zukhruf/fs';
-import { Command, ExitError } from '@zukhruf/process';
+import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
 import { Recall, type Scorer } from '../index.ts';
 import {
@@ -23,11 +19,10 @@ import { AssertionModule, ScorerAssertion } from './index.ts';
 
 test('a row that promptfoo eval --retry-errors runs again gets the named scores of its file references, from defaultTest and from its own assert', async (t) => {
   // Arrange
-  await using folder = await new TemporaryFiles().directory('structured-eval-');
   const source = (path: string) => new URL(path, import.meta.url).href;
-  await writeFile(
-    join(folder.path, 'scorers.ts'),
-    `import { Recall } from '${source('../index.ts')}';
+  await using folder = await PromptfooFolder.create({
+    files: {
+      'scorers.ts': `import { Recall } from '${source('../index.ts')}';
 import { ExactMatch, PathMatches, TextVarsCase, TreeWalk } from '${source('../structured/index.ts')}';
 import { AssertionModule, ScorerAssertion } from '${source('./index.ts')}';
 
@@ -48,10 +43,7 @@ export const scorers = new AssertionModule(import.meta.url, {
 });
 export default scorers.functions;
 `,
-  );
-  await writeFile(
-    join(folder.path, 'promptfooconfig.ts'),
-    `import { scorers } from './scorers.ts';
+      'promptfooconfig.ts': `import { scorers } from './scorers.ts';
 
 export default {
   prompts: ['{{q}}'],
@@ -63,12 +55,9 @@ export default {
   ],
 };
 `,
-  );
-  // Answers every row with the expected record, but fails row b on its
-  // first call.
-  await writeFile(
-    join(folder.path, 'provider.mjs'),
-    `import { existsSync, writeFileSync } from 'node:fs';
+      // Answers every row with the expected record, but fails row b on its
+      // first call.
+      'provider.mjs': `import { existsSync, writeFileSync } from 'node:fs';
 
 export default class {
   id() {
@@ -84,30 +73,12 @@ export default class {
   }
 }
 `,
-  );
-  const manifest = findPackageJSON('promptfoo', import.meta.url);
-  assert.ok(manifest, 'promptfoo is a devDependency of the package');
-  const { bin }: { bin: { promptfoo: string } } = JSON.parse(
-    await readFile(manifest, 'utf8'),
-  );
-  const cli = join(manifest, '..', bin.promptfoo);
-  const promptfoo = async (...args: string[]) => {
-    const run = await new Command(process.execPath, [cli, ...args], {
-      cwd: folder.path,
-      clock: globalThis,
-      env: {
-        ...process.env,
-        PROMPTFOO_CONFIG_DIR: join(folder.path, 'promptfoo'),
-        PROMPTFOO_DISABLE_TELEMETRY: '1',
-        PROMPTFOO_DISABLE_UPDATE: '1',
-        PROMPTFOO_DISABLE_SHARING: 'true',
-        PROMPTFOO_PASS_RATE_THRESHOLD: '0',
-      },
-    }).run({ signal: t.signal });
-    if (run.exitCode !== 0) throw new ExitError('promptfoo', run);
-  };
+    },
+  });
   const rows = async (file: string) => {
-    await promptfoo('export', 'eval', 'latest', '--output', file);
+    await folder.run(['export', 'eval', 'latest', '--output', file], {
+      signal: t.signal,
+    });
     const exported: {
       results: {
         results: {
@@ -117,15 +88,17 @@ export default class {
           namedScores: Record<string, number>;
         }[];
       };
-    } = JSON.parse(await readFile(join(folder.path, file), 'utf8'));
+    } = JSON.parse(await folder.read(file));
     return new Map(exported.results.results.map((row) => [row.vars.q, row]));
   };
-  const flags = ['--no-cache', '--no-table', '--no-progress-bar'];
-  await promptfoo('eval', '-c', 'promptfooconfig.ts', ...flags);
+  await folder.eval([], { signal: t.signal });
   const first = await rows('first.json');
 
   // Act
-  await promptfoo('eval', '--retry-errors', ...flags);
+  await folder.run(
+    ['eval', '--retry-errors', '--no-cache', '--no-table', '--no-progress-bar'],
+    { signal: t.signal },
+  );
   const retried = await rows('retried.json');
 
   // Assert

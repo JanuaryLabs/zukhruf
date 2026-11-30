@@ -21,7 +21,8 @@
     "mysql",
     "mariadb",
     "sql-server",
-    "disposable"
+    "disposable",
+    "promptfoo"
   ],
   "type": "module",
   "exports": {
@@ -98,6 +99,12 @@
       "import": "./dist/msw/msw.js",
       "default": "./dist/msw/msw.js"
     },
+    "./promptfoo": {
+      "@zukhruf/source": "./src/promptfoo/index.ts",
+      "types": "./dist/promptfoo/index.d.ts",
+      "import": "./dist/promptfoo/index.js",
+      "default": "./dist/promptfoo/index.js"
+    },
     "./preload": {
       "@zukhruf/source": "./src/preload/index.ts",
       "types": "./dist/preload/index.d.ts",
@@ -134,6 +141,7 @@
     "msw": "^3.0.7",
     "mysql2": "^3.24.6",
     "pg": "^8.23.1",
+    "promptfoo": "0.126.0",
     "undici": "^8.13.1"
   },
   "dependencies": {
@@ -153,7 +161,8 @@
     "mssql": "^12.7.0",
     "msw": "^3.0.7",
     "mysql2": "^3.24.5",
-    "pg": "^8.23.0"
+    "pg": "^8.23.0",
+    "promptfoo": "^0.126.0"
   },
   "peerDependenciesMeta": {
     "@duckdb/node-api": {
@@ -178,6 +187,9 @@
       "optional": true
     },
     "pg": {
+      "optional": true
+    },
+    "promptfoo": {
       "optional": true
     }
   }
