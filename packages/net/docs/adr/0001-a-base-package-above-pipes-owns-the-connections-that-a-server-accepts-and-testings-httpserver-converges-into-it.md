@@ -1,5 +1,7 @@
 # A base package above pipes owns the connections that a server accepts, and testing's HttpServer converges into it
 
+Changed in part on 2026-11-30 (#6078, decision 158): docker's `fakeEngine` does not move. Its tests need sockets with a high-water mark of one byte, and an `HttpServer` does not give its sockets the options of `http.createServer` that act at the accept ([ADR 0008](./0008-an-endpoint-takes-the-socket-options-that-exist-only-from-the-accept.md), decision 3; [ADR 0007](./0007-the-tests-move-first-and-each-shipped-server-moves-when-close-or-shutdown-is-its-kind-of-end.md)).
+
 Status: Accepted 2026-11-28 (backlog #6078). Ezz approved the paper of 028f631b as written.
 
 Decision-makers: Ezz, on 2026-11-27, on two splits. On the home, the record says: "HOME: a BASE package owns the connections, for shipped code and tests (Ezz chose it over a test tool package ...). The faults ... go in a separate TOOL package on top of it." On HttpServer: "HttpServer of @zukhruf/testing/http CONVERGES into the base server package as its HTTP view". The zukhruf session of backlog #6078 decided the rest from the leaders (step 1 verdict, 2026-11-27): a new package above `@zukhruf/pipes`, and pipes does not converge into it.
