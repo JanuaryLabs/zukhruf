@@ -1,63 +1,116 @@
 # /// script
 # requires-python = "==3.12.9"
-# dependencies = ["numpy==2.5.4", "pytrec-eval-terrier==0.5.11"]
+# dependencies = ["pip==26.3", "setuptools==84.2.1"]
 # ///
-# Makes the fixture of the golden test of ./ranking with pytrec_eval:
+# Makes the fixture of the golden test of ./ranking with pytrec_eval 0.5.11
+# built against trec_eval 10.0:
 # uv run packages/evals/src/ranking/fixtures/pytrec-eval/generate.py
 #
-# The inputs are the 44 cases of @zukhruf/mteb's
+# trec_eval 10.0 compares the scores of a ranked list as doubles (commit
+# dc0c991c, "Convert float to double"); 9.0.8, which the released wheels of
+# pytrec_eval build, compares them as C floats. ./ranking follows 10.0 (ranking
+# ADR 0002). trec_eval prints each value with 4 decimals, so the script reads
+# the values through pytrec_eval, whose setup.py builds the trec_eval sources
+# in a local trec_eval folder when one is there: it downloads both release
+# tarballs, checks their sha256, puts trec_eval 10.0 in that folder, and
+# builds pytrec_eval into a temporary folder.
+#
+# The inputs are cases.json: the 44 cases of @zukhruf/mteb's
 # src/evaluators/fixtures/retrieval-metrics.json (random qrels and runs:
 # graded, negative and unjudged relevance, ties, scores that collide as
-# float32, unsorted cutoffs), copied here so the test of this package reads
-# no file of another package. expected.json holds, for each case:
-# - qrels and run: the pairs of mteb's fixture, in their order.
-# - k: the cutoffs of the case, in mteb's order.
+# float32, unsorted cutoffs), copied into this package on 2026-11-30.
+# expected.json holds, for each case:
+# - qrels and run: the pairs of the case, in their order.
+# - k: the cutoffs of the case, in their order.
 # - queries: each query that pytrec_eval evaluates (in the run and in the
 #   qrels), in the order of the run, with ndcg_cut, recall, P and map_cut at
 #   each cutoff, map and recip_rank, as RelevanceEvaluator.evaluate gives
 #   them.
 # - means: the mean of each measure over those queries as MTEB and BEIR
-#   take it, sum(values) / len(values) with CPython's sum. pytrec_eval's
-#   compute_aggregated_measure takes numpy's mean, a plain sum for fewer than
-#   8 queries, so its mean differs from this one in the last bit for 76 of
-#   the 680 means (27 of the 44 cases), measured 2026-11-30.
+#   take it, sum(values) / len(values) with CPython's sum.
 # Never edit expected.json by hand: run this script again.
+import hashlib
 import importlib.metadata
 import json
 import platform
+import shutil
+import subprocess
 import sys
+import tarfile
+import tempfile
+import urllib.request
 from pathlib import Path
 
-VERSIONS = {"numpy": "2.5.4", "pytrec-eval-terrier": "0.5.11"}
-for name, version in VERSIONS.items():
-    assert importlib.metadata.version(name) == version, (name, importlib.metadata.version(name))
 assert platform.python_version() == "3.12.9", platform.python_version()
 
-import pytrec_eval
+TREC_EVAL = (
+    "https://github.com/usnistgov/trec_eval/archive/refs/tags/v10.0.tar.gz",
+    "3edc204c0b9b8d8fddd02c797688213dc77180ee696d14a4a66cfb32e82c1051",
+    "trec_eval-10.0",
+)
+PYTREC_EVAL = (
+    "https://files.pythonhosted.org/packages/2b/ea/83ddbb17763272db4322f6d2287cc0183bbf91b9dece6c321758c41136cc/pytrec_eval_terrier-0.5.11.tar.gz",
+    "37258242d8bc1f8ed47a819c5b176198b1b4871f3c3a5f34349e534f74811924",
+    "pytrec_eval_terrier-0.5.11",
+)
 
 HERE = Path(__file__).resolve().parent
-MTEB = HERE.parents[4] / "mteb" / "src" / "evaluators" / "fixtures" / "retrieval-metrics.json"
+work = Path(tempfile.mkdtemp(prefix="pytrec-eval-"))
 
-cases = []
-for golden in json.loads(MTEB.read_text(encoding="utf-8"))["cases"]:
-    qrels = {query: dict(documents) for query, documents in golden["qrels"]}
-    run = {query: dict(documents) for query, documents in golden["run"]}
-    cutoffs = ",".join(str(k) for k in golden["k"])
-    evaluator = pytrec_eval.RelevanceEvaluator(
-        qrels,
-        {f"ndcg_cut.{cutoffs}", f"recall.{cutoffs}", f"P.{cutoffs}", f"map_cut.{cutoffs}", "map", "recip_rank"},
+
+def unpack(release: tuple[str, str, str]) -> Path:
+    url, sha256, folder = release
+    with urllib.request.urlopen(url) as response:
+        data = response.read()
+    assert hashlib.sha256(data).hexdigest() == sha256, (url, hashlib.sha256(data).hexdigest())
+    archive = work / Path(url).name
+    archive.write_bytes(data)
+    with tarfile.open(archive) as tar:
+        tar.extractall(work, filter="data")
+    return work / folder
+
+
+try:
+    trec_eval = unpack(TREC_EVAL)
+    pytrec_eval_source = unpack(PYTREC_EVAL)
+    shutil.copytree(trec_eval, pytrec_eval_source / "trec_eval")
+    site = work / "site"
+    subprocess.run(
+        [sys.executable, "-m", "pip", "install", "--quiet", "--no-build-isolation", "--no-deps",
+         "--target", str(site), str(pytrec_eval_source)],
+        check=True,
     )
-    evaluation = evaluator.evaluate(run)
-    names = [f"{measure}_{k}" for measure in ("ndcg_cut", "recall", "P", "map_cut") for k in golden["k"]]
-    names += ["map", "recip_rank"]
-    queries = [[query, {name: evaluation[query][name] for name in names}]
-               for query in run if query in evaluation]
-    values = {name: [measures[name] for _, measures in queries] for name in names}
-    cases.append({"qrels": golden["qrels"], "run": golden["run"], "k": golden["k"], "queries": queries,
-                  "means": {name: sum(values[name]) / len(values[name]) for name in names}})
+    sys.path.insert(0, str(site))
+    import pytrec_eval
 
-generator = (f"generate.py: pytrec_eval {VERSIONS['pytrec-eval-terrier']}, numpy {VERSIONS['numpy']}, "
-             f"CPython {platform.python_version()}, inputs of @zukhruf/mteb's fixtures/retrieval-metrics.json")
+    # Two scores that are equal as C floats and not as doubles: trec_eval 9.0.8
+    # ties them and ranks the greater id first (recip_rank 0.5), 10.0 ranks
+    # the higher double first (1.0).
+    probe = pytrec_eval.RelevanceEvaluator({"q": {"a": 1}}, {"recip_rank"})
+    assert probe.evaluate({"q": {"a": 0.812345678912, "b": 0.812345678905}})["q"]["recip_rank"] == 1.0
+
+    cases = []
+    for golden in json.loads((HERE / "cases.json").read_text(encoding="utf-8"))["cases"]:
+        qrels = {query: dict(documents) for query, documents in golden["qrels"]}
+        run = {query: dict(documents) for query, documents in golden["run"]}
+        cutoffs = ",".join(str(k) for k in golden["k"])
+        evaluator = pytrec_eval.RelevanceEvaluator(
+            qrels,
+            {f"ndcg_cut.{cutoffs}", f"recall.{cutoffs}", f"P.{cutoffs}", f"map_cut.{cutoffs}", "map", "recip_rank"},
+        )
+        evaluation = evaluator.evaluate(run)
+        names = [f"{measure}_{k}" for measure in ("ndcg_cut", "recall", "P", "map_cut") for k in golden["k"]]
+        names += ["map", "recip_rank"]
+        queries = [[query, {name: evaluation[query][name] for name in names}]
+                   for query in run if query in evaluation]
+        values = {name: [measures[name] for _, measures in queries] for name in names}
+        cases.append({"qrels": golden["qrels"], "run": golden["run"], "k": golden["k"], "queries": queries,
+                      "means": {name: sum(values[name]) / len(values[name]) for name in names}})
+finally:
+    shutil.rmtree(work)
+
+generator = (f"generate.py: pytrec_eval 0.5.11 built against trec_eval 10.0, "
+             f"CPython {platform.python_version()}, inputs of cases.json")
 (HERE / "expected.json").write_text(
     json.dumps({"generator": generator, "cases": cases}, ensure_ascii=False) + "\n",
     encoding="utf-8",

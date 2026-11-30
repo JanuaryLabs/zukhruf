@@ -354,7 +354,7 @@ A label outside the class set counts in no class, as scikit-learn gives it when 
 
 ## Score ranked lists
 
-`./ranking` compares the ranked list of one query with the qrels of that query: the grade of each judged document. Each measure gives a ratio for one query, and the mean over the queries is the mean of the run. The arithmetic follows pytrec_eval 0.5.11, bit for bit, because every MTEB and BEIR number comes from it ([ranking ADR 0001](docs/adr/ranking/0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md)). The golden test compares each number with the output of `src/ranking/fixtures/pytrec-eval/generate.py`, on the 44 cases of `@zukhruf/mteb`'s retrieval fixture.
+`./ranking` compares the ranked list of one query with the qrels of that query: the grade of each judged document. Each measure gives a ratio for one query, and the mean over the queries is the mean of the run. The arithmetic follows pytrec_eval 0.5.11, bit for bit, because every MTEB and BEIR number comes from it ([ranking ADR 0001](docs/adr/ranking/0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md)), and the order of scored ids follows trec_eval 10.0, which compares the scores as doubles where pytrec_eval's wheels compare them as C floats ([ranking ADR 0002](docs/adr/ranking/0002-ranking-orders-scored-ids-by-the-exact-score-as-trec-eval-10-does.md)). The golden test compares each number with the output of `src/ranking/fixtures/pytrec-eval/generate.py` (pytrec_eval built against trec_eval 10.0), on the 44 cases of `src/ranking/fixtures/pytrec-eval/cases.json`.
 
 It needs no peer: `npm install @zukhruf/evals`.
 
@@ -365,7 +365,7 @@ A case holds the qrels and the weight: `new QrelsCase({ expected, weight })`. `e
 `new RankingComparer()` reads the ranked list of an answer and gives a `Ranking`. The answer is one of these, or its JSON text:
 
 1. A list of ids. The order of the list is the rank.
-2. A list of scored ids, `{ id, score }`. They rank as trec_eval ranks them: by the score as a C float (`Math.fround`), from the highest, and equal scores put the greater id by code points first.
+2. A list of scored ids, `{ id, score }`. They rank as trec_eval 10.0 ranks them: by the score as a double, from the highest, and equal scores put the greater id by code points first ([ranking ADR 0002](docs/adr/ranking/0002-ranking-orders-scored-ids-by-the-exact-score-as-trec-eval-10-does.md)).
 
 A list that holds a document twice is a `RangeError`, as trec_eval refuses it.
 
@@ -1147,4 +1147,5 @@ The package was built in two items: mutex #3888 (the core, `./promptfoo` and the
 
 **Decisions of `./ranking`**
 
-- [Ranking ADR 0001: ranking follows pytrec_eval per query, and the run takes the mean of the queries](docs/adr/ranking/0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md)
+- [Ranking ADR 0001: ranking follows pytrec_eval per query, and the run takes the mean of the queries](docs/adr/ranking/0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md) (superseded in part by ranking ADR 0002)
+- [Ranking ADR 0002: ranking orders scored ids by the exact score, as trec_eval 10.0 does](docs/adr/ranking/0002-ranking-orders-scored-ids-by-the-exact-score-as-trec-eval-10-does.md)

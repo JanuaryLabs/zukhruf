@@ -22,10 +22,11 @@ import {
   ReciprocalRank,
 } from './index.ts';
 
-// fixtures/pytrec-eval/expected.json holds what pytrec_eval 0.5.11 gave for
-// the 44 cases of @zukhruf/mteb's retrieval-metrics fixture: the measures of
-// each query, and the mean of each measure as MTEB and BEIR take it (CPython's
-// sum over the queries, divided by their count).
+// fixtures/pytrec-eval/expected.json holds what pytrec_eval 0.5.11, built
+// against trec_eval 10.0, gave for the 44 cases of fixtures/pytrec-eval/
+// cases.json: the measures of each query, and the mean of each measure as
+// MTEB and BEIR take it (CPython's sum over the queries, divided by their
+// count).
 // generate.py makes it. A Python dict is a list of [key, value] pairs, so its
 // order survives.
 type Pairs<Value> = readonly (readonly [string, Value])[];
