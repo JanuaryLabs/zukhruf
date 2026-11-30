@@ -11,8 +11,16 @@ export interface Listener<A> extends AsyncDisposable {
   close(): Promise<void>;
 }
 
+/** How the listener accepts each socket, as the options of `net.createServer`. */
+export interface ListenOptions {
+  /** Each accepted socket reads nothing until resumed, so a child process that gets it reads the client's first bytes. Default false, as node:net (ADR 0008). */
+  readonly pauseOnConnect?: boolean;
+  /** The `readableHighWaterMark` and `writableHighWaterMark` of each accepted socket, which exist only from its creation. Default node's (ADR 0008). */
+  readonly highWaterMark?: number;
+}
+
 /** Where a server listens. `PipeEndpoint` of `@zukhruf/pipes` is one. */
 export interface Endpoint<A> {
   /** Resolves with a listener when it listens. */
-  listen(handler: Handler): Promise<Listener<A>>;
+  listen(handler: Handler, options?: ListenOptions): Promise<Listener<A>>;
 }

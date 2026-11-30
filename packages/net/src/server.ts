@@ -1,8 +1,9 @@
 import type { Socket } from 'node:net';
 
-import type { Endpoint, Handler, Listener } from './endpoint.ts';
+import type { Endpoint, Handler, ListenOptions, Listener } from './endpoint.ts';
 
-export interface ServerOptions {
+/** `pauseOnConnect` and `highWaterMark` go to the endpoint's listen, since a socket has them from its creation (ADR 0008). */
+export interface ServerOptions extends ListenOptions {
   /** Set on each accepted socket before the handler gets it. Default false, as node:net. */
   readonly allowHalfOpen?: boolean;
 }
@@ -28,10 +29,15 @@ export interface Serving<A> extends AsyncDisposable {
 export class Server {
   readonly #handler: Handler;
   readonly #allowHalfOpen: boolean;
+  readonly #listen: ListenOptions;
 
-  constructor(handler: Handler, { allowHalfOpen = false }: ServerOptions = {}) {
+  constructor(
+    handler: Handler,
+    { allowHalfOpen = false, ...listen }: ServerOptions = {},
+  ) {
     this.#handler = handler;
     this.#allowHalfOpen = allowHalfOpen;
+    this.#listen = listen;
   }
 
   /** Listens on `endpoint`; resolves when it listens. */
@@ -41,7 +47,7 @@ export class Server {
       socket.allowHalfOpen = this.#allowHalfOpen;
       sockets.add(socket);
       this.#handler(socket);
-    });
+    }, this.#listen);
     return new ListeningServing(listener, sockets);
   }
 }

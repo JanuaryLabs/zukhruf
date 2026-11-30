@@ -9,13 +9,15 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { connect } from 'node:net';
+import { type Socket, connect } from 'node:net';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { describe } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
 
 import {
   NoServerError,
@@ -511,5 +513,71 @@ console.log(server.unref() === server ? 'unref gives the server' : 'unref gives 
 
     // Assert
     assert.equal(end.exitCode, 0);
+  });
+});
+
+/** After an async step, as sshd.ts of ssh, starts a child whose stdin and stdout are the socket, and closes this process's handle of it; the child copies what it reads back, and its exit ends the connection. */
+async function copyInChild(socket: Socket) {
+  await setImmediate();
+  const child = await new Command(
+    process.execPath,
+    ['--eval', 'process.stdin.pipe(process.stdout)'],
+    { env: process.env, clock: globalThis },
+  ).start({ stdin: socket, stdout: socket, stderr: 'ignore' });
+  socket.destroy();
+  return child;
+}
+
+describe('the options of listen', { skip: posixOnly }, () => {
+  test('with pauseOnConnect, a child process that gets the socket after an async step reads the first bytes of the client', async () => {
+    // Arrange
+    await using folder = defaultFolder();
+    const endpoint = new PipeEndpoint('relay', { prefix: folder.prefix });
+    const children: ReturnType<typeof copyInChild>[] = [];
+    await using server = await endpoint.listen(
+      (socket) => {
+        children.push(copyInChild(socket));
+      },
+      { pauseOnConnect: true },
+    );
+    try {
+      const socket = await endpoint.address.connect();
+
+      // Act
+      socket.end('banner\n');
+
+      // Assert
+      socket.setEncoding('utf8');
+      let text = '';
+      for await (const chunk of socket) text += String(chunk);
+      assert.equal(text, 'banner\n');
+    } finally {
+      for (const child of await Promise.all(children)) {
+        await child[Symbol.asyncDispose]();
+      }
+    }
+  });
+
+  test('highWaterMark is the readable and writable high-water mark of each accepted socket', async () => {
+    // Arrange
+    await using folder = defaultFolder();
+    const endpoint = new PipeEndpoint('marks', { prefix: folder.prefix });
+    const { promise: accepted, resolve } = Promise.withResolvers<Socket>();
+    await using server = await endpoint.listen(resolve, { highWaterMark: 1 });
+
+    // Act
+    const peer = await endpoint.address.connect();
+    const socket = await accepted;
+
+    // Assert
+    try {
+      assert.deepEqual(
+        [socket.readableHighWaterMark, socket.writableHighWaterMark],
+        [1, 1],
+      );
+    } finally {
+      peer.destroy();
+      socket.destroy();
+    }
   });
 });

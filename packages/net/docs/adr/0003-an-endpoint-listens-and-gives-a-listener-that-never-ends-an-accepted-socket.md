@@ -1,5 +1,7 @@
 # An endpoint listens and gives a listener that never ends an accepted socket
 
+Superseded in part on 2026-11-30 (#6078) for the signature of `listen`. `Endpoint<A>.listen(handler, options?)` also takes `ListenOptions`, `pauseOnConnect` and `highWaterMark`, which `TcpEndpoint` and `PipeEndpoint` give to `net.createServer` ([ADR 0008](./0008-an-endpoint-takes-the-socket-options-that-exist-only-from-the-accept.md)).
+
 Status: Accepted 2026-11-28 (backlog #6078). Ezz approved the paper of 028f631b as written.
 
 Decision-makers: Ezz, on 2026-11-28, for the shape. The record says: "interface Endpoint { listen(handler): Promise<Listener> } (PipeEndpoint of @zukhruf/pipes already has it; new TcpEndpoint({ host = 127.0.0.1, port = 0 }) over net.Server.listen), Listener never ends accepted sockets (Go net.Listener)". The zukhruf session of backlog #6078 proposes the type of the address and the `address` of `PipeServer` below; both are in the "Open for the review" list of the README.

@@ -52,12 +52,29 @@ const peer = await serving.address.connect();
 
 `new Server(handler, options)` holds the handler and listens on nothing. `handler(socket)` gets each accepted `net.Socket`. A server can serve more than once, also on two endpoints at once ([ADR 0004](./docs/adr/0004-a-server-is-a-value-and-serve-gives-a-serving-that-owns-each-socket-that-it-accepted.md)).
 
-| Copy today                                      | With the package                                               |
-| ----------------------------------------------- | -------------------------------------------------------------- |
-| ssh `startSilentServer()`                       | `new Server(() => {}).serve(new TcpEndpoint())`                |
-| mutex `standInServer(path, onPeer)`             | `new Server(onPeer).serve(new PipeEndpoint(path, { prefix }))` |
-| ssh `listen(path, accepted, { allowHalfOpen })` | `new Server(accepted, { allowHalfOpen }).serve(endpoint)`      |
-| `portOf(server)`                                | `serving.address.port`                                         |
+| Option           | What it does                                                                                                                                                                            |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `allowHalfOpen`  | Set on each accepted socket before the handler gets it, so the handler can answer after the client's end. Default false, as `node:net`.                                                 |
+| `pauseOnConnect` | The endpoint accepts each socket paused, so a handler that gives it to a child process, also after an async step, loses none of the client's first bytes. Default false, as `node:net`. |
+| `highWaterMark`  | The readable and writable high-water mark of each accepted socket. Default Node's.                                                                                                      |
+
+`pauseOnConnect` and `highWaterMark` go to the endpoint's `listen(handler, options)`, because a socket has them from its creation ([ADR 0008](./docs/adr/0008-an-endpoint-takes-the-socket-options-that-exist-only-from-the-accept.md)).
+
+```ts
+const sshd = new Server(
+  (socket) => {
+    void inetd.start({ stdin: socket, stdout: socket });
+  },
+  { pauseOnConnect: true },
+);
+```
+
+| A copy in the tests                                               | With the package                                               |
+| ----------------------------------------------------------------- | -------------------------------------------------------------- |
+| ssh `startSilentServer()`, gone in 3c65b386                       | `new Server(() => {}).serve(new TcpEndpoint())`                |
+| mutex `standInServer(path, onPeer)`                               | `new Server(onPeer).serve(new PipeEndpoint(path, { prefix }))` |
+| ssh `listen(path, accepted, { allowHalfOpen })`, gone in 3c65b386 | `new Server(accepted, { allowHalfOpen }).serve(endpoint)`      |
+| `portOf(server)`                                                  | `serving.address.port`                                         |
 
 ## End a serving
 
@@ -86,7 +103,8 @@ const answer = await fetch(`${site.origin}/`);
 
 - The close destroys each accepted socket, also a socket that an `upgrade` took. Then it destroys each client socket of this process that belonged to a destroyed connection, and waits for its `close`, so the timers of `fetch` are cleared before the next test (testing ADR 0030).
 - `shutdown(signal)` ends each idle connection at once, and each other connection after its response, as Go's `Shutdown`.
-- `options` are those of `http.createServer` (`keepAliveTimeout`, `highWaterMark`, ...) and `upgrade`, a listener of the `upgrade` event. docker's fake engine needs all three.
+- `options` are those of `http.createServer` (`keepAliveTimeout`, ...) and `upgrade`, a listener of the `upgrade` event.
+- The endpoint accepts each socket, and the `http.Server` gets it by `emit('connection')`. So the options that `http.Server` gives its own `net.Server` for the accept have no effect here: each socket keeps Node's default `highWaterMark`, `noDelay` false, no keep-alive, and `allowHalfOpen` false ([ADR 0008](./docs/adr/0008-an-endpoint-takes-the-socket-options-that-exist-only-from-the-accept.md), decision 3).
 
 | `@zukhruf/testing/http`, removed (#6078)     | `@zukhruf/net/http`                                        |
 | -------------------------------------------- | ---------------------------------------------------------- |
@@ -115,17 +133,16 @@ The package has no error class of its own. A caller does not do a different next
 
 ## Who uses it
 
-| Consumer                                                                                                                                    | How                                                                                                                                 | Record        |
-| ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| 106 test files of elt (49), text2sql (20), sdk-it (18), finetuning (9), mteb (6), deepagents (2), context-compiler (1) and offers-evals (1) | `HttpServer` on a `TcpEndpoint`                                                                                                     | backlog #6078 |
-| docker's 12 test files of the engine                                                                                                        | `HttpServer` on a `PipeEndpoint`, today `fakeEngine`                                                                                | backlog #6078 |
-| ssh's `client`, `config-dial-route` and `config-dial` tests                                                                                 | `Server` whose handler only notes the accept, in place of `startSilentServer`                                                       | backlog #6078 |
-| 6 mutex and 3 single-flight test files                                                                                                      | `Server` on a `PipeEndpoint`, today `standInServer`                                                                                 | backlog #6078 |
-| ssh `control.test.ts`, `owner-death.test.ts` and `channels.test.ts`                                                                         | `Server` on a `TcpEndpoint` or a `PipeEndpoint`, with `allowHalfOpen` where the test answers after the end, in place of `listen`    | backlog #6078 |
-| ssh `client-ref.test.ts`, `src/testing/reports.ts` and `src/testing/ssh-client.ts`                                                          | `Server` on a `TcpEndpoint`; `ssh-client.ts` ends with `shutdown(signal)`                                                           | backlog #6078 |
-| 9 files of ssh, and tools/eslint-rules `repoint.test.ts`                                                                                    | `serving.address.port`, in place of `portOf`                                                                                        | backlog #5947 |
-| the `sshd.ts` of ssh, docker and testing                                                                                                    | `serving.address.port`, today `portOf`; each `sshd.ts` hands the socket to a child and needs `pauseOnConnect`, which `Server` lacks | backlog #5947 |
-| `@zukhruf/chaos`                                                                                                                            | `Proxy` is a handler that a `Server` serves                                                                                         | backlog #6078 |
+| Consumer                                                                                                                                    | How                                                                                                                                                                                       | Record        |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| 106 test files of elt (49), text2sql (20), sdk-it (18), finetuning (9), mteb (6), deepagents (2), context-compiler (1) and offers-evals (1) | `HttpServer` on a `TcpEndpoint`                                                                                                                                                           | backlog #6078 |
+| ssh's `client`, `config-dial-route` and `config-dial` tests                                                                                 | `Server` whose handler only notes the accept, in place of `startSilentServer`                                                                                                             | backlog #6078 |
+| 6 mutex and 3 single-flight test files                                                                                                      | `Server` on a `PipeEndpoint`, today `standInServer`                                                                                                                                       | backlog #6078 |
+| ssh `control.test.ts`, `owner-death.test.ts` and `channels.test.ts`                                                                         | `Server` on a `TcpEndpoint` or a `PipeEndpoint`, with `allowHalfOpen` where the test answers after the end, in place of `listen`                                                          | backlog #6078 |
+| ssh `client-ref.test.ts`, `src/testing/reports.ts` and `src/testing/ssh-client.ts`                                                          | `Server` on a `TcpEndpoint`; `ssh-client.ts` ends with `shutdown(signal)`                                                                                                                 | backlog #6078 |
+| 9 files of ssh, and tools/eslint-rules `repoint.test.ts`                                                                                    | `serving.address.port`, in place of `portOf`                                                                                                                                              | backlog #5947 |
+| the `sshd.ts` of ssh, docker and testing                                                                                                    | `serving.address.port`, today `portOf`; each `sshd.ts` hands the socket to a child and needs `pauseOnConnect`, which `Server` has since 2026-11-30 (ADR 0008); ssh's `sshd.ts` moves next | backlog #5947 |
+| `@zukhruf/chaos`                                                                                                                            | `Proxy` is a handler that a `Server` serves                                                                                                                                               | backlog #6078 |
 
 ## The same concepts in other systems
 
@@ -164,7 +181,15 @@ export interface Listener<A> extends AsyncDisposable {
 
 /** Where a server listens. PipeEndpoint of @zukhruf/pipes is one. */
 export interface Endpoint<A> {
-  listen(handler: Handler): Promise<Listener<A>>;
+  listen(handler: Handler, options?: ListenOptions): Promise<Listener<A>>;
+}
+
+/** How the listener accepts each socket, as the options of net.createServer. */
+export interface ListenOptions {
+  /** Each accepted socket reads nothing until resumed. Default false, as node:net. */
+  readonly pauseOnConnect?: boolean;
+  /** The readable and writable high-water mark of each accepted socket. Default node's. */
+  readonly highWaterMark?: number;
 }
 
 export interface TcpEndpointOptions {
@@ -176,10 +201,14 @@ export interface TcpEndpointOptions {
 
 export class TcpEndpoint implements Endpoint<SocketAddress> {
   constructor(options?: TcpEndpointOptions);
-  listen(handler: Handler): Promise<Listener<SocketAddress>>;
+  listen(
+    handler: Handler,
+    options?: ListenOptions,
+  ): Promise<Listener<SocketAddress>>;
 }
 
-export interface ServerOptions {
+/** pauseOnConnect and highWaterMark go to the endpoint's listen. */
+export interface ServerOptions extends ListenOptions {
   /** Set on each accepted socket before the handler gets it. Default false, as node:net. */
   readonly allowHalfOpen?: boolean;
 }
@@ -238,9 +267,11 @@ Each item is a detail that a caller sees. Ezz approved each proposal on 2026-11-
 1. **The type of `serving.address`.** The record says `net.SocketAddress`. It cannot hold a pipe's path. Proposal: `Endpoint<A>` and `Serving<A>`, so the address is a `net.SocketAddress` for TCP and a `PipeAddress` for a pipe (.NET's `IConnectionListener.EndPoint`, typed by the endpoint) ([ADR 0003](./docs/adr/0003-an-endpoint-listens-and-gives-a-listener-that-never-ends-an-accepted-socket.md)).
 2. **`address` on `PipeServer`.** Ezz: "Add address". `PipeServer.address` is the address of its endpoint, after Go's `Listener.Addr()`, since 663e84b0, so a `PipeEndpoint` meets `Endpoint`.
 3. **`allowHalfOpen` is an option of `Server`, not of `TcpEndpoint`.** `Endpoint#listen(handler)` takes no options, so the serving sets `socket.allowHalfOpen = true` on each accepted socket before the handler (probe of 2026-11-28: a server that sets it after the accept answers after the client's end). Node.js has it as an option of `net.createServer`. ssh's `listen` and testing's `slowProxy` use it.
+   Amended 2026-11-30 (#6078, decisions 156 and 157): `Endpoint#listen(handler, options?)` takes `pauseOnConnect` and `highWaterMark`, which a socket has only from its creation; `allowHalfOpen` stays on the socket ([ADR 0008](./docs/adr/0008-an-endpoint-takes-the-socket-options-that-exist-only-from-the-accept.md)).
 4. **The serving ignores the `error` event of each accepted socket.** Each copy adds `socket.on('error', () => {})`, because a reset of the peer is normal in a test and an `error` with no listener ends the process. The handler still sees each error in its reads and writes, as a Go `Read` and `Write` return it. Proposal: yes.
 5. **`serving.connections`.** docker's `fakeEngine` has `openConnections`, and `slowProxy` has `connections()`, which 3 database tests of testing read. Proposal: `connections`, the accepted sockets that are open now. Go httptest and Kestrel expose no count; Toxiproxy lists the connections of a proxy.
 6. **docker's `allConnectionsClosed`.** It waits until each connection has closed, and the engine still listens. Proposal: no member; those tests call `shutdown(t.signal)`, which waits for the same thing and stops the accepts.
+   Amended 2026-11-30 (#6078, decision 158): `shutdown(t.signal)` of an `HttpServing` ends each idle connection first, so it is not the same wait. docker's fake engine stays on its own `createServer`, with its `allConnectionsClosed`, since its tests need sockets with a high-water mark of one byte, which an `HttpServer` does not give (ADR 0008, decision 3).
 7. **What `shutdown(signal)` gives after an abort.** Go's `Shutdown` returns the error of the context. Proposal: it closes the rest, then rejects with `signal.reason`, so a caller knows that the end was not graceful; this is also how `Command#run` of `@zukhruf/process` rejects at the abort of its signal.
 8. **No fallback to `[::1]`.** httptest and nettest try `[::1]:0` when `127.0.0.1:0` fails. Proposal: no fallback; the default host is a ruling, and a caller gives `host: '::1'`.
 9. **The type of `Handler`.** Proposal: `(socket: Socket) => void`, as the `connectionListener` of `net.createServer` and of `PipeEndpoint#listen`.
@@ -264,3 +295,4 @@ Each item is a detail that a caller sees. Ezz approved each proposal on 2026-11-
 - [ADR 0005](./docs/adr/0005-close-ends-each-accepted-socket-and-waits-for-its-close-and-shutdown-waits-for-the-sockets-until-its-signal-aborts.md): close ends each accepted socket and waits for its close, and shutdown waits for the sockets until its signal aborts.
 - [ADR 0006](./docs/adr/0006-the-http-view-is-a-server-whose-handler-gives-each-socket-to-an-http-server.md): the HTTP view is a server whose handler gives each socket to an http.Server.
 - [ADR 0007](./docs/adr/0007-the-tests-move-first-and-each-shipped-server-moves-when-close-or-shutdown-is-its-kind-of-end.md): the tests move first, and each shipped server moves when close or shutdown is its kind of end.
+- [ADR 0008](./docs/adr/0008-an-endpoint-takes-the-socket-options-that-exist-only-from-the-accept.md): an endpoint takes the socket options that exist only from the accept.

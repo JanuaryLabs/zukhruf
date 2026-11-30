@@ -6,7 +6,7 @@ import {
   createServer,
 } from 'node:net';
 
-import type { Endpoint, Handler, Listener } from './endpoint.ts';
+import type { Endpoint, Handler, ListenOptions, Listener } from './endpoint.ts';
 
 export interface TcpEndpointOptions {
   /** An IP address. Default '127.0.0.1'. */
@@ -25,8 +25,11 @@ export class TcpEndpoint implements Endpoint<SocketAddress> {
     this.#port = port;
   }
 
-  async listen(handler: Handler): Promise<Listener<SocketAddress>> {
-    const server = createServer(handler);
+  async listen(
+    handler: Handler,
+    { pauseOnConnect, highWaterMark }: ListenOptions = {},
+  ): Promise<Listener<SocketAddress>> {
+    const server = createServer({ pauseOnConnect, highWaterMark }, handler);
     try {
       server.listen(this.#port, this.#host);
       await once(server, 'listening');
