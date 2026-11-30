@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
-import { findPackageJSON } from 'node:module';
-import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { TemporaryFiles } from '@zukhruf/fs';
-import { Command, ExitError } from '@zukhruf/process';
+import type { EvaluateSummaryV3 } from 'promptfoo';
+
+import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
 import { Ratio, Recall, ScorerSet } from '../index.ts';
 import {
@@ -16,39 +14,14 @@ import {
 } from '../structured/index.ts';
 import { FailedCall } from './index.ts';
 
-type Exported = {
-  readonly results: {
-    readonly prompts: readonly {
-      readonly metrics: {
-        readonly namedScores: Readonly<Record<string, number>>;
-        readonly namedScoreWeights: Readonly<Record<string, number>>;
-        readonly testErrorCount: number;
-      };
-    }[];
-    readonly results: readonly {
-      readonly vars: { readonly q: string };
-      readonly success: boolean;
-      readonly failureReason: number;
-      readonly error?: string;
-      readonly response?: {
-        readonly output?: unknown;
-        readonly metadata?: Readonly<Record<string, unknown>>;
-      };
-    }[];
-  };
-};
-
-// Runs promptfoo eval in the folder on two cases: a provider of the
-// consumer's own answers case a, and its call of case b fails, so it answers
+// Runs promptfoo eval in a folder on two cases: a provider of the consumer's
+// own answers case a, and its call of case b fails, so it answers
 // FailedCall's response. A PromptfooAssertion scores the recall.
-async function evaluate(
-  folder: string,
-  signal: AbortSignal,
-): Promise<Exported> {
+async function evaluate(signal: AbortSignal): Promise<EvaluateSummaryV3> {
   const source = (path: string) => new URL(path, import.meta.url).href;
-  await writeFile(
-    join(folder, 'assertion.ts'),
-    `import { Recall, ScorerSet } from '${source('../index.ts')}';
+  await using folder = await PromptfooFolder.create({
+    files: {
+      'assertion.ts': `import { Recall, ScorerSet } from '${source('../index.ts')}';
 import { ConfigCase, TreeWalk, ValueMatches } from '${source('../structured/index.ts')}';
 import { PromptfooAssertion } from '${source('./index.ts')}';
 
@@ -57,10 +30,7 @@ export default new PromptfooAssertion(
   new ConfigCase(),
 ).grade;
 `,
-  );
-  await writeFile(
-    join(folder, 'provider.ts'),
-    `import { FailedCall } from '${source('./index.ts')}';
+      'provider.ts': `import { FailedCall } from '${source('./index.ts')}';
 
 export default class {
   id() {
@@ -73,10 +43,7 @@ export default class {
   }
 }
 `,
-  );
-  await writeFile(
-    join(folder, 'promptfooconfig.ts'),
-    `const recall = (expected: unknown) => ({
+      'promptfooconfig.ts': `const recall = (expected: unknown) => ({
   type: 'javascript' as const,
   value: 'file://assertion.ts',
   config: { expected },
@@ -91,64 +58,29 @@ export default {
   ],
 };
 `,
-  );
-  const manifest = findPackageJSON('promptfoo', import.meta.url);
-  assert.ok(manifest, 'promptfoo is a devDependency of the package');
-  const { bin }: { bin: { promptfoo: string } } = JSON.parse(
-    await readFile(manifest, 'utf8'),
-  );
-  const run = await new Command(
-    process.execPath,
-    [
-      join(manifest, '..', bin.promptfoo),
-      'eval',
-      '-c',
-      'promptfooconfig.ts',
-      '--no-cache',
-      '--no-table',
-      '--no-progress-bar',
-      '-o',
-      'out.json',
-    ],
-    {
-      cwd: folder,
-      clock: globalThis,
-      env: {
-        ...process.env,
-        PROMPTFOO_CONFIG_DIR: join(folder, 'promptfoo'),
-        PROMPTFOO_DISABLE_TELEMETRY: '1',
-        PROMPTFOO_DISABLE_UPDATE: '1',
-        PROMPTFOO_DISABLE_SHARING: 'true',
-        PROMPTFOO_PASS_RATE_THRESHOLD: '0',
-      },
     },
-  ).run({ signal });
-  if (run.exitCode !== 0) throw new ExitError('promptfoo eval', run);
-  return JSON.parse(await readFile(join(folder, 'out.json'), 'utf8'));
+  });
+  return await folder.eval([], { signal });
 }
 
 test('a case whose provider answers with the response of a FailedCall keeps its expected values in the pooled whole', async (t) => {
-  await using folder = await new TemporaryFiles().directory('failed-call-');
+  const summary = await evaluate(t.signal);
 
-  const exported = await evaluate(folder.path, t.signal);
-
-  const [prompt] = exported.results.prompts;
+  const [prompt] = summary.prompts;
   assert.ok(prompt);
   assert.deepEqual(
     [
-      prompt.metrics.namedScores['recall'],
-      prompt.metrics.namedScoreWeights['recall'],
+      prompt.metrics?.namedScores['recall'],
+      prompt.metrics?.namedScoreWeights?.['recall'],
     ],
     [2, 3],
   );
 });
 
 test('the result of a FailedCall response is graded, not an error result, and its metadata has the reason beside the metadata of the provider', async (t) => {
-  await using folder = await new TemporaryFiles().directory('failed-call-');
+  const summary = await evaluate(t.signal);
 
-  const exported = await evaluate(folder.path, t.signal);
-
-  const failed = exported.results.results.find((row) => row.vars.q === 'b');
+  const failed = summary.results.find((row) => row.vars['q'] === 'b');
   assert.ok(failed);
   // ResultFailureReason.NONE: promptfoo graded the answer, and the
   // assertion, which has no gate, passed. An error result would be ERROR (2).
@@ -159,7 +91,7 @@ test('the result of a FailedCall response is graded, not an error result, and it
     harness: 'h1',
     failed: 'the call of b timed out',
   });
-  assert.equal(exported.results.prompts[0]?.metrics.testErrorCount, 0);
+  assert.equal(summary.prompts[0]?.metrics?.testErrorCount, 0);
 });
 
 test('./structured reads the answer null as an unparsed answer: no parse, and no actual value', () => {

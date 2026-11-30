@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 
 import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
@@ -74,3 +75,43 @@ void test.each(
       );
     }),
 );
+
+test('the promptfoo area gives PromptfooFolder by its import path when neither a driver nor promptfoo is installed, and promptfoo is an optional peer of the package', async () => {
+  // Arrange
+  const manifest: {
+    peerDependencies: Record<string, string>;
+    peerDependenciesMeta: Record<string, { optional: boolean }>;
+  } = JSON.parse(
+    await readFile(new URL('../package.json', import.meta.url), 'utf8'),
+  );
+
+  // Act
+  const run = await new Command(
+    process.execPath,
+    [
+      '--import',
+      notInstalled(...drivers, 'promptfoo'),
+      '--input-type=module',
+      '--eval',
+      "const { PromptfooFolder } = await import('@zukhruf/testing/promptfoo'); console.log(typeof PromptfooFolder.create);",
+    ],
+    { env: process.env, clock: globalThis },
+  ).run();
+
+  // Assert
+  assert.deepEqual(
+    {
+      exitCode: run.exitCode,
+      stdout: run.stdout.trim(),
+      peer: 'promptfoo' in manifest.peerDependencies,
+      optional: manifest.peerDependenciesMeta['promptfoo'],
+    },
+    {
+      exitCode: 0,
+      stdout: 'function',
+      peer: true,
+      optional: { optional: true },
+    },
+    run.stderr,
+  );
+});
