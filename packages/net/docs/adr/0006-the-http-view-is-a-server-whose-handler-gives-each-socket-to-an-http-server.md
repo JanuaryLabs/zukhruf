@@ -1,5 +1,7 @@
 # The HTTP view is a server whose handler gives each socket to an http.Server
 
+Changed in part on 2026-11-30 (#6078, decision 158): docker's `fakeEngine` does not move. Its tests need sockets with a high-water mark of one byte, and an `HttpServer` does not give its sockets the options of `http.createServer` that act at the accept ([ADR 0008](./0008-an-endpoint-takes-the-socket-options-that-exist-only-from-the-accept.md), decision 3; [ADR 0007](./0007-the-tests-move-first-and-each-shipped-server-moves-when-close-or-shutdown-is-its-kind-of-end.md)).
+
 Status: Accepted 2026-11-28 (backlog #6078). Ezz approved the paper of 028f631b as written.
 
 Decision-makers: Ezz, on 2026-11-28. The record says: "./http HttpServer is a Server whose handler emits each socket into an http.Server (Node's emit('connection'); close uses the native closeAllConnections)". The probe below shows that the native `closeAllConnections` does nothing for such sockets. The zukhruf session of backlog #6078 proposes what takes its place. The call of each importer changes ("Open for the review" in the README).
