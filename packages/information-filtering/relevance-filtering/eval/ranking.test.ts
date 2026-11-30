@@ -35,6 +35,19 @@ test('an article drawn two times takes two ranks next to each other, and an arti
     averagePrecision(['a', 'b', 'c'], labels, weights),
     (1 / 2 + 2 / 3) / 2,
   );
+  // a, a, b, c: the relevant articles sit at ranks 3 and 4, not 2 and 3.
+  assert.equal(
+    averagePrecision(
+      ['a', 'b', 'c'],
+      labels,
+      new Map([
+        ['a', 2],
+        ['b', 1],
+        ['c', 1],
+      ]),
+    ),
+    (1 / 3 + 2 / 4) / 2,
+  );
   assert.ok(Number.isNaN(averagePrecision(['a'], labels)));
 });
 

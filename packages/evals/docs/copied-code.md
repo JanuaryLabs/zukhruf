@@ -77,3 +77,9 @@ The item classes of `FieldErrors` (`#itemClass`, `#isUnder`) are not copied: `Fi
 - Places: `src/structured/report/field-diff.test.ts` and `src/structured/report/field-errors.test.ts`.
 - Same: the `answered` sample of a real `Case` with an answer, and the run info.
 - A third place moves it into a test fixture of `./structured`.
+
+**A run of `promptfoo eval` from a test (test code).**
+
+- Places: `src/promptfoo/promptfoo-samples.test.ts` (the test "each writer stores the whole that its scorer gave", and its `evaluate`), `src/promptfoo/assertion-module.test.ts`, `src/promptfoo/failed-call.test.ts` and `src/ranking/promptfoo.test.ts` (#5420).
+- Same: the bin of promptfoo from `findPackageJSON`, `promptfoo eval -c promptfooconfig.ts --no-cache --no-table --no-progress-bar -o out.json` in a temporary folder, the `PROMPTFOO_*` variables, exit code 0 or 100, and the read of `out.json`.
+- The knowledge is in five places of this package, so the move is due: a module of its domain (a run of promptfoo in a folder), not a `src/testing/` folder. Until it moves, mirror each fix in every place.

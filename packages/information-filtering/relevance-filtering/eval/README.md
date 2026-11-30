@@ -60,7 +60,7 @@ The check passes when the shown, taught and accepted articles and each decision 
 
 ### Round 10 on fresh-3
 
-The window protocol teaches from the first 14 days of fresh-3 and ranks the rest. The pool protocol teaches from the collection, fresh and fresh-2 and ranks all of fresh-3. A unit (profile, N) is scored when its stream has at least 15 strict relevant articles. The score is the average precision (AP) of the ranking over the labelled articles (ambiguous left out), the mean over the units of a profile, and the mean over the scored profiles (MAP). The baselines are the keyword lists (matches first, newest first inside each group, equal dates by id) and newest first. The intervals are the topic bootstrap with `numpy.random.default_rng(31962)`.
+The window protocol teaches from the first 14 days of fresh-3 and ranks the rest. The pool protocol teaches from the collection, fresh and fresh-2 and ranks all of fresh-3. A unit (profile, N) is scored when its stream has at least 15 strict relevant articles. The score is the average precision (AP) of the ranking over the labelled articles (ambiguous left out), which `AveragePrecision` of `@zukhruf/evals/ranking` gives (trec_eval's `map`, mutex #5420), the mean over the units of a profile, and the mean over the scored profiles (MAP). The baselines are the keyword lists (matches first, newest first inside each group, equal dates by id) and newest first. The intervals are the topic bootstrap with `numpy.random.default_rng(31962)`.
 
 On 2026-10-29 the package gave the MAP, the per-profile AP and the intervals of round 10 to 1e-15:
 

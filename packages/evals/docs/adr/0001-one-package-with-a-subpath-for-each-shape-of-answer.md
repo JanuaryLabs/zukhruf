@@ -25,7 +25,8 @@ Ezz said: "it doesn't make sense to blend all scorers with each other." He chose
 - `@zukhruf/evals/promptfoo`: the adapter for promptfoo.
 - `@zukhruf/evals/structured`: `@zukhruf/structured-eval` moves in, with its ADRs, after the six slices of #3884.
 - `@zukhruf/evals/classification`: new (ADR 0003).
-- `./ranking` and `./clustering` come later.
+- `@zukhruf/evals/ranking`: built in #5420 (2026-11-30, [ranking ADR 0001](./ranking/0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md)).
+- `./clustering` comes later.
 
 These rules hold:
 
@@ -48,7 +49,7 @@ This package keeps rule 1. Its one concept is the scoring of answers against lab
 | ----- | -------------------------------------------------------------------- | ----------------------------------------------------------- |
 | Now   | the core, `./promptfoo`, the move of `./structured`                  | Ezz reviews this paper, and #3884's six slices land (#3888) |
 | Now   | `./classification`                                                   | after #3888 (#3889); the knowledge is in 3 places           |
-| Later | `./ranking`                                                          | a promptfoo eval ranks something                            |
+| Built | `./ranking`                                                          | #5420, 2026-11-30 (ranking ADR 0001)                        |
 | Later | `./clustering`                                                       | a third place compares two partitions                       |
 | Later | SQL execution accuracy                                               | a second SQL eval                                           |
 | Later | the tools of the frozen-design evals: roles, label hashes, the exam  | backlog #3261, at a third eval                              |

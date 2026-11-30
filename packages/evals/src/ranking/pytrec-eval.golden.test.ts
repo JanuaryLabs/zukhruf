@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { test } from '@zukhruf/parameterized-test';
+
+import {
+  Precision,
+  Recall,
+  SampleAveraged,
+  type Scorer,
+  ScorerSet,
+  Totals,
+} from '../index.ts';
+import {
+  AveragePrecision,
+  NormalizedDcg,
+  QrelsCase,
+  RankedMatches,
+  type Ranking,
+  RankingComparer,
+  ReciprocalRank,
+} from './index.ts';
+
+// fixtures/pytrec-eval/expected.json holds what pytrec_eval 0.5.11 gave for
+// the 44 cases of @zukhruf/mteb's retrieval-metrics fixture: the measures of
+// each query, and the mean of each measure as MTEB and BEIR take it (CPython's
+// sum over the queries, divided by their count).
+// generate.py makes it. A Python dict is a list of [key, value] pairs, so its
+// order survives.
+type Pairs<Value> = readonly (readonly [string, Value])[];
+type Golden = {
+  readonly qrels: Pairs<Pairs<number>>;
+  readonly run: Pairs<Pairs<number>>;
+  readonly k: readonly number[];
+  readonly queries: Pairs<Readonly<Record<string, number>>>;
+  readonly means: Readonly<Record<string, number>>;
+};
+
+const { cases }: { cases: readonly Golden[] } = JSON.parse(
+  readFileSync(
+    join(import.meta.dirname, 'fixtures/pytrec-eval/expected.json'),
+    'utf8',
+  ),
+);
+
+// The scorers of a case under pytrec_eval's measure names, each the mean
+// over the queries as trec_eval takes it: a query with no relevant document
+// scores 0.
+function scorers(k: readonly number[]): Record<string, Scorer<Ranking>> {
+  const mean = (scorer: Scorer<Ranking>) =>
+    new SampleAveraged(scorer, { whenEmpty: 0 });
+  return {
+    ...Object.fromEntries(
+      k.flatMap((cutoff) => [
+        [`ndcg_cut_${cutoff}`, mean(new NormalizedDcg({ k: cutoff }))],
+        [
+          `recall_${cutoff}`,
+          mean(new Recall(new RankedMatches({ k: cutoff }))),
+        ],
+        [`P_${cutoff}`, mean(new Precision(new RankedMatches({ k: cutoff })))],
+        [`map_cut_${cutoff}`, mean(new AveragePrecision({ k: cutoff }))],
+      ]),
+    ),
+    map: mean(new AveragePrecision()),
+    recip_rank: mean(new ReciprocalRank()),
+  };
+}
+
+// A run query that is not in the qrels is not in queries: pytrec_eval's
+// RelevanceEvaluator.evaluate skips each query that its qrels do not hold,
+// as trec_eval does, and generate.py keeps the queries it evaluates.
+test('the fixture holds the 44 cases of the generator, each with the queries pytrec_eval evaluated', () => {
+  assert.deepEqual(
+    {
+      cases: cases.length,
+      withoutQueries: cases.filter(({ queries }) => queries.length === 0)
+        .length,
+    },
+    { cases: 44, withoutQueries: 0 },
+  );
+});
+
+void test.each(cases, (golden, index) =>
+  test(`case ${index} (cutoffs ${golden.k.join(', ')}): each measure of each query and its mean over the queries equal pytrec_eval's, bit for bit`, () => {
+    const scorer = new ScorerSet(scorers(golden.k), {
+      comparer: new RankingComparer(),
+    });
+    const qrels = new Map(golden.qrels);
+    const runs = new Map(golden.run);
+    const totals = new Totals();
+
+    const queries = golden.queries.map(([query]) => {
+      const scorecard = scorer.score(
+        (runs.get(query) ?? []).map(([id, score]) => ({ id, score })),
+        new QrelsCase({ expected: new Map(qrels.get(query)), weight: 1 }),
+      );
+      totals.add(scorecard, 1);
+      return [
+        query,
+        Object.fromEntries(
+          [...scorecard.ratios].map(([name, ratio]) => [name, ratio.value]),
+        ),
+      ];
+    });
+
+    assert.deepEqual(queries, golden.queries);
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.keys(golden.means).map((name) => [name, totals.get(name).value]),
+      ),
+      golden.means,
+    );
+  }),
+);

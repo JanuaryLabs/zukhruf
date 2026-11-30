@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/evals",
   "version": "0.8.70",
-  "description": "Scores the answers of an eval against their labels and shows runs on pages: a core of ratios and totals, ./structured for structured values, ./classification for labels as scikit-learn scores them, ./promptfoo, and ./report.",
+  "description": "Scores the answers of an eval against their labels and shows runs on pages: a core of ratios and totals, ./structured for structured values, ./classification as scikit-learn scores labels, ./ranking as trec_eval scores ranked lists, ./promptfoo, ./report.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -20,6 +20,9 @@
     "extraction",
     "classification",
     "scikit-learn",
+    "ranking",
+    "trec_eval",
+    "ndcg",
     "precision",
     "recall",
     "promptfoo",
@@ -45,6 +48,12 @@
       "types": "./dist/promptfoo/index.d.ts",
       "import": "./dist/promptfoo/index.js",
       "default": "./dist/promptfoo/index.js"
+    },
+    "./ranking": {
+      "@zukhruf/source": "./src/ranking/index.ts",
+      "types": "./dist/ranking/index.d.ts",
+      "import": "./dist/ranking/index.js",
+      "default": "./dist/ranking/index.js"
     },
     "./report": {
       "@zukhruf/source": "./src/report/index.ts",
