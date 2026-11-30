@@ -5,11 +5,22 @@ import { dirname, join } from 'node:path';
 import type { EvaluateSummaryV3 } from 'promptfoo';
 
 import { type TemporaryDirectory, TemporaryFiles } from '@zukhruf/fs';
-import { Command, type Completed, ExitError } from '@zukhruf/process';
+import {
+  Command,
+  type Completed,
+  type Environment,
+  ExitError,
+} from '@zukhruf/process';
 
 export interface PromptfooFolderOptions {
   /** The files to write into the folder: a relative path, with `/` between its folders, to its content. */
   readonly files: Readonly<Record<string, string>>;
+  /**
+   * The environment of the test process, such as `process.env`. Of it, only
+   * `NODE_OPTIONS` reaches each run: it carries the instrumentation of the
+   * test run, such as a loader that `--import` names, into promptfoo.
+   */
+  readonly environment: Environment;
   /** Added to the environment of each run, after its own values, so a value here replaces one of them. */
   readonly env?: Readonly<Record<string, string>>;
   /** The flags of node before the promptfoo bin, such as `['--import', './preload.mjs']`. */
@@ -19,21 +30,28 @@ export interface PromptfooFolderOptions {
 /**
  * A temporary folder in which a test runs the promptfoo CLI of its own
  * install, one command after another, as Go's testscript runs commands in
- * $WORK. Each run has a minimal environment: the folder as HOME, a promptfoo
- * config directory in the folder, promptfoo's telemetry, update check and
- * sharing off, a pass rate threshold of 0, then the caller's env. Thus no
- * run reaches the user's ~/.promptfoo or an API key of the test process.
+ * $WORK. Each run has a minimal environment: the NODE_OPTIONS of the test
+ * process, the folder as HOME, a promptfoo config directory in the folder,
+ * promptfoo's telemetry, update check and sharing off, a pass rate threshold
+ * of 0, then the caller's env. Thus no run reaches the user's ~/.promptfoo or
+ * an API key of the test process, but the instrumentation of the test run,
+ * such as a loader that NODE_OPTIONS imports, reaches the code that promptfoo
+ * runs, as Go's testscript passes GOCOVERDIR to its commands.
  */
 export class PromptfooFolder implements AsyncDisposable {
   readonly #directory: TemporaryDirectory;
+  readonly #nodeOptions: Readonly<Record<string, string>>;
   readonly #env: Readonly<Record<string, string>>;
   readonly #nodeFlags: readonly string[];
 
   private constructor(
     directory: TemporaryDirectory,
-    { env = {}, nodeFlags = [] }: PromptfooFolderOptions,
+    { environment, env = {}, nodeFlags = [] }: PromptfooFolderOptions,
   ) {
     this.#directory = directory;
+    const nodeOptions = environment['NODE_OPTIONS'];
+    this.#nodeOptions =
+      nodeOptions === undefined ? {} : { NODE_OPTIONS: nodeOptions };
     this.#env = env;
     this.#nodeFlags = nodeFlags;
   }
@@ -68,6 +86,7 @@ export class PromptfooFolder implements AsyncDisposable {
         clock: globalThis,
         name: 'promptfoo',
         env: {
+          ...this.#nodeOptions,
           HOME: folder,
           PROMPTFOO_CONFIG_DIR: join(folder, '.promptfoo'),
           PROMPTFOO_DISABLE_TELEMETRY: '1',

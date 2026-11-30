@@ -56,6 +56,7 @@ import { Task } from './task.ts';
 export default RetrievalProvider.of({ task: new Task(), model: () => ${expression} });
 `;
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: {
       'task.ts': task,
       'models.ts': options.modelsModule ?? 'export {};\n',

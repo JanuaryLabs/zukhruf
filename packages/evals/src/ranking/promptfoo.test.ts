@@ -39,6 +39,7 @@ test("a promptfoo run of one row for each query scores each query as pytrec_eval
   );
   const source = (path: string) => new URL(path, import.meta.url).href;
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: {
       'scorers.ts': `import { Precision, Recall, SampleAveraged } from '${source('../index.ts')}';
 import { AssertionModule, ScorerAssertion } from '${source('../promptfoo/index.ts')}';

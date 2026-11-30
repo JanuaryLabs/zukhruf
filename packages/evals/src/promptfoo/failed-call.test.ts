@@ -20,6 +20,7 @@ import { FailedCall } from './index.ts';
 async function evaluate(signal: AbortSignal): Promise<EvaluateSummaryV3> {
   const source = (path: string) => new URL(path, import.meta.url).href;
   await using folder = await PromptfooFolder.create({
+    environment: process.env,
     files: {
       'assertion.ts': `import { Recall, ScorerSet } from '${source('../index.ts')}';
 import { ConfigCase, TreeWalk, ValueMatches } from '${source('../structured/index.ts')}';
