@@ -25,7 +25,13 @@
       "path": "../process/tsconfig.lib.json"
     },
     {
+      "path": "../evals/tsconfig.lib.json"
+    },
+    {
       "path": "../async/tsconfig.lib.json"
+    },
+    {
+      "path": "../testing/tsconfig.lib.json"
     },
     {
       "path": "../parameterized-test/tsconfig.lib.json"

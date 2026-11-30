@@ -1,6 +1,7 @@
 // heap is a port of CPython's heapq. MTEB gives the documents of a search in
 // the order of the heap array.
 import Heap from 'heap';
+import pMemoize from 'p-memoize';
 
 import type { TaskMetadata } from '../abstasks/task-metadata.ts';
 import {
@@ -19,7 +20,6 @@ import type {
   BatchedInput,
   CorpusDatasetType,
   Embeddings,
-  EncodeKwargs,
   QueryDatasetType,
   RetrievalOutputType,
   TopRankedDocumentsType,
@@ -27,12 +27,12 @@ import type {
 import type { ModelMeta } from './model-meta.ts';
 import type {
   CrossEncoderProtocol,
-  EncodeOptions,
   EncoderProtocol,
   IndexOptions,
   SearchOptions,
   SearchProtocol,
 } from './models-protocols.ts';
+import { isCrossEncoder, isEncoder, isSearch } from './models-protocols.ts';
 
 // mteb/models/search_wrappers.py: SearchEncoderWrapper and its two searches,
 // and SearchCrossEncoderWrapper. Search index backends are not ported yet.
@@ -43,10 +43,8 @@ type Location = {
   readonly hfSubset: string;
 };
 
-type Encode = (
-  inputs: readonly BatchedInput[],
-  options: EncodeOptions,
-) => Promise<Embeddings>;
+// The embeddings of the documents of the corpus from start to end.
+type EncodeCorpus = (start: number, end: number) => Promise<Embeddings>;
 
 type Similarity = (
   embeddings1: Embeddings,
@@ -74,8 +72,7 @@ async function chunkedFullCorpusSearch(
     readonly queryIdxToId: ReadonlyMap<number, string>;
     readonly queryEmbeddings: Embeddings;
     readonly topK: number;
-    readonly encodeKwargs: EncodeKwargs;
-    readonly encodeFn: Encode;
+    readonly encodeCorpus: EncodeCorpus;
     readonly similarityFn: Similarity;
     readonly searchKOffset?: number;
     readonly timer: TimingStack | undefined;
@@ -94,24 +91,12 @@ async function chunkedFullCorpusSearch(
     start < options.taskCorpus.length;
     start += options.corpusChunkSize
   ) {
-    const chunk = options.taskCorpus.slice(
-      start,
-      Math.min(start + options.corpusChunkSize, options.taskCorpus.length),
+    const end = Math.min(
+      start + options.corpusChunkSize,
+      options.taskCorpus.length,
     );
-    const embeddings = await options.encodeFn(
-      createDataloader(chunk, {
-        taskMetadata: options.taskMetadata,
-        promptType: 'document',
-        batchSize: options.encodeKwargs.batchSize ?? 32,
-      }),
-      {
-        ...options.encodeKwargs,
-        taskMetadata: options.taskMetadata,
-        hfSplit: options.hfSplit,
-        hfSubset: options.hfSubset,
-        promptType: 'document',
-      },
-    );
+    const chunk = options.taskCorpus.slice(start, end);
+    const embeddings = await options.encodeCorpus(start, end);
     const scores = options.similarityFn(options.queryEmbeddings, embeddings);
     const k = Math.min(
       options.topK + (options.searchKOffset ?? 0),
@@ -138,8 +123,7 @@ async function rerankTopRankedDocuments(
     readonly queryEmbeddings: Embeddings;
     readonly topRanked: TopRankedDocumentsType;
     readonly topK: number;
-    readonly encodeKwargs: EncodeKwargs;
-    readonly encodeFn: Encode;
+    readonly encodeCorpus: EncodeCorpus;
     readonly similarityFn: Similarity;
     readonly timer: TimingStack | undefined;
   },
@@ -155,20 +139,7 @@ async function rerankTopRankedDocuments(
   let documents: Embeddings;
   {
     using _ = timer?.phase('Encoding corpus', location);
-    documents = await options.encodeFn(
-      createDataloader(options.taskCorpus, {
-        taskMetadata: options.taskMetadata,
-        promptType: 'document',
-        batchSize: options.encodeKwargs.batchSize ?? 32,
-      }),
-      {
-        ...options.encodeKwargs,
-        taskMetadata: options.taskMetadata,
-        hfSplit: options.hfSplit,
-        hfSubset: options.hfSubset,
-        promptType: 'document',
-      },
-    );
+    documents = await options.encodeCorpus(0, options.taskCorpus.length);
   }
   using _ = timer?.phase('Computing similarity', location);
   for (const [queryIndex, query] of options.queryIdxToId) {
@@ -203,15 +174,34 @@ type TaskCorpus =
   | { readonly kind: 'none' }
   | { readonly kind: 'indexed'; readonly corpus: CorpusDatasetType };
 
+// The embeddings of the documents of the corpus from start to end, encoded
+// with the options of the search that asked first.
+type EncodeRange = (
+  start: number,
+  end: number,
+  options: SearchOptions,
+) => Promise<Embeddings>;
+
+// The corpus of an index and the memoized encoding of its ranges.
+type EncodedCorpus =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'indexed';
+      readonly corpus: CorpusDatasetType;
+      readonly encodeRange: EncodeRange;
+    };
+
 // An encoder as a search model: it keeps the corpus at index time, and
-// encodes it at search time.
+// encodes it at the first search. Unlike MTEB, which drops the corpus after
+// one search, the index serves every search until the next index, and each
+// range of the corpus is encoded once.
 export class SearchEncoderWrapper implements SearchProtocol {
   readonly model: EncoderProtocol;
   readonly mtebModelMeta: ModelMeta;
   readonly corpusChunkSize: number;
-  #taskCorpus: TaskCorpus = { kind: 'none' };
+  #taskCorpus: EncodedCorpus = { kind: 'none' };
 
-  // MTEB's task_corpus: null until index, and after a search ends.
+  // MTEB's task_corpus: null until index.
   get taskCorpus(): CorpusDatasetType | null {
     return this.#taskCorpus.kind === 'indexed' ? this.#taskCorpus.corpus : null;
   }
@@ -229,16 +219,40 @@ export class SearchEncoderWrapper implements SearchProtocol {
     corpus: CorpusDatasetType,
     _options: IndexOptions,
   ): Promise<void> {
-    this.#taskCorpus = { kind: 'indexed', corpus };
+    // p-memoize keeps a range's embeddings once they resolve, and forgets a
+    // failed encoding.
+    const encodeRange: EncodeRange = (start, end, options) =>
+      this.model.encode(
+        createDataloader(corpus.slice(start, end), {
+          taskMetadata: options.taskMetadata,
+          promptType: 'document',
+          batchSize: options.encodeKwargs.batchSize ?? 32,
+        }),
+        {
+          ...options.encodeKwargs,
+          taskMetadata: options.taskMetadata,
+          hfSplit: options.hfSplit,
+          hfSubset: options.hfSubset,
+          promptType: 'document',
+        },
+      );
+    this.#taskCorpus = {
+      kind: 'indexed',
+      corpus,
+      encodeRange: pMemoize(encodeRange, {
+        cacheKey: ([start, end]) => `${start}:${end}`,
+      }),
+    };
   }
 
   async search(
     queries: QueryDatasetType,
     options: SearchOptions,
   ): Promise<RetrievalOutputType> {
-    const corpus = this.taskCorpus;
-    if (corpus === null)
+    const indexed = this.#taskCorpus;
+    if (indexed.kind === 'none')
       throw new Error('Corpus must be indexed before searching.');
+    const { corpus } = indexed;
     const { timer } = options;
     const location = {
       taskMetadata: options.taskMetadata,
@@ -269,9 +283,8 @@ export class SearchEncoderWrapper implements SearchProtocol {
       queryIdxToId,
       queryEmbeddings,
       topK: options.topK,
-      encodeKwargs: options.encodeKwargs,
-      encodeFn: (inputs: readonly BatchedInput[], encode: EncodeOptions) =>
-        this.model.encode(inputs, encode),
+      encodeCorpus: (start: number, end: number) =>
+        indexed.encodeRange(start, end, options),
       similarityFn: (left: Embeddings, right: Embeddings) =>
         this.model.similarity(left, right),
       timer,
@@ -287,7 +300,6 @@ export class SearchEncoderWrapper implements SearchProtocol {
             corpusChunkSize: this.corpusChunkSize,
             searchKOffset: 1,
           });
-    this.#taskCorpus = { kind: 'none' };
     const results: RetrievalOutputType = new Map(
       [...queryIdxToId.values()].map((query) => [query, new Map()]),
     );
@@ -415,4 +427,20 @@ export class SearchCrossEncoderWrapper implements SearchProtocol {
       results.get(query)?.set(document, predictions[index] ?? Number.NaN);
     return results;
   }
+}
+
+// The search model of a model, as AbsTaskRetrieval._evaluate_subset wraps it:
+// an encoder that is not a search model searches through
+// SearchEncoderWrapper, and a cross-encoder through
+// SearchCrossEncoderWrapper.
+export function searchModelOf(
+  model: EncoderProtocol | CrossEncoderProtocol | SearchProtocol,
+): SearchProtocol {
+  if (isEncoder(model) && !isSearch(model))
+    return new SearchEncoderWrapper(model);
+  if (isCrossEncoder(model)) return new SearchCrossEncoderWrapper(model);
+  if (isSearch(model)) return model;
+  throw new TypeError(
+    'RetrievalEvaluator expects a SearchInterface, Encoder, or CrossEncoder',
+  );
 }
