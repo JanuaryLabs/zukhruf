@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-30 (backlog #6677).
 
+Status, 2026-12-01 (#6775): the decision holds. The Confirmation's proof setup changed: since ad06096a, `src/testing/workspace.ts` gives nx the test run's `NODE_OPTIONS` in every run, not two variables of the mutant only in a proof run, because the write-test prover now carries its mutant in `NODE_OPTIONS` alone (agent-plugin 138ef89).
+
 Decision-makers: the owner, who chose "in the plugin, for every repo" (2026-11-30), and who chose in 03ae010f to cache the tests that use Docker too; the zukhruf session d5422351, which measured the cost and probed the key.
 
 Nx replays a cached task when its key, the hash of its inputs, did not change. Before this decision, the plugin gave the test target `cache: false`. [ADR 0004](./0004-node-test-target-from-test-files.md) rejected a cached test target because "No repo caches a `node:test` run today". [ADR 0005](./0005-docker-tests-get-the-global-setup.md) accepted `cache: false` because "The result depends on the engine, not only on the files". A repo that wanted a cache set it in `targetDefaults.test`.
