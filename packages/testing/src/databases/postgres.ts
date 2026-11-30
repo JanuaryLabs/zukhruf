@@ -13,6 +13,15 @@ import {
 import type { Database, DatabaseOptions } from './database.ts';
 import { type OwnedPool, OwnedPools, disposablePool } from './owned-pools.ts';
 import { postgres } from './postgres-collector.ts';
+import {
+  cloneTemplate,
+  databaseExists,
+  evictTemplates,
+  isUndefinedDatabase,
+  lockTemplate,
+  publishTemplate,
+  templateName,
+} from './postgres-template.ts';
 import { succeeded } from './succeeded.ts';
 
 export type { Database, DatabaseOptions } from './database.ts';
@@ -42,11 +51,13 @@ interface DataMount {
   bytes: number | undefined;
 }
 
-/** The mounts, the flags and the memory limit of a server, from its data directory. */
+/** The mounts, the flags, the memory limit and the disk of a server, from its data directory. */
 interface ServerResources {
   mounts: Record<string, string>;
   wal: string[];
   memory: number;
+  /** The bytes of the data directory: undefined for no fixed disk. */
+  disk: number | undefined;
 }
 
 /** The data directory mount of `options`: the last size= counts, and a mount with no size=, or size=0, has no fixed disk. */
@@ -106,6 +117,7 @@ function serverResources(
         ? []
         : ['-c', `max_wal_size=${Math.floor(bytes / 4 / 2 ** 20)}MB`],
     memory: RESOURCES.Memory + (bytes ?? 0),
+    disk: bytes,
   };
 }
 
@@ -132,6 +144,24 @@ export type PostgresPoolOptions = Omit<
 export interface PostgresDatabase extends Database {
   /** A pool of this database; the disposal of the handle ends it before the drop. */
   pool(options?: PostgresPoolOptions): pg.Pool;
+}
+
+/** A template of `Postgres.template()`: `key` names everything that `build` reads. */
+export interface PostgresTemplateOptions {
+  /**
+   * The identity of what `build` makes, such as a hash of the migration files.
+   * A new key builds a new template; the same key on the same server and
+   * image clones the template that a process built before.
+   */
+  key: string;
+  /** Builds the schema and the rows of the template in its empty database; it runs once for each server and key. */
+  build(database: PostgresDatabase): Promise<void>;
+}
+
+/** A template database on the shared server: each `database()` is a clone of it. */
+export interface PostgresTemplate {
+  /** Clone the template into an isolated database; the first call on a server builds the template. */
+  database(): Promise<PostgresDatabase>;
 }
 
 /**
@@ -233,6 +263,113 @@ export class Postgres {
     const { database } = this.#options;
     const container = await this.#acquire(database, 'serve');
     return this.#handle(container, database, () => container.cleanup());
+  }
+
+  /**
+   * A template database on the persistent shared server: built once for each
+   * server and key, under the server's advisory lock, so concurrent processes
+   * build it once (ADR 0038).
+   */
+  template({ key, build }: PostgresTemplateOptions): PostgresTemplate {
+    const { image, user } = this.#options;
+    const name = templateName(key, image, user);
+    return {
+      database: async () => {
+        const container = await this.#acquire('postgres', 'reuse');
+        try {
+          try {
+            return await this.#clone(container, name);
+          } catch (error) {
+            if (!isUndefinedDatabase(error)) throw error;
+          }
+          await this.#build(container, name, build);
+          return await this.#clone(container, name);
+        } catch (error) {
+          await container.disconnect();
+          throw error;
+        }
+      },
+    };
+  }
+
+  async #clone(
+    container: ServiceContainer,
+    template: string,
+  ): Promise<PostgresDatabase> {
+    const database = await createSharedDatabase(
+      this.#docker,
+      this.#runId,
+      postgres,
+      container.container,
+      this.#options.user,
+      (name) =>
+        this.#session(container, (session) =>
+          cloneTemplate(session, template, name),
+        ),
+    );
+    return this.#handle(container, database.name, async () => {
+      await database.drop();
+      await container.disconnect();
+    });
+  }
+
+  /** Builds the template `template` unless a process built it while this one waited for the lock. */
+  async #build(
+    container: ServiceContainer,
+    template: string,
+    build: PostgresTemplateOptions['build'],
+  ): Promise<void> {
+    await this.#session(container, async (session) => {
+      await lockTemplate(session, template);
+      if (await databaseExists(session, template)) return;
+      const database = await createSharedDatabase(
+        this.#docker,
+        this.#runId,
+        postgres,
+        container.container,
+        this.#options.user,
+        (name) => session.query(`CREATE DATABASE "${name}"`),
+      );
+      try {
+        const handle = this.#handle(container, database.name, async () => {});
+        try {
+          await build(handle);
+        } finally {
+          await handle.cleanup();
+        }
+        await publishTemplate(session, database.name, template);
+      } catch (error) {
+        await database.drop();
+        throw error;
+      }
+      await database.orphan();
+      const { disk } = await this.#resources();
+      if (disk !== undefined)
+        await evictTemplates(session, template, Math.floor(disk / 4));
+    });
+  }
+
+  /** Runs `use` on a session of the server's postgres database; the end of the session releases its advisory locks. */
+  async #session<T>(
+    container: ServiceContainer,
+    use: (session: pg.Client) => Promise<T>,
+  ): Promise<T> {
+    const { user, password } = this.#options;
+    const session = new pg.Client({
+      host: container.host,
+      port: container.port,
+      user,
+      password,
+      database: 'postgres',
+    });
+    // A lost connection rejects the next query of the session.
+    session.on('error', () => undefined);
+    await session.connect();
+    try {
+      return await use(session);
+    } finally {
+      await session.end();
+    }
   }
 
   #sql(container: ServiceContainer, sql: string): Promise<string> {

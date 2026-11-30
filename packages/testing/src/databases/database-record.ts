@@ -22,6 +22,11 @@ export interface SharedDatabase {
    * and keeps the record, so the reaper of the run drops the database.
    */
   drop(): Promise<void>;
+  /**
+   * Removes the record and keeps the database, as the Orphan deletion policy
+   * of Kubernetes keeps a dependent: the server owns the database from then on.
+   */
+  orphan(): Promise<void>;
 }
 
 /**
@@ -32,7 +37,8 @@ export interface SharedDatabase {
  * owner of an object on the object when it creates it, by the owner's uid
  * (ownerReferences), so no object exists that no owner names. The record holds
  * the server's id, not its fingerprint: a server that a later process starts
- * with the same fingerprint does not hold this database.
+ * with the same fingerprint does not hold this database. A `create` that
+ * rejects drops the database if it exists and removes the record, then rejects.
  */
 export async function createSharedDatabase(
   testbed: DockerTestbed,
@@ -47,14 +53,21 @@ export async function createSharedDatabase(
     runId === undefined
       ? undefined
       : await writeRecord(testbed, collector, server, name);
-  await create(name);
-  return {
+  const database: SharedDatabase = {
     name,
     async drop() {
       await dropDatabase(collector, server, credential, name);
       await record?.remove();
     },
+    async orphan() {
+      await record?.remove();
+    },
   };
+  await using failed = new AsyncDisposableStack();
+  failed.defer(() => database.drop());
+  await create(name);
+  failed.move();
+  return database;
 }
 
 /** Writes the record of the database `name` after this process holds the reaper of its run. */

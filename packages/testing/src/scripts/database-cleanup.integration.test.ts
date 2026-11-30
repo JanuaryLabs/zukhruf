@@ -20,12 +20,12 @@ import { engine, proxyless } from '../testing/current-engine.ts';
 import { docker } from '../testing/engine-client.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
 import { runEnvironment, runnerArgs } from '../testing/global-setup-run.ts';
+import { VERIFICATION, removeScope } from '../testing/verification-scope.ts';
 
 const signals =
   process.platform === 'win32'
     ? 'Windows ends a process on a signal, so it runs no global teardown'
     : false;
-const VERIFICATION = 'dev.zukhruf.testing.verification';
 const DATABASE_LABEL = 'dev.zukhruf.testing.database';
 
 /** The records of the database `database` on the engine. */
@@ -169,15 +169,6 @@ async function readState(
     signal: t.signal,
     interval: 100,
   });
-}
-
-/** Removes the servers that a test created under its own verification label. */
-async function removeScope(scope: string): Promise<void> {
-  for (const { Id } of await docker.containers.list({
-    all: true,
-    filters: { label: [`${VERIFICATION}=${scope}`] },
-  }))
-    await (await docker.containers.find(Id))?.remove({ force: true, v: true });
 }
 
 // Each test below scopes its servers with a label of its own (VERIFICATION), so each gets servers of its own, and they run four at a time.
