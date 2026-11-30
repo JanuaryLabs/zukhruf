@@ -1,9 +1,15 @@
 name: Set up the workspace
-description: Installs the newest Node.js LTS, the latest npm, and the workspace's npm dependencies. Other repositories use it as JanuaryLabs/zukhruf/.github/actions/setup-workspace@main.
+description: Installs the newest Node.js LTS, the latest npm, and the workspace's npm dependencies, and connects Nx to a self-hosted remote cache when one is given and answers. Other repositories use it as JanuaryLabs/zukhruf/.github/actions/setup-workspace@main.
 
 inputs:
   registry-url:
     description: The npm registry to authenticate against. Only a job that publishes sets it.
+    required: false
+  nx-cache-server:
+    description: The URL of a self-hosted Nx remote cache, as vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER holds it. Only a job that runs Nx tasks sets it.
+    required: false
+  nx-cache-token:
+    description: The access token of that cache, as secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN holds it.
     required: false
 
 runs:
@@ -25,3 +31,24 @@ runs:
     - name: Install dependencies
       shell: bash
       run: npm ci
+
+    # Nx fails the run when a read from its remote cache fails, where it
+    # should only miss (nx 24.0.6: cache.js getBatch, http_remote_cache.rs). So
+    # Nx gets the cache only when the server answers, and a job that starts
+    # while it is down runs without it. A pull request from a fork gets no
+    # token, and then no cache: the server refuses a read without one.
+    - name: Connect the Nx remote cache
+      if: inputs.nx-cache-server != '' && inputs.nx-cache-token != ''
+      shell: bash
+      env:
+        SERVER: ${{ inputs.nx-cache-server }}
+        TOKEN: ${{ inputs.nx-cache-token }}
+      run: |
+        if curl --fail --silent --show-error --max-time 10 --retry 2 "$SERVER/ready" > /dev/null; then
+          {
+            echo "NX_SELF_HOSTED_REMOTE_CACHE_SERVER=$SERVER"
+            echo "NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN=$TOKEN"
+          } >> "$GITHUB_ENV"
+        else
+          echo "::warning::The Nx remote cache at $SERVER does not answer, so this job runs without it."
+        fi
