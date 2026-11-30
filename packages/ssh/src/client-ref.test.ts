@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { chmod, unlink, writeFile } from 'node:fs/promises';
-import { type Server, createServer } from 'node:net';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
+import { Server, TcpEndpoint } from '@zukhruf/net';
 import { NodeCommand } from '@zukhruf/process';
 
 import { OpenSshConfig, SharedConnectionWarning } from './config.ts';
@@ -100,14 +100,6 @@ process.stdin.pipe(socket);
 socket.pipe(process.stdout);
 process.stdout.on('error', () => socket.destroy());
 `;
-
-function portOf(server: Server): number {
-  const address = server.address();
-  if (address === null || typeof address === 'string') {
-    throw new Error('The server listens on no TCP port.');
-  }
-  return address.port;
-}
 
 test(
   'a new client keeps the process alive: the owner exits only after the unref() that the test asks for',
@@ -561,34 +553,30 @@ test(
       environment: { PATH, HOME: directory.path },
     });
     await using master = await config.share({ clock: globalThis });
-    const target = createServer();
-    target.listen(0, '127.0.0.1');
-    await once(target, 'listening');
-    try {
-      await using owner = await startOwner(
-        [
-          'share',
-          file,
-          'box',
-          directory.path,
-          '--hold-dial',
-          String(portOf(target)),
-        ],
-        t.signal,
-      );
+    await using target = await new Server(() => undefined).serve(
+      new TcpEndpoint(),
+    );
+    await using owner = await startOwner(
+      [
+        'share',
+        file,
+        'box',
+        directory.path,
+        '--hold-dial',
+        String(target.address.port),
+      ],
+      t.signal,
+    );
 
-      // Act
-      owner.unref();
+    // Act
+    owner.unref();
 
-      // Assert
-      assert.deepEqual(await owner.exited(t.signal), {
-        code: 0,
-        signal: null,
-      });
-      assert.equal(sshd.connections(), 1);
-    } finally {
-      target.close();
-    }
+    // Assert
+    assert.deepEqual(await owner.exited(t.signal), {
+      code: 0,
+      signal: null,
+    });
+    assert.equal(sshd.connections(), 1);
   },
 );
 
@@ -712,28 +700,27 @@ test(
       ['share', file, 'box', directory.path],
       t.signal,
     );
-    const target = createServer((socket) => socket.end('served'));
-    target.listen(0, '127.0.0.1');
-    await once(target, 'listening');
+    await using target = await new Server((socket) =>
+      socket.end('served'),
+    ).serve(new TcpEndpoint());
     const served = async (): Promise<string> => {
-      const channel = await joined.dial('tcp', `127.0.0.1:${portOf(target)}`);
+      const channel = await joined.dial(
+        'tcp',
+        `127.0.0.1:${target.address.port}`,
+      );
       const received = Buffer.concat(await channel.toArray()).toString();
       channel.destroy();
       return received;
     };
-    try {
-      // Act
-      const before = await served();
-      second.close();
-      await second.reported('closed', t.signal);
-      const after = await served();
+    // Act
+    const before = await served();
+    second.close();
+    await second.reported('closed', t.signal);
+    const after = await served();
 
-      // Assert
-      assert.deepEqual([before, after], ['served', 'served']);
-      assert.equal(sshd.connections(), 2);
-    } finally {
-      target.close();
-    }
+    // Assert
+    assert.deepEqual([before, after], ['served', 'served']);
+    assert.equal(sshd.connections(), 2);
   },
 );
 

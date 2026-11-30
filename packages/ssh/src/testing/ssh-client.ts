@@ -1,9 +1,9 @@
-import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
-import { type Server, type Socket, createServer } from 'node:net';
+import type { Socket } from 'node:net';
 import { join } from 'node:path';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Server, TcpEndpoint } from '@zukhruf/net';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { PrivateKey, PublicKey } from '../index.ts';
@@ -92,12 +92,10 @@ export async function startSshClientRig(
     );
 
     const handlers: Promise<void>[] = [];
-    const server = createServer((socket) => {
+    const serving = await new Server((socket) => {
       handlers.push(handle(socket));
-    });
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const port = portOf(server);
+    }).serve(new TcpEndpoint());
+    const port = serving.address.port;
     const handled = async (): Promise<void> => {
       const outcomes = await Promise.allSettled(handlers);
       const failure = outcomes.find((outcome) => outcome.status === 'rejected');
@@ -137,9 +135,8 @@ export async function startSshClientRig(
       },
       handled,
       async [Symbol.asyncDispose]() {
-        const closed = once(server, 'close');
-        server.close();
-        await closed;
+        // A signal that never aborts: the dispose waits until each connection ends by itself.
+        await serving.shutdown(new AbortController().signal);
         try {
           await handled();
         } finally {
@@ -160,12 +157,4 @@ function underScript(argv: readonly string[]): readonly string[] {
   }
   const quoted = argv.map((arg) => `'${arg.replaceAll("'", "'\\''")}'`);
   return ['script', '-q', '-e', '-c', quoted.join(' '), '/dev/null'];
-}
-
-function portOf(server: Server): number {
-  const address = server.address();
-  if (address === null || typeof address === 'string') {
-    throw new Error('The server listens on no TCP port.');
-  }
-  return address.port;
 }

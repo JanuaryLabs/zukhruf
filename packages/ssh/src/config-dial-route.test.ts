@@ -7,13 +7,13 @@ import { test } from 'node:test';
 import { createClock } from '@sinonjs/fake-timers';
 
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
+import { Server, TcpEndpoint } from '@zukhruf/net';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { OpenSshConfig } from './config.ts';
 import { KeyError } from './knownhosts.ts';
 import { PATH } from './testing/path.ts';
 import { startReports } from './testing/reports.ts';
-import { startSilentServer } from './testing/silent-server.ts';
 import { hermeticLines } from './testing/ssh-config.ts';
 import { type Sshd, startSshd } from './testing/sshd.ts';
 
@@ -260,7 +260,10 @@ test(
     await using directory = await new TemporaryFiles().directory('ssh-', {
       parent: '/tmp',
     });
-    await using silent = await startSilentServer();
+    const accepted = Promise.withResolvers<void>();
+    await using silent = await new Server(() => accepted.resolve()).serve(
+      new TcpEndpoint(),
+    );
     await using reports = await startReports();
     const script = join(directory.path, 'proxy.mjs');
     await writeFile(script, proxyScript);
@@ -269,7 +272,7 @@ test(
         '-F',
         await writeConfig(directory.path, [
           'Host box',
-          `  Port ${silent.port}`,
+          `  Port ${silent.address.port}`,
           `  ProxyCommand ${process.execPath} ${script} %p ${reports.port}`,
         ]),
       ],
@@ -282,7 +285,7 @@ test(
       signal: AbortSignal.any([controller.signal, t.signal]),
     });
     await reports.pid(t.signal);
-    await silent.accepted;
+    await accepted.promise;
 
     // Act
     controller.abort(reason);
