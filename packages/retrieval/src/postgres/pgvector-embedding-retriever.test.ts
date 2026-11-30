@@ -15,6 +15,7 @@ import {
   type PostgresSession,
 } from '../postgres.ts';
 import { embeddingModel } from '../testing/embedding-model.ts';
+import { ids } from '../testing/ids.ts';
 import { RecordingMetadata } from '../testing/recording-metadata.ts';
 
 type Row = {
@@ -72,10 +73,6 @@ const session = (pool: pg.Pool): PostgresSession => ({
   query: async (sql, parameters) =>
     (await pool.query(sql, [...parameters])).rows,
 });
-
-const ids = (
-  results: readonly { readonly passage: { readonly id: string } }[],
-) => results.map(({ passage }) => passage.id);
 
 test('the passages come best first, each with 1 - <=> as its score, and a tie goes to the smaller id in byte order', async () => {
   // Arrange

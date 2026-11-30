@@ -9,11 +9,7 @@ import { pearsonr, rankdata, spearmanr } from '../dependencies/scipy.ts';
 import { evaluate } from '../evaluate.ts';
 import type { STSEvaluatorScores } from '../evaluators/any-sts-evaluator.ts';
 import { STSBenchmarkSTS } from '../tasks/sts/eng/sts-benchmark-sts.ts';
-import {
-  embedCodePointCounts,
-  embedVector,
-  embeddingEncoder,
-} from '../testing/encoders.ts';
+import { codePointEncoder, vectorEncoder } from '../testing/encoders.ts';
 import { AbsTaskSTS } from './sts.ts';
 import { TaskMetadata } from './task-metadata.ts';
 
@@ -207,10 +203,6 @@ class FolderTask extends AbsTaskSTS {
   }
 }
 
-function vectorEncoder() {
-  return embeddingEncoder('vector', embedVector);
-}
-
 function goldScoresOfFolder(): number[] {
   return readFileSync(join(FOLDER, 'folder/test.jsonl'), 'utf8')
     .trim()
@@ -294,13 +286,6 @@ void test.each(expected.correlation_cases, (correlationCase) =>
   }),
 );
 
-function codePointEncoder() {
-  return embeddingEncoder(
-    'code-points',
-    embedCodePointCounts(expected.code_point_dim),
-  );
-}
-
 // The STSBenchmark slice of generate.py, read from the cache. An endpoint
 // that refuses connections fails the test if the task reaches for the
 // network. It exposes MTEB's _normalize and _calculate_scores.
@@ -329,10 +314,14 @@ test('STSBenchmark normalizes the gold scores of its slice from 0 to 5 as MTEB d
 });
 
 test('evaluate gives STSBenchmark on its slice the Spearman correlations and main score of MTEB to the last bit, and its Pearson correlations within the stated tolerances', async () => {
-  const result = await evaluate(codePointEncoder(), new STSBenchmarkSlice(), {
-    cache: null,
-    clock: globalThis,
-  });
+  const result = await evaluate(
+    codePointEncoder(expected.code_point_dim),
+    new STSBenchmarkSlice(),
+    {
+      cache: null,
+      clock: globalThis,
+    },
+  );
 
   assertScores(
     result.taskResults[0]?.scores['test']?.[0],
@@ -345,11 +334,15 @@ test('STSBenchmark writes the four score arrays of MTEB: the negated Manhattan d
     'stsb-predictions-',
   );
 
-  await evaluate(codePointEncoder(), new STSBenchmarkSlice(), {
-    cache: null,
-    predictionFolder: folder.path,
-    clock: globalThis,
-  });
+  await evaluate(
+    codePointEncoder(expected.code_point_dim),
+    new STSBenchmarkSlice(),
+    {
+      cache: null,
+      predictionFolder: folder.path,
+      clock: globalThis,
+    },
+  );
 
   const file: { default: { test: Predictions } } = JSON.parse(
     readFileSync(join(folder.path, 'STSBenchmark_predictions.json'), 'utf8'),

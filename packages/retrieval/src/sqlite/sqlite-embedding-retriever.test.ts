@@ -12,6 +12,7 @@ import { install, toSql } from '@zukhruf/vectors/sqlite';
 import { type Metadata, ModelMismatchError, type QueryType } from '../index.ts';
 import { SqliteEmbeddingRetriever, SqlitePassageStore } from '../sqlite.ts';
 import { embeddingModel } from '../testing/embedding-model.ts';
+import { ids } from '../testing/ids.ts';
 import { RecordingMetadata } from '../testing/recording-metadata.ts';
 
 type Row = {
@@ -62,10 +63,6 @@ function contract(rows: readonly Row[]): DatabaseSync {
   }
   return database;
 }
-
-const ids = (
-  results: readonly { readonly passage: { readonly id: string } }[],
-) => results.map(({ passage }) => passage.id);
 
 test('the passages come best first, each with the cosine similarity as its score, and a tie goes to the smaller id', async () => {
   // Arrange

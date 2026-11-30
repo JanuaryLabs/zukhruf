@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
 import {
@@ -15,12 +14,9 @@ import type { MockEmbeddingModelV4 } from 'ai/test';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { open } from '@zukhruf/sqlite-open';
 
-import { DecisionService, DecisionServiceModel } from '../index.ts';
-import {
-  assertClose,
-  goldenReader,
-  goldenService,
-} from '../testing/venn-golden.ts';
+import { DecisionServiceModel } from '../index.ts';
+import { service } from '../testing/service.ts';
+import { assertClose, goldenReader } from '../testing/venn-golden.ts';
 
 // The tests need the venn-1 head, which the repository does not ship, so
 // they download it into the cache of Hugging Face.
@@ -76,20 +72,6 @@ const golden: {
 // The reader that Venn's service had.
 function fixtureReader(): MockEmbeddingModelV4 {
   return goldenReader(golden.raw);
-}
-
-// A service whose calibrations file is in `registryDirectory`: with no file
-// there, each question divides by choice_temperature.
-async function service(
-  registryDirectory: string,
-  database: DatabaseSync,
-  reader = fixtureReader(),
-): Promise<DecisionService> {
-  return goldenService({
-    registryPath: join(registryDirectory, 'calibrations.json'),
-    database,
-    model: reader,
-  });
 }
 
 // Asks the call of a case of the fixture, and compares the answer to the
@@ -153,7 +135,7 @@ test('doDecide refuses a box question with the error of the AI SDK, also when ex
   );
   using database = open(join(directory.path, 'cache.sqlite'));
   const model = new DecisionServiceModel(
-    await service(directory.path, database),
+    await service(directory.path, database, fixtureReader()),
   );
 
   await assert.rejects(
@@ -224,7 +206,7 @@ test('a question that Venn refuses, for its instructions or its criteria, is ref
   );
   using database = open(join(directory.path, 'cache.sqlite'));
   const model = new DecisionServiceModel(
-    await service(directory.path, database),
+    await service(directory.path, database, fixtureReader()),
   );
   // The field that each code of Venn refuses. Venn's text of null
   // instructions gives decision_text.
@@ -254,7 +236,7 @@ test('a criterion whose description is "none" is refused with the InvalidArgumen
   );
   using database = open(join(directory.path, 'cache.sqlite'));
   const model = new DecisionServiceModel(
-    await service(directory.path, database),
+    await service(directory.path, database, fixtureReader()),
   );
 
   await assert.rejects(
@@ -269,7 +251,7 @@ test('two criteria with one description are refused with the InvalidArgumentErro
   );
   using database = open(join(directory.path, 'cache.sqlite'));
   const model = new DecisionServiceModel(
-    await service(directory.path, database),
+    await service(directory.path, database, fixtureReader()),
   );
 
   await assert.rejects(
@@ -284,7 +266,7 @@ test('a call of more than 32 questions is refused, as Venn refuses one request o
   );
   using database = open(join(directory.path, 'cache.sqlite'));
   const model = new DecisionServiceModel(
-    await service(directory.path, database),
+    await service(directory.path, database, fixtureReader()),
   );
   const refusals = golden.refused.filter(
     ({ code }) => code === 'question_limit',
@@ -305,7 +287,7 @@ test('a choice gives the criterion with the largest probability, and the probabi
   );
   using database = open(join(directory.path, 'cache.sqlite'));
   const model = new DecisionServiceModel(
-    await service(directory.path, database),
+    await service(directory.path, database, fixtureReader()),
   );
 
   await assertGolden(model, golden.answered.kinds, 'team');
@@ -317,7 +299,7 @@ test('a score gives the sum of each probability times its level from zero, and t
   );
   using database = open(join(directory.path, 'cache.sqlite'));
   const model = new DecisionServiceModel(
-    await service(directory.path, database),
+    await service(directory.path, database, fixtureReader()),
   );
 
   await assertGolden(model, golden.answered.kinds, 'urgency');
@@ -329,7 +311,7 @@ test('a boolean question without criteria asks "No. " and "Yes. " before its ins
   );
   using database = open(join(directory.path, 'cache.sqlite'));
   const model = new DecisionServiceModel(
-    await service(directory.path, database),
+    await service(directory.path, database, fixtureReader()),
   );
 
   await assertGolden(model, golden.answered.kinds, 'defect');
@@ -341,7 +323,7 @@ test('a boolean question with descriptions of true and false asks them, as Venn 
   );
   using database = open(join(directory.path, 'cache.sqlite'));
   const model = new DecisionServiceModel(
-    await service(directory.path, database),
+    await service(directory.path, database, fixtureReader()),
   );
 
   await assertGolden(model, golden.answered['boolean criteria'], 'defect');
@@ -353,7 +335,7 @@ test('a criterion of a choice without a description is the abstention: the proba
   );
   using database = open(join(directory.path, 'cache.sqlite'));
   const model = new DecisionServiceModel(
-    await service(directory.path, database),
+    await service(directory.path, database, fixtureReader()),
   );
 
   await assertGolden(model, golden.answered['null criterion'], 'team');
@@ -366,7 +348,7 @@ test('of two criteria with the same probability, the first one is the choice, as
   );
   using database = open(join(directory.path, 'cache.sqlite'));
   const model = new DecisionServiceModel(
-    await service(directory.path, database),
+    await service(directory.path, database, fixtureReader()),
   );
 
   await assertGolden(model, golden.answered.tie, 'team');
@@ -378,7 +360,7 @@ test('JSON instructions, criteria and state are the text that Venn writes for th
   );
   using database = open(join(directory.path, 'cache.sqlite'));
   const model = new DecisionServiceModel(
-    await service(directory.path, database),
+    await service(directory.path, database, fixtureReader()),
   );
 
   await assertGolden(model, golden.answered.json, 'team');
@@ -391,7 +373,7 @@ test('a state of parts is the text of each part, a JSON part as Venn writes its 
   );
   using database = open(join(directory.path, 'cache.sqlite'));
   const model = new DecisionServiceModel(
-    await service(directory.path, database),
+    await service(directory.path, database, fixtureReader()),
   );
 
   await assertGolden(model, golden.answered['text parts'], 'team');
@@ -404,7 +386,7 @@ test('maxOutputTokens and reasoning give warnings of settings that the model doe
   );
   using database = open(join(directory.path, 'cache.sqlite'));
   const model = new DecisionServiceModel(
-    await service(directory.path, database),
+    await service(directory.path, database, fixtureReader()),
   );
 
   const { warnings } = await experimental_decide({
@@ -434,7 +416,7 @@ test(
     );
     using database = open(join(directory.path, 'cache.sqlite'));
     const model = new DecisionServiceModel(
-      await service(directory.path, database),
+      await service(directory.path, database, fixtureReader()),
     );
 
     await assertGolden(model, golden.answered['none text'], 'team');

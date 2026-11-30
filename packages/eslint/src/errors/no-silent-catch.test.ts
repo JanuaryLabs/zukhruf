@@ -2,48 +2,25 @@ import assert from 'node:assert/strict';
 import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
-import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
-import { fixtureConfig, lint } from '../testing/run-eslint.ts';
+import {
+  type RuleUnderTest,
+  reportedLines,
+} from '../testing/reported-lines.ts';
 
-const RULE = 'zukhruf/no-silent-catch';
-
-/** Lints `src/<file>`, holding `lines`, with `zukhruf/base`, and returns the line of each finding of the rule. */
-async function reportedLines(file: string, lines: string[]): Promise<number[]> {
-  await using workspace = await fixtureWorkspace({
-    'nx.json': '{}',
-    // `types: []` keeps the fixture from loading @types the temporary folder does not have.
-    'tsconfig.json': JSON.stringify({
-      compilerOptions: {
-        strict: true,
-        noEmit: true,
-        types: [],
-        lib: ['dom', 'es2024', 'esnext.disposable'],
-      },
-      include: ['**/*.ts'],
-    }),
-    'eslint.config.mjs': fixtureConfig(
-      `{ plugins: { zukhruf }, extends: ['zukhruf/base'] }`,
-    ),
-    [`src/${file}`]: `${lines.join('\n')}\n`,
-  });
-  const own = (await lint(workspace.root, [`src/${file}`])).filter(
-    ({ ruleId }) => ruleId === RULE,
-  );
-  for (const { message } of own) {
-    assert.match(
-      message,
-      /^This catch drops the error, so nobody sees the failure\. In test cleanup, use `await using` with `AsyncDisposableStack\.defer\(cleanup\)`/,
-    );
-  }
-  return own.map(({ line }) => line);
-}
+const RULE: RuleUnderTest = {
+  id: 'zukhruf/no-silent-catch',
+  configs: ['zukhruf/base'],
+  lib: ['dom', 'es2024', 'esnext.disposable'],
+  message:
+    /^This catch drops the error, so nobody sees the failure\. In test cleanup, use `await using` with `AsyncDisposableStack\.defer\(cleanup\)`/,
+};
 
 // Each test starts processes of its own over a workspace of its own, so the
 // tests run at the same time, as many as this machine's processors.
 describe('no-silent-catch', { concurrency: availableParallelism() }, () => {
   test('a rejection callback that returns nothing on a promise made in the same expression is reported, in .catch and as the second argument of .then', async () => {
     // Act
-    const lines = await reportedLines('cleanup.ts', [
+    const lines = await reportedLines(RULE, 'src/cleanup.ts', [
       `declare const stop: () => Promise<void>, make: () => Promise<number>;`,
       `await stop().catch(() => {});`,
       `await stop().catch(() => undefined);`,
@@ -60,7 +37,7 @@ describe('no-silent-catch', { concurrency: availableParallelism() }, () => {
 
   test('a rejection callback that only returns a literal fallback is reported, also with a parameter nothing reads', async () => {
     // Act
-    const lines = await reportedLines('fallback.ts', [
+    const lines = await reportedLines(RULE, 'src/fallback.ts', [
       `declare const list: () => Promise<string[]>, make: () => Promise<number>;`,
       `await list().catch(() => []);`,
       `await list().catch(() => false);`,
@@ -77,7 +54,7 @@ describe('no-silent-catch', { concurrency: availableParallelism() }, () => {
 
   test('an empty catch block is reported, also when a comment gives a reason', async () => {
     // Act
-    const lines = await reportedLines('read.ts', [
+    const lines = await reportedLines(RULE, 'src/read.ts', [
       `declare const read: () => string;`,
       `try { read(); } catch {}`,
       `try {`,
@@ -93,7 +70,7 @@ describe('no-silent-catch', { concurrency: availableParallelism() }, () => {
 
   test('a catch that handles the error, a callback that calls, assigns or returns the error, and a stored promise marked handled, are not reported', async () => {
     // Act
-    const lines = await reportedLines('handled.ts', [
+    const lines = await reportedLines(RULE, 'src/handled.ts', [
       `declare const stop: () => Promise<void>, report: (error: unknown) => void;`,
       `declare const codeOf: (error: unknown) => string | undefined;`,
       `await stop().catch((error: unknown) => { if (codeOf(error) !== 'ENOENT') throw error; });`,

@@ -5,26 +5,11 @@ import { defaultRng } from '@zukhruf/random';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
 import { Bootstrap, Line, Ratio, RunLog, type Sample } from '../index.ts';
+import { higher } from '../testing/higher.ts';
 import { render } from '../testing/render.ts';
-import { type Score, Trend } from './index.ts';
+import { sample } from '../testing/sample.ts';
+import { Trend } from './index.ts';
 import { measure } from './part.ts';
-
-// One answered sample of a test, with a ratio for each name.
-const sample = (
-  testId: string,
-  ratios: Record<string, Ratio>,
-): Sample<string, null> => ({
-  test: testId,
-  epoch: 0,
-  weight: 1,
-  case: null,
-  scorecard: { ratios: new Map(Object.entries(ratios)) },
-  metadata: {},
-  latencyMs: 0,
-  call: { replayed: false, usage: undefined },
-  outcome: 'answered',
-  answer: 'an answer',
-});
 
 // A run of the id, created on the day, with the samples.
 const log = (id: string, day: string, samples: Sample<string, null>[]) =>
@@ -57,8 +42,6 @@ const first = () =>
     randomIndex: () => 0,
     interval: new PercentileInterval({ low: 0, high: 1, method: new Linear() }),
   });
-
-const higher = (name: string): Score => ({ name, higherIsBetter: true });
 
 const parts = (trend: Trend<string, null>) => {
   const [line, ...rest] = trend.primitives;

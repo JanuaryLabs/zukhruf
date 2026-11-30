@@ -13,6 +13,7 @@ import {
   PostgresPassageStore,
   type PostgresSession,
 } from '../postgres.ts';
+import { ids } from '../testing/ids.ts';
 import { RecordingMetadata } from '../testing/recording-metadata.ts';
 
 type Row = {
@@ -56,10 +57,6 @@ const session = (pool: pg.Pool): PostgresSession => ({
   query: async (sql, parameters) =>
     (await pool.query(sql, [...parameters])).rows,
 });
-
-const ids = (
-  results: readonly { readonly passage: { readonly id: string } }[],
-) => results.map(({ passage }) => passage.id);
 
 test("under matching { strategy: 'all' } the passages come best first with ts_rank_cd as the score, so a better match has a higher score, and a tie goes to the smaller id in byte order", async () => {
   // Arrange: `K` sorts before `k` in byte order, and after it in the en_US

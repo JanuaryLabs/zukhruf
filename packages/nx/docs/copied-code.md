@@ -13,3 +13,16 @@ The workspace root is an Nx project when its `package.json` has an `nx` key or i
 A node-app and a db package each type-check a config file outside `src` with a `tsconfig.scripts.json` that writes to `out-tsc/scripts` (ADR 0022). The two differ only in the file they include. The `type-check-config-files` migration imports both, so it is no third copy. A third generator that writes one extracts the function, with the file as its parameter (#5649).
 
 **The PATH of a hermetic test environment (test helper).** `toolFolders` and the `PATH` of `workspace` in `src/testing/workspace.ts` are copied in `packages/git-hooks/src/testing/hooked-repository.ts` (its ledger has the entry): the folder of each named program, found with `command -v`, after node's and before /usr/bin and /bin. Until a third place needs it, a fix in one copy goes into the other.
+
+## Test helpers of one name that build other workspaces
+
+copy-check's near-copy check finds these pairs alike (#6122). Each builds the workspace that its test needs, so each stays in its test file:
+
+- `workspace` of `src/test/plugin.test.ts` and of `src/format/plugin.test.ts`: the plugin's own target type and the packages it links (`vite` or `prettier`).
+- `workspace` of `src/migrations/update-0-8-70/move-peers-in-project-manifests.test.ts` and of `src/migrations/update-0-8-116/type-check-config-files.test.ts`: the generators that make the projects each migration reads (a React app, or a Prisma package).
+- `workspace` of `src/migrations/update-0-8-60/add-generated-source-defaults.test.ts` and of `src/migrations/update-0-8-40/node-env-production.test.ts`: the generators each migration reads (one more Dokploy generator).
+
+**`packageJson`, the text of a package.json with a name and version 0.0.0 (test helper).**
+
+- Places: `src/lint/plugin.test.ts` and `src/format/plugin.test.ts`.
+- Same: the code.

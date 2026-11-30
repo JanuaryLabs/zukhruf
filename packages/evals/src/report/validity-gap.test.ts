@@ -6,27 +6,11 @@ import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
 import { Bootstrap, Ratio, RunLog, type Sample, Table } from '../index.ts';
 import { render } from '../testing/render.ts';
+import { sample } from '../testing/sample.ts';
 import { type Score, ValidityGap } from './index.ts';
 import { measure } from './part.ts';
 
 const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };
-
-// One answered sample of a test, with a ratio for each name.
-const sample = (
-  testId: string,
-  ratios: Record<string, Ratio>,
-): Sample<string, null> => ({
-  test: testId,
-  epoch: 0,
-  weight: 1,
-  case: null,
-  scorecard: { ratios: new Map(Object.entries(ratios)) },
-  metadata: {},
-  latencyMs: 0,
-  call: { replayed: false, usage: undefined },
-  outcome: 'answered',
-  answer: 'an answer',
-});
 
 // The ratio of a gate: 1 of 1 when it held, 0 of 1 when not.
 const held = new Ratio(1, 1);

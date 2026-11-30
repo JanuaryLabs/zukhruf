@@ -28,7 +28,13 @@ The golden tests of the abstract tasks keep these copies. A fix in one copy goes
 
 - Places: `src/abstasks/classification.golden.test.ts` and `src/abstasks/multilabel-classification.golden.test.ts`.
 - Same: the value at k is the float32 share of the code points of the text.
-- Not counted: `embedCodePointCounts` in `src/testing/encoders.ts` gives counts, so it has other knowledge.
+- Not counted: `embedCodePointCounts` and `codePointEncoder` in `src/testing/encoders.ts` give counts, so they have other knowledge.
+
+**`assertClose` of a number of Python.**
+
+- Places: `src/abstasks/clustering.golden.test.ts` and `src/abstasks/sts.golden.test.ts`.
+- Same: each asserts that the actual value and the Python value are numbers, and that their difference is within the tolerance, with a message that names the score and both values.
+- Differs: clustering's tolerance is relative (`tolerance * max(1, |python|)`), since the expected mutual information is a sum of large terms; sts's tolerance is absolute, since its tolerances are units in the last place of correlations, which lie in [-1, 1].
 
 **The test of the undersampling.**
 

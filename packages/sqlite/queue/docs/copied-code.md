@@ -27,13 +27,19 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 ## Same name, other knowledge
 
-`src/testing/outcome.ts` gives `resolved`, or the class and the message of the error. These `outcome` functions compare a different result, so each stays in its test file:
+These `outcome` functions look alike, but each compares a different result, so each stays in its test file.
 
-- `src/parity/fence.test.ts` gives the result of the call.
-- `src/parity/policies.test.ts` gives the result of the call, and the code of a driver error.
-- `src/parity/queue-lifecycle.test.ts` gives `resolved`, and the code of a driver error.
-- `src/parity/send-request.test.ts` gives the result of the call in a `resolved` field.
-- `src/parity/transactional.test.ts` gives the fields of an `AssertionError`.
+**`outcome` that gives the result of the call, or the class and the message of the error.**
+
+- Places: `src/testing/outcome.ts`, `src/parity/fence.test.ts` and `src/parity/send-request.test.ts`.
+- Differs: `src/testing/outcome.ts` gives `resolved`, `fence.test.ts` gives the result of the call, and `send-request.test.ts` gives the result of the call in a `resolved` field.
+
+**`outcome` that adds a code of the error.**
+
+- Places: `src/parity/fail.test.ts`, `src/parity/ids.test.ts`, `src/parity/policies.test.ts`, `src/parity/queue-lifecycle.test.ts`, `src/parity/schedule.test.ts` and `src/parity/send-escapes.test.ts`.
+- Differs: `fail.test.ts` and `ids.test.ts` give the result of the call and any `code`; `policies.test.ts` gives the result of the call and the code of a driver error only; `queue-lifecycle.test.ts` gives `resolved` and the code of a driver error only; `schedule.test.ts` and `send-escapes.test.ts` give `resolved` and a code of type string only.
+
+**`outcome` of `src/parity/transactional.test.ts`** gives the fields of an `AssertionError`.
 
 ## Copied by `@zukhruf/sqlite-notify`
 

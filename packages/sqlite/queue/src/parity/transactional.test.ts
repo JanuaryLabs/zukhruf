@@ -1,18 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import type { Job, TestClock, WorkOptions } from 'pg-boss';
+import type { Job, WorkOptions } from 'pg-boss';
 
-import type { JobQueue } from '../index.ts';
 import { flush } from '../testing/flush.ts';
+import { holding } from '../testing/holding.ts';
 import { id } from '../testing/job-id.ts';
+import { jobStates } from '../testing/job-states.ts';
+import { poll } from '../testing/poll.ts';
 import { Parity } from './parity.ts';
-
-// One poll's worth of time: both backends poll every 2s by default
-// (node_modules/pg-boss/dist/attorney.js:641-643).
-async function poll(clock: TestClock) {
-  await clock.tick(2000);
-}
 
 // What a call did: 'resolved', or what it rejected with. An AssertionError
 // keeps the fields node:assert derives from how it was raised, so a refusal
@@ -38,28 +34,6 @@ async function outcome(call: () => Promise<unknown>) {
       ? `${error.name}: ${error.message}`
       : String(error);
   }
-}
-
-// A handler that records each batch, sorted, and holds every batch until
-// released.
-function holding() {
-  const batches: string[][] = [];
-  const release = Promise.withResolvers<void>();
-  return {
-    batches,
-    release: () => release.resolve(),
-    handler: async (jobs: Job<unknown>[]) => {
-      batches.push(jobs.map((job) => job.id).sort());
-      await release.promise;
-    },
-  };
-}
-
-// Each job's id and state, in id order.
-async function jobStates(queue: JobQueue) {
-  return (await queue.findJobs('jobs'))
-    .map((job) => ({ id: job.id, state: job.state }))
-    .sort((a, b) => a.id.localeCompare(b.id));
 }
 
 // node_modules/pg-boss/dist/manager.js:1185-1186, raised for the harness's
@@ -112,7 +86,7 @@ describe('transactional workers', () => {
       await poll(clock);
       const afterRefusals = {
         refusedRan: [...refusedRan],
-        states: await jobStates(queue),
+        states: await jobStates(queue, 'jobs'),
       };
 
       const argumentCounts: number[] = [];
@@ -126,7 +100,7 @@ describe('transactional workers', () => {
       await flush(clock);
       const nonTransactional = {
         argumentCounts,
-        states: await jobStates(queue),
+        states: await jobStates(queue, 'jobs'),
       };
 
       await queue.stop({ graceful: false, close: false });
@@ -185,7 +159,7 @@ describe('transactional workers', () => {
     const observed = await Parity.assertSame(async ({ queue, clock }) => {
       await queue.start();
       await queue.createQueue('jobs');
-      const held = holding();
+      const held = holding((job) => job.id);
       await queue.work(
         'jobs',
         { localConcurrency: 2, localGroupConcurrency: 2 },
@@ -206,7 +180,7 @@ describe('transactional workers', () => {
         return {
           refusal,
           batches: [...held.batches],
-          states: await jobStates(queue),
+          states: await jobStates(queue, 'jobs'),
         };
       } finally {
         held.release();
@@ -245,7 +219,7 @@ describe('transactional workers', () => {
         ),
       );
       await flush(clock);
-      return { registered, batches, states: await jobStates(queue) };
+      return { registered, batches, states: await jobStates(queue, 'jobs') };
     });
 
     // checkWorkArgs spreads the options into a copy (attorney.js:371), which

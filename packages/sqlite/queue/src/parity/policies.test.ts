@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { type SendOptions, type TestClock, policies } from 'pg-boss';
+import { type TestClock, policies } from 'pg-boss';
 
-import type { JobQueue } from '../index.ts';
 import { id } from '../testing/job-id.ts';
+import { jobStates } from '../testing/job-states.ts';
+import { keyed } from '../testing/keyed.ts';
+import { poll } from '../testing/poll.ts';
 import { ParityRun } from './backends.ts';
 import { Observe } from './observe.ts';
 import { Parity } from './parity.ts';
@@ -22,27 +24,6 @@ async function outcome(call: () => Promise<unknown>) {
       error.name === 'error' && 'code' in error ? ` (${error.code})` : '';
     return `${error.name}: ${error.message}${code}`;
   }
-}
-
-// { ...options, singletonKey }: pg-boss reads an undefined key as no key,
-// which its types cannot hold under exactOptionalPropertyTypes.
-const keyed = (options: SendOptions, singletonKey: string | undefined) => {
-  Reflect.set(options, 'singletonKey', singletonKey);
-  return options;
-};
-
-// Each job's id and state, in id order.
-async function jobStates(queue: JobQueue, name: string) {
-  return (await queue.findJobs(name))
-    .map((job) => ({ id: job.id, state: job.state }))
-    .sort((a, b) => a.id.localeCompare(b.id));
-}
-
-// One poll's worth of time. Both backends poll every 2s by default
-// (node_modules/pg-boss/dist/attorney.js:641-643) and only on tick(), which
-// returns once each one's fetches settle (clock.js:88-117).
-async function poll(clock: TestClock) {
-  await clock.tick(2000);
 }
 
 // Polls until the condition holds, at most five times.

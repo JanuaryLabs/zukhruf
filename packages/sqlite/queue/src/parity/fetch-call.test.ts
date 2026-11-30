@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { type SendOptions, policies } from 'pg-boss';
+import { policies } from 'pg-boss';
 
 import type { JobQueue } from '../index.ts';
 import { id } from '../testing/job-id.ts';
+import { keyed } from '../testing/keyed.ts';
 import { outcome } from '../testing/outcome.ts';
 import { sortSettled } from '../testing/sort-settled.ts';
 import { supervised } from '../testing/supervised.ts';
@@ -13,13 +14,6 @@ import { Observe } from './observe.ts';
 import { Parity } from './parity.ts';
 
 const origin = Date.parse(ParityRun.start);
-
-// { ...options, singletonKey }: pg-boss reads an undefined key as no key,
-// which its types cannot hold under exactOptionalPropertyTypes.
-const keyed = (options: SendOptions, singletonKey: string | undefined) => {
-  Reflect.set(options, 'singletonKey', singletonKey);
-  return options;
-};
 
 // The ids of a batch, sorted: pg-boss's `UPDATE ... RETURNING` has no ORDER
 // BY (node_modules/pg-boss/dist/plans.js:2610-2619), so the order inside a

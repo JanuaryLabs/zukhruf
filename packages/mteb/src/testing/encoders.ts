@@ -55,3 +55,13 @@ export function embedCodePointCounts(dimension: number): Embed {
     return vector;
   };
 }
+
+/** The vector encoder of generate.py as an encoder. */
+export function vectorEncoder(): AiSdkEncoder {
+  return embeddingEncoder('vector', embedVector);
+}
+
+/** The code point count encoder of generate.py of `dimension` as an encoder. */
+export function codePointEncoder(dimension: number): AiSdkEncoder {
+  return embeddingEncoder('code-points', embedCodePointCounts(dimension));
+}

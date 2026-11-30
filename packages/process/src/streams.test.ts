@@ -10,9 +10,7 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
 import { Command, type PipedProcess, ProcessEndedError } from './index.ts';
-
-const node = (source: string) =>
-  new Command(process.execPath, ['-e', source], { clock: globalThis, env: {} });
+import { node } from './testing/node.ts';
 
 const cat = new Command('/bin/cat', [], { clock: globalThis, env: {} });
 

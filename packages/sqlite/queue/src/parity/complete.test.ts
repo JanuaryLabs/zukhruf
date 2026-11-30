@@ -1,15 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import {
-  type CompleteOptions,
-  type JobAttempt,
-  type SendOptions,
-  policies,
-} from 'pg-boss';
+import { type CompleteOptions, type JobAttempt, policies } from 'pg-boss';
 
 import type { JobQueue } from '../index.ts';
 import { id } from '../testing/job-id.ts';
+import { keyed } from '../testing/keyed.ts';
 import { outcome } from '../testing/outcome.ts';
 import { sortSettled } from '../testing/sort-settled.ts';
 import { supervised } from '../testing/supervised.ts';
@@ -136,13 +132,6 @@ function expectedStates(base: number, settled: (typeof states)[number][]) {
     after: states.map((state) => row(state, settled.includes(state))),
   };
 }
-
-// { ...options, singletonKey }: pg-boss reads an undefined key as no key,
-// which its types cannot hold under exactOptionalPropertyTypes.
-const keyed = (options: SendOptions, singletonKey: string | undefined) => {
-  Reflect.set(options, 'singletonKey', singletonKey);
-  return options;
-};
 
 describe('complete()', () => {
   it('refuses a missing id, a mix of ids and jobs, a text that is not a uuid and a queue that does not exist, with the errors of pg-boss', async () => {

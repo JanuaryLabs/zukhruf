@@ -1,43 +1,18 @@
 import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
-import { type Job, type TestClock, policies } from 'pg-boss';
+import { policies } from 'pg-boss';
 
 import { it } from '@zukhruf/parameterized-test';
 
 import type { JobQueue } from '../index.ts';
 import { flush } from '../testing/flush.ts';
+import { holding } from '../testing/holding.ts';
 import { id } from '../testing/job-id.ts';
+import { jobStates } from '../testing/job-states.ts';
+import { poll } from '../testing/poll.ts';
 import { Observe } from './observe.ts';
 import { Parity } from './parity.ts';
-
-// One poll's worth of time: both backends poll every 2s by default
-// (node_modules/pg-boss/dist/attorney.js:641-643).
-async function poll(clock: TestClock) {
-  await clock.tick(2000);
-}
-
-// A handler that records each batch, sorted, and holds every batch until
-// released.
-function holding(label: (job: Job<unknown>) => string = (job) => job.id) {
-  const batches: string[][] = [];
-  const release = Promise.withResolvers<void>();
-  return {
-    batches,
-    release: () => release.resolve(),
-    handler: async (jobs: Job<unknown>[]) => {
-      batches.push(jobs.map(label).sort());
-      await release.promise;
-    },
-  };
-}
-
-// Each job's id and state, in id order.
-async function jobStates(queue: JobQueue) {
-  return (await queue.findJobs('jobs'))
-    .map((job) => ({ id: job.id, state: job.state }))
-    .sort((a, b) => a.id.localeCompare(b.id));
-}
 
 // The fields a claim and a restore write on a job.
 async function attempt(queue: JobQueue, n: number) {
@@ -60,7 +35,7 @@ describe('group concurrency', () => {
       ] as const) {
         await queue.send('jobs', null, { id: id(n), group: { id: group } });
       }
-      const held = holding();
+      const held = holding((job) => job.id);
       await queue.work(
         'jobs',
         { batchSize: 3, groupConcurrency: 1 },
@@ -95,7 +70,7 @@ describe('group concurrency', () => {
       for (const n of [3, 2, 1]) {
         await queue.send('jobs', null, { id: id(n), group: { id: 'g1' } });
       }
-      const held = holding();
+      const held = holding((job) => job.id);
       await queue.work(
         'jobs',
         { batchSize: 3, groupConcurrency: 1 },
@@ -103,7 +78,10 @@ describe('group concurrency', () => {
       );
       try {
         await flush(clock);
-        return { batches: [...held.batches], states: await jobStates(queue) };
+        return {
+          batches: [...held.batches],
+          states: await jobStates(queue, 'jobs'),
+        };
       } finally {
         held.release();
       }
@@ -130,9 +108,9 @@ describe('group concurrency', () => {
         id: id(1),
         group: { id: 'g1', tier: 'gold' },
       });
-      const first = holding();
+      const first = holding((job) => job.id);
       await queue.work('jobs', { groupConcurrency }, first.handler);
-      const second = holding();
+      const second = holding((job) => job.id);
       try {
         await flush(clock);
         for (const [n, tier] of [
@@ -155,7 +133,7 @@ describe('group concurrency', () => {
         return {
           first: [...first.batches],
           second: [...second.batches],
-          states: await jobStates(queue),
+          states: await jobStates(queue, 'jobs'),
         };
       } finally {
         first.release();
@@ -184,9 +162,9 @@ describe('group concurrency', () => {
       await queue.start();
       await queue.createQueue('jobs');
       await queue.send('jobs', null, { id: id(1), group: { id: 'g1' } });
-      const first = holding();
+      const first = holding((job) => job.id);
       await queue.work('jobs', { groupConcurrency: 2 }, first.handler);
-      const second = holding();
+      const second = holding((job) => job.id);
       try {
         await flush(clock);
         for (const n of [2, 3, 4]) {
@@ -201,7 +179,10 @@ describe('group concurrency', () => {
           second.handler,
         );
         await flush(clock);
-        return { second: [...second.batches], states: await jobStates(queue) };
+        return {
+          second: [...second.batches],
+          states: await jobStates(queue, 'jobs'),
+        };
       } finally {
         first.release();
         second.release();
@@ -239,7 +220,7 @@ describe('group concurrency', () => {
           group: { id: 'g1' },
         });
       }
-      const held = holding();
+      const held = holding((job) => job.id);
       await queue.work(
         'jobs',
         { batchSize: 3, groupConcurrency: 2 },
@@ -328,7 +309,7 @@ describe('group concurrency', () => {
               group: { id: 'g1' },
             });
           }
-          const held = holding();
+          const held = holding((job) => job.id);
           await queue.work(
             'jobs',
             { batchSize: sends.length, groupConcurrency: limit },
@@ -338,7 +319,7 @@ describe('group concurrency', () => {
             await flush(clock);
             await poll(clock);
             const whileHeld = [...held.batches];
-            const heldStates = await jobStates(queue);
+            const heldStates = await jobStates(queue, 'jobs');
             held.release();
             await flush(clock);
             await poll(clock);
@@ -370,7 +351,7 @@ describe('group concurrency', () => {
           });
         }
       }
-      const held = holding();
+      const held = holding((job) => job.id);
       const groupConcurrency = {
         default: 1,
         tiers: { "a'b": 2, $1: 2, 'x"y': 2, '{"a":1}': 2 },
@@ -411,7 +392,7 @@ describe('local group concurrency', () => {
       ] as const) {
         await queue.send('jobs', null, { id: id(n), group: { id: group } });
       }
-      const held = holding();
+      const held = holding((job) => job.id);
       await queue.work(
         'jobs',
         { batchSize: 2, localConcurrency: 2, localGroupConcurrency: 1 },
@@ -581,7 +562,7 @@ describe('local group concurrency', () => {
         await queue.send('jobs', null, { id: id(n), group: { id: 'g1' } });
       }
       await queue.fail('jobs', id(2));
-      const held = holding();
+      const held = holding((job) => job.id);
       await queue.work(
         'jobs',
         { localConcurrency: 2, localGroupConcurrency: 1 },
@@ -661,7 +642,7 @@ describe('local group concurrency', () => {
         id: id(1),
         group: { id: 'g1', tier: 'gold' },
       });
-      const held = holding();
+      const held = holding((job) => job.id);
       await queue.work(
         'jobs',
         {
@@ -688,7 +669,7 @@ describe('local group concurrency', () => {
         return {
           silver,
           batches: [...held.batches],
-          states: await jobStates(queue),
+          states: await jobStates(queue, 'jobs'),
         };
       } finally {
         held.release();
@@ -726,7 +707,7 @@ describe('local group concurrency', () => {
       for (const n of [2, 3]) {
         await queue.send('jobs', null, { id: id(n) });
       }
-      const held = holding();
+      const held = holding((job) => job.id);
       await queue.work(
         'jobs',
         {
@@ -769,7 +750,7 @@ describe('local group concurrency', () => {
         { localGroupConcurrency: 1 },
         async () => {},
       );
-      const held = holding();
+      const held = holding((job) => job.id);
       await queue.work(
         'jobs',
         { localConcurrency: 2, localGroupConcurrency: 1 },
@@ -782,7 +763,10 @@ describe('local group concurrency', () => {
           await queue.send('jobs', null, { id: id(n), group: { id: 'g1' } });
         }
         await poll(clock);
-        return { batches: [...held.batches], states: await jobStates(queue) };
+        return {
+          batches: [...held.batches],
+          states: await jobStates(queue, 'jobs'),
+        };
       } finally {
         held.release();
       }
@@ -805,7 +789,7 @@ describe('local group concurrency', () => {
         await queue.start();
         await queue.createQueue('jobs');
         await queue.send('jobs', null, { id: id(1), group: { id: 'g1' } });
-        const first = holding();
+        const first = holding((job) => job.id);
         const stopping = await queue.work(
           'jobs',
           { localGroupConcurrency: 1 },
@@ -816,7 +800,7 @@ describe('local group concurrency', () => {
           { localGroupConcurrency: 1 },
           async () => {},
         );
-        const later = holding();
+        const later = holding((job) => job.id);
         try {
           await flush(clock);
           await queue.offWork('jobs', { id: stopping, wait: false });
@@ -828,7 +812,7 @@ describe('local group concurrency', () => {
           return {
             first: [...first.batches],
             later: [...later.batches],
-            states: await jobStates(queue),
+            states: await jobStates(queue, 'jobs'),
           };
         } finally {
           first.release();
@@ -861,7 +845,7 @@ describe('local group concurrency', () => {
         for (const n of [1, 2]) {
           await queue.send('jobs', null, { id: id(n), group: { id: 'g1' } });
         }
-        const held = holding();
+        const held = holding((job) => job.id);
         await queue.work(
           'jobs',
           { batchSize: 2, localGroupConcurrency: 1 },
@@ -870,7 +854,10 @@ describe('local group concurrency', () => {
         try {
           await queue.stop({ graceful: false, close: false });
           await flush(clock);
-          return { batches: [...held.batches], states: await jobStates(queue) };
+          return {
+            batches: [...held.batches],
+            states: await jobStates(queue, 'jobs'),
+          };
         } finally {
           held.release();
         }

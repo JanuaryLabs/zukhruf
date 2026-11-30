@@ -4,32 +4,15 @@ import { test } from '@zukhruf/parameterized-test';
 
 import { Note, Ratio, RunLog, type Sample, Table } from '../index.ts';
 import { render } from '../testing/render.ts';
+import { sample } from '../testing/sample.ts';
 import { RepeatSpread, type Score } from './index.ts';
 
 const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };
 
-// One answered sample of a test in an epoch, with a ratio for each name.
-const sample = (
-  testId: string,
-  epoch: number,
-  ratios: Record<string, Ratio>,
-): Sample<string, null> => ({
-  test: testId,
-  epoch,
-  weight: 1,
-  case: null,
-  scorecard: { ratios: new Map(Object.entries(ratios)) },
-  metadata: {},
-  latencyMs: 0,
-  call: { replayed: false, usage: undefined },
-  outcome: 'answered',
-  answer: 'an answer',
-});
-
 // The samples of a test, one for each epoch, giving the name each value.
 const epochs = (testId: string, name: string, values: readonly number[]) =>
   values.map((value, epoch) =>
-    sample(testId, epoch, { [name]: new Ratio(value, 1) }),
+    sample(testId, { [name]: new Ratio(value, 1) }, { epoch }),
   );
 
 const f1: Score[] = [{ name: 'f1', higherIsBetter: true }];
@@ -67,9 +50,9 @@ test('the spread of a test is the highest less the lowest value of its epochs', 
 test('the epochs of a test are listed in epoch order, whatever the order of its samples', () => {
   const section = new RepeatSpread(
     new RunLog(info, [
-      sample('a', 2, { f1: new Ratio(1, 2) }),
-      sample('a', 0, { f1: new Ratio(0, 1) }),
-      sample('a', 1, { f1: new Ratio(1, 1) }),
+      sample('a', { f1: new Ratio(1, 2) }, { epoch: 2 }),
+      sample('a', { f1: new Ratio(0, 1) }, { epoch: 0 }),
+      sample('a', { f1: new Ratio(1, 1) }, { epoch: 1 }),
     ]),
     { scores: f1, widest: 20 },
   );
@@ -82,10 +65,10 @@ test('the epochs of a test are listed in epoch order, whatever the order of its 
 test('an epoch with a ratio of no whole or without the score shows a dash and is left out of the spread', () => {
   const section = new RepeatSpread(
     new RunLog(info, [
-      sample('a', 0, { f1: new Ratio(1, 2) }),
-      sample('a', 1, { f1: new Ratio(0, 0) }),
-      sample('a', 2, {}),
-      sample('a', 3, { f1: new Ratio(3, 4) }),
+      sample('a', { f1: new Ratio(1, 2) }, { epoch: 0 }),
+      sample('a', { f1: new Ratio(0, 0) }, { epoch: 1 }),
+      sample('a', {}, { epoch: 2 }),
+      sample('a', { f1: new Ratio(3, 4) }, { epoch: 3 }),
     ]),
     { scores: f1, widest: 20 },
   );
@@ -99,9 +82,9 @@ test('a test with one epoch with a value is not counted for stability', () => {
   const section = new RepeatSpread(
     new RunLog(info, [
       ...epochs('a', 'f1', [1, 0]),
-      sample('b', 0, { f1: new Ratio(1, 1) }),
-      sample('b', 1, { f1: new Ratio(0, 0) }),
-      sample('c', 0, { f1: new Ratio(1, 1) }),
+      sample('b', { f1: new Ratio(1, 1) }, { epoch: 0 }),
+      sample('b', { f1: new Ratio(0, 0) }, { epoch: 1 }),
+      sample('c', { f1: new Ratio(1, 1) }, { epoch: 0 }),
     ]),
     { scores: f1, widest: 20 },
   );
@@ -118,14 +101,42 @@ test('a test with one epoch with a value is not counted for stability', () => {
 test('the stability table gives each score its tests with epochs, the unstable ones and their share', () => {
   const section = new RepeatSpread(
     new RunLog(info, [
-      sample('a', 0, { f1: new Ratio(1, 1), recall: new Ratio(1, 1) }),
-      sample('a', 1, { f1: new Ratio(0, 1), recall: new Ratio(1, 1) }),
-      sample('b', 0, { f1: new Ratio(1, 1), recall: new Ratio(1, 1) }),
-      sample('b', 1, { f1: new Ratio(1, 1), recall: new Ratio(1, 1) }),
-      sample('c', 0, { f1: new Ratio(1, 1), recall: new Ratio(1, 1) }),
-      sample('c', 1, { f1: new Ratio(1, 1), recall: new Ratio(1, 1) }),
-      sample('c', 2, { f1: new Ratio(1, 1), recall: new Ratio(1, 1) }),
-      sample('d', 0, { precision: new Ratio(1, 1) }),
+      sample(
+        'a',
+        { f1: new Ratio(1, 1), recall: new Ratio(1, 1) },
+        { epoch: 0 },
+      ),
+      sample(
+        'a',
+        { f1: new Ratio(0, 1), recall: new Ratio(1, 1) },
+        { epoch: 1 },
+      ),
+      sample(
+        'b',
+        { f1: new Ratio(1, 1), recall: new Ratio(1, 1) },
+        { epoch: 0 },
+      ),
+      sample(
+        'b',
+        { f1: new Ratio(1, 1), recall: new Ratio(1, 1) },
+        { epoch: 1 },
+      ),
+      sample(
+        'c',
+        { f1: new Ratio(1, 1), recall: new Ratio(1, 1) },
+        { epoch: 0 },
+      ),
+      sample(
+        'c',
+        { f1: new Ratio(1, 1), recall: new Ratio(1, 1) },
+        { epoch: 1 },
+      ),
+      sample(
+        'c',
+        { f1: new Ratio(1, 1), recall: new Ratio(1, 1) },
+        { epoch: 2 },
+      ),
+      sample('d', { precision: new Ratio(1, 1) }, { epoch: 0 }),
     ]),
     {
       scores: [
@@ -147,12 +158,36 @@ test('the stability table gives each score its tests with epochs, the unstable o
 test('the unstable tests are listed widest first, and ties keep the order of the scores and then of the tests', () => {
   const section = new RepeatSpread(
     new RunLog(info, [
-      sample('a', 0, { f1: new Ratio(1, 2), recall: new Ratio(0, 1) }),
-      sample('a', 1, { f1: new Ratio(1, 1), recall: new Ratio(1, 1) }),
-      sample('b', 0, { f1: new Ratio(0, 1), recall: new Ratio(1, 2) }),
-      sample('b', 1, { f1: new Ratio(1, 1), recall: new Ratio(1, 1) }),
-      sample('c', 0, { f1: new Ratio(1, 2), recall: new Ratio(1, 1) }),
-      sample('c', 1, { f1: new Ratio(1, 1), recall: new Ratio(1, 1) }),
+      sample(
+        'a',
+        { f1: new Ratio(1, 2), recall: new Ratio(0, 1) },
+        { epoch: 0 },
+      ),
+      sample(
+        'a',
+        { f1: new Ratio(1, 1), recall: new Ratio(1, 1) },
+        { epoch: 1 },
+      ),
+      sample(
+        'b',
+        { f1: new Ratio(0, 1), recall: new Ratio(1, 2) },
+        { epoch: 0 },
+      ),
+      sample(
+        'b',
+        { f1: new Ratio(1, 1), recall: new Ratio(1, 1) },
+        { epoch: 1 },
+      ),
+      sample(
+        'c',
+        { f1: new Ratio(1, 2), recall: new Ratio(1, 1) },
+        { epoch: 0 },
+      ),
+      sample(
+        'c',
+        { f1: new Ratio(1, 1), recall: new Ratio(1, 1) },
+        { epoch: 1 },
+      ),
     ]),
     { scores: [...f1, { name: 'recall', higherIsBetter: true }], widest: 20 },
   );
@@ -237,8 +272,8 @@ void test.each(
     {
       name: 'no test has two epochs with a value',
       samples: [
-        sample('a', 0, { f1: new Ratio(1, 1) }),
-        sample('a', 1, { f1: new Ratio(0, 0) }),
+        sample('a', { f1: new Ratio(1, 1) }, { epoch: 0 }),
+        sample('a', { f1: new Ratio(0, 0) }, { epoch: 1 }),
       ],
       scores: f1,
       claim:
@@ -277,8 +312,16 @@ void test.each(
     {
       name: 'only a later score spreads',
       samples: [
-        sample('a', 0, { f1: new Ratio(1, 1), recall: new Ratio(0, 1) }),
-        sample('a', 1, { f1: new Ratio(1, 1), recall: new Ratio(1, 1) }),
+        sample(
+          'a',
+          { f1: new Ratio(1, 1), recall: new Ratio(0, 1) },
+          { epoch: 0 },
+        ),
+        sample(
+          'a',
+          { f1: new Ratio(1, 1), recall: new Ratio(1, 1) },
+          { epoch: 1 },
+        ),
       ],
       scores: [...f1, { name: 'recall', higherIsBetter: true }],
       claim: 'The one test gives the same f1 in each epoch',
@@ -351,10 +394,10 @@ void test.each(
 test('a RepeatSpread section with an epoch with no value renders as HTML and Markdown with its claim and with no NaN', () => {
   const section = new RepeatSpread(
     new RunLog(info, [
-      sample('a', 0, { f1: new Ratio(0, 1) }),
-      sample('a', 1, { f1: new Ratio(0, 0) }),
-      sample('a', 2, { f1: new Ratio(1, 1) }),
-      sample('b', 0, { f1: new Ratio(1, 1) }),
+      sample('a', { f1: new Ratio(0, 1) }, { epoch: 0 }),
+      sample('a', { f1: new Ratio(0, 0) }, { epoch: 1 }),
+      sample('a', { f1: new Ratio(1, 1) }, { epoch: 2 }),
+      sample('b', { f1: new Ratio(1, 1) }, { epoch: 0 }),
     ]),
     { scores: f1, widest: 20 },
   );

@@ -9,6 +9,7 @@ import {
   type SqliteMatching,
   SqlitePassageStore,
 } from '../sqlite.ts';
+import { ids } from '../testing/ids.ts';
 import {
   type KeywordPassage,
   keywordContractSchema,
@@ -30,10 +31,6 @@ const engineBm25 = (database: DatabaseSync, match: string) =>
     )
     .all(match)
     .map(({ id, bm25 }) => [id, -Number(bm25)]);
-
-const ids = (
-  results: readonly { readonly passage: { readonly id: string } }[],
-) => results.map(({ passage }) => passage.id);
 
 test('the passages come best first with -bm25() as the score, so a better match has a higher score, and a tie goes to the smaller id', async () => {
   // Arrange

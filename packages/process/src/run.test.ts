@@ -8,10 +8,8 @@ import { poll } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { Command, StartError } from './index.ts';
+import { node } from './testing/node.ts';
 import { groupExists, killGroup, running } from './testing/processes.ts';
-
-const node = (source: string) =>
-  new Command(process.execPath, ['-e', source], { clock: globalThis, env: {} });
 
 /** A Perl program that forks a child that exits at once, then waits for its children until it has none. */
 const REAPS_ALL_ITS_CHILDREN =
