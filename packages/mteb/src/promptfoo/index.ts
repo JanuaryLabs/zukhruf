@@ -1,3 +1,9 @@
+export {
+  type AfterAllHookContext,
+  EmissionsTrackerExtension,
+  type EmissionsTrackerExtensionOptions,
+} from './emissions-tracker-extension.ts';
+export { NoEmissionsRowWarning } from './no-emissions-row-warning.ts';
 export { MtebScores } from './mteb-scores.ts';
 export {
   RetrievalProvider,

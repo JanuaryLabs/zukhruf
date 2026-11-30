@@ -639,6 +639,32 @@ For the run of the BM25 fixture above, with that task in place of `new ArguAna()
 
 The dict has the 149 keys of the dict that `evaluate` gives a retrieval task: the mean over the tests of each of the 42 scores, `accuracy` (`recall_at_1`, as MTEB reports it for multichoice tasks), MTEB's nAUC of `ndcg`, `map`, `recall`, `precision` and `mrr` at each k for the confidence measures `max`, `std` and `diff1` (`nauc_ndcg_at_10_max`), computed from the scores in each answer, and `main_score`, the score that the task's `mainScore` names. The means are not rounded. MTEB rounds the means of `ndcg`, `map`, `recall`, `precision` and `hit_rate` to 5 digits (`main_score` too, when it is one of them), so round those when you show them. Rounded that way, every key equals `evaluate`'s (`src/promptfoo/promptfoo.test.ts`). The rows must hold all 42 scores. A test whose call failed counts as an answer with no documents.
 
+`EmissionsTrackerExtension` tracks the CO₂ emissions of the eval with the tracker of [Track the CO₂ emissions of a run](#track-the-co-emissions-of-a-run), as a promptfoo extension. Its `beforeAll` starts a tracker, and its `afterAll` stops it and appends the run's row to codecarbon's own `emissions.csv`, with promptfoo's eval id as `run_id`. An extension file gives the extension, and the config names its two hooks:
+
+```ts
+// co2.ts: promptfoo loads the file once, so both hooks reach the same extension
+import { EmissionsTrackerExtension } from '@zukhruf/mteb/promptfoo';
+
+export default EmissionsTrackerExtension.of({ clock: globalThis });
+```
+
+```ts
+// promptfooconfig.ts
+export default {
+  // the prompts, providers, defaultTest and tests above
+  extensions: ['file://co2.ts:beforeAll', 'file://co2.ts:afterAll'],
+};
+```
+
+Each eval appends one row. The run of the BM25 fixture above, on a Mac without network, wrote:
+
+```
+timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue
+2026-11-30T20:13:59,codecarbon,eval-JZB-2026-11-30T17:13:59,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,0.05283083300000002,2.1092539877625944e-09,3.992467784414063e-08,42.5,0.0,18.000000000000004,6.234066222222225e-07,0.0,2.6387145499999987e-07,8.872780772222224e-07,Canada,CAN,quebec,,,macOS-27.2-arm64-arm-64bit,26.13.1,2.8.4,14,Apple M4 Pro,,,-71.2,46.8,48.0,machine,N,1.0
+```
+
+`of` takes codecarbon's arguments: `outputDir` (default `.`, the folder promptfoo runs in), `outputFile` (default `emissions.csv`), `projectName` and `experimentId`. As codecarbon's tracker, `beforeAll` fails when the output folder does not exist. When another codecarbon run holds the lock, the eval runs, no row is written, and a `NoEmissionsRowWarning` (code `ZUKHRUF_MTEB_NO_EMISSIONS_ROW`) carries codecarbon's error as its cause (`src/promptfoo/emissions-tracker-extension.test.ts`). codecarbon and its dependencies load only when an eval runs the extension.
+
 ## Errors
 
 | Error             | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -1000,6 +1026,29 @@ class MtebScores {
     rows: readonly PromptfooResult[], // @zukhruf/evals/promptfoo
     task: AbsTaskRetrieval,
   ): Readonly<Record<string, number>>;
+}
+
+type EmissionsTrackerExtensionOptions = {
+  readonly clock: WallClock; // @zukhruf/async
+  readonly outputDir?: string; // default: '.'
+  readonly outputFile?: string; // default: 'emissions.csv'
+  readonly projectName?: string; // default: 'codecarbon'
+  readonly experimentId?: string;
+};
+type AfterAllHookContext = { readonly evalId: string };
+
+class NoEmissionsRowWarning extends Error {
+  // process warning of afterAll when the tracker has no final emissions data
+  readonly code: 'ZUKHRUF_MTEB_NO_EMISSIONS_ROW';
+  readonly detail: string; // 'file: <the CSV>'
+}
+
+class EmissionsTrackerExtension {
+  static of(
+    options: EmissionsTrackerExtensionOptions,
+  ): EmissionsTrackerExtension;
+  readonly beforeAll: () => Promise<void>; // starts a tracker
+  readonly afterAll: (context: AfterAllHookContext) => Promise<void>; // stops it and appends its row
 }
 
 // @zukhruf/mteb/report
