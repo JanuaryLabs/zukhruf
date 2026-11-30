@@ -1,6 +1,6 @@
 # Recipe: Hold several keys for one run, or skip the run
 
-**Use case.** One run copies several tables, and each copy has its own key. The run must hold all its keys before it works. When another run holds one of them, the run must skip, and it must not keep the keys that it already holds. If it keeps them, it blocks other runs that need only those keys. elt's `SQLiteCheckpointStore` does this with one key for each copy ID (elt's `packages/destinations/sqlite/docs/adr/0005-each-checkpointed-copy-has-its-own-lock.md`, elt commit `229349b2`).
+**Use case.** One run copies several tables, and each copy has its own key. The run must hold all its keys before it works. When another run holds one of them, the run must skip, and it must not keep the keys that it already holds. If it keeps them, it blocks other runs that need only those keys.
 
 **Lock store.** Any lock store works. This program uses `MemoryStore`. For runs in several processes, use a host lock store such as `SqliteStore`.
 
