@@ -16,6 +16,7 @@ import {
   preCommit,
 } from '@zukhruf/git-hooks';
 
+import { PackageGroup } from '../tools/readme-table/src/package-group-step.ts';
 import { ReadmeTable } from '../tools/readme-table/src/readme-table-step.ts';
 
 await preCommit([
@@ -31,4 +32,5 @@ await preCommit([
   new DependencyChecks(),
   new WorkflowChecks(),
   new ReadmeTable(),
+  new PackageGroup(),
 ]);

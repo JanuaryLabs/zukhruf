@@ -57,18 +57,12 @@ async function publishedManifests(): Promise<(Manifest & { name: string })[]> {
     );
 }
 
-test('nx migrate moves every published @zukhruf package with @zukhruf/nx', async () => {
-  const published = (await publishedManifests())
-    .filter((manifest) => manifest.name !== '@zukhruf/nx')
-    .map((manifest) => manifest.name);
-
+// tools/readme-table checks packageGroup against the packages that are not
+// private, in the pre-commit hook and in CI, from the staged manifests.
+test('@zukhruf/nx ships the migrations.json that nx-migrations names', () => {
   const manifest = readJsonFile<Manifest>(join(packageRoot, 'package.json'));
 
   assert.equal(manifest['nx-migrations']?.migrations, './migrations.json');
-  assert.deepEqual(
-    manifest['nx-migrations']?.packageGroup,
-    published.toSorted(),
-  );
   assert.ok(manifest.files?.includes('migrations.json'));
 });
 
