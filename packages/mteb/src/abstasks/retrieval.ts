@@ -4,16 +4,7 @@ import { type JsonData, loadsJson, toJsonParseValue } from '@zukhruf/python';
 
 import { RetrievalEvaluator } from '../evaluators/retrieval-evaluator.ts';
 import { makeScoreDict } from '../evaluators/retrieval-metrics.ts';
-import {
-  isCrossEncoder,
-  isEncoder,
-  isSearch,
-} from '../models/models-protocols.ts';
-import type { SearchProtocol } from '../models/models-protocols.ts';
-import {
-  SearchCrossEncoderWrapper,
-  SearchEncoderWrapper,
-} from '../models/search-wrappers.ts';
+import { searchModelOf } from '../models/search-wrappers.ts';
 import type { TimingStack } from '../timing.ts';
 import type {
   CorpusDatasetType,
@@ -203,17 +194,10 @@ export abstract class AbsTaskRetrieval extends AbsTask<RetrievalSplitData> {
       topK: this.topK,
       timer: options.timer,
     });
-    let searchModel: SearchProtocol;
-    if (isEncoder(model) && !isSearch(model))
-      searchModel = new SearchEncoderWrapper(model);
-    else if (isCrossEncoder(model))
-      searchModel = new SearchCrossEncoderWrapper(model);
-    else if (isSearch(model)) searchModel = model;
-    else
-      throw new TypeError(
-        'RetrievalEvaluator expects a SearchInterface, Encoder, or CrossEncoder',
-      );
-    const results = await retriever.search(searchModel, options.encodeKwargs);
+    const results = await retriever.search(
+      searchModelOf(model),
+      options.encodeKwargs,
+    );
     if (options.predictionFolder !== null)
       this.saveTaskPredictions(
         results,

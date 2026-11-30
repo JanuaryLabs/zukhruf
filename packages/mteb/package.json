@@ -34,6 +34,12 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./promptfoo": {
+      "@zukhruf/source": "./src/promptfoo/index.ts",
+      "types": "./dist/promptfoo/index.d.ts",
+      "import": "./dist/promptfoo/index.js",
+      "default": "./dist/promptfoo/index.js"
+    },
     "./report": {
       "@zukhruf/source": "./src/report/index.ts",
       "types": "./dist/report/index.d.ts",
@@ -54,6 +60,7 @@
     "@stdlib/blas-ext-base-gsumpw": "^0.3.1",
     "@stdlib/blas-ext-base-ssumpw": "^0.3.1",
     "@zukhruf/async": "*",
+    "@zukhruf/evals": "*",
     "@zukhruf/process": "*",
     "@zukhruf/python": "*",
     "@zukhruf/random": "*",
@@ -62,6 +69,7 @@
     "ai": "^7.0.179",
     "heap": "^0.2.7",
     "hyparquet": "^1.33.1",
+    "p-memoize": "^9.0.0",
     "rapidfuzz-js": "^0.13.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
@@ -72,6 +80,7 @@
     "@types/heap": "^0.2.35",
     "@zukhruf/fs": "*",
     "@zukhruf/net": "*",
-    "@zukhruf/parameterized-test": "*"
+    "@zukhruf/parameterized-test": "*",
+    "@zukhruf/testing": "*"
   }
 }

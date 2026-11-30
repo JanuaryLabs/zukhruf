@@ -241,6 +241,23 @@ function measureOf(
   return value;
 }
 
+// The scores of one query without its best document: skip_first_result.
+// Equal scores keep their order, as Python's sorted does.
+export function withoutFirstResult(
+  scores: ReadonlyMap<string, number>,
+): Map<string, number> {
+  return new Map(
+    [...scores]
+      .map((entry, index) => ({ entry, index }))
+      .sort(
+        (left, right) =>
+          right.entry[1] - left.entry[1] || left.index - right.index,
+      )
+      .slice(1)
+      .map(({ entry }) => entry),
+  );
+}
+
 export function calculateRetrievalScores(
   results: Run,
   qrels: RelevantDocumentsType,
@@ -251,16 +268,7 @@ export function calculateRetrievalScores(
     ? new Map(
         [...results].map(([query, scores]) => [
           query,
-          new Map(
-            [...scores]
-              .map((entry, index) => ({ entry, index }))
-              .sort(
-                (left, right) =>
-                  right.entry[1] - left.entry[1] || left.index - right.index,
-              )
-              .slice(1)
-              .map(({ entry }) => entry),
-          ),
+          withoutFirstResult(scores),
         ]),
       )
     : results;

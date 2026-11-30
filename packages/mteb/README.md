@@ -540,6 +540,72 @@ The table of all scores also shows how long `evaluate` took for each model, as i
 npx nx run mteb:report
 ```
 
+## Run a retrieval task on promptfoo
+
+`@zukhruf/mteb/promptfoo` runs a retrieval task as a promptfoo eval: one test for each query, and MTEB's score of each query as a named score of its test. A provider file gives the task and the model, a tests file gives the queries, and the config asks for the scores by MTEB's names.
+
+```ts
+// provider.ts: promptfoo constructs the default export once per provider entry and calls callApi for every test
+import { ArguAna, embeddingGemma2 } from '@zukhruf/mteb';
+import { RetrievalProvider } from '@zukhruf/mteb/promptfoo';
+
+export default RetrievalProvider.of({
+  task: new ArguAna(),
+  model: () => embeddingGemma2.loadModel(),
+});
+```
+
+```ts
+// tests.ts
+import { ArguAna } from '@zukhruf/mteb';
+import { retrievalTests } from '@zukhruf/mteb/promptfoo';
+
+export default () => retrievalTests(new ArguAna());
+```
+
+```ts
+// promptfooconfig.ts
+import { scorers } from '@zukhruf/mteb/promptfoo';
+
+export default {
+  prompts: ['{{query}}'],
+  providers: ['file://provider.ts'],
+  defaultTest: {
+    assert: scorers.assert('ndcg_at_10', 'recall_at_10', 'mrr_at_10'),
+  },
+  tests: 'file://tests.ts',
+};
+```
+
+`npx promptfoo eval -c promptfooconfig.ts` runs it. With the BM25 fixture of this package (`src/models/model-implementations/fixtures/bm25`, 40 documents and 20 queries) as the task and `bm25S` as the model, the run prints a row for each query, then:
+
+```
+┌──────────────────────────────┬──────────────────────────────┬──────────────────────────────┬──────────────────────────────┐
+│ query                        │ queryId                      │ expected                     │ [file://provider.ts]         │
+│                              │                              │                              │ {{query}}                    │
+├──────────────────────────────┼──────────────────────────────┼──────────────────────────────┼──────────────────────────────┤
+│ connection connected         │ q01                          │ {                            │ [PASS]                       │
+│                              │                              │   "d01": 1                   │ [{"id":"d01","score":5.0694… │
+│                              │                              │ }                            │                              │
+├──────────────────────────────┼──────────────────────────────┼──────────────────────────────┼──────────────────────────────┤
+│ geology geologist            │ q02                          │ {                            │ [PASS]                       │
+│                              │                              │   "d04": 1                   │ [{"id":"d04","score":5.1467… │
+│                              │                              │ }                            │                              │
+├──────────────────────────────┼──────────────────────────────┼──────────────────────────────┼──────────────────────────────┤
+│ search search engine         │ q03                          │ {                            │ [PASS]                       │
+…
+Results:
+  ✓ 20 passed (100%)
+  0 failed (0%)
+  0 errors (0%)
+```
+
+The first call of the provider loads the data of the task and the model, and indexes the corpus. Each call then searches that index for the query whose id is `vars.queryId`, and answers with the ranked list as JSON `[{ "id", "score" }]`: the `topK` documents of the task (1000 unless `convertToReranking` set it), with exact scores. A task with `ignoreIdenticalIds` (ArguAna) drops the query's own id from the list, and one with `skipFirstResult` drops its best document, as MTEB's evaluation does. An encoder keeps the embeddings of the corpus for the life of the provider, so promptfoo's calls encode the corpus once.
+
+`retrievalTests` gives a test to each query with qrels, as MTEB evaluates only those. Its vars are `{ query, queryId, expected }`, where `expected` is the qrels of the query, an object of document ids and grades. Both take `{ split, subset }`: the first eval split of the task and the `default` subset unless named.
+
+`scorers` holds an assertion for each of MTEB's score keys at MTEB's k values (1, 3, 5, 10, 20, 100 and 1000): `ndcg_at_k`, `map_at_k`, `recall_at_k`, `precision_at_k`, `hit_rate_at_k` and `mrr_at_k`. Each scores the answer against `expected` with `@zukhruf/evals/ranking`, and promptfoo gives the mean of each over the tests. `retrievalScoreNames` lists all 42, for `scorers.assert(...retrievalScoreNames)`. Each score of a query equals the score that MTEB's evaluation gives it (`src/promptfoo/promptfoo.test.ts`).
+
 ## Errors
 
 | Error             | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -560,7 +626,7 @@ A failure that no caller waits for is a process warning, in the shape of [root A
 
 ## API
 
-The block gives the signatures of `evaluate`, the errors and the comparison of a change with its baseline. Then it lists the other exports of `@zukhruf/mteb` and `@zukhruf/mteb/report` by group. [src/index.ts](./src/index.ts) and [src/report/index.ts](./src/report/index.ts) are the lists.
+The block gives the signatures of `evaluate`, the errors and the comparison of a change with its baseline. Then it lists the other exports of `@zukhruf/mteb`, `@zukhruf/mteb/promptfoo` and `@zukhruf/mteb/report` by group. [src/index.ts](./src/index.ts), [src/promptfoo/index.ts](./src/promptfoo/index.ts) and [src/report/index.ts](./src/report/index.ts) are the lists.
 
 ```ts
 // @zukhruf/mteb
@@ -846,6 +912,54 @@ export {
   LICENSES,
   MODALITIES,
 }; // types
+
+// @zukhruf/mteb/promptfoo
+type RetrievalSplitOptions = {
+  readonly split?: string; // default: the first eval split of the task
+  readonly subset?: string; // default: 'default'
+};
+
+type RetrievalProviderOptions = RetrievalSplitOptions & {
+  readonly task: AbsTaskRetrieval;
+  readonly model: () => MTEBModels | Promise<MTEBModels>; // called once, at the first call
+};
+
+type RetrievalCallContext = {
+  readonly vars: Readonly<Record<string, unknown>>;
+};
+type RetrievalProviderResponse = { readonly output: string }; // JSON [{ id, score }]
+
+class RetrievalProvider {
+  constructor(
+    options: RetrievalProviderOptions,
+    providerOptions?: { readonly id?: string },
+  );
+  static of(
+    options: RetrievalProviderOptions,
+  ): new (providerOptions?: { readonly id?: string }) => RetrievalProvider;
+  id(): string; // providerOptions.id, else 'mteb:<task name>'
+  callApi(
+    prompt: string,
+    context?: RetrievalCallContext,
+  ): Promise<RetrievalProviderResponse>;
+}
+
+type RetrievalTestVars = {
+  readonly query: QueryRow['text'];
+  readonly queryId: string;
+  readonly expected: Readonly<Record<string, number>>;
+};
+type RetrievalTest = { readonly vars: RetrievalTestVars };
+
+function retrievalTests(
+  task: AbsTaskRetrieval,
+  options?: RetrievalSplitOptions,
+): Promise<RetrievalTest[]>;
+
+type RetrievalScoreName =
+  `${'ndcg' | 'map' | 'recall' | 'precision' | 'hit_rate' | 'mrr'}_at_${1 | 3 | 5 | 10 | 20 | 100 | 1000}`;
+const scorers: AssertionModule<RetrievalScoreName>; // @zukhruf/evals/promptfoo
+const retrievalScoreNames: readonly RetrievalScoreName[];
 
 // @zukhruf/mteb/report
 type ReportOptions = {
