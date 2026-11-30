@@ -447,25 +447,51 @@ export default defineConfig(
           zones: [
             {
               target: './structured',
-              from: ['./classification', './promptfoo', './report'],
+              from: [
+                './classification',
+                './ranking',
+                './promptfoo',
+                './report',
+              ],
               message:
                 'A family of @zukhruf/evals imports only the core (ADR 0001, rule 1).',
             },
             {
               target: './classification',
-              from: ['./structured', './promptfoo', './report'],
+              from: ['./structured', './ranking', './promptfoo', './report'],
+              message:
+                'A family of @zukhruf/evals imports only the core (ADR 0001, rule 1).',
+            },
+            {
+              target: './ranking',
+              from: [
+                './structured',
+                './classification',
+                './promptfoo',
+                './report',
+              ],
               message:
                 'A family of @zukhruf/evals imports only the core (ADR 0001, rule 1).',
             },
             {
               target: './promptfoo',
-              from: ['./structured', './classification', './report'],
+              from: [
+                './structured',
+                './classification',
+                './ranking',
+                './report',
+              ],
               message:
                 'The promptfoo adapter imports only the core (ADR 0001, rule 1).',
             },
             {
               target: './report',
-              from: ['./structured', './classification', './promptfoo'],
+              from: [
+                './structured',
+                './classification',
+                './ranking',
+                './promptfoo',
+              ],
               message:
                 'The renderers of @zukhruf/evals draw the primitives of the core and import no family or adapter (ADR 0008).',
             },
@@ -480,6 +506,7 @@ export default defineConfig(
               from: [
                 './structured',
                 './classification',
+                './ranking',
                 './promptfoo',
                 './report',
               ],

@@ -210,6 +210,28 @@ The chance of one class that an answer gives: a number in [0, 1].
 **Brier score**:
 The mean squared difference between the probability of each class in the answer and its expected label, as scikit-learn's `brier_score_loss` gives it.
 
+### Ranking
+
+**Ranked list**:
+The answer of one query: the ids of documents in the order of their rank, or scored ids that trec_eval's order ranks (the score as a C float from the highest, then the greater id by code points). A ranked list holds each document once.
+_Avoid_: run (trec_eval's word for the ranked lists of all queries; a `Run` of this package holds scorecards), results
+
+**Qrels**:
+The judgments of one query: the grade of each judged document, by its id. The word is trec_eval's ("query relevance"). A grade is a whole number. `QrelsCase` holds them, and `QrelsVarsCase` reads them from `vars.expected` of a test.
+_Avoid_: ground truth, labels (a label is a class of `./classification`)
+
+**Ranking**:
+One ranked list compared with the qrels of its query: the grade at each rank, the relevant documents of the qrels, and the ideal grades. `RankingComparer` gives it, and each measure of `./ranking` reads it.
+
+**Cutoff**:
+The number k of the first ranks that a measure reads, such as nDCG@10. A cutoff is a whole number of 1 or more. A cutoff beyond the end of a list reads the whole list. `AveragePrecision` and `ReciprocalRank` with no cutoff read the whole list. trec_eval writes it after the measure: `ndcg_cut_10`.
+
+**Relevance level**:
+The lowest grade that is relevant. It is 1, trec_eval's and pytrec_eval's default, and no option sets another (ranking ADR 0001). nDCG reads the grades, not the level.
+
+**Unjudged document**:
+A document of a ranked list that the qrels do not hold. It is not relevant and gains nothing, as trec_eval reads it, but it takes its rank. A judged document with a grade of 0 or less is not relevant either.
+
 ### Structured
 
 **Record**:

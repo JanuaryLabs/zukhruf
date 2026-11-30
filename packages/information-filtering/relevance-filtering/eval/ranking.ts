@@ -1,3 +1,9 @@
+import {
+  AveragePrecision,
+  QrelsCase,
+  RankingComparer,
+} from '@zukhruf/evals/ranking';
+
 import type { Vectors } from '../src/index.ts';
 import type { Label } from './answer-key.ts';
 import { runDesign } from './design.ts';
@@ -145,31 +151,34 @@ export function newestFirst(
     .map(({ id }) => id);
 }
 
-// The average precision of a ranking over its labelled articles: the
-// ambiguous articles are left out, and AP is the mean over the relevant
-// articles of the precision at their rank. NaN with no relevant article.
+// The average precision of a ranking over its labelled articles, through
+// AveragePrecision of @zukhruf/evals/ranking (trec_eval's map): the
+// ambiguous articles are left out, an article drawn w times takes w ranks
+// next to each other, and AP is the mean over the relevant articles of the
+// precision at their rank. NaN with no relevant article, so a nanmean of the
+// caller skips it.
 export function averagePrecision(
   order: readonly string[],
   labels: ReadonlyMap<string, Label | undefined>,
   weights?: ReadonlyMap<string, number>,
 ): number {
-  let seen = 0;
-  let relevant = 0;
-  let total = 0;
+  // Each copy is a document of its own: "<copy> <id>".
+  const ranked: string[] = [];
+  const qrels = new Map<string, number>();
   for (const id of order) {
     const label = labels.get(id);
     if (label === null) continue;
-    const weight = weights?.get(id) ?? 1;
-    // An article drawn w times takes w ranks next to each other.
-    for (let copy = 0; copy < weight; copy++) {
-      seen++;
-      if (label === true) {
-        relevant++;
-        total += relevant / seen;
-      }
+    for (let copy = 0; copy < (weights?.get(id) ?? 1); copy++) {
+      const document = `${copy} ${id}`;
+      ranked.push(document);
+      if (label === true) qrels.set(document, 1);
     }
   }
-  return relevant === 0 ? Number.NaN : total / relevant;
+  const ranking = new RankingComparer().compare(
+    ranked,
+    new QrelsCase({ expected: qrels, weight: 1 }),
+  );
+  return new AveragePrecision().score(ranking).quotient ?? Number.NaN;
 }
 
 function compareIds(left: string, right: string): number {

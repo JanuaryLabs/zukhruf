@@ -12,7 +12,7 @@ The answers of evals have different shapes: a structured record, a label, a rank
 | `@zukhruf/evals/promptfoo`          | The adapter that makes a scorer or a scorer set a promptfoo assertion, and reads the rows of a promptfoo run as the samples of a run log.                                                                                                                                                                                            |
 | `@zukhruf/evals/structured`         | Compares a structured value with the value that a person labelled.                                                                                                                                                                                                                                                                   |
 | `@zukhruf/evals/classification`     | Compares the actual labels of an answer with its expected labels, as scikit-learn's `sklearn.metrics` does (ADR 0003).                                                                                                                                                                                                               |
-| `@zukhruf/evals/ranking` (later)    | Compares a ranked list with judged items, as trec_eval does.                                                                                                                                                                                                                                                                         |
+| `@zukhruf/evals/ranking`            | Compares a ranked list with the qrels of its query, as trec_eval does through pytrec_eval 0.5.11 (ranking ADR 0001).                                                                                                                                                                                                                 |
 | `@zukhruf/evals/clustering` (later) | Compares a partition with a labelled partition, as the CoNLL reference scorer does.                                                                                                                                                                                                                                                  |
 | `@zukhruf/evals/report`             | Pages that a host composes from building blocks over one run, a run pair or many runs, and their renderers: `Page`, `HtmlRenderer`, `MarkdownRenderer`, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `CostAndLatency`, `Verdicts`, `TestsMoved`, `Trend` and `Influence` are built ([docs/report.md](docs/report.md), #6108). |
 
@@ -20,11 +20,11 @@ The answers of evals have different shapes: a structured record, a label, a rank
 
 A subpath imports only the core. It never imports another subpath.
 
-The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Run`, `RunLog`, `RunPair` and `PairedBootstrap`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion`. The families are `./structured` and `./classification`.
+The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Run`, `RunLog`, `RunPair` and `PairedBootstrap`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion`. The families are `./structured`, `./classification` and `./ranking`.
 
 ## Score one answer
 
-A family compares an actual answer with its case. The result is the input of its scorers: a `Comparison` in `./structured`, a `LabelComparison` in `./classification`. A scorer reads that input and gives one `Ratio`.
+A family compares an actual answer with its case. The result is the input of its scorers: a `Comparison` in `./structured`, a `LabelComparison` in `./classification`, a `Ranking` in `./ranking`. A scorer reads that input and gives one `Ratio`.
 
 ```ts
 import { F1, Precision, Recall } from '@zukhruf/evals';
@@ -352,6 +352,80 @@ A label outside the class set counts in no class, as scikit-learn gives it when 
 
 `BrierScore` follows scikit-learn's `brier_score_loss`. For one answer, it adds the squares of (1 for the expected label, else 0, minus the probability) over the classes in sorted order, with numpy's pairwise sum. For two classes, it multiplies the sum by 0.5. `new BrierScore({ positiveLabel })` reads only the probability p of the positive label, and the two classes are 1 − p and p. `form` is the arithmetic of the score of p (ADR 0003). `new TwoColumnForm()` is scikit-learn's and the default: 0.5 × the sum of the squares of the two classes. `new SquaredErrorForm()` is (p − y)², as numpy gives `np.mean((p - y) ** 2)`. The two forms can differ in the last bit. A form needs `positiveLabel`. Its ratio is the score of one answer over 1. `brierScore.mean(comparisons, weights)` gives the score of a whole run with numpy's pairwise sum, bit for bit.
 
+## Score ranked lists
+
+`./ranking` compares the ranked list of one query with the qrels of that query: the grade of each judged document. Each measure gives a ratio for one query, and the mean over the queries is the mean of the run. The arithmetic follows pytrec_eval 0.5.11, bit for bit, because every MTEB and BEIR number comes from it ([ranking ADR 0001](docs/adr/ranking/0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md)). The golden test compares each number with the output of `src/ranking/fixtures/pytrec-eval/generate.py`, on the 44 cases of `@zukhruf/mteb`'s retrieval fixture.
+
+It needs no peer: `npm install @zukhruf/evals`.
+
+### For each query
+
+A case holds the qrels and the weight: `new QrelsCase({ expected, weight })`. `expected` is a `Map` of document ids and their grades. A grade is a whole number. `QrelsVarsCase` reads `vars.expected`, an object of document ids and their grades, and `vars.weight` (a test without a weight weighs 1).
+
+`new RankingComparer()` reads the ranked list of an answer and gives a `Ranking`. The answer is one of these, or its JSON text:
+
+1. A list of ids. The order of the list is the rank.
+2. A list of scored ids, `{ id, score }`. They rank as trec_eval ranks them: by the score as a C float (`Math.fround`), from the highest, and equal scores put the greater id by code points first.
+
+A list that holds a document twice is a `RangeError`, as trec_eval refuses it.
+
+These rules come from trec_eval:
+
+- A grade of 1 or more is relevant (the relevance level 1).
+- A grade of 0, a negative grade, and an unjudged document (a document that the qrels do not hold) are not relevant. Such a document takes its rank, so it pushes the documents after it down.
+- A query with no relevant document gives a ratio with the whole 0. `new SampleAveraged(scorer, { whenEmpty })` says what it is worth. `whenEmpty: 0` is the rule of trec_eval and pytrec_eval.
+
+| Scorer                                    | Ratio for one query                                                                                                                                                                                | trec_eval    |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| `new NormalizedDcg({ k })`                | DCG of the first k ranks over the DCG of the ideal ranking; gain = grade, discount log2(rank + 1); the ideal ranks the positive grades of the qrels, also of documents that the list does not hold | `ndcg_cut_k` |
+| `new Recall(new RankedMatches({ k }))`    | relevant documents in the first k ranks, of the relevant documents of the qrels                                                                                                                    | `recall_k`   |
+| `new Precision(new RankedMatches({ k }))` | relevant documents in the first k ranks, of k (nonrelevant documents fill a short list)                                                                                                            | `P_k`        |
+| `new AveragePrecision({ k })`             | the sum of the precision at each relevant rank in the first k, of the relevant documents                                                                                                           | `map_cut_k`  |
+| `new AveragePrecision()`                  | the same, over the whole list                                                                                                                                                                      | `map`        |
+| `new ReciprocalRank({ k })`               | 1 of the rank of the first relevant document in the first k, else 0 of 1                                                                                                                           | —            |
+| `new ReciprocalRank()`                    | the same, over the whole list                                                                                                                                                                      | `recip_rank` |
+
+`k` is a whole number of 1 or more. Any other `k` is a `RangeError`. A `k` beyond the end of the list reads the whole list.
+
+### For a whole run
+
+Every leader takes the mean over the queries: trec_eval, pytrec_eval, ranx and ir_measures. Give each measure to `SampleAveraged`, so its ratio is its value over 1. `Totals`, the column of promptfoo, `Bootstrap` and `PairedBootstrap` then read the mean over the queries.
+
+```ts
+import {
+  Precision,
+  Recall,
+  SampleAveraged,
+  type Scorer,
+  ScorerSet,
+} from '@zukhruf/evals';
+import {
+  AveragePrecision,
+  NormalizedDcg,
+  RankedMatches,
+  RankingComparer,
+  ReciprocalRank,
+} from '@zukhruf/evals/ranking';
+
+const mean = <Input>(scorer: Scorer<Input>) =>
+  new SampleAveraged(scorer, { whenEmpty: 0 });
+
+const perQuery = new ScorerSet(
+  {
+    'nDCG@10': mean(new NormalizedDcg({ k: 10 })),
+    'recall@100': mean(new Recall(new RankedMatches({ k: 100 }))),
+    'P@10': mean(new Precision(new RankedMatches({ k: 10 }))),
+    'MAP@100': mean(new AveragePrecision({ k: 100 })),
+    'MRR@10': mean(new ReciprocalRank({ k: 10 })),
+  },
+  { comparer: new RankingComparer() },
+);
+```
+
+The mean of `Totals` is CPython's `sum(values) / len(values)`, which MTEB and BEIR take. pytrec_eval's `compute_aggregated_measure` takes numpy's mean, which differs in the last bit for 76 of the 680 means of the golden cases. A plain `Precision` with no `SampleAveraged` gives the sum of the hits over the sum of the k: the same number in algebra, and other bits in 21 of 148 means.
+
+With promptfoo, one test is one query: `vars.expected` holds its qrels, and the output is its ranked list. Give `ScorerAssertion` the comparer and `new QrelsVarsCase()`, as in [Use it with promptfoo](#use-it-with-promptfoo).
+
 ## Use it with promptfoo
 
 `ScorerAssertion` is in `./promptfoo`. It takes the comparer and the case reader of a family. The sample below scores labels. [docs/structured.md](docs/structured.md) has a structured sample.
@@ -467,6 +541,7 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `RangeError`          | `ProbabilityComparer` gets a case that does not have exactly one expected label, or a probability outside [0, 1].                                                                                                                                                           |
 | `RangeError`          | `ClassCounts` gets a row of a label indicator matrix that does not hold one 0 or 1 for each column, sides and weights of different lengths, or a multiclass answer with no label or more than one label on a side. `confusionMatrix()` of multilabel counts also throws it. |
 | `RangeError`          | `brierScore.mean` gets weights of another length, or an answer with no probability of the label that it reads.                                                                                                                                                              |
+| `RangeError`          | `RankingComparer` or `Ranking` gets a ranked list that holds a document twice. `RankedMatches`, `NormalizedDcg`, `AveragePrecision` or `ReciprocalRank` gets a `k` that is not a whole number of 1 or more.                                                                 |
 | `UnscoredAnswerError` | `PromptfooSamples` reads a run with answers that no assertion scored, since an assertion threw or failed with no score; `tests` holds each test and epoch with promptfoo's reason.                                                                                          |
 | `Error`               | `totals.get(name)` gets a name that no scorecard gave.                                                                                                                                                                                                                      |
 | `Error`               | `bootstrap.interval` gets a name that a scorecard does not give.                                                                                                                                                                                                            |
@@ -475,6 +550,8 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `TypeError`           | `BrierScore` without a `positiveLabel` sorts the labels of an answer, and they mix a number and a string, which scikit-learn refuses.                                                                                                                                       |
 | `TypeError`           | `LabelComparer` gets an actual answer that is not a label, a list of labels or text, such as a `Map` or a `Set`.                                                                                                                                                            |
 | `TypeError`           | `ProbabilityComparer` gets an actual answer that is not a `Map`, a plain object or the JSON text of an object.                                                                                                                                                              |
+| `TypeError`           | `RankingComparer` gets an actual answer that is not a list of ids, a list of `{ id, score }` with a finite score, or the JSON text of one.                                                                                                                                  |
+| `TypeError`           | `QrelsVarsCase` reads a `vars.expected` that is missing or not an object, or a `vars.weight` that is not a number. `QrelsCase` gets a grade that is not a whole number; the message names the document.                                                                     |
 
 ## What the package does not do
 
@@ -485,15 +562,17 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 
 ## The same concepts in other systems
 
-| This package                                       | Other systems                                                                                  |
-| -------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Scorer (one answer), metric (many answers)         | Inspect AI: `@scorer` and `@metric`                                                            |
-| A subpath for each shape of answer                 | torchmetrics: `classification/`, `retrieval/`, `clustering/`; `@mastra/evals/scorers/prebuilt` |
-| `ClassCounts`: add, then compute                   | torchmetrics: `update()` and `compute()` over `tp`, `fp`, `tn`, `fn`                           |
-| `average`, `zeroDivision`, `beta`                  | scikit-learn: `average=`, `zero_division=`, `beta=`                                            |
-| `ScorerAssertion`: `metric`, `weight`, `threshold` | promptfoo: the fields of an assertion                                                          |
-| `AssertionModule`: `file://<module>:<name>`        | promptfoo: a `javascript` assertion whose `value` is a file reference                          |
-| Optional peers of a subpath                        | torchmetrics extras, such as `torchmetrics[text]`                                              |
+| This package                                                                                         | Other systems                                                                                                                                                                                             |
+| ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scorer (one answer), metric (many answers)                                                           | Inspect AI: `@scorer` and `@metric`                                                                                                                                                                       |
+| A subpath for each shape of answer                                                                   | torchmetrics: `classification/`, `retrieval/`, `clustering/`; `@mastra/evals/scorers/prebuilt`                                                                                                            |
+| `ClassCounts`: add, then compute                                                                     | torchmetrics: `update()` and `compute()` over `tp`, `fp`, `tn`, `fn`                                                                                                                                      |
+| `average`, `zeroDivision`, `beta`                                                                    | scikit-learn: `average=`, `zero_division=`, `beta=`                                                                                                                                                       |
+| `NormalizedDcg`, `RankedMatches` with `Recall` and `Precision`, `AveragePrecision`, `ReciprocalRank` | trec_eval and pytrec_eval: `ndcg_cut`, `recall`, `P`, `map_cut` and `map`, `recip_rank`; ranx: `ndcg@k`, `recall@k`, `precision@k`, `map@k`, `mrr@k`; ir_measures: `nDCG@k`, `R@k`, `P@k`, `AP@k`, `RR@k` |
+| Qrels, a ranked list of `{ id, score }`                                                              | trec_eval: the qrels file and the run file; pytrec_eval: the `qrel` and `run` dicts                                                                                                                       |
+| `ScorerAssertion`: `metric`, `weight`, `threshold`                                                   | promptfoo: the fields of an assertion                                                                                                                                                                     |
+| `AssertionModule`: `file://<module>:<name>`                                                          | promptfoo: a `javascript` assertion whose `value` is a file reference                                                                                                                                     |
+| Optional peers of a subpath                                                                          | torchmetrics extras, such as `torchmetrics[text]`                                                                                                                                                         |
 
 ## API
 
@@ -985,6 +1064,49 @@ export class BrierScore implements Scorer<ProbabilityComparison> {
     weights?: readonly number[],
   ): number;
 }
+// @zukhruf/evals/ranking
+
+/** The qrels of one query (document id → whole-number grade), and its weight. */
+export class QrelsCase implements Weighted {
+  constructor(options: {
+    expected: ReadonlyMap<string, number>;
+    weight: number;
+  });
+  readonly expected: ReadonlyMap<string, number>;
+  readonly weight: number;
+}
+/** Reads `vars.expected` (an object of document ids and grades) and `vars.weight` (1 when none). */
+export class QrelsVarsCase implements CaseReader<QrelsCase> {}
+
+/** One ranked list against the qrels of its query. A grade of 1 or more is relevant. */
+export class Ranking {
+  constructor(ids: readonly string[], qrels: ReadonlyMap<string, number>);
+  /** The grade at each rank: 0 for an unjudged document. */
+  readonly grades: readonly number[];
+  /** The relevant documents of the qrels. */
+  readonly relevant: number;
+  /** The positive grades of the qrels, from the highest. */
+  readonly ideal: readonly number[];
+}
+/** Reads a list of ids, a list of { id, score } (trec_eval's order), or the JSON text of one. */
+export class RankingComparer implements Comparer<QrelsCase, Ranking> {}
+
+/** hits: relevant in the first k; actual: k; expected: relevant in the qrels. */
+export class RankedMatches implements Matches<Ranking> {
+  constructor(options: { k: number });
+}
+/** trec_eval's ndcg_cut_k. */
+export class NormalizedDcg implements Scorer<Ranking> {
+  constructor(options: { k: number });
+}
+/** trec_eval's map_cut_k, and map with no k. */
+export class AveragePrecision implements Scorer<Ranking> {
+  constructor(options?: { k?: number });
+}
+/** Ratio(1, rank) of the first relevant document in the first k, else Ratio(0, 1); trec_eval's recip_rank with no k. */
+export class ReciprocalRank implements Scorer<Ranking> {
+  constructor(options?: { k?: number });
+}
 ```
 
 ## Who uses each part
@@ -998,9 +1120,10 @@ The consumers below come from the search of 2026-11-06 (eight evals in four repo
 | context-compiler, startup-credits page kinds | `./classification` (accuracy, the precision and recall of each class, the confusion matrix)        | #3882 slice 2                 |
 | `@zukhruf/mteb`, classification tasks        | `./classification` (`ClassCounts`: accuracy, macro and weighted P, R and F1; label-indicator rows) | mutex #3890                   |
 | relevance-filtering eval                     | `./classification` (`BinaryAverage`, F0.5 with `CountsForm`, `BrierScore` with `SquaredErrorForm`) | mutex #3891                   |
+| relevance-filtering eval                     | `./ranking` (`AveragePrecision` with no k: the AP of each ranked list, before its own `nanmean`)   | mutex #5420                   |
 | event-detection eval                         | nothing yet: its MUC, B³, CEAF-e and BLANC wait for `./clustering`                                 | —                             |
 
-The package was built in two items: mutex #3888 (the core, `./promptfoo` and the move of `./structured`) and mutex #3889 (the generic core, the F-measure form and `./classification`).
+The package was built in two items: mutex #3888 (the core, `./promptfoo` and the move of `./structured`) and mutex #3889 (the generic core, the F-measure form and `./classification`). `./ranking` came in mutex #5420.
 
 ## Documentation
 
@@ -1022,3 +1145,7 @@ The package was built in two items: mutex #3888 (the core, `./promptfoo` and the
 - [ADR 0009: the promptfoo adapter gives the samples of a run with the latest result of each answer](docs/adr/0009-the-promptfoo-adapter-gives-the-samples-of-a-run-with-the-latest-result-of-each-answer.md)
 - [ADR 0010: a bootstrap resamples the tests of a run and recomputes the statistic of `Totals`](docs/adr/0010-a-bootstrap-resamples-the-tests-of-a-run-and-recomputes-the-statistic-of-totals.md)
 - [ADR 0011: a chart carries the table that a reader reads in its place](docs/adr/0011-a-chart-carries-the-table-that-a-reader-reads-in-its-place.md)
+
+**Decisions of `./ranking`**
+
+- [Ranking ADR 0001: ranking follows pytrec_eval per query, and the run takes the mean of the queries](docs/adr/ranking/0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md)
