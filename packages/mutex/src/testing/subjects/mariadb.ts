@@ -33,13 +33,25 @@ import {
 import { proxyTo } from '../tcp-proxy.ts';
 import { type Server, serverAt, serverFixture, serverOf } from './server.ts';
 
+/**
+ * The time limit of a one-try connect of these tests, the MariaDB server's own
+ * `connect_timeout`: the same value as the MariaDB fixture of
+ * `@zukhruf/testing` gives its own pools and connections (#6194). mariadb's
+ * default, 1000 ms, times the whole handshake, and over an ssh:// engine the
+ * handshake costs about three round trips of the link.
+ */
+export const connectTimeout = 10_000;
+
 /** A new database with the token sequence that the app creates before it starts. */
 export async function mariadbFixture(
   environment: DatabaseOptions['environment'],
 ): Promise<Fixture> {
   const database = await new Mariadb({ environment }).database();
   return serverFixture(database, async () => {
-    await using owner = await mariadb.createConnection(serverOf(database));
+    await using owner = await mariadb.createConnection({
+      connectTimeout,
+      ...serverOf(database),
+    });
 
     await owner.query('CREATE SEQUENCE mutex_tokens');
   });
@@ -139,7 +151,10 @@ export const partitionable: Partitionable = {
  */
 async function silentlyReconnectingSession(server: Server) {
   const open = async () => {
-    const connection = await mariadb.createConnection(server);
+    const connection = await mariadb.createConnection({
+      connectTimeout,
+      ...server,
+    });
     connection.on('error', () => {});
     return connection;
   };
@@ -185,7 +200,7 @@ export const sessionControl: SessionControl = {
     const server = serverAt(location);
     const host = mariadbPool(server);
     const sessions: PoolConnection[] = [];
-    const admin = await mariadb.createConnection(server);
+    const admin = await mariadb.createConnection({ connectTimeout, ...server });
     return {
       store: storeOn(
         async () => {
@@ -210,7 +225,7 @@ export const sessionControl: SessionControl = {
   async silentlyReconnecting(location, heartbeatInterval) {
     const server = serverAt(location);
     const reconnecting = await silentlyReconnectingSession(server);
-    const admin = await mariadb.createConnection(server);
+    const admin = await mariadb.createConnection({ connectTimeout, ...server });
     return {
       store: storeOn(
         async () => reconnecting.session,
@@ -244,7 +259,10 @@ export const sessionControl: SessionControl = {
     };
   },
   async untilASessionWaits(t, location) {
-    await using observer = await mariadb.createConnection(serverAt(location));
+    await using observer = await mariadb.createConnection({
+      connectTimeout,
+      ...serverAt(location),
+    });
 
     await waitFor(
       async () => {

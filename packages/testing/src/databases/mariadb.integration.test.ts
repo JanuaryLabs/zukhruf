@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
-import mariadb from 'mariadb';
+import mariadb, { SqlError } from 'mariadb';
 
 import { waitFor } from '../async/wait-for.ts';
 import { DockerTestbed } from '../docker/index.ts';
@@ -94,11 +94,7 @@ test('the disposal of a database waits until the server has ended each connectio
   await holder.query('SELECT GET_LOCK(?, 0)', [lock]);
   const database = await mariadbServer.database();
   // The kill connects through the proxy too, so its handshake takes seconds.
-  const pool = database.pool({
-    host: proxy.host,
-    port: proxy.port,
-    connectTimeout: 30_000,
-  });
+  const pool = database.pool({ host: proxy.host, port: proxy.port });
   const waiter = await pool.getConnection();
   const leaked = waiter.query('SELECT GET_LOCK(?, 600)', [lock]);
   leaked.catch(() => undefined);
@@ -149,6 +145,46 @@ test('the disposal of a MariaDB database ends the connections that are still che
     exists: false,
   });
   await assert.rejects(leaked, { code: 'ER_SOCKET_UNEXPECTED_CLOSE' });
+});
+
+test('a pool of a MariaDB database connects through a link whose handshake takes longer than 1 s', async () => {
+  // Arrange: the proxy forwards what the client sends 1.5 s late, as a slow link to an ssh:// engine does.
+  await using database = await mariadbServer.database();
+  await using proxy = await slowProxy(database);
+  proxy.slowDown(1_500);
+  const pool = database.pool({ host: proxy.host, port: proxy.port });
+
+  // Act
+  const [row] = await pool.query('SELECT 1 AS one');
+
+  // Assert
+  assert.equal(row.one, 1);
+});
+
+test('a MariaDB pool whose options set connectTimeout gives up after that time', async () => {
+  // Arrange
+  await using database = await mariadbServer.database();
+  await using proxy = await slowProxy(database);
+  proxy.slowDown(1_500);
+  const pool = database.pool({
+    host: proxy.host,
+    port: proxy.port,
+    connectTimeout: 500,
+    acquireTimeout: 1_000,
+  });
+
+  // Act
+  const failure = await pool.query('SELECT 1').then(
+    () => assert.fail('The pool must not connect within 500 ms'),
+    (error: Error) => error,
+  );
+
+  // Assert: nested properties of assert.rejects compare by deep equality, so the cause is matched by hand.
+  assert.ok(failure.cause instanceof SqlError);
+  assert.match(
+    String(failure.cause.sqlMessage),
+    /^Connection timeout: failed to create socket after 5\d\dms$/,
+  );
 });
 
 test('a MariaDB database whose disposal started gives no pool', async () => {

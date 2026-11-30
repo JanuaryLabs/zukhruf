@@ -39,6 +39,14 @@ export type MariadbDatabase = MysqlFamilyDatabase<
   MariadbPoolOptions
 >;
 
+/**
+ * The time limit of a connect, the MariaDB server's own `connect_timeout`.
+ * mariadb's default, 1000 ms, times the whole handshake, and fits a server on
+ * the same host; over an ssh:// engine the handshake costs about three round
+ * trips of the link.
+ */
+const connectTimeout = 10_000;
+
 /** MariaDB's error for a KILL of a session that has already ended. */
 const ER_NO_SUCH_THREAD = 1094;
 
@@ -72,7 +80,9 @@ async function kill(config: PoolConfig, connections: Connection[]) {
  * before it resolves. A connection that is still checked out would make it
  * wait up to 10 s, so its session is killed first.
  */
-function owned(config: PoolConfig): OwnedPool<MariadbPool> {
+function owned(options: PoolConfig): OwnedPool<MariadbPool> {
+  // One merge for the pool and for the KILL CONNECTION of its end.
+  const config = { connectTimeout, ...options };
   const pool = mariadb.createPool(config);
   const checkedOut = new Set<Connection>();
   pool.on('acquire', (connection) => checkedOut.add(connection));
