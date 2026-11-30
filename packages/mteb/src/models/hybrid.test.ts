@@ -1,14 +1,10 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
 import { AbsTaskRetrieval } from '../abstasks/retrieval.ts';
 import { TaskMetadata } from '../abstasks/task-metadata.ts';
-import { ResultCache } from '../cache/result-cache.ts';
-import { evaluate } from '../evaluate.ts';
 import {
   type FusionFunction,
   HybridSearch,
@@ -142,26 +138,6 @@ test('subModelTopK limits the documents that each sub-model gives the fusion', a
   assert.deepEqual([one, all], [[['d01', 0.5]], [['d01', 1]]]);
 });
 
-test('evaluate keeps the result of a hybrid under the name of MTEB and the revision of an empty ModelMeta', async () => {
-  await using directory = await new TemporaryFiles().directory('mteb-hybrid-');
-  const cache = new ResultCache(directory.path);
-
-  await evaluate(
-    new HybridSearch({ models: [bm25S.loadModel(), bm25S.loadModel()] }),
-    new FolderTask(),
-    { cache, clock: globalThis },
-  );
-
-  assert.ok(
-    existsSync(
-      join(
-        directory.path,
-        'results/mteb__baseline-hybrid-rrf-baseline-bm25s-baseline-bm25s/no_revision_available/HybridFixture.json',
-      ),
-    ),
-  );
-});
-
 test('rrfK reaches the Reciprocal Rank Fusion of the hybrid', () => {
   const hybrid = new HybridSearch({
     models: [bm25S.loadModel(), bm25S.loadModel()],
@@ -248,43 +224,4 @@ test('a hybrid with the default settings has no experiment arguments, and its na
       ['mteb/baseline-hybrid-sumOfScores-baseline-bm25s-baseline-bm25s', null],
     ],
   );
-});
-
-test('evaluate keeps two hybrids that differ in a sub-model setting apart, and the table with experiments shows both', async () => {
-  await using directory = await new TemporaryFiles().directory('mteb-hybrid-');
-  const cache = new ResultCache(directory.path);
-
-  for (const model of [bm25S.loadModel(), bm25S.loadModel({ k1: 1.2 })])
-    await evaluate(
-      new HybridSearch({ models: [bm25S.loadModel(), model] }),
-      new FolderTask(),
-      { cache, clock: globalThis },
-    );
-
-  const folder = join(
-    directory.path,
-    'results/mteb__baseline-hybrid-rrf-baseline-bm25s-baseline-bm25s/no_revision_available',
-  );
-  assert.deepEqual(
-    [
-      existsSync(join(folder, 'HybridFixture.json')),
-      existsSync(
-        join(folder, 'experiments/sub_models_[None,k1_1.2]/HybridFixture.json'),
-      ),
-    ],
-    [true, true],
-  );
-  const table = cache
-    .loadResults({ includeRemote: false, loadExperiments: 'match_name' })
-    .toDataFrame({ includeExperiments: true });
-  assert.deepEqual(table.columns, [
-    ['task_name', ''],
-    ['is_public', ''],
-    ['mteb/baseline-hybrid-rrf-baseline-bm25s-baseline-bm25s', ''],
-    [
-      'mteb/baseline-hybrid-rrf-baseline-bm25s-baseline-bm25s',
-      'sub_models_[None,k1_1.2]',
-    ],
-  ]);
-  assert.equal(table.rows.length, 1);
 });

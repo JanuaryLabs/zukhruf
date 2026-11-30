@@ -10,7 +10,8 @@ import { test } from '@zukhruf/parameterized-test';
 import { AbsTaskRetrieval } from '../../abstasks/retrieval.ts';
 import { TaskMetadata } from '../../abstasks/task-metadata.ts';
 import { zipStrictMismatch } from '../../dependencies/python.ts';
-import { evaluate } from '../../evaluate.ts';
+import { RetrievalProvider } from '../../promptfoo/retrieval-provider.ts';
+import { retrievalTests } from '../../promptfoo/retrieval-tests.ts';
 import { AiSdkReranker } from '../ai-sdk-reranker.ts';
 import type { CrossEncoderKwargs, ModelMeta } from '../model-meta.ts';
 import {
@@ -176,11 +177,14 @@ void test.each(LOADERS, ([name, meta]) =>
     // takes from its own template.
     const want = expected.texts[name].map((texts) => texts.slice(-2));
 
-    await evaluate(meta.loadModel({ model }), new CrossEncoderFixture(), {
-      cache: null,
-      encodeKwargs: { batchSize: expected.batch_size },
-      clock: globalThis,
+    const task = new CrossEncoderFixture();
+    const Provider = RetrievalProvider.of({
+      task,
+      model: () => meta.loadModel({ model }),
     });
+    const provider = new Provider();
+    for (const { vars } of await retrievalTests(task))
+      await provider.callApi('', { vars });
 
     assert.deepEqual(pairs, want);
   }),

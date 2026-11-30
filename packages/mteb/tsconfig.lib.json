@@ -16,16 +16,10 @@
       "path": "../retrieval/tsconfig.lib.json"
     },
     {
-      "path": "../random/tsconfig.lib.json"
-    },
-    {
       "path": "../python/tsconfig.lib.json"
     },
     {
       "path": "../process/tsconfig.lib.json"
-    },
-    {
-      "path": "../evals/tsconfig.lib.json"
     },
     {
       "path": "../async/tsconfig.lib.json"
@@ -41,6 +35,9 @@
     },
     {
       "path": "../fs/tsconfig.lib.json"
+    },
+    {
+      "path": "../evals/tsconfig.lib.json"
     }
   ]
 }

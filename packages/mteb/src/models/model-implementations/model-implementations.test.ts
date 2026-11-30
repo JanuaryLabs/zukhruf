@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import type { EmbeddingModelV4 } from '@ai-sdk/provider';
@@ -10,8 +9,10 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { TcpEndpoint } from '@zukhruf/net';
 import { HttpServer } from '@zukhruf/net/http';
 
-import { ResultCache } from '../../cache/result-cache.ts';
-import { evaluate } from '../../evaluate.ts';
+import type { MTEBModels } from '../../abstasks/abstask.ts';
+import type { AbsTaskRetrieval } from '../../abstasks/retrieval.ts';
+import { RetrievalProvider } from '../../promptfoo/retrieval-provider.ts';
+import { retrievalTests } from '../../promptfoo/retrieval-tests.ts';
 import { ArguAna } from '../../tasks/retrieval/eng/argu-ana-retrieval.ts';
 import { bm25S } from './bm25.ts';
 import { embeddingGemma2 } from './google-embeddinggemma.ts';
@@ -95,16 +96,27 @@ function recordingModel(): {
   };
 }
 
+// Answers each promptfoo test of the task with a RetrievalProvider of the
+// model, as a promptfoo run calls it.
+async function answerEachTest(
+  task: AbsTaskRetrieval,
+  model: MTEBModels,
+): Promise<void> {
+  const Provider = RetrievalProvider.of({ task, model: () => model });
+  const provider = new Provider();
+  for (const { vars } of await retrievalTests(task))
+    await provider.callApi('', { vars });
+}
+
 test('EmbeddingGemma 2 embeds a query as "task: <instruction of the task> | query:" and a document as "title: <title or none> | text:"', async () => {
   await using server = await hub();
   await using cache = await new TemporaryFiles().directory('mteb-models-');
   const { model, texts } = recordingModel();
   const encoder = embeddingGemma2.loadModel({ model });
 
-  await evaluate(
-    encoder,
+  await answerEachTest(
     new ArguAna({ hub: { endpoint: server.origin, cacheFolder: cache.path } }),
-    { cache: null, clock: globalThis },
+    encoder,
   );
 
   assert.deepEqual(texts, [
@@ -120,10 +132,9 @@ test('Qwen3-Embedding puts "Instruct: <prompt of the task>\\nQuery:" before a qu
   await using cache = await new TemporaryFiles().directory('mteb-models-');
   const { model, texts } = recordingModel();
 
-  await evaluate(
-    qwen3Embedding0B6.loadModel({ model }),
+  await answerEachTest(
     new ArguAna({ hub: { endpoint: server.origin, cacheFolder: cache.path } }),
-    { cache: null, clock: globalThis },
+    qwen3Embedding0B6.loadModel({ model }),
   );
 
   assert.deepEqual(texts, [
@@ -162,29 +173,4 @@ test('toDict writes the loader name of MTEB, so that MTEB finds the loader in it
   );
 
   assert.deepEqual(names, MTEB_LOADER_NAMES);
-});
-
-test('evaluate writes model_meta.json with the loader name of MTEB', async () => {
-  await using server = await hub();
-  await using cache = await new TemporaryFiles().directory('mteb-models-');
-  await using results = await new TemporaryFiles().directory('mteb-results-');
-  const resultCache = new ResultCache(results.path);
-  const { model } = recordingModel();
-
-  await evaluate(
-    embeddingGemma2.loadModel({ model }),
-    new ArguAna({ hub: { endpoint: server.origin, cacheFolder: cache.path } }),
-    { cache: resultCache, clock: globalThis },
-  );
-
-  const modelMeta = JSON.parse(
-    await readFile(
-      join(
-        dirname(resultCache.getTaskResultPath('ArguAna', embeddingGemma2)),
-        'model_meta.json',
-      ),
-      'utf8',
-    ),
-  );
-  assert.equal(modelMeta.loader, MTEB_LOADER_NAMES['google/embeddinggemma-2']);
 });

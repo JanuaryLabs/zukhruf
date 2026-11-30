@@ -8,7 +8,10 @@
 # It writes the folder dataset (README.md, corpus.jsonl, queries.jsonl,
 # qrels/test.jsonl) next to this file, runs MTEB's mteb/baseline-bm25s on it,
 # and writes expected.json: the score of each document for each query, a
-# reranking, the main score of mteb.evaluate and the stem of each word.
+# reranking, the main score and the full score dict of mteb.evaluate, the
+# measures of each query in MTEB's evaluation (pytrec_eval's ndcg, map,
+# recall, P and success, and MTEB's MRR, by MTEB's score keys) and the stem of
+# each word. A float that JSON cannot hold (a NaN nAUC) is a string.
 # Never edit expected.json by hand: run this script again.
 #
 # The texts test the tokenizer and the stemmer: an empty title, an empty
@@ -22,6 +25,7 @@
 import importlib.metadata
 import importlib.util
 import json
+import math
 import os
 import platform
 import re
@@ -240,6 +244,47 @@ with tempfile.TemporaryDirectory() as cache:
 
     result = mteb.evaluate(bm25_s.load_model(), task, cache=None)
     main_score = result.task_results[0].scores["test"][0]["main_score"]
+    scores = {
+        key: value if not isinstance(value, float) or math.isfinite(value) else str(value)
+        for key, value in result.task_results[0].scores["test"][0].items()
+        if key not in ("hf_subset", "languages")
+    }
+
+    # The measures of each query as MTEB's evaluation scores them: one search
+    # of all queries with the largest k value, then pytrec_eval and MTEB's MRR.
+    from mteb._evaluators.retrieval_metrics import calculate_retrieval_scores, mrr
+
+    k_values = task.k_values
+    model = bm25_s.load_model()
+    model.index(split["corpus"], **location)
+    evaluation_run = model.search(split["queries"], top_k=max(k_values), top_ranked=None, **location)
+    qrels = split["relevant_docs"]
+    trec = calculate_retrieval_scores(evaluation_run, qrels, k_values).all_scores
+    mrrs = mrr(qrels, evaluation_run, k_values)
+    per_query = [
+        [
+            query,
+            {
+                **{
+                    f"{name}_at_{k}": trec[query][f"{measure}_{k}"]
+                    for name, measure in (
+                        ("ndcg", "ndcg_cut"),
+                        ("map", "map_cut"),
+                        ("recall", "recall"),
+                        ("precision", "P"),
+                        ("hit_rate", "success"),
+                    )
+                    for k in k_values
+                },
+                **{f"mrr_at_{k}": mrrs[f"MRR@{k}"][index] for k in k_values},
+            },
+        ]
+        for index, query in enumerate(evaluation_run)
+    ]
+    # Equal scores of one query that trec_eval orders by document id.
+    ties = sum(
+        len(docs) - len(set(docs.values())) for docs in evaluation_run.values()
+    )
 
     # The words of the texts, as bm25s splits them before it stems them.
     texts = [f"{title}\n{text}" for _, title, text in CORPUS] + [
@@ -265,6 +310,8 @@ generator = (
             "full": full,
             "rerank": rerank,
             "main_score": main_score,
+            "scores": scores,
+            "per_query": per_query,
             "stems": [[word, stem] for word, stem in zip(words, stems, strict=True)],
         },
         ensure_ascii=False,
@@ -273,4 +320,8 @@ generator = (
     + "\n",
     encoding="utf-8",
 )
-print(f"{generator}: {sum(len(docs) for _, docs in full)} scores, {len(stems)} stems", file=sys.stderr)
+print(
+    f"{generator}: {sum(len(docs) for _, docs in full)} scores, {len(stems)} stems, "
+    f"{len(per_query)} queries, {ties} tied scores",
+    file=sys.stderr,
+)

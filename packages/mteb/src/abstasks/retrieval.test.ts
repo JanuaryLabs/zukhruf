@@ -6,9 +6,11 @@ import type { EmbeddingModelV4 } from '@ai-sdk/provider';
 
 import { test } from '@zukhruf/parameterized-test';
 
+import { pythonFloat, pythonRound } from '../dependencies/python.ts';
 import { AiSdkEncoder } from '../models/ai-sdk-encoder.ts';
 import { ModelMeta } from '../models/model-meta.ts';
-import { TimingStack } from '../timing.ts';
+import { SearchEncoderWrapper } from '../models/search-wrappers.ts';
+import { mtebScoresByProvider } from '../testing/mteb-scores-by-provider.ts';
 import type { CorpusRow, QueryRow } from '../types/encoder-io.ts';
 import { AbsTaskRetrieval, type RetrievalSplitData } from './retrieval.ts';
 import { TaskMetadata } from './task-metadata.ts';
@@ -107,14 +109,50 @@ class TableTask extends AbsTaskRetrieval {
   }
 }
 
-function expected(pairs: [string, number | string][]): Record<string, number> {
-  return Object.fromEntries(
-    pairs.map(([key, value]) => [
-      key,
-      typeof value === 'string' ? Number(value) : value,
-    ]),
-  );
+const FIXTURE = join(import.meta.dirname, 'fixtures/retrieval-task.json');
+
+// tableModel as the source of a promptfoo provider.
+const MODELS_MODULE = `import { readFileSync } from 'node:fs';
+import * as mteb from '${new URL('../index.ts', import.meta.url).href}';
+
+const vectors = new Map(JSON.parse(readFileSync(${JSON.stringify(FIXTURE)}, 'utf8')).table);
+
+export function table() {
+  return new mteb.AiSdkEncoder({
+    model: {
+      specificationVersion: 'v4',
+      provider: 'test',
+      modelId: 'table',
+      maxEmbeddingsPerCall: undefined,
+      supportsParallelCalls: true,
+      async doEmbed({ values }) {
+        return {
+          embeddings: values.map((value) => {
+            const vector = vectors.get(value);
+            if (vector === undefined) throw new Error('No vector for ' + value);
+            return vector;
+          }),
+          usage: { tokens: values.length },
+          warnings: [],
+        };
+      },
+    },
+    modelMeta: mteb.ModelMeta.createEmpty({ name: 'test/table', revision: '1' }),
+  });
 }
+`;
+
+// TableTask's loadSplits as the body of a method of a promptfoo task.
+const loadSplits = (rerank: boolean) => `
+const { readFileSync } = await import('node:fs');
+const fixture = JSON.parse(readFileSync(${JSON.stringify(FIXTURE)}, 'utf8'));
+return new Map([['default', new Map([['test', {
+  corpus: fixture.corpus,
+  queries: fixture.queries,
+  relevantDocs: new Map(fixture.qrels.map(([query, documents]) => [query, new Map(documents)])),
+  topRanked: ${rerank ? 'new Map(fixture.top_ranked)' : 'null'},
+}]])]]);
+`;
 
 void test.each(
   [
@@ -122,33 +160,76 @@ void test.each(
     ['a reranking of candidates', true],
   ] as const,
   ([mode, rerank]) =>
-    test(`the scores of ${mode} equal those of MTEB`, async () => {
-      const encoder = new AiSdkEncoder({
-        model: tableModel(),
-        modelMeta: ModelMeta.createEmpty({ name: 'test/table', revision: '1' }),
-      });
-      const task = new TableTask(rerank);
+    test(`MtebScores of a promptfoo run of ${mode} equal the scores of MTEB`, async (t) => {
+      const golden = new Map(rerank ? fixture.rerank : fixture.full);
 
-      const scores = await task.evaluate(encoder, 'test', null, {
-        encodeKwargs: { batchSize: 3 },
-        timer: new TimingStack(globalThis),
-      });
+      const scores = await mtebScoresByProvider(
+        {
+          metadata: {
+            name: rerank ? 'Table-rerank' : 'Table-full',
+            description: 'x',
+            dataset: { path: 'local/x', revision: '1' },
+            type: 'Retrieval',
+            category: 't2t',
+            modalities: ['text'],
+            evalSplits: ['test'],
+            evalLangs: ['eng-Latn'],
+            mainScore: 'ndcg_at_10',
+          },
+          loadSplits: loadSplits(rerank),
+          models: { table: 'models.table()' },
+          modelsModule: MODELS_MODULE,
+          kValues: fixture.k_values,
+        },
+        { signal: t.signal },
+      );
 
+      // MTEB rounds the means of ndcg, map, recall and precision, accuracy
+      // and the main score to 5 digits; it keeps MRR and the nAUCs exact.
+      const dict = scores.get('table') ?? {};
       assert.deepEqual(
-        scores.get('default'),
-        expected(rerank ? fixture.rerank : fixture.full),
+        Object.fromEntries(
+          Object.entries(dict).map(([key, value]) => [
+            key,
+            /^(?:ndcg|map|recall|precision)_at_\d+$|^accuracy$|^main_score$/u.test(
+              key,
+            )
+              ? pythonRound(value, 5)
+              : value,
+          ]),
+        ),
+        Object.fromEntries(
+          [...golden].map(([key, value]) => [
+            key,
+            // Python writes a float that JSON cannot hold as nan, inf or -inf.
+            typeof value === 'number' ? value : pythonFloat(value),
+          ]),
+        ),
       );
     }),
 );
 
 test('the encoder adds up the tokens that the model reports', async () => {
   const encoder = new AiSdkEncoder({ model: tableModel() });
+  const search = new SearchEncoderWrapper(encoder);
   const task = new TableTask(true);
-
-  await task.evaluate(encoder, 'test', null, {
+  await task.loadData();
+  const split = task.dataset?.get('default')?.get('test');
+  assert.ok(split);
+  const location = {
+    taskMetadata: task.metadata,
+    hfSplit: 'test',
+    hfSubset: 'default',
     encodeKwargs: { batchSize: 3 },
-    timer: new TimingStack(globalThis),
-  });
+  };
+  await search.index(split.corpus, location);
+
+  await search.search(
+    split.queries.filter(
+      (query) => (split.relevantDocs.get(query.id)?.size ?? 0) > 0,
+    ),
+    { ...location, topK: 10, topRanked: split.topRanked },
+  );
 
   // The model reports one token per text: 9 documents and the 5 queries
   // that have a relevant document.

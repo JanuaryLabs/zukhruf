@@ -1,23 +1,13 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { TemporaryFiles } from '@zukhruf/fs';
-
 import { AbsTaskRetrieval } from '../../abstasks/retrieval.ts';
 import { TaskMetadata } from '../../abstasks/task-metadata.ts';
-import { ResultCache } from '../../cache/result-cache.ts';
-import { evaluate } from '../../evaluate.ts';
 import { BM25Search, bm25S } from './bm25.ts';
 
-// fixtures/bm25/ is a folder dataset and the main score that Python
-// mteb.evaluate gave mteb/baseline-bm25s on it (generate.py).
+// fixtures/bm25/ is a folder dataset (generate.py).
 const FOLDER = join(import.meta.dirname, 'fixtures/bm25');
-
-const expected: { readonly main_score: number } = JSON.parse(
-  readFileSync(join(FOLDER, 'expected.json'), 'utf8'),
-);
 
 class FolderTask extends AbsTaskRetrieval {
   constructor() {
@@ -39,32 +29,7 @@ class FolderTask extends AbsTaskRetrieval {
 
 const LOCATION = { hfSplit: 'test', hfSubset: 'default', encodeKwargs: {} };
 
-test('evaluate gives the main score of Python MTEB and keeps the result under the name and revision of MTEB', async () => {
-  await using directory = await new TemporaryFiles().directory('mteb-bm25-');
-  const cache = new ResultCache(directory.path);
-
-  const result = await evaluate(bm25S.loadModel(), new FolderTask(), {
-    cache,
-    clock: globalThis,
-  });
-
-  assert.equal(
-    result.taskResults[0]?.scores['test']?.[0]?.['main_score'],
-    expected.main_score,
-  );
-  assert.ok(
-    existsSync(
-      join(
-        directory.path,
-        'results/mteb__baseline-bm25s/0_3_0/Bm25Fixture.json',
-      ),
-    ),
-  );
-});
-
-test('k1 is an experiment argument: it reaches the scores and names the folder of the result', async () => {
-  await using directory = await new TemporaryFiles().directory('mteb-bm25-');
-  const cache = new ResultCache(directory.path);
+test('k1 is an experiment argument, and it reaches the scores', async () => {
   const task = new FolderTask();
   await task.loadData();
   const split = task.dataset?.get('default')?.get('test');
@@ -75,20 +40,11 @@ test('k1 is an experiment argument: it reaches the scores and names the folder o
 
   const tuned = bm25S.loadModel({ k1: 0.1 });
   await tuned.index(split.corpus, location);
-  await evaluate(tuned, task, { cache, clock: globalThis });
 
   assert.deepEqual(tuned.mtebModelMeta.experimentKwargs, { k1: 0.1 });
   assert.notDeepEqual(
     await tuned.search(split.queries, { ...location, topK: 100 }),
     await plain.search(split.queries, { ...location, topK: 100 }),
-  );
-  assert.ok(
-    existsSync(
-      join(
-        directory.path,
-        'results/mteb__baseline-bm25s/0_3_0/experiments/k1_0.1/Bm25Fixture.json',
-      ),
-    ),
   );
 });
 

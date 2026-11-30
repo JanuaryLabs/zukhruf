@@ -9,22 +9,15 @@ difference.
 
 It also ports the semantics of parts of these dependencies of MTEB:
 
-- pytrec_eval (terrierteam/pytrec_eval 0.5.11), Copyright (c) 2017 Christophe
-  Van Gysel, MIT License, and the trec_eval measures that it binds
-  (https://github.com/usnistgov/trec_eval).
 - NumPy 2.5.4 (sum, mean, standard deviation, add.reduceat, stable argsort,
-  linspace, quantile, the sum of float32 values, and the file layout of a
-  float32 np.memmap), Copyright (c) NumPy Developers, BSD 3-Clause License. The
-  generators of numpy.random are the dependency @zukhruf/random, and the
-  package does not include their code. The pairwise summation of float64 values
-  is the npm dependency @stdlib/blas-ext-base-gsumpw, and the pairwise
-  summation of float32 values is the npm dependency
-  @stdlib/blas-ext-base-ssumpw, Copyright (c) The Stdlib Authors, Apache
-  License 2.0. The package does not include their code.
+  linspace, the sum of float32 values, and the file layout of a float32
+  np.memmap), Copyright (c) NumPy Developers, BSD 3-Clause License. The
+  pairwise summation of float64 values is the npm dependency
+  @stdlib/blas-ext-base-gsumpw, and the pairwise summation of float32 values
+  is the npm dependency @stdlib/blas-ext-base-ssumpw, Copyright (c) The Stdlib
+  Authors, Apache License 2.0. The package does not include their code.
 - scikit-learn 1.9.1 (sklearn.metrics.auc), Copyright (c) scikit-learn
   developers, BSD 3-Clause License.
-- packaging 26.3 (packaging.version), Copyright (c) Donald Stufft and
-  individual contributors, Apache License 2.0 or BSD 2-Clause License.
 - CPython 3.12 (the float sum, round, repr and format algorithms, the repr,
   strip and splitlines of a str), Copyright
   (c) Python Software Foundation, PSF License Agreement.
@@ -40,12 +33,10 @@ It also ports the semantics of parts of these dependencies of MTEB:
   (StopAnalyzer.ENGLISH_STOP_WORDS_SET), Apache License 2.0.
 - PyStemmer 3.1.0 (Stemmer.Stemmer and the names of its 36 algorithms),
   Copyright (c) 2006 Richard Boulton, MIT License.
-- pandas 3.1.0 (DataFrame, explode, pivot_table, the groupby mean, to_csv,
-  to_markdown and to_latex), Copyright (c) 2008-2011 AQR Capital Management,
+- pandas 3.1.0 (DataFrame.to_csv, and read_csv as codecarbon's FileOutput
+  reads emissions.csv), Copyright (c) 2008-2011 AQR Capital Management,
   LLC, Lambda Foundry, Inc. and PyData Development Team, and 2011-2026 Open
   source contributors, BSD 3-Clause License.
-- tabulate 0.10.0 (tabulate with the pipe format), Copyright (c) 2011-2020
-  Sergey Astanin and contributors, MIT License.
 - datasets 5.1.0 (load_dataset of JSON and parquet files, and rename_column of
   a Dataset), Copyright 2020 The HuggingFace
   Datasets Authors, Apache License 2.0.

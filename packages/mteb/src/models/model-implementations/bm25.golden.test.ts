@@ -11,8 +11,9 @@ import { test } from '@zukhruf/parameterized-test';
 import { AbsTaskRetrieval } from '../../abstasks/retrieval.ts';
 import { TaskMetadata } from '../../abstasks/task-metadata.ts';
 import type { Tokenized } from '../../dependencies/bm25s.ts';
+import { pythonRound } from '../../dependencies/python.ts';
 import { Tokenizer } from '../../dependencies/tokenizers.ts';
-import { evaluate } from '../../evaluate.ts';
+import { mtebScoresByProvider } from '../../testing/mteb-scores-by-provider.ts';
 import type { ISOLanguageScript } from '../../types/metadata.ts';
 import {
   type BM25Kwargs,
@@ -257,18 +258,67 @@ void test.each(methods, ({ run, name }) =>
   }),
 );
 
-void test.each(methods, ({ run, name }) =>
-  test(`evaluate gives the main score of MTEB with ${name}`, async () => {
-    const result = await evaluate(
-      bm25S.loadModel(run.kwargs),
-      new FolderTask(['eng-Latn'], FOLDERS[run.folder]),
-      { cache: null, clock: globalThis },
+// The main score of each run of one folder, from one promptfoo run whose
+// providers are the runs' models, against what mteb.evaluate gave.
+async function mainScores(
+  runs: readonly { readonly kwargs: BM25Kwargs; readonly main_score: number }[],
+  folder: { readonly name: string; readonly path: string },
+  evalLangs: ISOLanguageScript[],
+  signal: AbortSignal,
+) {
+  const scores = await mtebScoresByProvider(
+    {
+      metadata: {
+        name: folder.name,
+        description: 'The BM25 fixture of @zukhruf/mteb.',
+        dataset: { path: folder.path, revision: '1' },
+        type: 'Retrieval',
+        category: 't2t',
+        modalities: ['text'],
+        evalSplits: ['test'],
+        evalLangs,
+        mainScore: 'ndcg_at_10',
+      },
+      models: Object.fromEntries(
+        runs.map(({ kwargs }) => [
+          JSON.stringify(kwargs),
+          `mteb.bm25S.loadModel(${JSON.stringify(kwargs)})`,
+        ]),
+      ),
+    },
+    { signal },
+  );
+  // MTEB rounds the mean of ndcg_at_10 to 5 digits.
+  return {
+    actual: new Map(
+      [...scores].map(([label, dict]) => [
+        label,
+        pythonRound(dict['main_score'] ?? Number.NaN, 5),
+      ]),
+    ),
+    expected: new Map(
+      runs.map(({ kwargs, main_score }) => [
+        JSON.stringify(kwargs),
+        main_score,
+      ]),
+    ),
+  };
+}
+
+const METHOD_FOLDERS = [...new Set(methodRuns.map((run) => run.folder))];
+
+void test.each(METHOD_FOLDERS, (folder) =>
+  test(`MtebScores gives each bm25s method on the ${folder} folder the main score of MTEB`, async (t) => {
+    const runs = methodRuns.filter((run) => run.folder === folder);
+
+    const { actual, expected } = await mainScores(
+      runs,
+      FOLDERS[folder],
+      ['eng-Latn'],
+      t.signal,
     );
 
-    assert.equal(
-      result.taskResults[0]?.scores['test']?.[0]?.['main_score'],
-      run.main_score,
-    );
+    assert.deepEqual(actual, expected);
   }),
 );
 
@@ -290,20 +340,45 @@ void test.each(languages, ({ run, name, folder }) =>
   }),
 );
 
-void test.each(languages, ({ run, name, folder }) =>
-  test(`evaluate gives the main score of MTEB in ${name}`, async () => {
-    const result = await evaluate(
-      bm25S.loadModel(run.kwargs),
-      new FolderTask(folder.evalLangs, folder),
-      { cache: null, clock: globalThis },
+const LANGUAGE_NAMES = [
+  ...new Set(languagesExpected.runs.map((run) => run.folder)),
+];
+
+void test.each(LANGUAGE_NAMES, (name) =>
+  test(`MtebScores gives each run in ${name} the main score of MTEB`, async (t) => {
+    const folder = LANGUAGE_FOLDERS[name];
+    const runs = languagesExpected.runs.filter((run) => run.folder === name);
+
+    const { actual, expected } = await mainScores(
+      runs,
+      folder,
+      folder.evalLangs,
+      t.signal,
     );
 
-    assert.equal(
-      result.taskResults[0]?.scores['test']?.[0]?.['main_score'],
-      run.main_score,
-    );
+    assert.deepEqual(actual, expected);
   }),
 );
+
+test('the main-score tests cover each run of the bm25s methods and of the languages', () => {
+  const covered = {
+    methods: new Set(
+      METHOD_FOLDERS.flatMap((folder) =>
+        methodRuns.filter((run) => run.folder === folder),
+      ),
+    ),
+    languages: new Set(
+      LANGUAGE_NAMES.flatMap((name) =>
+        languagesExpected.runs.filter((run) => run.folder === name),
+      ),
+    ),
+  };
+
+  assert.deepEqual(covered, {
+    methods: new Set(methodRuns),
+    languages: new Set(languagesExpected.runs),
+  });
+});
 
 void test.each(languages, ({ run, name }) =>
   test(`the experiment of ${name} has the names that MTEB gives it`, () => {

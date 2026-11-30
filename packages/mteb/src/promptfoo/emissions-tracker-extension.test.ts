@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
 const source = (path: string) => new URL(path, import.meta.url).href;
@@ -210,4 +211,82 @@ test("while another codecarbon run holds the lock, the eval passes, emissions.cs
     /NoEmissionsRowWarning: The eval has no emissions row: Another instance of codecarbon is probably running as we find `[^`]*\.codecarbon\.lock`/u,
   );
   await assert.rejects(folder.read('emissions.csv'), { code: 'ENOENT' });
+});
+
+const exitingTracker = `
+import { existsSync, mkdirSync, rmSync, writeSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { LockWarning } from ${JSON.stringify(new URL('../index.ts', import.meta.url).href)};
+import { EmissionsTrackerExtension } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
+
+process.on('warning', (warning) => {
+  if (warning.name !== 'LockWarning') return;
+  const { name, code, detail, message, cause } = warning;
+  writeSync(1, JSON.stringify({ instance: warning instanceof LockWarning, name, code, detail, message, cause: { code: cause?.code, message: cause?.message } }) + '\\n');
+});
+
+const lockfile = join(tmpdir(), '.codecarbon.lock');
+await EmissionsTrackerExtension.of({ clock: globalThis }).beforeAll();
+const held = setInterval(() => {
+  if (!existsSync(lockfile)) return;
+  clearInterval(held);
+  rmSync(lockfile);
+  mkdirSync(lockfile);
+  process.exit(0);
+}, 1);
+`;
+
+test('with the extension tracking, a release of the lock at exit that fails is a LockWarning with its code and the lock file, and the failure as its cause', async (t) => {
+  // Arrange: the program's own temporary folder holds its codecarbon lock,
+  // so no other run on the machine meets it.
+  // Platform setup that no operation exposes: TMPDIR, TMP and TEMP stand in
+  // for the machine's temporary folder, where codecarbon puts its lock, and
+  // exitingTracker swaps the lock file for a folder from a 1 ms interval, so
+  // the unlink at exit fails. No operation of the extension takes the lock's
+  // folder or makes its release fail, and a failed release is what the
+  // LockWarning reports.
+  await using folder = await new TemporaryFiles().directory('mteb-co2-');
+  const temporary = {
+    TMPDIR: folder.path,
+    TMP: folder.path,
+    TEMP: folder.path,
+  };
+
+  // Act
+  const run = await new Command(
+    process.execPath,
+    ['--input-type=module', '--eval', exitingTracker],
+    { env: { ...process.env, ...temporary }, clock: globalThis },
+  ).run({ signal: t.signal });
+
+  // Assert
+  assert.equal(run.exitCode, 0, run.stderr);
+  const warnings: unknown[] = run.stdout
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line));
+  assert.equal(warnings.length, 1);
+  const [warning] = warnings;
+  assert.ok(
+    typeof warning === 'object' && warning !== null && 'cause' in warning,
+  );
+  const { cause, ...rest } = warning;
+  assert.ok(
+    typeof cause === 'object' &&
+      cause !== null &&
+      'code' in cause &&
+      'message' in cause,
+  );
+  assert.deepEqual(rest, {
+    instance: true,
+    name: 'LockWarning',
+    code: 'ZUKHRUF_MTEB_LOCK_RELEASE_FAILED',
+    detail: `lockfile: ${join(folder.path, '.codecarbon.lock')}`,
+    message: `The release of the lock at exit failed, and the next lock is released: ${String(cause.message)}`,
+  });
+  assert.ok(
+    ['EPERM', 'EISDIR'].includes(String(cause.code)),
+    `the unlink of the folder must be the cause, not ${JSON.stringify(cause)}`,
+  );
 });

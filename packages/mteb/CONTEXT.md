@@ -1,6 +1,6 @@
 # MTEB
 
-To change an embedding model safely, one must know if the new model finds the right documents better or worse than the old one. MTEB (Massive Text Embedding Benchmark) is the common framework for that measurement. This package is a TypeScript port of its engine: a task gives queries, documents and the right answers, a model ranks the documents, and the metrics score the ranking.
+To change an embedding model safely, one must know if the new model finds the right documents better or worse than the old one. MTEB (Massive Text Embedding Benchmark) is the common framework for that measurement. This package is a TypeScript port of its retrieval and reranking tasks, run on promptfoo: a task gives queries, documents and the right answers, a model ranks the documents for each query, and the scorers of `@zukhruf/evals/ranking` score each ranking.
 
 ## Language
 
@@ -40,54 +40,50 @@ _Avoid_: Retriever, search engine
 The search model that runs two or more models on the same queries and fuses the scores of each document (`HybridSearch`, MTEB's `mteb/models/hybrid_wrappers.py`). Each model is an encoder, a cross-encoder or a search model. `fusionStrategy` gives the fusion: Reciprocal Rank Fusion (`rrf`, the default), Distribution-Based Score Fusion (`dbsf`), Relative Score Fusion (`rsf`) or a `FusionFunction` of your own.
 _Avoid_: Ensemble, fusion (the way that it combines the scores)
 
-**CO₂ emissions**:
-The kg CO₂eq of the electricity that the machine used for one task run, as codecarbon estimates it: the energy of the RAM and the CPU (and the GPU of an Apple chip) multiplied by the carbon intensity of the grid. `kgCo2Emissions` of a task result holds it.
-_Avoid_: Carbon footprint, energy (the energy is in kWh)
-
 **Embedding cache**:
 The folder that `CachedEmbeddingWrapper` keeps the embedding of each text in, for one encoder. An encoder embeds only the texts that the folder does not hold.
-_Avoid_: Result cache (it keeps scores), vector store
+_Avoid_: Result cache (MTEB's folder of result files, which this package does not keep, ADR 0004), vector store
 
-**Result cache**:
-The folder that `ResultCache` keeps the results in: `results/<model>/<revision>/<task>.json`, and `experiments/<experimentName>/` in the revision folder for the results of an experiment. The default folder is `~/.cache/mteb`. `overwriteStrategy` of `evaluate` decides when `evaluate` runs a task again instead of reading its result from the result cache.
-_Avoid_: Embedding cache (it keeps embeddings), results folder
+**Eval**:
+One promptfoo run over a task: each provider answers each test, and the scorers score each answer. promptfoo gives each eval an id.
+_Avoid_: Evaluation (MTEB's `evaluate`, which this package does not have, ADR 0004), benchmark
 
-**Predictions**:
-The file `<task name>_predictions.json` that a task writes in the `predictionFolder` of `evaluate`: what the model gives for each subset and split, such as the score of each document for each query in a retrieval task. `perQueryScores` and `Report.from` read it to give the score of each query. `evaluate` writes no predictions when it reads a result from the result cache.
-_Avoid_: Outputs, run file
+**Provider**:
+The promptfoo provider that answers the tests of a task with one model: `RetrievalProvider`. Its first call loads the task and the model and indexes the corpus. Each call answers one query with the ranked documents, as JSON `[{ "id", "score" }]`.
+_Avoid_: Runner, model (the provider holds the model)
+
+**Test**:
+One query of a task as a promptfoo test. Its vars are `{ query, queryId, expected }`, where `expected` is the qrels of the query. `retrievalTests` gives a test for each query with qrels.
+_Avoid_: Sample, example
+
+**Scorer**:
+The promptfoo assertion that gives a test one named score, such as `ndcg_at_10`, with a measure of `@zukhruf/evals/ranking`. `scorers` holds a scorer for each score key of MTEB at MTEB's k values (1, 3, 5, 10, 20, 100 and 1000).
+_Avoid_: Metric (the formula), grader
 
 **Score**:
-One number of a result, such as `ndcg_at_10`. The main score of a task is the score that MTEB ranks models by.
+One number, such as `ndcg_at_10`. A test has the score of its query. The main score of a task is the score that MTEB ranks models by.
 _Avoid_: Metric (the formula, not its value)
 
-**Result**:
-The scores of one model on one task, by split and subset, with the time of each phase. The result cache keeps one result for each model, revision and task.
-_Avoid_: Run, report
+**Score dict**:
+MTEB's scores of one subset of a task, by MTEB's keys: the mean of each score over the tests, `accuracy`, the nAUC keys (such as `nauc_ndcg_at_10_max`) and `main_score`. `MtebScores.from(rows, task)` gives it from the rows of an eval. The means are not rounded.
+_Avoid_: Result (MTEB's result file, which this package does not write), summary
 
 **Split** and **subset**:
 A split is a part of a dataset, such as `test`. A subset is a language or a part of the data, such as `default`.
 _Avoid_: Partition, fold
 
-**Table**:
-The scores of one or more models in rows and columns, made by `toDataFrame`. By default, a table has a row for each task and a column for each model, and it shows the main score. A table can show other scores side by side. The class of a table is `DataFrame`, as in pandas. A table can be written as Markdown, CSV or LaTeX.
-_Avoid_: Leaderboard (MTEB's web page), report
-
 **Experiment**:
-A model with experiment arguments: the keyword arguments that change its settings, such as `k1` of BM25 or the weights of a hybrid. `experimentKwargs` of `ModelMeta` holds them, as MTEB's `experiment_kwargs` does. `experimentName` makes them a folder name, so the result cache keeps the results of an experiment in `experiments/<experimentName>`, apart from the results of the model with its defaults.
+A model with experiment arguments: the keyword arguments that change its settings, such as `k1` of BM25 or the weights of a hybrid. `experimentKwargs` of `ModelMeta` holds them, as MTEB's `experiment_kwargs` does. `experimentName` makes them a folder name, so the embedding cache keeps the embeddings of an experiment in `experiments/<experimentName>`, apart from the embeddings of the model with its defaults.
 _Avoid_: Ablation (one kind of experiment), configuration
 
 **Baseline**:
-The model that a change must beat, such as BM25 or a model with its defaults. In a report, the baseline is one of the models (`baseline` of `ReportOptions`), and by default each other model is a change against it. Not from MTEB.
+The model whose score another model must beat, such as MTEB's BM25 baseline `mteb/baseline-bm25s`, or `mteb/baseline-no-reranking` for a cross-encoder.
 _Avoid_: Control, reference model
 
-**Change**:
-The model that a comparison tests against its baseline, such as an experiment of the model or another model. A `Comparison` is the pair `[baseline, change]`. Not from MTEB.
-_Avoid_: Candidate (a document of top ranked), treatment
+**CO₂ emissions**:
+The kg CO₂eq of the electricity that the machine used for one eval, as codecarbon estimates it: the energy of the RAM and the CPU (and the GPU of an Apple chip) multiplied by the carbon intensity of the grid. The `emissions` column of codecarbon's `emissions.csv` holds it.
+_Avoid_: Carbon footprint, energy (the energy is in kWh)
 
-**Verdict**:
-The answer of a paired bootstrap test on a change and its baseline for one score: `better`, `worse` or `inconclusive`, with the mean difference over the queries, its 95% interval and the p-value. `pairedBootstrapTest` gives a `ChangeVerdict`. A `Verdict` of a report adds the baseline, the change, the score and the p-value that decides the result. A difference counts when that p-value is at most 0.05, as a level-0.05 test rejects (#6299); `pairedBootstrapTest` reads its own `p` by the same rule, `decide`, not its interval (#6367). Not from MTEB.
-_Avoid_: Decision, outcome, significance
-
-**Report**:
-The results of one task for each split, with the verdict of each comparison and the score of each query: one page and two tables (scores and verdicts), made by `Report.from`. Not from MTEB.
-_Avoid_: Dashboard, summary, leaderboard
+**Emissions extension**:
+The promptfoo extension that measures the CO₂ emissions of an eval: `EmissionsTrackerExtension`. Its `beforeAll` starts the ported codecarbon `EmissionsTracker`. Its `afterAll` stops the tracker and appends the row of the eval to `emissions.csv`, with the eval id as `run_id`.
+_Avoid_: Plugin, hook (the extension has two hooks)
