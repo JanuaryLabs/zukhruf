@@ -3,6 +3,7 @@
   "extends": "@zukhruf/nx/release.json",
   "analytics": false,
   "parallel": 6,
+  "maxCacheSize": "1GB",
   "plugins": [
     {
       "plugin": "@nx/js/typescript",

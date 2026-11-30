@@ -380,6 +380,23 @@ test('a prettier config that is there stays', async () => {
   assert.deepEqual(readJson(tree, '.prettierrc'), { singleQuote: false });
 });
 
+test('a fresh workspace caps the local Nx cache at 1 GB', async () => {
+  const tree = workspace();
+
+  await initGenerator(tree);
+
+  assert.equal(readJson(tree, 'nx.json').maxCacheSize, '1GB');
+});
+
+test('a cache cap that is there stays', async () => {
+  const tree = workspace();
+  writeJson(tree, 'nx.json', { maxCacheSize: '5GB' });
+
+  await initGenerator(tree);
+
+  assert.equal(readJson(tree, 'nx.json').maxCacheSize, '5GB');
+});
+
 test('the test and serve target defaults run under production, and a NODE_ENV that is there stays', async () => {
   const tree = workspace();
   writeJson(tree, 'nx.json', {

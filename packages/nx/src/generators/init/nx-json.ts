@@ -157,6 +157,7 @@ export function mergeNxJson(tree: Tree): void {
 
     addProductionNodeEnvDefaults(nxJson);
     addGeneratedSourceDefaults(nxJson);
+    addMaxCacheSize(nxJson);
 
     nxJson.sync = { ...nxJson.sync, applyChanges: true };
     return nxJson;
@@ -211,6 +212,16 @@ export function addGeneratedSourceDefaults(nxJson: NxJsonConfiguration): void {
       }),
     }));
   }
+}
+
+/**
+ * Caps the local cache (ADR 0024). Nx's default is a share of the disk, so it
+ * trims nothing before the disk is full, and every test target is cached (ADR
+ * 0023). 1 GB holds a day of work in every own repo (#6692). A cap that is
+ * there stays. init and the add-max-cache-size migration call it.
+ */
+export function addMaxCacheSize(nxJson: NxJsonConfiguration): void {
+  nxJson.maxCacheSize ??= '1GB';
 }
 
 /**
