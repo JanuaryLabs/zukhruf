@@ -6,8 +6,9 @@ import { test } from '@zukhruf/parameterized-test';
 
 import { AbsTaskRetrieval } from '../../abstasks/retrieval.ts';
 import { TaskMetadata } from '../../abstasks/task-metadata.ts';
+import { pythonRound } from '../../dependencies/python.ts';
 import { Tokenizer } from '../../dependencies/tokenizers.ts';
-import { evaluate } from '../../evaluate.ts';
+import { mtebScoresByProvider } from '../../testing/mteb-scores-by-provider.ts';
 import type { ISOLanguageScript } from '../../types/metadata.ts';
 import { type BM25Kwargs, bm25SSubword } from './bm25.ts';
 
@@ -106,15 +107,30 @@ void test.each(runs, ({ run, name }) =>
 );
 
 void test.each(runs, ({ run, name }) =>
-  test(`evaluate gives the main score of MTEB for mteb/baseline-bm25s-subword in ${name}`, async () => {
-    const result = await evaluate(
-      bm25SSubword.loadModel(run.kwargs),
-      new FolderTask(run.folder, run.eval_langs),
-      { cache: null, clock: globalThis },
+  test(`MtebScores gives mteb/baseline-bm25s-subword the main score of MTEB in ${name}`, async (t) => {
+    const scores = await mtebScoresByProvider(
+      {
+        metadata: {
+          name: 'Bm25SubwordFixture',
+          description: 'The BM25 fixture of @zukhruf/mteb.',
+          dataset: { path: join(FIXTURES, run.folder), revision: '1' },
+          type: 'Retrieval',
+          category: 't2t',
+          modalities: ['text'],
+          evalSplits: ['test'],
+          evalLangs: run.eval_langs,
+          mainScore: 'ndcg_at_10',
+        },
+        models: {
+          subword: `mteb.bm25SSubword.loadModel(${JSON.stringify(run.kwargs)})`,
+        },
+      },
+      { signal: t.signal },
     );
 
+    // MTEB rounds the mean of ndcg_at_10 to 5 digits.
     assert.equal(
-      result.taskResults[0]?.scores['test']?.[0]?.['main_score'],
+      pythonRound(scores.get('subword')?.['main_score'] ?? Number.NaN, 5),
       run.main_score,
     );
   }),

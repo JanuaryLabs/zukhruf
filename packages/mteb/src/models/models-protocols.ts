@@ -1,5 +1,4 @@
 import type { TaskMetadata } from '../abstasks/task-metadata.ts';
-import type { TimingStack } from '../timing.ts';
 import type {
   BatchedInput,
   CorpusDatasetType,
@@ -71,7 +70,6 @@ export type SearchOptions = IndexOptions & {
   readonly topK: number;
   // The candidates of each query, for reranking tasks.
   readonly topRanked?: TopRankedDocumentsType | null;
-  readonly timer?: TimingStack;
 };
 
 // A model that indexes a corpus and searches it.

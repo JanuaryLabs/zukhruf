@@ -16,10 +16,10 @@ type Scores = ReadonlyMap<string, number>;
 // promptfoo run of that subset (the results of promptfoo's output, or the
 // rows of an afterAll extension) whose tests retrievalTests gave, whose
 // provider is RetrievalProvider and whose assertions are scorers:
-// - each named score of scorers, by its MTEB key: the mean over the tests
-//   (Totals: CPython's sum / len), not rounded; MTEB rounds the means of
-//   ndcg, map, recall, precision and hit_rate to 5 digits, so round them
-//   when shown;
+// - each named score of scorers at the task's kValues, by its MTEB key: the
+//   mean over the tests (Totals: CPython's sum / len), not rounded; MTEB
+//   rounds the means of ndcg, map, recall, precision and hit_rate to 5
+//   digits, so round them when shown;
 // - accuracy, recall_at_1 as MTEB reports it for multichoice tasks;
 // - nauc_<score>_<max|std|diff1> for ndcg, map, recall, precision and mrr:
 //   MTEB's nAUC over the tests, from the confidence of each query (the
@@ -42,8 +42,12 @@ export class MtebScores {
     ];
     const totals = new Totals();
     for (const { scorecard, weight } of samples) totals.add(scorecard, weight);
+    // MTEB scores a task at its k values only.
+    const names = retrievalScoreNames.filter((name) =>
+      task.kValues.includes(Number(name.slice(name.lastIndexOf('_') + 1))),
+    );
     const means = Object.fromEntries(
-      retrievalScoreNames.map((name) => [name, totals.get(name).value]),
+      names.map((name) => [name, totals.get(name).value]),
     );
     // A failed call ranked no document.
     const run = new Map(
@@ -53,7 +57,7 @@ export class MtebScores {
       ]),
     );
     const scoresByName = Object.fromEntries(
-      retrievalScoreNames
+      names
         .filter((name) => !name.startsWith('hit_rate_'))
         .map((name) => [
           name,

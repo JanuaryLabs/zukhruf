@@ -15,7 +15,6 @@ import {
   compareScoredIds,
   zipStrictMismatch,
 } from '../dependencies/python.ts';
-import type { TimingStack } from '../timing.ts';
 import type {
   BatchedInput,
   CorpusDatasetType,
@@ -75,17 +74,11 @@ async function chunkedFullCorpusSearch(
     readonly encodeCorpus: EncodeCorpus;
     readonly similarityFn: Similarity;
     readonly searchKOffset?: number;
-    readonly timer: TimingStack | undefined;
   },
 ): Promise<Map<string, ScoredId[]>> {
-  const { timer } = options;
   const heaps = new Map<string, ScoredId[]>(
     [...options.queryIdxToId.values()].map((query) => [query, []]),
   );
-  using _ = timer?.phase('Searching corpus', {
-    split: options.hfSplit,
-    subset: options.hfSubset,
-  });
   for (
     let start = 0;
     start < options.taskCorpus.length;
@@ -125,23 +118,15 @@ async function rerankTopRankedDocuments(
     readonly topK: number;
     readonly encodeCorpus: EncodeCorpus;
     readonly similarityFn: Similarity;
-    readonly timer: TimingStack | undefined;
   },
 ): Promise<Map<string, ScoredId[]>> {
-  const { timer } = options;
   const heaps = new Map<string, ScoredId[]>(
     [...options.queryIdxToId.values()].map((query) => [query, []]),
   );
   const documentIndex = new Map(
     options.taskCorpus.map((document, index) => [document.id, index]),
   );
-  const location = { split: options.hfSplit, subset: options.hfSubset };
-  let documents: Embeddings;
-  {
-    using _ = timer?.phase('Encoding corpus', location);
-    documents = await options.encodeCorpus(0, options.taskCorpus.length);
-  }
-  using _ = timer?.phase('Computing similarity', location);
+  const documents = await options.encodeCorpus(0, options.taskCorpus.length);
   for (const [queryIndex, query] of options.queryIdxToId) {
     const candidates = options.topRanked.get(query);
     if (candidates === undefined || candidates.length === 0) continue;
@@ -253,27 +238,19 @@ export class SearchEncoderWrapper implements SearchProtocol {
     if (indexed.kind === 'none')
       throw new Error('Corpus must be indexed before searching.');
     const { corpus } = indexed;
-    const { timer } = options;
     const location = {
       taskMetadata: options.taskMetadata,
       hfSplit: options.hfSplit,
       hfSubset: options.hfSubset,
     };
-    let queryEmbeddings: Embeddings;
-    {
-      using _ = timer?.phase('Encoding queries', {
-        split: options.hfSplit,
-        subset: options.hfSubset,
-      });
-      queryEmbeddings = await this.model.encode(
-        createDataloader(queries, {
-          taskMetadata: options.taskMetadata,
-          promptType: 'query',
-          batchSize: options.encodeKwargs.batchSize ?? 32,
-        }),
-        { ...options.encodeKwargs, ...location, promptType: 'query' },
-      );
-    }
+    const queryEmbeddings = await this.model.encode(
+      createDataloader(queries, {
+        taskMetadata: options.taskMetadata,
+        promptType: 'query',
+        batchSize: options.encodeKwargs.batchSize ?? 32,
+      }),
+      { ...options.encodeKwargs, ...location, promptType: 'query' },
+    );
     const queryIdxToId = new Map(
       queries.map((query, index) => [index, query.id]),
     );
@@ -287,7 +264,6 @@ export class SearchEncoderWrapper implements SearchProtocol {
         indexed.encodeRange(start, end, options),
       similarityFn: (left: Embeddings, right: Embeddings) =>
         this.model.similarity(left, right),
-      timer,
     };
     const heaps =
       options.topRanked !== undefined && options.topRanked !== null

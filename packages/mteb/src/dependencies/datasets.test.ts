@@ -10,9 +10,8 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { TcpEndpoint } from '@zukhruf/net';
 import { HttpServer } from '@zukhruf/net/http';
 
-import { AbsTask, type MTEBModels } from '../abstasks/abstask.ts';
+import { AbsTask } from '../abstasks/abstask.ts';
 import { TaskMetadata } from '../abstasks/task-metadata.ts';
-import type { Score } from '../types/result.ts';
 import { type Dataset, type DatasetDict, loadDataset } from './datasets.ts';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'datasets');
@@ -220,12 +219,6 @@ class SubsetTask extends AbsTask<Dataset> {
     for (const [subset, splits] of this.dataset ?? [])
       for (const [split, dataset] of splits)
         this.seenByTransform.push(`${subset}/${split}:${dataset.rows.length}`);
-  }
-
-  protected override async evaluateSubset(
-    _model: MTEBModels,
-  ): Promise<Record<string, Score>> {
-    return {};
   }
 }
 

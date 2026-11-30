@@ -13,10 +13,6 @@
     "src/testing/**/*.ts",
     "src/**/*.json"
   ],
-  "exclude": [
-    "src/results/fixtures/to-dataframe/results",
-    "src/abstasks/fixtures/predictions/non-finite"
-  ],
   "references": [
     {
       "path": "./tsconfig.lib.json"

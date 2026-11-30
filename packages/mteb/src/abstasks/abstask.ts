@@ -1,8 +1,3 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-
-import { dumpsJson, loadsJson } from '@zukhruf/python';
-
 import {
   type Dataset,
   type HubOptions,
@@ -13,33 +8,19 @@ import type {
   EncoderProtocol,
   SearchProtocol,
 } from '../models/models-protocols.ts';
-import {
-  isCrossEncoder,
-  isEncoder,
-  isSearch,
-} from '../models/models-protocols.ts';
-import { toJsonData } from '../results/json.ts';
-import { type TimingStack, monotonic } from '../timing.ts';
-import type { EncodeKwargs } from '../types/encoder-io.ts';
-import type { HFSubset, Score } from '../types/result.ts';
+import type { HFSubset } from '../types/result.ts';
 import type { TaskMetadata } from './task-metadata.ts';
 
 // mteb/abstasks/abstask.py. Python declares the metadata of a task on its
 // class; a subclass here gives it to the constructor, because the field
 // initializers of a subclass run only after the constructor of AbsTask.
 // Fast loading, descriptive statistics, the push to the Hub and the
-// subsampling of labels are not ported.
+// subsampling of labels are not ported, and neither is the evaluation:
+// a promptfoo run of @zukhruf/mteb/promptfoo scores a task (ADR 0004).
 
 // The models that a task evaluates.
 export type MTEBModels =
   EncoderProtocol | CrossEncoderProtocol | SearchProtocol;
-
-export type EvaluateTaskOptions = {
-  readonly encodeKwargs: EncodeKwargs;
-  // The folder that keeps the predictions of the model.
-  readonly predictionFolder?: string | null;
-  readonly timer: TimingStack;
-};
 
 // get_abstask_prompt finds the task class of a task name among the imported
 // task classes. This port cannot list classes, so each task records its
@@ -58,28 +39,22 @@ type Data<SplitData> =
       readonly dataset: Map<HFSubset, Map<string, SplitData>>;
     };
 
-// One task: its metadata, its data by subset and split, and the evaluation
-// of a model on each subset.
+// One task: its metadata and its data by subset and split.
 export abstract class AbsTask<SplitData = unknown> {
   readonly metadata: TaskMetadata;
-  readonly seed: number;
   // Where loadData downloads the dataset of the metadata from.
   protected readonly hub: HubOptions;
-  // The data by subset and split, from loadData to unloadData.
+  // The data by subset and split, after loadData.
   #data: Data<SplitData> = { kind: 'unloaded' };
   hfSubsets: HFSubset[];
   // The splits that filterEvalSplits chose; none means the metadata's.
   #evalSplits: readonly string[] = [];
-  readonly supportCrossEncoder: boolean = false;
-  readonly supportSearch: boolean = false;
 
   constructor(options: {
     readonly metadata: TaskMetadata;
-    readonly seed?: number;
     readonly hub?: HubOptions;
   }) {
     this.metadata = options.metadata;
-    this.seed = options.seed ?? 42;
     this.hub = options.hub ?? {};
     this.hfSubsets = [...this.metadata.hfSubsets];
     taskNameToPrompt.set(this.metadata.name, this.abstaskPrompt);
@@ -102,17 +77,9 @@ export abstract class AbsTask<SplitData = unknown> {
 
   // load_data: loads the split data of each subset, then runs
   // datasetTransform.
-  // A load with no timer records no phases.
-  async loadData(
-    options: { readonly timer?: TimingStack } = {},
-  ): Promise<void> {
+  async loadData(): Promise<void> {
     if (this.dataLoaded) return;
-    const { timer } = options;
-    {
-      using _ = timer?.phase('Data loading');
-      this.#data = { kind: 'loaded', dataset: await this.loadSplits() };
-    }
-    using _ = timer?.phase('Dataset transform');
+    this.#data = { kind: 'loaded', dataset: await this.loadSplits() };
     this.datasetTransform();
   }
 
@@ -144,111 +111,6 @@ export abstract class AbsTask<SplitData = unknown> {
   // A hook that a task overrides to change its data after loadData.
   datasetTransform(): void {}
 
-  // The scores of the model on each subset of a split.
-  async evaluate(
-    model: MTEBModels,
-    split: string,
-    subsetsToRun: readonly HFSubset[] | null,
-    options: EvaluateTaskOptions,
-  ): Promise<Map<HFSubset, Record<string, Score>>> {
-    const { timer } = options;
-    if (isCrossEncoder(model) && !this.supportCrossEncoder)
-      throw new TypeError(
-        `Model ${model.mtebModelMeta.name} is a CrossEncoder, but this task ${this.metadata.name} does not support CrossEncoders. Please use a Encoder model instead.`,
-      );
-    if (isSearch(model) && !isEncoder(model) && !this.supportSearch)
-      throw new TypeError(
-        `Model ${model.mtebModelMeta.name} is a SearchProtocol, but this task ${this.metadata.name} does not support Search. Please use a Encoder model instead.`,
-      );
-    if (!this.dataLoaded) {
-      const phasesBefore = timer.phases.length;
-      const start = monotonic(timer.clock);
-      await this.loadData({ timer });
-      if (timer.phases.length === phasesBefore)
-        timer.addPhase('Data loading', {
-          start,
-          end: monotonic(timer.clock),
-          split: '',
-          subset: '',
-        });
-    }
-    const dataset = this.dataset;
-    if (dataset === null) throw new Error('The task loaded no dataset.');
-    let subsets =
-      this.hfSubsets.length > 0 ? [...this.hfSubsets] : [...dataset.keys()];
-    if (subsetsToRun !== null)
-      subsets = subsets.filter((subset) => subsetsToRun.includes(subset));
-    const scores = new Map<HFSubset, Record<string, Score>>();
-    for (const subset of subsets) {
-      const splitData = dataset.get(subset)?.get(split);
-      if (splitData === undefined)
-        throw new Error(`KeyError: '${subset}' / '${split}'`);
-      const subsetScores = await this.evaluateSubset(model, splitData, {
-        hfSplit: split,
-        hfSubset: subset,
-        encodeKwargs: options.encodeKwargs,
-        predictionFolder: options.predictionFolder ?? null,
-        timer,
-      });
-      this.addMainScore(subsetScores);
-      scores.set(subset, subsetScores);
-    }
-    return scores;
-  }
-
-  protected abstract evaluateSubset(
-    model: MTEBModels,
-    dataSplit: SplitData,
-    options: {
-      readonly hfSplit: string;
-      readonly hfSubset: string;
-      readonly encodeKwargs: EncodeKwargs;
-      readonly predictionFolder: string | null;
-      readonly timer: TimingStack;
-    },
-  ): Promise<Record<string, Score>>;
-
-  // Adds the predictions of a split to the predictions file of the task.
-  protected saveTaskPredictions(
-    predictions: unknown,
-    model: MTEBModels,
-    predictionFolder: string,
-    hfSplit: string,
-    hfSubset: string,
-  ): void {
-    const path = this.predictionsPath(predictionFolder);
-    const existing: unknown = existsSync(path)
-      ? loadsJson(readFileSync(path, 'utf8'))
-      : new Map([
-          [
-            'mteb_model_meta',
-            new Map([
-              ['model_name', model.mtebModelMeta.name],
-              ['revision', model.mtebModelMeta.revision],
-            ]),
-          ],
-        ]);
-    if (!(existing instanceof Map))
-      throw new TypeError(`${path} is not an object.`);
-    if (!existing.has(hfSubset)) existing.set(hfSubset, new Map());
-    const splits: unknown = existing.get(hfSubset);
-    // existing_results[hf_subset][hf_split] = predictions (abstask.py:307)
-    // raises a TypeError when the subset is not a dict.
-    if (!(splits instanceof Map))
-      throw new TypeError(`${path}: ${hfSubset} is not an object.`);
-    splits.set(hfSplit, predictions);
-    writeFileSync(path, dumpsJson(toJsonData(existing)));
-  }
-
-  protected predictionsPath(outputFolder: string): string {
-    mkdirSync(outputFolder, { recursive: true });
-    return join(outputFolder, this.predictionFileName);
-  }
-
-  get predictionFileName(): string {
-    return `${this.metadata.name}_predictions.json`;
-  }
-
   // The 3-letter languages of the task's subsets.
   get languages(): string[] {
     if (this.hfSubsets.length > 0) {
@@ -277,22 +139,7 @@ export abstract class AbsTask<SplitData = unknown> {
     return this.metadata.modalities;
   }
 
-  get isAggregate(): boolean {
-    return false;
-  }
-
   get supersededBy(): string | null {
     return this.metadata.supersededBy ?? null;
-  }
-
-  protected addMainScore(scores: Record<string, Score>): void {
-    const main = scores[this.metadata.mainScore];
-    if (main === undefined)
-      throw new Error(`KeyError: '${this.metadata.mainScore}'`);
-    scores.main_score = main;
-  }
-
-  unloadData(): void {
-    this.#data = { kind: 'unloaded' };
   }
 }

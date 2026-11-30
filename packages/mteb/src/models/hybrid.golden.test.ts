@@ -2,23 +2,20 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { EmbeddingModelV4 } from '@ai-sdk/provider';
-
 import { test } from '@zukhruf/parameterized-test';
 
 import { AbsTaskRetrieval } from '../abstasks/retrieval.ts';
 import { TaskMetadata } from '../abstasks/task-metadata.ts';
-import { evaluate } from '../evaluate.ts';
-import { AiSdkEncoder } from './ai-sdk-encoder.ts';
+import { pythonRound } from '../dependencies/python.ts';
+import { hybrids } from '../testing/hybrid-models.ts';
+import { mtebScoresByProvider } from '../testing/mteb-scores-by-provider.ts';
 import {
-  type FusionFunction,
   HybridSearch,
   fuseDbsf,
   fuseRelativeScoreFusion,
   fuseRrf,
 } from './hybrid-wrappers.ts';
 import { bm25S } from './model-implementations/bm25.ts';
-import { ModelMeta } from './model-meta.ts';
 
 // fixtures/hybrid/expected.json holds what Python MTEB 2.26.28 gave for
 // fuse_rrf, fuse_dbsf and fuse_relative_score_fusion on score maps, and for
@@ -56,7 +53,7 @@ type Expected = {
   }[];
 };
 
-type ModelName = 'rrf' | 'dbsf' | 'rsf' | 'custom' | 'encoder';
+type ModelName = keyof typeof hybrids;
 
 const expected: Expected = JSON.parse(
   readFileSync(
@@ -95,81 +92,6 @@ class FolderTask extends AbsTaskRetrieval {
     split.queries = split.queries.map(({ id, text }) => ({ id, text }));
   }
 }
-
-// The one-hot embedding of generate.py: a 1 at (the sum of the code points
-// of the text) % one_hot_dim.
-function oneHotModel(): EmbeddingModelV4 {
-  return {
-    specificationVersion: 'v4',
-    provider: 'test',
-    modelId: 'one-hot',
-    maxEmbeddingsPerCall: undefined,
-    supportsParallelCalls: true,
-    async doEmbed({ values }) {
-      return {
-        embeddings: values.map((value) => {
-          let sum = 0;
-          for (const character of value) sum += character.codePointAt(0) ?? 0;
-          return Array.from({ length: expected.one_hot_dim }, (_, index) =>
-            index === sum % expected.one_hot_dim ? 1 : 0,
-          );
-        }),
-        usage: { tokens: values.length },
-        warnings: [],
-      };
-    },
-  };
-}
-
-// The custom fusion of generate.py: the greatest weighted score of each
-// document.
-const maximum: FusionFunction = (queryScoresList, weights) => {
-  const fused = new Map<string, number>();
-  for (const [index, scores] of queryScoresList.entries())
-    for (const [doc, score] of scores)
-      fused.set(
-        doc,
-        Math.max(fused.get(doc) ?? -Infinity, (weights[index] ?? 0) * score),
-      );
-  return fused;
-};
-
-function tuned() {
-  return bm25S.loadModel({ k1: 1.2, b: 0.5 });
-}
-
-const MODELS: Record<ModelName, () => HybridSearch> = {
-  rrf: () => new HybridSearch({ models: [bm25S.loadModel(), tuned()] }),
-  dbsf: () =>
-    new HybridSearch({
-      models: [bm25S.loadModel(), tuned()],
-      fusionStrategy: 'dbsf',
-    }),
-  rsf: () =>
-    new HybridSearch({
-      models: [bm25S.loadModel(), tuned()],
-      fusionStrategy: 'rsf',
-    }),
-  custom: () =>
-    new HybridSearch({
-      models: [bm25S.loadModel(), tuned()],
-      fusionStrategy: maximum,
-    }),
-  encoder: () =>
-    new HybridSearch({
-      models: [
-        bm25S.loadModel(),
-        new AiSdkEncoder({
-          model: oneHotModel(),
-          modelMeta: ModelMeta.createEmpty({
-            name: 'test/one-hot',
-            revision: '1',
-          }),
-        }),
-      ],
-      weights: [0.6, 0.4],
-    }),
-};
 
 void test.each(expected.fusions, (fusion) =>
   test(`the fusions of "${fusion.case}" give the scores of MTEB in the order of MTEB, to the last bit`, () => {
@@ -210,7 +132,7 @@ void test.each(expected.searches, (search) =>
       hfSubset: 'default',
       encodeKwargs: {},
     };
-    const model = MODELS[search.model]();
+    const model = hybrids[search.model]();
     await model.index(split.corpus, location);
 
     const results = await model.search(split.queries, {
@@ -228,24 +150,46 @@ void test.each(expected.searches, (search) =>
   }),
 );
 
-void test.each(expected.evaluations, (evaluation) =>
-  test(`evaluate gives the ${evaluation.model} hybrid the main score of MTEB`, async () => {
-    const model = MODELS[evaluation.model]();
+// The run builds each hybrid from hybrid-models.ts, as the name check does.
+const HYBRIDS_MODULE = new URL('../testing/hybrid-models.ts', import.meta.url)
+  .href;
 
-    const result = await evaluate(model, new FolderTask(), {
-      cache: null,
-      clock: globalThis,
-    });
+test('MtebScores gives each hybrid the main score of MTEB, and each hybrid has the name of MTEB', async (t) => {
+  const scores = await mtebScoresByProvider(
+    {
+      metadata: {
+        name: 'HybridFixture',
+        description: 'The hybrid search fixture of @zukhruf/mteb.',
+        dataset: { path: BM25_FOLDER, revision: '1' },
+        type: 'Retrieval',
+        category: 't2t',
+        modalities: ['text'],
+        evalSplits: ['test'],
+        evalLangs: ['eng-Latn'],
+        mainScore: 'ndcg_at_10',
+      },
+      datasetTransform:
+        "const split = this.dataset.get('default').get('test'); split.queries = split.queries.map(({ id, text }) => ({ id, text }));",
+      models: Object.fromEntries(
+        Object.keys(hybrids).map((model) => [
+          model,
+          `models.hybrids.${model}()`,
+        ]),
+      ),
+      modelsModule: `export * from '${HYBRIDS_MODULE}';\n`,
+    },
+    { signal: t.signal },
+  );
 
-    assert.deepEqual(
-      [
-        model.mtebModelMeta.name,
-        result.taskResults[0]?.scores['test']?.[0]?.['main_score'],
-      ],
-      [evaluation.name, evaluation.main_score],
-    );
-  }),
-);
+  // MTEB rounds the mean of ndcg_at_10 to 5 digits.
+  assert.deepEqual(
+    expected.evaluations.map(({ model }) => [
+      hybrids[model]().mtebModelMeta.name,
+      pythonRound(scores.get(model)?.['main_score'] ?? Number.NaN, 5),
+    ]),
+    expected.evaluations.map(({ name, main_score }) => [name, main_score]),
+  );
+});
 
 // The hybrid of each case of the experiment names of generate.py.
 const EXPERIMENT_HYBRIDS: Record<string, () => HybridSearch> = {

@@ -1,21 +1,10 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
-
-import { type JsonData, loadsJson, toJsonParseValue } from '@zukhruf/python';
-
-import { RetrievalEvaluator } from '../evaluators/retrieval-evaluator.ts';
-import { makeScoreDict } from '../evaluators/retrieval-metrics.ts';
-import { searchModelOf } from '../models/search-wrappers.ts';
-import type { TimingStack } from '../timing.ts';
 import type {
   CorpusDatasetType,
-  EncodeKwargs,
   QueryDatasetType,
   RelevantDocumentsType,
-  RetrievalOutputType,
   TopRankedDocumentsType,
 } from '../types/encoder-io.ts';
-import type { Score } from '../types/result.ts';
-import { AbsTask, type MTEBModels } from './abstask.ts';
+import { AbsTask } from './abstask.ts';
 import { RetrievalDatasetLoader } from './retrieval-dataset-loaders.ts';
 
 // mteb/abstasks/retrieval.py. The conversion of the v1 dataset format, the
@@ -26,93 +15,8 @@ export type RetrievalSplitData = {
   readonly corpus: CorpusDatasetType;
   queries: QueryDatasetType;
   relevantDocs: RelevantDocumentsType;
-  topRanked: TopRankedDocumentsType | null;
+  readonly topRanked: TopRankedDocumentsType | null;
 };
-
-// The predictions file of a task: the model, and the score of each document
-// of each query, by subset and split, in the order of the file.
-export type PredictionsFile = {
-  readonly mtebModelMeta: Readonly<Record<string, Score>>;
-  readonly subsets: ReadonlyMap<
-    string,
-    ReadonlyMap<string, ReadonlyMap<string, ReadonlyMap<string, number>>>
-  >;
-};
-
-// json.load of a predictions file. A file of another shape throws.
-export function readPredictionsFile(path: string): PredictionsFile {
-  const file = entriesOf(
-    loadsJson(readFileSync(path, 'utf8')),
-    path,
-    (value) => value,
-  );
-  return {
-    mtebModelMeta: Object.fromEntries(
-      entriesOf(
-        file.get('mteb_model_meta'),
-        `${path}: mteb_model_meta`,
-        toJsonParseValue,
-      ),
-    ),
-    subsets: new Map(
-      [...file]
-        .filter(([key]) => key !== 'mteb_model_meta')
-        .map(([subset, splits]) => [
-          subset,
-          entriesOf(splits, `${path}: ${subset}`, (queries, split) =>
-            entriesOf(queries, split, (documents, query) =>
-              entriesOf(documents, query, numberOf),
-            ),
-          ),
-        ]),
-    ),
-  };
-}
-
-// The items of a JSON object, each value through each. Another value
-// throws.
-function entriesOf<T>(
-  value: JsonData | undefined,
-  where: string,
-  each: (value: JsonData, where: string) => T,
-): Map<string, T> {
-  if (!(value instanceof Map))
-    throw new TypeError(`${where} is not an object.`);
-  return new Map(
-    [...value].map(([key, item]) => [key, each(item, `${where}.${key}`)]),
-  );
-}
-
-function numberOf(value: JsonData, where: string): number {
-  const number = toJsonParseValue(value);
-  if (typeof number !== 'number')
-    throw new TypeError(`${where} is not a number.`);
-  return number;
-}
-
-// MTEB evaluates only the queries that have qrels. A query whose qrels all
-// have the grade 0 stays in, and each model scores 0 on it.
-function filterQueriesWithoutPositives(
-  relevantDocs: RelevantDocumentsType,
-  queries: QueryDatasetType,
-): [RelevantDocumentsType, QueryDatasetType] {
-  const kept = new Map(
-    [...relevantDocs].filter(([, documents]) => documents.size > 0),
-  );
-  return [kept, queries.filter((query) => kept.has(query.id))];
-}
-
-// How many documents a search keeps for each query.
-type TopK =
-  | { readonly kind: 'largest-k' }
-  | { readonly kind: 'set'; readonly value: number };
-// The model meta of the earlier run that convertToReranking read.
-type PreviousRun =
-  | { readonly kind: 'none' }
-  | {
-      readonly kind: 'read';
-      readonly modelMeta: Readonly<Record<string, Score>>;
-    };
 
 // A retrieval task: each query ranks the documents of a corpus, and the
 // relevant documents of each query score the ranking. A task with topRanked
@@ -122,17 +26,6 @@ export abstract class AbsTaskRetrieval extends AbsTask<RetrievalSplitData> {
   ignoreIdenticalIds = false;
   kValues: readonly number[] = [1, 3, 5, 10, 20, 100, 1000];
   skipFirstResult = false;
-  override readonly supportCrossEncoder: boolean = true;
-  override readonly supportSearch: boolean = true;
-  #previousRun: PreviousRun = { kind: 'none' };
-  #topK: TopK = { kind: 'largest-k' };
-
-  // MTEB's previous_results_model_meta: null until convertToReranking.
-  get previousResultsModelMeta(): Readonly<Record<string, Score>> | null {
-    return this.#previousRun.kind === 'read'
-      ? this.#previousRun.modelMeta
-      : null;
-  }
 
   // Each eval split of each subset, from the HuggingFace Hub at the revision
   // of the metadata, or from the folder that the dataset path names.
@@ -162,124 +55,8 @@ export abstract class AbsTaskRetrieval extends AbsTask<RetrievalSplitData> {
   }
 
   // The number of documents that a search keeps for each query: the largest
-  // k value, unless convertToReranking set it.
+  // k value.
   get topK(): number {
-    return this.#topK.kind === 'set'
-      ? this.#topK.value
-      : Math.max(...this.kValues);
-  }
-
-  protected override async evaluateSubset(
-    model: MTEBModels,
-    dataSplit: RetrievalSplitData,
-    options: {
-      readonly hfSplit: string;
-      readonly hfSubset: string;
-      readonly encodeKwargs: EncodeKwargs;
-      readonly predictionFolder: string | null;
-      readonly timer: TimingStack;
-    },
-  ): Promise<Record<string, Score>> {
-    const [relevantDocs, queries] = filterQueriesWithoutPositives(
-      dataSplit.relevantDocs,
-      dataSplit.queries,
-    );
-    dataSplit.relevantDocs = relevantDocs;
-    dataSplit.queries = queries;
-    const retriever = new RetrievalEvaluator(dataSplit.corpus, queries, {
-      taskMetadata: this.metadata,
-      hfSplit: options.hfSplit,
-      hfSubset: options.hfSubset,
-      topRanked: dataSplit.topRanked,
-      topK: this.topK,
-      timer: options.timer,
-    });
-    const results = await retriever.search(
-      searchModelOf(model),
-      options.encodeKwargs,
-    );
-    if (options.predictionFolder !== null)
-      this.saveTaskPredictions(
-        results,
-        model,
-        options.predictionFolder,
-        options.hfSplit,
-        options.hfSubset,
-      );
-    let evaluation;
-    {
-      using _ = options.timer.phase('Scoring', {
-        split: options.hfSplit,
-        subset: options.hfSubset,
-      });
-      evaluation = retriever.evaluate(
-        relevantDocs,
-        results,
-        this.kValues,
-        this.ignoreIdenticalIds,
-        this.skipFirstResult,
-      );
-    }
-    const taskScores = this.taskSpecificScores(
-      evaluation.allScores,
-      relevantDocs,
-      results,
-      options.hfSplit,
-      options.hfSubset,
-    );
-    return makeScoreDict({
-      ...evaluation,
-      taskScores,
-      previousResultsModelMeta: this.previousResultsModelMeta,
-    });
-  }
-
-  // Scores that a task adds to the retrieval scores. Override it.
-  taskSpecificScores(
-    _scores: ReadonlyMap<string, Readonly<Record<string, number>>>,
-    _qrels: RelevantDocumentsType,
-    _results: RetrievalOutputType,
-    _hfSplit: string,
-    _hfSubset: string,
-  ): Record<string, Score> {
-    return {};
-  }
-
-  // Makes the task a reranking task: the candidates of each query are the
-  // topK best documents of an earlier run that saved its predictions.
-  async convertToReranking(topRankedPath: string, topK = 10): Promise<this> {
-    this.#topK = { kind: 'set', value: topK };
-    const path =
-      existsSync(topRankedPath) && statSync(topRankedPath).isDirectory()
-        ? this.predictionsPath(topRankedPath)
-        : topRankedPath;
-    if (!existsSync(path))
-      throw new Error(
-        `Can't find previous results for this task. File ${path} does not exist.`,
-      );
-    const previous = readPredictionsFile(path);
-    if (!this.dataLoaded) await this.loadData();
-    this.#previousRun = { kind: 'read', modelMeta: previous.mtebModelMeta };
-    for (const [subset, splits] of this.dataset ?? [])
-      for (const [split, data] of splits) {
-        const topRanked = previous.subsets.get(subset)?.get(split);
-        if (topRanked === undefined)
-          throw new Error('Previous top ranked results is not a dictionary.');
-        data.topRanked = new Map(
-          [...topRanked].map(([query, scores]) => [
-            query,
-            [...scores]
-              .map(([id, score], index) => ({ id, score, index }))
-              // sorted(..., reverse=True) keeps equal scores in their order.
-              .sort(
-                (left, right) =>
-                  right.score - left.score || left.index - right.index,
-              )
-              .slice(0, topK)
-              .map(({ id }) => id),
-          ]),
-        );
-      }
-    return this;
+    return Math.max(...this.kValues);
   }
 }

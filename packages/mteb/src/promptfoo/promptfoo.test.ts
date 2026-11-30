@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 
+import { TemporaryFiles } from '@zukhruf/fs';
 import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
-import { pythonRound } from '../dependencies/python.ts';
-import { calculateRetrievalScores } from '../evaluators/retrieval-metrics.ts';
-import { AbsTaskRetrieval, TaskMetadata, bm25S, evaluate } from '../index.ts';
-import { MtebScores, retrievalScoreNames } from './index.ts';
+import { pythonFloat, pythonRound } from '../dependencies/python.ts';
+import { AbsTaskRetrieval, TaskMetadata } from '../index.ts';
+import {
+  MtebScores,
+  type RetrievalProvider,
+  retrievalScoreNames,
+} from './index.ts';
 
 // The BM25 fixture: 40 documents, 20 queries, each with qrels.
 const FOLDER = join(
@@ -56,56 +62,14 @@ class Bm25Fixture extends AbsTaskRetrieval {
   }
 }
 
-// MTEB's score of each query, by its score key: the run of one search of
-// all queries, as MTEB's evaluation searches, scored by mteb's port of
-// pytrec_eval and MTEB's MRR.
-async function mtebScores(): Promise<
-  Map<string, Readonly<Record<string, number | undefined>>>
-> {
-  const task = new Bm25Fixture();
-  await task.loadData();
-  const split = task.dataset?.get('default')?.get('test');
-  assert.ok(split);
-  const location = {
-    taskMetadata: task.metadata,
-    hfSplit: 'test',
-    hfSubset: 'default',
-    encodeKwargs: {},
-  };
-  const model = bm25S.loadModel();
-  await model.index(split.corpus, location);
-  const run = await model.search(split.queries, {
-    ...location,
-    topK: task.topK,
-    topRanked: null,
-  });
-  return new Map(
-    [...run].map(([query, scores]) => {
-      const qrels = new Map([
-        [query, split.relevantDocs.get(query) ?? new Map()],
-      ]);
-      const scored = calculateRetrievalScores(
-        new Map([[query, scores]]),
-        qrels,
-        task.kValues,
-      );
-      const trec = scored.allScores.get(query) ?? {};
-      return [
-        query,
-        Object.fromEntries(
-          task.kValues.flatMap((k) => [
-            [`ndcg_at_${k}`, trec[`ndcg_cut_${k}`]],
-            [`map_at_${k}`, trec[`map_cut_${k}`]],
-            [`recall_at_${k}`, trec[`recall_${k}`]],
-            [`precision_at_${k}`, trec[`P_${k}`]],
-            [`hit_rate_at_${k}`, trec[`success_${k}`]],
-            [`mrr_at_${k}`, scored.mrr[`MRR@${k}`]],
-          ]),
-        ),
-      ];
-    }),
-  );
-}
+// What Python MTEB 2.26.28 gave the fixture (its generate.py): the score
+// dict of mteb.evaluate, with a float that JSON cannot hold as a string, and
+// the measures of each query in MTEB's evaluation: pytrec_eval 0.5.11's ndcg,
+// map, recall, P and success and MTEB's MRR, by MTEB's score keys.
+const expected: {
+  readonly scores: Readonly<Record<string, number | string>>;
+  readonly per_query: readonly [string, Readonly<Record<string, number>>][];
+} = JSON.parse(readFileSync(join(FOLDER, 'expected.json'), 'utf8'));
 
 const FILES = {
   'task.ts': TASK,
@@ -139,17 +103,14 @@ test("a promptfoo run of a retrieval task gives each query the scores that MTEB'
   const summary = await folder.eval([], { signal: t.signal });
 
   // Assert
-  const expected = await mtebScores();
-  const pick = (scores: Readonly<Record<string, number | undefined>>) =>
-    Object.fromEntries(retrievalScoreNames.map((name) => [name, scores[name]]));
   assert.deepEqual(
     new Map(
       summary.results.map((result) => [
         String(result.vars['queryId']),
-        pick(result.namedScores),
+        result.namedScores,
       ]),
     ),
-    new Map([...expected].map(([query, scores]) => [query, pick(scores)])),
+    new Map(expected.per_query),
   );
 });
 
@@ -162,24 +123,13 @@ test("MtebScores gives the score dict of MTEB's evaluate from the rows of a prom
   // Arrange
   await using folder = await PromptfooFolder.create({ files: FILES });
   const summary = await folder.eval([], { signal: t.signal });
+  const task = new Bm25Fixture();
 
   // Act
-  const task = new Bm25Fixture();
   const scores = MtebScores.from(summary.results, task);
 
-  // Assert
-  const result = await evaluate(bm25S.loadModel(), new Bm25Fixture(), {
-    cache: null,
-    clock: globalThis,
-  });
-  // TaskResult writes the subset, its languages and the version of MTEB
-  // beside the scores of each subset.
-  const {
-    hf_subset: _subset,
-    languages: _languages,
-    mteb_version: _version,
-    ...expected
-  } = result.taskResults[0]?.scores['test']?.[0] ?? {};
+  // Assert: MTEB writes its version beside the scores of each subset.
+  const { mteb_version: _version, ...mteb } = expected.scores;
   assert.deepEqual(
     Object.fromEntries(
       Object.entries(scores).map(([key, value]) => [
@@ -189,6 +139,148 @@ test("MtebScores gives the score dict of MTEB's evaluate from the rows of a prom
           : value,
       ]),
     ),
-    expected,
+    Object.fromEntries(
+      Object.entries(mteb).map(([key, value]) => [
+        key,
+        // Python writes a float that JSON cannot hold as nan, inf or -inf.
+        typeof value === 'number' ? value : pythonFloat(value),
+      ]),
+    ),
+  );
+});
+
+// 7 documents and 2 queries. The text of each is its vector, and the model
+// scores with the dot product: the scores of q1 tie at the top, between d1 and
+// d3, and those of q2 do not.
+const SKIP_FIRST_FOLDER = join(
+  import.meta.dirname,
+  'fixtures/skip-first-result',
+);
+
+// What Python MTEB 2.26.28 gave the fixture (its generate.py): the measures of
+// each query in MTEB's evaluation of the task with skip_first_result, by
+// MTEB's score keys, for the search of SearchEncoderWrapper in chunks of
+// corpus_chunk_size documents; and the run that MTEB scores after it drops the
+// first result of each query, in the order of MTEB's dict.
+const skipFirstExpected: {
+  readonly corpus_chunk_size: number;
+  readonly per_query: readonly [string, Readonly<Record<string, number>>][];
+  readonly scored: readonly [string, readonly [string, number][]][];
+} = JSON.parse(readFileSync(join(SKIP_FIRST_FOLDER, 'expected.json'), 'utf8'));
+
+const SKIP_FIRST_FILES = {
+  'task.ts': `import { AbsTaskRetrieval, TaskMetadata } from '${source('../index.ts')}';
+
+export class SkipFirstResultFixture extends AbsTaskRetrieval {
+  override skipFirstResult = true;
+
+  constructor() {
+    super({
+      metadata: new TaskMetadata({
+        name: 'SkipFirstResultFixture',
+        description: 'The skip_first_result fixture of @zukhruf/mteb.',
+        dataset: { path: ${JSON.stringify(SKIP_FIRST_FOLDER)}, revision: '1' },
+        type: 'Retrieval',
+        category: 't2t',
+        modalities: ['text'],
+        evalSplits: ['test'],
+        evalLangs: ['eng-Latn'],
+        mainScore: 'ndcg_at_10',
+      }),
+    });
+  }
+}
+`,
+  'provider.ts': `import { AiSdkEncoder, ModelMeta, SearchEncoderWrapper } from '${source('../index.ts')}';
+import { RetrievalProvider } from '${source('./index.ts')}';
+import { SkipFirstResultFixture } from './task.ts';
+
+// The model of generate.py: the text "9 2" is the vector [9, 2].
+const coordinates = {
+  specificationVersion: 'v4',
+  provider: 'test',
+  modelId: 'coordinates',
+  maxEmbeddingsPerCall: undefined,
+  supportsParallelCalls: true,
+  async doEmbed({ values }) {
+    return {
+      embeddings: values.map((value) => value.trim().split(/\\s+/u).map(Number)),
+      usage: { tokens: values.length },
+      warnings: [],
+    };
+  },
+};
+
+export default RetrievalProvider.of({
+  task: new SkipFirstResultFixture(),
+  model: () =>
+    new SearchEncoderWrapper(
+      new AiSdkEncoder({
+        model: coordinates,
+        modelMeta: ModelMeta.createEmpty({ name: 'test/coordinates', revision: '1', similarityFnName: 'dot' }),
+      }),
+      { corpusChunkSize: ${skipFirstExpected.corpus_chunk_size} },
+    ),
+});
+`,
+  'tests.ts': `import { retrievalTests } from '${source('./index.ts')}';
+import { SkipFirstResultFixture } from './task.ts';
+
+export default () => retrievalTests(new SkipFirstResultFixture());
+`,
+  'promptfooconfig.ts': FILES['promptfooconfig.ts'],
+};
+
+test('a promptfoo run of a task that skips the first result drops the best document of each query, of a tie the one its search lists first, as MTEB does', async (t) => {
+  // Arrange
+  await using folder = await PromptfooFolder.create({
+    files: SKIP_FIRST_FILES,
+  });
+
+  // Act
+  const summary = await folder.eval([], { signal: t.signal });
+
+  // Assert
+  assert.deepEqual(
+    new Map(
+      summary.results.map((result) => [
+        String(result.vars['queryId']),
+        result.namedScores,
+      ]),
+    ),
+    new Map(skipFirstExpected.per_query),
+  );
+});
+
+test('a provider of a task that skips the first result answers each query with the run that MTEB scores after it drops the best document, of a tie the one its search lists first', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('mteb-promptfoo-', {
+    files: SKIP_FIRST_FILES,
+  });
+  const { default: Provider }: { default: new () => RetrievalProvider } =
+    await import(pathToFileURL(join(folder.path, 'provider.ts')).href);
+  const provider = new Provider();
+
+  // Act
+  const queryIds = readFileSync(
+    join(SKIP_FIRST_FOLDER, 'queries.jsonl'),
+    'utf8',
+  )
+    .trim()
+    .split('\n')
+    .map((line) => String(JSON.parse(line)._id));
+  const answers = [];
+  for (const queryId of queryIds) {
+    const { output } = await provider.callApi('', { vars: { queryId } });
+    answers.push([queryId, JSON.parse(output)]);
+  }
+
+  // Assert
+  assert.deepEqual(
+    answers,
+    skipFirstExpected.scored.map(([queryId, documents]) => [
+      queryId,
+      documents.map(([id, score]) => ({ id, score })),
+    ]),
   );
 });

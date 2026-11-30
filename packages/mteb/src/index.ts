@@ -1,8 +1,4 @@
-export {
-  AbsTask,
-  type EvaluateTaskOptions,
-  type MTEBModels,
-} from './abstasks/abstask.ts';
+export { AbsTask, type MTEBModels } from './abstasks/abstask.ts';
 export {
   AbsTaskRetrieval,
   type RetrievalSplitData,
@@ -21,13 +17,6 @@ export {
 export { LockWarning } from './dependencies/lock-warning.ts';
 export { PeriodicSchedulerWarning } from './dependencies/periodic-scheduler-warning.ts';
 export * from './abstasks/task-metadata.ts';
-export * from './cache/result-cache.ts';
-export {
-  OVERWRITE_STRATEGIES,
-  type EvaluateOptions,
-  type OverwriteStrategy,
-  evaluate,
-} from './evaluate.ts';
 export {
   AbsEncoder,
   type InstructionTemplate,
@@ -121,30 +110,8 @@ export {
   SearchCrossEncoderWrapper,
   SearchEncoderWrapper,
 } from './models/search-wrappers.ts';
-export {
-  type AggregationFn,
-  type Cell,
-  type ColumnLabel,
-  DataFrame,
-} from './dependencies/pandas.ts';
-export {
-  type AggregatedScores,
-  BenchmarkResults,
-} from './results/benchmark-results.ts';
-export {
-  type AggregationLevel,
-  ModelResult,
-  type ToDataFrameOptions,
-} from './results/model-result.ts';
-export { type TaskError, TaskResult } from './results/task-result.ts';
-export { perQueryScores } from './significance/per-query-scores.ts';
-export {
-  type ChangeVerdict,
-  decide,
-  pairedBootstrapTest,
-} from './significance/paired-bootstrap.ts';
+export { type Cell, DataFrame } from './dependencies/pandas.ts';
 export { cosSim, dotScore } from './similarity-functions.ts';
-export { type PhaseTiming, TimingStack } from './timing.ts';
 export { ArguAna } from './tasks/retrieval/eng/argu-ana-retrieval.ts';
 export { SCIDOCS } from './tasks/retrieval/eng/scidocs-retrieval.ts';
 export * from './types/index.ts';

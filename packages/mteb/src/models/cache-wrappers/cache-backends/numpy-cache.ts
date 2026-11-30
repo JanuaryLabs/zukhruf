@@ -18,12 +18,12 @@ import { z } from 'zod';
 import { dumpsJson } from '@zukhruf/python';
 
 import { hashItem } from '../../../content-hashes.ts';
+import { toJsonData } from '../../../dependencies/json.ts';
 import {
   pythonStrRepr,
   pythonStrip,
   zipStrictMismatch,
 } from '../../../dependencies/python.ts';
-import { toJsonData } from '../../../results/json.ts';
 import type { Embeddings } from '../../../types/encoder-io.ts';
 import type { CacheBackendProtocol } from '../cache-backend-protocol.ts';
 

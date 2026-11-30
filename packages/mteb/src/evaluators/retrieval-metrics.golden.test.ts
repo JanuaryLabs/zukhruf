@@ -3,11 +3,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { RelevanceEvaluator } from '../dependencies/pytrec-eval.ts';
 import {
-  calculateRetrievalScores,
   confidenceScores,
-  makeScoreDict,
+  evaluateAbstention,
   nauc,
 } from './retrieval-metrics.ts';
 
@@ -65,45 +63,41 @@ function sameEntries(
     );
 }
 
-test('pytrec_eval measures equal those of pytrec_eval on every golden case', () => {
+test("evaluateAbstention gives the nAUCs of MTEB's score dict from pytrec_eval's measures of each query on every golden case", () => {
   for (const [index, golden] of fixture.cases.entries()) {
-    const evaluator = new RelevanceEvaluator(nested(golden.qrels), [
-      'recip_rank',
-      'P.5,1',
-      'ndcg_cut',
-      'success',
-    ]);
+    const measures = new Map(golden.all_scores);
+    const perQuery = (measure: string) =>
+      golden.run.map(([query]) => {
+        const value = new Map(measures.get(query)).get(measure);
+        if (value === undefined)
+          throw new Error(`case ${index}: ${query} has no ${measure}`);
+        return number(value);
+      });
+    const families = [
+      ['ndcg', 'ndcg_cut'],
+      ['map', 'map_cut'],
+      ['recall', 'recall'],
+      ['precision', 'P'],
+    ] as const;
 
-    const evaluation = evaluator.evaluate(nested(golden.run));
-
-    assert.deepEqual(
-      [...evaluation.keys()],
-      golden.defaults.map(([query]) => query),
-      `case ${index}`,
-    );
-    for (const [query, measures] of golden.defaults)
-      sameEntries(evaluation.get(query) ?? {}, measures);
-  }
-});
-
-test('the retrieval scores equal those of MTEB on every golden case', () => {
-  for (const [index, golden] of fixture.cases.entries()) {
-    const evaluation = calculateRetrievalScores(
+    const naucs = evaluateAbstention(
       nested(golden.run),
-      nested(golden.qrels),
-      golden.k,
+      Object.fromEntries(
+        families.flatMap(([name, measure]) =>
+          golden.k.map((k) => [`${name}_at_${k}`, perQuery(`${measure}_${k}`)]),
+        ),
+      ),
     );
 
-    const scores = makeScoreDict({ ...evaluation, taskScores: {} });
-
-    assert.deepEqual(
-      [...evaluation.allScores.keys()],
-      golden.all_scores.map(([query]) => query),
-      `case ${index}`,
+    const expected = golden.score_dict.filter(
+      ([key]) => key.startsWith('nauc_') && !key.startsWith('nauc_mrr_'),
     );
-    for (const [query, measures] of golden.all_scores)
-      sameEntries(evaluation.allScores.get(query) ?? {}, measures);
-    sameEntries(scores, golden.score_dict);
+    sameEntries(
+      Object.fromEntries(
+        Object.entries(naucs).map(([key, value]) => [key.toLowerCase(), value]),
+      ),
+      expected,
+    );
   }
 });
 

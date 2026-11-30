@@ -26,41 +26,6 @@
         "cwd": "{projectRoot}",
         "command": "node --test --no-warnings --test-timeout=600000 \"src/**/*.network.spec.ts\""
       }
-    },
-    "compare": {
-      "executor": "nx:run-commands",
-      "dependsOn": ["^build"],
-      "cache": false,
-      "options": {
-        "command": "node examples/compare-models.ts",
-        "cwd": "{projectRoot}"
-      }
-    },
-    "table": {
-      "executor": "nx:run-commands",
-      "dependsOn": ["^build"],
-      "cache": false,
-      "options": {
-        "command": "node examples/table.ts",
-        "cwd": "{projectRoot}"
-      }
-    },
-    "report": {
-      "executor": "nx:run-commands",
-      "dependsOn": ["^build"],
-      "cache": false,
-      "options": {
-        "command": "node examples/report.ts",
-        "cwd": "{projectRoot}"
-      }
-    },
-    "chart": {
-      "executor": "nx:run-commands",
-      "cache": false,
-      "options": {
-        "command": "uv run examples/chart.py",
-        "cwd": "{projectRoot}"
-      }
     }
   }
 }

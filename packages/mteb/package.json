@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/mteb",
   "version": "0.4.0",
-  "description": "A TypeScript port of the evaluation engine of MTEB (Massive Text Embedding Benchmark) 2.26.28 for the retrieval and reranking tasks, with the same scores and files as MTEB. It has the trec_eval metrics, BM25 in the languages of MTEB, hybrid search, cross-encoders, results, comparison tables, a paired bootstrap test, the result and embedding caches and the CO₂ tracker. The encoder is an AI SDK embedding model.",
+  "description": "A TypeScript port of MTEB (Massive Text Embedding Benchmark) 2.26.28 for the retrieval and reranking tasks, run on promptfoo: a promptfoo provider, tests and scorers that give MTEB's scores through @zukhruf/evals/ranking, MTEB's score dict with its nAUCs, BM25 in the languages of MTEB, hybrid search, cross-encoders, the embedding cache and codecarbon's CO₂ tracker as a promptfoo extension. The encoder is an AI SDK embedding model.",
   "license": "Apache-2.0",
   "private": true,
   "repository": {
@@ -39,12 +39,6 @@
       "types": "./dist/promptfoo/index.d.ts",
       "import": "./dist/promptfoo/index.js",
       "default": "./dist/promptfoo/index.js"
-    },
-    "./report": {
-      "@zukhruf/source": "./src/report/index.ts",
-      "types": "./dist/report/index.d.ts",
-      "import": "./dist/report/index.js",
-      "default": "./dist/report/index.js"
     }
   },
   "files": [
@@ -63,7 +57,6 @@
     "@zukhruf/evals": "*",
     "@zukhruf/process": "*",
     "@zukhruf/python": "*",
-    "@zukhruf/random": "*",
     "@zukhruf/retrieval": "*",
     "@zukhruf/statistics": "*",
     "ai": "^7.0.179",
