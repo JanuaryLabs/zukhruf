@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { appendFile, readFile, stat, writeFile } from 'node:fs/promises';
-import { type Server, type Socket, createServer } from 'node:net';
+import { type Server as NodeServer, createServer } from 'node:net';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate as nextMacrotask } from 'node:timers/promises';
@@ -9,6 +9,7 @@ import { setImmediate as nextMacrotask } from 'node:timers/promises';
 import { createClock } from '@sinonjs/fake-timers';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Server, TcpEndpoint } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError as ProcessExitError } from '@zukhruf/process';
 
@@ -17,7 +18,6 @@ import { isErrno } from './errno.ts';
 import { AuthenticationError, ExitError } from './index.ts';
 import { KeyError, RevokedError } from './knownhosts.ts';
 import { PATH } from './testing/path.ts';
-import { startSilentServer } from './testing/silent-server.ts';
 import { type SshAgent, startSshAgent } from './testing/ssh-agent.ts';
 import { hermeticLines } from './testing/ssh-config.ts';
 import { type Sshd, startSshd } from './testing/sshd.ts';
@@ -1083,14 +1083,17 @@ test(
     await using directory = await new TemporaryFiles().directory('ssh-', {
       parent: '/tmp',
     });
-    await using server = await startSilentServer();
+    const accepted = Promise.withResolvers<void>();
+    await using server = await new Server(() => accepted.resolve()).serve(
+      new TcpEndpoint(),
+    );
     const file = join(directory.path, 'ssh_config');
     await writeFile(
       file,
       [
         'Host box',
         '  HostName 127.0.0.1',
-        `  Port ${server.port}`,
+        `  Port ${server.address.port}`,
         '  ConnectTimeout 5',
         '  IdentityAgent none',
         '',
@@ -1107,7 +1110,7 @@ test(
       () => (settled = true),
       () => (settled = true),
     );
-    await server.accepted;
+    await accepted.promise;
 
     // Act
     clock.tick(4999);
@@ -1121,7 +1124,7 @@ test(
       assert.ok(Error.isError(error));
       assert.equal(
         error.message,
-        `ssh: connect to host 127.0.0.1 port ${server.port}: connection timed out during the banner exchange`,
+        `ssh: connect to host 127.0.0.1 port ${server.address.port}: connection timed out during the banner exchange`,
       );
       assert.ok(error.cause instanceof DOMException);
       assert.equal(error.cause.name, 'TimeoutError');
@@ -1205,12 +1208,6 @@ test(
   },
 );
 
-function portOf(server: Server): number {
-  const address = server.address();
-  assert.ok(address !== null && typeof address === 'object');
-  return address.port;
-}
-
 test(
   'under ControlMaster auto, a second share() of the host joins the first: the server sees one connection, and each runs a command',
   { skip: noSsh },
@@ -1268,7 +1265,7 @@ async function sharing(
 }
 
 /** A Unix socket server at `path` that answers each connection with `greeting`, or with nothing. */
-async function listenAt(path: string, greeting?: Buffer): Promise<Server> {
+async function listenAt(path: string, greeting?: Buffer): Promise<NodeServer> {
   const server = createServer((socket) => {
     socket.on('error', () => socket.destroy());
     if (greeting !== undefined) socket.write(greeting);

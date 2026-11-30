@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { access, readFile } from 'node:fs/promises';
-import { type Server, type Socket, createServer } from 'node:net';
+import type { Socket } from 'node:net';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { type Duplex, Readable, finished } from 'node:stream';
@@ -14,6 +14,8 @@ import { createClock } from '@sinonjs/fake-timers';
 
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
+import { Server, TcpEndpoint } from '@zukhruf/net';
+import { PipeEndpoint } from '@zukhruf/pipes';
 import { Command, type Process } from '@zukhruf/process';
 
 import { ControlClient, ControlMaster } from './control.ts';
@@ -64,58 +66,11 @@ async function share(sshd: Sshd): Promise<Shared> {
   };
 }
 
-interface Listener extends AsyncDisposable {
-  /** host:port on 127.0.0.1, or the socket path. */
-  readonly address: string;
-}
-
-/**
- * A server on a free port of 127.0.0.1, or on a Unix socket path, that gives
- * each connection it accepts to `accepted`. A socket of a server with
- * `allowHalfOpen` stays open after the end of its input, so it can answer, and
- * closes only when the test ends it. Disposal destroys the connections that
- * are still open: one that a failed test leaves open would keep `close()`
- * waiting.
- */
-async function listen(
-  path: string | undefined,
-  accepted: (socket: Socket) => void,
-  options: { readonly allowHalfOpen?: boolean } = {},
-): Promise<Listener> {
-  const sockets = new Set<Socket>();
-  const server = createServer(options, (socket) => {
-    sockets.add(socket);
-    socket.once('close', () => sockets.delete(socket));
-    socket.on('error', () => undefined);
-    accepted(socket);
-  });
-  if (path === undefined) server.listen(0, '127.0.0.1');
-  else server.listen(path);
-  await once(server, 'listening');
-  return {
-    address: path ?? `127.0.0.1:${portOf(server)}`,
-    async [Symbol.asyncDispose]() {
-      for (const socket of sockets) socket.destroy();
-      const closed = once(server, 'close');
-      server.close();
-      await closed;
-    },
-  };
-}
-
 /** A server that answers each connection with `reply(input)` after the client ends its input. */
 function answering(reply: (input: string) => string) {
   return (socket: Socket): void => {
     void inputOf(socket).then((input) => socket.end(reply(input)));
   };
-}
-
-function portOf(server: Server): number {
-  const address = server.address();
-  if (address === null || typeof address === 'string') {
-    throw new Error('The server listens on no TCP port.');
-  }
-  return address.port;
 }
 
 /** The input of a stream to its end. text() would destroy the stream at the end, before an answer. */
@@ -200,14 +155,14 @@ test(
     await using sshd = await startSshd();
     await using shared = await share(sshd);
     const accepted = Promise.withResolvers<Socket>();
-    await using remote = await listen(undefined, (socket) => {
+    await using remote = await new Server((socket) => {
       socket.resume();
       accepted.resolve(socket);
-    });
+    }).serve(new TcpEndpoint());
     await using client = await startClient(
       'dial',
       shared.master.path,
-      remote.address,
+      `127.0.0.1:${remote.address.port}`,
     );
     assert.deepEqual(await client.lines.next(), {
       done: false,
@@ -232,17 +187,18 @@ test(
     await using sshd = await startSshd();
     await using shared = await share(sshd);
     const running = Promise.withResolvers<Socket>();
-    await using commands = await listen(
-      join(shared.directory, 'command.sock'),
-      (socket) => {
-        socket.resume();
-        running.resolve(socket);
-      },
+    await using commands = await new Server((socket) => {
+      socket.resume();
+      running.resolve(socket);
+    }).serve(
+      new PipeEndpoint(join(shared.directory, 'command.sock'), {
+        prefix: 'ssh',
+      }),
     );
     await using client = await startClient(
       'session',
       shared.master.path,
-      commandOn(commands.address),
+      commandOn(commands.address.path),
     );
     assert.deepEqual(await client.lines.next(), {
       done: false,
@@ -266,9 +222,14 @@ test(
     // Arrange
     await using sshd = await startSshd();
     await using shared = await share(sshd);
-    await using remote = await listen(undefined, (socket) => socket.resume());
+    await using remote = await new Server((socket) => socket.resume()).serve(
+      new TcpEndpoint(),
+    );
     const lost = lossOf(shared.client);
-    const stream = await shared.control.dial('tcp', remote.address);
+    const stream = await shared.control.dial(
+      'tcp',
+      `127.0.0.1:${remote.address.port}`,
+    );
     const failed = new Promise<unknown>((resolve) =>
       finished(stream, (error) => resolve(error)),
     );
@@ -322,11 +283,14 @@ test(
     await using sshd = await startSshd();
     await using shared = await share(sshd);
     const accepted = Promise.withResolvers<Socket>();
-    await using remote = await listen(undefined, (socket) => {
+    await using remote = await new Server((socket) => {
       socket.resume();
       accepted.resolve(socket);
-    });
-    const stream = await shared.control.dial('tcp', remote.address);
+    }).serve(new TcpEndpoint());
+    const stream = await shared.control.dial(
+      'tcp',
+      `127.0.0.1:${remote.address.port}`,
+    );
     stream.on('error', () => undefined).resume();
     const dialed = await untilAborted(accepted.promise, t.signal);
     const closed = once(dialed, 'close', { signal: t.signal });
@@ -374,8 +338,8 @@ test(
     // Arrange
     await using sshd = await startSshd();
     await using shared = await share(sshd);
-    const closed = await listen(undefined, () => undefined);
-    const address = closed.address;
+    const closed = await new Server(() => undefined).serve(new TcpEndpoint());
+    const address = `127.0.0.1:${closed.address.port}`;
     await closed[Symbol.asyncDispose]();
 
     const direct = await shared.client.dial('tcp', address).then(
@@ -679,14 +643,16 @@ test(
     // Arrange
     await using sshd = await startSshd();
     await using shared = await share(sshd);
-    await using remote = await listen(
-      undefined,
+    await using remote = await new Server(
       answering((input) => `got ${input}`),
       { allowHalfOpen: true },
-    );
+    ).serve(new TcpEndpoint());
 
     // Act
-    const stream = await shared.control.dial('tcp', remote.address);
+    const stream = await shared.control.dial(
+      'tcp',
+      `127.0.0.1:${remote.address.port}`,
+    );
 
     // Assert
     assert.equal(await exchange(stream, 'ping'), 'got ping');
@@ -700,14 +666,17 @@ test(
     // Arrange
     await using sshd = await startSshd();
     await using shared = await share(sshd);
-    await using remote = await listen(
-      join(shared.directory, 'remote.sock'),
+    await using remote = await new Server(
       answering((input) => `got ${input}`),
       { allowHalfOpen: true },
+    ).serve(
+      new PipeEndpoint(join(shared.directory, 'remote.sock'), {
+        prefix: 'ssh',
+      }),
     );
 
     // Act
-    const stream = await shared.control.dial('unix', remote.address);
+    const stream = await shared.control.dial('unix', remote.address.path);
 
     // Assert
     assert.equal(await exchange(stream, 'ping'), 'got ping');
@@ -722,15 +691,17 @@ test(
     await using sshd = await startSshd();
     await using shared = await share(sshd);
     const remoteEnded = Promise.withResolvers<Socket>();
-    await using remote = await listen(
-      undefined,
+    await using remote = await new Server(
       (socket) => {
         socket.resume();
         socket.once('end', () => remoteEnded.resolve(socket));
       },
       { allowHalfOpen: true },
+    ).serve(new TcpEndpoint());
+    const stream = await shared.control.dial(
+      'tcp',
+      `127.0.0.1:${remote.address.port}`,
     );
-    const stream = await shared.control.dial('tcp', remote.address);
 
     // Act
     stream.end();
@@ -750,15 +721,17 @@ test(
     await using sshd = await startSshd();
     await using shared = await share(sshd);
     const received = Promise.withResolvers<string>();
-    await using remote = await listen(
-      undefined,
+    await using remote = await new Server(
       (socket) => {
         socket.end('remote ended');
         void inputOf(socket).then(received.resolve);
       },
       { allowHalfOpen: true },
+    ).serve(new TcpEndpoint());
+    const stream = await shared.control.dial(
+      'tcp',
+      `127.0.0.1:${remote.address.port}`,
     );
-    const stream = await shared.control.dial('tcp', remote.address);
 
     // Act
     const read = await inputOf(stream);
@@ -778,11 +751,14 @@ test(
     await using sshd = await startSshd();
     await using shared = await share(sshd);
     const accepted = Promise.withResolvers<Socket>();
-    await using remote = await listen(undefined, (socket) => {
+    await using remote = await new Server((socket) => {
       socket.resume();
       accepted.resolve(socket);
-    });
-    const stream = await shared.control.dial('tcp', remote.address);
+    }).serve(new TcpEndpoint());
+    const stream = await shared.control.dial(
+      'tcp',
+      `127.0.0.1:${remote.address.port}`,
+    );
     const dialed = await untilAborted(accepted.promise, t.signal);
     const closed = once(dialed, 'close', { signal: t.signal });
 
@@ -801,15 +777,17 @@ test(
     // Arrange
     await using sshd = await startSshd();
     await using shared = await share(sshd);
-    await using remote = await listen(
-      undefined,
+    await using remote = await new Server(
       answering((input) => `got ${input}`),
       { allowHalfOpen: true },
-    );
+    ).serve(new TcpEndpoint());
     const other = new ControlClient(shared.master.path);
-    const first = await shared.control.dial('tcp', remote.address);
-    const second = await other.dial('tcp', remote.address);
-    const third = await other.dial('tcp', remote.address);
+    const first = await shared.control.dial(
+      'tcp',
+      `127.0.0.1:${remote.address.port}`,
+    );
+    const second = await other.dial('tcp', `127.0.0.1:${remote.address.port}`);
+    const third = await other.dial('tcp', `127.0.0.1:${remote.address.port}`);
 
     // Act
     third.destroy();
@@ -831,15 +809,16 @@ test(
     await using sshd = await startSshd();
     await using shared = await share(sshd);
     const running = Promise.withResolvers<Socket>();
-    await using commands = await listen(
-      join(shared.directory, 'command.sock'),
-      (socket) => {
-        socket.resume();
-        running.resolve(socket);
-      },
+    await using commands = await new Server((socket) => {
+      socket.resume();
+      running.resolve(socket);
+    }).serve(
+      new PipeEndpoint(join(shared.directory, 'command.sock'), {
+        prefix: 'ssh',
+      }),
     );
     const session = shared.control.newSession();
-    await session.start(commandOn(commands.address));
+    await session.start(commandOn(commands.address.path));
     const command = await untilAborted(running.promise, t.signal);
     const ended = once(command, 'close', { signal: t.signal });
 
@@ -868,15 +847,17 @@ test(
     // the client reads nothing.
     const download = randomBytes(1024 * 1024);
     const received = Promise.withResolvers<Buffer>();
-    await using remote = await listen(
-      undefined,
+    await using remote = await new Server(
       (socket) => {
         socket.end(download);
         void bytesOf(socket).then(received.resolve);
       },
       { allowHalfOpen: true },
+    ).serve(new TcpEndpoint());
+    const stream = await shared.control.dial(
+      'tcp',
+      `127.0.0.1:${remote.address.port}`,
     );
-    const stream = await shared.control.dial('tcp', remote.address);
 
     // Act: the download comes in while the upload goes out, and the client
     // reads it only after the remote has the whole upload.

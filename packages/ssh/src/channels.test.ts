@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
-import { type Server, type Socket, connect, createServer } from 'node:net';
+import { type Socket, connect } from 'node:net';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { type Duplex, finished } from 'node:stream';
@@ -12,6 +12,8 @@ import { test } from 'node:test';
 import { createClock } from '@sinonjs/fake-timers';
 
 import { isErrno } from '@zukhruf/fs';
+import { type Endpoint, Server, type Serving, TcpEndpoint } from '@zukhruf/net';
+import { PipeEndpoint } from '@zukhruf/pipes';
 
 import { Client, OpenChannelError, PrivateKey } from './index.ts';
 import { dial } from './testing/dial.ts';
@@ -20,16 +22,16 @@ import { type Sshd, startSshd } from './testing/sshd.ts';
 const noSshd = process.platform === 'win32' ? 'Windows has no sshd' : false;
 
 /** A server that answers each connection with `reply(input)` after the client ends its input. */
-async function listenOnce(
-  path: string | { readonly port: 0; readonly host: '127.0.0.1' },
+function listenOnce<A>(
+  endpoint: Endpoint<A>,
   reply: (input: string) => string,
-): Promise<Server> {
-  const server = createServer({ allowHalfOpen: true }, (socket) => {
-    void inputOf(socket).then((input) => socket.end(reply(input)));
-  });
-  server.listen(path);
-  await once(server, 'listening');
-  return server;
+): Promise<Serving<A>> {
+  return new Server(
+    (socket) => {
+      void inputOf(socket).then((input) => socket.end(reply(input)));
+    },
+    { allowHalfOpen: true },
+  ).serve(endpoint);
 }
 
 /** The input of a stream to its end. text() would destroy the stream at the end, before an answer. */
@@ -39,14 +41,6 @@ async function inputOf(stream: Duplex): Promise<string> {
     input += String(chunk);
   }
   return input;
-}
-
-function portOf(server: Server): number {
-  const address = server.address();
-  if (address === null || typeof address === 'string') {
-    throw new Error('The server listens on no TCP port.');
-  }
-  return address.port;
 }
 
 async function exchange(stream: Duplex, input: string): Promise<string> {
@@ -62,12 +56,12 @@ test(
     await using sshd = await startSshd();
     await using client = await dial(sshd);
     await using server = await listenOnce(
-      { port: 0, host: '127.0.0.1' },
+      new TcpEndpoint(),
       (input) => `got ${input}`,
     );
 
     // Act
-    const stream = await client.dial('tcp', `127.0.0.1:${portOf(server)}`);
+    const stream = await client.dial('tcp', `127.0.0.1:${server.address.port}`);
 
     // Assert
     assert.equal(await exchange(stream, 'ping'), 'got ping');
@@ -82,7 +76,10 @@ test(
     await using sshd = await startSshd();
     await using client = await dial(sshd);
     const path = join(sshd.directory, 'remote.sock');
-    await using _server = await listenOnce(path, (input) => `got ${input}`);
+    await using _server = await listenOnce(
+      new PipeEndpoint(path, { prefix: 'ssh' }),
+      (input) => `got ${input}`,
+    );
 
     // Act
     const stream = await client.dial('unix', path);
@@ -99,8 +96,8 @@ test(
     // Arrange
     await using sshd = await startSshd();
     await using client = await dial(sshd);
-    const closed = await listenOnce({ port: 0, host: '127.0.0.1' }, () => '');
-    const port = portOf(closed);
+    const closed = await listenOnce(new TcpEndpoint(), () => '');
+    const port = closed.address.port;
     await closed[Symbol.asyncDispose]();
 
     // Act
@@ -125,13 +122,10 @@ test(
     // Arrange
     await using sshd = await startSshd({ config: ['AllowTcpForwarding no'] });
     await using client = await dial(sshd);
-    await using server = await listenOnce(
-      { port: 0, host: '127.0.0.1' },
-      () => '',
-    );
+    await using server = await listenOnce(new TcpEndpoint(), () => '');
 
     // Act
-    const dialed = client.dial('tcp', `127.0.0.1:${portOf(server)}`);
+    const dialed = client.dial('tcp', `127.0.0.1:${server.address.port}`);
 
     // Assert
     await assert.rejects(dialed, (error) => {
@@ -163,7 +157,10 @@ test(
     });
     await using client = await dial(sshd);
     const path = join(sshd.directory, 'remote.sock');
-    await using _server = await listenOnce(path, () => '');
+    await using _server = await listenOnce(
+      new PipeEndpoint(path, { prefix: 'ssh' }),
+      () => '',
+    );
 
     // Act
     const dialed = client.dial('unix', path);
@@ -187,14 +184,11 @@ test(
     // Arrange
     await using sshd = await startSshd();
     await using client = await dial(sshd);
-    await using server = await listenOnce(
-      { port: 0, host: '127.0.0.1' },
-      () => '',
-    );
+    await using server = await listenOnce(new TcpEndpoint(), () => '');
     const reason = new Error('the caller gave up');
 
     // Act
-    const dialed = client.dial('tcp', `127.0.0.1:${portOf(server)}`, {
+    const dialed = client.dial('tcp', `127.0.0.1:${server.address.port}`, {
       signal: AbortSignal.abort(reason),
     });
 
@@ -211,13 +205,14 @@ test(
     await using sshd = await startSshd();
     await using client = await dial(sshd);
     const remoteEnded = Promise.withResolvers<Socket>();
-    await using server = createServer({ allowHalfOpen: true }, (socket) => {
-      socket.resume();
-      socket.once('end', () => remoteEnded.resolve(socket));
-    });
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const stream = await client.dial('tcp', `127.0.0.1:${portOf(server)}`);
+    await using server = await new Server(
+      (socket) => {
+        socket.resume();
+        socket.once('end', () => remoteEnded.resolve(socket));
+      },
+      { allowHalfOpen: true },
+    ).serve(new TcpEndpoint());
+    const stream = await client.dial('tcp', `127.0.0.1:${server.address.port}`);
 
     // Act
     stream.end();
@@ -238,15 +233,12 @@ test(
     await using client = await dial(sshd);
     const remoteClosed = Promise.withResolvers<void>();
     const accepted = Promise.withResolvers<void>();
-    await using server = createServer((socket) => {
+    await using server = await new Server((socket) => {
       socket.resume();
-      socket.on('error', () => undefined);
       socket.once('close', () => remoteClosed.resolve());
       accepted.resolve();
-    });
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const stream = await client.dial('tcp', `127.0.0.1:${portOf(server)}`);
+    }).serve(new TcpEndpoint());
+    const stream = await client.dial('tcp', `127.0.0.1:${server.address.port}`);
     await accepted.promise;
 
     // Act
@@ -265,14 +257,14 @@ test(
     // Arrange
     await using sshd = await startSshd();
     await using client = await dial(sshd);
-    await using server = createServer((socket) => socket.resume());
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
+    await using server = await new Server((socket) => socket.resume()).serve(
+      new TcpEndpoint(),
+    );
     const ended = client.wait().then(
       () => assert.fail('the connection ended with no error'),
       (error: unknown) => error,
     );
-    const stream = await client.dial('tcp', `127.0.0.1:${portOf(server)}`);
+    const stream = await client.dial('tcp', `127.0.0.1:${server.address.port}`);
     const failed = new Promise<unknown>((resolve) =>
       finished(stream, (error) => resolve(error)),
     );
@@ -298,13 +290,10 @@ test(
     // ssh2 sends no more than the window of sshd's direct-tcpip channel (2 MB,
     // CHAN_TCP_WINDOW_DEFAULT in OpenSSH's channels.h), so by then a write of
     // 10 MB waits for window.
-    await using server = createServer((socket) => {
-      socket.on('error', () => undefined);
+    await using server = await new Server((socket) => {
       socket.once('data', () => socket.destroy());
-    });
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const stream = await client.dial('tcp', `127.0.0.1:${portOf(server)}`);
+    }).serve(new TcpEndpoint());
+    const stream = await client.dial('tcp', `127.0.0.1:${server.address.port}`);
     const streamEnded = new Promise<unknown>((resolve) =>
       finished(stream, (error) => resolve(error)),
     );
@@ -331,12 +320,12 @@ test(
     await using sshd = await startSshd();
     await using client = await dial(sshd);
     await using remote = await listenOnce(
-      { port: 0, host: '127.0.0.1' },
+      new TcpEndpoint(),
       (input) => `remote got ${input}`,
     );
     const carry = async (socket: Socket): Promise<void> => {
       const stream = await client
-        .dial('tcp', `127.0.0.1:${portOf(remote)}`)
+        .dial('tcp', `127.0.0.1:${remote.address.port}`)
         .catch((error: unknown) => {
           // The server refused the channel, for example because nothing listens there.
           if (error instanceof OpenChannelError) return undefined;
@@ -348,14 +337,15 @@ test(
         pipeline(stream, socket),
       ]);
     };
-    await using forward = createServer({ allowHalfOpen: true }, (socket) => {
-      void carry(socket);
-    });
-    forward.listen(0, '127.0.0.1');
-    await once(forward, 'listening');
+    await using forward = await new Server(
+      (socket) => {
+        void carry(socket);
+      },
+      { allowHalfOpen: true },
+    ).serve(new TcpEndpoint());
 
     // Act
-    const local = connect(portOf(forward), '127.0.0.1');
+    const local = connect(forward.address.port, '127.0.0.1');
 
     // Assert
     assert.equal(await exchange(local, 'ping'), 'remote got ping');

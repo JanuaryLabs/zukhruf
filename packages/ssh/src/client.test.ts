@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { appendFile, readFile } from 'node:fs/promises';
-import { type Server, type Socket, connect, createServer } from 'node:net';
+import { connect } from 'node:net';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -9,6 +9,7 @@ import { setImmediate as nextMacrotask } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
+import { Server, TcpEndpoint } from '@zukhruf/net';
 import { Command, ExitError } from '@zukhruf/process';
 
 import {
@@ -18,7 +19,6 @@ import {
   PrivateKey,
   PublicKey,
 } from './index.ts';
-import { startSilentServer } from './testing/silent-server.ts';
 import { startSshd } from './testing/sshd.ts';
 
 const noSshd = process.platform === 'win32' ? 'Windows has no sshd' : false;
@@ -225,18 +225,15 @@ test(
   },
 );
 
-function portOf(server: Server): number {
-  const address = server.address();
-  assert.ok(address !== null && typeof address === 'object');
-  return address.port;
-}
-
 test('connectTimeout, when it passes on the clock of the config and not before, rejects a dial that got no banner with an error that names the host, the port and the banner exchange, whose cause is the TimeoutError', async () => {
   // Arrange
-  await using server = await startSilentServer();
+  const accepted = Promise.withResolvers<void>();
+  await using server = await new Server(() => accepted.resolve()).serve(
+    new TcpEndpoint(),
+  );
   const clock = createClock();
   let settled = false;
-  const dial = Client.dial(`127.0.0.1:${server.port}`, {
+  const dial = Client.dial(`127.0.0.1:${server.address.port}`, {
     user: 'nobody',
     auth: [],
     hostKey: () => undefined,
@@ -247,7 +244,7 @@ test('connectTimeout, when it passes on the clock of the config and not before, 
     () => (settled = true),
     () => (settled = true),
   );
-  await server.accepted;
+  await accepted.promise;
 
   // Act
   clock.tick(4999);
@@ -261,7 +258,7 @@ test('connectTimeout, when it passes on the clock of the config and not before, 
     assert.ok(Error.isError(error));
     assert.equal(
       error.message,
-      `ssh: connect to host 127.0.0.1 port ${server.port}: connection timed out during the banner exchange`,
+      `ssh: connect to host 127.0.0.1 port ${server.address.port}: connection timed out during the banner exchange`,
     );
     assert.ok(error.cause instanceof DOMException);
     assert.equal(error.cause.name, 'TimeoutError');
@@ -271,9 +268,11 @@ test('connectTimeout, when it passes on the clock of the config and not before, 
 
 test('connectTimeout that passes before the TCP connect ends rejects the dial with an error that names the host, the port and the TCP connect, whose cause is the TimeoutError', async () => {
   // Arrange
-  await using server = await startSilentServer();
+  await using server = await new Server(() => undefined).serve(
+    new TcpEndpoint(),
+  );
   const clock = createClock();
-  const dial = Client.dial(`127.0.0.1:${server.port}`, {
+  const dial = Client.dial(`127.0.0.1:${server.address.port}`, {
     user: 'nobody',
     auth: [],
     hostKey: () => undefined,
@@ -289,7 +288,7 @@ test('connectTimeout that passes before the TCP connect ends rejects the dial wi
     assert.ok(Error.isError(error));
     assert.equal(
       error.message,
-      `ssh: connect to host 127.0.0.1 port ${server.port}: connection timed out during the TCP connect`,
+      `ssh: connect to host 127.0.0.1 port ${server.address.port}: connection timed out during the TCP connect`,
     );
     assert.ok(error.cause instanceof DOMException);
     assert.equal(error.cause.name, 'TimeoutError');
@@ -299,10 +298,8 @@ test('connectTimeout that passes before the TCP connect ends rejects the dial wi
 
 test('connectTimeout that passes after the banner of the server rejects the dial with an error that names the host, the port and the key exchange', async () => {
   // Arrange
-  const sockets = new Set<Socket>();
   const kexInit = Promise.withResolvers<void>();
-  const server = createServer((socket) => {
-    sockets.add(socket);
+  await using server = await new Server((socket) => {
     let received = '';
     socket.on('data', (chunk: Buffer) => {
       received += chunk.toString('latin1');
@@ -310,49 +307,44 @@ test('connectTimeout that passes after the banner of the server rejects the dial
       if (banner !== -1 && received.length > banner + 2) kexInit.resolve();
     });
     socket.write('SSH-2.0-OpenSSH_9.9\r\n');
+  }).serve(new TcpEndpoint());
+  const clock = createClock();
+  const dial = Client.dial(`127.0.0.1:${server.address.port}`, {
+    user: 'nobody',
+    auth: [],
+    hostKey: () => undefined,
+    clock,
+    connectTimeout: 5000,
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  try {
-    const clock = createClock();
-    const dial = Client.dial(`127.0.0.1:${portOf(server)}`, {
-      user: 'nobody',
-      auth: [],
-      hostKey: () => undefined,
-      clock,
-      connectTimeout: 5000,
-    });
-    dial.catch(() => undefined);
-    await kexInit.promise;
+  dial.catch(() => undefined);
+  await kexInit.promise;
 
-    // Act
-    clock.tick(5000);
+  // Act
+  clock.tick(5000);
 
-    // Assert
-    await assert.rejects(dial, (error) => {
-      assert.ok(Error.isError(error));
-      assert.equal(
-        error.message,
-        `ssh: connect to host 127.0.0.1 port ${portOf(server)}: connection timed out during the key exchange`,
-      );
-      assert.ok(error.cause instanceof DOMException);
-      assert.equal(error.cause.name, 'TimeoutError');
-      return true;
-    });
-  } finally {
-    for (const socket of sockets) socket.destroy();
-    server.close();
-    await once(server, 'close');
-  }
+  // Assert
+  await assert.rejects(dial, (error) => {
+    assert.ok(Error.isError(error));
+    assert.equal(
+      error.message,
+      `ssh: connect to host 127.0.0.1 port ${server.address.port}: connection timed out during the key exchange`,
+    );
+    assert.ok(error.cause instanceof DOMException);
+    assert.equal(error.cause.name, 'TimeoutError');
+    return true;
+  });
 });
 
 test('with a connectTimeout, a signal that aborts first rejects the dial with its own reason', async () => {
   // Arrange
-  await using server = await startSilentServer();
+  const accepted = Promise.withResolvers<void>();
+  await using server = await new Server(() => accepted.resolve()).serve(
+    new TcpEndpoint(),
+  );
   const controller = new AbortController();
   const reason = new Error('stop');
   const dial = Client.dial(
-    `127.0.0.1:${server.port}`,
+    `127.0.0.1:${server.address.port}`,
     {
       user: 'nobody',
       auth: [],
@@ -362,7 +354,7 @@ test('with a connectTimeout, a signal that aborts first rejects the dial with it
     },
     { signal: controller.signal },
   );
-  await server.accepted;
+  await accepted.promise;
 
   // Act
   controller.abort(reason);
@@ -373,11 +365,14 @@ test('with a connectTimeout, a signal that aborts first rejects the dial with it
 
 test('a signal that aborts during the handshake rejects the dial with its reason', async () => {
   // Arrange
-  await using server = await startSilentServer();
+  const accepted = Promise.withResolvers<void>();
+  await using server = await new Server(() => accepted.resolve()).serve(
+    new TcpEndpoint(),
+  );
   const controller = new AbortController();
   const reason = new Error('stop');
   const dial = Client.dial(
-    `127.0.0.1:${server.port}`,
+    `127.0.0.1:${server.address.port}`,
     {
       user: 'nobody',
       auth: [],
@@ -386,7 +381,7 @@ test('a signal that aborts during the handshake rejects the dial with its reason
     },
     { signal: controller.signal },
   );
-  await server.accepted;
+  await accepted.promise;
 
   // Act
   controller.abort(reason);
@@ -417,12 +412,9 @@ test('a signal that has aborted rejects the dial with its reason', async () => {
 
 test('a refused TCP connect rejects the dial with the error of Node.js and its code', async () => {
   // Arrange
-  const server = createServer();
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const port = portOf(server);
-  server.close();
-  await once(server, 'close');
+  const server = await new Server(() => undefined).serve(new TcpEndpoint());
+  const port = server.address.port;
+  await server.close();
 
   // Act
   const dial = Client.dial(`127.0.0.1:${port}`, {
@@ -613,12 +605,15 @@ test(
 
 test('hostKeyAlgorithms that name no algorithm of the client reject the dial before a connect, instead of offering every algorithm', async () => {
   // Arrange
-  await using server = await startSilentServer();
+  const accepted = Promise.withResolvers<void>();
+  await using server = await new Server(() => accepted.resolve()).serve(
+    new TcpEndpoint(),
+  );
   let connected = false;
-  void server.accepted.then(() => (connected = true));
+  void accepted.promise.then(() => (connected = true));
 
   // Act
-  const dial = Client.dial(`127.0.0.1:${server.port}`, {
+  const dial = Client.dial(`127.0.0.1:${server.address.port}`, {
     user: 'nobody',
     auth: [],
     hostKey: () => undefined,

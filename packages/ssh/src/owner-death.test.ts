@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { type Server, type Socket, createServer } from 'node:net';
+import type { Socket } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { untilAborted } from '@zukhruf/async';
 import { isErrno } from '@zukhruf/fs';
+import { Server, TcpEndpoint } from '@zukhruf/net';
+import { PipeEndpoint } from '@zukhruf/pipes';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { type Sshd, startSshd } from './testing/sshd.ts';
@@ -59,51 +61,6 @@ async function startOwner(
   return owner;
 }
 
-interface Listener extends AsyncDisposable {
-  /** host:port on 127.0.0.1, or the socket path. */
-  readonly address: string;
-}
-
-/**
- * A server on a free port of 127.0.0.1, or on a Unix socket path, that gives
- * each connection it accepts to `accepted`. Disposal destroys the connections
- * that are still open: one that a failed test leaves open would keep
- * `close()` waiting.
- */
-async function listen(
-  path: string | undefined,
-  accepted: (socket: Socket) => void = () => undefined,
-): Promise<Listener> {
-  const sockets = new Set<Socket>();
-  const server = createServer((socket) => {
-    sockets.add(socket);
-    socket.once('close', () => sockets.delete(socket));
-    socket.on('error', () => undefined);
-    socket.resume();
-    accepted(socket);
-  });
-  if (path === undefined) server.listen(0, '127.0.0.1');
-  else server.listen(path);
-  await once(server, 'listening');
-  return {
-    address: path ?? `127.0.0.1:${portOf(server)}`,
-    async [Symbol.asyncDispose]() {
-      for (const socket of sockets) socket.destroy();
-      const closed = once(server, 'close');
-      server.close();
-      await closed;
-    },
-  };
-}
-
-function portOf(server: Server): number {
-  const address = server.address();
-  if (address === null || typeof address === 'string') {
-    throw new Error('The server listens on no TCP port.');
-  }
-  return address.port;
-}
-
 /**
  * A command that writes nothing, holds a connection to the Unix socket `path`
  * while it runs, and ends when sshd closes its stdin.
@@ -154,8 +111,14 @@ test(
   async () => {
     // Arrange
     await using sshd = await startSshd();
-    await using remote = await listen(undefined);
-    await using owner = await startOwner(sshd, remote.address, silentCommand);
+    await using remote = await new Server((socket) => socket.resume()).serve(
+      new TcpEndpoint(),
+    );
+    await using owner = await startOwner(
+      sshd,
+      `127.0.0.1:${remote.address.port}`,
+      silentCommand,
+    );
 
     // Act
     const descendants = await descendantsOf(owner.pid);
@@ -178,10 +141,15 @@ test(
     // Arrange
     await using sshd = await startSshd();
     const accepted = Promise.withResolvers<Socket>();
-    await using server = await listen(undefined, (socket) =>
-      accepted.resolve(socket),
+    await using server = await new Server((socket) => {
+      socket.resume();
+      accepted.resolve(socket);
+    }).serve(new TcpEndpoint());
+    await using owner = await startOwner(
+      sshd,
+      `127.0.0.1:${server.address.port}`,
+      silentCommand,
     );
-    await using owner = await startOwner(sshd, server.address, silentCommand);
     const dialed = await untilAborted(accepted.promise, t.signal);
     const closed = once(dialed, 'close', { signal: t.signal });
 
@@ -199,16 +167,20 @@ test(
   async (t) => {
     // Arrange
     await using sshd = await startSshd();
-    await using remote = await listen(undefined);
+    await using remote = await new Server((socket) => socket.resume()).serve(
+      new TcpEndpoint(),
+    );
     const running = Promise.withResolvers<Socket>();
-    await using commands = await listen(
-      join(sshd.directory, 'command.sock'),
-      (socket) => running.resolve(socket),
+    await using commands = await new Server((socket) => {
+      socket.resume();
+      running.resolve(socket);
+    }).serve(
+      new PipeEndpoint(join(sshd.directory, 'command.sock'), { prefix: 'ssh' }),
     );
     await using owner = await startOwner(
       sshd,
-      remote.address,
-      commandOn(commands.address),
+      `127.0.0.1:${remote.address.port}`,
+      commandOn(commands.address.path),
     );
     const command = await untilAborted(running.promise, t.signal);
     const ended = once(command, 'close', { signal: t.signal });

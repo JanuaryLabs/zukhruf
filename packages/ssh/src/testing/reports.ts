@@ -1,8 +1,9 @@
 import { once } from 'node:events';
-import { type Server, type Socket, createServer } from 'node:net';
+import type { Socket } from 'node:net';
 
 import { untilAborted } from '@zukhruf/async';
 import { isErrno } from '@zukhruf/fs';
+import { Server, TcpEndpoint } from '@zukhruf/net';
 
 /** A TCP port on 127.0.0.1 where a command of a test reports its pid on its first line, and more lines after it. */
 export interface Reports extends AsyncDisposable {
@@ -16,20 +17,14 @@ export interface Reports extends AsyncDisposable {
 /** Starts a report port. Disposal kills the reported command if it still runs, and destroys the connections. */
 export async function startReports(): Promise<Reports> {
   const connected = Promise.withResolvers<Socket>();
-  const sockets = new Set<Socket>();
   let received = '';
-  const server = createServer((socket) => {
-    sockets.add(socket);
+  const serving = await new Server((socket) => {
     socket.setEncoding('utf8');
     socket.on('data', (chunk: string) => (received += chunk));
-    // The connection of a command that a test kills resets.
-    socket.on('error', () => undefined);
     connected.resolve(socket);
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
+  }).serve(new TcpEndpoint());
   return {
-    port: portOf(server),
+    port: serving.address.port,
     async pid(signal) {
       const socket = await untilAborted(connected.promise, signal);
       while (!received.includes('\n')) await once(socket, 'data', { signal });
@@ -42,10 +37,7 @@ export async function startReports(): Promise<Reports> {
     },
     async [Symbol.asyncDispose]() {
       if (received.includes('\n')) kill(Number(received.split('\n')[0]));
-      for (const socket of sockets) socket.destroy();
-      const closed = once(server, 'close');
-      server.close();
-      await closed;
+      await serving.close();
     },
   };
 }
@@ -57,12 +49,4 @@ function kill(pid: number): void {
     // It has exited.
     if (!isErrno(error, 'ESRCH')) throw error;
   }
-}
-
-function portOf(server: Server): number {
-  const address = server.address();
-  if (address === null || typeof address === 'string') {
-    throw new Error('The server listens on no TCP port.');
-  }
-  return address.port;
 }
