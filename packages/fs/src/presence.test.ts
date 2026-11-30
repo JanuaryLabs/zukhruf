@@ -5,12 +5,13 @@ import { chmod, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { text } from 'node:stream/consumers';
-import { describe, test } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
 
-import { DeniedError } from '@zukhruf/sqlite-open';
+import { describe, test } from '@zukhruf/parameterized-test';
+import { DeniedError, open } from '@zukhruf/sqlite-open';
 
+import { FileLock } from './file-lock.ts';
 import { Presence } from './presence.ts';
 import { TemporaryFiles } from './temporary-files.ts';
 
@@ -240,6 +241,31 @@ async function startEndlessCheck(path: string) {
   }
   return stop;
 }
+
+/**
+ * Holders that keep the lock of a presence file for a moment, in this
+ * process: a check reads the file in a transaction, and a deleter holds the
+ * exclusive lock while it deletes the file.
+ */
+const momentaryHolders = [
+  {
+    name: 'a check',
+    hold: (path: string): Disposable => {
+      const reader = open(path, { readOnly: true, timeout: 0 });
+      reader.exec('BEGIN');
+      reader.prepare('SELECT count(*) FROM sqlite_schema').get();
+      return { [Symbol.dispose]: () => reader.close() };
+    },
+  },
+  {
+    name: 'a deleter',
+    hold: (path: string): Disposable => {
+      const lock = FileLock.open(path);
+      assert.equal(lock.tryLock(), true, 'The deleter must get the lock');
+      return lock;
+    },
+  },
+];
 
 describe('Presence', () => {
   test('a check tells an owner that runs from one that was killed and from a file that is missing, and creates no file', async () => {
@@ -479,6 +505,106 @@ describe('Presence', () => {
       message: `The presence ${JSON.stringify(path)} has ended, but other processes checked it without a pause for 1 second, so its file stays.`,
     });
     assert.deepEqual(await readdir(directory.path), ['0.presence']);
+  });
+
+  void test.each(momentaryHolders, ({ name, hold }) =>
+    test(`open waits while ${name} holds the file for a moment, and gets the presence once it lets go`, async () => {
+      // Arrange
+      await using directory = await new TemporaryFiles().directory(
+        'zukhruf-fs-',
+      );
+      const [path] = endedPresences(directory.path, 1);
+      assert.ok(path);
+      using holder = new DisposableStack();
+      holder.use(hold(path));
+      const released = setTimeout(() => holder.dispose(), 100);
+      try {
+        // Act
+        using opened = await Presence.open(path, { clock: globalThis });
+
+        // Assert
+        assert.ok(opened, 'A holder for a moment must not keep the presence');
+        assert.equal(
+          await inAnotherProcess(`Presence.check(${JSON.stringify(path)})`),
+          'present',
+        );
+      } finally {
+        clearTimeout(released);
+      }
+    }),
+  );
+
+  test('open of a presence that an owner in another process holds resolves undefined after 1 second, not before, and the owner keeps it', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
+    const path = join(directory.path, 'owner.presence');
+    const owner = await startOwner(path);
+    try {
+      const clock = createClock();
+      let settled = false;
+      const opening = Presence.open(path, { clock });
+      opening.then(
+        () => (settled = true),
+        () => (settled = true),
+      );
+
+      // Act
+      while (clock.now < 1000 && !settled) await clock.tickAsync(5);
+      const settledBeforeOneSecond = settled;
+      await clock.tickAsync(100);
+
+      // Assert
+      assert.equal(
+        settledBeforeOneSecond,
+        false,
+        `open must wait for 1 second before it names an owner; it settled at ${clock.now} ms`,
+      );
+      assert.equal(
+        settled,
+        true,
+        'open must settle within 100 ms after 1 second',
+      );
+      assert.equal(await opening, undefined);
+      assert.equal(Presence.check(path), 'present');
+    } finally {
+      owner.kill();
+    }
+  });
+
+  test('open of a presence that another process checks without a pause gives up after 1 second with its error, not before and not much later', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
+    const [path] = endedPresences(directory.path, 1);
+    assert.ok(path);
+    await using _check = await startEndlessCheck(path);
+    const clock = createClock();
+    let settled = false;
+    const opening = Presence.open(path, { clock });
+    opening.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+
+    // Act
+    while (clock.now < 1000 && !settled) await clock.tickAsync(5);
+    const settledBeforeOneSecond = settled;
+    await clock.tickAsync(100);
+
+    // Assert
+    assert.equal(
+      settledBeforeOneSecond,
+      false,
+      `open must wait out checks for 1 second; it settled at ${clock.now} ms`,
+    );
+    assert.equal(
+      settled,
+      true,
+      'open must give up within 100 ms after 1 second',
+    );
+    await assert.rejects(opening, {
+      message: `The presence ${JSON.stringify(path)} is free, but other processes checked it without a pause for 1 second, so it cannot be opened.`,
+    });
+    assert.equal(Presence.check(path), 'ended');
   });
 
   test(

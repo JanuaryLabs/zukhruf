@@ -46,7 +46,7 @@ export class LockFileStore extends FileLockStore {
 
     await using claiming = new AsyncDisposableStack();
     const presence = claiming.adopt(
-      CallerPresence.claim(path, me, this.clock),
+      await CallerPresence.claim(path, me, this.clock),
       (claimed) => claimed.withdraw(),
     );
     if (!(await createExclusive(path, me.serialize(), { clock: this.clock })))

@@ -50,6 +50,34 @@ export class Presence implements Disposable {
   }
 
   /**
+   * Opens the file at `path` as `tryOpen` does, and waits out another handle
+   * that holds the lock for a moment: a check, or a deleter. It tries again on
+   * `clock` for at most 1 second, as `removeIfEnded` waits a check out. After
+   * that, it resolves `undefined` while an owner holds the lock, and throws
+   * when the file is free but checks of other processes never paused.
+   */
+  static async open(
+    path: string,
+    { clock }: { clock: Clock },
+  ): Promise<Presence | undefined> {
+    const started = clock.performance.now();
+    for (let attempt = 0; ; attempt++) {
+      const presence = Presence.tryOpen(path);
+      if (presence) return presence;
+      if (clock.performance.now() - started > PATIENCE) {
+        if (Presence.check(path) === 'present') return undefined;
+        throw new Error(
+          `The presence ${JSON.stringify(path)} is free, but other processes checked it without a pause for 1 second, so it cannot be opened.`,
+        );
+      }
+      await delay(PATIENCE_BACKOFF.duration(attempt), {
+        clock,
+        signal: undefined,
+      });
+    }
+  }
+
+  /**
    * Whether the owner of the presence at `path` still runs. It reads the file
    * one time, never creates it, and never takes the lock. The answer can be old
    * when you use it.

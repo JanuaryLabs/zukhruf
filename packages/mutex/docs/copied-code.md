@@ -82,6 +82,13 @@ Backlog #2899 is about this code. A third dialect with a pool is the time to mov
 - Differs: `reclaim-lock.test.ts` adds `evictionStep`.
 - Not counted: `stores` in `file-system/containers.test.ts` holds only the names, because its stores run in a container.
 
+**The holders of a presence file (test helper), copied from `@zukhruf/sqlite-notify`.**
+
+- Places: `momentaryHolders` in `file-system/caller-presence.test.ts`, in `src/listener-presence.test.ts` of `@zukhruf/sqlite-notify` (the source, #6437), in `src/caller-presence.test.ts` of `@zukhruf/pool`, and in `src/presence.test.ts` of `@zukhruf/fs`.
+- Same: two holders, a check that reads the file in a read-only transaction and a deleter that holds its `FileLock`, and a take that a `setTimeout` of 100 ms lets through.
+- Differs: each copy writes the path of its own class, and the fs copy opens an ended presence and calls `Presence.open`.
+- Why it stays: test helpers stay copied across packages, and no package exports a shared test module. A fix in one copy goes into each, and the commit names all four files.
+
 **The skip outside POSIX (test helper).**
 
 - Places: `posixOnly` in `file-system/presence.test.ts` and in `sqlite/sqlite-store.test.ts`.

@@ -27,7 +27,12 @@ export class CallerPresence {
     return `${store}.callers/${basename(address)}.presence`;
   }
 
-  /** Takes the presence of a new caller. Its address is new, so no other program knows the file yet. */
+  /**
+   * Takes the presence of a new caller. Its address is new, so no other
+   * program knows the file yet, but a check or a deleter can hold its lock for
+   * a moment, which `Presence.open` waits out on `clock`. A lock that an owner
+   * holds fails the take.
+   */
   static async take(
     store: string,
     address: string,
@@ -35,7 +40,7 @@ export class CallerPresence {
   ): Promise<CallerPresence> {
     const path = CallerPresence.#pathOf(store, address);
     await mkdir(dirname(path), { recursive: true });
-    const presence = Presence.tryOpen(path);
+    const presence = await Presence.open(path, { clock });
     if (!presence) {
       throw new Error(
         `The presence file ${JSON.stringify(path)} is locked already, but it belongs to one caller only. Another program opened it.`,

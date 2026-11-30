@@ -28,10 +28,19 @@ export class CallerPresence {
     return `${record}.${caller.id}.presence`;
   }
 
-  /** Claims the presence of `caller`, whose record is at `record`. */
-  static claim(record: string, caller: Caller, clock: Clock): CallerPresence {
+  /**
+   * Claims the presence of `caller`, whose record is at `record`. Its id is
+   * new, but a check or a deleter can hold the file's lock for a moment,
+   * which `Presence.open` waits out on `clock`. A lock that an owner holds
+   * fails the claim.
+   */
+  static async claim(
+    record: string,
+    caller: Caller,
+    clock: Clock,
+  ): Promise<CallerPresence> {
     const path = CallerPresence.pathOf(record, caller);
-    const presence = Presence.tryOpen(path);
+    const presence = await Presence.open(path, { clock });
     if (!presence) {
       throw new Error(
         `The presence file ${JSON.stringify(path)} is locked already, but it belongs to one caller only. Another program opened it.`,

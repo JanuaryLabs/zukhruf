@@ -30,7 +30,7 @@ export class TicketQueueFileStore extends FileLockStore {
   ): Promise<AsyncDisposable> {
     const me = Caller.current();
     await using leaving = new AsyncDisposableStack();
-    const presence = CallerPresence.claim(path, me, this.clock);
+    const presence = await CallerPresence.claim(path, me, this.clock);
     leaving.defer(() => leave(path, me, presence, this.clock));
     await enqueue(path, me, this.clock);
     await this.poll(() => this.#attempt(path, me), signal);
@@ -45,7 +45,7 @@ export class TicketQueueFileStore extends FileLockStore {
 
     const me = Caller.current();
     await using leaving = new AsyncDisposableStack();
-    const presence = CallerPresence.claim(path, me, this.clock);
+    const presence = await CallerPresence.claim(path, me, this.clock);
     leaving.defer(() => leave(path, me, presence, this.clock));
     await enqueue(path, me, this.clock);
     // Another waiter appended at the same moment and is first.
