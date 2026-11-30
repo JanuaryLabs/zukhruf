@@ -19,3 +19,4 @@ pg-boss on Postgres does not lose such a job. Postgres returns from a commit aft
 
 - A `send`, a `complete` and each other write of the queue file waits for the disk on Linux.
 - A caller that gives `database` decides the durability of its jobs.
+- On macOS, a synced commit is a plain `fsync()`, with no `PRAGMA fullfsync`, so a power loss can still drop a commit that the drive held in its own cache. Postgres on macOS has the same default: `wal_sync_method` falls to `open_datasync` (`src/include/access/xlogdefs.h`: `O_DSYNC` is 0x400000 and `O_SYNC` is 0x80 there, and `src/include/port/darwin.h` sets no default), and only `fsync_writethrough`, which the user sets, uses `F_FULLFSYNC` ("On macOS, write caching can be prevented by setting `wal_sync_method` to `fsync_writethrough`", PostgreSQL documentation 28.1). So the queue matches pg-boss on a default Postgres there, and sets no `fullfsync` (#4351, 2026-11-30).
