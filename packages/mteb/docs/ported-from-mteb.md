@@ -164,6 +164,7 @@ MTEB does not run on promptfoo. `src/promptfoo/` (the subpath `@zukhruf/mteb/pro
 - `promptfoo/retrieval-tests.ts` (`retrievalTests`): one promptfoo test for each query with qrels, as `filter_queries_without_positives` keeps.
 - `promptfoo/scorers.ts` (`scorers`): an assertion of `@zukhruf/evals/ranking` for each score key of MTEB at MTEB's k values.
 - `promptfoo/mteb-scores.ts` (`MtebScores`): the score dict that `AbsTaskRetrieval.evaluateSubset` and `_add_main_score` give, from the rows of a promptfoo run. The means come from `Totals` of `@zukhruf/evals` (CPython's `sum / len`) and are not rounded. The nAUC keys come from the same `evaluateAbstention` as `calculateRetrievalScores` uses, with the scores of each answer and the named scores of each test.
+- `promptfoo/emissions-tracker-extension.ts` (`EmissionsTrackerExtension`): a promptfoo extension with codecarbon's `EmissionsTracker(save_to_file=True)` around the eval: `beforeAll` starts the tracker of `dependencies/codecarbon.ts`, and `afterAll` sets its `run_id` to promptfoo's eval id, stops it and appends its `final_emissions_data` with `FileOutput` of `dependencies/codecarbon-output.ts`. MTEB tracks each task inside `evaluate`, not an eval.
 
 ## Behavior kept from MTEB on purpose
 
