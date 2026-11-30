@@ -85,9 +85,9 @@ const meanRefusals = expected.sums.filter(
   (sum) => sum.mean === 'ZeroDivisionError',
 );
 
-// Each mean takes its values from a one-pass iterator, as report.ts of
-// @zukhruf/mteb gives the values of a Map, so a mean that reads them twice
-// or that counts them apart fails.
+// Each mean takes its values from a one-pass iterator, as a caller that
+// gives the values of a Map does, so a mean that reads them twice or that
+// counts them apart fails.
 test('NeumaierSum.mean throws a RangeError for no value, where sum(values) / len(values) raises ZeroDivisionError in CPython 3.12', () => {
   oracle(meanRefusals, 1);
 
