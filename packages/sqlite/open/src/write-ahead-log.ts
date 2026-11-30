@@ -51,22 +51,59 @@ export class WriteAheadLog implements Journal {
 // takes the write lock to change it. While another connection holds that
 // lock, as a second owner does in its own WAL step, SQLite gives SQLITE_BUSY
 // at once and does not call the busy handler: a connection that holds a read
-// lock and waits for the write lock can deadlock (sqlite3_busy_handler). The
-// failed statement lets go of its read lock, so BEGIN IMMEDIATE asks for the
-// write lock with no lock held, and SQLite's busy handler waits for it with
-// the connection's own timeout. The step then tries again (ADR 0009).
+// lock and waits for the write lock can deadlock (sqlite3_busy_handler). But
+// once it holds the write lock, it does wait for readers, with the handler.
+// So the WAL step itself never waits: it runs with no busy handler, and on
+// SQLITE_BUSY, BEGIN EXCLUSIVE waits for every lock it lacked, from no lock.
+// The step then tries again (ADR 0009).
+//
+// The busy handler bounds the sleeps of one statement by its busy timeout,
+// and the tries of the step are several statements. So the step splits the
+// connection's timeout into waits, half of what is left each, and needs no
+// clock: a BEGIN EXCLUSIVE that fails has slept its whole wait, and one that
+// succeeds has slept at most its wait. The sleeps of the step add up to at
+// most the timeout, and to all of it while another connection keeps its lock
+// (#6460).
 function switchToWriteAheadLog(database: DatabaseSync): unknown {
   // The statement sets its own row shape: the caller's returnArrays and
   // readBigInts apply to the connection, and must not change this read.
   const statement = database.prepare('PRAGMA journal_mode = WAL');
   statement.setReturnArrays(false);
-  for (;;) {
-    try {
-      return statement.get()?.journal_mode;
-    } catch (error) {
-      if (sqliteResultCode(error)?.code !== SQLITE_BUSY) throw error;
-      database.exec('BEGIN IMMEDIATE');
-      database.exec('ROLLBACK');
+  const timeout = busyTimeout(database);
+  let left = timeout;
+  database.exec('PRAGMA busy_timeout = 0');
+  try {
+    for (;;) {
+      try {
+        return statement.get()?.journal_mode;
+      } catch (error) {
+        if (sqliteResultCode(error)?.code !== SQLITE_BUSY || left === 0)
+          throw error;
+        const wait = Math.ceil(left / 2);
+        left -= wait;
+        waitForLocks(database, wait);
+      }
     }
+  } finally {
+    database.exec(`PRAGMA busy_timeout = ${timeout}`);
   }
+}
+
+function waitForLocks(database: DatabaseSync, wait: number): void {
+  database.exec(`PRAGMA busy_timeout = ${wait}`);
+  try {
+    database.exec('BEGIN EXCLUSIVE');
+    database.exec('ROLLBACK');
+  } catch (error) {
+    if (sqliteResultCode(error)?.code !== SQLITE_BUSY) throw error;
+  } finally {
+    database.exec('PRAGMA busy_timeout = 0');
+  }
+}
+
+function busyTimeout(database: DatabaseSync): number {
+  const statement = database.prepare('PRAGMA busy_timeout');
+  statement.setReturnArrays(false);
+  statement.setReadBigInts(false);
+  return Number(statement.get()?.timeout);
 }

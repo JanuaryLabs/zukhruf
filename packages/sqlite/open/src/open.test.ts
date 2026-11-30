@@ -14,6 +14,7 @@ import {
 import { chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { json } from 'node:stream/consumers';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { test } from '@zukhruf/parameterized-test';
@@ -619,8 +620,9 @@ void test.each(
           {
             journal: owner.prepare('PRAGMA journal_mode').get()?.journal_mode,
             pageSize: owner.prepare('PRAGMA page_size').get()?.page_size,
+            busyTimeout: owner.prepare('PRAGMA busy_timeout').get()?.timeout,
           },
-          { journal: 'wal', pageSize: 32768 },
+          { journal: 'wal', pageSize: 32768, busyTimeout: 5000 },
         );
       } finally {
         await once(other, 'exit');
@@ -801,6 +803,85 @@ test('an owner opens a database in a rollback journal that another program reads
     await once(other, 'exit');
   }
 });
+
+// The reader holds its read transaction until the test lets it go, so an open
+// that waits for the reader would never settle: the open must give up by
+// itself, after its busy timeout, while the reader still reads.
+void test.each(
+  journals.flatMap(([name]) =>
+    [0, 300].map((timeout) => [name, timeout] as const),
+  ),
+  ([name, timeout]) =>
+    test(`${name} with timeout ${timeout}: an owner fails with SQLITE_BUSY once the timeout has passed, while another program keeps reading the database in a rollback journal`, async (t) => {
+      await using dir = await scratchDirectory();
+      const path = join(dir.path, 'notes.sqlite');
+      {
+        using vendor = new DatabaseSync(path);
+        vendor.exec('CREATE TABLE notes (title TEXT)');
+      }
+      const reader = spawn(
+        process.execPath,
+        [
+          '--input-type=module',
+          '--eval',
+          `import { DatabaseSync } from 'node:sqlite';
+          const reader = new DatabaseSync(${JSON.stringify(path)}, { readOnly: true });
+          reader.exec('BEGIN');
+          reader.prepare('SELECT count(*) FROM sqlite_schema').get();
+          process.stdout.write('locked\\n');
+          process.stdin.once('data', () => { reader.exec('COMMIT'); reader.close(); process.exit(); });`,
+        ],
+        { stdio: ['pipe', 'pipe', 'inherit'] },
+      );
+      try {
+        const [line] = await once(reader.stdout, 'data');
+        assert.equal(String(line), 'locked\n');
+        const index = new URL('./index.ts', import.meta.url).href;
+        const owner = spawn(
+          process.execPath,
+          [
+            '--input-type=module',
+            '--eval',
+            `import { open, sqliteResultCode, ${name} } from ${JSON.stringify(index)};
+            const started = performance.now();
+            try {
+              open(${JSON.stringify(path)}, { journal: new ${name}(), timeout: ${timeout} }).close();
+              process.stdout.write(JSON.stringify({ opened: true }));
+            } catch (error) {
+              process.stdout.write(JSON.stringify({ code: sqliteResultCode(error)?.code, waited: performance.now() - started }));
+            }`,
+          ],
+          { stdio: ['ignore', 'pipe', 'inherit'] },
+        );
+        const [result] = await Promise.all([
+          json(owner.stdout),
+          once(owner, 'exit', { signal: t.signal }),
+        ]);
+
+        assert.equal(
+          reader.exitCode,
+          null,
+          'the reader let go before the owner gave up',
+        );
+        assert.ok(
+          typeof result === 'object' &&
+            result !== null &&
+            'code' in result &&
+            'waited' in result &&
+            typeof result.waited === 'number',
+          JSON.stringify(result),
+        );
+        assert.equal(result.code, SQLITE_BUSY);
+        assert.ok(
+          result.waited >= timeout * 0.8,
+          `the owner waited ${result.waited} ms`,
+        );
+      } finally {
+        reader.stdin.end('release\n');
+        if (reader.exitCode === null) await once(reader, 'exit');
+      }
+    }),
+);
 
 test('after the journal step, the owner can load an extension only when the caller allows it', async () => {
   await using dir = await scratchDirectory();
