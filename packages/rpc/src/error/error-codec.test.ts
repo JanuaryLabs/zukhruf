@@ -11,9 +11,8 @@ import {
   ServerError,
   isEncodedReason,
 } from '../index.ts';
+import { isVoid } from '../testing/is-void.ts';
 import { report, serving, threadConnector } from '../testing/threads.ts';
-
-const isVoid = (answer: unknown): answer is void => answer === undefined;
 
 /** A thread whose `fail(kind)` throws the thrown value of that kind, and first reports the stack of an error. */
 const failing = serving(

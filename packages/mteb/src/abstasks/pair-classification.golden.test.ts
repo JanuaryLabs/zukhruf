@@ -8,11 +8,7 @@ import { test } from '@zukhruf/parameterized-test';
 import { evaluate } from '../evaluate.ts';
 import type { PairClassificationDistances } from '../evaluators/pair-classification-evaluator.ts';
 import { SprintDuplicateQuestionsPC } from '../tasks/pair-classification/eng/sprint-duplicate-questions-pc.ts';
-import {
-  embedCodePointCounts,
-  embedVector,
-  embeddingEncoder,
-} from '../testing/encoders.ts';
+import { codePointEncoder, vectorEncoder } from '../testing/encoders.ts';
 import { AbsTaskPairClassification } from './pair-classification.ts';
 import { TaskMetadata } from './task-metadata.ts';
 
@@ -158,10 +154,6 @@ class FolderTask extends AbsTaskPairClassification {
   }
 }
 
-function vectorEncoder() {
-  return embeddingEncoder('vector', embedVector);
-}
-
 const python = expected.folder.predictions.default.test;
 
 type FolderRow = {
@@ -278,13 +270,6 @@ void test.each(expected.metric_cases, (metricCase) =>
   }),
 );
 
-function codePointEncoder() {
-  return embeddingEncoder(
-    'code-points',
-    embedCodePointCounts(expected.code_point_dim),
-  );
-}
-
 // The Hub slice of generate.py, read from the cache. An endpoint that
 // refuses connections fails the test if the task reaches for the network.
 function sprintSlice(): SprintDuplicateQuestionsPC {
@@ -294,10 +279,14 @@ function sprintSlice(): SprintDuplicateQuestionsPC {
 }
 
 test('evaluate gives SprintDuplicateQuestions on its v1 slice the scores of MTEB, max_ap as the main score, to the last bit', async () => {
-  const result = await evaluate(codePointEncoder(), sprintSlice(), {
-    cache: null,
-    clock: globalThis,
-  });
+  const result = await evaluate(
+    codePointEncoder(expected.code_point_dim),
+    sprintSlice(),
+    {
+      cache: null,
+      clock: globalThis,
+    },
+  );
 
   assert.deepEqual(
     result.taskResults[0]?.scores['test'],
@@ -310,7 +299,7 @@ test('SprintDuplicateQuestions writes the five score arrays of MTEB: Manhattan t
     'sprint-predictions-',
   );
 
-  await evaluate(codePointEncoder(), sprintSlice(), {
+  await evaluate(codePointEncoder(expected.code_point_dim), sprintSlice(), {
     cache: null,
     predictionFolder: folder.path,
     clock: globalThis,

@@ -2,41 +2,18 @@ import assert from 'node:assert/strict';
 import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
-import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
-import { fixtureConfig, lint } from '../testing/run-eslint.ts';
+import {
+  type RuleUnderTest,
+  reportedLines,
+} from '../testing/reported-lines.ts';
 
-const RULE = 'zukhruf/no-process-global-write';
-
-/** Lints `src/<file>`, holding `lines`, with `zukhruf/base`, and returns the line of each finding of the rule. */
-async function reportedLines(file: string, lines: string[]): Promise<number[]> {
-  await using workspace = await fixtureWorkspace({
-    'nx.json': '{}',
-    // `types: []` keeps the fixture from loading @types the temporary folder does not have.
-    'tsconfig.json': JSON.stringify({
-      compilerOptions: {
-        strict: true,
-        noEmit: true,
-        types: [],
-        lib: ['dom', 'es2024'],
-      },
-      include: ['**/*.ts'],
-    }),
-    'eslint.config.mjs': fixtureConfig(
-      `{ plugins: { zukhruf }, extends: ['zukhruf/base'] }`,
-    ),
-    [`src/${file}`]: `${lines.join('\n')}\n`,
-  });
-  const own = (await lint(workspace.root, [`src/${file}`])).filter(
-    ({ ruleId }) => ruleId === RULE,
-  );
-  for (const { message } of own) {
-    assert.match(
-      message,
-      /^console is one object for the whole process: .* in a test, use t\.mock\.method\(console, …\)/,
-    );
-  }
-  return own.map(({ line }) => line);
-}
+const RULE: RuleUnderTest = {
+  id: 'zukhruf/no-process-global-write',
+  configs: ['zukhruf/base'],
+  lib: ['dom', 'es2024'],
+  message:
+    /^console is one object for the whole process: .* in a test, use t\.mock\.method\(console, …\)/,
+};
 
 // Each test starts processes of its own over a workspace of its own, so the
 // tests run at the same time, as many as this machine's processors.
@@ -46,7 +23,7 @@ describe(
   () => {
     test('shipped code that replaces console or one of its methods is reported: an assignment, also through the global object, and Object.assign or defineProperty on it', async () => {
       // Act
-      const lines = await reportedLines('logger.ts', [
+      const lines = await reportedLines(RULE, 'src/logger.ts', [
         `declare let console: Console;`,
         `declare const send: (args: unknown[]) => void, other: Console;`,
         `console.error = (...args: unknown[]) => send(args);`,
@@ -66,7 +43,7 @@ describe(
 
     test('a test that swaps console.error by hand is reported too', async () => {
       // Act
-      const lines = await reportedLines('logger.test.ts', [
+      const lines = await reportedLines(RULE, 'src/logger.test.ts', [
         `const original = console.error;`,
         `console.error = () => undefined;`,
         `console.error = original;`,
@@ -78,7 +55,7 @@ describe(
 
     test('reading console, also into an assignment, calling it, mocking it for one test, and writing a console field of another object are not reported', async () => {
       // Act
-      const lines = await reportedLines('logger.test.ts', [
+      const lines = await reportedLines(RULE, 'src/logger.test.ts', [
         `declare const t: { mock: { method(target: object, name: string): void } };`,
         `declare const logger: { console: Console };`,
         `console.log('ready');`,

@@ -6,28 +6,10 @@ import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
 import { Bootstrap, Ratio, RunLog, type Sample, Table } from '../index.ts';
 import { render } from '../testing/render.ts';
+import { sample } from '../testing/sample.ts';
 import { type Score, type Slice, Slices } from './index.ts';
 
 const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };
-
-// One answered sample of a test, with a ratio for each name, on a page of
-// the kind and the length it names.
-const sample = (
-  testId: string,
-  ratios: Record<string, Ratio>,
-  { epoch = 0, page = 'offers', length = '1' } = {},
-): Sample<string, null> => ({
-  test: testId,
-  epoch,
-  weight: 1,
-  case: null,
-  scorecard: { ratios: new Map(Object.entries(ratios)) },
-  metadata: { page, length },
-  latencyMs: 0,
-  call: { replayed: false, usage: undefined },
-  outcome: 'answered',
-  answer: 'an answer',
-});
 
 const page: Slice<string, null> = {
   name: 'page',
@@ -58,22 +40,30 @@ const tables = (slices: Slices<string, null>) =>
 
 test('each score cell is Run#total and Bootstrap.interval on the samples of its key', () => {
   const log = new RunLog(info, [
-    sample('a', { recall: new Ratio(9, 10), precision: new Ratio(2, 3) }),
+    sample(
+      'a',
+      { recall: new Ratio(9, 10), precision: new Ratio(2, 3) },
+      { metadata: { page: 'offers', length: '1' } },
+    ),
     sample(
       'b',
       { recall: new Ratio(1, 4), precision: new Ratio(1, 1) },
-      {
-        page: 'empty',
-      },
+      { metadata: { page: 'empty', length: '1' } },
     ),
-    sample('c', { recall: new Ratio(3, 5), precision: new Ratio(0, 2) }),
-    sample('d', { recall: new Ratio(4, 4), precision: new Ratio(3, 4) }),
+    sample(
+      'c',
+      { recall: new Ratio(3, 5), precision: new Ratio(0, 2) },
+      { metadata: { page: 'offers', length: '1' } },
+    ),
+    sample(
+      'd',
+      { recall: new Ratio(4, 4), precision: new Ratio(3, 4) },
+      { metadata: { page: 'offers', length: '1' } },
+    ),
     sample(
       'e',
       { recall: new Ratio(0, 2), precision: new Ratio(1, 2) },
-      {
-        page: 'empty',
-      },
+      { metadata: { page: 'empty', length: '1' } },
     ),
   ]);
   const bootstrap = (seed: number) => {
@@ -127,9 +117,21 @@ test('each score cell is Run#total and Bootstrap.interval on the samples of its 
 
 test('the keys of a slice sort as numbers, so 2 comes before 10', () => {
   const log = new RunLog(info, [
-    sample('a', { recall: new Ratio(1, 1) }, { length: '10' }),
-    sample('b', { recall: new Ratio(1, 1) }, { length: '2' }),
-    sample('c', { recall: new Ratio(1, 1) }, { length: '1' }),
+    sample(
+      'a',
+      { recall: new Ratio(1, 1) },
+      { metadata: { page: 'offers', length: '10' } },
+    ),
+    sample(
+      'b',
+      { recall: new Ratio(1, 1) },
+      { metadata: { page: 'offers', length: '2' } },
+    ),
+    sample(
+      'c',
+      { recall: new Ratio(1, 1) },
+      { metadata: { page: 'offers', length: '1' } },
+    ),
   ]);
 
   const slices = new Slices(log, {
@@ -146,9 +148,21 @@ test('the keys of a slice sort as numbers, so 2 comes before 10', () => {
 
 test('the tests cell counts each test once, whatever its epochs', () => {
   const log = new RunLog(info, [
-    sample('a', { recall: new Ratio(9, 10) }, { epoch: 0 }),
-    sample('a', { recall: new Ratio(7, 10) }, { epoch: 1 }),
-    sample('b', { recall: new Ratio(8, 10) }),
+    sample(
+      'a',
+      { recall: new Ratio(9, 10) },
+      { epoch: 0, metadata: { page: 'offers', length: '1' } },
+    ),
+    sample(
+      'a',
+      { recall: new Ratio(7, 10) },
+      { epoch: 1, metadata: { page: 'offers', length: '1' } },
+    ),
+    sample(
+      'b',
+      { recall: new Ratio(8, 10) },
+      { metadata: { page: 'offers', length: '1' } },
+    ),
   ]);
 
   const slices = new Slices(log, {
@@ -165,8 +179,16 @@ test('the tests cell counts each test once, whatever its epochs', () => {
 
 test('each slice has its own table, in the order of the slices, with neutral cells', () => {
   const log = new RunLog(info, [
-    sample('a', { recall: new Ratio(9, 10) }, { length: '2' }),
-    sample('b', { recall: new Ratio(1, 10) }, { page: 'empty' }),
+    sample(
+      'a',
+      { recall: new Ratio(9, 10) },
+      { metadata: { page: 'offers', length: '2' } },
+    ),
+    sample(
+      'b',
+      { recall: new Ratio(1, 10) },
+      { metadata: { page: 'empty', length: '1' } },
+    ),
   ]);
 
   const slices = new Slices(log, {
@@ -214,9 +236,21 @@ void test.each(
       name: 'a score that is better higher names its lowest key',
       score: { name: 'recall', higherIsBetter: true },
       samples: [
-        sample('a', { recall: new Ratio(9, 10) }, { length: '2' }),
-        sample('b', { recall: new Ratio(2, 10) }),
-        sample('c', { recall: new Ratio(6, 10) }, { page: 'empty' }),
+        sample(
+          'a',
+          { recall: new Ratio(9, 10) },
+          { metadata: { page: 'offers', length: '2' } },
+        ),
+        sample(
+          'b',
+          { recall: new Ratio(2, 10) },
+          { metadata: { page: 'offers', length: '1' } },
+        ),
+        sample(
+          'c',
+          { recall: new Ratio(6, 10) },
+          { metadata: { page: 'empty', length: '1' } },
+        ),
       ],
       claim:
         'recall is lowest on length = 1: 0.400 [0.200, 0.200] over 2 tests, against 0.567 over the run',
@@ -225,10 +259,26 @@ void test.each(
       name: 'a score that is better lower names its highest key',
       score: { name: 'cost', higherIsBetter: false },
       samples: [
-        sample('a', { cost: new Ratio(9, 10) }, { length: '2' }),
-        sample('b', { cost: new Ratio(3, 10) }, { length: '2' }),
-        sample('c', { cost: new Ratio(8, 10) }, { page: 'empty' }),
-        sample('d', { cost: new Ratio(10, 10) }),
+        sample(
+          'a',
+          { cost: new Ratio(9, 10) },
+          { metadata: { page: 'offers', length: '2' } },
+        ),
+        sample(
+          'b',
+          { cost: new Ratio(3, 10) },
+          { metadata: { page: 'offers', length: '2' } },
+        ),
+        sample(
+          'c',
+          { cost: new Ratio(8, 10) },
+          { metadata: { page: 'empty', length: '1' } },
+        ),
+        sample(
+          'd',
+          { cost: new Ratio(10, 10) },
+          { metadata: { page: 'offers', length: '1' } },
+        ),
       ],
       claim:
         'cost is highest on length = 1: 0.900 [0.800, 0.800] over 2 tests, against 0.750 over the run',
@@ -237,8 +287,16 @@ void test.each(
       name: 'a tie goes to the first key, in the order of the slices',
       score: { name: 'recall', higherIsBetter: true },
       samples: [
-        sample('a', { recall: new Ratio(9, 10) }, { length: '2' }),
-        sample('b', { recall: new Ratio(1, 10) }, { page: 'empty' }),
+        sample(
+          'a',
+          { recall: new Ratio(9, 10) },
+          { metadata: { page: 'offers', length: '2' } },
+        ),
+        sample(
+          'b',
+          { recall: new Ratio(1, 10) },
+          { metadata: { page: 'empty', length: '1' } },
+        ),
       ],
       claim:
         'recall is lowest on page = empty: 0.100 [0.100, 0.100] over 1 test, against 0.500 over the run',
@@ -247,8 +305,16 @@ void test.each(
       name: 'a tie in one slice goes to the first key in its order',
       score: { name: 'recall', higherIsBetter: true },
       samples: [
-        sample('a', { recall: new Ratio(5, 10) }, { page: 'offers' }),
-        sample('b', { recall: new Ratio(5, 10) }, { page: 'empty' }),
+        sample(
+          'a',
+          { recall: new Ratio(5, 10) },
+          { metadata: { page: 'offers', length: '1' } },
+        ),
+        sample(
+          'b',
+          { recall: new Ratio(5, 10) },
+          { metadata: { page: 'empty', length: '1' } },
+        ),
       ],
       claim:
         'recall is lowest on page = empty: 0.500 [0.500, 0.500] over 1 test, against 0.500 over the run',
@@ -257,9 +323,17 @@ void test.each(
       name: 'a key where no sample gives the score is passed over',
       score: { name: 'recall', higherIsBetter: true },
       samples: [
-        sample('a', { recall: new Ratio(9, 10) }, { length: '2' }),
-        sample('b', {}, { page: 'empty' }),
-        sample('c', { recall: new Ratio(7, 10) }, { length: '2' }),
+        sample(
+          'a',
+          { recall: new Ratio(9, 10) },
+          { metadata: { page: 'offers', length: '2' } },
+        ),
+        sample('b', {}, { metadata: { page: 'empty', length: '1' } }),
+        sample(
+          'c',
+          { recall: new Ratio(7, 10) },
+          { metadata: { page: 'offers', length: '2' } },
+        ),
       ],
       claim:
         'recall is lowest on page = offers: 0.800 [0.900, 0.900] over 2 tests, against 0.800 over the run',
@@ -290,8 +364,16 @@ void test.each(
 
 test('a key where a score has no whole, such as recall on pages with no expected value, shows a dash, and the claim names the only key with a value', () => {
   const log = new RunLog(info, [
-    sample('a', { recall: new Ratio(8, 10) }, { page: 'offers' }),
-    sample('b', { recall: new Ratio(0, 0) }, { page: 'empty' }),
+    sample(
+      'a',
+      { recall: new Ratio(8, 10) },
+      { metadata: { page: 'offers', length: '1' } },
+    ),
+    sample(
+      'b',
+      { recall: new Ratio(0, 0) },
+      { metadata: { page: 'empty', length: '1' } },
+    ),
   ]);
 
   const slices = new Slices(log, {
@@ -312,11 +394,15 @@ test('a key where a score has no whole, such as recall on pages with no expected
 
 test('the claim reads the first score only', () => {
   const log = new RunLog(info, [
-    sample('a', { recall: new Ratio(9, 10), cost: new Ratio(1, 10) }),
+    sample(
+      'a',
+      { recall: new Ratio(9, 10), cost: new Ratio(1, 10) },
+      { metadata: { page: 'offers', length: '1' } },
+    ),
     sample(
       'b',
       { recall: new Ratio(1, 10), cost: new Ratio(9, 10) },
-      { page: 'empty' },
+      { metadata: { page: 'empty', length: '1' } },
     ),
   ]);
 
@@ -333,7 +419,13 @@ test('the claim reads the first score only', () => {
 });
 
 test('a score that no sample of the run gives is an error, not a column of dashes', () => {
-  const log = new RunLog(info, [sample('a', { recall: new Ratio(1, 1) })]);
+  const log = new RunLog(info, [
+    sample(
+      'a',
+      { recall: new Ratio(1, 1) },
+      { metadata: { page: 'offers', length: '1' } },
+    ),
+  ]);
 
   assert.throws(
     () =>
@@ -374,7 +466,13 @@ void test.each(
       assert.throws(
         () =>
           new Slices(
-            new RunLog(info, [sample('a', { recall: new Ratio(1, 1) })]),
+            new RunLog(info, [
+              sample(
+                'a',
+                { recall: new Ratio(1, 1) },
+                { metadata: { page: 'offers', length: '1' } },
+              ),
+            ]),
             { scores, slices, bootstrap: firstTest() },
           ),
         { name: 'RangeError', message },
@@ -385,8 +483,12 @@ void test.each(
 test('a Slices section with a key where no sample gives the score renders as HTML and Markdown with its claim and with no NaN', () => {
   const slices = new Slices(
     new RunLog(info, [
-      sample('a', { recall: new Ratio(9, 10) }),
-      sample('b', {}, { page: 'empty' }),
+      sample(
+        'a',
+        { recall: new Ratio(9, 10) },
+        { metadata: { page: 'offers', length: '1' } },
+      ),
+      sample('b', {}, { metadata: { page: 'empty', length: '1' } }),
     ]),
     {
       scores: [{ name: 'recall', higherIsBetter: true }],
@@ -415,12 +517,28 @@ test('a Slices section with a key where no sample gives the score renders as HTM
 
 test('a cell whose interval comes from fewer resamples than the bootstrap drew says how many it kept', () => {
   const log = new RunLog(info, [
-    sample('a', { recall: new Ratio(1, 2) }),
+    sample(
+      'a',
+      { recall: new Ratio(1, 2) },
+      { metadata: { page: 'offers', length: '1' } },
+    ),
     // No whole for recall: a resample of offers that draws only b has no
     // value.
-    sample('b', { recall: new Ratio(0, 0) }),
-    sample('c', { recall: new Ratio(3, 4) }, { page: 'other' }),
-    sample('d', { recall: new Ratio(1, 1) }, { page: 'other' }),
+    sample(
+      'b',
+      { recall: new Ratio(0, 0) },
+      { metadata: { page: 'offers', length: '1' } },
+    ),
+    sample(
+      'c',
+      { recall: new Ratio(3, 4) },
+      { metadata: { page: 'other', length: '1' } },
+    ),
+    sample(
+      'd',
+      { recall: new Ratio(1, 1) },
+      { metadata: { page: 'other', length: '1' } },
+    ),
   ]);
   const seeded = () => {
     const generator = defaultRng(7);

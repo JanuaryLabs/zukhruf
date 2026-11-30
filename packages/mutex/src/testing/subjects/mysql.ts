@@ -29,6 +29,7 @@ import {
   sharesWithProcesses,
   sharesWithThreads,
 } from '../contract/subject.ts';
+import { silentlyReconnectingSession } from '../silently-reconnecting-session.ts';
 import { type Server, serverAt, serverFixture } from './server.ts';
 
 /** A new database with the token table that the app creates before it starts. */
@@ -136,57 +137,6 @@ export const partitionable: Partitionable = {
   },
 };
 
-/**
- * A session that connects again by itself when the server ends its
- * connection, and tells the store nothing: no `error`, no `end`. The store's
- * listeners hear nothing. A query that fails on the ended connection runs
- * again on the new one. `reconnected` resolves once the new connection is up.
- * Queries on the new connection wait until `resume()`, so the test
- * decides when the store sees it.
- */
-async function silentlyReconnectingSession(server: Server) {
-  const open = async () => {
-    const connection = await mysql.createConnection(server);
-    connection.on('error', () => {});
-    return connection;
-  };
-  let current = await open();
-  const id = current.threadId;
-  const reconnected = Promise.withResolvers<void>();
-  const resumed = Promise.withResolvers<void>();
-  let reconnectedYet = false;
-  current.once('end', () => {
-    open().then((next) => {
-      current = next;
-      reconnectedYet = true;
-      reconnected.resolve();
-    }, reconnected.reject);
-  });
-  const session: MysqlSession = {
-    query: async (sql, values) => {
-      try {
-        if (!reconnectedYet) return await current.query(sql, values);
-      } catch {
-        await reconnected.promise;
-      }
-      await resumed.promise;
-      return current.query(sql, values);
-    },
-    on: () => session,
-    off: () => session,
-    release: () => current.destroy(),
-    destroy: () => current.destroy(),
-  };
-  return {
-    session,
-    id,
-    /** The id of the connection that the queries run on now. */
-    currentId: () => current.threadId,
-    reconnected: reconnected.promise,
-    resume: () => resumed.resolve(),
-  };
-}
-
 export const sessionControl: SessionControl = {
   async watched(location, heartbeatInterval) {
     const server = serverAt(location);
@@ -216,16 +166,24 @@ export const sessionControl: SessionControl = {
   },
   async silentlyReconnecting(location, heartbeatInterval) {
     const server = serverAt(location);
-    const reconnecting = await silentlyReconnectingSession(server);
+    const reconnecting = await silentlyReconnectingSession(async () => {
+      const connection = await mysql.createConnection(server);
+      connection.on('error', () => {});
+      return connection;
+    });
+    const session: MysqlSession = {
+      query: (sql, values) =>
+        reconnecting.query((connection) => connection.query(sql, values)),
+      on: () => session,
+      off: () => session,
+      release: () => reconnecting.current().destroy(),
+      destroy: () => reconnecting.current().destroy(),
+    };
     const admin = await mysql.createConnection(server);
     return {
-      store: storeOn(
-        async () => reconnecting.session,
-        heartbeatInterval,
-        globalThis,
-      ),
+      store: storeOn(async () => session, heartbeatInterval, globalThis),
       async kill() {
-        await admin.query(`KILL ${reconnecting.id}`);
+        await admin.query(`KILL ${reconnecting.first.threadId}`);
       },
       reconnected: reconnecting.reconnected,
       resume: reconnecting.resume,
@@ -236,8 +194,8 @@ export const sessionControl: SessionControl = {
         );
         const holder = rows[0]?.['holder'];
         return {
-          killed: Number(reconnecting.id),
-          reconnected: Number(reconnecting.currentId()),
+          killed: Number(reconnecting.first.threadId),
+          reconnected: Number(reconnecting.current().threadId),
           holder:
             holder === null || holder === undefined
               ? undefined

@@ -43,6 +43,11 @@ The paths are in `packages/information-filtering/relevance-filtering/src`.
 - Same: `model` is the mock embedding model that gives the unit vector at the angle of each document. `stored` makes the collection and the articles of a stream.
 - Not counted: `model` in `decision-scorer.test.ts` and in `coalescing-decision-model.test.ts` answers with a decision, not with a vector.
 
+**`day`, the UTC date of day `n` of October 2026 (test helper).**
+
+- Places: `keyword-scorer.test.ts`, `similarity-scorer.test.ts`, `decision-scorer.test.ts` and `coalescing-decision-model.test.ts`.
+- Same: the code. Four places: by root ADR 0001 rule 2 it moves into the package's test support, but this package has no `src/testing` folder and none may start (Ezz, 2026-11-17: test support goes into a module named for its domain), so it waits for that ruling (#6122).
+
 A third place of `model` is the time to move these helpers into `src/testing` (backlog #4086).
 
 ## Backlog

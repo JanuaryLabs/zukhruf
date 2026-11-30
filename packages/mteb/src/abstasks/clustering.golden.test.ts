@@ -21,11 +21,7 @@ import {
   BiorxivClusteringS2S,
   BiorxivClusteringS2SFast,
 } from '../tasks/clustering/eng/biorxiv-clustering-s2s.ts';
-import {
-  embedCodePointCounts,
-  embedVector,
-  embeddingEncoder,
-} from '../testing/encoders.ts';
+import { codePointEncoder, vectorEncoder } from '../testing/encoders.ts';
 import type { AbsTask } from './abstask.ts';
 import { AbsTaskClusteringLegacy } from './clustering-legacy.ts';
 import {
@@ -163,17 +159,6 @@ function assertScores(actual: unknown, python: unknown) {
   }
 }
 
-function vectorEncoder() {
-  return embeddingEncoder('vector', embedVector);
-}
-
-function codePointEncoder() {
-  return embeddingEncoder(
-    'code-points',
-    embedCodePointCounts(expected.code_point_dim),
-  );
-}
-
 function fixtureMetadata(name: string, folder: string): TaskMetadata {
   return new TaskMetadata({
     name,
@@ -287,14 +272,14 @@ const TASKS: readonly {
     key: 'biorxiv_v2',
     title: 'BiorxivClusteringS2S.v2 on its slice',
     task: () => new BiorxivClusteringS2SFast(HUB),
-    encoder: codePointEncoder,
+    encoder: () => codePointEncoder(expected.code_point_dim),
     v2: true,
   },
   {
     key: 'biorxiv_legacy',
     title: 'BiorxivClusteringS2S on its slice',
     task: () => new BiorxivClusteringS2S(HUB),
-    encoder: codePointEncoder,
+    encoder: () => codePointEncoder(expected.code_point_dim),
     v2: false,
   },
 ];

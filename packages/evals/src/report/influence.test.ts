@@ -2,38 +2,18 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { Ratio, RunLog, RunPair, type Sample, Table } from '../index.ts';
+import { Ratio, RunLog, RunPair, Table } from '../index.ts';
+import { sample } from '../testing/sample.ts';
 import { Influence, type Score, type Slice } from './index.ts';
 
 const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };
-
-// One answered sample of a test in an epoch, with a ratio for each name, the
-// weight of its case and the kind of its page.
-const sample = (
-  testId: string,
-  epoch: number,
-  ratios: Record<string, Ratio>,
-  { weight, page }: { readonly weight: number; readonly page: string },
-): Sample<string, null> => ({
-  test: testId,
-  epoch,
-  weight,
-  case: null,
-  scorecard: { ratios: new Map(Object.entries(ratios)) },
-  metadata: { page },
-  latencyMs: 0,
-  call: { replayed: false, usage: undefined },
-  outcome: 'answered',
-  answer: 'an answer',
-});
 
 // A test of one epoch on a page with offers, of weight 1, giving recall.
 const recallTest = (testId: string, part: number, whole: number) =>
   sample(
     testId,
-    0,
     { recall: new Ratio(part, whole) },
-    { weight: 1, page: 'offers' },
+    { epoch: 0, weight: 1, metadata: { page: 'offers' } },
   );
 
 const recall: Score[] = [{ name: 'recall', higherIsBetter: true }];
@@ -89,8 +69,16 @@ test('a score of no whole, and a bar on a key that no sample has, show no value 
     },
   ];
   const log = new RunLog(info, [
-    sample('a', 0, { recall: new Ratio(0, 0) }, { weight: 1, page: 'empty' }),
-    sample('b', 0, { recall: new Ratio(0, 0) }, { weight: 1, page: 'empty' }),
+    sample(
+      'a',
+      { recall: new Ratio(0, 0) },
+      { epoch: 0, weight: 1, metadata: { page: 'empty' } },
+    ),
+    sample(
+      'b',
+      { recall: new Ratio(0, 0) },
+      { epoch: 0, weight: 1, metadata: { page: 'empty' } },
+    ),
   ]);
 
   // Act
@@ -149,7 +137,11 @@ test("a test's share and the value without it come from the mean of its epochs i
   // c 0/2. Recall is 3 of 6; without c it is 3 of 4.
   const log = new RunLog(info, [
     recallTest('a', 1, 2),
-    sample('a', 1, { recall: new Ratio(3, 4) }, { weight: 1, page: 'offers' }),
+    sample(
+      'a',
+      { recall: new Ratio(3, 4) },
+      { epoch: 1, weight: 1, metadata: { page: 'offers' } },
+    ),
     recallTest('b', 1, 1),
     recallTest('c', 0, 2),
   ]);
@@ -178,21 +170,18 @@ test('each score has a row over the run, and a score whose bar is on a slice a s
   const log = new RunLog(info, [
     sample(
       'o1',
-      0,
       { recall: new Ratio(9, 9), precision: new Ratio(9, 10) },
-      { weight: 1, page: 'offers' },
+      { epoch: 0, weight: 1, metadata: { page: 'offers' } },
     ),
     sample(
       'o2',
-      0,
       { recall: new Ratio(1, 3), precision: new Ratio(1, 2) },
-      { weight: 1, page: 'offers' },
+      { epoch: 0, weight: 1, metadata: { page: 'offers' } },
     ),
     sample(
       'e',
-      0,
       { recall: new Ratio(0, 0), precision: new Ratio(0, 18) },
-      { weight: 1, page: 'empty' },
+      { epoch: 0, weight: 1, metadata: { page: 'empty' } },
     ),
   ]);
 
@@ -223,7 +212,11 @@ test('the weight of a case counts in its share and in the value without it', () 
   // Arrange: a weighs 3, so its unit is 0/6; recall is 3 of 10, and 3 of 4
   // without a.
   const log = new RunLog(info, [
-    sample('a', 0, { recall: new Ratio(0, 2) }, { weight: 3, page: 'offers' }),
+    sample(
+      'a',
+      { recall: new Ratio(0, 2) },
+      { epoch: 0, weight: 3, metadata: { page: 'offers' } },
+    ),
     recallTest('b', 2, 2),
     recallTest('c', 1, 2),
   ]);
@@ -307,9 +300,8 @@ test('of a pair, the difference and the values come from the mean of the epochs,
   ) =>
     sample(
       testId,
-      epoch,
       { precision: new Ratio(part, whole) },
-      { weight: 1, page: 'offers' },
+      { epoch: epoch, weight: 1, metadata: { page: 'offers' } },
     );
   const baseline = new RunLog(baselineInfo, [
     precisionTest('a', 0, 1, 2),
@@ -349,9 +341,8 @@ test('of a pair, a score whose bar is on a slice has a second row on the samples
   const on = (testId: string, part: number, whole: number, kind: string) =>
     sample(
       testId,
-      0,
       { precision: new Ratio(part, whole) },
-      { weight: 1, page: kind },
+      { epoch: 0, weight: 1, metadata: { page: kind } },
     );
   const baseline = new RunLog(baselineInfo, [
     on('o1', 9, 10, 'offers'),
@@ -439,9 +430,8 @@ test('of a pair, a score that one run never gives is an error, not a row of dash
     new RunLog(changeInfo, [
       sample(
         'a',
-        0,
         { precision: new Ratio(1, 2) },
-        { weight: 1, page: 'offers' },
+        { epoch: 0, weight: 1, metadata: { page: 'offers' } },
       ),
     ]),
   );
@@ -465,11 +455,14 @@ test('a bar on a key whose samples do not give the score shows no value there, n
   const samples = () => [
     sample(
       'a',
-      0,
       { precision: new Ratio(1, 2) },
-      { weight: 1, page: 'offers' },
+      { epoch: 0, weight: 1, metadata: { page: 'offers' } },
     ),
-    sample('b', 0, { recall: new Ratio(1, 2) }, { weight: 1, page: 'empty' }),
+    sample(
+      'b',
+      { recall: new Ratio(1, 2) },
+      { epoch: 0, weight: 1, metadata: { page: 'empty' } },
+    ),
   ];
 
   // Act

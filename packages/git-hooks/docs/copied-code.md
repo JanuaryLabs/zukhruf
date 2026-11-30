@@ -36,3 +36,19 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 - Places: `src/no-numeric-pins.ts` (`isWorkflow`) and `src/workflow-checks.ts` (`WORKFLOWS`).
 - Same: a `.yml` or `.yaml` file under `.github/`.
+
+## Test helpers of one name, in two places
+
+Found by copy-check's near-copy check (#6122).
+
+**`shown`, which reads the JSON line that a hook prints and asserts its shape.**
+
+- Places: `src/push.test.ts` and `src/tree.test.ts`.
+- Same: it finds the line with a regular expression, parses its JSON and asserts it with a type guard.
+- Differs: the line's label (`updates` or `tree`) and the guard.
+
+**`workspace`, which makes a repository with the hook and the folders a check reads.**
+
+- Places: `src/dependency-checks.test.ts` and `src/workflow-checks.test.ts`.
+- Same: a repository with the steps of one check only, and its folders.
+- Differs: the check (`dependencyChecksOnly` or `workflowChecksOnly`) and the folders (`packages/a/src` and `packages/b/src`, or `.github/workflows` and `src`).

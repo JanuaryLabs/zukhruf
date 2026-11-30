@@ -46,6 +46,7 @@ import {
   type EntrezQueryBundle,
   RecordingRetriever,
 } from './testing/recording-retriever.ts';
+import { scores } from './testing/scores.ts';
 import { settledThisTurn } from './testing/settled-this-turn.ts';
 
 type Row = {
@@ -119,13 +120,6 @@ const retrievers = (
     }),
   },
 });
-
-const scores = (
-  results: readonly {
-    readonly passage: { readonly id: string };
-    readonly score?: number;
-  }[],
-) => results.map(({ passage, score }) => [passage.id, score]);
 
 // A host adapter whose source cannot answer throws RetrieverUnavailableError
 // (ADR 0014).

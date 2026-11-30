@@ -16,6 +16,7 @@ import {
   RetrieverUnavailableError,
 } from './index.ts';
 import { embeddingModel } from './testing/embedding-model.ts';
+import { ids } from './testing/ids.ts';
 import { LiveRetriever } from './testing/live-retriever.ts';
 
 // The rank window of every composite that reranks or diversifies a child
@@ -184,9 +185,6 @@ const composites: readonly Composite[] = [
     },
   },
 ];
-
-const ids = (passages: readonly { readonly passage: Passage }[]) =>
-  passages.map(({ passage }) => passage.id);
 
 void test.each(
   composites.map((composite) => [composite] as const),

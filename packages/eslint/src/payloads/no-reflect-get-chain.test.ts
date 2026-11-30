@@ -2,35 +2,17 @@ import assert from 'node:assert/strict';
 import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
-import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
-import { fixtureConfig, lint } from '../testing/run-eslint.ts';
+import {
+  type RuleUnderTest,
+  reportedLines,
+} from '../testing/reported-lines.ts';
 
-const RULE = 'zukhruf/no-reflect-get-chain';
-
-/** Lints `src/payload.ts`, holding `lines`, with `zukhruf/base`, and returns the line of each finding of the rule. */
-async function reportedLines(lines: string[]): Promise<number[]> {
-  await using workspace = await fixtureWorkspace({
-    'nx.json': '{}',
-    'tsconfig.json': JSON.stringify({
-      compilerOptions: { strict: true, noEmit: true, types: [] },
-      include: ['**/*.ts'],
-    }),
-    'eslint.config.mjs': fixtureConfig(
-      `{ plugins: { zukhruf }, extends: ['zukhruf/base'] }`,
-    ),
-    'src/payload.ts': `${lines.join('\n')}\n`,
-  });
-  const own = (await lint(workspace.root, ['src/payload.ts'])).filter(
-    ({ ruleId }) => ruleId === RULE,
-  );
-  for (const { message } of own) {
-    assert.match(
-      message,
-      /^Do not walk a payload with Reflect\.get on Reflect\.get\. Type the payload from the real data/,
-    );
-  }
-  return own.map(({ line }) => line);
-}
+const RULE: RuleUnderTest = {
+  id: 'zukhruf/no-reflect-get-chain',
+  configs: ['zukhruf/base'],
+  message:
+    /^Do not walk a payload with Reflect\.get on Reflect\.get\. Type the payload from the real data/,
+};
 
 // Each test starts processes of its own over a workspace of its own, so the
 // tests run at the same time, as many as this machine's processors.
@@ -40,7 +22,7 @@ describe(
   () => {
     test('a Reflect.get on a Reflect.get is reported: nested, through Object(), as, satisfies and !, and through a variable set from one', async () => {
       // Act
-      const lines = await reportedLines([
+      const lines = await reportedLines(RULE, 'src/payload.ts', [
         `declare const meta: object;`,
         `export const nested: unknown = Reflect.get(Reflect.get(meta, 'Endpoints'), 'docker');`,
         `export const boxed: unknown = Reflect.get(Object(Reflect.get(meta, 'Endpoints')), 'docker');`,
@@ -60,7 +42,7 @@ describe(
 
     test('one Reflect.get on an object, a dynamic key or a parsed value, and a variable that a Reflect.get does not set, are not reported', async () => {
       // Act
-      const lines = await reportedLines([
+      const lines = await reportedLines(RULE, 'src/payload.ts', [
         `declare const record: Record<string, object>;`,
         `declare const key: string;`,
         `export const one: unknown = Reflect.get(record, key);`,

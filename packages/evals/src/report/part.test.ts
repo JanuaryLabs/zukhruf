@@ -5,27 +5,10 @@ import { defaultRng } from '@zukhruf/random';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
 import { Bootstrap, Ratio, RunLog, type Sample } from '../index.ts';
+import { sample } from '../testing/sample.ts';
 import { measure } from './part.ts';
 
 const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };
-
-// One answered sample of a test, with a ratio for each name.
-const sample = (
-  testId: string,
-  ratios: Record<string, Ratio>,
-  { epoch = 0, weight = 1 } = {},
-): Sample<string, null> => ({
-  test: testId,
-  epoch,
-  weight,
-  case: null,
-  scorecard: { ratios: new Map(Object.entries(ratios)) },
-  metadata: {},
-  latencyMs: 0,
-  call: { replayed: false, usage: undefined },
-  outcome: 'answered',
-  answer: 'an answer',
-});
 
 // A bootstrap whose generator counts its draws.
 const counting = () => {

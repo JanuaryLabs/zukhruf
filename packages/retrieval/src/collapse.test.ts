@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from '@zukhruf/parameterized-test';
 
 import { Collapse } from './index.ts';
+import { ids } from './testing/ids.ts';
 
 const scored = (
   id: string,
@@ -13,10 +14,6 @@ const scored = (
   passage: { id, text: id, source, seq: 0, start: 0, end: 0, metadata },
   score,
 });
-
-const ids = (
-  results: readonly { readonly passage: { readonly id: string } }[],
-) => results.map(({ passage }) => passage.id);
 
 test('by default a Collapse keeps the first passage of each source, in the order of the list', async () => {
   // Arrange

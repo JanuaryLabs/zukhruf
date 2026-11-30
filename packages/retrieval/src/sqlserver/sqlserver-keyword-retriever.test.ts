@@ -11,6 +11,7 @@ import {
   SqlServerPassageStore,
   type SqlServerSession,
 } from '../sqlserver.ts';
+import { ids } from '../testing/ids.ts';
 import { RecordingMetadata } from '../testing/recording-metadata.ts';
 
 type Row = {
@@ -140,10 +141,6 @@ const session = (pool: mssql.ConnectionPool): SqlServerSession => ({
     return (await request.query(sql)).recordset ?? [];
   },
 });
-
-const ids = (
-  results: readonly { readonly passage: { readonly id: string } }[],
-) => results.map(({ passage }) => passage.id);
 
 test(
   'under matching { predicate: CONTAINS, operator: AND } the passages come best first with RANK of CONTAINSTABLE as the score, so a better match has a higher score, and a tie goes to the smaller id in binary order',

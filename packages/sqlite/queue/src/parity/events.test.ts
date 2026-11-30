@@ -2,30 +2,17 @@ import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
 import { PGlite } from '@electric-sql/pglite';
-import { type Job, PgBoss, TestClock, fromPglite } from 'pg-boss';
+import { PgBoss, TestClock, fromPglite } from 'pg-boss';
 
 import { it } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
 import { SqliteJobQueue } from '../index.ts';
+import { holding } from '../testing/holding.ts';
 import { id } from '../testing/job-id.ts';
 import { outcome } from '../testing/outcome.ts';
 import { ParityRun, type WipWorker } from './backends.ts';
 import { Parity } from './parity.ts';
-
-// A handler that records each batch and holds every batch until released.
-function holding() {
-  const batches: string[][] = [];
-  const release = Promise.withResolvers<void>();
-  return {
-    batches,
-    release: () => release.resolve(),
-    handler: async (jobs: Job<unknown>[]) => {
-      batches.push(jobs.map((job) => job.id).sort());
-      await release.promise;
-    },
-  };
-}
 
 // A TestClock that refuses to attach, so start() throws once it has begun.
 class RefusingClock extends TestClock {
@@ -61,7 +48,7 @@ describe('wip events', () => {
       await queue.start();
       await queue.createQueue('jobs');
       await queue.send('jobs', null, { id: id(1) });
-      const held = holding();
+      const held = holding((job) => job.id);
       await queue.work('jobs', held.handler);
       try {
         await clock.tick(4000);
@@ -141,7 +128,7 @@ describe('wip events', () => {
           async ({ queue, clock, wip }) => {
             await queue.start();
             await queue.createQueue('jobs');
-            const held = holding();
+            const held = holding((job) => job.id);
             await queue.work(
               'jobs',
               { pollingIntervalSeconds: seconds },
@@ -167,7 +154,7 @@ describe('wip events', () => {
     const observed = await Parity.assertSame(async ({ queue, clock, wip }) => {
       await queue.start();
       await queue.createQueue('jobs');
-      const held = holding();
+      const held = holding((job) => job.id);
       await queue.work('jobs', { pollingIntervalSeconds: 2.5 }, held.handler);
       await queue.send('jobs', null, { id: id(1) });
       try {
@@ -206,7 +193,7 @@ describe('wip events', () => {
       await queue.start();
       await queue.createQueue('jobs');
       await queue.send('jobs', null, { id: id(1) });
-      const held = holding();
+      const held = holding((job) => job.id);
       await queue.work('jobs', held.handler);
       try {
         await clock.tick(2000);
@@ -237,7 +224,7 @@ describe('wip events', () => {
       }
       await queue.send('jobs', null, { id: id(1) });
       await queue.send('leaving', null, { id: id(2) });
-      const held = holding();
+      const held = holding((job) => job.id);
       await queue.work('jobs', { localConcurrency: 2 }, held.handler);
       await queue.work('other', { pollingIntervalSeconds: 5 }, async () => {});
       await queue.work('leaving', held.handler);
@@ -301,7 +288,7 @@ describe('wip events', () => {
         await queue.start();
         await queue.createQueue('jobs');
         await queue.send('jobs', null, { id: id(1) });
-        const held = holding();
+        const held = holding((job) => job.id);
         await queue.work('missing', async () => {});
         await queue.work('jobs', held.handler);
         try {
@@ -342,7 +329,7 @@ describe('wip events', () => {
       async ({ queue, clock, wip, stopped }) => {
         await queue.start();
         await queue.createQueue('jobs');
-        const held = holding();
+        const held = holding((job) => job.id);
         await queue.work('jobs', { pollingIntervalSeconds: 2.5 }, held.handler);
         await queue.send('jobs', null, { id: id(1) });
         try {
@@ -450,7 +437,7 @@ describe('stopped events', () => {
         await queue.start();
         await queue.createQueue('jobs');
         await queue.send('jobs', null, { id: id(1) });
-        const held = holding();
+        const held = holding((job) => job.id);
         await queue.work('jobs', held.handler);
         try {
           await clock.tick(0);

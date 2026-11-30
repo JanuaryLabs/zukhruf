@@ -19,6 +19,7 @@ import {
   Server,
   WorkerConnection,
 } from '../index.ts';
+import { isVoid } from '../testing/is-void.ts';
 import { scriptedPeer } from '../testing/scripted-peer.ts';
 import {
   report,
@@ -31,7 +32,6 @@ import {
 
 const rpcUrl = new URL('../index.ts', import.meta.url);
 
-const isVoid = (answer: unknown): answer is void => answer === undefined;
 const isString = (answer: unknown): answer is string =>
   typeof answer === 'string';
 /** How many pipes keep a process alive, in a list of `process.getActiveResourcesInfo()`. */

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
@@ -21,11 +20,8 @@ import type {
   State,
   StreamedRef,
 } from '../index.ts';
-import {
-  assertClose,
-  goldenReader,
-  goldenService,
-} from '../testing/venn-golden.ts';
+import { service } from '../testing/service.ts';
+import { assertClose, goldenReader } from '../testing/venn-golden.ts';
 
 // Venn computes the logits and the probabilities in float32, and the
 // package in float64: the rows of IndexApply and of streamIndex differ by at
@@ -174,17 +170,6 @@ const golden: {
   ),
   (_key, value: unknown) => (value === 'NaN' ? Number.NaN : value),
 );
-
-async function service(
-  registryDirectory: string,
-  database: DatabaseSync,
-): Promise<DecisionService> {
-  return goldenService({
-    registryPath: join(registryDirectory, 'calibrations.json'),
-    database,
-    model: goldenReader(golden.raw),
-  });
-}
 
 function rows(places: readonly number[]): (readonly number[])[] {
   return places.map((place) => golden.pool[place] ?? []);
@@ -348,7 +333,11 @@ test('registerIndex refuses a row of another width, a value that is not finite i
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
 
   assertIndexesRefused(decisions, 'invalid_vector');
 });
@@ -358,7 +347,11 @@ test('registerIndex refuses a row of norm 0 with zero_vector, before it checks t
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
 
   assertIndexesRefused(decisions, 'zero_vector');
 });
@@ -368,7 +361,11 @@ test('registerIndex takes more rows than the 512 of decide, and refuses more tha
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
   const over = golden.indexes['over decide'];
   // Venn's check is the same `len > max_rows` as for 513 vectors of decide
   // (venn/server.py:325); 1,000,001 rows of Venn take 3 GB, so the fixture
@@ -394,7 +391,11 @@ test('registerIndex refuses ids of another count than the rows, two ids with one
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
 
   assertIndexesRefused(decisions, 'invalid_index');
 });
@@ -418,7 +419,11 @@ void test.each(
         'vector-decisions-',
       );
       using database = open(join(directory.path, 'cache.sqlite'));
-      const decisions = await service(directory.path, database);
+      const decisions = await service(
+        directory.path,
+        database,
+        goldenReader(golden.raw),
+      );
       const two = rows([0, 1]);
 
       assert.throws(() => decisions.registerIndex(two, ids, outcomes), {
@@ -434,7 +439,11 @@ test("the handle of registerIndex is Venn's: the SHA-256 of the unit float32 row
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
 
   const handles = await register(decisions);
 
@@ -447,7 +456,11 @@ test('the same rows and ids get the same handle, also rows two times as long, an
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
 
   for (const { name, indexes, same } of golden.handles) {
     const [first, second] = indexes.map(({ vectors, ids, outcomes }) =>
@@ -462,7 +475,11 @@ test("index gives the rows as Venn's unit float32 vectors, bit for bit, with the
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
   const handles = await register(decisions);
   const { small, labelled } = golden.indexes;
 
@@ -490,7 +507,11 @@ test('decide refuses a state { indexRef } that registerIndex did not give with i
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
   const handles = await register(decisions);
 
   await assertDecisionsRefused(decisions, handles, [
@@ -514,7 +535,11 @@ void test.each(
         'vector-decisions-',
       );
       using database = open(join(directory.path, 'cache.sqlite'));
-      const decisions = await service(directory.path, database);
+      const decisions = await service(
+        directory.path,
+        database,
+        goldenReader(golden.raw),
+      );
       const handles = await register(decisions);
       const { request, answers, vector } = golden.answered[name];
 
@@ -530,7 +555,11 @@ test('decide refuses a threshold out of 0..1 that a questionRef gives over its r
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
   const handles = await register(decisions);
   const overrides = refused('threshold').filter(({ request }) =>
     Object.values(request.questions).some(
@@ -547,7 +576,11 @@ test('decide answers at most 512 rows of an index: an index of more rows without
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
   const handles = await register(decisions);
   const capped = golden.answered['index row cap 512'];
 
@@ -565,7 +598,11 @@ test('a Choice, Score or Noul question about an index is refused with unsupporte
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
   const handles = await register(decisions);
 
   await assertDecisionsRefused(
@@ -580,7 +617,11 @@ test('streamIndex refuses when it is called, in the order of Venn: the index, th
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
   const handles = await register(decisions);
 
   assert.deepEqual(
@@ -612,7 +653,11 @@ test("streamIndex gives a batch of batchSize rows from each offset, the last one
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
   const handles = await register(decisions);
 
   await assertStreams(decisions, handles, [
@@ -627,7 +672,11 @@ test('streamIndex answers the first rowCap rows: more than the 512 of decide, al
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
   const handles = await register(decisions);
 
   await assertStreams(decisions, handles, [
@@ -643,7 +692,11 @@ test('streamIndex answers "none" for a row below the threshold, and the option f
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
   const handles = await register(decisions);
   calibrate(decisions);
 
@@ -659,7 +712,11 @@ test('streamIndex streams the question of a questionRef, with each field of the 
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
   const handles = await register(decisions);
   calibrate(decisions);
 
@@ -677,7 +734,11 @@ void test.each(['nearest', 'nearest vector'] as const, (name) =>
       'vector-decisions-',
     );
     using database = open(join(directory.path, 'cache.sqlite'));
-    const decisions = await service(directory.path, database);
+    const decisions = await service(
+      directory.path,
+      database,
+      goldenReader(golden.raw),
+    );
     const handles = await register(decisions);
     const { request, answers, vector } = golden.answered[name];
 
@@ -700,7 +761,11 @@ test('of outcomes or rows with the same score, NearestReference answers the late
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
   const handles = await register(decisions);
   const { request, answers } = golden.answered['nearest ties'];
 
@@ -717,7 +782,11 @@ test('a NearestReference question keeps its outcome from a probability equal to 
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
   const handles = await register(decisions);
   const { request, answers } = golden.answered['nearest threshold'];
 
@@ -734,7 +803,11 @@ test('a NearestReference question keeps its outcome at a threshold equal to its 
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
   const handles = await register(decisions);
   const { state } = golden.answered.nearest.request;
   const question: NearestReferenceQuestion = {
@@ -762,7 +835,11 @@ void test.each(['nearest family', 'nearest own family'] as const, (name) =>
       'vector-decisions-',
     );
     using database = open(join(directory.path, 'cache.sqlite'));
-    const decisions = await service(directory.path, database);
+    const decisions = await service(
+      directory.path,
+      database,
+      goldenReader(golden.raw),
+    );
     const handles = await register(decisions);
     calibrate(decisions);
     const { request, answers } = golden.answered[name];
@@ -781,7 +858,11 @@ test('a NearestReference question is refused in the order of Venn: the threshold
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
   const handles = await register(decisions);
   const nearest = golden.refused.filter(({ request }) =>
     Object.values(request.questions).some(
@@ -809,7 +890,11 @@ test('registerQuestion refuses a NearestReference question, which has no options
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  const decisions = await service(directory.path, database);
+  const decisions = await service(
+    directory.path,
+    database,
+    goldenReader(golden.raw),
+  );
 
   for (const { question, code, status } of golden['refused registrations'])
     await assert.rejects(decisions.registerQuestion(question), {

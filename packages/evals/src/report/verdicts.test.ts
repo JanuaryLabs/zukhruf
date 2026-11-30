@@ -13,25 +13,10 @@ import {
   Table,
   type TestedVerdict,
 } from '../index.ts';
+import { higher } from '../testing/higher.ts';
 import { render } from '../testing/render.ts';
-import { type Score, Verdicts } from './index.ts';
-
-// One answered sample of a test, with a ratio for each name.
-const sample = (
-  testId: string,
-  ratios: Record<string, Ratio>,
-): Sample<string, null> => ({
-  test: testId,
-  epoch: 0,
-  weight: 1,
-  case: null,
-  scorecard: { ratios: new Map(Object.entries(ratios)) },
-  metadata: {},
-  latencyMs: 0,
-  call: { replayed: false, usage: undefined },
-  outcome: 'answered',
-  answer: 'an answer',
-});
+import { sample } from '../testing/sample.ts';
+import { Verdicts } from './index.ts';
 
 const log = (label: string, samples: Sample<string, null>[]) =>
   new RunLog({ id: label, label, createdAt: new Date(0) }, samples);
@@ -110,8 +95,6 @@ const texts = (section: Verdicts<string, null>) => {
   const { columns, rows } = table(section);
   return { columns, rows: rows.map((cells) => cells.map(({ text }) => text)) };
 };
-
-const higher = (name: string): Score => ({ name, higherIsBetter: true });
 
 test('each row gives Run#total of each run and PairedBootstrap.verdict on the same runs, drawn in the order of the scores, with the primary score first', () => {
   const ratios = (recall: Ratio, precision: Ratio, f1: Ratio) => ({

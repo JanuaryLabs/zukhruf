@@ -28,6 +28,7 @@ import {
   sharesWithProcesses,
   sharesWithThreads,
 } from '../contract/subject.ts';
+import { silentlyReconnectingSession } from '../silently-reconnecting-session.ts';
 
 /** A new database with the token sequence that the app creates before it starts; its connection string is the location. */
 export async function postgresFixture(
@@ -155,60 +156,6 @@ export const partitionable: Partitionable = {
   },
 };
 
-/**
- * A session that connects again by itself when the server ends its
- * connection, and tells the store nothing: no `error`, no `end`. The store's
- * listeners hear nothing. A query that fails on the ended connection runs
- * again on the new one. `reconnected` resolves once the new connection is up.
- * Queries on the new connection wait until `resume()`, so the test
- * decides when the store sees it.
- */
-async function silentlyReconnectingSession(connectionString: string) {
-  const open = async () => {
-    const client = new pg.Client({ connectionString });
-    client.on('error', () => {});
-    await client.connect();
-    const { rows } = await client.query<{ pid: number }>(
-      'SELECT pg_backend_pid() AS pid',
-    );
-    return Object.assign(client, { pid: Number(rows[0]?.pid) });
-  };
-  let current = await open();
-  const { pid } = current;
-  const reconnected = Promise.withResolvers<void>();
-  const resumed = Promise.withResolvers<void>();
-  let reconnectedYet = false;
-  current.once('end', () => {
-    open().then((next) => {
-      current = next;
-      reconnectedYet = true;
-      reconnected.resolve();
-    }, reconnected.reject);
-  });
-  const session: PostgresSession = {
-    query: async (text, values) => {
-      try {
-        if (!reconnectedYet) return await current.query(text, values);
-      } catch {
-        await reconnected.promise;
-      }
-      await resumed.promise;
-      return current.query(text, values);
-    },
-    on: () => session,
-    off: () => session,
-    release: () => void current.end(),
-  };
-  return {
-    session,
-    pid,
-    /** The backend pid of the connection that the queries run on now. */
-    currentPid: () => current.pid,
-    reconnected: reconnected.promise,
-    resume: () => resumed.resolve(),
-  };
-}
-
 export const sessionControl: SessionControl = {
   async watched(location, heartbeatInterval) {
     const host = postgresPool({ connectionString: location });
@@ -229,18 +176,33 @@ export const sessionControl: SessionControl = {
     };
   },
   async silentlyReconnecting(location, heartbeatInterval) {
-    const reconnecting = await silentlyReconnectingSession(location);
+    const reconnecting = await silentlyReconnectingSession(async () => {
+      const client = new pg.Client({ connectionString: location });
+      client.on('error', () => {});
+      await client.connect();
+      const { rows } = await client.query<{ pid: number }>(
+        'SELECT pg_backend_pid() AS pid',
+      );
+      return Object.assign(client, { pid: Number(rows[0]?.pid) });
+    });
+    const session: PostgresSession = {
+      query: (text, values) =>
+        reconnecting.query((connection) => connection.query(text, values)),
+      on: () => session,
+      off: () => session,
+      release: () => void reconnecting.current().end(),
+    };
     const admin = await adminOf(location);
     return {
       store: new PostgresStore({
-        connect: async () => reconnecting.session,
+        connect: async () => session,
         sequence: 'mutex_tokens',
         heartbeatInterval,
         clock: globalThis,
       }),
       async kill() {
         await admin.query('SELECT pg_terminate_backend($1)', [
-          reconnecting.pid,
+          reconnecting.first.pid,
         ]);
       },
       reconnected: reconnecting.reconnected,
@@ -255,8 +217,8 @@ export const sessionControl: SessionControl = {
         );
         const holder = rows[0]?.pid;
         return {
-          killed: reconnecting.pid,
-          reconnected: reconnecting.currentPid(),
+          killed: reconnecting.first.pid,
+          reconnected: reconnecting.current().pid,
           holder: holder === undefined ? undefined : Number(holder),
         };
       },

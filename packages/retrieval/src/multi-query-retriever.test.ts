@@ -33,6 +33,7 @@ import {
 import { embeddingModel } from './testing/embedding-model.ts';
 import { writeKeywordContract } from './testing/keyword-contract.ts';
 import { RecordingRetriever } from './testing/recording-retriever.ts';
+import { scores } from './testing/scores.ts';
 import { settledThisTurn } from './testing/settled-this-turn.ts';
 import { refusesUntypedQuery } from './testing/untyped-query.ts';
 
@@ -127,13 +128,6 @@ function languageModel(
 
 const queries = (...versions: readonly string[]) =>
   JSON.stringify({ queries: versions });
-
-const scores = (
-  results: readonly {
-    readonly passage: { readonly id: string };
-    readonly score?: number;
-  }[],
-) => results.map(({ passage, score }) => [passage.id, score]);
 
 // DEFAULT_PROMPT_TEMPLATE of Haystack's QueryExpander
 // (haystack/components/query/query_expander.py, lines 22-52).

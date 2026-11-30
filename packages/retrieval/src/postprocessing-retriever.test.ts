@@ -28,6 +28,7 @@ import {
   type EntrezQueryBundle,
   RecordingRetriever,
 } from './testing/recording-retriever.ts';
+import { scores } from './testing/scores.ts';
 import { settledThisTurn } from './testing/settled-this-turn.ts';
 
 // The passages and their vectors, as elt writes them. Each vector has length
@@ -111,13 +112,6 @@ const reranker = (seen: Seen[] = []): RerankingModel => ({
     };
   },
 });
-
-const scores = (
-  results: readonly {
-    readonly passage: { readonly id: string };
-    readonly score?: number;
-  }[],
-) => results.map(({ passage, score }) => [passage.id, score]);
 
 test('a cutoff over a RerankRetriever cuts the scores of the reranking model, and one under it cuts the scores of the search, which the RerankRetriever then reranks', async () => {
   // Arrange: a host's cutoff for a score whose scale it knows.

@@ -4,30 +4,12 @@ import { test } from '@zukhruf/parameterized-test';
 import { defaultRng } from '@zukhruf/random';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
-import { Bars, Bootstrap, Ratio, RunLog, type Sample } from '../index.ts';
+import { Bars, Bootstrap, Ratio, RunLog } from '../index.ts';
 import { render } from '../testing/render.ts';
+import { sample } from '../testing/sample.ts';
 import { type Score, type Slice, Summary } from './index.ts';
 
 const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };
-
-// One answered sample of a test, with a ratio for each name, on a page of
-// the kind it names.
-const sample = (
-  testId: string,
-  ratios: Record<string, Ratio>,
-  { epoch = 0, weight = 1, page = 'offers' } = {},
-): Sample<string, null> => ({
-  test: testId,
-  epoch,
-  weight,
-  case: null,
-  scorecard: { ratios: new Map(Object.entries(ratios)) },
-  metadata: { page },
-  latencyMs: 0,
-  call: { replayed: false, usage: undefined },
-  outcome: 'answered',
-  answer: 'an answer',
-});
 
 const pages: Slice<string, null>[] = [
   { name: 'page', key: (sample) => String(sample.metadata.page) },
@@ -51,10 +33,12 @@ const twoTests = (...names: string[]) =>
     sample(
       'a',
       Object.fromEntries(names.map((name) => [name, new Ratio(9, 10)])),
+      { metadata: { page: 'offers' } },
     ),
     sample(
       'b',
       Object.fromEntries(names.map((name) => [name, new Ratio(7, 10)])),
+      { metadata: { page: 'offers' } },
     ),
   ]);
 
@@ -66,18 +50,26 @@ const parts = (summary: Summary<string, null>) => {
 
 test('the value and the interval of each score are Run#total and Bootstrap.interval on the same run', () => {
   const log = new RunLog(info, [
-    sample('a', { recall: new Ratio(1, 1), precision: new Ratio(2, 3) }),
+    sample(
+      'a',
+      { recall: new Ratio(1, 1), precision: new Ratio(2, 3) },
+      { metadata: { page: 'offers' } },
+    ),
     sample(
       'a',
       { recall: new Ratio(0, 3), precision: new Ratio(1, 1) },
-      { epoch: 1 },
+      { epoch: 1, metadata: { page: 'offers' } },
     ),
     sample(
       'b',
       { recall: new Ratio(4, 5), precision: new Ratio(0, 2) },
-      { weight: 3 },
+      { weight: 3, metadata: { page: 'offers' } },
     ),
-    sample('c', { recall: new Ratio(1, 2), precision: new Ratio(5, 5) }),
+    sample(
+      'c',
+      { recall: new Ratio(1, 2), precision: new Ratio(5, 5) },
+      { metadata: { page: 'offers' } },
+    ),
   ]);
   const bootstrap = (seed: number) => {
     const generator = defaultRng(seed);
@@ -151,8 +143,8 @@ test('the interval column names the level of the interval method of the bootstra
 
 test('an interval from fewer resamples than the bootstrap drew says how many it kept, in the table that the bars carry', () => {
   const log = new RunLog(info, [
-    sample('a', { recall: new Ratio(3, 4) }),
-    sample('b', { recall: new Ratio(0, 0) }),
+    sample('a', { recall: new Ratio(3, 4) }, { metadata: { page: 'offers' } }),
+    sample('b', { recall: new Ratio(0, 0) }, { metadata: { page: 'offers' } }),
   ]);
 
   const { table } = parts(
@@ -265,9 +257,21 @@ void test.each(
 
 test('a bar on a slice is read on a row of the samples of its key only, below the row of the whole run', () => {
   const log = new RunLog(info, [
-    sample('a', { values_recall: new Ratio(9, 10) }),
-    sample('b', { values_recall: new Ratio(1, 10) }, { page: 'empty' }),
-    sample('c', { values_recall: new Ratio(7, 10) }),
+    sample(
+      'a',
+      { values_recall: new Ratio(9, 10) },
+      { metadata: { page: 'offers' } },
+    ),
+    sample(
+      'b',
+      { values_recall: new Ratio(1, 10) },
+      { metadata: { page: 'empty' } },
+    ),
+    sample(
+      'c',
+      { values_recall: new Ratio(7, 10) },
+      { metadata: { page: 'offers' } },
+    ),
   ]);
 
   const summary = new Summary(log, {
@@ -421,11 +425,15 @@ test('a slice with no samples has no value and no interval, and its bar is untes
 
 test('the bars have one mark for each bar value, which the scores with that bar share', () => {
   const log = new RunLog(info, [
-    sample('a', {
-      values_recall: new Ratio(9, 10),
-      values_precision: new Ratio(9, 10),
-      values_f1: new Ratio(9, 10),
-    }),
+    sample(
+      'a',
+      {
+        values_recall: new Ratio(9, 10),
+        values_precision: new Ratio(9, 10),
+        values_f1: new Ratio(9, 10),
+      },
+      { metadata: { page: 'offers' } },
+    ),
     sample(
       'b',
       {
@@ -433,7 +441,7 @@ test('the bars have one mark for each bar value, which the scores with that bar 
         values_precision: new Ratio(7, 10),
         values_f1: new Ratio(1, 1),
       },
-      { page: 'empty' },
+      { metadata: { page: 'empty' } },
     ),
   ]);
 
@@ -471,9 +479,21 @@ test('the bars have one mark for each bar value, which the scores with that bar 
 
 test('a summary with no bars counts each test once in its claim, whatever the epochs of the test', () => {
   const log = new RunLog(info, [
-    sample('a', { values_recall: new Ratio(9, 10) }, { epoch: 0 }),
-    sample('a', { values_recall: new Ratio(7, 10) }, { epoch: 1 }),
-    sample('b', { values_recall: new Ratio(8, 10) }),
+    sample(
+      'a',
+      { values_recall: new Ratio(9, 10) },
+      { epoch: 0, metadata: { page: 'offers' } },
+    ),
+    sample(
+      'a',
+      { values_recall: new Ratio(7, 10) },
+      { epoch: 1, metadata: { page: 'offers' } },
+    ),
+    sample(
+      'b',
+      { values_recall: new Ratio(8, 10) },
+      { metadata: { page: 'offers' } },
+    ),
   ]);
 
   const summary = new Summary(log, {
@@ -489,8 +509,16 @@ test('a score past 1, such as a mean count, widens the scale of the bars to hold
   // 30 of 10 and 12 of 10: the value is 42 of 20, and the resamples [a, a]
   // and [b, b] give the interval [1.2, 3].
   const log = new RunLog(info, [
-    sample('a', { offers_per_page: new Ratio(30, 10) }),
-    sample('b', { offers_per_page: new Ratio(12, 10) }),
+    sample(
+      'a',
+      { offers_per_page: new Ratio(30, 10) },
+      { metadata: { page: 'offers' } },
+    ),
+    sample(
+      'b',
+      { offers_per_page: new Ratio(12, 10) },
+      { metadata: { page: 'offers' } },
+    ),
   ]);
 
   const { bars } = parts(
@@ -506,8 +534,16 @@ test('a score past 1, such as a mean count, widens the scale of the bars to hold
 
 test('a score with no whole, such as recall on pages with no expected value, has no value, and its bar is untested', () => {
   const log = new RunLog(info, [
-    sample('a', { values_recall: new Ratio(0, 0) }, { page: 'empty' }),
-    sample('b', { values_recall: new Ratio(0, 0) }, { page: 'empty' }),
+    sample(
+      'a',
+      { values_recall: new Ratio(0, 0) },
+      { metadata: { page: 'empty' } },
+    ),
+    sample(
+      'b',
+      { values_recall: new Ratio(0, 0) },
+      { metadata: { page: 'empty' } },
+    ),
   ]);
 
   const summary = new Summary(log, {
@@ -527,8 +563,16 @@ test('a score with no whole, such as recall on pages with no expected value, has
 
 test('a bar on a slice where no sample gives the score is untested, not an error', () => {
   const log = new RunLog(info, [
-    sample('a', { values_precision: new Ratio(9, 10) }, { page: 'offers' }),
-    sample('b', { values_f1: new Ratio(1, 1) }, { page: 'empty' }),
+    sample(
+      'a',
+      { values_precision: new Ratio(9, 10) },
+      { metadata: { page: 'offers' } },
+    ),
+    sample(
+      'b',
+      { values_f1: new Ratio(1, 1) },
+      { metadata: { page: 'empty' } },
+    ),
   ]);
 
   const summary = new Summary(log, {
@@ -587,7 +631,11 @@ test('the markdown of a summary holds one table, a row for each score, so each v
 
 test('a summary of one test with no bars says one test', () => {
   const log = new RunLog(info, [
-    sample('a', { values_recall: new Ratio(9, 10) }),
+    sample(
+      'a',
+      { values_recall: new Ratio(9, 10) },
+      { metadata: { page: 'offers' } },
+    ),
   ]);
 
   const summary = new Summary(log, {

@@ -16,6 +16,7 @@ import {
   ServerWarning,
   WorkerConnection,
 } from '../index.ts';
+import { isVoid } from '../testing/is-void.ts';
 import {
   report,
   serving,
@@ -27,7 +28,6 @@ import {
 const rpcUrl = new URL('../index.ts', import.meta.url);
 const isString = (answer: unknown): answer is string =>
   typeof answer === 'string';
-const isVoid = (answer: unknown): answer is void => answer === undefined;
 const noParams = (params: readonly unknown[]): params is [] =>
   params.length === 0;
 

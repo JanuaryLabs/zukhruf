@@ -11,8 +11,9 @@ import {
   Scatter,
   Table,
 } from '../index.ts';
+import { higher } from '../testing/higher.ts';
 import { render } from '../testing/render.ts';
-import { type Score, TestsMoved } from './index.ts';
+import { TestsMoved } from './index.ts';
 
 // The epochs of each test, in epoch order, each with a ratio for each name.
 type Epochs = Record<string, readonly Record<string, Ratio>[]>;
@@ -47,8 +48,6 @@ const eighths = (name: string, values: Record<string, number>): Epochs =>
       [{ [name]: new Ratio(part, 8) }],
     ]),
   );
-
-const higher = (name: string): Score => ({ name, higherIsBetter: true });
 
 const scatters = (section: TestsMoved<string, null>) =>
   section.primitives.filter((primitive) => primitive instanceof Scatter);

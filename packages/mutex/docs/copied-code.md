@@ -98,7 +98,7 @@ Backlog #2899 is about this code. A third dialect with a pool is the time to mov
 **The helpers of the MariaDB and MySQL subjects (test helper).**
 
 - Places: `packages/mutex/src/testing/subjects/mariadb.ts` and `packages/mutex/src/testing/subjects/mysql.ts`.
-- Same: the steps of three blocks: the store with its disposal, `silentlyReconnectingSession`, and `watched` of `sessionControl`, each written for its own driver (`mariadb` here, `mysql2` there).
+- Same: the steps of three blocks: the store with its disposal, the session of `silentlyReconnecting` over `silentlyReconnectingSession` (`src/testing/silently-reconnecting-session.ts`, which the Postgres subject also uses), and `watched` of `sessionControl`, each written for its own driver (`mariadb` here, `mysql2` there).
 - Differs: the imports, the fixture, and the pool of each driver. Each connect of the MariaDB subject sets `connectTimeout` (see the next entry); `mysql2` already waits 10 s.
 
 **The connect limit of a MariaDB test (test helper).**
@@ -123,7 +123,7 @@ Backlog #2899 is about this code. A third dialect with a pool is the time to mov
 **Not counted: test helpers with one name and different knowledge.** Each of these has its name in three or more places, but each place holds other knowledge. Thus they stay with each test.
 
 - `holderSource`: each child process holds a key of another lock store, in another place. One runs in a container, and one has no `Mutex`.
-- `storeOver`, `storeOn`, `sessionControl`, `poolControl`, `poolOf` and `silentlyReconnectingSession`: each one uses the driver of its server. The MariaDB and MySQL subjects are the exception: see [the helpers of the MariaDB and MySQL subjects](#in-two-places).
+- `storeOver`, `storeOn`, `sessionControl`, `poolControl` and `poolOf`: each one uses the driver of its server. The MariaDB and MySQL subjects are the exception: see [the helpers of the MariaDB and MySQL subjects](#in-two-places).
 - `heartbeatInterval`, `sequence` and `image`: each test file sets the value for its own test.
 - `askLeader` in `socket/handshake.test.ts`, `publishedPeer` in `socket/wire-compatibility.test.ts` and `rawPeer` in `socket/socket-store-coordinator.test.ts`: each client keeps another thing, and only `rawPeer` does the handshake.
 - `outcomeOf` in `docker/docker-engine-store.test.ts`: it also reports a promise that did not settle.

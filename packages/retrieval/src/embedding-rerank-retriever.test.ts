@@ -19,6 +19,7 @@ import { aloneAndPostprocessed } from './testing/alone-and-postprocessed.ts';
 import { embeddingModel } from './testing/embedding-model.ts';
 import { LiveRetriever } from './testing/live-retriever.ts';
 import type { EntrezQueryBundle } from './testing/recording-retriever.ts';
+import { scores } from './testing/scores.ts';
 import { settledThisTurn } from './testing/settled-this-turn.ts';
 import { refusesUntypedQuery } from './testing/untyped-query.ts';
 
@@ -39,13 +40,6 @@ const vectors = {
 // A live source of order only, as a web search gives: alpha, beta, gamma,
 // delta. The text of each passage is its id.
 const live = () => new LiveRetriever(['alpha', 'beta', 'gamma', 'delta']);
-
-const scores = (
-  results: readonly {
-    readonly passage: { readonly id: string };
-    readonly score: number;
-  }[],
-) => results.map(({ passage, score }) => [passage.id, score]);
 
 test('a list of order only comes back in the order of the cosine similarity of each text to the query, with that similarity as the score and no vector, since the call did not ask for vectors', async () => {
   // Arrange

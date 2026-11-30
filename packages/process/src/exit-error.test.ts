@@ -1,13 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { Command, ExitError } from './index.ts';
-
-const node = (source: string) =>
-  new Command(process.execPath, ['-e', source], {
-    clock: globalThis,
-    env: {},
-  });
+import { ExitError } from './index.ts';
+import { node } from './testing/node.ts';
 
 test('an ExitError names the process and the end and has the stderr', async () => {
   // Arrange

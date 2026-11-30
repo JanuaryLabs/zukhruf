@@ -2,13 +2,7 @@ import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
 import { PGlite } from '@electric-sql/pglite';
-import {
-  type Job,
-  PgBoss,
-  type SendOptions,
-  type TestClock,
-  fromPglite,
-} from 'pg-boss';
+import { type Job, PgBoss, type TestClock, fromPglite } from 'pg-boss';
 
 import { it } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
@@ -17,17 +11,11 @@ import type { JobQueue } from '../index.ts';
 import { SqliteJobQueue } from '../index.ts';
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
+import { keyed } from '../testing/keyed.ts';
 import { supervised } from '../testing/supervised.ts';
 import { ParityRun, type RunOptions } from './backends.ts';
 import { Observe } from './observe.ts';
 import { Parity } from './parity.ts';
-
-// { ...options, singletonKey }: pg-boss reads an undefined key as no key,
-// which its types cannot hold under exactOptionalPropertyTypes.
-const keyed = (options: SendOptions, singletonKey: string | undefined) => {
-  Reflect.set(options, 'singletonKey', singletonKey);
-  return options;
-};
 
 const origin = Date.parse(ParityRun.start);
 

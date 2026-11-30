@@ -14,6 +14,7 @@ import {
   type SqlServerSession,
 } from '../sqlserver.ts';
 import { embeddingModel } from '../testing/embedding-model.ts';
+import { ids } from '../testing/ids.ts';
 import { RecordingMetadata } from '../testing/recording-metadata.ts';
 
 type Row = {
@@ -108,10 +109,6 @@ const session = (pool: mssql.ConnectionPool): SqlServerSession => ({
     return (await request.query(sql)).recordset ?? [];
   },
 });
-
-const ids = (
-  results: readonly { readonly passage: { readonly id: string } }[],
-) => results.map(({ passage }) => passage.id);
 
 test(
   'the passages come best first, each with 1 - VECTOR_DISTANCE as its score, and a tie goes to the smaller id in binary order',

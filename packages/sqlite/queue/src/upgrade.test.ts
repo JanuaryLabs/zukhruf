@@ -9,13 +9,7 @@ import { open } from '@zukhruf/sqlite-open';
 
 import { SqliteJobQueue } from './index.ts';
 import { id } from './testing/job-id.ts';
-
-// Each job's id and state, in id order.
-async function jobStates(queue: SqliteJobQueue, name: string) {
-  return (await queue.findJobs(name))
-    .map((job) => ({ id: job.id, state: job.state }))
-    .sort((a, b) => a.id.localeCompare(b.id));
-}
+import { jobStates } from './testing/job-states.ts';
 
 // Each job's data, as a caller reads it.
 async function jobData(queue: SqliteJobQueue, name: string) {
