@@ -1,5 +1,7 @@
 # An HTTP server's disposal waits until a client of the process has closed each connection that the server closed
 
+Superseded on 2026-11-30 (#6078) by [net ADR 0006](../../../net/docs/adr/0006-the-http-view-is-a-server-whose-handler-gives-each-socket-to-an-http-server.md): `HttpServer` moved into `@zukhruf/net/http` ([net ADR 0001](../../../net/docs/adr/0001-a-base-package-above-pipes-owns-the-connections-that-a-server-accepts-and-testings-httpserver-converges-into-it.md)), and the close of its serving keeps this wait and the amendment of #5542. The area `./http` of this package is gone, with `src/http/http-server.ts` and its tests.
+
 Status: Accepted 2026-11-24 (backlog #5449).
 
 Decision-makers: the zukhruf session mutex-07, which decided from the evidence.

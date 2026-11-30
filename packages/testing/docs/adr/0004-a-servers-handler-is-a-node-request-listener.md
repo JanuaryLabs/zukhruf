@@ -1,5 +1,7 @@
 # A server's handler is a Node.js request listener
 
+Superseded on 2026-11-30 (#6078) by [net ADR 0006](../../../net/docs/adr/0006-the-http-view-is-a-server-whose-handler-gives-each-socket-to-an-http-server.md): the handler of `HttpServer` of `@zukhruf/net/http` is a request listener of `node:http`, and the area `./http` of this package is gone ([net ADR 0001](../../../net/docs/adr/0001-a-base-package-above-pipes-owns-the-connections-that-a-server-accepts-and-testings-httpserver-converges-into-it.md)).
+
 Tests bring two kinds of handler to an HTTP server: a Node.js request listener, `(request, response)`, and a fetch handler, `(Request) => Response`, from a web framework such as Hono or Better Auth. A fetch handler needs a bridge to Node.js. The bridge streams bodies in both directions, forwards aborts and keeps each `Set-Cookie` header. Each framework ships its bridge: `@hono/node-server` exports `getRequestListener`, which its own `serve()` uses, and `better-auth/node` exports `toNodeHandler`. Thus `start` and `background` take a request listener, and a test passes its framework's bridge.
 
 Each bridge is async. Thus a handler can return a promise, and a rejection stays unhandled: it fails the process, as a throw in a synchronous handler does. A test then fails, also when a broken handler would look like a network error to the code under test.

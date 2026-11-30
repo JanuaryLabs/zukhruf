@@ -1,6 +1,6 @@
 # @zukhruf/testing
 
-Disposable fixtures for integration tests on Node.js: Docker containers and database servers, SQLite and DuckDB databases, BigQuery datasets, HTTP servers and controlled streams. Each acquisition returns a handle that `await using` cleans up, also when the test fails. Node's global setup and global teardown remove what a killed test run left behind.
+Disposable fixtures for integration tests on Node.js: Docker containers and database servers, SQLite and DuckDB databases, BigQuery datasets and controlled streams. Each acquisition returns a handle that `await using` cleans up, also when the test fails. Node's global setup and global teardown remove what a killed test run left behind.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -20,7 +20,6 @@ Each area has its own import path, so a test loads only the drivers it uses. The
 | `@zukhruf/testing/sqlite`              | `Sqlite`                                                            |                            |
 | `@zukhruf/testing/duckdb`              | `DuckDB`                                                            | `@duckdb/node-api`         |
 | `@zukhruf/testing/bigquery`            | `BigQuery`                                                          | `@google-cloud/bigquery`   |
-| `@zukhruf/testing/http`                | `HttpServer`                                                        |                            |
 | `@zukhruf/testing/streams`             | `StreamHarness`                                                     |                            |
 | `@zukhruf/testing/msw`                 | `Msw`                                                               | `msw`                      |
 | `@zukhruf/testing/preload`             | `notInstalled`                                                      |                            |
@@ -381,11 +380,9 @@ On an arm64 Mac the test reports `# the engine runs aarch64 and emulates the lin
 
 Install the driver of the area next to this package: `pg` for `postgres`, `mysql2` for `mysql`, `mariadb` for `mariadb`, and `mssql` for `sqlserver`. Each is an optional peer dependency.
 
-## HTTP servers and streams
+## Streams
 
-`new HttpServer().start(handler)` listens on `127.0.0.1` on a free port and resolves once it listens. The handle has `origin` and the native `server`. Disposal closes active connections, waits for the server to close, and then waits until a client of the same process, such as `fetch`, has closed each connection that the server closed. Thus the client clears its timers before the next test fakes them ([ADR 0030](./docs/adr/0030-an-http-servers-disposal-waits-until-a-client-of-the-process-has-closed-each-connection-that-the-server-closed.md)).
-
-The handler is a Node.js request listener. A web framework gives one for its fetch handler: `getRequestListener((request) => app.fetch(request))` from `@hono/node-server`, or `toNodeHandler((request) => auth.handler(request))` from `better-auth/node`. The handler can be async. When it rejects, the rejection stays unhandled and fails the process, as a throw does. The server never answers for a handler that failed. A handler that needs the origin can read a `const` that the test declares after the acquisition: no request arrives before the test gives the origin to a client.
+An HTTP server for a test is `HttpServer` of [`@zukhruf/net/http`](../net/README.md#serve-http).
 
 `StreamHarness` gives a controlled producer, `source<T>()`, with `enqueue`, `close`, `error` and a read-only `state`, and a disposable `reader(stream)` that locks a stream without reading ahead. `collectUntilError()` returns the remaining chunks and either `completed` or `errored` with the error.
 
@@ -446,13 +443,13 @@ import { promisify } from 'node:util';
 
 import { notInstalled } from '@zukhruf/testing/preload';
 
-test('the http area loads without msw', async () => {
+test('the streams area loads without msw', async () => {
   await promisify(execFile)(process.execPath, [
     '--import',
     notInstalled('msw'),
     '--input-type=module',
     '--eval',
-    "await import('@zukhruf/testing/http');",
+    "await import('@zukhruf/testing/streams');",
   ]);
 });
 ```
@@ -513,7 +510,7 @@ test('sends the token', async (t) => {
 
 An interception is always strict: the network fails each request that no handler answers, with `onUnhandledFrame: 'error'`. A request that no handler answers fails: `fetch` rejects, and the cause is the msw error "Cannot bypass a request when using the "error" strategy". msw also prints the method and the URL of the request. There is no option for a different strategy. The network sees each HTTP client of the process: `fetch`, `http.request`, npm undici and a raw `node:net` socket (`HttpRequestInterceptor` of `@mswjs/interceptors`).
 
-An HTTP request over a Unix socket or a Windows named pipe, such as a request of the Docker fixtures of this package to the engine, gets the URL `http://localhost/` in msw. Thus each request to the origin `http://localhost` (port 80 only) passes through to its socket before the handlers of the test, and `requests` and `server.events` do not record it. A request to another port of `localhost`, such as the port of an `HttpServer`, still needs a handler ([ADR 0029](./docs/adr/0029-the-interceptions-of-a-process-share-one-msw-network-over-the-socket-interceptor-and-each-connection-to-an-address-that-is-not-a-loopback-address-fails.md), amendment for #5555).
+An HTTP request over a Unix socket or a Windows named pipe, such as a request of the Docker fixtures of this package to the engine, gets the URL `http://localhost/` in msw. Thus each request to the origin `http://localhost` (port 80 only) passes through to its socket before the handlers of the test, and `requests` and `server.events` do not record it. A request to another port of `localhost`, such as the port of an `HttpServer` of `@zukhruf/net/http`, still needs a handler ([ADR 0029](./docs/adr/0029-the-interceptions-of-a-process-share-one-msw-network-over-the-socket-interceptor-and-each-connection-to-an-address-that-is-not-a-loopback-address-fails.md), amendment for #5555).
 
 `requests` holds a clone of each request that the network receives while the interception is open, in the order of arrival. A clone keeps its body, so the test can read the body after a handler read the original.
 
@@ -528,9 +525,10 @@ An interception also receives the requests to a local server, such as an `HttpSe
 ```ts
 import { http, passthrough } from 'msw';
 
-import { HttpServer } from '@zukhruf/testing/http';
+import { TcpEndpoint } from '@zukhruf/net';
+import { HttpServer } from '@zukhruf/net/http';
 
-await using local = await new HttpServer().start(handler);
+await using local = await new HttpServer(handler).serve(new TcpEndpoint());
 await using interception = msw.intercept(
   http.all(`${local.origin}/*`, () => passthrough()),
   http.get('https://api.example.com/user', () => HttpResponse.json({ id: 1 })),
@@ -768,20 +766,6 @@ class BigQuery {
   dataset(): Promise<BigQueryDataset>;
 }
 
-// @zukhruf/testing/http
-type HttpHandler = (
-  request: IncomingMessage,
-  response: ServerResponse,
-) => unknown;
-interface HttpServerHandle extends AsyncDisposable {
-  origin: string;
-  server: Server;
-  cleanup: () => Promise<void>;
-}
-class HttpServer {
-  start(handler: HttpHandler): Promise<HttpServerHandle>;
-}
-
 // @zukhruf/testing/streams
 interface StreamSource<T> extends Disposable {
   readonly stream: ReadableStream<T>;
@@ -833,12 +817,11 @@ function globalTeardown(): void;
 **Recipes**
 
 - [Intercept the requests of a child process](./docs/recipes/intercept-the-requests-of-a-child-process.md)
-- [Stand in for an HTTP API with a local server](./docs/recipes/stand-in-for-an-http-api.md)
 
 **Decisions**: the [architecture decision records](./docs/adr) tell why the design is as it is.
 
 - [ADR 0002](./docs/adr/0002-each-area-has-its-own-import-path.md): each area has its own import path.
-- [ADR 0004](./docs/adr/0004-a-servers-handler-is-a-node-request-listener.md): a server's handler is a Node.js request listener.
+- [ADR 0004](./docs/adr/0004-a-servers-handler-is-a-node-request-listener.md): a server's handler is a Node.js request listener (superseded by net ADR 0006).
 - [ADR 0005](./docs/adr/0005-a-background-server-owns-its-connections.md): a background server owns its connections (superseded by ADR 0009).
 - [ADR 0006](./docs/adr/0006-a-killed-run-is-cleaned-by-nodes-global-setup-and-teardown.md): a killed run is cleaned by Node's global setup and teardown.
 - [ADR 0007](./docs/adr/0007-a-database-fixture-takes-the-environment.md): a database fixture takes the environment.
@@ -862,7 +845,7 @@ function globalTeardown(): void;
 - [ADR 0026](./docs/adr/0026-a-database-handle-owns-its-pools-and-its-disposal-ends-them-before-it-drops-the-database.md): a database handle owns its pools, and its disposal ends them before it drops the database.
 - [ADR 0028](./docs/adr/0028-an-interceptions-disposal-waits-until-the-client-has-closed-each-connection-that-the-server-closed.md): an interception's disposal waits until the client has closed each connection that the server closed.
 - [ADR 0029](./docs/adr/0029-the-interceptions-of-a-process-share-one-msw-network-over-the-socket-interceptor-and-each-connection-to-an-address-that-is-not-a-loopback-address-fails.md): the interceptions of a process share one msw network over the socket interceptor, and each connection to an address that is not a loopback address fails.
-- [ADR 0030](./docs/adr/0030-an-http-servers-disposal-waits-until-a-client-of-the-process-has-closed-each-connection-that-the-server-closed.md): an HTTP server's disposal waits until a client of the process has closed each connection that the server closed (proposed).
+- [ADR 0030](./docs/adr/0030-an-http-servers-disposal-waits-until-a-client-of-the-process-has-closed-each-connection-that-the-server-closed.md): an HTTP server's disposal waits until a client of the process has closed each connection that the server closed (superseded by net ADR 0006).
 - [ADR 0031](./docs/adr/0031-a-reaper-writes-a-line-for-each-call-that-hits-its-request-time-limit-and-then-keeps-its-stopped-container.md): a reaper writes a line for each call that hits its request time limit, and then keeps its stopped container.
 - [ADR 0032](./docs/adr/0032-a-database-records-itself-before-it-is-created-and-the-reaper-drops-only-the-databases-that-its-run-recorded.md): a database records itself before it is created, and the reaper drops only the databases that its run recorded.
 - [ADR 0033](./docs/adr/0033-a-process-that-creates-its-runs-reaper-takes-a-creator-lease-first-and-a-new-reaper-waits-for-its-first-hold-until-that-lease-is-gone.md): a process that creates its run's reaper takes a creator lease first, and a new reaper waits for its first hold until that lease is gone.

@@ -280,6 +280,67 @@ test('disposal waits until fetch has closed each connection that the server clos
   if (run.exitCode !== 0) throw new ExitError('the child', run);
 });
 
+test('behind a passthrough, the close of an HttpServer of @zukhruf/net/http settles after fetch has closed each connection that it closed, so the next test keeps the timers that it fakes', async () => {
+  const msw = import.meta.resolve('./msw.ts');
+  const net = import.meta.resolve('@zukhruf/net');
+  const netHttp = import.meta.resolve('@zukhruf/net/http');
+
+  const run = await new Command(
+    process.execPath,
+    [
+      '--input-type=module',
+      '--eval',
+      `
+    import assert from 'node:assert/strict';
+    import { test } from 'node:test';
+    import { setImmediate } from 'node:timers/promises';
+    import { http, passthrough } from 'msw';
+    import { TcpEndpoint } from ${JSON.stringify(net)};
+    import { HttpServer } from ${JSON.stringify(netHttp)};
+    import { Msw } from ${JSON.stringify(msw)};
+
+    setTimeout(() => {
+      console.error('the child did not end in 20 s');
+      process.exit(124);
+    }, 20_000).unref();
+
+    const turns = async () => {
+      for (let turn = 0; turn < 5; turn += 1) {
+        await setImmediate();
+      }
+    };
+
+    test('a test that fetches its local server under fake timers', async (t) => {
+      await using local = await new HttpServer((_request, response) => {
+        response.end('ok');
+      }).serve(new TcpEndpoint());
+      await using _interception = new Msw().intercept(
+        http.all(\`\${local.origin}/*\`, () => passthrough()),
+      );
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      assert.equal(await (await fetch(local.origin)).text(), 'ok');
+      assert.equal(await (await fetch(local.origin)).text(), 'ok');
+      t.mock.timers.tick(1_000);
+      await turns();
+    });
+
+    test('the next test fires its own fake timer', async (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      let fired = false;
+      setTimeout(() => {
+        fired = true;
+      }, 1);
+      await turns();
+      t.mock.timers.tick(1);
+      assert.equal(fired, true);
+    });
+    `,
+    ],
+    { env: process.env, clock: globalThis },
+  ).run();
+  if (run.exitCode !== 0) throw new ExitError('the child', run);
+});
+
 test('disposal settles after a TCP connection that passed through the interceptor and that the client closed', async () => {
   await using echo = createServer((socket) => socket.pipe(socket));
   echo.listen(0, '127.0.0.1');
