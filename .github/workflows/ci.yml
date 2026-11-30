@@ -31,17 +31,25 @@ permissions:
 # A runner has 4 CPUs (macOS 3), so every nx call here keeps Nx's default of 3:
 # NX_PARALLEL wins over nx.json.
 #
-# Each saved Nx cache holds every task result that Nx keeps, and the repo has
-# 10 GB of Actions cache. Nx drops a result unused for 7 days and, past this
-# size, the least recently used ones; without it the limit is a tenth of the
-# disk (nx/src/native/cache/cache.rs). On the Mac, 349 results take 39 MB.
+# The jobs that run Nx tasks read and write their results in the shared cache
+# of ezzabuzaid/nx-cache (#6676), whose OpenTofu writes the variable and the
+# secret that they give setup-workspace. The secret is a read-only token; a job
+# in the nx-cache environment, which only main may use, gets the read-write
+# token under the same name, so a pull request never writes a result that main
+# reads. Nx ignores a write that gets 403 or 409 (nx 24.0.6 http_remote_cache.rs).
 env:
   NX_PARALLEL: 3
-  NX_MAX_CACHE_SIZE: 500MB
 
 jobs:
   ci:
     runs-on: ubuntu-latest
+    # On a push to main, the read-write token of the shared cache. deployment:
+    # false uses the environment's secret without a deployment record. The
+    # test and darwin jobs, which run Nx tasks too, reuse this block and the
+    # inputs of setup-workspace below.
+    environment: &nx-cache-environment
+      name: ${{ github.event_name == 'push' && 'nx-cache' || '' }}
+      deployment: false
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -55,22 +63,16 @@ jobs:
         background: true
         uses: $/.github/actions/setup-zig
 
-      - name: Restore the Nx cache
-        id: nx-cache
-        background: true
-        uses: $/.github/actions/nx-cache/restore
-
       - name: Set up the workspace
         uses: $/.github/actions/setup-workspace
+        with: &nx-cache-inputs
+          nx-cache-server: ${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
+          nx-cache-token: ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN }}
 
       - name: Find what changed
         uses: $/.github/actions/affected-range
         with:
           tested-tags: ''
-
-      # Before the first nx command, which opens the database the restore writes.
-      - name: Wait for the Nx cache
-        wait: nx-cache
 
       # The checks of the whole tree run beside the affected targets.
       - name: Check Nx workspace sync
@@ -131,12 +133,6 @@ jobs:
             .nx/nx-profile.json
             packages/**/test-results.xml
             apps/**/test-results.xml
-
-      - name: Save the Nx cache
-        if: always()
-        uses: $/.github/actions/nx-cache/save
-        with:
-          save-key: ${{ steps.nx-cache.outputs.save-key }}
 
   # Deals the affected test tasks to the test machines by the time each took
   # in the last green runs on main (tools/test-split). The workflow names no
@@ -206,12 +202,13 @@ jobs:
             node tools/test-split/src/main.ts --profiles "$PROFILES" --minutes 5 --machines 8 --parallel "$NX_PARALLEL" >> "$GITHUB_OUTPUT"
 
   # One machine for each entry of the plan. A failed machine leaves the others
-  # running, so each reports its tests and saves its cache.
+  # running, so each reports its tests.
   test:
     name: test ${{ matrix.machine }}
     needs: plan
     if: needs.plan.outputs.machines != '0'
     runs-on: ubuntu-latest
+    environment: *nx-cache-environment
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -239,19 +236,11 @@ jobs:
           tofu_version: latest
           tofu_wrapper: false
 
-      # A machine number holds much the same tasks from run to run, so it
-      # restores the cache that the same number saved last.
-      - name: Restore the Nx cache
-        id: nx-cache
-        background: true
-        uses: $/.github/actions/nx-cache/restore
-        with:
-          name: test-${{ matrix.machine }}
-
       - name: Set up the workspace
         uses: $/.github/actions/setup-workspace
+        with: *nx-cache-inputs
 
-      - name: Wait for Zig, OpenTofu and the Nx cache
+      - name: Wait for Zig and OpenTofu
         wait-all:
 
       # The plan job reads this profile in the next runs: keep the artifact
@@ -275,12 +264,6 @@ jobs:
             packages/**/test-results.xml
             apps/**/test-results.xml
 
-      - name: Save the Nx cache
-        if: always()
-        uses: $/.github/actions/nx-cache/save
-        with:
-          save-key: ${{ steps.nx-cache.outputs.save-key }}
-
   # A project that drives a facility of macOS, such as launchd, runs all its
   # targets on a macOS runner (docs/adr/0005). The pattern selects every project
   # and then takes the platform:darwin ones back out of the exclusion.
@@ -295,6 +278,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.darwin == 'true'
     runs-on: macos-latest
+    environment: *nx-cache-environment
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -307,13 +291,9 @@ jobs:
         background: true
         uses: $/.github/actions/setup-zig
 
-      - name: Restore the Nx cache
-        id: nx-cache
-        background: true
-        uses: $/.github/actions/nx-cache/restore
-
       - name: Set up the workspace
         uses: $/.github/actions/setup-workspace
+        with: *nx-cache-inputs
 
       - name: Find what changed
         uses: $/.github/actions/affected-range
@@ -322,9 +302,6 @@ jobs:
 
       - name: Wait for Zig
         wait: zig
-
-      - name: Wait for the Nx cache
-        wait: nx-cache
 
       - name: Lint, type check, test and build what changed
         run: npx nx affected -t lint typecheck test test-network build --exclude='*,!tag:platform:darwin'
@@ -341,9 +318,3 @@ jobs:
           path: |
             .nx/nx-profile.json
             packages/**/test-results.xml
-
-      - name: Save the Nx cache
-        if: always()
-        uses: $/.github/actions/nx-cache/save
-        with:
-          save-key: ${{ steps.nx-cache.outputs.save-key }}
