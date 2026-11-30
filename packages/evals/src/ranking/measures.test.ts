@@ -13,6 +13,7 @@ import {
 } from '../index.ts';
 import {
   AveragePrecision,
+  HitRate,
   NormalizedDcg,
   QrelsCase,
   RankedMatches,
@@ -44,6 +45,7 @@ void test.each(
     },
     { name: 'AveragePrecision', scorer: new AveragePrecision(), whole: 0 },
     { name: 'ReciprocalRank', scorer: new ReciprocalRank(), whole: 0 },
+    { name: 'HitRate', scorer: new HitRate({ k: 10 }), whole: 0 },
     {
       name: 'Precision of RankedMatches',
       scorer: new Precision(new RankedMatches({ k: 10 })),
@@ -99,6 +101,7 @@ test('a query whose relevant documents are all beyond k gives each measure the p
   const scored = ratios(
     {
       rr: new ReciprocalRank({ k: 2 }),
+      hit: new HitRate({ k: 2 }),
       recall: new Recall(new RankedMatches({ k: 2 })),
       ap: new AveragePrecision({ k: 2 }),
       ndcg: new NormalizedDcg({ k: 2 }),
@@ -109,6 +112,7 @@ test('a query whose relevant documents are all beyond k gives each measure the p
 
   assert.deepEqual(Object.fromEntries(scored), {
     rr: new Ratio(0, 1),
+    hit: new Ratio(0, 1),
     recall: new Ratio(0, 2),
     ap: new Ratio(0, 2),
     // The ideal of the first 2 ranks: 2 / log2(2) + 1 / log2(3).
@@ -145,6 +149,19 @@ test('grade 0, a negative grade and an unjudged document are not relevant and ga
     ap: new Ratio(0.65, 2),
     // 1 / log2(5) + 3 / log2(6) of 3 / log2(2) + 1 / log2(3).
     ndcg: new Ratio(1.591234979777018, 3.6309297535714578),
+  });
+});
+
+test('the hit rate at k is 1 when the first relevant document is at rank k and 0 when it is at rank k + 1; grade 0, a negative grade and an unjudged document are no hit', () => {
+  const scored = ratios(
+    { at2: new HitRate({ k: 2 }), at3: new HitRate({ k: 3 }) },
+    ['zero', 'negative', 'one', 'unjudged'],
+    { zero: 0, negative: -1, one: 1 },
+  );
+
+  assert.deepEqual(Object.fromEntries(scored), {
+    at2: new Ratio(0, 1),
+    at3: new Ratio(1, 1),
   });
 });
 
@@ -192,6 +209,7 @@ const cutoffClasses = [
     make: (k: number) => new AveragePrecision({ k }),
   },
   { name: 'ReciprocalRank', make: (k: number) => new ReciprocalRank({ k }) },
+  { name: 'HitRate', make: (k: number) => new HitRate({ k }) },
 ];
 
 void test.each(

@@ -1,4 +1,5 @@
 export { AveragePrecision } from './average-precision.ts';
+export { HitRate } from './hit-rate.ts';
 export { NormalizedDcg } from './normalized-dcg.ts';
 export { QrelsCase } from './qrels-case.ts';
 export { QrelsVarsCase } from './qrels-vars-case.ts';

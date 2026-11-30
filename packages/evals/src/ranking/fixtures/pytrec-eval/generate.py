@@ -24,8 +24,8 @@
 # - k: the cutoffs of the case, in their order.
 # - queries: each query that pytrec_eval evaluates (in the run and in the
 #   qrels), in the order of the run, with ndcg_cut, recall, P and map_cut at
-#   each cutoff, map and recip_rank, as RelevanceEvaluator.evaluate gives
-#   them.
+#   each cutoff, map and recip_rank, then success at each cutoff, as
+#   RelevanceEvaluator.evaluate gives them.
 # - means: the mean of each measure over those queries as MTEB and BEIR
 #   take it, sum(values) / len(values) with CPython's sum.
 # Never edit expected.json by hand: run this script again.
@@ -96,11 +96,13 @@ try:
         cutoffs = ",".join(str(k) for k in golden["k"])
         evaluator = pytrec_eval.RelevanceEvaluator(
             qrels,
-            {f"ndcg_cut.{cutoffs}", f"recall.{cutoffs}", f"P.{cutoffs}", f"map_cut.{cutoffs}", "map", "recip_rank"},
+            {f"ndcg_cut.{cutoffs}", f"recall.{cutoffs}", f"P.{cutoffs}", f"map_cut.{cutoffs}", "map", "recip_rank",
+             f"success.{cutoffs}"},
         )
         evaluation = evaluator.evaluate(run)
         names = [f"{measure}_{k}" for measure in ("ndcg_cut", "recall", "P", "map_cut") for k in golden["k"]]
         names += ["map", "recip_rank"]
+        names += [f"success_{k}" for k in golden["k"]]
         queries = [[query, {name: evaluation[query][name] for name in names}]
                    for query in run if query in evaluation]
         values = {name: [measures[name] for _, measures in queries] for name in names}
