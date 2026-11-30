@@ -19,7 +19,7 @@ import { styles } from './styles.ts';
 type TipRow = readonly [value: string, label: string, series?: string];
 
 // Every string of a primitive comes from a page or an answer, so each one is
-// escaped (mteb's `esc`).
+// escaped.
 const esc = (text: string) =>
   text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 const tip = (title: string, rows: readonly TipRow[]) =>

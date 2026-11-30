@@ -32,12 +32,11 @@ const tests = (count: number) => `${count} ${count === 1 ? 'test' : 'tests'}`;
 
 // How does each test score in each run? A heatmap of one row for each test and
 // one column for each run, the baseline first, whose cell is the test's value
-// of the score, as mteb's query-by-query view draws the main score of each
-// query. The rows go from the test that gained most in the change to the one
-// that lost most, ties by test id, and the tests without a value in both runs
-// go last, by test id. A test moved when its two values differ at all, as in
-// TestsMoved (report ADR 0007). The claim counts the tests that went up, went
-// down and stayed, and says no more (report ADR 0002).
+// of the score. The rows go from the test that gained most in the change to the
+// one that lost most, ties by test id, and the tests without a value in both
+// runs go last, by test id. A test moved when its two values differ at all, as
+// in TestsMoved (report ADR 0007). The claim counts the tests that went up,
+// went down and stayed, and says no more (report ADR 0002).
 export class TestScores<Answer, C> implements Section {
   readonly id = 'test-scores';
   readonly claim: string;

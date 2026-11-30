@@ -62,9 +62,8 @@ export function runUnits(run: Run, name: string): Ratio[] {
 }
 
 // The tests of two runs, paired by test id in the order of the baseline's
-// first adds. The pairing refuses a test id that one run does not have, as
-// mteb's pairedBootstrapTest refuses (strike 2, docs/copied-code.md), and a
-// test whose weight is not the same in the two runs. The subject names what
+// first adds. The pairing refuses a test id that one run does not have, and
+// a test whose weight is not the same in the two runs. The subject names what
 // needs the pairing, such as a paired bootstrap or a run pair. PairedBootstrap
 // and RunPair of this package pair through it; the package does not export it.
 export function pairTests(

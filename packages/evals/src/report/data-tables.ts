@@ -23,7 +23,7 @@ export const tones: Readonly<Record<Tone, string>> = {
   neutral: '',
 };
 
-// A number that a value does not have shows as a dash (mteb's `known`).
+// A number that a value does not have shows as a dash.
 export const fixed = (value: number) =>
   Number.isNaN(value) ? '—' : value.toFixed(3);
 

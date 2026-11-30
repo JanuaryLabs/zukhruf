@@ -1,6 +1,5 @@
 // One tooltip for each mark that has data-tip. Its text goes in with
-// textContent, and keyboard focus shows it as hover does. A copy of mteb's
-// (packages/mteb/src/report/script.ts, docs/copied-code.md).
+// textContent, and keyboard focus shows it as hover does.
 export const script = `
 const tip = document.getElementById('tip');
 let shown = null;

@@ -2,6 +2,8 @@
 
 Status: accepted (Ezz, 2026-11-27, #6108: "Renderers visit"); `Page`, `HtmlRenderer` and `MarkdownRenderer` are built in `src/report/`. Building them added points 4 and 5.
 
+Status, 2026-11-30 (#6112 S2.4): the copy of point 3 has ended in another way than it says. mteb's report is deleted, not rebuilt from building blocks on a `Page`, so the page shell of `./report` is the only copy, and `docs/copied-code.md` no longer records it. Its depth and queries views are `Cutoffs` and `TestScores` of `./report` (report ADR 0007).
+
 ## Context
 
 `@zukhruf/evals` is in the base layer (`std:base`, root ADR 0001). A UI framework, such as `@zukhruf/ui` or `@zukhruf/shadcn` (`std:ui`), would put `./report` above the base layer, and every user of `@zukhruf/evals` would install it. `@zukhruf/mteb/report` writes its page as text: one HTML string with its styles and a small script, which a browser opens as a file and an artifact on claude.ai wraps. Its tooltips and its split switch need no framework. .NET's `HtmlReportWriter` and BenchmarkDotNet's `HtmlExporter` also write one self-contained file.

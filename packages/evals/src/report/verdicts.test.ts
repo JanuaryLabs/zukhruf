@@ -491,7 +491,7 @@ test('a difference from fewer resamples than the bootstrap drew says how many it
 
 // A bootstrap p is a share of resamples: 25 of 2000 against recall give
 // p = 2 · 25 / 2000 = 0.025, which Holm doubles beside precision's p of 1 to
-// 0.05 exactly, as mteb's `decide` decides it.
+// 0.05 exactly, as `decide` decides it.
 void test.each(
   [
     { against: 25, p: '0.025', holm: '0.050', verdict: 'better' },
