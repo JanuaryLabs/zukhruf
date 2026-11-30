@@ -224,6 +224,34 @@ test(
 );
 
 test(
+  'a client that resets its connection, while its channel opens or after its answer, ends only that connection: the process gets no error, the forward carries the next connection, and close resolves',
+  { skip: noEngine },
+  async (t) => {
+    // Arrange
+    await using sshd = await startSshd();
+    await using service = await echoService(t.signal);
+    const host = new DockerHost(ENGINE_HOST, {
+      environment: await reaching(sshd),
+    });
+    const forward = await host.forward(service.port);
+
+    // Act: one client resets before its channel is open, another after its answer.
+    const early = connect(forward.port, '127.0.0.1');
+    await once(early, 'connect');
+    early.resetAndDestroy();
+    const answered = await openConnection(forward.port);
+    answered.resetAndDestroy();
+
+    // Assert: an error of either connection would fail this test as an uncaught exception.
+    assert.equal(
+      await echo(forward.port, 'after two resets'),
+      'after two resets',
+    );
+    await forward.close();
+  },
+);
+
+test(
   'a script that exits with a status other than 0 rejects shell with what it printed on stderr',
   { skip: noSshd },
   async () => {

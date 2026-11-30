@@ -140,6 +140,10 @@ export class DockerHost {
     const carry = async (socket: Socket): Promise<void> => {
       sockets.add(socket);
       socket.once('close', () => sockets.delete(socket));
+      // A client that resets its connection ends only this connection, and no
+      // pipe listens for that error while the channel opens or after both
+      // pipes settle; without a listener it would throw in this process (#6737).
+      socket.on('error', () => undefined);
       const channel = await this.#through((channels) =>
         channels.dial('tcp', `127.0.0.1:${port}`),
       ).catch((error: unknown) => {
