@@ -4,9 +4,10 @@ import { test } from 'node:test';
 
 import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
+import { pythonRound } from '../dependencies/python.ts';
 import { calculateRetrievalScores } from '../evaluators/retrieval-metrics.ts';
-import { AbsTaskRetrieval, TaskMetadata, bm25S } from '../index.ts';
-import { retrievalScoreNames } from './index.ts';
+import { AbsTaskRetrieval, TaskMetadata, bm25S, evaluate } from '../index.ts';
+import { MtebScores, retrievalScoreNames } from './index.ts';
 
 // The BM25 fixture: 40 documents, 20 queries, each with qrels.
 const FOLDER = join(
@@ -106,23 +107,20 @@ async function mtebScores(): Promise<
   );
 }
 
-test("a promptfoo run of a retrieval task gives each query the scores that MTEB's evaluation gives it", async (t) => {
-  // Arrange
-  await using folder = await PromptfooFolder.create({
-    files: {
-      'task.ts': TASK,
-      'provider.ts': `import { bm25S } from '${source('../index.ts')}';
+const FILES = {
+  'task.ts': TASK,
+  'provider.ts': `import { bm25S } from '${source('../index.ts')}';
 import { RetrievalProvider } from '${source('./index.ts')}';
 import { Bm25Fixture } from './task.ts';
 
 export default RetrievalProvider.of({ task: new Bm25Fixture(), model: () => bm25S.loadModel() });
 `,
-      'tests.ts': `import { retrievalTests } from '${source('./index.ts')}';
+  'tests.ts': `import { retrievalTests } from '${source('./index.ts')}';
 import { Bm25Fixture } from './task.ts';
 
 export default () => retrievalTests(new Bm25Fixture());
 `,
-      'promptfooconfig.ts': `import { retrievalScoreNames, scorers } from '${source('./index.ts')}';
+  'promptfooconfig.ts': `import { retrievalScoreNames, scorers } from '${source('./index.ts')}';
 
 export default {
   prompts: ['{{query}}'],
@@ -131,8 +129,11 @@ export default {
   tests: 'file://tests.ts',
 };
 `,
-    },
-  });
+};
+
+test("a promptfoo run of a retrieval task gives each query the scores that MTEB's evaluation gives it", async (t) => {
+  // Arrange
+  await using folder = await PromptfooFolder.create({ files: FILES });
 
   // Act
   const summary = await folder.eval([], { signal: t.signal });
@@ -149,5 +150,45 @@ export default {
       ]),
     ),
     new Map([...expected].map(([query, scores]) => [query, pick(scores)])),
+  );
+});
+
+// MTEB rounds these means to 5 digits (parseMetricsFromScores), and so its
+// main_score when the main score is one of them; it keeps the means of MRR
+// and the nAUCs as they are.
+const ROUNDED = /^(?:ndcg|map|recall|precision|hit_rate)_at_\d+$|^accuracy$/u;
+
+test("MtebScores gives the score dict of MTEB's evaluate from the rows of a promptfoo run", async (t) => {
+  // Arrange
+  await using folder = await PromptfooFolder.create({ files: FILES });
+  const summary = await folder.eval([], { signal: t.signal });
+
+  // Act
+  const task = new Bm25Fixture();
+  const scores = MtebScores.from(summary.results, task);
+
+  // Assert
+  const result = await evaluate(bm25S.loadModel(), new Bm25Fixture(), {
+    cache: null,
+    clock: globalThis,
+  });
+  // TaskResult writes the subset, its languages and the version of MTEB
+  // beside the scores of each subset.
+  const {
+    hf_subset: _subset,
+    languages: _languages,
+    mteb_version: _version,
+    ...expected
+  } = result.taskResults[0]?.scores['test']?.[0] ?? {};
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(scores).map(([key, value]) => [
+        key,
+        ROUNDED.test(key === 'main_score' ? task.metadata.mainScore : key)
+          ? pythonRound(value, 5)
+          : value,
+      ]),
+    ),
+    expected,
   );
 });

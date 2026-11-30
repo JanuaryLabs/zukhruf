@@ -162,6 +162,7 @@ MTEB does not run on promptfoo. `src/promptfoo/` (the subpath `@zukhruf/mteb/pro
 - `promptfoo/retrieval-provider.ts` (`RetrievalProvider`): a promptfoo provider over a task and a model. It wraps the model with `searchModelOf`, as `_evaluate_subset` does, indexes the corpus at its first call, and answers each test with the search of one query. It drops the query's own id and the best document as `RetrievalEvaluator.evaluate` and `calculateRetrievalScores` do for `ignore_identical_ids` and `skip_first_result`.
 - `promptfoo/retrieval-tests.ts` (`retrievalTests`): one promptfoo test for each query with qrels, as `filter_queries_without_positives` keeps.
 - `promptfoo/scorers.ts` (`scorers`): an assertion of `@zukhruf/evals/ranking` for each score key of MTEB at MTEB's k values.
+- `promptfoo/mteb-scores.ts` (`MtebScores`): the score dict that `AbsTaskRetrieval.evaluateSubset` and `_add_main_score` give, from the rows of a promptfoo run. The means come from `Totals` of `@zukhruf/evals` (CPython's `sum / len`) and are not rounded. The nAUC keys come from the same `evaluateAbstention` as `calculateRetrievalScores` uses, with the scores of each answer and the named scores of each test.
 
 ## Behavior kept from MTEB on purpose
 

@@ -1,3 +1,4 @@
+export { MtebScores } from './mteb-scores.ts';
 export {
   RetrievalProvider,
   type RetrievalCallContext,

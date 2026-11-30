@@ -309,8 +309,10 @@ export function calculateRetrievalScores(
   };
 }
 
-// The nAUC of each metric for each confidence measure.
-function evaluateAbstention(
+// The nAUC of each metric for each confidence measure, keyed
+// nAUC_<metric>_<measure>: the confidence of each query from its scores in
+// the run, against the metric of that query, in the order of the run.
+export function evaluateAbstention(
   results: Run,
   metricScores: Readonly<PerQuery>,
 ): Record<string, number> {
