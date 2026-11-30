@@ -1,6 +1,8 @@
 import { Connection, Request, TYPES } from 'tedious';
 
 import type { Clock } from '@zukhruf/async';
+import { Proxy, Timeout } from '@zukhruf/chaos';
+import { Server as NetServer, TcpEndpoint } from '@zukhruf/net';
 import type { DatabaseOptions } from '@zukhruf/testing/postgres';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
@@ -17,7 +19,6 @@ import {
   sharesWithProcesses,
   sharesWithThreads,
 } from '../contract/subject.ts';
-import { proxyTo } from '../tcp-proxy.ts';
 import { type Server, serverAt, serverFixture } from './server.ts';
 
 /** A column of a row that tedious gives with `useColumnNames` off, its default. */
@@ -230,15 +231,28 @@ export const partitionable: Partitionable = {
   heartbeatInterval: 200,
   async partitionable(location, clock) {
     const server = serverAt(location);
-    const proxy = await proxyTo(server);
+    const proxy = new Proxy(server, { clock: globalThis });
+    const hop = await new NetServer(proxy.forward, {
+      allowHalfOpen: true,
+    }).serve(new TcpEndpoint());
+    const stack = new AsyncDisposableStack();
+    stack.use(proxy);
+    stack.use(hop);
     return {
       store: sqlServerStoreOn(
         () =>
-          sqlServerSession({ ...server, host: proxy.host, port: proxy.port }),
+          sqlServerSession({
+            ...server,
+            host: hop.address.address,
+            port: hop.address.port,
+          }),
         { heartbeatInterval: this.heartbeatInterval, clock },
       ),
-      partition: () => proxy.partition(),
-      [Symbol.asyncDispose]: () => proxy[Symbol.asyncDispose](),
+      partition: () => {
+        proxy.add(new Timeout({ stream: 'upstream', timeout: 0 }));
+        proxy.add(new Timeout({ stream: 'downstream', timeout: 0 }));
+      },
+      [Symbol.asyncDispose]: () => stack.disposeAsync(),
     };
   },
 };

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 
 import type { Clock } from '@zukhruf/async';
+import { Proxy, Timeout } from '@zukhruf/chaos';
+import { Server, TcpEndpoint } from '@zukhruf/net';
 import { waitFor } from '@zukhruf/testing/async';
 import {
   type DatabaseOptions,
@@ -26,7 +28,6 @@ import {
   sharesWithProcesses,
   sharesWithThreads,
 } from '../contract/subject.ts';
-import { proxyTo } from '../tcp-proxy.ts';
 
 /** A new database with the token sequence that the app creates before it starts; its connection string is the location. */
 export async function postgresFixture(
@@ -126,22 +127,29 @@ export const partitionable: Partitionable = {
   heartbeatInterval: 200,
   async partitionable(location, clock) {
     const target = new URL(location);
-    const proxy = await proxyTo({
-      host: target.hostname,
-      port: Number(target.port),
-    });
+    const proxy = new Proxy(
+      { host: target.hostname, port: Number(target.port) },
+      { clock: globalThis },
+    );
+    const hop = await new Server(proxy.forward, {
+      allowHalfOpen: true,
+    }).serve(new TcpEndpoint());
     const proxied = new URL(location);
-    proxied.hostname = proxy.host;
-    proxied.port = String(proxy.port);
+    proxied.hostname = hop.address.address;
+    proxied.port = String(hop.address.port);
     const stack = new AsyncDisposableStack();
     const host = stack.use(
       postgresPool({ connectionString: proxied.toString() }),
     );
     // Closed first: the closed sockets end a release that waits for an answer, so the pool can end.
     stack.use(proxy);
+    stack.use(hop);
     return {
       store: storeOn(host.pool, this.heartbeatInterval, clock),
-      partition: () => proxy.partition(),
+      partition: () => {
+        proxy.add(new Timeout({ stream: 'upstream', timeout: 0 }));
+        proxy.add(new Timeout({ stream: 'downstream', timeout: 0 }));
+      },
       [Symbol.asyncDispose]: () => stack.disposeAsync(),
     };
   },
