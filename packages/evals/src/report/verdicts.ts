@@ -62,16 +62,16 @@ const total = (run: Run, name: string) =>
 
 // Is the change better than the baseline beyond chance, on each score? Each
 // verdict is PairedBootstrap's on the two runs, in the order of the scores,
-// since the caller's generator keeps its state between them. The primary
-// score, chosen before the runs, is tested alone at 0.05; the p-values of the
-// other scores are adjusted together with Holm, so the chance of one false
-// "better" or "worse" among them stays at 0.05 (report ADR 0004, point 3, as
-// mteb's report does). The claim leads with the primary score, naming the
-// change and the baseline by their labels when it is better or worse, and
-// counts the others (report ADR 0002). A score that no resample gave a whole
-// in both runs is untested, as Summary shows a bar it could not test: its row
-// has no difference and no p, and Holm corrects only the scores that have a p,
-// so an untested score neither joins the family nor widens its correction.
+// since the caller's generator keeps its state between them. The primary score,
+// chosen before the runs, is tested alone at 0.05; the p-values of the other
+// scores are adjusted together with Holm, so the chance of one false "better"
+// or "worse" among them stays at 0.05 (report ADR 0004, point 3). The claim
+// leads with the primary score, naming the change and the baseline by their
+// labels when it is better or worse, and counts the others (report ADR 0002). A
+// score that no resample gave a whole in both runs is untested, as Summary
+// shows a bar it could not test: its row has no difference and no p, and Holm
+// corrects only the scores that have a p, so an untested score neither joins
+// the family nor widens its correction.
 export class Verdicts<Answer, C> implements Section {
   readonly id = 'verdicts';
   readonly claim: string;

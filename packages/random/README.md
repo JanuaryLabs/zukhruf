@@ -1,6 +1,6 @@
 # @zukhruf/random
 
-> **Status: in use.** mteb and the eval of relevance-filtering draw from this package, and its tests prove it against NumPy 2.5.4. The decisions are in [ADR 0001](docs/adr/0001-one-package-for-the-generators-of-numpy-random.md).
+> **Status: in use.** The eval of relevance-filtering draws from this package, and its tests prove it against NumPy 2.5.4. The decisions are in [ADR 0001](docs/adr/0001-one-package-for-the-generators-of-numpy-random.md).
 
 The generators of `numpy.random` in JavaScript, to the last bit. Use it when a TypeScript port must draw the same numbers as a Python program that seeds NumPy, such as the bootstrap of a benchmark or the split of a dataset.
 
@@ -96,7 +96,6 @@ uv run --no-project --with numpy==2.5.4 python -I packages/random/src/fixtures/g
 
 | User                                      | Part                                                          | Place                                                                            |
 | ----------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| mteb, the paired bootstrap test           | `Generator.integers`, through the `randomIndex` of statistics | `packages/mteb/src/significance/paired-bootstrap.ts:62`, `:67`                   |
 | relevance-filtering eval, topic bootstrap | `Generator.integers`, through the `randomIndex` of statistics | `packages/information-filtering/relevance-filtering/eval/bootstrap.ts:38`, `:43` |
 | relevance-filtering eval, article weights | `Generator.integers`                                          | `packages/information-filtering/relevance-filtering/eval/bootstrap.ts:59`, `:67` |
 | relevance-filtering eval, random labels   | `Generator.integers`                                          | `packages/information-filtering/relevance-filtering/eval/daily.ts:280`           |

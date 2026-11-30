@@ -44,8 +44,7 @@ const ALPHA = 0.05;
 // The result of a test from the p-value that decides it, read in the
 // direction of its score: a difference counts when p is at most 0.05, as a
 // level-0.05 test rejects (Casella and Berger 2002, Definition 8.3.26; the
-// rule of Holm of @zukhruf/statistics), and its sign says better or worse
-// (mteb's decide, docs/copied-code.md).
+// rule of Holm of @zukhruf/statistics), and its sign says better or worse.
 export const decide = (
   p: number,
   observed: number,
@@ -143,8 +142,7 @@ export class PairedBootstrap {
   }
 
   // Two times the smaller share of the differences at or below 0 and at or
-  // above 0, at most 1, as mteb's pairedBootstrapTest gives it. A share is of
-  // the resamples that have a difference.
+  // above 0, at most 1. A share is of the resamples that have a difference.
   static #p(distribution: readonly number[]): number {
     const share = (side: (value: number) => boolean) =>
       distribution.filter(side).length / distribution.length;

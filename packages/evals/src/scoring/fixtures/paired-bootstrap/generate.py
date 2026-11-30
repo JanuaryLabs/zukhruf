@@ -23,11 +23,10 @@
 #   keeps only the finite statistics (#6267), and "resamples" counts the kept;
 # - the interval: numpy.quantile(..., [0.025, 0.975], method="linear") of the
 #   kept statistics;
-# - p: min(1, 2 * min(share <= 0, share >= 0)), as mteb's pairedBootstrapTest,
-#   each share of the kept statistics;
+# - p: min(1, 2 * min(share <= 0, share >= 0)), each share of the kept
+#   statistics;
 # - the result: inconclusive when p is above 0.05, else better or worse by the
-#   sign of the observed statistic in the direction of the name, as mteb's
-#   decide (#6367);
+#   sign of the observed statistic in the direction of the name (#6367);
 # - the counts by the sign of (change value - baseline value), with the
 #   direction.
 # Never edit expected.json by hand: run this script again.

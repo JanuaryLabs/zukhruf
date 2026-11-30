@@ -1,8 +1,7 @@
 // The CSS of the HTML page: one 64rem column, a claim above the primitives of
-// each section, light and dark themes. A copy of the shell of mteb's page
-// (packages/mteb/src/report/styles.ts, docs/copied-code.md); the series
-// colours are the eight slots of the dataviz palette, light and dark, in its
-// fixed order (validated on #ffffff and #101318).
+// each section, light and dark themes. The series colours are the eight
+// slots of the dataviz palette, light and dark, in its fixed order (validated
+// on #ffffff and #101318).
 
 const dark = `
   --page: #101318; --raised: #171b21; --ink: #eef1f4; --ink-2: #b6bdc7; --muted: #8b93a0;

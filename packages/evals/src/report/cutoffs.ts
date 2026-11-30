@@ -21,12 +21,11 @@ const shown = ({ value, ends }: Numbers) => withEnds(value, ends);
 // How does a score grow as a reader reads further down the list? A line with
 // one step for each cut-off k, labelled "@k", and one series for each run, the
 // baseline first, whose value at a step is the run's total of
-// `${score}_at_${k}` with its interval, as mteb's depth view draws recall at
-// each k and trec_eval prints a measure at each cut-off. The value is
-// Run#total and the interval Bootstrap's (measure), drawn run by run and
-// cut-off by cut-off, so the bootstrap keeps its state across the calls. A
-// cut-off where a run has no value is a gap in its series. The claim says no
-// more than its numbers (report ADR 0002, report ADR 0007).
+// `${score}_at_${k}` with its interval, as trec_eval prints a measure at each
+// cut-off. The value is Run#total and the interval Bootstrap's (measure), drawn
+// run by run and cut-off by cut-off, so the bootstrap keeps its state across
+// the calls. A cut-off where a run has no value is a gap in its series. The
+// claim says no more than its numbers (report ADR 0002, report ADR 0007).
 export class Cutoffs<Answer, C> implements Section {
   readonly id = 'cutoffs';
   readonly claim: string;

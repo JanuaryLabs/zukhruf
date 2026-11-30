@@ -104,7 +104,7 @@ The interval of a score of one run: many resamples draw the tests of the run aga
 The scorecards that one model gives on many tests of one harness, each with its test id and its weight. A paired bootstrap reads two runs (ADR 0004).
 
 **Baseline run** and **change run**:
-The two runs of a paired bootstrap: the run to compare against, and the run with the change, such as another model. mteb's `pairedBootstrapTest(baseline, change)` and Braintrust's "baseline experiment" use the same words.
+The two runs of a paired bootstrap: the run to compare against, and the run with the change, such as another model. Braintrust's "baseline experiment" uses the same words.
 _Avoid_: control and treatment, before and after
 
 **Test id**:
@@ -125,7 +125,7 @@ For one name, the ratio of sums over the change run minus the ratio of sums over
 The confidence interval of the paired difference over the resamples, with the observed paired difference: `DifferenceInterval` of @zukhruf/statistics. The verdict does not read it: it follows p (`decide`: inconclusive when p is above 0.05, else better or worse by the sign of the observed difference in the direction of the name, ADR 0004).
 
 **Verdict**:
-The result of a paired bootstrap for one name: better, worse or inconclusive, with the paired difference, its difference interval, a p-value and the counts of the tests; or untested, with the counts of the tests only, when no resample gives the name a whole in both runs (#6267). The words better, worse and inconclusive are mteb's `ChangeVerdict.result`. The p-value has no correction: a caller that tests many names corrects it, such as with Holm.
+The result of a paired bootstrap for one name: better, worse or inconclusive, with the paired difference, its difference interval, a p-value and the counts of the tests; or untested, with the counts of the tests only, when no resample gives the name a whole in both runs (#6267). The words better, worse and inconclusive come from the `ChangeVerdict.result` of mteb's paired bootstrap test, which #6112 deleted. The p-value has no correction: a caller that tests many names corrects it, such as with Holm.
 
 **Improvements**, **regressions** and **ties**:
 The tests whose value is better, worse or the same in the change run, by the direction of the name. Braintrust's `summarize()` gives improvements and regressions. "Ties" is the label of this package.
