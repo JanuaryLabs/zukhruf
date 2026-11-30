@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+
+import { test } from '@zukhruf/parameterized-test';
 
 import expected from './fixtures/cpython/expected.json' with { type: 'json' };
 import {
+  type DumpsOptions,
   type JsonData,
   NeumaierSum,
   PYTHON_SPACE,
   PYTHON_WORD,
+  dumpsJson,
   floatRepr,
   loadsJson,
 } from './index.ts';
@@ -130,6 +133,108 @@ test('loadsJson refuses each text that json.loads refuses: a SyntaxError for a J
       load.text.slice(0, 40),
     );
 });
+
+// The JsonData of a value that generate.py wrote with its Python type: an
+// int a bigint, a float the number of its 8 bytes, a dict a Map, a str the
+// string of its code points, so a lone surrogate stays as it is.
+const untagged = (value: unknown): JsonData => {
+  if (typeof value !== 'object' || value === null || !('type' in value))
+    throw new TypeError(`Not a tagged value: ${JSON.stringify(value)}`);
+  if (
+    value.type === 'constant' &&
+    'value' in value &&
+    (value.value === null || typeof value.value === 'boolean')
+  )
+    return value.value;
+  if (
+    value.type === 'int' &&
+    'digits' in value &&
+    typeof value.digits === 'string'
+  )
+    return BigInt(value.digits);
+  if (
+    value.type === 'float' &&
+    'bits' in value &&
+    typeof value.bits === 'string'
+  )
+    return double(value.bits);
+  if (
+    value.type === 'str' &&
+    'code_points' in value &&
+    Array.isArray(value.code_points)
+  )
+    return String.fromCodePoint(...value.code_points);
+  if (value.type === 'list' && 'items' in value && Array.isArray(value.items))
+    return value.items.map(untagged);
+  if (value.type === 'dict' && 'items' in value && Array.isArray(value.items))
+    return new Map(
+      value.items.map(([key, item]: [string, unknown]) => [
+        key,
+        untagged(item),
+      ]),
+    );
+  throw new TypeError(`Not a tagged value: ${JSON.stringify(value)}`);
+};
+
+// The keyword arguments of json.dumps as the options of dumpsJson.
+const dumpsOptions = (keywords: {
+  readonly indent?: number | string;
+  readonly separators?: readonly string[];
+  readonly sort_keys?: boolean;
+  readonly ensure_ascii?: boolean;
+  readonly allow_nan?: boolean;
+}): DumpsOptions => {
+  const { separators } = keywords;
+  if (separators !== undefined && separators.length !== 2)
+    throw new TypeError(`Not a pair of separators: ${separators.join()}`);
+  return {
+    ...(keywords.indent === undefined ? {} : { indent: keywords.indent }),
+    ...(separators === undefined
+      ? {}
+      : { separators: [separators[0] ?? '', separators[1] ?? ''] }),
+    ...(keywords.sort_keys === undefined
+      ? {}
+      : { sortKeys: keywords.sort_keys }),
+    ...(keywords.ensure_ascii === undefined
+      ? {}
+      : { ensureAscii: keywords.ensure_ascii }),
+    ...(keywords.allow_nan === undefined
+      ? {}
+      : { allowNan: keywords.allow_nan }),
+  };
+};
+
+void test.each(
+  expected.dumps.flatMap(({ text, ...dump }) =>
+    text === undefined ? [] : [{ ...dump, text }],
+  ),
+  (dump) =>
+    test(`dumpsJson gives the text of ${dump.call} in CPython 3.12: ${dump.proves}`, () => {
+      assert.match(expected.python, /^3\.12\./);
+      const value = untagged(dump.value);
+
+      const text = dumpsJson(value, dumpsOptions(dump.options));
+
+      assert.equal(text, String.fromCodePoint(...dump.text));
+    }),
+);
+
+void test.each(
+  expected.dumps.flatMap(({ error, ...dump }) =>
+    error === undefined ? [] : [{ ...dump, error }],
+  ),
+  (dump) =>
+    test(`dumpsJson throws where ${dump.call} raises in CPython 3.12: ${dump.proves}`, () => {
+      assert.match(expected.python, /^3\.12\./);
+      const value = untagged(dump.value);
+      const options = dumpsOptions(dump.options);
+
+      assert.throws(() => dumpsJson(value, options), {
+        name: dump.error.type === 'ValueError' ? 'RangeError' : 'TypeError',
+        message: dump.error.message,
+      });
+    }),
+);
 
 test('PYTHON_SPACE holds exactly the characters of str.isspace() in CPython 3.12', () => {
   oracle(expected.isspace, 29);

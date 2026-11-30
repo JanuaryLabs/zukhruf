@@ -50,6 +50,8 @@ type Answered = {
 // with those calibrations. A questionRef names a question of "registered".
 // "past the bound" holds logits for which Venn's fit stops at e^-5, and the
 // temperature of its fit with a clamp that passes the gradient (ADR 0006).
+// "a non-ASCII family" holds a registration of the family "café" in an empty
+// registry, and the calibrations.json that it writes.
 // JSON has no NaN and no infinity, so the fixture writes them as strings.
 const golden: {
   readonly raw: Readonly<Record<string, readonly number[]>>;
@@ -78,6 +80,7 @@ const golden: {
     readonly temperature: number;
     readonly 'venn temperature': number;
   };
+  readonly 'a non-ASCII family': Registration & { readonly registry: string };
   readonly registered: Readonly<
     Record<string, Parameters<DecisionService['registerQuestion']>[0]>
   >;
@@ -495,6 +498,26 @@ test("registerCalibration writes calibrations.json as Venn writes it: the temper
   assertRegistry(
     await readFile(join(directory.path, 'calibrations.json'), 'utf8'),
     golden.registry,
+  );
+});
+
+test('registerCalibration writes a family with a character outside ASCII as Venn writes it: json.dumps escapes it as \\u and four hex digits', async () => {
+  await using directory = await new TemporaryFiles().directory(
+    'vector-decisions-',
+  );
+  using database = open(join(directory.path, 'cache.sqlite'));
+  const decisions = await service(
+    join(directory.path, 'calibrations.json'),
+    database,
+  );
+  const { family, kind, logits, targets, registry } =
+    golden['a non-ASCII family'];
+
+  decisions.registerCalibration(family, logits, targets, kind);
+
+  assertRegistry(
+    await readFile(join(directory.path, 'calibrations.json'), 'utf8'),
+    registry,
   );
 });
 

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 import { z } from 'zod';
 
-import { compareStrings } from '@zukhruf/python';
+import { compareStrings, dumpsJson } from '@zukhruf/python';
 import { mean } from '@zukhruf/statistics';
 
 import type { AbsTask } from '../abstasks/abstask.ts';
@@ -21,7 +21,7 @@ import type {
   ScoresDict,
   SplitName,
 } from '../types/index.ts';
-import { pythonJsonDumps, pythonJsonLoads } from './json.ts';
+import { pythonJsonLoads, toJsonData } from './json.ts';
 
 // The version of MTEB that this package ports. Results record it as their
 // mteb_version, so MTEB reads them as results of this version.
@@ -276,12 +276,12 @@ export class TaskResult {
   toDisk(path: string): void {
     writeFileSync(
       path,
-      pythonJsonDumps(
-        {
+      dumpsJson(
+        toJsonData({
           ...this.toDict(),
           scores: roundScores(this.scores, 6),
           date: this.date === null ? null : this.date.getTime() / 1000,
-        },
+        }),
         { indent: 2 },
       ),
     );
@@ -656,7 +656,7 @@ function validateScoresDict(scores: ScoresDict): void {
   if (!Array.isArray(scores['languages']))
     throw new Error('languages should be in scores and should be a list');
   try {
-    pythonJsonDumps(scores);
+    dumpsJson(toJsonData(scores));
   } catch (error) {
     throw new Error(`Scores are not json serializable: ${String(error)}`, {
       cause: error,
@@ -798,7 +798,7 @@ function* expandRunSettingsEntry(
   const splitList = Array.isArray(splits) ? splits : [pop('split')];
   const subsets = pop('subsets');
   const subsetList = Array.isArray(subsets) ? subsets : [pop('subset')];
-  const key = pythonJsonDumps(sortKeys(settings), { default: String });
+  const key = dumpsJson(toJsonData(settings), { sortKeys: true });
   for (const oneSplit of splitList)
     for (const oneSubset of subsetList)
       if (oneSplit !== null && oneSubset !== null)
@@ -864,27 +864,15 @@ export function writeAndMergeKeyedJson(
     }
     for (const row of rows.values())
       lines.push(
-        pythonJsonDumps(
-          {
+        dumpsJson(
+          toJsonData({
             task,
             splits: row.splits.toSorted(compareStrings),
             ...settingsByKey.get(key),
             subsets: row.subsets,
-          },
-          { default: String },
+          }),
         ) + '\n',
       );
   }
   writeFileSync(path, lines.join(''));
-}
-
-// json.dumps(..., sort_keys=True) sorts the keys at every depth.
-function sortKeys(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortKeys);
-  if (!isPlainObject(value)) return value;
-  return Object.fromEntries(
-    Object.keys(value)
-      .sort(compareStrings)
-      .map((key) => [key, sortKeys(value[key])]),
-  );
 }

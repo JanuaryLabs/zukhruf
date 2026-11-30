@@ -32,6 +32,8 @@
 #   log T = -5 and the fit stops there ("venn temperature", e^-5), and the
 #   temperature that the fit finds when its clamp passes the gradient
 #   ("temperature", ADR 0006).
+# - "a non-ASCII family": a registration of the family "café" in an empty
+#   registry, and the text of calibrations.json after it ("registry").
 # The requests and the answers have the names of the package: Venn's
 # snake_case names are in camelCase. JSON has no NaN and no infinity, so the
 # fixture writes them as "NaN", "Infinity" and "-Infinity".
@@ -283,10 +285,27 @@ past_the_bound = {"logits": past_logits.tolist(), "targets": past_targets.tolist
                   "temperature": fixed_temperature(past_logits, past_targets)}
 assert -5 < math.log(past_the_bound["temperature"]) < 5, past_the_bound
 
+# Its own generator and registry. json.dumps(..., indent=2) escapes the "é"
+# of the family as é (venn/server.py:477).
+non_ascii_rng = np.random.default_rng(1)
+non_ascii_targets = non_ascii_rng.integers(0, 3, 300)
+non_ascii_logits = non_ascii_rng.standard_normal((300, 3))
+non_ascii_logits[np.arange(300), non_ascii_targets] += 1.5
+non_ascii_logits = np.round(non_ascii_logits * 2.0, 4)
+non_ascii_service, non_ascii_path = service()
+non_ascii_temperature = non_ascii_service.register_calibration("café", non_ascii_logits.tolist(),
+                                                               non_ascii_targets.tolist(), "Choice")
+assert fixed_temperature(non_ascii_logits, non_ascii_targets) == non_ascii_temperature
+non_ascii = {"family": "café", "kind": "Choice", "logits": non_ascii_logits.tolist(),
+             "targets": non_ascii_targets.tolist(), "temperature": non_ascii_temperature,
+             "registry": non_ascii_path.read_text()}
+assert "caf\\u00e9/Choice" in non_ascii["registry"], non_ascii["registry"]
+
 fixture = {
     "raw": raw, "fits": fits, "refused": refused, "registrations": registrations, "registry": registry,
     "deletions": [{"family": family, "kind": kind} for family, kind in deletions], "registry after deletions": registry_after,
     "registered": registered, "answered": before, "answered after deletions": after, "past the bound": past_the_bound,
+    "a non-ASCII family": non_ascii,
 }
 (HERE / "expected.json").write_text(json.dumps(port(fixture), allow_nan=False, separators=(",", ":")) + "\n")
 print({case["name"]: case["temperature"] for case in fits}, generic)

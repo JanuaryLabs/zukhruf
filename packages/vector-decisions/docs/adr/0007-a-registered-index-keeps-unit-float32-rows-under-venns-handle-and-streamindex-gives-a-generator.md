@@ -1,5 +1,7 @@
 # A registered index keeps unit float32 rows under Venn's handle, and streamIndex gives a generator
 
+Changed in part on 2026-11-30 (#4426): `dumpsJson` of `@zukhruf/python` writes the JSON of the handle and the text of `jsonText`. The hand-written `json.dumps` of `Indexes` and of `jsonText` (decision 4) is gone ([python ADR 0004](../../../python/docs/adr/0004-json-dumps-moves-here-at-its-fifth-place.md)).
+
 Status: Proposed (2026-11-15).
 
 ## Context

@@ -6,7 +6,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -430,6 +430,107 @@ test('saveToCache writes the run settings of each split, and splits with the sam
     lines,
     `{"task": "Task", "splits": ["dev", "test"], "version": ${version}, "encode_kwargs": {"batch_size": 32}, "subsets": ["default"]}\n` +
       `{"task": "Other", "splits": ["test"], "version": ${version}, "encode_kwargs": {"batch_size": 8}, "subsets": ["default"]}\n`,
+  );
+});
+
+test('two runs of a task whose encode kwargs hold the same settings in another key order share one line of run_settings.jsonl, as MTEB keys the settings with json.dumps(sort_keys=True)', async () => {
+  await using directory = await new TemporaryFiles().directory(
+    'mteb-result-cache-',
+  );
+  const folder = directory.path;
+  const cache = new ResultCache(folder);
+  const model = meta('org/model', 'r1');
+  const run = (split: string) =>
+    new TaskResult({
+      datasetRevision: '1.0',
+      taskName: 'Task',
+      mtebVersion: '2.26.28',
+      scores: {
+        [split]: [
+          { main_score: 0.5, hf_subset: 'default', languages: ['eng-Latn'] },
+        ],
+      },
+      evaluationTime: 1,
+    });
+  cache.saveToCache(run('dev'), model, {
+    encodeKwargs: { batchSize: 32, precision: 'float32' },
+  });
+  cache.saveToCache(run('test'), model, {
+    encodeKwargs: { precision: 'float32', batchSize: 32 },
+  });
+
+  const lines = readFileSync(
+    join(folder, 'results', 'org__model', 'r1', 'run_settings.jsonl'),
+    'utf8',
+  );
+
+  const version =
+    '{"mteb": "2.26.28", "torch": null, "sentence-transformers": null, "flash-attn": null, "transformers": null}';
+  assert.equal(
+    lines,
+    `{"task": "Task", "splits": ["dev", "test"], "version": ${version}, "encode_kwargs": {"precision": "float32", "batch_size": 32}, "subsets": ["default"]}\n`,
+  );
+});
+
+test('saveToCache writes back the model_meta.json that Python MTEB 2.26.28 wrote, byte for byte, as json.dumps(indent=4) writes it', async () => {
+  await using directory = await new TemporaryFiles().directory(
+    'mteb-result-cache-',
+  );
+  const folder = directory.path;
+  const python = join(
+    folder,
+    'python',
+    'results',
+    'llama.cpp__embeddinggemma-2',
+    '58faf90940886df2d62be555c8765d00dac362c5-Q8_0',
+  );
+  mkdirSync(python, { recursive: true });
+  for (const name of ['zukhruf-gvc.json', 'model_meta.json'])
+    copyFileSync(join(PYTHON_FILES, `${name}.txt`), join(python, name));
+  const [model] = new ResultCache(join(folder, 'python')).loadResults()
+    .modelResults;
+  if (model?.modelMeta === null || model === undefined)
+    assert.fail('the model has no metadata');
+  const cache = new ResultCache(join(folder, 'typescript'));
+
+  cache.saveToCache(result('Task'), model.modelMeta);
+
+  assert.equal(
+    readFileSync(
+      join(
+        dirname(cache.getTaskResultPath('Task', model.modelMeta)),
+        'model_meta.json',
+      ),
+      'utf8',
+    ),
+    readFileSync(join(PYTHON_FILES, 'model_meta.json.txt'), 'utf8'),
+  );
+});
+
+test('a loader kwarg with no JSON form is its str in model_meta.json, as MTEB writes a torch dtype with json.dumps(default=str)', async () => {
+  await using directory = await new TemporaryFiles().directory(
+    'mteb-result-cache-',
+  );
+  const cache = new ResultCache(directory.path);
+  class TorchDtype {
+    toString() {
+      return 'torch.float16';
+    }
+  }
+  const model = ModelMeta.createEmpty({
+    name: 'org/model',
+    revision: 'r1',
+    loaderKwargs: { torch_dtype: new TorchDtype() },
+  });
+
+  cache.saveToCache(result('Task'), model);
+
+  assert.match(
+    readFileSync(
+      join(dirname(cache.getTaskResultPath('Task', model)), 'model_meta.json'),
+      'utf8',
+    ),
+    /^\{\n {4}"loader_kwargs": \{\n {8}"torch_dtype": "torch\.float16"\n {4}\},\n/u,
   );
 });
 

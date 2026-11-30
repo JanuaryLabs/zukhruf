@@ -14,7 +14,7 @@ import {
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
-import { compareStrings } from '@zukhruf/python';
+import { compareStrings, dumpsJson } from '@zukhruf/python';
 
 import { isPlainObject } from '../dependencies/python.ts';
 import {
@@ -22,7 +22,7 @@ import {
   serializeExperimentKwargsToName,
 } from '../models/model-meta.ts';
 import { BenchmarkResults } from '../results/benchmark-results.ts';
-import { pythonJsonDumps, pythonJsonLoads } from '../results/json.ts';
+import { pythonJsonLoads, toJsonData } from '../results/json.ts';
 import { ModelResult } from '../results/model-result.ts';
 import {
   MTEB_VERSION,
@@ -196,7 +196,7 @@ export class ResultCache {
     if (typeof modelName !== 'string')
       writeFileSync(
         join(folder, 'model_meta.json'),
-        pythonJsonDumps(modelName.toDict(), { indent: 4, default: String }),
+        dumpsJson(toJsonData(modelName.toDict(), String), { indent: 4 }),
       );
     const encodeKwargs = snakeCaseKeys(options.encodeKwargs ?? {});
     const runSettings = Object.entries(taskResult.scores).map(
