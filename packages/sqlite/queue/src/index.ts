@@ -60,6 +60,7 @@ import { JobSettler } from './job-settler.ts';
 import type { JobOutcome } from './job-settler.ts';
 import { Jsonb } from './jsonb.ts';
 import { LocalGroups } from './local-groups.ts';
+import { LockWait } from './lock-wait.ts';
 import { QueueCache } from './queue-cache.ts';
 import { QueueRows } from './queue-rows.ts';
 import type { QueueRow } from './queue-rows.ts';
@@ -176,7 +177,9 @@ type LifecyclePhase =
   | { kind: 'stopped' }
   // A start in flight; stop() aborts `retry` to end its wait between attempts.
   | { kind: 'armed'; retry: AbortController }
-  | { kind: 'running' };
+  // stop() aborts `lockWaits` to end each write's wait for the lock of
+  // another process (#4355).
+  | { kind: 'running'; lockWaits: AbortController };
 // The clock attached to this instance's activity, from start() to stop().
 type Attachment =
   { kind: 'detached' } | { kind: 'attached'; handle: AsyncDisposable };
@@ -303,6 +306,26 @@ export class SqliteJobQueue
     return new Date(this.#clock.now());
   }
 
+  // A write waits for the lock of another process only while the queue
+  // starts or runs, and never in a transaction of the caller: there SQLite
+  // gives SQLITE_BUSY at once, and the other writer may commit past the
+  // caller's snapshot, so no wait can end it (btree.c:3770-3771). Between its
+  // own writes the queue holds no transaction. A stop ends the waits of a
+  // start through its retry.
+  #lockWaits(): AbortController {
+    const connection = this.#connection;
+    if (connection.kind === 'open' && connection.database.isTransaction)
+      return LockWait.none;
+    switch (this.#lifecycle.kind) {
+      case 'running':
+        return this.#lifecycle.lockWaits;
+      case 'armed':
+        return this.#lifecycle.retry;
+      case 'stopped':
+        return LockWait.none;
+    }
+  }
+
   private get db(): DatabaseSync {
     assert(
       this.#connection.kind === 'open',
@@ -380,16 +403,24 @@ export class SqliteJobQueue
   // anything arms a timer.
   async #doStart(): Promise<this> {
     if (this.#connection.kind === 'closed') {
-      this.#connection = {
-        kind: 'open',
-        // pg-boss on Postgres keeps each acknowledged job at a power loss, so
-        // the queue file syncs each commit (ADR 0005).
-        database: open(this.#path, {
-          journal: new WriteAheadLog({ synchronous: 'full' }),
-        }),
-      };
+      // pg-boss on Postgres keeps each acknowledged job at a power loss, so
+      // the queue file syncs each commit (ADR 0005).
+      const database = open(this.#path, {
+        journal: new WriteAheadLog({ synchronous: 'full' }),
+      });
+      // A write that meets the lock of another process waits in LockWait,
+      // off the thread, so SQLite's busy handler never blocks it (ADR 0009).
+      // Only after the open: the WAL step of a new file spends the busy
+      // timeout of the open (sqlite-open ADR 0009).
+      database.exec('PRAGMA busy_timeout = 0');
+      this.#connection = { kind: 'open', database };
     }
-    Contractor.start(this.db);
+    await LockWait.run(
+      this.#activity,
+      this.#lockWaits(),
+      () => Contractor.start(this.db),
+      LockWait.lockedTimeout,
+    );
     if (Activity.isAttachable(this.#clock)) {
       this.#attachment = {
         kind: 'attached',
@@ -412,11 +443,11 @@ export class SqliteJobQueue
       await this.#listen(this.#notifyRoute);
     }
     // index.js:225-230
-    this.#supervisor.start(this.db);
+    this.#supervisor.start(this.db, () => this.#lockWaits());
     if (this.#schedule) {
-      await this.#timekeeper.start(this.db);
+      await this.#timekeeper.start(this.db, () => this.#lockWaits());
     }
-    this.#lifecycle = { kind: 'running' };
+    this.#lifecycle = { kind: 'running', lockWaits: new AbortController() };
     return this;
   }
 
@@ -509,6 +540,10 @@ export class SqliteJobQueue
     graceful: boolean,
     timeout: number,
   ): Promise<void> {
+    // A stop ends each write's wait for the lock of another process, also
+    // the waits of the timekeeper and supervisor passes it awaits below
+    // (#4355).
+    if (this.#lifecycle.kind === 'running') this.#lifecycle.lockWaits.abort();
     // pg-boss closes its listener first, still listening through the close's
     // I/O (node_modules/pg-boss/dist/index.js:309, notifier.js:77-84), so a
     // fetch in flight lands before the workers stop and their group tracking
@@ -618,14 +653,14 @@ export class SqliteJobQueue
       const ids = worker.jobs.map((job) => job.id);
       if (ids.length > 0) {
         try {
-          this.#settle(worker.name, () =>
+          await this.#settle(worker.name, (now) =>
             JobSettler.fail(
               this.db,
               worker.name,
               ids,
               'pg-boss shut down while active',
               worker.jobs.map((job) => job.retry_count),
-              this.#now(),
+              now,
             ),
           );
         } catch (error) {
@@ -792,9 +827,13 @@ export class SqliteJobQueue
     }
 
     const createdOn = SqlValues.asIso(this.#now());
-    this.db
-      .prepare(
-        `INSERT OR IGNORE INTO pgboss_queue (
+    await LockWait.run(
+      this.#activity,
+      this.#lockWaits(),
+      () =>
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO pgboss_queue (
           name,
           policy,
           retry_limit,
@@ -812,26 +851,28 @@ export class SqliteJobQueue
           created_on,
           updated_on
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        name,
-        policy,
-        options.retryLimit ?? 2,
-        options.retryDelay ?? 0,
-        SqlValues.toSqlBool(options.retryBackoff) ?? 0,
-        options.retryDelayMax ?? null,
-        options.expireInSeconds ?? 900,
-        options.retentionSeconds ?? 1_209_600,
-        options.deleteAfterSeconds ?? 604_800,
-        options.heartbeatSeconds ?? null,
-        options.deadLetter ?? null,
-        options.warningQueueSize ?? 0,
-        SqlValues.toSqlBool(options.notify) ?? 0,
-        SqlValues.toSqlBool(options.partition) ?? 0,
-        // One job_now() for both (plans.js:1088-1089).
-        createdOn,
-        createdOn,
-      );
+          )
+          .run(
+            name,
+            policy,
+            options.retryLimit ?? 2,
+            options.retryDelay ?? 0,
+            SqlValues.toSqlBool(options.retryBackoff) ?? 0,
+            options.retryDelayMax ?? null,
+            options.expireInSeconds ?? 900,
+            options.retentionSeconds ?? 1_209_600,
+            options.deleteAfterSeconds ?? 604_800,
+            options.heartbeatSeconds ?? null,
+            options.deadLetter ?? null,
+            options.warningQueueSize ?? 0,
+            SqlValues.toSqlBool(options.notify) ?? 0,
+            SqlValues.toSqlBool(options.partition) ?? 0,
+            // One job_now() for both (plans.js:1088-1089).
+            createdOn,
+            createdOn,
+          ),
+      LockWait.lockedTimeout,
+    );
     this.#reloadQueueCache(name);
   }
 
@@ -866,13 +907,15 @@ export class SqliteJobQueue
     const values = entries.map(([, value]) => value);
 
     try {
-      this.db
-        .prepare(
-          `UPDATE pgboss_queue
+      await LockWait.run(this.#activity, this.#lockWaits(), () =>
+        this.db
+          .prepare(
+            `UPDATE pgboss_queue
           SET ${assignments}
           WHERE name = ?`,
-        )
-        .run(...values, name);
+          )
+          .run(...values, name),
+      );
     } catch (error) {
       if (Database.isForeignKeyViolation(error)) {
         throw new DatabaseError(
@@ -903,33 +946,41 @@ export class SqliteJobQueue
   // check and the delete.
   async deleteQueue(name: string): Promise<void> {
     Attorney.assertQueueName(name);
-    transaction(
-      this.db,
-      () => {
-        const referrer = this.db
-          .prepare(
-            `SELECT * FROM (SELECT name, 'queue' AS kind FROM pgboss_queue
+    await LockWait.run(
+      this.#activity,
+      this.#lockWaits(),
+      () =>
+        transaction(
+          this.db,
+          () => {
+            const referrer = this.db
+              .prepare(
+                `SELECT * FROM (SELECT name, 'queue' AS kind FROM pgboss_queue
               WHERE dead_letter = ?1 AND name <> ?1 LIMIT 1)
             UNION ALL
             SELECT * FROM (SELECT queue_name, 'job' FROM pgboss_job
               WHERE dead_letter = ?1 AND queue_name <> ?1 LIMIT 1)
             LIMIT 1`,
-          )
-          .get(name);
-        if (referrer !== undefined) {
-          const user = Row.readString(referrer, 'name');
-          throw new Error(
-            Row.readString(referrer, 'kind') === 'queue'
-              ? `Queue ${name} was not deleted: queue ${user} uses it as its dead letter queue`
-              : `Queue ${name} was not deleted: jobs in queue ${user} name it as their dead letter queue`,
-          );
-        }
-        this.db
-          .prepare('DELETE FROM pgboss_job WHERE queue_name = ?')
-          .run(name);
-        this.db.prepare('DELETE FROM pgboss_queue WHERE name = ?').run(name);
-      },
-      { mode: 'immediate' },
+              )
+              .get(name);
+            if (referrer !== undefined) {
+              const user = Row.readString(referrer, 'name');
+              throw new Error(
+                Row.readString(referrer, 'kind') === 'queue'
+                  ? `Queue ${name} was not deleted: queue ${user} uses it as its dead letter queue`
+                  : `Queue ${name} was not deleted: jobs in queue ${user} name it as their dead letter queue`,
+              );
+            }
+            this.db
+              .prepare('DELETE FROM pgboss_job WHERE queue_name = ?')
+              .run(name);
+            this.db
+              .prepare('DELETE FROM pgboss_queue WHERE name = ?')
+              .run(name);
+          },
+          { mode: 'immediate' },
+        ),
+      LockWait.lockedTimeout,
     );
     this.#queueCache.evict(name);
   }
@@ -986,7 +1037,14 @@ export class SqliteJobQueue
     // SQLite has one writer, so the refresh cannot lose pg-boss's try-lock to
     // another instance's scan and fall back to the cache (manager.js:
     // 2718-2728): it always counts the queue and returns its row.
-    return QueueStatsCache.refresh(this.db, [name], this.#now()).map((row) =>
+    const now = this.#now();
+    const rows = await LockWait.run(
+      this.#activity,
+      this.#lockWaits(),
+      () => QueueStatsCache.refresh(this.db, [name], now),
+      LockWait.lockedTimeout,
+    );
+    return rows.map((row) =>
       SqliteJobQueue.#toQueueStats(name, row, percentiles),
     );
   }
@@ -1084,35 +1142,42 @@ export class SqliteJobQueue
 
   async #send(args: unknown[]): Promise<string | null> {
     const { name, data, options } = Attorney.checkSendArgs(args);
+    // Postgres's now() is the start of the transaction, before any wait for
+    // a lock, so each try of the insert stores the same time.
+    const now = this.#now();
     // The insert is a statement like a fetch's claim: it runs when issued
     // and its outcome comes back over I/O.
-    return this.#activity.query(() => {
-      const queue = this.getQueueOrThrow(name);
-      // node_modules/pg-boss/dist/manager.js:1726-1728
-      if (queue.policy === policies.key_strict_fifo && !options.singletonKey) {
-        throw new Error(
-          `${policies.key_strict_fifo} queues require a singletonKey`,
-        );
-      }
-      // pg-boss sends the job as one JSON text that json_to_recordset reads
-      // (manager.js:1730, plans.js:2979), so the first escape no field can
-      // hold refuses the send, whichever field holds it.
-      Jsonb.assertEscapes(JobRows.payload(queue.name, data, options));
-      const now = this.#now();
-      try {
-        return this.#sendInTransaction(queue, data, options, now);
-      } catch (error) {
-        // The insert's division_by_zero, here a throttle slot of no width,
-        // is pg-boss's write error (12.37.0: manager.js:171-177, 1730).
-        if (error instanceof DatabaseError && error.code === '22012') {
+    return LockWait.run(this.#activity, this.#lockWaits(), () =>
+      this.#activity.query(() => {
+        const queue = this.getQueueOrThrow(name);
+        // node_modules/pg-boss/dist/manager.js:1726-1728
+        if (
+          queue.policy === policies.key_strict_fifo &&
+          !options.singletonKey
+        ) {
           throw new Error(
-            'one or more jobs could not be created. This usually means a job id was duplicated, collided with an existing job, or was rejected by a queue policy (short, singleton, stately, or exclusive).',
-            { cause: error },
+            `${policies.key_strict_fifo} queues require a singletonKey`,
           );
         }
-        throw error;
-      }
-    });
+        // pg-boss sends the job as one JSON text that json_to_recordset reads
+        // (manager.js:1730, plans.js:2979), so the first escape no field can
+        // hold refuses the send, whichever field holds it.
+        Jsonb.assertEscapes(JobRows.payload(queue.name, data, options));
+        try {
+          return this.#sendInTransaction(queue, data, options, now);
+        } catch (error) {
+          // The insert's division_by_zero, here a throttle slot of no width,
+          // is pg-boss's write error (12.37.0: manager.js:171-177, 1730).
+          if (error instanceof DatabaseError && error.code === '22012') {
+            throw new Error(
+              'one or more jobs could not be created. This usually means a job id was duplicated, collided with an existing job, or was rejected by a queue policy (short, singleton, stately, or exclusive).',
+              { cause: error },
+            );
+          }
+          throw error;
+        }
+      }),
+    );
   }
 
   #sendInTransaction(
@@ -1163,35 +1228,37 @@ export class SqliteJobQueue
   // each job names the throttle slot it is filed in, and one a unique index
   // refuses is skipped (plans.js:2879, 2985). One statement for the batch.
   async #insertSlotted(name: string, jobs: SlottedJob[]): Promise<void> {
-    await this.#activity.query(() => {
-      const queue = this.getQueueOrThrow(name);
-      const now = this.#now();
-      transaction(
-        this.db,
-        () => {
-          const stored = jobs.map((job) =>
-            this.#insertJob(
-              queue.name,
-              job.data,
-              { singletonKey: job.singletonKey },
-              queue,
-              now,
-              { startAfter: undefined, singletonOn: job.singletonOn },
-            ),
-          );
-          // One pg_notify when an inserted job is due now (plans.js:2999-3003).
-          if (
-            queue.notify &&
-            stored.some(
-              (job) => job !== null && job.startAfter <= SqlValues.asIso(now),
-            )
-          ) {
-            this.#notify(queue.name);
-          }
-        },
-        { mode: 'immediate' },
-      );
-    });
+    const now = this.#now();
+    await LockWait.run(this.#activity, this.#lockWaits(), () =>
+      this.#activity.query(() => {
+        const queue = this.getQueueOrThrow(name);
+        transaction(
+          this.db,
+          () => {
+            const stored = jobs.map((job) =>
+              this.#insertJob(
+                queue.name,
+                job.data,
+                { singletonKey: job.singletonKey },
+                queue,
+                now,
+                { startAfter: undefined, singletonOn: job.singletonOn },
+              ),
+            );
+            // One pg_notify when an inserted job is due now (plans.js:2999-3003).
+            if (
+              queue.notify &&
+              stored.some(
+                (job) => job !== null && job.startAfter <= SqlValues.asIso(now),
+              )
+            ) {
+              this.#notify(queue.name);
+            }
+          },
+          { mode: 'immediate' },
+        );
+      }),
+    );
   }
 
   // sendScheduledJobs and sendScheduled (12.39.0: plans.js:3006-3083,
@@ -1204,111 +1271,113 @@ export class SqliteJobQueue
   // commits; the compare on sent_on stays as pg-boss writes it. A schedule
   // that matches nothing has no row in the report.
   async #sendScheduled(sends: ScheduledSend[]): Promise<ScheduledReport[]> {
-    return this.#activity.query(() => {
-      const now = this.#now();
-      return transaction(
-        this.db,
-        () => {
-          const report: ScheduledReport[] = [];
-          const inserts: Array<{
-            queue: QueueRow;
-            data: unknown;
-            options: SendOptions;
-          }> = [];
-          for (const send of sends) {
-            const matched = this.db
-              .prepare(
-                `SELECT sent_on FROM pgboss_schedule
+    const now = this.#now();
+    return LockWait.run(this.#activity, this.#lockWaits(), () =>
+      this.#activity.query(() => {
+        return transaction(
+          this.db,
+          () => {
+            const report: ScheduledReport[] = [];
+            const inserts: Array<{
+              queue: QueueRow;
+              data: unknown;
+              options: SendOptions;
+            }> = [];
+            for (const send of sends) {
+              const matched = this.db
+                .prepare(
+                  `SELECT sent_on FROM pgboss_schedule
                 WHERE queue_name = ? AND key = ? AND cron = ?
                   AND COALESCE(timezone, 'UTC') = ?
                   AND data IS ? AND options IS ?`,
-              )
-              .get(
-                send.name,
-                send.key,
-                send.cron,
-                send.timezone,
-                send.data,
-                send.options,
-              );
-            if (matched === undefined) {
-              continue;
-            }
-            const prev = Row.readNullableString(
-              Row.parse(matched, 'schedule'),
-              'sent_on',
-            );
-            const prevTime = prev === null ? null : Date.parse(prev);
-            const claimed =
-              (prevTime === null || prevTime < send.through.getTime()) &&
-              this.db
-                .prepare(
-                  `UPDATE pgboss_schedule SET sent_on = ?
-                  WHERE queue_name = ? AND key = ? AND sent_on IS ?`,
                 )
-                .run(SqlValues.asIso(send.through), send.name, send.key, prev)
-                .changes > 0;
-            report.push({ name: send.name, key: send.key, prev, claimed });
-            if (!claimed) {
-              continue;
-            }
-            const queue = this.getQueueOrThrow(send.name);
-            for (const occurrence of send.occurrences) {
-              if (prevTime === null || occurrence.getTime() > prevTime) {
-                inserts.push({
-                  queue,
-                  data: send.job.data,
-                  options: { ...send.job.options, id: randomUUID() },
-                });
+                .get(
+                  send.name,
+                  send.key,
+                  send.cron,
+                  send.timezone,
+                  send.data,
+                  send.options,
+                );
+              if (matched === undefined) {
+                continue;
+              }
+              const prev = Row.readNullableString(
+                Row.parse(matched, 'schedule'),
+                'sent_on',
+              );
+              const prevTime = prev === null ? null : Date.parse(prev);
+              const claimed =
+                (prevTime === null || prevTime < send.through.getTime()) &&
+                this.db
+                  .prepare(
+                    `UPDATE pgboss_schedule SET sent_on = ?
+                  WHERE queue_name = ? AND key = ? AND sent_on IS ?`,
+                  )
+                  .run(SqlValues.asIso(send.through), send.name, send.key, prev)
+                  .changes > 0;
+              report.push({ name: send.name, key: send.key, prev, claimed });
+              if (!claimed) {
+                continue;
+              }
+              const queue = this.getQueueOrThrow(send.name);
+              for (const occurrence of send.occurrences) {
+                if (prevTime === null || occurrence.getTime() > prevTime) {
+                  inserts.push({
+                    queue,
+                    data: send.job.data,
+                    options: { ...send.job.options, id: randomUUID() },
+                  });
+                }
               }
             }
-          }
-          // plans.js:3043: in queue and singletonKey order, nulls last.
-          inserts.sort((a, b) => {
-            if (a.queue.name !== b.queue.name) {
-              return a.queue.name < b.queue.name ? -1 : 1;
+            // plans.js:3043: in queue and singletonKey order, nulls last.
+            inserts.sort((a, b) => {
+              if (a.queue.name !== b.queue.name) {
+                return a.queue.name < b.queue.name ? -1 : 1;
+              }
+              const x = a.options.singletonKey ?? null;
+              const y = b.options.singletonKey ?? null;
+              if (x === y) {
+                return 0;
+              }
+              if (x === null || y === null) {
+                return x === null ? 1 : -1;
+              }
+              return x < y ? -1 : 1;
+            });
+            const notified = new Set<string>();
+            for (const { queue, data, options } of inserts) {
+              Jsonb.assertEscapes(JobRows.payload(queue.name, data, options));
+              const stored = this.#insertJob(
+                queue.name,
+                data,
+                options,
+                queue,
+                now,
+                {
+                  startAfter: options.startAfter,
+                  singletonOn: Throttle.slot(options.singletonSeconds, 0, now),
+                },
+              );
+              // plans.js:3047-3052
+              if (
+                queue.notify &&
+                stored !== null &&
+                stored.startAfter <= SqlValues.asIso(now)
+              ) {
+                notified.add(queue.name);
+              }
             }
-            const x = a.options.singletonKey ?? null;
-            const y = b.options.singletonKey ?? null;
-            if (x === y) {
-              return 0;
+            for (const name of notified) {
+              this.#notify(name);
             }
-            if (x === null || y === null) {
-              return x === null ? 1 : -1;
-            }
-            return x < y ? -1 : 1;
-          });
-          const notified = new Set<string>();
-          for (const { queue, data, options } of inserts) {
-            Jsonb.assertEscapes(JobRows.payload(queue.name, data, options));
-            const stored = this.#insertJob(
-              queue.name,
-              data,
-              options,
-              queue,
-              now,
-              {
-                startAfter: options.startAfter,
-                singletonOn: Throttle.slot(options.singletonSeconds, 0, now),
-              },
-            );
-            // plans.js:3047-3052
-            if (
-              queue.notify &&
-              stored !== null &&
-              stored.startAfter <= SqlValues.asIso(now)
-            ) {
-              notified.add(queue.name);
-            }
-          }
-          for (const name of notified) {
-            this.#notify(name);
-          }
-          return report;
-        },
-        { mode: 'immediate' },
-      );
-    });
+            return report;
+          },
+          { mode: 'immediate' },
+        );
+      }),
+    );
   }
 
   // One insert, returning the stored id and start_after; null when a unique
@@ -1507,28 +1576,31 @@ export class SqliteJobQueue
             localGroupConcurrency == null
               ? undefined
               : this.#localGroups.atCapacity(name);
-          return this.#activity.query(() => {
-            this.#warnDeprecatedFetchOptions({ priority, orderByCreatedOn });
-            queueNotifies = false;
-            // pg-boss checks the queue on every fetch, not when work()
-            // registers (node_modules/pg-boss/dist/manager.js:1060-1072).
-            const queue = this.getQueueOrThrow(name);
-            queueNotifies = queue.notify;
-            return JobFetcher.claim(
-              this.db,
-              queue,
-              {
-                batchSize,
-                // work() never forwards it (manager.js:1227-1252).
-                ignoreStartAfter: false,
-                minPriority,
-                maxPriority,
-                groupConcurrency,
-                ignoreGroups,
-              },
-              this.#now(),
-            );
-          });
+          this.#warnDeprecatedFetchOptions({ priority, orderByCreatedOn });
+          const now = this.#now();
+          return LockWait.run(this.#activity, this.#lockWaits(), () =>
+            this.#activity.query(() => {
+              queueNotifies = false;
+              // pg-boss checks the queue on every fetch, not when work()
+              // registers (node_modules/pg-boss/dist/manager.js:1060-1072).
+              const queue = this.getQueueOrThrow(name);
+              queueNotifies = queue.notify;
+              return JobFetcher.claim(
+                this.db,
+                queue,
+                {
+                  batchSize,
+                  // work() never forwards it (manager.js:1227-1252).
+                  ignoreStartAfter: false,
+                  minPriority,
+                  maxPriority,
+                  groupConcurrency,
+                  ignoreGroups,
+                },
+                now,
+              );
+            }),
+          );
         },
         onFetch: async (rows) => {
           if (rows.length === 0) {
@@ -1620,22 +1692,25 @@ export class SqliteJobQueue
       groupConcurrency,
       ignoreGroups,
     } = options;
-    const rows = await this.#activity.query(() => {
-      const queue = this.getQueueOrThrow(name);
-      return JobFetcher.claim(
-        this.db,
-        queue,
-        {
-          batchSize: batchSize || 1,
-          ignoreStartAfter,
-          minPriority,
-          maxPriority,
-          groupConcurrency,
-          ignoreGroups: ignoreGroups ?? undefined,
-        },
-        this.#now(),
-      );
-    });
+    const now = this.#now();
+    const rows = await LockWait.run(this.#activity, this.#lockWaits(), () =>
+      this.#activity.query(() => {
+        const queue = this.getQueueOrThrow(name);
+        return JobFetcher.claim(
+          this.db,
+          queue,
+          {
+            batchSize: batchSize || 1,
+            ignoreStartAfter,
+            minPriority,
+            maxPriority,
+            groupConcurrency,
+            ignoreGroups: ignoreGroups ?? undefined,
+          },
+          now,
+        );
+      }),
+    );
     return rows.map((row) => JobRows.toFetched(row, includeMetadata ?? false));
   }
 
@@ -1711,9 +1786,12 @@ export class SqliteJobQueue
     const { ids, attempts } = Attorney.mapAttemptArg(id, 'cancel');
     this.getQueueOrThrow(name);
 
+    const now = this.#now();
     return JobSettler.response(
       ids,
-      JobSettler.cancel(this.db, name, ids, attempts, this.#now()),
+      await LockWait.run(this.#activity, this.#lockWaits(), () =>
+        JobSettler.cancel(this.db, name, ids, attempts, now),
+      ),
     );
   }
 
@@ -1728,16 +1806,19 @@ export class SqliteJobQueue
     const { ids, attempts } = Attorney.mapAttemptArg(id, 'complete');
     this.getQueueOrThrow(name);
 
+    const now = this.#now();
     return JobSettler.response(
       ids,
-      JobSettler.complete(
-        this.db,
-        name,
-        ids,
-        attempts,
-        data,
-        Boolean(options.includeQueued),
-        this.#now(),
+      await LockWait.run(this.#activity, this.#lockWaits(), () =>
+        JobSettler.complete(
+          this.db,
+          name,
+          ids,
+          attempts,
+          data,
+          Boolean(options.includeQueued),
+          now,
+        ),
       ),
     );
   }
@@ -1748,9 +1829,12 @@ export class SqliteJobQueue
     const { ids, attempts } = Attorney.mapAttemptArg(id, 'touch');
     this.getQueueOrThrow(name);
 
+    const now = this.#now();
     return JobSettler.response(
       ids,
-      JobSettler.touch(this.db, name, ids, attempts, this.#now()),
+      await LockWait.run(this.#activity, this.#lockWaits(), () =>
+        JobSettler.touch(this.db, name, ids, attempts, now),
+      ),
     );
   }
 
@@ -1763,9 +1847,12 @@ export class SqliteJobQueue
     const { ids, attempts } = Attorney.mapAttemptArg(id, 'fail');
     this.getQueueOrThrow(name);
 
+    const now = this.#now();
     return JobSettler.response(
       ids,
-      JobSettler.fail(this.db, name, ids, data, attempts, this.#now()),
+      await LockWait.run(this.#activity, this.#lockWaits(), () =>
+        JobSettler.fail(this.db, name, ids, data, attempts, now),
+      ),
     );
   }
 
@@ -1806,9 +1893,10 @@ export class SqliteJobQueue
       // precision, starts sent_on now, since nothing before it is owed under
       // that definition; any other rewrite keeps its place. options->>'precision'
       // is json_extract here.
-      this.db
-        .prepare(
-          `INSERT INTO pgboss_schedule (
+      await LockWait.run(this.#activity, this.#lockWaits(), () =>
+        this.db
+          .prepare(
+            `INSERT INTO pgboss_schedule (
             queue_name,
             key,
             kind,
@@ -1835,19 +1923,20 @@ export class SqliteJobQueue
               THEN pgboss_schedule.sent_on
               ELSE excluded.sent_on
             END`,
-        )
-        .run(
-          name,
-          SqlValues.text(key),
-          kind,
-          SqlValues.text(cron),
-          tz,
-          data == null ? null : Jsonb.parameter(data),
-          Jsonb.parameter(options),
-          SqlValues.asIso(now),
-          SqlValues.asIso(now),
-          SqlValues.asIso(now),
-        );
+          )
+          .run(
+            name,
+            SqlValues.text(key),
+            kind,
+            SqlValues.text(cron),
+            tz,
+            data == null ? null : Jsonb.parameter(data),
+            Jsonb.parameter(options),
+            SqlValues.asIso(now),
+            SqlValues.asIso(now),
+            SqlValues.asIso(now),
+          ),
+      );
     } catch (error) {
       // timekeeper.js:1331-1334 names the queue a refused reference points
       // at; Postgres names the column a null violates.
@@ -1867,12 +1956,14 @@ export class SqliteJobQueue
 
   // timekeeper.js:1337-1340, plans.js:1830-1836
   async unschedule(name: string, key = ''): Promise<void> {
-    this.db
-      .prepare(
-        `DELETE FROM pgboss_schedule
+    await LockWait.run(this.#activity, this.#lockWaits(), () =>
+      this.db
+        .prepare(
+          `DELETE FROM pgboss_schedule
         WHERE queue_name = ? AND key = ?`,
-      )
-      .run(SqlValues.text(name), SqlValues.text(key));
+        )
+        .run(SqlValues.text(name), SqlValues.text(key)),
+    );
   }
 
   private mapQueueUpdateOptions(options: UpdateQueueOptions) {
@@ -2061,10 +2152,10 @@ export class SqliteJobQueue
           batch,
         );
         if (perJobResults) {
-          this.#settlePerJob(name, rows, result);
+          await this.#settlePerJob(name, rows, result);
         } else {
           // The result is stored only for a batch of one (manager.js:725).
-          this.#settle(name, () =>
+          await this.#settle(name, (now) =>
             JobSettler.complete(
               this.db,
               name,
@@ -2072,13 +2163,13 @@ export class SqliteJobQueue
               attempts,
               ids.length === 1 ? result : undefined,
               false,
-              this.#now(),
+              now,
             ),
           );
         }
       } catch (error) {
-        this.#settle(name, () =>
-          JobSettler.fail(this.db, name, ids, error, attempts, this.#now()),
+        await this.#settle(name, (now) =>
+          JobSettler.fail(this.db, name, ids, error, attempts, now),
         );
       } finally {
         if (heartbeatTimer) {
@@ -2152,9 +2243,13 @@ export class SqliteJobQueue
   // wins, and a job without one fails. The completed, failed and dead-lettered jobs then
   // settle in that order, each group on its own (466-476), so a group that
   // throws leaves the groups before it settled.
-  #settlePerJob(name: string, rows: JobRow[], result: unknown): void {
+  async #settlePerJob(
+    name: string,
+    rows: JobRow[],
+    result: unknown,
+  ): Promise<void> {
     if (!Array.isArray(result)) {
-      this.#settle(name, () =>
+      await this.#settle(name, (now) =>
         JobSettler.fail(
           this.db,
           name,
@@ -2163,7 +2258,7 @@ export class SqliteJobQueue
             'perJobResults handler must resolve with an array of job results',
           ),
           rows.map((row) => row.retry_count),
-          this.#now(),
+          now,
         ),
       );
       return;
@@ -2209,24 +2304,18 @@ export class SqliteJobQueue
     }
     // An empty group runs no statement (manager.js:468-476).
     if (completed.length > 0) {
-      this.#settle(name, () =>
-        JobSettler.completeWithOutputs(this.db, name, completed, this.#now()),
+      await this.#settle(name, (now) =>
+        JobSettler.completeWithOutputs(this.db, name, completed, now),
       );
     }
     if (failed.length > 0) {
-      this.#settle(name, () =>
-        JobSettler.failWithOutputs(this.db, name, failed, false, this.#now()),
+      await this.#settle(name, (now) =>
+        JobSettler.failWithOutputs(this.db, name, failed, false, now),
       );
     }
     if (deadLettered.length > 0) {
-      this.#settle(name, () =>
-        JobSettler.failWithOutputs(
-          this.db,
-          name,
-          deadLettered,
-          true,
-          this.#now(),
-        ),
+      await this.#settle(name, (now) =>
+        JobSettler.failWithOutputs(this.db, name, deadLettered, true, now),
       );
     }
   }
@@ -2235,9 +2324,12 @@ export class SqliteJobQueue
   // fail(), restore() and per-job settles do (manager.js:491, 510, 2230,
   // 2067, 2395), so a queue deleted under a running batch makes the settle
   // throw.
-  #settle<T>(name: string, write: () => T): T {
+  // Postgres's now() is the start of the transaction, before any wait for
+  // a lock, so each try of the write stores the same time.
+  #settle<T>(name: string, write: (now: Date) => T): Promise<T> {
     this.getQueueOrThrow(name);
-    return write();
+    const now = this.#now();
+    return LockWait.run(this.#activity, this.#lockWaits(), () => write(now));
   }
 
   // manager.js:603-648: every heartbeatRefreshSeconds, or half the batch's

@@ -3107,11 +3107,23 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
   });
 });
 
-// A store that fails in the background: another connection holds the write
-// lock of the store's file, as another program would, so the passes of the
-// store and the owner's fetches wait 5 s for it and then fail with
-// SQLITE_BUSY. These tests block the event loop for those waits, so they run
-// alone.
+// A store that fails in the background: another connection renames the jobs
+// table of the store's file away, as a program that breaks the file would, so
+// each statement on it fails at once with 'no such table', and the rename back
+// mends the store. A lock that another program holds is no failure: a write
+// waits for it (sqlite-queue ADR 0009).
+function hideJobs(store: string): Disposable {
+  const breaker = open(store);
+  breaker.exec('ALTER TABLE pgboss_job RENAME TO pgboss_job_away');
+  return {
+    [Symbol.dispose]() {
+      if (!breaker.isOpen) return;
+      breaker.exec('ALTER TABLE pgboss_job_away RENAME TO pgboss_job');
+      breaker.close();
+    },
+  };
+}
+
 describe('PoolWorkers when its store fails', () => {
   test('a failure of the store in the background is a PoolWarning of the queue, a fetch that fails is a PoolWarning of the fetch, each with its code, the queue and the failure as its cause, and the owner keeps owning', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
@@ -3129,18 +3141,16 @@ describe('PoolWorkers when its store fails', () => {
     await owner.ready();
     const warnings: Error[] = [];
     const onWarning = (warning: Error) => {
-      if (/database is locked/.test(warning.message)) warnings.push(warning);
+      if (/no such table/.test(warning.message)) warnings.push(warning);
     };
     const failed = (what: string) =>
       warnings.find((warning) => warning.message.startsWith(what));
     const passFailed = 'The queue of the store failed, and the pool goes on';
     const fetchFailed = 'A fetch failed, and the owner waits for the backstop';
     process.on('warning', onWarning);
-    const holder = open(store);
+    using hidden = hideJobs(store);
     try {
-      holder.exec('BEGIN IMMEDIATE');
-      // A pass of the queue's supervisor and the owner's fetch each wait 5 s
-      // for the lock, and fail.
+      // A pass of the queue's supervisor and the owner's fetch each fail.
       await waitFor(
         () =>
           assert.ok(
@@ -3149,7 +3159,7 @@ describe('PoolWorkers when its store fails', () => {
           ),
         { signal: t.signal, interval: 50 },
       );
-      holder.exec('ROLLBACK');
+      hidden[Symbol.dispose]();
       for (const [code, message] of [
         ['ZUKHRUF_POOL_QUEUE_ERROR', passFailed],
         ['ZUKHRUF_POOL_FETCH_FAILED', fetchFailed],
@@ -3161,37 +3171,33 @@ describe('PoolWorkers when its store fails', () => {
           { name: 'PoolWarning', code, detail: `queue: ${echo().queue}` },
         );
         assert.ok(Error.isError(warning.cause));
-        assert.match(warning.cause.message, /database is locked/);
+        assert.match(warning.cause.message, /no such table/);
         assert.equal(warning.message, `${message}: ${warning.cause.message}`);
       }
 
-      // Built once the lock ends, so only the owner's store meets the lock.
+      // Built once the table is back, so only the owner's store fails.
       await using pool = new Pool({ kind: echo(), store, clock: globalThis });
       assert.equal(await pool.run('after'), 'after');
     } finally {
-      if (holder.isTransaction) holder.exec('ROLLBACK');
-      holder.close();
       process.off('warning', onWarning);
     }
   });
 
   test('a failure of the store in the background of a Pool is a PoolWarning with its code, the queue and the failure as its cause', async (t) => {
-    // Arrange: no PoolWorkers, so only the Pool's store meets the lock.
+    // Arrange: no PoolWorkers, so only the Pool's store fails.
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     await using pool = new Pool({ kind: echo(), store, clock: globalThis });
     await pool.start('waits');
     const warnings: Error[] = [];
     const onWarning = (warning: Error) => {
-      if (/database is locked/.test(warning.message)) warnings.push(warning);
+      if (/no such table/.test(warning.message)) warnings.push(warning);
     };
     process.on('warning', onWarning);
-    const holder = open(store);
+    using hidden = hideJobs(store);
     try {
-      // Act: a pass of the Pool's queue waits 5 s for the lock, and fails.
-      // The notify of the start's new job may meet the lock too, with a
-      // warning of its own.
-      holder.exec('BEGIN IMMEDIATE');
+      // Act: a pass of the Pool's queue fails. The notify of the start's new
+      // job may fail too, with a warning of its own.
       const passFailed = (warning: Error) =>
         warning.message.startsWith(
           'The queue of the store failed, and the pool goes on',
@@ -3200,7 +3206,7 @@ describe('PoolWorkers when its store fails', () => {
         () => assert.ok(warnings.some(passFailed), 'a pass failed'),
         { signal: t.signal, interval: 50 },
       );
-      holder.exec('ROLLBACK');
+      hidden[Symbol.dispose]();
 
       // Assert
       const warning = warnings.find(passFailed);
@@ -3224,11 +3230,9 @@ describe('PoolWorkers when its store fails', () => {
             ['ZUKHRUF_POOL_QUEUE_ERROR', 'ZUKHRUF_POOL_NOTIFY_FAILED'].includes(
               each.code,
             ),
-          `only the pass and the notify meet the lock: ${String(each)}`,
+          `only the pass and the notify fail: ${String(each)}`,
         );
     } finally {
-      if (holder.isTransaction) holder.exec('ROLLBACK');
-      holder.close();
       process.off('warning', onWarning);
     }
   });
@@ -3258,8 +3262,8 @@ describe('PoolWorkers when its store fails', () => {
       },
     });
     await owner.ready();
-    // The sender ends before the lock, as a program that started the job and
-    // exited, so only the owner's store meets the lock.
+    // The sender ends before the failure, as a program that started the job
+    // and exited, so only the owner's store fails.
     let kept: string;
     {
       await using pool = new Pool({ kind: echo(), store, clock: globalThis });
@@ -3275,16 +3279,14 @@ describe('PoolWorkers when its store fails', () => {
         warnings.push(warning);
     };
     process.on('warning', onWarning);
-    const holder = open(store);
+    using hidden = hideJobs(store);
     try {
-      holder.exec('BEGIN IMMEDIATE');
-      // The first touch comes 5 s after the fetch. The lock outlasts it and
-      // the wait of 5 s that the touch spends on the lock.
+      // The first touch comes 5 s after the fetch, and fails.
       await waitFor(() => assert.ok(warnings.length > 0, 'a touch failed'), {
         signal: t.signal,
         interval: 50,
       });
-      holder.exec('ROLLBACK');
+      hidden[Symbol.dispose]();
       const [warning] = warnings;
       assert.ok(warning instanceof PoolWarning);
       assert.deepEqual(
@@ -3298,12 +3300,12 @@ describe('PoolWorkers when its store fails', () => {
       assert.ok(Error.isError(warning.cause));
       assert.match(
         warning.message,
-        /^A touch failed, and the next touch tries again: .*database is locked/,
+        /^A touch failed, and the next touch tries again: .*no such table/,
       );
 
-      // The touch spent the heartbeat's margin on the lock, so the store may
-      // fail the job before its worker answers, as pg-boss does when a
-      // heartbeat lapses. Either way the worker stays, and runs the next job.
+      // The store may still fail the job before its worker answers, as
+      // pg-boss does when a heartbeat lapses. Either way the worker stays,
+      // and runs the next job.
       gate.open();
       await using pool = new Pool({ kind: echo(), store, clock: globalThis });
       await Promise.allSettled([pool.handle(kept).result()]);
@@ -3311,8 +3313,6 @@ describe('PoolWorkers when its store fails', () => {
       assert.equal(created.length, 1, 'the owner killed the worker of the job');
     } finally {
       gate.open();
-      if (holder.isTransaction) holder.exec('ROLLBACK');
-      holder.close();
       process.off('warning', onWarning);
     }
   });
@@ -3321,12 +3321,10 @@ describe('PoolWorkers when its store fails', () => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     const gate = new Latch();
-    let answered = 0;
     class Gated extends EchoWorker {
       override async run(text: string): Promise<string> {
         if (text === 'lapsed') {
           await gate.wait();
-          answered = performance.now();
         }
         return super.run(text);
       }
@@ -3354,21 +3352,16 @@ describe('PoolWorkers when its store fails', () => {
         warnings.push(warning);
     };
     process.on('warning', onWarning);
-    const holder = open(store);
+    using hidden = hideJobs(store);
     try {
-      holder.exec('BEGIN IMMEDIATE');
-      // The worker answers while the lock holds: the owner's complete waits
-      // 5 s for the lock and fails.
+      // The worker answers while the table is away: the owner's complete
+      // fails.
       gate.open();
-      await waitFor(
-        () =>
-          assert.ok(
-            answered > 0 && performance.now() - answered > 6_000,
-            'the settle failed',
-          ),
-        { signal: t.signal, interval: 50 },
-      );
-      holder.exec('ROLLBACK');
+      await waitFor(() => assert.ok(warnings.length > 0, 'the settle failed'), {
+        signal: t.signal,
+        interval: 50,
+      });
+      hidden[Symbol.dispose]();
       const [warning] = warnings;
       assert.equal(warnings.length, 1);
       assert.ok(warning instanceof PoolWarning);
@@ -3383,7 +3376,7 @@ describe('PoolWorkers when its store fails', () => {
       assert.ok(Error.isError(warning.cause));
       assert.match(
         warning.message,
-        /^A settle failed, and the job lapses by its heartbeat: .*database is locked/,
+        /^A settle failed, and the job lapses by its heartbeat: .*no such table/,
       );
 
       // No owner touches the job any more, so its heartbeat of 10 s lapses
@@ -3399,8 +3392,6 @@ describe('PoolWorkers when its store fails', () => {
       assert.equal(await pool.run('next'), 'next');
     } finally {
       gate.open();
-      if (holder.isTransaction) holder.exec('ROLLBACK');
-      holder.close();
       process.off('warning', onWarning);
     }
   });
