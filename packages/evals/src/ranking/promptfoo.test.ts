@@ -18,7 +18,7 @@ type Golden = {
 };
 
 // Case 5 of fixtures/pytrec-eval/expected.json (generate.py): 12 queries,
-// as pytrec_eval 0.5.11 scored them.
+// as pytrec_eval 0.5.11, built against trec_eval 10.0, scored them.
 const { cases }: { cases: readonly Golden[] } = JSON.parse(
   readFileSync(
     join(import.meta.dirname, 'fixtures/pytrec-eval/expected.json'),
