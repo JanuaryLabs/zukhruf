@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
-import { defaultRng } from '@zukhruf/random';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
 import { Bootstrap, Ratio, RunLog, type Sample } from '../index.ts';
 import { sample } from '../testing/sample.ts';
+import { seeded } from '../testing/seeded.ts';
 import { measure } from './part.ts';
 
 const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };
@@ -28,19 +28,6 @@ const counting = () => {
       }),
     }),
   };
-};
-
-const seeded = (seed: number) => {
-  const generator = defaultRng(seed);
-  return new Bootstrap({
-    nResamples: 200,
-    randomIndex: (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
-    interval: new PercentileInterval({
-      low: 0.025,
-      high: 0.975,
-      method: new Linear(),
-    }),
-  });
 };
 
 test('the value and the interval are Run#total and Bootstrap.interval on a run of the samples', () => {
