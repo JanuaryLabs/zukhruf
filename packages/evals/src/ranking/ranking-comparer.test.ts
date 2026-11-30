@@ -70,8 +70,9 @@ void test.each(
     }),
 );
 
-test('scored ids rank by the score as a C float from the highest, and equal floats rank the greater id by code points first', () => {
-  // 0.5000000001 and 0.5 are one float32. '\u{1F600}' is the greater id by
+test('scored ids rank by the score as a double from the highest, and equal scores rank the greater id by code points first', () => {
+  // 0.5000000001 and 0.5 are one float32 but two doubles, so trec_eval 10.0
+  // ranks a above b where 9.0.8 tied them. '\u{1F600}' is the greater id by
   // code points and the lesser by UTF-16 units than '￿'.
   const testCase = new QrelsCase({
     expected: new Map([
@@ -95,7 +96,7 @@ test('scored ids rank by the score as a C float from the highest, and equal floa
     testCase,
   );
 
-  assert.deepEqual(ranking.grades, [5, 2, 1, 4, 3]);
+  assert.deepEqual(ranking.grades, [5, 1, 2, 4, 3]);
 });
 
 test('a list of ids keeps its order as the rank, and so does its JSON text', () => {

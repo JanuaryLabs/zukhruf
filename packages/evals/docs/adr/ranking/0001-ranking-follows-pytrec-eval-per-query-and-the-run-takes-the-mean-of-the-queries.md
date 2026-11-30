@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-30 (backlog #5420).
 
+Superseded in part on 2026-11-30 (#6736) for the order of scored ids. Scored ids rank by the score as a double, as trec_eval 10.0 does, and the golden fixture comes from pytrec_eval 0.5.11 built against trec_eval 10.0, over cases that this package holds ([ADR 0002](./0002-ranking-orders-scored-ids-by-the-exact-score-as-trec-eval-10-does.md)). The C float of decision 2, "it becomes the reference when pytrec_eval moves to it", the float32 order of decision 9 and the option "A Strategy for the reference" no longer hold.
+
 Decision-makers: Ezz, on the paper of the API (`~/.claude/plans/5420-ranking-paper.md`, "Yes, build it", 2026-11-30) and on the consumers that move now (relevance-filtering only); the session that built it (b50c7ffa), on the rest from the sources of the leaders and the measurements below.
 
 Ranked-list measures were written by hand in four places: `@zukhruf/mteb`'s port of pytrec_eval (`src/dependencies/pytrec-eval.ts`, with 44 golden cases), relevance-filtering's `eval/ranking.ts` (average precision), memory-retrieval-eval's `src/score.ts` (subtopic recall, another kind of measure) and datahub's proposal-chunks `score.ts` (nDCG@10, recall@10 and MRR@10). datahub #5893 and agent-plugin #6566 wait for one home. Core ADR 0001 announced `./ranking` for this.

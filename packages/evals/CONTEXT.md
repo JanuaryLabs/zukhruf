@@ -213,7 +213,7 @@ The mean squared difference between the probability of each class in the answer 
 ### Ranking
 
 **Ranked list**:
-The answer of one query: the ids of documents in the order of their rank, or scored ids that trec_eval's order ranks (the score as a C float from the highest, then the greater id by code points). A ranked list holds each document once.
+The answer of one query: the ids of documents in the order of their rank, or scored ids that trec_eval 10.0's order ranks (the score as a double from the highest, then the greater id by code points). A ranked list holds each document once.
 _Avoid_: run (trec_eval's word for the ranked lists of all queries; a `Run` of this package holds scorecards), results
 
 **Qrels**:
