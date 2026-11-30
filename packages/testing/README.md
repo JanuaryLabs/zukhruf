@@ -301,6 +301,8 @@ Step 2 of the disposal differs for each driver:
 
 A connection that the test destroyed itself is not a leak. A test that has no handle takes a pool from `mysqlPool(options)` or `mariadbPool(config)`, which give `{ pool }` and its disposal, as `postgresPool` does.
 
+The fixture's own pools and connections have a connect limit of 10 s, the MariaDB server's own `connect_timeout`: the pools of a handle, the pool of `mariadbPool(config)` and the connection of the `KILL CONNECTION`. A `connectTimeout` in the options or the config wins. The `mariadb` driver's default, 1000 ms, fits a server on the same host: it times the whole handshake, not only the socket, and over an `ssh://` engine the handshake costs about three round trips of the link (the SSH channel, the greeting and the authentication). There, about 3 in 100 connects took longer than 1 s (#6194). `mysql2` already waits 10 s by default, so `Mysql` sets no limit.
+
 #### SQL Server
 
 `pool()` of `SqlServer` returns a promise of a connected `ConnectionPool`: mssql makes the tarn pool, whose events the disposal reads, only in `connect()`. The pool is the driver's class, so a store that takes a `ConnectionPool` and tests `instanceof` takes it, and `await using pool = await database.pool()` does not compile. The options are the `config` of `mssql` without `server` (optional again, for a proxy), `database`, `user`, `password`, `domain` and `authentication`, and their tedious `options` cannot name the database. The handle sets `encrypt: false` and `trustServerCertificate: true`, which the options can change. `pool()` rejects once the disposal started.

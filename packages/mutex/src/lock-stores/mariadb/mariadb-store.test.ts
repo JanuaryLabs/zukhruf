@@ -15,6 +15,7 @@ import {
 import { Mutex } from '../../index.ts';
 import { uniqueKey } from '../../testing/contract/keys.ts';
 import { hold } from '../../testing/hold.ts';
+import { connectTimeout } from '../../testing/subjects/mariadb.ts';
 import { MariadbStore } from './index.ts';
 
 /**
@@ -38,7 +39,10 @@ const connectionOf = (database: MariadbDatabase) => ({
 async function mariadbDatabase() {
   const database = await new Mariadb({ environment: process.env }).database();
   {
-    await using owner = await mariadb.createConnection(connectionOf(database));
+    await using owner = await mariadb.createConnection({
+      connectTimeout,
+      ...connectionOf(database),
+    });
 
     await owner.query(`CREATE SEQUENCE ${sequence}`);
   }
@@ -106,7 +110,10 @@ test('a user with only SELECT and INSERT on the sequence can acquire', async () 
   // Arrange: root made the sequence; the app's user may read and advance it, and create nothing.
   await using database = await mariadbDatabase();
   const user = `mutex_${randomUUID().replaceAll('-', '').slice(0, 20)}`;
-  const owner = await mariadb.createConnection(connectionOf(database));
+  const owner = await mariadb.createConnection({
+    connectTimeout,
+    ...connectionOf(database),
+  });
   try {
     await owner.query(`CREATE USER '${user}'@'%' IDENTIFIED BY 'app'`);
     await owner.query(

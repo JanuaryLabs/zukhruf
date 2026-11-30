@@ -91,8 +91,15 @@ Backlog #2899 is about this code. A third dialect with a pool is the time to mov
 **The helpers of the MariaDB and MySQL subjects (test helper).**
 
 - Places: `packages/mutex/src/testing/subjects/mariadb.ts` and `packages/mutex/src/testing/subjects/mysql.ts`.
-- Same: three blocks, byte for byte: the store with its disposal, `silentlyReconnectingSession`, and `watched` of `sessionControl`. The MySQL subject also uses the `mariadb` driver in these blocks.
-- Differs: the imports, the fixture, and the pool of each driver.
+- Same: the steps of three blocks: the store with its disposal, `silentlyReconnectingSession`, and `watched` of `sessionControl`, each written for its own driver (`mariadb` here, `mysql2` there).
+- Differs: the imports, the fixture, and the pool of each driver. Each connect of the MariaDB subject sets `connectTimeout` (see the next entry); `mysql2` already waits 10 s.
+
+**The connect limit of a MariaDB test (test helper).**
+
+- Places: `connectTimeout` in `packages/testing/src/databases/mariadb.ts` (not exported), and the exported `connectTimeout` in `packages/mutex/src/testing/subjects/mariadb.ts`, which `mariadb/mariadb-store.test.ts` imports.
+- Same: the value, 10 000 ms, the MariaDB server's own `connect_timeout`, and its reason: the `mariadb` driver's default, 1000 ms, times the whole handshake, and over an `ssh://` engine the handshake costs about three round trips of the link (#6194). Each connect puts it before the spread of its config, so a caller's `connectTimeout` wins.
+- Differs: the fixture gives it to its own pools and to the connection of its `KILL CONNECTION`. mutex gives it to its one-try `mariadb.createConnection` calls: five in the subject and two in `mariadb-store.test.ts`.
+- Why it stays: the owner chose not to export it from `@zukhruf/testing/mariadb` (#6194). A change to the value or its reason goes into both files. Backlog #6642 extracts it at a third place.
 
 **The test of a user with few grants.**
 
