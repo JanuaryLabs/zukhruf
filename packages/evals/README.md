@@ -384,6 +384,7 @@ These rules come from trec_eval:
 | `new AveragePrecision()`                  | the same, over the whole list                                                                                                                                                                      | `map`        |
 | `new ReciprocalRank({ k })`               | 1 of the rank of the first relevant document in the first k, else 0 of 1                                                                                                                           | —            |
 | `new ReciprocalRank()`                    | the same, over the whole list                                                                                                                                                                      | `recip_rank` |
+| `new HitRate({ k })`                      | 1 of 1 when a relevant document is in the first k ranks, else 0 of 1                                                                                                                               | `success_k`  |
 
 `k` is a whole number of 1 or more. Any other `k` is a `RangeError`. A `k` beyond the end of the list reads the whole list.
 
@@ -422,7 +423,7 @@ const perQuery = new ScorerSet(
 );
 ```
 
-The mean of `Totals` is CPython's `sum(values) / len(values)`, which MTEB and BEIR take. pytrec_eval's `compute_aggregated_measure` takes numpy's mean, which differs in the last bit for 76 of the 680 means of the golden cases. A plain `Precision` with no `SampleAveraged` gives the sum of the hits over the sum of the k: the same number in algebra, and other bits in 21 of 148 means.
+The mean of `Totals` is CPython's `sum(values) / len(values)`, which MTEB and BEIR take. pytrec_eval's `compute_aggregated_measure` takes numpy's mean, which differs in the last bit for 76 of the 828 means of the golden cases. A plain `Precision` with no `SampleAveraged` gives the sum of the hits over the sum of the k: the same number in algebra, and other bits in 21 of 148 means.
 
 With promptfoo, one test is one query: `vars.expected` holds its qrels, and the output is its ranked list. Give `ScorerAssertion` the comparer and `new QrelsVarsCase()`, as in [Use it with promptfoo](#use-it-with-promptfoo).
 
@@ -541,7 +542,7 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `RangeError`          | `ProbabilityComparer` gets a case that does not have exactly one expected label, or a probability outside [0, 1].                                                                                                                                                           |
 | `RangeError`          | `ClassCounts` gets a row of a label indicator matrix that does not hold one 0 or 1 for each column, sides and weights of different lengths, or a multiclass answer with no label or more than one label on a side. `confusionMatrix()` of multilabel counts also throws it. |
 | `RangeError`          | `brierScore.mean` gets weights of another length, or an answer with no probability of the label that it reads.                                                                                                                                                              |
-| `RangeError`          | `RankingComparer` or `Ranking` gets a ranked list that holds a document twice. `RankedMatches`, `NormalizedDcg`, `AveragePrecision` or `ReciprocalRank` gets a `k` that is not a whole number of 1 or more.                                                                 |
+| `RangeError`          | `RankingComparer` or `Ranking` gets a ranked list that holds a document twice. `RankedMatches`, `NormalizedDcg`, `AveragePrecision`, `ReciprocalRank` or `HitRate` gets a `k` that is not a whole number of 1 or more.                                                      |
 | `UnscoredAnswerError` | `PromptfooSamples` reads a run with answers that no assertion scored, since an assertion threw or failed with no score; `tests` holds each test and epoch with promptfoo's reason.                                                                                          |
 | `Error`               | `totals.get(name)` gets a name that no scorecard gave.                                                                                                                                                                                                                      |
 | `Error`               | `bootstrap.interval` gets a name that a scorecard does not give.                                                                                                                                                                                                            |
@@ -562,17 +563,17 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 
 ## The same concepts in other systems
 
-| This package                                                                                         | Other systems                                                                                                                                                                                             |
-| ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Scorer (one answer), metric (many answers)                                                           | Inspect AI: `@scorer` and `@metric`                                                                                                                                                                       |
-| A subpath for each shape of answer                                                                   | torchmetrics: `classification/`, `retrieval/`, `clustering/`; `@mastra/evals/scorers/prebuilt`                                                                                                            |
-| `ClassCounts`: add, then compute                                                                     | torchmetrics: `update()` and `compute()` over `tp`, `fp`, `tn`, `fn`                                                                                                                                      |
-| `average`, `zeroDivision`, `beta`                                                                    | scikit-learn: `average=`, `zero_division=`, `beta=`                                                                                                                                                       |
-| `NormalizedDcg`, `RankedMatches` with `Recall` and `Precision`, `AveragePrecision`, `ReciprocalRank` | trec_eval and pytrec_eval: `ndcg_cut`, `recall`, `P`, `map_cut` and `map`, `recip_rank`; ranx: `ndcg@k`, `recall@k`, `precision@k`, `map@k`, `mrr@k`; ir_measures: `nDCG@k`, `R@k`, `P@k`, `AP@k`, `RR@k` |
-| Qrels, a ranked list of `{ id, score }`                                                              | trec_eval: the qrels file and the run file; pytrec_eval: the `qrel` and `run` dicts                                                                                                                       |
-| `ScorerAssertion`: `metric`, `weight`, `threshold`                                                   | promptfoo: the fields of an assertion                                                                                                                                                                     |
-| `AssertionModule`: `file://<module>:<name>`                                                          | promptfoo: a `javascript` assertion whose `value` is a file reference                                                                                                                                     |
-| Optional peers of a subpath                                                                          | torchmetrics extras, such as `torchmetrics[text]`                                                                                                                                                         |
+| This package                                                                                                    | Other systems                                                                                                                                                                                                                                                      |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Scorer (one answer), metric (many answers)                                                                      | Inspect AI: `@scorer` and `@metric`                                                                                                                                                                                                                                |
+| A subpath for each shape of answer                                                                              | torchmetrics: `classification/`, `retrieval/`, `clustering/`; `@mastra/evals/scorers/prebuilt`                                                                                                                                                                     |
+| `ClassCounts`: add, then compute                                                                                | torchmetrics: `update()` and `compute()` over `tp`, `fp`, `tn`, `fn`                                                                                                                                                                                               |
+| `average`, `zeroDivision`, `beta`                                                                               | scikit-learn: `average=`, `zero_division=`, `beta=`                                                                                                                                                                                                                |
+| `NormalizedDcg`, `RankedMatches` with `Recall` and `Precision`, `AveragePrecision`, `ReciprocalRank`, `HitRate` | trec_eval and pytrec_eval: `ndcg_cut`, `recall`, `P`, `map_cut` and `map`, `recip_rank`, `success`; ranx: `ndcg@k`, `recall@k`, `precision@k`, `map@k`, `mrr@k`, `hit_rate@k`; ir_measures: `nDCG@k`, `R@k`, `P@k`, `AP@k`, `RR@k`, `Success@k`; MTEB: `HitRate@k` |
+| Qrels, a ranked list of `{ id, score }`                                                                         | trec_eval: the qrels file and the run file; pytrec_eval: the `qrel` and `run` dicts                                                                                                                                                                                |
+| `ScorerAssertion`: `metric`, `weight`, `threshold`                                                              | promptfoo: the fields of an assertion                                                                                                                                                                                                                              |
+| `AssertionModule`: `file://<module>:<name>`                                                                     | promptfoo: a `javascript` assertion whose `value` is a file reference                                                                                                                                                                                              |
+| Optional peers of a subpath                                                                                     | torchmetrics extras, such as `torchmetrics[text]`                                                                                                                                                                                                                  |
 
 ## API
 
@@ -1106,6 +1107,10 @@ export class AveragePrecision implements Scorer<Ranking> {
 /** Ratio(1, rank) of the first relevant document in the first k, else Ratio(0, 1); trec_eval's recip_rank with no k. */
 export class ReciprocalRank implements Scorer<Ranking> {
   constructor(options?: { k?: number });
+}
+/** Ratio(1, 1) when a relevant document is in the first k, else Ratio(0, 1); trec_eval's success_k. */
+export class HitRate implements Scorer<Ranking> {
+  constructor(options: { k: number });
 }
 ```
 

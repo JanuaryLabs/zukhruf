@@ -14,6 +14,7 @@ import {
 } from '../index.ts';
 import {
   AveragePrecision,
+  HitRate,
   NormalizedDcg,
   QrelsCase,
   RankedMatches,
@@ -61,6 +62,7 @@ function scorers(k: readonly number[]): Record<string, Scorer<Ranking>> {
         ],
         [`P_${cutoff}`, mean(new Precision(new RankedMatches({ k: cutoff })))],
         [`map_cut_${cutoff}`, mean(new AveragePrecision({ k: cutoff }))],
+        [`success_${cutoff}`, mean(new HitRate({ k: cutoff }))],
       ]),
     ),
     map: mean(new AveragePrecision()),
