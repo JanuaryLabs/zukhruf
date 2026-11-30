@@ -304,6 +304,20 @@ test('a database() with tmpFs is on another shared server than a database() with
   assert.equal(await diskKib(other, '/scratch'), 64 * 1024);
 });
 
+test('a shared server gets the lowest CPU weight and no CPU quota, so the tests that share it use every idle CPU', async () => {
+  // Act
+  await using database = await postgres.database();
+
+  // Assert
+  const client = await docker.client();
+  const container = await client.containers.find(database.containerId);
+  const { HostConfig } = (await container?.inspect()) ?? {};
+  assert.deepEqual(
+    { quota: HostConfig?.NanoCpus, weight: HostConfig?.CpuShares },
+    { quota: 0, weight: 2 },
+  );
+});
+
 void test.each(['10%', '1gb'], (size) =>
   test(`a data directory size=${size} is refused, since Postgres gets no max_wal_size from it`, () => {
     // Act & Assert

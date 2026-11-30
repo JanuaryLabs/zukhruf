@@ -64,12 +64,12 @@ test('a holder in another container', async () => {
 | `directory()`                                 | A directory on the engine's host, for bind mounts. It has `mkdir`, `writeFile`, `readFile`, `chmod` and `symlink`.                                                                                                                 | `DockerDirectory`                 |
 | `client()`                                    | The `@zukhruf/docker` client of the engine, for each other Engine API call, such as `info()` or `containers.find(id)`.                                                                                                             | `Docker` (from `@zukhruf/docker`) |
 | `image(tag, build)`                           | The image `tag` on the engine. When the engine has none, one process at a time holds the build lease of the tag and calls `build(docker)`, which must tag the image `tag`; the other processes wait for that lease and look again. | `void`                            |
-| `defaults()`                                  | The run's labels and the default resources, in the shape of a body: `{ Labels, HostConfig: { Memory, NanoCpus } }`. In a run, it holds the run's reaper first.                                                                     |                                   |
+| `defaults()`                                  | The run's labels and the default resources, in the shape of a body: `{ Labels, HostConfig: { Memory, CpuShares } }`. In a run, it holds the run's reaper first.                                                                    |                                   |
 
 The `body` is the body of a container create in the Engine API: `EngineApi.ContainerCreateRequest` of `@zukhruf/docker`. Write it with the fields of the Engine API, for example `Image`, `Cmd`, `Entrypoint`, `Env` (strings `KEY=value`), `Hostname`, `Labels`, and in `HostConfig`: `Binds`, `Tmpfs`, `Memory`, `NanoCpus`, `IpcMode` and `MemorySwappiness`. The testbed adds these values to each body before it creates the container:
 
 - The run's labels, in `Labels`. A run label replaces a label of the body with the same name. `reuse` does not add the run's labels, because a shared server outlives runs.
-- `HostConfig.Memory` of 1 GiB and `HostConfig.NanoCpus` of 1 CPU, when the body does not set them. These limits protect a shared engine from a test container, for example an SSH engine that also runs real applications.
+- `HostConfig.Memory` of 1 GiB and `HostConfig.CpuShares` of 2, the lowest CPU weight, with no CPU quota, when the body does not set them. These limits protect a shared engine from a test container, for example an SSH engine that also runs real applications: a test container takes each idle CPU and yields each CPU that another container wants, as Kubernetes gives a pod with no CPU request ([ADR 0039](./docs/adr/0039-a-test-container-takes-the-lowest-cpu-weight-and-no-cpu-quota.md)). Under a quota of 1 CPU, 8 parallel schema builds on one Postgres server took 177 s each, and 11.5 s without it (#6699).
 - For `serve` and `reuse`: `internalPort`, published on `127.0.0.1` of the engine's host.
 
 Without `name`, the engine gives the container a name. `reuse` without `name` uses the name `zukhruf-testing-<fingerprint>` (see [Shared servers](#shared-servers)). `wait` says how the acquisition waits until the server is ready, on every acquisition (see [Wait strategies](#wait-strategies)). When the engine does not have the image, the acquisition pulls it, as `docker run` does.
@@ -182,7 +182,7 @@ On an SSH engine, the global setup holds one SSH connection for the run, through
 
 A test process whose machine goes away with no close, for example at a break of the network, keeps its hold until the engine's host ends its connection. Each hold and each lease writes one keep-alive byte to the engine each 15 s. Nothing acknowledges that byte, so the kernel of the engine's host ends the connection after 15 s plus its retransmission limit: about 15.7 min with the Linux default of `tcp_retries2`. Until then, the reaper keeps the run's objects. On an engine host that you own, set `ClientAliveInterval 10` and `ClientAliveCountMax 3` in its `sshd_config`: `sshd` then ends such a connection after about 30 s ([root ADR 0012](../../docs/adr/0012-a-holder-on-a-docker-engine-writes-a-keep-alive-byte-each-15-seconds-so-the-engine-host-ends-the-connection-of-a-holder-that-went-away.md)).
 
-Another Docker client can create containers for the run, for example a sandbox launcher. Give it `await testbed.defaults()`: its `Labels` are the run's labels, and its `HostConfig` has the default `Memory` and `NanoCpus`. A client that takes the Engine API body uses them as they are. Map them to the options of a client that has its own options. In a run, `defaults()` holds the run's reaper on the testbed's engine before it gives the labels, as a create does. Thus the reaper removes what the other client created with them after the run's last test process ends. Outside a run, it makes no engine call.
+Another Docker client can create containers for the run, for example a sandbox launcher. Give it `await testbed.defaults()`: its `Labels` are the run's labels, and its `HostConfig` has the default `Memory` and `CpuShares`. A client that takes the Engine API body uses them as they are. Map them to the options of a client that has its own options. In a run, `defaults()` holds the run's reaper on the testbed's engine before it gives the labels, as a create does. Thus the reaper removes what the other client created with them after the run's last test process ends. Outside a run, it makes no engine call.
 
 ## Databases
 
@@ -668,7 +668,7 @@ class DockerTestbed {
   constructor({ environment }: DockerTestbedOptions);
   defaults(): Promise<{
     Labels: Record<string, string>;
-    HostConfig: { Memory: number; NanoCpus: number };
+    HostConfig: { Memory: number; CpuShares: number };
   }>;
   client(): Promise<Docker>;
   directory(): Promise<DockerDirectory>;
@@ -965,6 +965,7 @@ function globalTeardown(): void;
 - [ADR 0036](./docs/adr/0036-a-service-waits-until-it-is-ready-with-a-wait-strategy-that-the-testbed-runs-under-a-startup-time-limit-and-a-container-that-stops-fails-with-its-exit.md): a service waits until it is ready with a wait strategy that the testbed runs under a startup time limit, and a container that stops fails with its exit.
 - [ADR 0037](./docs/adr/0037-a-postgres-servers-data-directory-is-an-eighth-of-the-engines-memory-and-its-memory-limit-grows-by-that-disk.md): a Postgres server's data directory is an eighth of the engine's memory, and its memory limit grows by that disk.
 - [ADR 0038](./docs/adr/0038-a-postgres-template-is-built-once-for-each-server-and-key-under-an-advisory-lock-and-each-database-of-it-is-a-file-copy-clone.md): a Postgres template is built once for each server and key, under an advisory lock, and each `database()` of it is a FILE_COPY clone.
+- [ADR 0039](./docs/adr/0039-a-test-container-takes-the-lowest-cpu-weight-and-no-cpu-quota.md): a test container takes the lowest CPU weight and no CPU quota.
 
 **Copied code**: [Code copied into this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 
