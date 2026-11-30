@@ -54,6 +54,11 @@
       "version": "0.8.117",
       "description": "A @zukhruf package that nx migrate moves with @zukhruf/nx (packageGroup) moves in each project's package.json that pins it in dependencies or devDependencies too, to the version the root package.json now has for @zukhruf/nx and in the style of its pin (exact stays exact, ^ stays ^), because nx migrate writes the root package.json only; a peer range is left and logged when it excludes that version, and each move is logged (#5688).",
       "implementation": "./dist/migrations/update-0-8-117/move-zukhruf-pins-in-project-manifests.js"
+    },
+    "add-max-cache-size": {
+      "version": "0.8.252",
+      "description": "A repo whose nx.json init wrote gets \"maxCacheSize\": \"1GB\", the cap of the local Nx cache that init writes now, because the default of Nx is a share of the disk and trims nothing before the disk is full; a cap that is there stays (#6692, ADR 0024).",
+      "implementation": "./dist/migrations/update-0-8-252/add-max-cache-size.js"
     }
   },
   "packageJsonUpdates": {
