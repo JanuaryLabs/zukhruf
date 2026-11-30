@@ -89,7 +89,7 @@ One transaction or one statement of the engine that writes the queue file, and s
 _Avoid_: Write (a method can run several units), query, statement (a unit can hold many)
 
 **Lock wait**:
-The wait of a write unit for the write lock of another process, on the event loop between tries: with no limit for a job's write, 30 s for `locked()` work, and until `stop()` (ADR 0009).
+The wait of a write unit for the write lock of another process, on the event loop between tries: 30 s when the write ports a pg-boss plan that pg-boss runs in `locked()` or `transaction()`, with no limit for any other, and until `stop()` (ADR 0009, `src/plan.ts`).
 _Avoid_: Busy timeout (SQLite's own wait, which blocks the thread; the queue's connection has none), retry, lock timeout
 
 **Thread form**:
