@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 
 import ssumpw from '@stdlib/blas-ext-base-ssumpw';
 
+import { dumpsJson } from '@zukhruf/python';
+
 import { ContractError } from './contract-error.ts';
 import type { IndexValue } from './decision.ts';
 
@@ -55,8 +57,13 @@ export class Indexes {
       digest.update(
         new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength),
       );
+    // The text of json.dumps([ids, outcomes]) (venn/server.py:440). Each
+    // whole number is an int: #areValid proved it a safe integer.
     digest.update(
-      `[${Indexes.#pythonList(ids)}, ${outcomes === undefined ? 'null' : Indexes.#pythonList(outcomes)}]`,
+      dumpsJson([
+        ids.map(Indexes.#int),
+        outcomes === undefined ? null : outcomes.map(Indexes.#int),
+      ]),
     );
     const handle = digest.digest('hex');
     this.#indexes.set(
@@ -97,23 +104,7 @@ export class Indexes {
     return Float32Array.from(row, (value) => value / norm);
   }
 
-  // A list of Python's json.dumps (venn/server.py:439): ", " between items,
-  // the digits of a whole number, and ensure_ascii, which writes each UTF-16
-  // code unit outside printable ASCII (Lib/json/encoder.py, ESCAPE_ASCII) as
-  // \uXXXX, so a character above U+FFFF is two escapes, of its surrogates: a
-  // regular expression without the u flag reads code units. JSON.stringify
-  // already escapes the controls below U+0020 as Python does.
-  static #pythonList(values: readonly IndexValue[]): string {
-    return `[${values
-      .map((value) =>
-        typeof value === 'number'
-          ? String(value)
-          : JSON.stringify(value).replaceAll(
-              /[^ -~]/g,
-              (unit) =>
-                `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`,
-            ),
-      )
-      .join(', ')}]`;
+  static #int(value: IndexValue): bigint | string {
+    return typeof value === 'number' ? BigInt(value) : value;
   }
 }

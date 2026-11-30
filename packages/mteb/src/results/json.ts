@@ -1,4 +1,4 @@
-import { floatRepr, loadsJson, toJsonParseValue } from '@zukhruf/python';
+import { type JsonData, loadsJson, toJsonParseValue } from '@zukhruf/python';
 
 import { isPlainObject } from '../dependencies/python.ts';
 
@@ -12,67 +12,42 @@ import { isPlainObject } from '../dependencies/python.ts';
 // an integral number is written as an int: Python writes 1.0, this module 1.
 // Python reads both back as the same number.
 
-// json.dumps(value, indent=indent, default=default). Without an indent, the
-// separators are ", " and ": ", as Python's defaults. A value that JSON has
-// no form for goes through default, as in Python: MTEB passes str. A Map is
-// a dict; undefined members of an object are left out.
-export function pythonJsonDumps(
+// The value as the JSON data that MTEB hands to json.dumps: a safe integer is
+// an int, any other number (also -0) a float, a bigint an int, a plain object
+// or a Map a dict whose keys are strings, and an array a list. An object
+// leaves out its undefined members. A value that JSON has no form for goes
+// through fallback once, as json.dumps(..., default=fallback) does: MTEB
+// passes str.
+export function toJsonData(
   value: unknown,
-  options: {
-    readonly indent?: number;
-    readonly default?: (value: unknown) => unknown;
-  } = {},
-): string {
-  return pythonValue(value, options.indent ?? null, 0, options.default);
-}
-
-function pythonValue(
-  value: unknown,
-  indent: number | null,
-  depth: number,
-  fallback: ((value: unknown) => unknown) | undefined,
-): string {
-  if (value === null) return 'null';
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
-  if (typeof value === 'number') return pythonNumber(value);
-  if (typeof value === 'bigint') return String(value);
-  if (typeof value === 'string') return pythonString(value);
-  const items = itemsOf(value);
-  if (items === null) {
-    if (fallback === undefined)
-      throw new TypeError(
-        `Object of type ${typeName(value)} is not JSON serializable`,
-      );
-    return pythonValue(fallback(value), indent, depth, undefined);
-  }
-  const [open, close] = Array.isArray(value) ? ['[', ']'] : ['{', '}'];
-  if (items.length === 0) return `${open}${close}`;
-  const parts = items.map(
-    ([key, item]) =>
-      `${key === null ? '' : `${pythonString(key)}: `}${pythonValue(item, indent, depth + 1, fallback)}`,
-  );
-  if (indent === null) return `${open}${parts.join(', ')}${close}`;
-  const inner = '\n' + ' '.repeat(indent * (depth + 1));
-  const outer = '\n' + ' '.repeat(indent * depth);
-  return `${open}${inner}${parts.join(`,${inner}`)}${outer}${close}`;
-}
-
-// The items of a list or a dict, or null for a value that JSON has no form
-// for.
-function itemsOf(value: unknown): [string | null, unknown][] | null {
+  fallback?: (value: unknown) => unknown,
+): JsonData {
+  if (value === null || typeof value === 'boolean') return value;
+  if (typeof value === 'number')
+    return Number.isSafeInteger(value) && !Object.is(value, -0)
+      ? BigInt(value)
+      : value;
+  if (typeof value === 'bigint' || typeof value === 'string') return value;
   if (Array.isArray(value))
-    return value.map((item: unknown): [null, unknown] => [null, item]);
+    return value.map((item: unknown) => toJsonData(item, fallback));
   if (value instanceof Map)
-    return [...value.entries()].map(
-      ([key, item]: [unknown, unknown]): [string, unknown] => [
+    return new Map(
+      [...value].map(([key, item]: [unknown, unknown]) => [
         String(key),
-        item,
-      ],
+        toJsonData(item, fallback),
+      ]),
     );
-  if (!isPlainObject(value)) return null;
-  return Object.entries(value).flatMap(([key, item]): [string, unknown][] =>
-    item === undefined ? [] : [[key, item]],
-  );
+  if (isPlainObject(value))
+    return new Map(
+      Object.entries(value).flatMap(([key, item]): [string, JsonData][] =>
+        item === undefined ? [] : [[key, toJsonData(item, fallback)]],
+      ),
+    );
+  if (fallback === undefined)
+    throw new TypeError(
+      `Object of type ${typeName(value)} is not JSON serializable`,
+    );
+  return toJsonData(fallback(value));
 }
 
 function typeName(value: unknown): string {
@@ -80,37 +55,6 @@ function typeName(value: unknown): string {
   if (typeof value === 'object' && value !== null)
     return value.constructor.name;
   return typeof value;
-}
-
-// float.__repr__ for a float, str(int) for an integral number.
-function pythonNumber(value: number): string {
-  if (Number.isNaN(value)) return 'NaN';
-  if (value === Infinity) return 'Infinity';
-  if (value === -Infinity) return '-Infinity';
-  if (Number.isSafeInteger(value) && !Object.is(value, -0))
-    return String(value);
-  return floatRepr(value);
-}
-
-// A JSON string as Python writes it with ensure_ascii: every character
-// outside the printable ASCII range is a \u escape.
-function pythonString(value: string): string {
-  let out = '"';
-  for (let index = 0; index < value.length; index++) {
-    const code = value.charCodeAt(index);
-    const char = value[index] ?? '';
-    if (char === '"') out += '\\"';
-    else if (char === '\\') out += '\\\\';
-    else if (char === '\n') out += '\\n';
-    else if (char === '\r') out += '\\r';
-    else if (char === '\t') out += '\\t';
-    else if (char === '\b') out += '\\b';
-    else if (char === '\f') out += '\\f';
-    else if (code < 0x20 || code > 0x7e)
-      out += `\\u${code.toString(16).padStart(4, '0')}`;
-    else out += char;
-  }
-  return `${out}"`;
 }
 
 // model_dump_json(indent=2): NaN and the infinities are null, a Date is an

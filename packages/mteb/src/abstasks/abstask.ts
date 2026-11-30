@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { loadsJson } from '@zukhruf/python';
+import { dumpsJson, loadsJson } from '@zukhruf/python';
 
 import {
   type Dataset,
@@ -22,7 +22,7 @@ import {
   isEncoder,
   isSearch,
 } from '../models/models-protocols.ts';
-import { pythonJsonDumps } from '../results/json.ts';
+import { toJsonData } from '../results/json.ts';
 import { type TimingStack, monotonic } from '../timing.ts';
 import type { EncodeKwargs } from '../types/encoder-io.ts';
 import type { HFSubset, Score } from '../types/result.ts';
@@ -269,7 +269,7 @@ export abstract class AbsTask<SplitData = unknown> {
     if (!(splits instanceof Map))
       throw new TypeError(`${path}: ${hfSubset} is not an object.`);
     splits.set(hfSplit, predictions);
-    writeFileSync(path, pythonJsonDumps(existing));
+    writeFileSync(path, dumpsJson(toJsonData(existing)));
   }
 
   protected predictionsPath(outputFolder: string): string {

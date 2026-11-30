@@ -2,6 +2,8 @@ import { writeFileSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
+import { dumpsJson } from '@zukhruf/python';
+
 // The types of question whose temperature decide reads. IndexApply reads the
 // temperature of Choice (venn/server.py:804), and NearestReference divides
 // its margin by its own (venn/server.py:974-975).
@@ -88,7 +90,7 @@ export class Calibrations {
   #change(temperatures: ReadonlyMap<string, number>): void {
     writeFileSync(
       this.#path,
-      `${JSON.stringify(Object.fromEntries(temperatures), null, 2)}\n`,
+      `${dumpsJson(new Map(temperatures), { indent: 2 })}\n`,
     );
     this.#temperatures = temperatures;
   }

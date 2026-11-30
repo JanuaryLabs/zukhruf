@@ -15,13 +15,15 @@ import { join } from 'node:path';
 
 import { z } from 'zod';
 
+import { dumpsJson } from '@zukhruf/python';
+
 import { hashItem } from '../../../content-hashes.ts';
 import {
   pythonStrRepr,
   pythonStrip,
   zipStrictMismatch,
 } from '../../../dependencies/python.ts';
-import { pythonJsonDumps } from '../../../results/json.ts';
+import { toJsonData } from '../../../results/json.ts';
 import type { Embeddings } from '../../../types/encoder-io.ts';
 import type { CacheBackendProtocol } from '../cache-backend-protocol.ts';
 
@@ -193,7 +195,7 @@ export class NumpyCache implements CacheBackendProtocol {
     const temporary = `${this.indexFile}.tmp`;
     writeFileSync(
       temporary,
-      pythonJsonDumps(this.hashToIndex, { indent: 2 }),
+      dumpsJson(toJsonData(this.hashToIndex), { indent: 2 }),
       'utf8',
     );
     renameSync(temporary, this.indexFile);
