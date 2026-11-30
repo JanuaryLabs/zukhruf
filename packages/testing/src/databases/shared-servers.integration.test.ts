@@ -7,20 +7,12 @@ import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { DockerTestbed, type ServiceContainer } from '../docker/index.ts';
+import { VERIFICATION, removeScope } from '../testing/verification-scope.ts';
 import { Postgres } from './postgres.ts';
 import { sqlserver as sqlserverCollector } from './sqlserver-collector.ts';
 import { SqlServer } from './sqlserver.ts';
 
 const docker = new DockerTestbed({ environment: process.env });
-/** Removes the servers a test created under its own verification label. */
-async function removeScope(scope: string): Promise<void> {
-  const client = await docker.client();
-  for (const { Id } of await client.containers.list({
-    all: true,
-    filters: { label: [`dev.zukhruf.testing.verification=${scope}`] },
-  }))
-    await (await client.containers.find(Id))?.remove({ force: true, v: true });
-}
 
 /** Runs `command` in the container `id` and gives its standard output; a non-zero exit code fails. */
 async function execIn(id: string, command: string[]): Promise<string> {
@@ -35,7 +27,7 @@ test('one instance acquires concurrent databases with independent scope cleanup'
   const scope = randomUUID();
   const postgres = new Postgres({
     environment: process.env,
-    labels: { 'dev.zukhruf.testing.verification': scope },
+    labels: { [VERIFICATION]: scope },
   });
   try {
     const databases = await Promise.all([
@@ -125,7 +117,7 @@ void test.each(
           '-c',
           `${startup}echo "launch_sqlservr.sh: 9 Aborted ${scope}" >&2; exit 134`,
         ],
-        Labels: { 'dev.zukhruf.testing.verification': scope },
+        Labels: { [VERIFICATION]: scope },
       };
       const probes: AbortSignal[] = [];
       const options = {
@@ -230,7 +222,7 @@ void test.each(
       { timeout: 300_000 },
       async (t) => {
         const scope = randomUUID();
-        const labels = { 'dev.zukhruf.testing.verification': scope };
+        const labels = { [VERIFICATION]: scope };
         try {
           const run = async (fail: boolean): Promise<DatabaseHandle> => {
             const worked = await new Command(

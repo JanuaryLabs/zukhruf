@@ -225,6 +225,44 @@ await using server = await new Postgres({
 
 `new BigQuery({ projectId, location }).dataset()` creates a dataset in the project you name, in `location`. Both options are necessary. The name of the dataset is `test_` and 32 hex digits. The handle has `dataset`, a `Dataset` of `@google-cloud/bigquery`. Disposal deletes it with its tables and views. You provide the credentials.
 
+### Clone each database from a template
+
+A test whose schema is large spends most of its time on the migrations, because each `database()` starts empty. Meddit runs 73 migration files, 25 MB of SQL, in each test database: 6.5 s with no other load and 24-37 s while other tests run (#5682). A template database holds the schema once, and each test gets a clone of it in about 30 ms:
+
+```ts
+import { hash } from 'node:crypto';
+import { glob, readFile } from 'node:fs/promises';
+
+import { Postgres } from '@zukhruf/testing/postgres';
+
+const files = (
+  await Array.fromAsync(glob('migrations/*/migration.sql'))
+).sort();
+const postgres = new Postgres({ environment: process.env });
+
+export const migrated = postgres.template({
+  key: hash(
+    'sha256',
+    (await Promise.all(files.map((file) => readFile(file)))).join('\0'),
+  ),
+  build: (database) => applySchema(database.connectionString),
+});
+
+// in a test
+await using database = await migrated.database();
+```
+
+`database()` of a template gives the same handle as `database()` of `Postgres`, with its pools and its disposal. The disposal drops the clone.
+
+- **The first `database()` on a server builds the template.** It creates an empty database and calls `build` with its handle. Then it ends the pools of that handle, and ends each other session of the database, because a clone fails while a session is on its template (55006, "source database is being accessed by other users"). The database becomes the template: it is renamed to `zukhruf_template_` and a hash of the key, the image and the user, and it is marked `IS_TEMPLATE` with `ALLOW_CONNECTIONS false`.
+- **`key` names everything that `build` reads**, such as a hash of the migration files. A new key builds a new template, so a template is never stale. The same key on the same server clones the template that a process built before, also in an earlier run.
+- **One call builds, and the others wait.** The builder holds an advisory lock of the server (`pg_advisory_lock`) during the build, as Go's [pgtestdb](https://github.com/peterldowns/pgtestdb) does. The other calls, of this process or of other processes, wait for the lock, find the template, and clone it.
+- **A failed build leaves no template.** When `build` throws, `database()` rejects with its error, the database is dropped, and the next call builds again. When the process dies during the build, Postgres releases its lock, and the reaper of the run drops its database, which has a database record until the rename (ADR 0032).
+- **A clone copies the files of the template.** `database()` runs `CREATE DATABASE … TEMPLATE … STRATEGY FILE_COPY`, and on Postgres 18 it sets `file_copy_method = clone`, so the kernel copies with `copy_file_range()`. For a template of 78 MB, a clone took 29 ms, against 160 ms with the default `WAL_LOG`, and it wrote no WAL, where `WAL_LOG` writes each block of the template to the WAL (#5682). Postgres 17 and older have no `file_copy_method` and copy the files themselves.
+- **The templates take at most a quarter of the data directory.** A template stays on its shared server until the server is removed (ADR 0019). After it builds a template, `database()` drops the templates that were cloned least recently, until all of them fit in a quarter of the data directory. The table `zukhruf_testing_templates` of the server's `postgres` database holds the time of each template's last clone. A clone of a template that was dropped builds it again.
+
+`start()` takes no template: a dedicated server would build the template for each test.
+
 ### Take a pool from the database
 
 A handle of `Postgres`, `Mysql`, `Mariadb` or `SqlServer` gives `pool(options)`, from `database()` and from `start()`. The handle owns the pool: a `pg.Pool`, a `MysqlPool` (a pool of `mysql2/promise`), a `MariadbPool` (a pool of `mariadb`) or a connected `ConnectionPool` of `mssql`. The disposal of the handle ends every pool of the handle, and then drops the database ([ADR 0026](./docs/adr/0026-a-database-handle-owns-its-pools-and-its-disposal-ends-them-before-it-drops-the-database.md)). Give the pool to the store under test, not the connection string.
@@ -703,10 +741,18 @@ type PostgresPoolOptions = Omit<
 interface PostgresDatabase extends Database {
   pool(options?: PostgresPoolOptions): pg.Pool;
 }
+interface PostgresTemplateOptions {
+  key: string; // names everything that build reads
+  build(database: PostgresDatabase): Promise<void>; // once for each server and key
+}
+interface PostgresTemplate {
+  database(): Promise<PostgresDatabase>; // a clone; the first call on a server builds the template
+}
 class Postgres {
   constructor(options: PostgresOptions); // image 'postgres:18-alpine' by default
   database(): Promise<PostgresDatabase>;
   start(): Promise<PostgresDatabase>;
+  template(options: PostgresTemplateOptions): PostgresTemplate;
 }
 function postgresPool(
   config: pg.PoolConfig,
@@ -917,6 +963,8 @@ function globalTeardown(): void;
 - [ADR 0034](./docs/adr/0034-a-reaper-stops-with-sigkill-the-signal-that-already-ended-it-at-each-stop.md): a reaper stops with SIGKILL, the signal that already ended it at each stop.
 - [ADR 0035](./docs/adr/0035-a-database-fixture-waits-for-the-ready-line-of-its-server-in-the-logs-of-its-container-and-then-sends-one-query.md): a database fixture waits for the ready line of its server in the logs of its container, and then sends one query.
 - [ADR 0036](./docs/adr/0036-a-service-waits-until-it-is-ready-with-a-wait-strategy-that-the-testbed-runs-under-a-startup-time-limit-and-a-container-that-stops-fails-with-its-exit.md): a service waits until it is ready with a wait strategy that the testbed runs under a startup time limit, and a container that stops fails with its exit.
+- [ADR 0037](./docs/adr/0037-a-postgres-servers-data-directory-is-an-eighth-of-the-engines-memory-and-its-memory-limit-grows-by-that-disk.md): a Postgres server's data directory is an eighth of the engine's memory, and its memory limit grows by that disk.
+- [ADR 0038](./docs/adr/0038-a-postgres-template-is-built-once-for-each-server-and-key-under-an-advisory-lock-and-each-database-of-it-is-a-file-copy-clone.md): a Postgres template is built once for each server and key, under an advisory lock, and each `database()` of it is a FILE_COPY clone.
 
 **Copied code**: [Code copied into this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 

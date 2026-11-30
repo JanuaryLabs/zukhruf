@@ -58,6 +58,14 @@ _Avoid_: Key, ID (for the hash)
 A volume of a run, `zukhruf-testing-database-<name>`, that names one database of a shared server: its name, the id of its server and its kind, in labels. In a run, `database()` writes it before it creates the database, and the disposal removes it after the drop. The reaper of the run drops each recorded database that a test process left, and visits no other shared server (ADR 0032).
 _Avoid_: Database lease, marker
 
+**Template database**:
+A database of a shared Postgres server that `template({ key, build })` builds once for each server and key, and that each `database()` of the template copies with `CREATE DATABASE … TEMPLATE`, as [Postgres names it](https://www.postgresql.org/docs/18/manage-ag-templatedbs.html). Its name is `zukhruf_template_` and a hash of the key, the image and the user. It is marked `IS_TEMPLATE` and takes no connection (ADR 0038).
+_Avoid_: Snapshot (the word of Testcontainers for a copy that replaces one database), golden database, seed database
+
+**Clone**:
+A database that `database()` of a template creates as a copy of the template database, with `STRATEGY FILE_COPY`. It is a database of the run like the others: a database record names it, and the disposal drops it (ADR 0038).
+_Avoid_: Copy, instance (the word of pgtestdb)
+
 **Lease**:
 A container that runs `cat` on the standard input of the attach of its holder process. When the holder exits for any reason, the attach closes and the engine removes the lease. A process lease tells a reaper that a test process uses one shared server now. `reuse()` takes one for each process and shared server. A creator lease tells a new reaper that the process that created it lives, until that process holds it (ADR 0033).
 _Avoid_: Heartbeat, lock, Ryuk session
