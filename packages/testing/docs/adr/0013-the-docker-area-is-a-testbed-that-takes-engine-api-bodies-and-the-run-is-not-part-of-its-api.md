@@ -1,5 +1,7 @@
 # The Docker area is a testbed that takes Engine API bodies, and the run is not part of its API
 
+Superseded in part on 2026-11-30 (#6699) for the CPU limit. The default is `HostConfig.CpuShares` of 2, the lowest CPU weight, with no CPU quota: a test container takes each idle CPU and yields each CPU that another container wants ([ADR 0039](./0039-a-test-container-takes-the-lowest-cpu-weight-and-no-cpu-quota.md)).
+
 Superseded in part on 2026-11-18 (#4508) by [ADR 0025](./0025-recovery-and-the-global-teardown-make-no-engine-call-and-a-test-process-has-no-process-record.md). `defaults()` and the first acquisition write no process record (items 3 and 8): the run's reaper, which `defaults()` holds, removes what another client creates with the run's labels.
 
 The Docker area had three defects (backlog #3070):

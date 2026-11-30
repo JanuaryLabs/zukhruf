@@ -59,13 +59,20 @@ interface Engine {
   host: DockerHost;
 }
 
-/** The default resources: they protect a shared engine, such as an SSH engine that runs real applications. */
-export const RESOURCES = { Memory: 1024 ** 3, NanoCpus: 1e9 };
+/**
+ * The default resources: they protect a shared engine, such as an SSH engine
+ * that runs real applications. The lowest CPU weight and no CPU quota, as
+ * Kubernetes gives a pod with no CPU request (MinShares), so a test container
+ * takes each idle CPU and yields each CPU that another container wants
+ * (ADR 0039): 8 parallel schema builds on one Postgres server took 177 s each
+ * under a quota of 1 CPU and 11.5 s without one (#6699).
+ */
+export const RESOURCES = { Memory: 1024 ** 3, CpuShares: 2 };
 
 /** The run's labels and the default resources, in the shape of a body. */
 interface Defaults {
   Labels: Record<string, string>;
-  HostConfig: { Memory: number; NanoCpus: number };
+  HostConfig: { Memory: number; CpuShares: number };
 }
 
 /**
@@ -158,7 +165,7 @@ export class DockerTestbed {
    */
   async defaults(): Promise<{
     Labels: Record<string, string>;
-    HostConfig: { Memory: number; NanoCpus: number };
+    HostConfig: { Memory: number; CpuShares: number };
   }> {
     if (this.#run !== undefined) await this.#reaper(await this.#engine());
     return this.#defaults();
