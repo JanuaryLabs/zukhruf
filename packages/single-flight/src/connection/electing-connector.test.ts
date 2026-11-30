@@ -12,11 +12,11 @@ import { createClock } from '@sinonjs/fake-timers';
 
 import type { CampaignOptions, Term } from '@zukhruf/election';
 import { FileLock, TemporaryFiles } from '@zukhruf/fs';
-import { PipeAddress } from '@zukhruf/pipes';
+import { Server } from '@zukhruf/net';
+import { PipeAddress, PipeEndpoint } from '@zukhruf/pipes';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { isRecord } from '../shared/is-record.ts';
-import { standInServer } from '../testing/stand-in-server.ts';
 import { ElectingConnector } from './electing-connector.ts';
 import { flightElection } from './flight-election.ts';
 
@@ -96,13 +96,14 @@ describe('Electing connector', () => {
     const election = flightElection(directory.path, globalThis);
     const held = await election.campaign();
     assert.ok(held, 'The test must hold the term');
-    await using _welcoming = await standInServer(
-      join(directory.path, 'flight.sock'),
-      (peer) => {
-        createInterface({ input: peer })
-          .on('error', () => {})
-          .once('line', () => peer.write('{"op":"welcome"}\n'));
-      },
+    await using welcoming = await new Server((peer) => {
+      createInterface({ input: peer })
+        .on('error', () => {})
+        .once('line', () => peer.write('{"op":"welcome"}\n'));
+    }).serve(
+      new PipeEndpoint(join(directory.path, 'flight.sock'), {
+        prefix: 'zukhruf-single-flight',
+      }),
     );
     const sockets: Socket[] = [];
     const onSocket = (message: unknown) => {
@@ -112,7 +113,7 @@ describe('Electing connector', () => {
     subscribe('net.client.socket', onSocket);
     const connector = new ElectingConnector({
       clock: globalThis,
-      address: new PipeAddress(join(directory.path, 'flight.sock')),
+      address: welcoming.address,
       election,
       serve: async () => assert.fail('A follower must not serve'),
     });
@@ -162,9 +163,10 @@ describe('Electing connector', () => {
     const election = flightElection(directory.path, globalThis);
     const held = await election.campaign();
     assert.ok(held, 'The test must hold the term');
-    await using _silent = await standInServer(
-      join(directory.path, 'flight.sock'),
-      (peer) => peer.resume(),
+    await using silent = await new Server((peer) => peer.resume()).serve(
+      new PipeEndpoint(join(directory.path, 'flight.sock'), {
+        prefix: 'zukhruf-single-flight',
+      }),
     );
     const abort = new AbortController();
     const served: Term[] = [];
@@ -176,7 +178,7 @@ describe('Electing connector', () => {
     subscribe('net.client.socket', onSocket);
     const connector = new ElectingConnector({
       clock: globalThis,
-      address: new PipeAddress(join(directory.path, 'flight.sock')),
+      address: silent.address,
       election,
       serve: async (term) => {
         served.push(term);

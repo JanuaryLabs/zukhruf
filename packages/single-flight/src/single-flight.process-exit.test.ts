@@ -6,13 +6,13 @@ import { describe, test } from 'node:test';
 
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Server } from '@zukhruf/net';
 import { PipeEndpoint } from '@zukhruf/pipes';
 import { NodeCommand } from '@zukhruf/process';
 
 import { flightElection } from './connection/flight-election.ts';
 import { SingleFlight } from './index.ts';
 import { isRecord } from './shared/is-record.ts';
-import { standInServer } from './testing/stand-in-server.ts';
 
 const indexUrl = new URL('./index.ts', import.meta.url);
 
@@ -144,10 +144,7 @@ describe('A follower process of a single flight', () => {
     ).campaign();
     assert.ok(term, 'The first campaign in an empty directory must win');
     const landed = Promise.withResolvers<{ peer: Socket; id: unknown }>();
-    const { path } = new PipeEndpoint(resolve(directory.path, 'flight.sock'), {
-      prefix: 'zukhruf-single-flight',
-    }).address;
-    await using _coordinator = await standInServer(path, (peer) => {
+    await using _coordinator = await new Server((peer) => {
       // readline emits the socket's errors again, e.g. a reset on Linux when the client closes with unread data.
       const lines = createInterface({ input: peer }).on('error', () => {});
       lines.on('line', (line) => {
@@ -161,7 +158,11 @@ describe('A follower process of a single flight', () => {
         }
         if (op === 'land') landed.resolve({ peer, id });
       });
-    });
+    }).serve(
+      new PipeEndpoint(resolve(directory.path, 'flight.sock'), {
+        prefix: 'zukhruf-single-flight',
+      }),
+    );
     await using follower = await followerProcess(
       directory.path,
       `

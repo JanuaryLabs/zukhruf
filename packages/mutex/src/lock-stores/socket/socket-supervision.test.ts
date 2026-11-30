@@ -1,31 +1,26 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import type { Socket } from 'node:net';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Server } from '@zukhruf/net';
+import { PipeEndpoint } from '@zukhruf/pipes';
 import { NodeCommand } from '@zukhruf/process';
-
-import { standInServer } from '../../testing/stand-in-server.ts';
 
 const supervisorUrl = import.meta.resolve('@zukhruf/rpc');
 const socketConnectionUrl = new URL('./socket-connection.ts', import.meta.url);
-
-/** Where a server of the test listens: a socket file in `directory`, or a named pipe on Windows. */
-function socketPathIn(directory: string) {
-  return process.platform === 'win32'
-    ? `\\\\.\\pipe\\mutex-test-${randomUUID()}`
-    : join(directory, 'peer.sock');
-}
 
 describe('A process whose supervisor connects over a socket', () => {
   test('a supervisor that nobody holds lets the process exit by itself once its first connection is open', async (t) => {
     // Arrange: a process opens its supervisor without a hold, and stays alive only until the test says so.
     await using directory = await new TemporaryFiles().directory('mutex-test-');
-    const socketPath = socketPathIn(directory.path);
-    await using _server = await standInServer(socketPath, () => {});
+    await using server = await new Server(() => {}).serve(
+      new PipeEndpoint(join(directory.path, 'peer.sock'), {
+        prefix: 'mutex-test',
+      }),
+    );
     await using idle = await new NodeCommand(
       `
 				import { connect } from 'node:net';
@@ -34,7 +29,7 @@ describe('A process whose supervisor connects over a socket', () => {
 				process.once('message', () => {});
 				const supervisor = new ConnectionSupervisor({
 					connect: (signal) => new Promise((resolve, reject) => {
-						const socket = connect({ path: ${JSON.stringify(socketPath)}, signal });
+						const socket = connect({ path: ${JSON.stringify(server.address.path)}, signal });
 						socket.once('connect', () => resolve(new SocketConnection(socket)));
 						socket.once('error', reject);
 					}),
@@ -56,10 +51,13 @@ describe('A process whose supervisor connects over a socket', () => {
   test('after its last hold is released, the process exits by itself once its lost socket connection was replaced', async (t) => {
     // Arrange: a process holds its supervisor until the first connection, and stays alive only until the test says so.
     await using directory = await new TemporaryFiles().directory('mutex-test-');
-    const socketPath = socketPathIn(directory.path);
     const firstPeer = Promise.withResolvers<Socket>();
-    await using _server = await standInServer(socketPath, (peer) =>
+    await using server = await new Server((peer) =>
       firstPeer.resolve(peer),
+    ).serve(
+      new PipeEndpoint(join(directory.path, 'peer.sock'), {
+        prefix: 'mutex-test',
+      }),
     );
     await using idle = await new NodeCommand(
       `
@@ -69,7 +67,7 @@ describe('A process whose supervisor connects over a socket', () => {
 				process.once('message', () => {});
 				const supervisor = new ConnectionSupervisor({
 					connect: (signal) => new Promise((resolve, reject) => {
-						const socket = connect({ path: ${JSON.stringify(socketPath)}, signal });
+						const socket = connect({ path: ${JSON.stringify(server.address.path)}, signal });
 						socket.once('connect', () => resolve(new SocketConnection(socket)));
 						socket.once('error', reject);
 					}),
@@ -98,10 +96,13 @@ describe('A process whose supervisor connects over a socket', () => {
   test('a hold released while the supervisor reconnects reaches the replacement, so the process exits by itself', async (t) => {
     // Arrange: a process holds its supervisor until it hears of the loss, and stays alive only until the test says so.
     await using directory = await new TemporaryFiles().directory('mutex-test-');
-    const socketPath = socketPathIn(directory.path);
     const firstPeer = Promise.withResolvers<Socket>();
-    await using _server = await standInServer(socketPath, (peer) =>
+    await using server = await new Server((peer) =>
       firstPeer.resolve(peer),
+    ).serve(
+      new PipeEndpoint(join(directory.path, 'peer.sock'), {
+        prefix: 'mutex-test',
+      }),
     );
     await using idle = await new NodeCommand(
       `
@@ -111,7 +112,7 @@ describe('A process whose supervisor connects over a socket', () => {
 				process.once('message', () => {});
 				const supervisor = new ConnectionSupervisor({
 					connect: (signal) => new Promise((resolve, reject) => {
-						const socket = connect({ path: ${JSON.stringify(socketPath)}, signal });
+						const socket = connect({ path: ${JSON.stringify(server.address.path)}, signal });
 						socket.once('connect', () => resolve(new SocketConnection(socket)));
 						socket.once('error', reject);
 					}),

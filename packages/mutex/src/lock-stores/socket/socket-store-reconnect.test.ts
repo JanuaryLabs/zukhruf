@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { hash } from 'node:crypto';
 import { once } from 'node:events';
 import { type Socket, createServer } from 'node:net';
 import { resolve } from 'node:path';
@@ -10,32 +9,21 @@ import { aborted } from 'node:util';
 import { Latch, untilAborted } from '@zukhruf/async';
 import type { FencedLease } from '@zukhruf/fencing';
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Server } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
+import { PipeEndpoint } from '@zukhruf/pipes';
 import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { LeaseLostError, type LockHandle, Mutex } from '../../index.ts';
 import { isRecord } from '../../shared/is-record.ts';
 import { linesOf } from '../../testing/lines-of.ts';
-import { standInServer } from '../../testing/stand-in-server.ts';
 import { settle } from '../../testing/timing.ts';
 import { watch } from '../../testing/watch.ts';
 import { SocketStore } from './index.ts';
 import { socketElection } from './socket-election.ts';
 
 const socketUrl = new URL('./index.ts', import.meta.url);
-
-/**
- * Where a store meets its leader: `lock.sock` in the directory, or on Windows
- * the pipe named for that socket path
- * (wire-compatibility.test.ts pins both).
- */
-function publishedSocketPath(directory: string) {
-  const socketPath = resolve(directory, 'lock.sock');
-  if (process.platform !== 'win32') return socketPath;
-  const id = hash('sha256', socketPath.toLowerCase()).slice(0, 32);
-  return `\\\\.\\pipe\\zukhruf-mutex-${id}`;
-}
 
 /** One connection a store opened to the stand-in leader, as the leader sees it. */
 interface LeaderSide {
@@ -60,34 +48,35 @@ interface LeaderSide {
  */
 async function standInLeader(directory: string) {
   const connections: LeaderSide[] = [];
-  const server = await standInServer(
-    publishedSocketPath(directory),
-    (socket) => {
-      const write = (message: Record<string, unknown>) =>
-        socket.write(`${JSON.stringify(message)}\n`);
-      const side: LeaderSide = {
-        hello: undefined,
-        requests: [],
-        markers: [],
-        closed: new Latch(),
-        welcome: () => write({ op: 'welcome' }),
-        refuse: () =>
-          socket.end(`${JSON.stringify({ op: 'refused', version: 99 })}\n`),
-        answer: write,
-        drop: () => socket.destroy(),
-      };
-      socket.once('close', () => side.closed.open());
-      connections.push(side);
-      linesOf(socket).on('line', (line) => {
-        const message: unknown = JSON.parse(line);
-        if (side.hello === undefined) side.hello = message;
-        else if (isRecord(message) && message.op === 'reasserted') {
-          side.markers.push(side.requests.length);
-        } else side.requests.push(isRecord(message) ? message : { line });
-      });
-    },
+  const serving = await new Server((socket) => {
+    const write = (message: Record<string, unknown>) =>
+      socket.write(`${JSON.stringify(message)}\n`);
+    const side: LeaderSide = {
+      hello: undefined,
+      requests: [],
+      markers: [],
+      closed: new Latch(),
+      welcome: () => write({ op: 'welcome' }),
+      refuse: () =>
+        socket.end(`${JSON.stringify({ op: 'refused', version: 99 })}\n`),
+      answer: write,
+      drop: () => socket.destroy(),
+    };
+    socket.once('close', () => side.closed.open());
+    connections.push(side);
+    linesOf(socket).on('line', (line) => {
+      const message: unknown = JSON.parse(line);
+      if (side.hello === undefined) side.hello = message;
+      else if (isRecord(message) && message.op === 'reasserted') {
+        side.markers.push(side.requests.length);
+      } else side.requests.push(isRecord(message) ? message : { line });
+    });
+  }).serve(
+    new PipeEndpoint(resolve(directory, 'lock.sock'), {
+      prefix: 'zukhruf-mutex',
+    }),
   );
-  return Object.assign(server, { connections });
+  return { connections, [Symbol.asyncDispose]: () => serving.close() };
 }
 
 /**

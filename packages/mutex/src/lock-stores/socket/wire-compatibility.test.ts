@@ -8,7 +8,9 @@ import { describe } from 'node:test';
 
 import { Latch, untilAborted } from '@zukhruf/async';
 import { FileLock, TemporaryFiles } from '@zukhruf/fs';
+import { Server } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
+import { PipeEndpoint } from '@zukhruf/pipes';
 import { NodeCommand } from '@zukhruf/process';
 import { UnchangedJournal, open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
@@ -17,7 +19,6 @@ import { Mutex } from '../../index.ts';
 import { linesOf } from '../../testing/lines-of.ts';
 import { onUnixSockets } from '../../testing/on-unix-sockets.ts';
 import { taskOutcome } from '../../testing/outcome.ts';
-import { standInServer } from '../../testing/stand-in-server.ts';
 import { ProtocolVersionError, type SocketRole, SocketStore } from './index.ts';
 
 // Every process of every published version that shares a directory meets the
@@ -59,15 +60,17 @@ async function publishedLeader(
   answer: (peer: Socket, line: string, opens: boolean) => void,
 ) {
   const firstLines: string[] = [];
-  const server = await standInServer(join(directory, 'lock.sock'), (peer) => {
+  const serving = await new Server((peer) => {
     let opens = true;
     linesOf(peer).on('line', (line) => {
       if (opens) firstLines.push(line);
       answer(peer, line, opens);
       opens = false;
     });
-  });
-  return Object.assign(server, { firstLines });
+  }).serve(
+    new PipeEndpoint(join(directory, 'lock.sock'), { prefix: 'zukhruf-mutex' }),
+  );
+  return Object.assign(serving, { firstLines });
 }
 
 /** A process of a published version on `<directory>/lock.sock`: it sends `bytes` and keeps every byte the leader sends back. */

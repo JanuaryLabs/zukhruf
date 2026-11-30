@@ -11,6 +11,8 @@ import { createClock } from '@sinonjs/fake-timers';
 
 import { Latch, untilAborted } from '@zukhruf/async';
 import { FileLock, Presence, TemporaryFiles, isErrno } from '@zukhruf/fs';
+import { Server } from '@zukhruf/net';
+import { PipeEndpoint } from '@zukhruf/pipes';
 import { type Message, NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
@@ -21,7 +23,6 @@ import { grantedWithin } from '../../testing/granted-within.ts';
 import { linesOf } from '../../testing/lines-of.ts';
 import { modesUrl, mutexUrl } from '../../testing/module-urls.ts';
 import { onUnixSockets } from '../../testing/on-unix-sockets.ts';
-import { standInServer } from '../../testing/stand-in-server.ts';
 import { succeedLastLeader } from '../../testing/succeed-last-leader.ts';
 import { pollInterval, settle } from '../../testing/timing.ts';
 import { watch } from '../../testing/watch.ts';
@@ -943,26 +944,27 @@ describe('Socket store sessions', () => {
         presence: string;
         record: unknown;
       }>();
-      await using _leader = await standInServer(
-        join(directory.path, 'lock.sock'),
-        (peer) => {
-          linesOf(peer).once('line', (line) => {
-            void (async () => {
-              const hello: unknown = JSON.parse(line);
-              const session = isRecord(hello) ? String(hello.session) : '';
-              const sessions = join(directory.path, 'sessions');
-              atHello.resolve({
-                session,
-                files: await sessionFiles(directory.path),
-                presence: FileLock.check(join(sessions, `${session}.presence`)),
-                record: JSON.parse(
-                  await readFile(join(sessions, `${session}.json`), 'utf8'),
-                ),
-              });
-              peer.write(`${JSON.stringify({ op: 'welcome' })}\n`);
-            })();
-          });
-        },
+      await using _leader = await new Server((peer) => {
+        linesOf(peer).once('line', (line) => {
+          void (async () => {
+            const hello: unknown = JSON.parse(line);
+            const session = isRecord(hello) ? String(hello.session) : '';
+            const sessions = join(directory.path, 'sessions');
+            atHello.resolve({
+              session,
+              files: await sessionFiles(directory.path),
+              presence: FileLock.check(join(sessions, `${session}.presence`)),
+              record: JSON.parse(
+                await readFile(join(sessions, `${session}.json`), 'utf8'),
+              ),
+            });
+            peer.write(`${JSON.stringify({ op: 'welcome' })}\n`);
+          })();
+        });
+      }).serve(
+        new PipeEndpoint(join(directory.path, 'lock.sock'), {
+          prefix: 'zukhruf-mutex',
+        }),
       );
       const store = new SocketStore(directory.path, {
         clock: globalThis,

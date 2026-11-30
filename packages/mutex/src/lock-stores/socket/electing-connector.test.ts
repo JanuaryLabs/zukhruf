@@ -12,12 +12,12 @@ import { createClock } from '@sinonjs/fake-timers';
 import { untilAborted } from '@zukhruf/async';
 import type { CampaignOptions, Term } from '@zukhruf/election';
 import { FileLock, TemporaryFiles } from '@zukhruf/fs';
-import { PipeAddress } from '@zukhruf/pipes';
+import { Server } from '@zukhruf/net';
+import { PipeAddress, PipeEndpoint } from '@zukhruf/pipes';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { isRecord } from '../../shared/is-record.ts';
 import { linesOf } from '../../testing/lines-of.ts';
-import { standInServer } from '../../testing/stand-in-server.ts';
 import { ElectingConnector } from './electing-connector.ts';
 import { socketElection } from './socket-election.ts';
 
@@ -96,11 +96,12 @@ describe('Electing connector', () => {
     const election = socketElection(directory.path, globalThis);
     const held = await election.campaign();
     assert.ok(held, 'The test must hold the term');
-    await using _welcoming = await standInServer(
-      join(directory.path, 'lock.sock'),
-      (peer) => {
-        linesOf(peer).once('line', () => peer.write('{"op":"welcome"}\n'));
-      },
+    await using welcoming = await new Server((peer) => {
+      linesOf(peer).once('line', () => peer.write('{"op":"welcome"}\n'));
+    }).serve(
+      new PipeEndpoint(join(directory.path, 'lock.sock'), {
+        prefix: 'zukhruf-mutex',
+      }),
     );
     const sockets: Socket[] = [];
     const onSocket = (message: unknown) => {
@@ -111,7 +112,7 @@ describe('Electing connector', () => {
     const connector = new ElectingConnector({
       clock: globalThis,
       session: randomUUID(),
-      address: new PipeAddress(join(directory.path, 'lock.sock')),
+      address: welcoming.address,
       election,
       serve: async () => assert.fail('A follower must not serve'),
       connected: () => {},
@@ -162,9 +163,10 @@ describe('Electing connector', () => {
     const election = socketElection(directory.path, globalThis);
     const held = await election.campaign();
     assert.ok(held, 'The test must hold the term');
-    await using _silent = await standInServer(
-      join(directory.path, 'lock.sock'),
-      (peer) => peer.resume(),
+    await using silent = await new Server((peer) => peer.resume()).serve(
+      new PipeEndpoint(join(directory.path, 'lock.sock'), {
+        prefix: 'zukhruf-mutex',
+      }),
     );
     const abort = new AbortController();
     const served: Term[] = [];
@@ -177,7 +179,7 @@ describe('Electing connector', () => {
     const connector = new ElectingConnector({
       clock: globalThis,
       session: randomUUID(),
-      address: new PipeAddress(join(directory.path, 'lock.sock')),
+      address: silent.address,
       election,
       serve: async (term) => {
         served.push(term);
@@ -403,21 +405,22 @@ describe('Electing connector', () => {
     const held = await election.campaign();
     assert.ok(held, 'The test must hold the term');
     let hellos = 0;
-    await using _failingOver = await standInServer(
-      join(directory.path, 'lock.sock'),
-      (peer) => {
-        linesOf(peer).once('line', () => {
-          if (++hellos === 1) peer.destroy();
-          else peer.write('{"op":"welcome"}\n');
-        });
-      },
+    await using failingOver = await new Server((peer) => {
+      linesOf(peer).once('line', () => {
+        if (++hellos === 1) peer.destroy();
+        else peer.write('{"op":"welcome"}\n');
+      });
+    }).serve(
+      new PipeEndpoint(join(directory.path, 'lock.sock'), {
+        prefix: 'zukhruf-mutex',
+      }),
     );
     const clock = createClock();
     const abort = new AbortController();
     const connector = new ElectingConnector({
       clock,
       session: randomUUID(),
-      address: new PipeAddress(join(directory.path, 'lock.sock')),
+      address: failingOver.address,
       election,
       serve: async () => assert.fail('A follower must not serve'),
       connected: () => {},

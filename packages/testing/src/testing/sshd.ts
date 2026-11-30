@@ -1,10 +1,9 @@
-import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
-import { type Server, createServer } from 'node:net';
 import { join } from 'node:path';
 
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
+import { Server, TcpEndpoint } from '@zukhruf/net';
 import { Command, ExitError, type Process, StartError } from '@zukhruf/process';
 
 export interface Sshd extends AsyncDisposable {
@@ -24,7 +23,7 @@ export interface Sshd extends AsyncDisposable {
 
 /**
  * A real OpenSSH server for one test, with no root and no fixed port: a
- * `node:net` server on 127.0.0.1 port 0 starts `sshd -i` of the PATH in inetd
+ * `@zukhruf/net` server on 127.0.0.1 port 0 starts `sshd -i` of the PATH in inetd
  * mode for each connection, as OpenSSH's regress/test-exec.sh does with its
  * sshd_proxy. The config uses only options that OpenSSH 9.6 knows; `config`
  * adds lines, such as `AcceptEnv LANG`.
@@ -72,24 +71,26 @@ export async function startSshd(
     });
     const starts: Promise<Process>[] = [];
     const running = new Set<Process>();
-    const server = createServer({ pauseOnConnect: true }, (socket) => {
-      // The child holds its own copy of the socket; the server's copy would
-      // keep the connection open after sshd exits.
-      const starting = inetd
-        .start({ stdin: socket, stdout: socket, stderr: 'ignore' })
-        .then((started) => {
-          running.add(started);
-          void started.ended.then(() => running.delete(started));
-          return started;
-        })
-        .finally(() => socket.destroy());
-      starts.push(starting);
-    });
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
+    const serving = await new Server(
+      (socket) => {
+        // The child holds its own copy of the socket; the server's copy would
+        // keep the connection open after sshd exits.
+        const starting = inetd
+          .start({ stdin: socket, stdout: socket, stderr: 'ignore' })
+          .then((started) => {
+            running.add(started);
+            void started.ended.then(() => running.delete(started));
+            return started;
+          })
+          .finally(() => socket.destroy());
+        starts.push(starting);
+      },
+      // The child gets the socket only after its async start, so no byte may be read before it.
+      { pauseOnConnect: true },
+    ).serve(new TcpEndpoint());
 
     return {
-      port: portOf(server),
+      port: serving.address.port,
       userKey,
       hostPublicKey,
       directory: directory.path,
@@ -106,8 +107,8 @@ export async function startSshd(
         );
       },
       async [Symbol.asyncDispose]() {
-        const closed = once(server, 'close');
-        server.close();
+        // Each connection ends by itself once its sshd exits, as the close of net.Server waited for it.
+        const closed = serving.shutdown(new AbortController().signal);
         await Promise.all(
           starts.map(async (starting) => {
             const started = await starting;
@@ -147,12 +148,4 @@ async function testConfig(config: string): Promise<void> {
       throw error;
     });
   if (tested.exitCode !== 0) throw new ExitError('sshd', tested);
-}
-
-function portOf(server: Server): number {
-  const address = server.address();
-  if (address === null || typeof address === 'string') {
-    throw new Error('The server listens on no TCP port.');
-  }
-  return address.port;
 }

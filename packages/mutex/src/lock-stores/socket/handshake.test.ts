@@ -6,13 +6,14 @@ import { describe } from 'node:test';
 
 import { Latch, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Server } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
+import { PipeEndpoint } from '@zukhruf/pipes';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { linesOf } from '../../testing/lines-of.ts';
 import { onUnixSockets } from '../../testing/on-unix-sockets.ts';
 import { outcome } from '../../testing/outcome.ts';
-import { standInServer } from '../../testing/stand-in-server.ts';
 import { isLockRequest } from '../remote/protocol.ts';
 import { PROTOCOL_VERSION } from './handshake.ts';
 import { ProtocolVersionError } from './index.ts';
@@ -28,9 +29,11 @@ const standInLeader = (
   directory: string,
   answer: (peer: Socket, line: string) => void,
 ) =>
-  standInServer(join(directory, 'lock.sock'), (peer) => {
+  new Server((peer) => {
     linesOf(peer).on('line', (line) => answer(peer, line));
-  });
+  }).serve(
+    new PipeEndpoint(join(directory, 'lock.sock'), { prefix: 'zukhruf-mutex' }),
+  );
 
 /** Sends `line` to the leader on the socket path, and reads its one answer before the connection ends. */
 async function askLeader(directory: string, line: string, signal: AbortSignal) {
