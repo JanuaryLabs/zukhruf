@@ -459,6 +459,24 @@ rules:
       - deploy.yml
 `;
 
+/**
+ * The shared Nx cache wiring of a CI job that runs Nx tasks (#6678): ciYml
+ * writes it, and the add-nx-remote-cache migration writes the same values into
+ * the ci.yml of a repo that ran the generator before (ADR 0017 decision 6).
+ */
+export const nxCacheEnvironment = {
+  name: "${{ github.event_name == 'push' && 'nx-cache' || '' }}",
+  deployment: false,
+};
+export const nxCacheEnvironmentComment = [
+  'On a push to main, the read-write token of the shared Nx cache, which only',
+  'main may use. deployment: false reads its secret without a deployment record.',
+];
+export const nxCacheInputs = {
+  'nx-cache-server': '${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}',
+  'nx-cache-token': '${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN }}',
+};
+
 export function ciYml(stack: Stack): string {
   return `name: CI
 
@@ -488,11 +506,10 @@ env:
 jobs:
   ci:
     runs-on: ubuntu-latest
-    # On a push to main, the read-write token of the shared Nx cache, which only
-    # main may use. deployment: false reads its secret without a deployment record.
+${nxCacheEnvironmentComment.map((line) => `    # ${line}`).join('\n')}
     environment:
-      name: \${{ github.event_name == 'push' && 'nx-cache' || '' }}
-      deployment: false
+      name: ${nxCacheEnvironment.name}
+      deployment: ${nxCacheEnvironment.deployment}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -512,8 +529,9 @@ jobs:
       - name: Set up the workspace
         uses: JanuaryLabs/zukhruf/.github/actions/setup-workspace@main
         with:
-          nx-cache-server: \${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
-          nx-cache-token: \${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN }}
+${Object.entries(nxCacheInputs)
+  .map(([input, value]) => `          ${input}: ${value}`)
+  .join('\n')}
 
       # Before the first green run, everything counts as changed.
       - name: Find what changed
