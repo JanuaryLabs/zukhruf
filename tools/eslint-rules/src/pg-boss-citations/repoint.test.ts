@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import type { Server } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { TcpEndpoint } from '@zukhruf/net';
+import { HttpServer } from '@zukhruf/net/http';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
@@ -46,14 +46,6 @@ const NEW_MANAGER = [
   'twelve',
 ];
 
-function portOf(server: Server): number {
-  const address = server.address();
-  if (typeof address !== 'object' || address === null) {
-    throw new Error('The registry listens on no port');
-  }
-  return address.port;
-}
-
 const lines = (list: string[]) => list.map((line) => `${line}\n`).join('');
 
 /**
@@ -81,8 +73,7 @@ async function bumpedPackage(sources: Record<string, string>) {
   );
   const tarball = await readFile(old.path(String(tarballName)));
   const integrity = `sha512-${hash('sha512', tarball, 'base64')}`;
-  const registry = createServer((request, response) => {
-    const port = portOf(registry);
+  const registry = await new HttpServer((request, response) => {
     if (request.url === '/pg-boss') {
       response.setHeader('content-type', 'application/json');
       response.end(
@@ -94,7 +85,7 @@ async function bumpedPackage(sources: Record<string, string>) {
               name: 'pg-boss',
               version: '12.38.2',
               dist: {
-                tarball: `http://127.0.0.1:${port}/pg-boss.tgz`,
+                tarball: `${registry.origin}/pg-boss.tgz`,
                 integrity,
               },
             },
@@ -107,14 +98,10 @@ async function bumpedPackage(sources: Record<string, string>) {
       response.statusCode = 404;
       response.end();
     }
-  });
-  await new Promise<void>((listening) =>
-    registry.listen(0, '127.0.0.1', listening),
-  );
-  const port = portOf(registry);
+  }).serve(new TcpEndpoint());
   const workspace = await fixtureWorkspace({
     '.gitignore': 'node_modules\n',
-    'queue/.npmrc': `registry=http://127.0.0.1:${port}/\n`,
+    'queue/.npmrc': `registry=${registry.origin}/\n`,
     'queue/package.json': JSON.stringify({
       name: '@acme/queue',
       dependencies: { 'pg-boss': '12.39.0' },
