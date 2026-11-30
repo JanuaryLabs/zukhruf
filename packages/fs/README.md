@@ -182,7 +182,9 @@ A **presence** tells other processes that its owner still runs. The owner holds 
 import { Presence } from '@zukhruf/fs';
 
 // The owner: before its record appears.
-const presence = Presence.tryOpen(`/var/lib/app/${id}.presence`);
+const presence = await Presence.open(`/var/lib/app/${id}.presence`, {
+  clock: globalThis,
+});
 if (!presence) throw new Error('Another program opened the presence file.');
 // ... it writes its record, and works.
 // It removes its record, then:
@@ -200,6 +202,7 @@ if (Presence.check(`/var/lib/app/${id}.presence`) !== 'present') {
 | Call                                      | What happens underneath                                                                                                                                                                                                                                                                                                                                                                                       |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Presence.tryOpen(path)`                  | `FileLock.open(path)` and `tryLock()`. `undefined` at once when another handle holds the lock: another owner, a deleter, or a check for a moment. When a deleter removed the file meanwhile, the lock is on a file that no reader finds: it opens the new file and tries again.                                                                                                                               |
+| `Presence.open(path, { clock })`          | `tryOpen`, tried again on `clock` for at most 1 second while another handle holds the lock, as `removeIfEnded` waits a check out: a check or a deleter holds it for a moment. The presence once it takes the lock. After 1 second, `undefined` while `check` answers `'present'`: an owner holds the file. Otherwise it rejects: the file is free, but checks of other processes never paused.                |
 | `Presence.check(path)`                    | `FileLock.check(path)`: `'locked'` is `'present'`, `'unlocked'` is `'ended'`, and `'missing'` stays `'missing'`. It never creates the file and never takes the lock.                                                                                                                                                                                                                                          |
 | `Presence.removeIfEnded(path, { clock })` | It opens the file as the SQLite URI `file:<path>?mode=rw`, which never creates it, and tries the lock. With the lock it deletes the file as `remove` does: `'removed'`. When another handle holds the lock, `check` tells why: `'present'` is an owner or another deleter, and `'ended'` is a check for a moment, which it waits out on `clock` for at most 1 second. `'missing'` when the file is not there. |
 | `presence.remove({ clock })`              | On Unix: it deletes the file, then frees the lock, as `pidfile_remove(3)` does. On Windows: it frees the lock, then deletes the file; a refusal while another handle holds the lock leaves the file to it, and a refusal for a moment is tried again for 1 second (`patiently`).                                                                                                                              |
@@ -208,12 +211,13 @@ if (Presence.check(`/var/lib/app/${id}.presence`) !== 'present') {
 Obey these rules:
 
 - Delete the file of another owner only with `removeIfEnded`. A check holds the file for a moment, so a deleter that tries the lock once can leave the file, and an open of `tryOpen` creates it again.
+- Take a presence with `open`. A check or a deleter of another process holds the file for a moment, and `tryOpen` returns `undefined` for it as for an owner (#6437).
 - Give each owner a path of its own, for example with a random id in the name. A presence is not a lock that owners share. For a lock that many processes take, use `FileLock`.
 - Take the presence before the owner's record appears. Remove it only after the record is gone. Thus a record whose presence ended belongs to an owner that stopped.
 - Decide what `'missing'` means for your records: a fault, an owner that moved on, or a record of an older release. The package cannot know it.
 - A check, an open or a `removeIfEnded` in the owner's own process is safe. The check answers `'present'`, the open returns `undefined`, `removeIfEnded` resolves `'present'`, and the lock stays (`src/presence.test.ts`). Open the file only through `Presence`: a descriptor of `node:fs`, or of a second SQLite library, drops the lock on Unix when it closes.
 
-`Presence` has no error class of its own. The faults of `FileLock` reach the caller, for example the `DeniedError` of a file that the process cannot write, and `remove` rejects with the error of the delete when the delete still fails after 1 second. `removeIfEnded` rejects when checks of other processes kept the lock from it for 1 second.
+`Presence` has no error class of its own. The faults of `FileLock` reach the caller, for example the `DeniedError` of a file that the process cannot write, and `remove` rejects with the error of the delete when the delete still fails after 1 second. `open` and `removeIfEnded` reject when checks of other processes kept the lock from them for 1 second.
 
 ## Refuse a network directory
 
@@ -393,6 +397,10 @@ class FileLock implements Disposable {
 class Presence implements Disposable {
   readonly path: string;
   static tryOpen(path: string): Presence | undefined;
+  static open(
+    path: string,
+    options: { clock: Clock },
+  ): Promise<Presence | undefined>;
   static check(path: string): 'present' | 'ended' | 'missing';
   static removeIfEnded(
     path: string,
@@ -461,3 +469,4 @@ class TemporaryFiles {
 - [ADR 0006](./docs/adr/0006-a-temporary-directory-retries-its-removal-and-gives-its-real-path.md): a temporary directory retries its removal and gives its real path (superseded in part by [root ADR 0006](../../docs/adr/0006-production-code-and-tests-make-a-temporary-directory-with-temporaryfiles-of-zukhruf-fs.md)).
 - [ADR 0007](./docs/adr/0007-a-presence-is-a-file-lock-that-its-owner-holds-while-it-lives.md): a presence is a file lock that its owner holds while it lives.
 - [ADR 0008](./docs/adr/0008-a-file-lock-refuses-a-file-that-its-process-cannot-write.md): a file lock refuses a file that its process cannot write.
+- [ADR 0010](./docs/adr/0010-a-presence-opens-through-a-moment-that-another-handle-holds-its-lock.md): a presence opens through a moment that another handle holds its lock.

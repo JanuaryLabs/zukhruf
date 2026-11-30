@@ -25,7 +25,12 @@ export class ListenerPresence {
     return `${database}.listeners/${id}.presence`;
   }
 
-  /** Takes the presence of a new listener. Its id is new, so no other program knows the file yet. */
+  /**
+   * Takes the presence of a new listener. Its id is new, so no other program
+   * knows the file yet, but a check or a deleter can hold its lock for a
+   * moment, which `Presence.open` waits out on `clock`. A lock that an owner
+   * holds fails the take.
+   */
   static async take(
     database: string,
     id: string,
@@ -33,7 +38,7 @@ export class ListenerPresence {
   ): Promise<ListenerPresence> {
     const path = ListenerPresence.#pathOf(database, id);
     await mkdir(dirname(path), { recursive: true });
-    const presence = Presence.tryOpen(path);
+    const presence = await Presence.open(path, { clock });
     if (!presence) {
       throw new Error(
         `The presence file ${JSON.stringify(path)} is locked already, but it belongs to one listener only. Another program opened it.`,

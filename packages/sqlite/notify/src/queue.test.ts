@@ -515,12 +515,15 @@ describe("a listener's presence beside the database", () => {
 
     listener.do({ do: 'listen', channel: 'jobs' });
     // Its row waits for the write lock; the listen fails after the busy
-    // timeout of 5 s, and prints its error.
+    // timeout of 5 s, and prints its error. The presence file exists a moment
+    // before its lock is taken, so the wait is for the lock.
     const presences = await waitFor(
       async () => {
         const found = await presencesOf(path);
         assert.ok(
-          found.length > 0 || listener.printed.some((p) => p.event !== 'ready'),
+          found.some(
+            (file) => FileLock.check(`${path}.listeners/${file}`) === 'locked',
+          ) || listener.printed.some((p) => p.event !== 'ready'),
         );
         return found;
       },

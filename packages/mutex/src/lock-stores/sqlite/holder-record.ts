@@ -34,7 +34,7 @@ export class HolderRecord {
     await mkdir(this.#folder, { recursive: true });
     await using announcing = new AsyncDisposableStack();
     const presence = announcing.adopt(
-      CallerPresence.claim(this.#path, me, this.#clock),
+      await CallerPresence.claim(this.#path, me, this.#clock),
       (claimed) => claimed.withdraw(),
     );
     await atomicWrite(this.#path, me.serialize(), { clock: this.#clock });
