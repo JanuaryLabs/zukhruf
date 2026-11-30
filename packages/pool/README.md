@@ -326,6 +326,10 @@ A failure that no caller waits for is a process warning, in the shape of [root A
 | `PoolWarning`           | `ZUKHRUF_POOL_CALLER_PRESENCE_REMOVE_FAILED`       | `queue: <name>`                 | The removal of a gone caller's presence file fails. The file stays for the next owner that finds that caller gone (#5424).                                                                                                            |
 | `LeaderSelectorWarning` | `ZUKHRUF_ELECTION_LEADER_SELECTOR_CAMPAIGN_FAILED` | `election: <claim file>`        | A campaign of the host fails. The host waits 2 s to 4.4 s on its clock and campaigns again, and its `ready()` stays pending ([ADR 0024](./docs/adr/0024-a-hung-owner-is-ended-by-the-election-and-its-late-acts-are-fenced.md)).      |
 
+## What the package does not do
+
+- **It keeps no cache of outputs.** A new job runs even when a job of the same input completed before. An `exclusive` kind shares one running job between identical inputs ([ADR 0014](./docs/adr/0014-pool-and-pool-workers-take-one-worker-kind.md)), and a `JobHandle` reads a completed output by its id ([ADR 0026](./docs/adr/0026-start-accepts-a-job-now-and-a-job-handle-reads-its-output-later-from-any-host.md)). A consumer that reuses outputs keeps them itself, where it knows what "the same input" means: elt's `DocumentText` stores the text of each file under the SHA-256 of its bytes, and in the 7 days that the store kept on 2026-11-30, each of 357 OCR inputs completed exactly once (#6121). pg-boss, Temporal and Celery keep no output cache either.
+
 ## API
 
 ```ts
