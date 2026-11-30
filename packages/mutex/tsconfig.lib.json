@@ -42,6 +42,9 @@
       "path": "../parameterized-test/tsconfig.lib.json"
     },
     {
+      "path": "../net/tsconfig.lib.json"
+    },
+    {
       "path": "../docker/tsconfig.lib.json"
     }
   ]

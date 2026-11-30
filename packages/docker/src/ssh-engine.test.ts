@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { mkdir } from 'node:fs/promises';
-import { type Socket, createServer } from 'node:net';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { setImmediate as nextMacrotask } from 'node:timers/promises';
@@ -10,6 +8,7 @@ import { setImmediate as nextMacrotask } from 'node:timers/promises';
 import { createClock } from '@sinonjs/fake-timers';
 
 import { untilAborted } from '@zukhruf/async';
+import { Server, TcpEndpoint } from '@zukhruf/net';
 import { Command, ExitError } from '@zukhruf/process';
 import { AuthenticationError, OpenChannelError } from '@zukhruf/ssh';
 import { KeyError } from '@zukhruf/ssh/knownhosts';
@@ -34,26 +33,6 @@ import {
 
 const engine = await engineForSshd();
 const skip = skipWithout(engine);
-
-/** A TCP server on 127.0.0.1 that accepts each connection and never writes: no SSH banner comes. */
-async function startSilentServer() {
-  const sockets = new Set<Socket>();
-  const server = createServer((socket) => sockets.add(socket));
-  const accepted = once(server, 'connection');
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const address = server.address();
-  assert.ok(address !== null && typeof address === 'object');
-  return {
-    port: address.port,
-    accepted,
-    async [Symbol.asyncDispose]() {
-      for (const socket of sockets) socket.destroy();
-      server.close();
-      await once(server, 'close');
-    },
-  };
-}
 
 /** Whether `promise` settled before the next turn of the event loop. */
 async function settledNow(promise: Promise<unknown>): Promise<boolean> {
@@ -86,8 +65,11 @@ describe('the SSH connection of an ssh:// host', () => {
     async (t) => {
       // Arrange
       await using sshd = await startEngineSshd(engineVariables(ready(engine)));
-      await using silent = await startSilentServer();
-      const sshFlags = await clientFlags(sshd, { port: silent.port });
+      const accepted = Promise.withResolvers<void>();
+      await using silent = await new Server(() => accepted.resolve()).serve(
+        new TcpEndpoint(),
+      );
+      const sshFlags = await clientFlags(sshd, { port: silent.address.port });
 
       // Act
       const connected = Docker.connect({
@@ -101,7 +83,7 @@ describe('the SSH connection of an ssh:// host', () => {
           () => 'connected',
           (error: unknown) => error,
         ),
-        silent.accepted.then(() => 'an SSH connection'),
+        accepted.promise.then(() => 'an SSH connection'),
       ]);
 
       // Assert
@@ -124,8 +106,11 @@ describe('the SSH connection of an ssh:// host', () => {
     async (t) => {
       // Arrange
       await using sshd = await startEngineSshd(engineVariables(ready(engine)));
-      await using silent = await startSilentServer();
-      const sshFlags = await clientFlags(sshd, { port: silent.port });
+      const accepted = Promise.withResolvers<void>();
+      await using silent = await new Server(() => accepted.resolve()).serve(
+        new TcpEndpoint(),
+      );
+      const sshFlags = await clientFlags(sshd, { port: silent.address.port });
       const clock = createClock();
       const connected = Docker.connect({
         clock,
@@ -135,7 +120,7 @@ describe('the SSH connection of an ssh:// host', () => {
         signal: t.signal,
       });
       connected.catch(() => undefined);
-      await silent.accepted;
+      await accepted.promise;
 
       // Act
       clock.tick(29_999);
@@ -170,9 +155,12 @@ describe('the SSH connection of an ssh:// host', () => {
     async (t) => {
       // Arrange
       await using sshd = await startEngineSshd(engineVariables(ready(engine)));
-      await using silent = await startSilentServer();
+      const accepted = Promise.withResolvers<void>();
+      await using silent = await new Server(() => accepted.resolve()).serve(
+        new TcpEndpoint(),
+      );
       const sshFlags = [
-        ...(await clientFlags(sshd, { port: silent.port })),
+        ...(await clientFlags(sshd, { port: silent.address.port })),
         '-o',
         'ConnectTimeout=5',
       ];
@@ -185,7 +173,7 @@ describe('the SSH connection of an ssh:// host', () => {
         signal: t.signal,
       });
       connected.catch(() => undefined);
-      await silent.accepted;
+      await accepted.promise;
 
       // Act
       clock.tick(4999);

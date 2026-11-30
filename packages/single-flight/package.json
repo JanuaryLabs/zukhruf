@@ -51,6 +51,7 @@
   "devDependencies": {
     "@sinonjs/fake-timers": "15.5.0",
     "@zukhruf/mutex": "^0.8.70",
+    "@zukhruf/net": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70",

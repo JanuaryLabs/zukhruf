@@ -1,6 +1,6 @@
 # The tests move first, and each shipped server moves when close or shutdown is its kind of end
 
-Changed in part on 2026-11-30 (#6078, decision 158): docker's `fakeEngine` does not move. Its tests need sockets with a high-water mark of one byte, and an `HttpServer` does not give its sockets that mark ([ADR 0008](./0008-an-endpoint-takes-the-socket-options-that-exist-only-from-the-accept.md), decision 3).
+Changed in part on 2026-11-30 (#6078, decision 158): docker's `fakeEngine` does not move. Its tests need sockets with a high-water mark of one byte, and an `HttpServer` does not give its sockets that mark ([ADR 0008](./0008-an-endpoint-takes-the-socket-options-that-exist-only-from-the-accept.md), decision 3). The `sshd.ts` helpers of ssh, docker and testing serve on a `Server` with `pauseOnConnect` (ADR 0008), so their listen moved with their `portOf`; their protocol stays theirs.
 
 Status: Accepted 2026-11-28 (backlog #6078). Ezz approved the paper of 028f631b as written.
 
