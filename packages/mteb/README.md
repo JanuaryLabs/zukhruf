@@ -565,19 +565,17 @@ export default () => retrievalTests(new ArguAna());
 
 ```ts
 // promptfooconfig.ts
-import { scorers } from '@zukhruf/mteb/promptfoo';
+import { retrievalScoreNames, scorers } from '@zukhruf/mteb/promptfoo';
 
 export default {
   prompts: ['{{query}}'],
   providers: ['file://provider.ts'],
-  defaultTest: {
-    assert: scorers.assert('ndcg_at_10', 'recall_at_10', 'mrr_at_10'),
-  },
+  defaultTest: { assert: scorers.assert(...retrievalScoreNames) },
   tests: 'file://tests.ts',
 };
 ```
 
-`npx promptfoo eval -c promptfooconfig.ts` runs it. With the BM25 fixture of this package (`src/models/model-implementations/fixtures/bm25`, 40 documents and 20 queries) as the task and `bm25S` as the model, the run prints a row for each query, then:
+`npx promptfoo eval -c promptfooconfig.ts -o out.json` runs it. With the BM25 fixture of this package (`src/models/model-implementations/fixtures/bm25`, 40 documents and 20 queries) as the task and `bm25S` as the model, the run prints a row for each query, then:
 
 ```
 ┌──────────────────────────────┬──────────────────────────────┬──────────────────────────────┬──────────────────────────────┐
@@ -604,7 +602,42 @@ The first call of the provider loads the data of the task and the model, and ind
 
 `retrievalTests` gives a test to each query with qrels, as MTEB evaluates only those. Its vars are `{ query, queryId, expected }`, where `expected` is the qrels of the query, an object of document ids and grades. Both take `{ split, subset }`: the first eval split of the task and the `default` subset unless named.
 
-`scorers` holds an assertion for each of MTEB's score keys at MTEB's k values (1, 3, 5, 10, 20, 100 and 1000): `ndcg_at_k`, `map_at_k`, `recall_at_k`, `precision_at_k`, `hit_rate_at_k` and `mrr_at_k`. Each scores the answer against `expected` with `@zukhruf/evals/ranking`, and promptfoo gives the mean of each over the tests. `retrievalScoreNames` lists all 42, for `scorers.assert(...retrievalScoreNames)`. Each score of a query equals the score that MTEB's evaluation gives it (`src/promptfoo/promptfoo.test.ts`).
+`scorers` holds an assertion for each of MTEB's score keys at MTEB's k values (1, 3, 5, 10, 20, 100 and 1000): `ndcg_at_k`, `map_at_k`, `recall_at_k`, `precision_at_k`, `hit_rate_at_k` and `mrr_at_k`. Each scores the answer against `expected` with `@zukhruf/evals/ranking`. `retrievalScoreNames` lists all 42, for `scorers.assert(...retrievalScoreNames)`. Each score of a query equals the score that MTEB's evaluation gives it (`src/promptfoo/promptfoo.test.ts`).
+
+`MtebScores.from(rows, task)` turns the rows of the run into MTEB's score dict of the subset. promptfoo's own `metrics.namedScores` are sums over the tests, not means.
+
+```ts
+import { readFileSync } from 'node:fs';
+
+import { ArguAna } from '@zukhruf/mteb';
+import { MtebScores } from '@zukhruf/mteb/promptfoo';
+
+const { results } = JSON.parse(readFileSync('out.json', 'utf8'));
+const scores = MtebScores.from(results.results, new ArguAna());
+const { main_score, ndcg_at_10, recall_at_10, mrr_at_10, nauc_ndcg_at_10_max } =
+  scores;
+console.log({
+  main_score,
+  ndcg_at_10,
+  recall_at_10,
+  mrr_at_10,
+  nauc_ndcg_at_10_max,
+});
+```
+
+For the run of the BM25 fixture above, with that task in place of `new ArguAna()`, it prints:
+
+```
+{
+  main_score: 0.8355199838785443,
+  ndcg_at_10: 0.8355199838785443,
+  recall_at_10: 0.875,
+  mrr_at_10: 0.875,
+  nauc_ndcg_at_10_max: 0.6494623110655787
+}
+```
+
+The dict has the 149 keys of the dict that `evaluate` gives a retrieval task: the mean over the tests of each of the 42 scores, `accuracy` (`recall_at_1`, as MTEB reports it for multichoice tasks), MTEB's nAUC of `ndcg`, `map`, `recall`, `precision` and `mrr` at each k for the confidence measures `max`, `std` and `diff1` (`nauc_ndcg_at_10_max`), computed from the scores in each answer, and `main_score`, the score that the task's `mainScore` names. The means are not rounded. MTEB rounds the means of `ndcg`, `map`, `recall`, `precision` and `hit_rate` to 5 digits (`main_score` too, when it is one of them), so round those when you show them. Rounded that way, every key equals `evaluate`'s (`src/promptfoo/promptfoo.test.ts`). The rows must hold all 42 scores. A test whose call failed counts as an answer with no documents.
 
 ## Errors
 
@@ -960,6 +993,14 @@ type RetrievalScoreName =
   `${'ndcg' | 'map' | 'recall' | 'precision' | 'hit_rate' | 'mrr'}_at_${1 | 3 | 5 | 10 | 20 | 100 | 1000}`;
 const scorers: AssertionModule<RetrievalScoreName>; // @zukhruf/evals/promptfoo
 const retrievalScoreNames: readonly RetrievalScoreName[];
+
+class MtebScores {
+  // MTEB's score dict of the subset: the 42 means, accuracy, the nauc_* keys and main_score; not rounded
+  static from(
+    rows: readonly PromptfooResult[], // @zukhruf/evals/promptfoo
+    task: AbsTaskRetrieval,
+  ): Readonly<Record<string, number>>;
+}
 
 // @zukhruf/mteb/report
 type ReportOptions = {
