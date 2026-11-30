@@ -67,7 +67,8 @@ jobs:
     timeout-minutes: 30
     # Serialize per stack: two racing applies would fork the committed state.
     # Queued, never cancelled: an interrupted apply is worse than a late one,
-    # and queue: max keeps every waiting run instead of only the newest.
+    # and queue: max keeps every waiting run instead of only the newest. A
+    # waiting run whose commit main moved past stops at the guard below.
     concurrency:
       group: tofu-${{ inputs.stack }}-${{ inputs.environment }}
       cancel-in-progress: false
