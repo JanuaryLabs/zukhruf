@@ -8,10 +8,13 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
+      "path": "../../packages/fs"
+    },
+    {
       "path": "../../packages/process"
     },
     {
-      "path": "../../packages/fs"
+      "path": "../../packages/net"
     }
   ]
 }
