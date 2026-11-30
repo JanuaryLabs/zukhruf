@@ -1,5 +1,7 @@
 # A Postgres template is built once for each server and key, under an advisory lock, and each `database()` of it is a FILE_COPY clone
 
+Superseded in part on 2026-11-30 (#6699) for the CPU of a shared server: it has no CPU quota now, only the lowest CPU weight, so concurrent clones use every idle CPU of the engine (16 clones at once took 0.27 s with no quota against 1.29 s under 1 CPU on devbox) ([ADR 0039](./0039-a-test-container-takes-the-lowest-cpu-weight-and-no-cpu-quota.md)).
+
 Status: Accepted 2026-11-30 (backlog #5682).
 
 Decision-makers: the zukhruf session of #5682 (0392a85c) decided from the evidence below. Ezz chose the shape of the API, a split that the evidence did not decide: "template() handle", over an option of `database()` and the `Migrator` interface of pgtestdb (AskUserQuestion, 2026-11-30).
