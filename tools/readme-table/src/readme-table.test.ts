@@ -8,6 +8,7 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { preCommit } from '@zukhruf/git-hooks/testing';
 import { Command, ExitError } from '@zukhruf/process';
 
+import { PackageGroup } from './package-group-step.ts';
 import { ReadmeTable } from './readme-table-step.ts';
 
 // A lockfile with no dependency, and a node_modules installed from it, so the
@@ -282,4 +283,164 @@ test('the pre-commit step passes a commit whose staged README holds the generate
 
   // Assert
   assert.equal(outcome.kind, 'pass');
+});
+
+// A workspace whose Nx plugin moves @x/queue with it.
+const pluginWorkspace = {
+  'package.json': JSON.stringify({ workspaces: ['packages/*'] }),
+  'packages/nx/package.json': JSON.stringify({
+    name: '@x/nx',
+    description: 'The Nx plugin.',
+    'nx-migrations': {
+      migrations: './migrations.json',
+      packageGroup: ['@x/queue'],
+    },
+  }),
+  'packages/queue/package.json': JSON.stringify({
+    name: '@x/queue',
+    description: 'Jobs that wait their turn.',
+  }),
+};
+
+test('the package-group step fails a commit that stages a package that is not private and that the group of the Nx plugin does not name, and names it', async () => {
+  // Arrange
+  await using workspace = await new TemporaryFiles().directory(
+    'readme-table-',
+    {
+      files: {
+        ...pluginWorkspace,
+        'packages/rpc/package.json': JSON.stringify({
+          name: '@x/rpc',
+          description: 'Calls across a process.',
+        }),
+      },
+    },
+  );
+  await git(workspace.path, 'init', '-q');
+  await git(workspace.path, 'add', '.');
+
+  // Act
+  const [outcome] = await preCommit(
+    { root: workspace.path, environment: process.env },
+    [new PackageGroup()],
+  );
+  assert.ok(outcome);
+
+  // Assert
+  assert.equal(outcome.kind, 'fail');
+  assert.match(outcome.message, /packages\/nx\/package\.json/);
+  assert.match(outcome.message, /Add: @x\/rpc$/m);
+});
+
+test('the package-group step passes a commit that stages a private package that the group does not name', async () => {
+  // Arrange
+  await using workspace = await new TemporaryFiles().directory(
+    'readme-table-',
+    {
+      files: {
+        ...pluginWorkspace,
+        'packages/fixtures/package.json': JSON.stringify({
+          name: '@x/fixtures',
+          description: 'Test data.',
+          private: true,
+        }),
+      },
+    },
+  );
+  await git(workspace.path, 'init', '-q');
+  await git(workspace.path, 'add', '.');
+
+  // Act
+  const [outcome] = await preCommit(
+    { root: workspace.path, environment: process.env },
+    [new PackageGroup()],
+  );
+  assert.ok(outcome);
+
+  // Assert
+  assert.equal(outcome.kind, 'pass');
+});
+
+test('the package-group step fails a commit that removes a package that the group still names, and names it', async () => {
+  // Arrange
+  await using workspace = await new TemporaryFiles().directory(
+    'readme-table-',
+    { files: pluginWorkspace },
+  );
+  await git(workspace.path, 'init', '-q');
+  await git(workspace.path, 'add', '.');
+  await git(
+    workspace.path,
+    '-c',
+    'user.name=probe',
+    '-c',
+    'user.email=probe@localhost',
+    'commit',
+    '-q',
+    '--no-verify',
+    '-m',
+    'packages',
+  );
+  await git(workspace.path, 'rm', '-q', 'packages/queue/package.json');
+
+  // Act
+  const [outcome] = await preCommit(
+    { root: workspace.path, environment: process.env },
+    [new PackageGroup()],
+  );
+  assert.ok(outcome);
+
+  // Assert
+  assert.equal(outcome.kind, 'fail');
+  assert.match(outcome.message, /Remove.*: @x\/queue$/m);
+});
+
+test('the package-group step skips a commit that stages no package.json', async () => {
+  // Arrange
+  await using workspace = await new TemporaryFiles().directory(
+    'readme-table-',
+    { files: { ...pluginWorkspace, 'notes.txt': 'Not a package.' } },
+  );
+  await git(workspace.path, 'init', '-q');
+  await git(workspace.path, 'add', 'notes.txt');
+
+  // Act
+  const [outcome] = await preCommit(
+    { root: workspace.path, environment: process.env },
+    [new PackageGroup()],
+  );
+  assert.ok(outcome);
+
+  // Assert
+  assert.equal(outcome.kind, 'skip');
+});
+
+test('the check fails an index whose Nx plugin group does not name a package that is not private, and names it', async () => {
+  // Arrange
+  await using workspace = await new TemporaryFiles().directory(
+    'readme-table-',
+    {
+      files: {
+        ...pluginWorkspace,
+        'packages/rpc/package.json': JSON.stringify({
+          name: '@x/rpc',
+          description: 'Calls across a process.',
+        }),
+        'README.md': readme,
+        ...emptyInstall,
+      },
+    },
+  );
+  await git(workspace.path, 'init', '-q');
+  await git(workspace.path, 'add', '.');
+  assert.equal((await run('generate.ts', workspace.path)).exitCode, 0);
+  await git(workspace.path, 'add', 'README.md');
+
+  // Act
+  const { exitCode, stderr } = await run('check.ts', workspace.path);
+
+  // Assert
+  assert.equal(exitCode, 1);
+  assert.match(stderr, /Add: @x\/rpc$/m);
+  assert.doesNotMatch(stderr, /readme-table:generate/);
 });
