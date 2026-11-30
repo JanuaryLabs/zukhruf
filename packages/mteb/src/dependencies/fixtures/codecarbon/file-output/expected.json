@@ -38,12 +38,12 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ]
    ],
    "result": {
-    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1\n"
+    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1.0\n"
    }
   },
   {
@@ -83,12 +83,12 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "Y",
-      "pue": 1
+      "pue": 1.0
      }
     ]
    ],
    "result": {
-    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,1e+16,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,gcp,europe-west1,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,\"Intel(R) Xeon(R), \"\"Gold\"\"\",1,Apple M1,-73.5,45.5,16.0,machine,Y,1\n"
+    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,1e+16,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,gcp,europe-west1,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,\"Intel(R) Xeon(R), \"\"Gold\"\"\",1,Apple M1,-73.5,45.5,16.0,machine,Y,1.0\n"
    }
   },
   {
@@ -128,7 +128,7 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ],
     [
@@ -165,12 +165,12 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ]
    ],
    "result": {
-    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1\n2026-11-30T12:00:00,codecarbon,r2,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,3.0,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,4,Apple M1,,,,,16.0,machine,N,1\n"
+    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1.0\n2026-11-30T12:00:00,codecarbon,r2,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,3.0,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,4,Apple M1,,,,,16.0,machine,N,1.0\n"
    }
   },
   {
@@ -210,7 +210,7 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ],
     [
@@ -247,12 +247,12 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ]
    ],
    "result": {
-    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1\n2026-11-30T12:00:00,codecarbon,r2,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,1.0,,2.5,,16.0,machine,N,1\n"
+    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1.0\n2026-11-30T12:00:00,codecarbon,r2,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,1.0,,2.5,,16.0,machine,N,1.0\n"
    }
   },
   {
@@ -292,7 +292,7 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ],
     [
@@ -329,12 +329,12 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ]
    ],
    "result": {
-    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,2,,,,16.0,machine,N,1\n2026-11-30T12:00:00,codecarbon,r2,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1\n"
+    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,2,,,,16.0,machine,N,1.0\n2026-11-30T12:00:00,codecarbon,r2,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1.0\n"
    }
   },
   {
@@ -378,12 +378,12 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ]
    ],
    "result": {
-    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1\n",
+    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1.0\n",
     "emissions.csv.bak": "old\n",
     "emissions.csv_0.bak": "timestamp,emissions\nx,1\n"
    }
@@ -428,7 +428,7 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ]
    ],
@@ -478,12 +478,12 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ]
    ],
    "result": {
-    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-01-01T00:00:00,2.1,7,,1000.0,0.5,,,,,,,,,,,True,,,,,,1,\"a,b\",,,,,,,N,1\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1\n"
+    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-01-01T00:00:00,2.1,7,,1000.0,0.5,,,,,,,,,,,True,,,,,,1,\"a,b\",,,,,,,N,1.0\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1.0\n"
    }
   },
   {
@@ -523,7 +523,7 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ],
     [
@@ -560,12 +560,12 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ]
    ],
    "result": {
-    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1\n2026-11-30T12:00:00,codecarbon,r2,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1\n"
+    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1.0\n2026-11-30T12:00:00,codecarbon,r2,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1.0\n"
    }
   },
   {
@@ -605,7 +605,7 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ],
     [
@@ -642,14 +642,14 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ]
    ],
    "error": "InvalidIndexError",
    "message": ".at-based indexing can only have scalar indexers; use .loc instead",
    "result": {
-    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1\n"
+    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1.0\n"
    }
   },
   {
@@ -689,7 +689,7 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ],
     [
@@ -726,7 +726,7 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ],
     [
@@ -763,12 +763,12 @@
       "ram_total_size": 16.0,
       "tracking_mode": "machine",
       "on_cloud": "N",
-      "pue": 1
+      "pue": 1.0
      }
     ]
    ],
    "result": {
-    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,99.0,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1\n"
+    "emissions.csv": "timestamp,project_name,run_id,experiment_id,duration,emissions,emissions_rate,cpu_power,gpu_power,ram_power,cpu_energy,gpu_energy,ram_energy,energy_consumed,country_name,country_iso_code,region,cloud_provider,cloud_region,os,python_version,codecarbon_version,cpu_count,cpu_model,gpu_count,gpu_model,longitude,latitude,ram_total_size,tracking_mode,on_cloud,pue\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1.0\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,12.5,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1.0\n2026-11-30T12:00:00,codecarbon,0b4c6f0e-6a55-4d4b-9a51-3a1f0c1d2e3f,5b0fa12a-3dd7-45bb-9766-cc326314d9f1,99.0,1.2345678901234568e-05,9.876543209876544e-07,42.5,0.0,6.0,0.30000000000000004,0.0,0.3333333333333333,1e-20,Canada,CAN,quebec,,,macOS-15.1-arm64-arm-64bit,3.12.9,2.8.4,8,Apple M1,,,,,16.0,machine,N,1.0\n"
    }
   }
  ]

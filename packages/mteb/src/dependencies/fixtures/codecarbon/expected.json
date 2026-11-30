@@ -29995,5 +29995,1130 @@
    "nan",
    "nan"
   ]
+ ],
+ "rapl_power": [
+  2.5000020000000003,
+  0.10000007999999967,
+  0.8288506630538262,
+  0.4000003199999999,
+  0.0,
+  65532.66337108876,
+  2.0000015999999994e-06,
+  262143.53856366302
+ ],
+ "ram_power": [
+  [
+   48.0,
+   0.018000000000000002
+  ],
+  [
+   16.0,
+   0.006
+  ],
+  [
+   7.6,
+   0.0028499999999999997
+  ],
+  [
+   0.0,
+   0.0
+  ],
+  [
+   0.3333333333333333,
+   0.000125
+  ]
+ ],
+ "geojs": [
+  [
+   {
+    "country_code3": "fra",
+    "country": "France",
+    "region": "Île-de-France",
+    "latitude": "48.8582",
+    "longitude": "2.3387",
+    "country_code": "fr"
+   },
+   {
+    "value": {
+     "country_iso_code": "FRA",
+     "country_name": "France",
+     "region": "île-de-france",
+     "latitude": 48.8582,
+     "longitude": 2.3387,
+     "country_2letter_iso_code": "FR"
+    }
+   }
+  ],
+  [
+   {
+    "country_code3": "USA",
+    "country": "United States",
+    "region": "New York",
+    "latitude": 40.7,
+    "longitude": -74.0,
+    "country_code": "US"
+   },
+   {
+    "value": {
+     "country_iso_code": "USA",
+     "country_name": "United States",
+     "region": "new york",
+     "latitude": 40.7,
+     "longitude": -74.0,
+     "country_2letter_iso_code": "US"
+    }
+   }
+  ],
+  [
+   {
+    "country_code3": "JOR",
+    "country": "Jordan",
+    "latitude": "31.95",
+    "longitude": "35.93",
+    "country_code": ""
+   },
+   {
+    "value": {
+     "country_iso_code": "JOR",
+     "country_name": "Jordan",
+     "region": "",
+     "latitude": 31.95,
+     "longitude": 35.93,
+     "country_2letter_iso_code": null
+    }
+   }
+  ],
+  [
+   {
+    "country_code3": "CAN",
+    "country": "Canada",
+    "region": "Quebec",
+    "latitude": 46,
+    "longitude": -71
+   },
+   {
+    "value": {
+     "country_iso_code": "CAN",
+     "country_name": "Canada",
+     "region": "quebec",
+     "latitude": 46.0,
+     "longitude": -71.0,
+     "country_2letter_iso_code": null
+    }
+   }
+  ],
+  [
+   {
+    "country": "France",
+    "region": "x",
+    "latitude": "1",
+    "longitude": "2"
+   },
+   {
+    "backup": {
+     "country_iso_code": "CAN",
+     "country_name": "Canada",
+     "region": "quebec",
+     "latitude": 46.8,
+     "longitude": -71.2,
+     "country_2letter_iso_code": "CA"
+    }
+   }
+  ],
+  [
+   {
+    "country_code3": "FRA",
+    "region": "x",
+    "latitude": "1",
+    "longitude": "2"
+   },
+   {
+    "backup": {
+     "country_iso_code": "CAN",
+     "country_name": "Canada",
+     "region": "quebec",
+     "latitude": 46.8,
+     "longitude": -71.2,
+     "country_2letter_iso_code": "CA"
+    }
+   }
+  ],
+  [
+   {
+    "country_code3": "FRA",
+    "country": "France",
+    "region": "x",
+    "latitude": "north",
+    "longitude": "2"
+   },
+   {
+    "backup": {
+     "country_iso_code": "CAN",
+     "country_name": "Canada",
+     "region": "quebec",
+     "latitude": 46.8,
+     "longitude": -71.2,
+     "country_2letter_iso_code": "CA"
+    }
+   }
+  ],
+  [
+   {
+    "country_code3": "FRA",
+    "country": "France",
+    "region": "x",
+    "longitude": "2"
+   },
+   {
+    "backup": {
+     "country_iso_code": "CAN",
+     "country_name": "Canada",
+     "region": "quebec",
+     "latitude": 46.8,
+     "longitude": -71.2,
+     "country_2letter_iso_code": "CA"
+    }
+   }
+  ],
+  [
+   {
+    "country_code3": 7,
+    "country": "France",
+    "region": "x",
+    "latitude": "1",
+    "longitude": "2"
+   },
+   {
+    "backup": {
+     "country_iso_code": "CAN",
+     "country_name": "Canada",
+     "region": "quebec",
+     "latitude": 46.8,
+     "longitude": -71.2,
+     "country_2letter_iso_code": "CA"
+    }
+   }
+  ],
+  [
+   [],
+   {
+    "backup": {
+     "country_iso_code": "CAN",
+     "country_name": "Canada",
+     "region": "quebec",
+     "latitude": 46.8,
+     "longitude": -71.2,
+     "country_2letter_iso_code": "CA"
+    }
+   }
+  ]
+ ],
+ "cloud_geography": [
+  [
+   "africa-south1",
+   {
+    "value": {
+     "country_name": "South Africa",
+     "country_iso_code": "ZAF",
+     "region": null
+    }
+   }
+  ],
+  [
+   "asia-east1",
+   {
+    "value": {
+     "country_name": "Taiwan",
+     "country_iso_code": "TWN",
+     "region": null
+    }
+   }
+  ],
+  [
+   "asia-east2",
+   {
+    "value": {
+     "country_name": "China",
+     "country_iso_code": "CHN",
+     "region": null
+    }
+   }
+  ],
+  [
+   "asia-northeast1",
+   {
+    "value": {
+     "country_name": "Japan",
+     "country_iso_code": "JPN",
+     "region": null
+    }
+   }
+  ],
+  [
+   "asia-northeast2",
+   {
+    "value": {
+     "country_name": "Japan",
+     "country_iso_code": "JPN",
+     "region": null
+    }
+   }
+  ],
+  [
+   "asia-northeast3",
+   {
+    "value": {
+     "country_name": "Korea",
+     "country_iso_code": "KOR",
+     "region": "South Korea"
+    }
+   }
+  ],
+  [
+   "asia-south1",
+   {
+    "value": {
+     "country_name": "India",
+     "country_iso_code": "IND",
+     "region": null
+    }
+   }
+  ],
+  [
+   "asia-south2",
+   {
+    "value": {
+     "country_name": "India",
+     "country_iso_code": "IND",
+     "region": null
+    }
+   }
+  ],
+  [
+   "asia-southeast1",
+   {
+    "value": {
+     "country_name": "Singapore",
+     "country_iso_code": "SGP",
+     "region": null
+    }
+   }
+  ],
+  [
+   "asia-southeast2",
+   {
+    "value": {
+     "country_name": "Indonesia",
+     "country_iso_code": "IDN",
+     "region": null
+    }
+   }
+  ],
+  [
+   "australia-southeast1",
+   {
+    "value": {
+     "country_name": "Australia",
+     "country_iso_code": "AUS",
+     "region": null
+    }
+   }
+  ],
+  [
+   "australia-southeast2",
+   {
+    "value": {
+     "country_name": "Australia",
+     "country_iso_code": "AUS",
+     "region": null
+    }
+   }
+  ],
+  [
+   "europe-central2",
+   {
+    "value": {
+     "country_name": "Poland",
+     "country_iso_code": "POL",
+     "region": null
+    }
+   }
+  ],
+  [
+   "europe-north1",
+   {
+    "value": {
+     "country_name": "Finland",
+     "country_iso_code": "FIN",
+     "region": null
+    }
+   }
+  ],
+  [
+   "europe-southwest1",
+   {
+    "value": {
+     "country_name": "Spain",
+     "country_iso_code": "ESP",
+     "region": null
+    }
+   }
+  ],
+  [
+   "europe-west1",
+   {
+    "value": {
+     "country_name": "Belgium",
+     "country_iso_code": "BEL",
+     "region": null
+    }
+   }
+  ],
+  [
+   "europe-west2",
+   {
+    "value": {
+     "country_name": "United Kingdom",
+     "country_iso_code": "GBR",
+     "region": "England"
+    }
+   }
+  ],
+  [
+   "europe-west3",
+   {
+    "value": {
+     "country_name": "Germany",
+     "country_iso_code": "DEU",
+     "region": null
+    }
+   }
+  ],
+  [
+   "europe-west4",
+   {
+    "value": {
+     "country_name": "Netherlands",
+     "country_iso_code": "NLD",
+     "region": null
+    }
+   }
+  ],
+  [
+   "europe-west6",
+   {
+    "value": {
+     "country_name": "Switzerland",
+     "country_iso_code": "CHE",
+     "region": null
+    }
+   }
+  ],
+  [
+   "europe-west8",
+   {
+    "value": {
+     "country_name": "Italy",
+     "country_iso_code": "ITA",
+     "region": null
+    }
+   }
+  ],
+  [
+   "europe-west9",
+   {
+    "value": {
+     "country_name": "France",
+     "country_iso_code": "FRA",
+     "region": null
+    }
+   }
+  ],
+  [
+   "europe-west10",
+   {
+    "value": {
+     "country_name": "Germany",
+     "country_iso_code": "DEU",
+     "region": null
+    }
+   }
+  ],
+  [
+   "europe-west12",
+   {
+    "value": {
+     "country_name": "Italy",
+     "country_iso_code": "ITA",
+     "region": null
+    }
+   }
+  ],
+  [
+   "me-cenrtal1",
+   {
+    "value": {
+     "country_name": "Qatar",
+     "country_iso_code": "QAT",
+     "region": null
+    }
+   }
+  ],
+  [
+   "me-central2",
+   {
+    "value": {
+     "country_name": "Saudi Arabia",
+     "country_iso_code": "SAU",
+     "region": null
+    }
+   }
+  ],
+  [
+   "me-west1",
+   {
+    "value": {
+     "country_name": "Israel",
+     "country_iso_code": "ISR",
+     "region": null
+    }
+   }
+  ],
+  [
+   "northamerica-northeast1",
+   {
+    "value": {
+     "country_name": "Canada",
+     "country_iso_code": "CAN",
+     "region": "Quebec"
+    }
+   }
+  ],
+  [
+   "northamerica-northeast2",
+   {
+    "value": {
+     "country_name": "Canada",
+     "country_iso_code": "CAN",
+     "region": null
+    }
+   }
+  ],
+  [
+   "southamerica-east1",
+   {
+    "value": {
+     "country_name": "Brazil",
+     "country_iso_code": "BRA",
+     "region": null
+    }
+   }
+  ],
+  [
+   "southamerica-west1",
+   {
+    "value": {
+     "country_name": "Chile",
+     "country_iso_code": "CHL",
+     "region": null
+    }
+   }
+  ],
+  [
+   "us-central1",
+   {
+    "value": {
+     "country_name": "USA",
+     "country_iso_code": "USA",
+     "region": "Iowa"
+    }
+   }
+  ],
+  [
+   "us-east1",
+   {
+    "value": {
+     "country_name": "USA",
+     "country_iso_code": "USA",
+     "region": "South Carolina"
+    }
+   }
+  ],
+  [
+   "us-east4",
+   {
+    "value": {
+     "country_name": "USA",
+     "country_iso_code": "USA",
+     "region": "Northern Virginia"
+    }
+   }
+  ],
+  [
+   "us-east5",
+   {
+    "value": {
+     "country_name": "USA",
+     "country_iso_code": "USA",
+     "region": null
+    }
+   }
+  ],
+  [
+   "us-south1",
+   {
+    "value": {
+     "country_name": "USA",
+     "country_iso_code": "USA",
+     "region": null
+    }
+   }
+  ],
+  [
+   "us-west1",
+   {
+    "value": {
+     "country_name": "USA",
+     "country_iso_code": "USA",
+     "region": "Oregon"
+    }
+   }
+  ],
+  [
+   "us-west2",
+   {
+    "value": {
+     "country_name": "USA",
+     "country_iso_code": "USA",
+     "region": "California"
+    }
+   }
+  ],
+  [
+   "us-west3",
+   {
+    "value": {
+     "country_name": "USA",
+     "country_iso_code": "USA",
+     "region": "Utah"
+    }
+   }
+  ],
+  [
+   "us-west4",
+   {
+    "value": {
+     "country_name": "USA",
+     "country_iso_code": "USA",
+     "region": "Nevada"
+    }
+   }
+  ],
+  [
+   "mars-north1",
+   {
+    "error": "ValueError",
+    "message": "Unable to find country name for cloud_provider=gcp, cloud_region=mars-north1"
+   }
+  ]
+ ],
+ "platforms": [
+  [
+   [
+    "Darwin",
+    "27.2.0",
+    "arm64",
+    "arm",
+    "27.2",
+    ""
+   ],
+   "macOS-27.2-arm64-arm-64bit"
+  ],
+  [
+   [
+    "Darwin",
+    "24.6.0",
+    "x86_64",
+    "i386",
+    "15.6.1",
+    ""
+   ],
+   "macOS-15.6.1-x86_64-i386-64bit"
+  ],
+  [
+   [
+    "Darwin",
+    "24.6.0",
+    "arm64",
+    "arm",
+    "",
+    ""
+   ],
+   "Darwin-24.6.0-arm64-arm-64bit"
+  ],
+  [
+   [
+    "Linux",
+    "6.8.0-49-generic",
+    "x86_64",
+    "x86_64",
+    "",
+    "glibc2.39"
+   ],
+   "Linux-6.8.0-49-generic-x86_64-with-glibc2.39"
+  ],
+  [
+   [
+    "Linux",
+    "6.10.14-linuxkit",
+    "aarch64",
+    "unknown",
+    "",
+    "glibc2.36"
+   ],
+   "Linux-6.10.14-linuxkit-aarch64-with-glibc2.36"
+  ],
+  [
+   [
+    "Linux",
+    "5.15.0",
+    "x86_64",
+    "",
+    "",
+    ""
+   ],
+   "Linux-5.15.0-x86_64-with"
+  ],
+  [
+   [
+    "FreeBSD",
+    "14.1-RELEASE",
+    "amd64",
+    "amd64",
+    "",
+    ""
+   ],
+   "FreeBSD-14.1-RELEASE-amd64-64bit"
+  ],
+  [
+   [
+    "Linux",
+    "6.1 (custom)",
+    "x86_64",
+    "AMD Ryzen: 9",
+    "",
+    "glibc2.31"
+   ],
+   "Linux-6.1_-custom-x86_64-AMD_Ryzen-_9-with-glibc2.31"
+  ]
+ ],
+ "emissions_data": [
+  [
+   {
+    "now": [
+     2026,
+     11,
+     30,
+     19,
+     5,
+     7
+    ],
+    "start": 100.0,
+    "perf": 1342.5,
+    "project": "codecarbon",
+    "run_id": "6f1c2b9a-0000-4000-8000-000000000001",
+    "experiment_id": "5b0fa12a-3dd7-45bb-9766-cc326314d9f1",
+    "totals": {
+     "energy": 0.0123456789,
+     "cpu_energy": 0.0071,
+     "gpu_energy": 0.0,
+     "ram_energy": 0.0052456789,
+     "cpu_power": 0.0425,
+     "gpu_power": 0.0,
+     "ram_power": 0.018
+    },
+    "geo": {
+     "country_iso_code": "FRA",
+     "country_name": "France",
+     "region": "île-de-france",
+     "latitude": 48.8582,
+     "longitude": 2.3387,
+     "country_2letter_iso_code": "FR"
+    },
+    "cloud": null,
+    "conf": {
+     "os": "macOS-27.2-arm64-arm-64bit",
+     "python_version": "26.0.0",
+     "codecarbon_version": "2.8.4",
+     "cpu_count": 14,
+     "cpu_model": "Apple M4 Pro",
+     "gpu_count": null,
+     "gpu_model": null,
+     "ram_total_size": 48.0,
+     "tracking_mode": "machine"
+    }
+   },
+   {
+    "value": {
+     "timestamp": "2026-11-30T19:05:07",
+     "project_name": "codecarbon",
+     "run_id": "6f1c2b9a-0000-4000-8000-000000000001",
+     "experiment_id": "5b0fa12a-3dd7-45bb-9766-cc326314d9f1",
+     "duration": 1242.5,
+     "emissions": 0.0006918394998771001,
+     "emissions_rate": 5.568124747501811e-07,
+     "cpu_power": 42.5,
+     "gpu_power": 0.0,
+     "ram_power": 18.0,
+     "cpu_energy": 0.0071,
+     "gpu_energy": 0.0,
+     "ram_energy": 0.0052456789,
+     "energy_consumed": 0.0123456789,
+     "country_name": "France",
+     "country_iso_code": "FRA",
+     "region": "île-de-france",
+     "cloud_provider": "",
+     "cloud_region": "",
+     "os": "macOS-27.2-arm64-arm-64bit",
+     "python_version": "26.0.0",
+     "codecarbon_version": "2.8.4",
+     "cpu_count": 14,
+     "cpu_model": "Apple M4 Pro",
+     "gpu_count": null,
+     "gpu_model": null,
+     "longitude": 2.3387,
+     "latitude": 48.8582,
+     "ram_total_size": 48.0,
+     "tracking_mode": "machine",
+     "on_cloud": "N",
+     "pue": 1.0
+    }
+   }
+  ],
+  [
+   {
+    "now": [
+     2027,
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "start": 0.25,
+    "perf": 15.75,
+    "project": "mteb",
+    "run_id": "eval-2026-11-30T19:05:07",
+    "experiment_id": "x",
+    "totals": {
+     "energy": 0.0123456789,
+     "cpu_energy": 0.0071,
+     "gpu_energy": 0.001,
+     "ram_energy": 0.0052456789,
+     "cpu_power": 0.0425,
+     "gpu_power": 0.0031,
+     "ram_power": 0.018
+    },
+    "geo": {
+     "country_iso_code": "USA",
+     "country_name": "United States",
+     "region": "new york",
+     "latitude": 40.7,
+     "longitude": -74.0,
+     "country_2letter_iso_code": null
+    },
+    "cloud": null,
+    "conf": {
+     "os": "macOS-27.2-arm64-arm-64bit",
+     "python_version": "26.0.0",
+     "codecarbon_version": "2.8.4",
+     "cpu_count": 14,
+     "cpu_model": "Apple M4 Pro",
+     "gpu_count": 1,
+     "gpu_model": "Apple M4 Pro",
+     "ram_total_size": 48.0,
+     "tracking_mode": "machine"
+    }
+   },
+   {
+    "value": {
+     "timestamp": "2027-01-02T03:04:05",
+     "project_name": "mteb",
+     "run_id": "eval-2026-11-30T19:05:07",
+     "experiment_id": "x",
+     "duration": 15.5,
+     "emissions": 0.002598468266815667,
+     "emissions_rate": 0.00016764311398810753,
+     "cpu_power": 42.5,
+     "gpu_power": 3.1,
+     "ram_power": 18.0,
+     "cpu_energy": 0.0071,
+     "gpu_energy": 0.001,
+     "ram_energy": 0.0052456789,
+     "energy_consumed": 0.0123456789,
+     "country_name": "United States",
+     "country_iso_code": "USA",
+     "region": "new york",
+     "cloud_provider": "",
+     "cloud_region": "",
+     "os": "macOS-27.2-arm64-arm-64bit",
+     "python_version": "26.0.0",
+     "codecarbon_version": "2.8.4",
+     "cpu_count": 14,
+     "cpu_model": "Apple M4 Pro",
+     "gpu_count": 1,
+     "gpu_model": "Apple M4 Pro",
+     "longitude": -74.0,
+     "latitude": 40.7,
+     "ram_total_size": 48.0,
+     "tracking_mode": "machine",
+     "on_cloud": "N",
+     "pue": 1.0
+    }
+   }
+  ],
+  [
+   {
+    "now": [
+     2026,
+     6,
+     1,
+     0,
+     0,
+     0
+    ],
+    "start": 10.0,
+    "perf": 70.0,
+    "project": "codecarbon",
+    "run_id": "r",
+    "experiment_id": "e",
+    "totals": {
+     "energy": 0.0123456789,
+     "cpu_energy": 0.0071,
+     "gpu_energy": 0.0,
+     "ram_energy": 0.0052456789,
+     "cpu_power": 0.0425,
+     "gpu_power": 0.0,
+     "ram_power": 0.018
+    },
+    "geo": null,
+    "cloud": "europe-west2",
+    "conf": {
+     "os": "Linux-6.8.0-x86_64-with-glibc2.39",
+     "python_version": "26.0.0",
+     "codecarbon_version": "2.8.4",
+     "cpu_count": 8,
+     "cpu_model": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+     "gpu_count": null,
+     "gpu_model": null,
+     "ram_total_size": 31.35,
+     "tracking_mode": "machine"
+    }
+   },
+   {
+    "value": {
+     "timestamp": "2026-06-01T00:00:00",
+     "project_name": "codecarbon",
+     "run_id": "r",
+     "experiment_id": "e",
+     "duration": 60.0,
+     "emissions": 0.0016790123304000002,
+     "emissions_rate": 2.7983538840000003e-05,
+     "cpu_power": 42.5,
+     "gpu_power": 0.0,
+     "ram_power": 18.0,
+     "cpu_energy": 0.0071,
+     "gpu_energy": 0.0,
+     "ram_energy": 0.0052456789,
+     "energy_consumed": 0.0123456789,
+     "country_name": "United Kingdom",
+     "country_iso_code": "GBR",
+     "region": "England",
+     "cloud_provider": "gcp",
+     "cloud_region": "europe-west2",
+     "os": "Linux-6.8.0-x86_64-with-glibc2.39",
+     "python_version": "26.0.0",
+     "codecarbon_version": "2.8.4",
+     "cpu_count": 8,
+     "cpu_model": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+     "gpu_count": null,
+     "gpu_model": null,
+     "longitude": null,
+     "latitude": null,
+     "ram_total_size": 31.35,
+     "tracking_mode": "machine",
+     "on_cloud": "Y",
+     "pue": 1.0
+    }
+   }
+  ],
+  [
+   {
+    "now": [
+     2026,
+     6,
+     1,
+     0,
+     0,
+     0
+    ],
+    "start": 10.0,
+    "perf": 70.0,
+    "project": "codecarbon",
+    "run_id": "r",
+    "experiment_id": "e",
+    "totals": {
+     "energy": 0.0123456789,
+     "cpu_energy": 0.0071,
+     "gpu_energy": 0.0,
+     "ram_energy": 0.0052456789,
+     "cpu_power": 0.0425,
+     "gpu_power": 0.0,
+     "ram_power": 0.018
+    },
+    "geo": null,
+    "cloud": "us-central1",
+    "conf": {
+     "os": "macOS-27.2-arm64-arm-64bit",
+     "python_version": "26.0.0",
+     "codecarbon_version": "2.8.4",
+     "cpu_count": 14,
+     "cpu_model": "Apple M4 Pro",
+     "gpu_count": null,
+     "gpu_model": null,
+     "ram_total_size": 48.0,
+     "tracking_mode": "machine"
+    }
+   },
+   {
+    "value": {
+     "timestamp": "2026-06-01T00:00:00",
+     "project_name": "codecarbon",
+     "run_id": "r",
+     "experiment_id": "e",
+     "duration": 60.0,
+     "emissions": 0.005308641927,
+     "emissions_rate": 8.847736545e-05,
+     "cpu_power": 42.5,
+     "gpu_power": 0.0,
+     "ram_power": 18.0,
+     "cpu_energy": 0.0071,
+     "gpu_energy": 0.0,
+     "ram_energy": 0.0052456789,
+     "energy_consumed": 0.0123456789,
+     "country_name": "USA",
+     "country_iso_code": "USA",
+     "region": "Iowa",
+     "cloud_provider": "gcp",
+     "cloud_region": "us-central1",
+     "os": "macOS-27.2-arm64-arm-64bit",
+     "python_version": "26.0.0",
+     "codecarbon_version": "2.8.4",
+     "cpu_count": 14,
+     "cpu_model": "Apple M4 Pro",
+     "gpu_count": null,
+     "gpu_model": null,
+     "longitude": null,
+     "latitude": null,
+     "ram_total_size": 48.0,
+     "tracking_mode": "machine",
+     "on_cloud": "Y",
+     "pue": 1.0
+    }
+   }
+  ],
+  [
+   {
+    "now": [
+     2026,
+     6,
+     1,
+     0,
+     0,
+     0
+    ],
+    "start": 10.0,
+    "perf": 10.0,
+    "project": "codecarbon",
+    "run_id": "r",
+    "experiment_id": "e",
+    "totals": {
+     "energy": 0.0123456789,
+     "cpu_energy": 0.0071,
+     "gpu_energy": 0.0,
+     "ram_energy": 0.0052456789,
+     "cpu_power": 0.0425,
+     "gpu_power": 0.0,
+     "ram_power": 0.018
+    },
+    "geo": {
+     "country_iso_code": "FRA",
+     "country_name": "France",
+     "region": "île-de-france",
+     "latitude": 48.8582,
+     "longitude": 2.3387,
+     "country_2letter_iso_code": "FR"
+    },
+    "cloud": null,
+    "conf": {
+     "os": "macOS-27.2-arm64-arm-64bit",
+     "python_version": "26.0.0",
+     "codecarbon_version": "2.8.4",
+     "cpu_count": 14,
+     "cpu_model": "Apple M4 Pro",
+     "gpu_count": null,
+     "gpu_model": null,
+     "ram_total_size": 48.0,
+     "tracking_mode": "machine"
+    }
+   },
+   {
+    "error": "ZeroDivisionError",
+    "message": "float division by zero"
+   }
+  ],
+  [
+   {
+    "now": [
+     2026,
+     6,
+     1,
+     0,
+     0,
+     0
+    ],
+    "start": 10.0,
+    "perf": 70.0,
+    "project": "codecarbon",
+    "run_id": "r",
+    "experiment_id": "e",
+    "totals": {
+     "energy": 0.0123456789,
+     "cpu_energy": 0.0071,
+     "gpu_energy": 0.0,
+     "ram_energy": 0.0052456789,
+     "cpu_power": 0.0425,
+     "gpu_power": 0.0,
+     "ram_power": 0.018
+    },
+    "geo": null,
+    "cloud": "mars-north1",
+    "conf": {
+     "os": "macOS-27.2-arm64-arm-64bit",
+     "python_version": "26.0.0",
+     "codecarbon_version": "2.8.4",
+     "cpu_count": 14,
+     "cpu_model": "Apple M4 Pro",
+     "gpu_count": null,
+     "gpu_model": null,
+     "ram_total_size": 48.0,
+     "tracking_mode": "machine"
+    }
+   },
+   {
+    "error": "ValueError",
+    "message": "Unable to find country name for cloud_provider=gcp, cloud_region=mars-north1"
+   }
+  ]
  ]
 }
