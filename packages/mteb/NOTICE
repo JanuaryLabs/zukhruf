@@ -13,36 +13,20 @@ It also ports the semantics of parts of these dependencies of MTEB:
   Van Gysel, MIT License, and the trec_eval measures that it binds
   (https://github.com/usnistgov/trec_eval).
 - NumPy 2.5.4 (sum, mean, standard deviation, add.reduceat, stable argsort,
-  linspace, corrcoef, quantile, the sum of float32 values, the mean of
-  float32 values and along an axis, and the file layout of a float32
-  np.memmap), Copyright (c) NumPy Developers, BSD 3-Clause License. The
+  linspace, quantile, the sum of float32 values, and the file layout of a
+  float32 np.memmap), Copyright (c) NumPy Developers, BSD 3-Clause License. The
   generators of numpy.random are the dependency @zukhruf/random, and the
   package does not include their code. The pairwise summation of float64 values
   is the npm dependency @stdlib/blas-ext-base-gsumpw, and the pairwise
   summation of float32 values is the npm dependency
   @stdlib/blas-ext-base-ssumpw, Copyright (c) The Stdlib Authors, Apache
   License 2.0. The package does not include their code.
-- scikit-learn 1.9.1 (sklearn.metrics.auc and average_precision_score,
-  paired_cosine_distances, paired_euclidean_distances,
-  paired_manhattan_distances, normalize, row_norms, v_measure_score,
-  adjusted_mutual_info_score, MiniBatchKMeans, accuracy_score, f1_score,
-  precision_score, recall_score, LogisticRegression with the lbfgs solver,
-  KNeighborsClassifier, MultiLabelBinarizer,
-  label_ranking_average_precision_score, LinearRegression,
-  mean_squared_error, mean_absolute_error and r2_score), Copyright (c) scikit-learn
+- scikit-learn 1.9.1 (sklearn.metrics.auc), Copyright (c) scikit-learn
   developers, BSD 3-Clause License.
-- scikit-multilearn (the iterative stratification, which MTEB copies in
-  mteb/abstasks/_stratification.py), Copyright (c) Piotr Szymański and
-  contributors, BSD 2-Clause License.
-- SciPy 1.18.1 (scipy.stats.rankdata, pearsonr, spearmanr and kendalltau,
-  scipy.linalg.lstsq, and scipy.optimize.minimize with L-BFGS-B: lbfgsb.c,
-  the C port of L-BFGS-B 3.0 by Ciyou Zhu, Richard Byrd, Peihuang Lu and
-  Jorge Nocedal, with dcsrch and dcstep of MINPACK-2), Copyright (c)
-  2001-2002 Enthought, Inc. 2003, SciPy Developers, BSD 3-Clause License.
 - packaging 26.3 (packaging.version), Copyright (c) Donald Stufft and
   individual contributors, Apache License 2.0 or BSD 2-Clause License.
 - CPython 3.12 (the float sum, round, repr and format algorithms, the repr,
-  strip and splitlines of a str, and the order of a set of ints), Copyright
+  strip and splitlines of a str), Copyright
   (c) Python Software Foundation, PSF License Agreement.
 - bm25s 0.3.16 (tokenize, the stopword lists and the BM25 variants Robertson,
   Lucene, ATIRE, BM25L and BM25+), Copyright (c) 2024 Xing Han Lu, MIT License.
@@ -57,15 +41,13 @@ It also ports the semantics of parts of these dependencies of MTEB:
 - PyStemmer 3.1.0 (Stemmer.Stemmer and the names of its 36 algorithms),
   Copyright (c) 2006 Richard Boulton, MIT License.
 - pandas 3.1.0 (DataFrame, explode, pivot_table, the groupby mean, to_csv,
-  to_markdown, to_latex and qcut), Copyright (c) 2008-2011 AQR Capital Management,
+  to_markdown and to_latex), Copyright (c) 2008-2011 AQR Capital Management,
   LLC, Lambda Foundry, Inc. and PyData Development Team, and 2011-2026 Open
   source contributors, BSD 3-Clause License.
 - tabulate 0.10.0 (tabulate with the pipe format), Copyright (c) 2011-2020
   Sergey Astanin and contributors, MIT License.
-- datasets 5.1.0 (load_dataset of JSON and parquet files, rename_column,
-  from_dict, select and train_test_split with stratify_by_column of a
-  Dataset, and datasets/utils/stratify.py, which adapts the
-  StratifiedShuffleSplit of scikit-learn), Copyright 2020 The HuggingFace
+- datasets 5.1.0 (load_dataset of JSON and parquet files, and rename_column of
+  a Dataset), Copyright 2020 The HuggingFace
   Datasets Authors, Apache License 2.0.
 - huggingface_hub 2.3.0 (list_repo_tree) and 2.4.0 (hf_hub_download of a
   model file), Copyright 2020 The HuggingFace Team, Apache License 2.0.
@@ -81,20 +63,9 @@ It also ports the semantics of parts of these dependencies of MTEB:
 The npm dependency hyparquet (Hyperparam, MIT License) reads the parquet
 files. The package does not include its code.
 
-The npm dependency ml-matrix (mljs, MIT License) calculates the singular value
-decomposition of the least squares. The package does not include its code.
-
 The npm dependency heap (Xueqiao Xu, MIT License), a port of the heapq module
 of CPython, keeps the documents of a search. The package does not include its
 code.
-
-The npm dependency cephes (NearForm, BSD 3-Clause License, and the Cephes
-license of Stephen L. Moshier) gives scipy.special.gammaln: the lgam of Cephes,
-compiled to WebAssembly. The package does not include its code.
-
-The npm dependency python-random (Jake Writer, BSD 3-Clause License, and the
-PSF License of CPython) gives random.Random of CPython. The package does not
-include its code.
 
 The npm dependency rapidfuzz-js (MIT License) gives the fuzzy matching of
 codecarbon's TDP table. The package does not include its code.
