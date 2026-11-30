@@ -9,25 +9,20 @@ import {
   parseDocument,
 } from 'yaml';
 
+import {
+  nxCacheEnvironment as environment,
+  nxCacheInputs as inputs,
+  nxCacheEnvironmentComment,
+} from '../../generators/dokploy/files.ts';
+
 const ciYml = '.github/workflows/ci.yml';
 
 const setupWorkspace =
   /^JanuaryLabs\/zukhruf\/\.github\/actions\/setup-workspace@/;
 
-/** On a push to main the job reads the read-write token of the nx-cache environment, which only main may use. */
-const environment = {
-  name: "${{ github.event_name == 'push' && 'nx-cache' || '' }}",
-  deployment: false,
-};
-const environmentComment = [
-  ' On a push to main, the read-write token of the shared Nx cache, which only',
-  ' main may use. deployment: false reads its secret without a deployment record.',
-].join('\n');
-
-const inputs = {
-  'nx-cache-server': '${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}',
-  'nx-cache-token': '${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN }}',
-};
+const environmentComment = nxCacheEnvironmentComment
+  .map((line) => ` ${line}`)
+  .join('\n');
 
 /**
  * #6678: each job of ci.yml that sets up the workspace with zukhruf's
