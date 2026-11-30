@@ -84,6 +84,14 @@ _Avoid_: Internal queue, outbox
 The SQLite file that keeps the queues, the jobs and the schedules. A file that an earlier release made keeps its rows: `start()` makes it store the declared schema.
 _Avoid_: Database (also the `database` option), store, old file
 
+**Write unit**:
+One transaction or one statement of the engine that writes the queue file, and starts with no lock. A `SQLITE_BUSY` at its start means none of it ran, so it can run again (ADR 0009).
+_Avoid_: Write (a method can run several units), query, statement (a unit can hold many)
+
+**Lock wait**:
+The wait of a write unit for the write lock of another process, on the event loop between tries: with no limit for a job's write, 30 s for `locked()` work, and until `stop()` (ADR 0009).
+_Avoid_: Busy timeout (SQLite's own wait, which blocks the thread; the queue's connection has none), retry, lock timeout
+
 **Thread form**:
 `SqliteJobQueueThread`: the engine in a worker thread of its own, so its synchronous statements never block the host. Paper v2 of #4984 named the off-thread form of an engine after PGlite's `PGliteWorker`; this package says thread, since worker is a word of pg-boss here.
 _Avoid_: Worker (a polling loop of `work()`), off-thread queue, async queue

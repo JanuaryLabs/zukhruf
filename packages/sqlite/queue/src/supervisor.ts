@@ -11,6 +11,7 @@ import type { SuperviseIntervals } from './attorney.ts';
 import { ClaimTimer } from './claim-timer.ts';
 import { CurrentOperation } from './in-flight.ts';
 import { JobSettler } from './job-settler.ts';
+import { LockWait } from './lock-wait.ts';
 import { QueueStatsCache } from './queue-stats-cache.ts';
 import { Row } from './rows.ts';
 import { SqlValues } from './sql-values.ts';
@@ -30,11 +31,21 @@ const CHUNK = 100;
 
 // The supervisor before its first start, while it supervises a database, and
 // after a stop. A stopped supervisor keeps its database for a pass still in
-// flight.
+// flight. `lockWaits` gives the queue's abort of each wait for the lock of
+// another process (#4355).
 type SupervisorPhase =
   | { kind: 'unstarted' }
-  | { kind: 'supervising'; database: DatabaseSync; timer: ClaimTimer | null }
-  | { kind: 'stopped'; database: DatabaseSync };
+  | {
+      kind: 'supervising';
+      database: DatabaseSync;
+      lockWaits: () => AbortController;
+      timer: ClaimTimer | null;
+    }
+  | {
+      kind: 'stopped';
+      database: DatabaseSync;
+      lockWaits: () => AbortController;
+    };
 
 export type SupervisorConfig = SuperviseIntervals & {
   supervise: boolean | undefined;
@@ -81,7 +92,7 @@ export class Supervisor extends EventEmitter<
 
   // boss.js:147-156: started whether or not supervise is set, which only
   // decides whether the timer is armed.
-  start(database: DatabaseSync): void {
+  start(database: DatabaseSync, lockWaits: () => AbortController): void {
     if (this.#phase.kind === 'supervising') {
       return;
     }
@@ -90,7 +101,7 @@ export class Supervisor extends EventEmitter<
           this.#onSupervise(),
         )
       : null;
-    this.#phase = { kind: 'supervising', database, timer };
+    this.#phase = { kind: 'supervising', database, lockWaits, timer };
   }
 
   // boss.js:157-167, which polls its pass flag every 10 ms of real time.
@@ -100,7 +111,11 @@ export class Supervisor extends EventEmitter<
       return;
     }
     phase.timer?.stop();
-    this.#phase = { kind: 'stopped', database: phase.database };
+    this.#phase = {
+      kind: 'stopped',
+      database: phase.database,
+      lockWaits: phase.lockWaits,
+    };
     await Promise.allSettled([this.#pass.inFlight?.wait()]);
   }
 
@@ -258,12 +273,26 @@ export class Supervisor extends EventEmitter<
   }
 
   // A statement on the clock's now, run when issued and settled one counted
-  // turn later.
+  // turn later. Each pass is pg-boss's locked() work, which waits 30 s for
+  // its lock.
   #query<T>(statement: (db: DatabaseSync, now: Date) => T): Promise<T> {
-    return this.#activity.query(() => {
-      assert(this.#phase.kind !== 'unstarted', 'Database not opened.');
-      return statement(this.#phase.database, new Date(this.#clock.now()));
-    });
+    const now = new Date(this.#clock.now());
+    return LockWait.run(
+      this.#activity,
+      this.#lockWaits(),
+      () =>
+        this.#activity.query(() => {
+          assert(this.#phase.kind !== 'unstarted', 'Database not opened.');
+          return statement(this.#phase.database, now);
+        }),
+      LockWait.lockedTimeout,
+    );
+  }
+
+  #lockWaits(): AbortController {
+    return this.#phase.kind === 'unstarted'
+      ? LockWait.none
+      : this.#phase.lockWaits();
   }
 
   // getQueues (plans.js:1615-1668) orders the queues by name (12.38.0),

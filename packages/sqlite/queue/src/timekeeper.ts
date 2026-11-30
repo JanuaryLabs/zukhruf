@@ -20,6 +20,7 @@ import { transaction } from '@zukhruf/sqlite-transaction';
 import type { Activity } from './activity.ts';
 import { ClaimTimer } from './claim-timer.ts';
 import { CurrentOperation } from './in-flight.ts';
+import { LockWait } from './lock-wait.ts';
 import { NaiveTimestamp } from './naive-timestamp.ts';
 import { Recurrence } from './recurrence.ts';
 import { Row } from './rows.ts';
@@ -131,11 +132,17 @@ type SecondEntry = {
 // What a schedule sent every second owes now (timekeeper.js:831-857).
 type SecondSend = { entry: SecondEntry; occurrences: Date[]; through: number };
 
-// The timekeeper between start() and stop(), with the database it reads and
-// the timer of its passes.
+// The timekeeper between start() and stop(), with the database it reads, the
+// queue's abort of each wait for the lock of another process (#4355), and the
+// timer of its passes.
 type TimekeeperPhase =
   | { kind: 'stopped' }
-  | { kind: 'keeping'; database: DatabaseSync; timer: ClaimTimer };
+  | {
+      kind: 'keeping';
+      database: DatabaseSync;
+      lockWaits: () => AbortController;
+      timer: ClaimTimer;
+    };
 
 // pg-boss's Timekeeper (node_modules/pg-boss/dist/timekeeper.js) without the
 // clock-skew loop (SQLite's clock is the database clock), kind relabels and
@@ -241,7 +248,10 @@ export class Timekeeper extends EventEmitter<
 
   // timekeeper.js:391-416. The first pass runs on a real setImmediate, as
   // pg-boss's does, then every cronMonitorIntervalSeconds on the clock.
-  async start(database: DatabaseSync): Promise<void> {
+  async start(
+    database: DatabaseSync,
+    lockWaits: () => AbortController,
+  ): Promise<void> {
     if (this.#phase.kind === 'keeping') {
       return;
     }
@@ -263,6 +273,7 @@ export class Timekeeper extends EventEmitter<
     this.#phase = {
       kind: 'keeping',
       database,
+      lockWaits,
       timer: new ClaimTimer(
         this.#clock,
         this.#config.cronMonitorIntervalSeconds,
@@ -377,17 +388,23 @@ export class Timekeeper extends EventEmitter<
 
   async #cronPass(phase: {
     database: DatabaseSync;
+    lockWaits: () => AbortController;
     timer: ClaimTimer;
   }): Promise<void> {
     try {
-      const { priorCronOn, elapsed, claimed, claimedOn } =
-        await this.#activity.query(() =>
-          Timekeeper.#trySetCronTime(
-            phase.database,
-            this.#config.cronMonitorIntervalSeconds,
-            new Date(this.#clock.now()),
+      const now = new Date(this.#clock.now());
+      const { priorCronOn, elapsed, claimed, claimedOn } = await LockWait.run(
+        this.#activity,
+        phase.lockWaits(),
+        () =>
+          this.#activity.query(() =>
+            Timekeeper.#trySetCronTime(
+              phase.database,
+              this.#config.cronMonitorIntervalSeconds,
+              now,
+            ),
           ),
-        );
+      );
       if (claimed) {
         phase.timer.anchor();
       } else {
