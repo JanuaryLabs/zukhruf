@@ -41,7 +41,7 @@ A file whose name ends with `.test.ts`, `.test.mts`, `.test.cts`, `.test.js` or 
 _Avoid_: Spec file, test suite
 
 **Test target**:
-The target `test` that the `test` area gives. It runs `node --test` in the project root. A project root gets it when it owns a test file, has no Vitest config, and is not the workspace root. It has no cache. The `timeout` and `flags` options of the plugin entry change it for each project. The `args` of one project change it for that project.
+The target `test` that the `test` area gives. It runs `node --test` in the project root. A project root gets it when it owns a test file, has no Vitest config, and is not the workspace root. It is cached, keyed by the files of the project and of its dependencies, the Node version, the platform, the CPU type and the Docker engine (ADR 0023). The `timeout` and `flags` options of the plugin entry change it for each project. The `args` of one project change it for that project.
 _Avoid_: Unit target, node test target, `test:node` (that is an old tag)
 
 **Test selection**:
@@ -49,7 +49,7 @@ The files that the test target runs, as the `--selection="<glob>"` words of its 
 _Avoid_: Test pattern (Node's default pattern is a different thing), filter
 
 **Docker test**:
-A test that starts containers through `@zukhruf/testing`. Its project has the tag `test:docker`. Its test target also gets the global setup, `--test-force-exit` and `cache: false`.
+A test that starts containers through `@zukhruf/testing`. Its project has the tag `test:docker`. Its test target also gets the global setup and `--test-force-exit`, and it is cached like each other test target, with the Docker engine in its key.
 _Avoid_: Integration test (not all integration tests use Docker), container test
 
 **Global setup**:
