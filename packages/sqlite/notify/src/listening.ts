@@ -5,7 +5,12 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite';
 
 import { type Clock, delay } from '@zukhruf/async';
 import { PipeEndpoint, type PipeServer } from '@zukhruf/pipes';
-import { UnchangedJournal, open } from '@zukhruf/sqlite-open';
+import {
+  SQLITE_BUSY,
+  UnchangedJournal,
+  open,
+  sqliteResultCode,
+} from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 
 import { integer, text } from './columns.ts';
@@ -32,9 +37,6 @@ export interface ListeningOptions {
 // The backstop reads data_version once a second (ADR 0002), and writes the
 // position at most as often (ADR 0005).
 const BACKSTOP_INTERVAL = 1000;
-// SQLite's BUSY (5): another connection holds the write lock past the busy
-// timeout. A position write that meets it waits for the next backstop.
-const SQLITE_BUSY = 5;
 
 /** The connections that senders made to the listener's socket. Any byte that comes is a wake. */
 class Inbox extends EventEmitter<{ wake: [] }> {
@@ -267,7 +269,10 @@ export class Listening {
       this.#writePosition();
       this.#position = this.#last;
     } catch (error) {
-      if (!isBusy(error)) this.#options.fail(error);
+      // Another connection holds the write lock past the busy timeout: the
+      // position waits for the next backstop.
+      if (sqliteResultCode(error)?.code !== SQLITE_BUSY)
+        this.#options.fail(error);
     }
   }
 
@@ -318,9 +323,4 @@ async function closeSocket(server: PipeServer, inbox: Inbox): Promise<void> {
   const closed = server.close();
   inbox.destroy();
   await closed;
-}
-
-function isBusy(error: unknown): boolean {
-  const code = Reflect.get(Object(error), 'errcode');
-  return typeof code === 'number' && (code & 0xff) === SQLITE_BUSY;
 }
