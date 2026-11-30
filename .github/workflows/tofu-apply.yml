@@ -108,40 +108,23 @@ jobs:
 
       # The checkout is the commit that started the run, which a rerun keeps
       # and a run that waited in the queue started with. When main has moved
-      # past it with a change to the code, the run stops and a new run starts
-      # on main's head: applying the old commit would roll the change back, and
-      # its state can be older than main's, so the plan creates again what
-      # exists and the commit step loses the new state in a rebase conflict
-      # (ezzabuzaid/nx-cache Consumers run 46443662888, attempt 2; #6727).
-      # When main moved only by state commits (an added or changed *.tfstate
-      # or .terraform.lock.hcl, which is all the commit step below writes), the
-      # code is the run's own, so the run applies on main's head instead: its
-      # state is the newest, and a second root applied later in the same
-      # workflow reads the state that the first root's job committed (#6739).
-      # The trees are compared, not the commits between them, so the shallow
-      # fetch suffices. A deleted state file stops the run: applying without it
-      # creates everything again.
+      # past it, the state here can be older than main's: the plan creates
+      # again what exists, and the commit step loses the new state in a rebase
+      # conflict (ezzabuzaid/nx-cache Consumers run 46443662888, attempt 2). So
+      # the run stops, also when only an apply's state commit moved main, and a
+      # new run starts on main's head (#6727; Ezz kept this strict rule on
+      # 2026-11-30 over the state-only exception of 1f45ee7c, so a second root
+      # applied later in the same workflow stops too).
       - name: Stop when main moved past this run
         working-directory: ${{ github.workspace }}
         run: |
           git fetch --no-tags --depth=1 origin main
           run_commit=$(git rev-parse HEAD)
           main_commit=$(git rev-parse FETCH_HEAD)
-          if [ "$run_commit" = "$main_commit" ]; then
-            exit 0
-          fi
-          moved=$({
-            git diff --name-only --no-renames "$run_commit" "$main_commit" |
-              grep -Ev '(^|/)[^/]+\.tfstate$|(^|/)\.terraform\.lock\.hcl$' || true
-            git diff --name-only --no-renames --diff-filter=D "$run_commit" "$main_commit"
-          })
-          if [ -n "$moved" ]; then
-            echo "::error::main moved past this run ($run_commit, main at $main_commit) with changes besides state: start a new run on main."
-            printf '%s\n' "$moved"
+          if [ "$run_commit" != "$main_commit" ]; then
+            echo "::error::main moved past this run ($run_commit, main at $main_commit): start a new run on main."
             exit 1
           fi
-          echo "main moved past this run only by state commits; applying on main at $main_commit."
-          git checkout --quiet --detach "$main_commit"
 
       - uses: opentofu/setup-opentofu@v2
         with:
