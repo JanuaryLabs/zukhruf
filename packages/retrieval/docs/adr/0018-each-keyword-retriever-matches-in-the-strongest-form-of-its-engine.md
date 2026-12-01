@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-25 (backlog #5633, #5669).
 
+Reproduction (2026-12-01, #6818): the harness behind 'Measured' is committed as the recipe [beir-keyword](https://github.com/ezzabuzaid/mteb/tree/main/recipes/beir-keyword) of ezzabuzaid/mteb, which pins the MTEB copies of SciFact, NFCorpus and TREC-COVID and runs the shipped retrievers through promptfoo and `@zukhruf/evals/ranking`. It reproduces the SQLite rows and the Postgres SciFact and NFCorpus rows to 4 decimals; Postgres TREC-COVID varies from run to run (0.4234 to 0.4297, backlog #6840); the SQL Server rows came from SQL Server 2022 under amd64 emulation and are re-measured natively in #6819.
+
 Decision-makers: Ezz. He set the direction in #5633: "make the utmost use of each engine power instead of abstracting the functionality to support the lesser", and approved the paper of #5633 (`~/.agent-backlog/handoff/zukhruf-retrieval-matching/paper.md`). The leader tables and BEIR measurements of the paper decided the forms and defaults.
 
 Supersedes in part:
