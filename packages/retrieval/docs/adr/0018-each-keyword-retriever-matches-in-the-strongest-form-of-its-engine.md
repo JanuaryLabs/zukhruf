@@ -4,6 +4,8 @@ Status: Accepted 2026-11-25 (backlog #5633, #5669).
 
 Reproduction (2026-12-01, #6818): the harness behind 'Measured' is committed as the recipe [beir-keyword](https://github.com/ezzabuzaid/mteb/tree/main/recipes/beir-keyword) of ezzabuzaid/mteb, which pins the MTEB copies of SciFact, NFCorpus and TREC-COVID and runs the shipped retrievers through promptfoo and `@zukhruf/evals/ranking`. It reproduces the SQLite rows and the Postgres SciFact and NFCorpus rows to 4 decimals; Postgres TREC-COVID varies from run to run (0.4234 to 0.4297, backlog #6840); the SQL Server rows came from SQL Server 2022 under amd64 emulation and are re-measured natively in #6819.
 
+Native SQL Server (2026-12-01, #6819): the recipe on SQL Server 2025 RTM-CU11 (17.0.5065.9, Express, as the testing fixture sets MSSQL_PID), native amd64 on devbox, gives FREETEXTTABLE nDCG@10 / R@100 of 0.6870 / 0.9087 (SciFact), 0.3262 / 0.2424 (NFCorpus) and 0.5172 / 0.0982 (TREC-COVID), within 0.002 of the emulated 2022 rows and identical across repeats, so FREETEXT stays the default. The time inside the engine (sys.dm_exec_query_stats) is 8.6-8.9 / 15 ms median / p95 on SciFact, 3.0-3.5 / 7 ms on NFCorpus and 43 / 66-74 ms on TREC-COVID; the client times of that run are mostly the Tailscale hop from the Mac (SELECT 1 median 27-95 ms), so they are not engine cost. CONTAINSTABLE was not re-run natively.
+
 Decision-makers: Ezz. He set the direction in #5633: "make the utmost use of each engine power instead of abstracting the functionality to support the lesser", and approved the paper of #5633 (`~/.agent-backlog/handoff/zukhruf-retrieval-matching/paper.md`). The leader tables and BEIR measurements of the paper decided the forms and defaults.
 
 Supersedes in part:
