@@ -746,3 +746,144 @@ test('check does not wait while another transaction holds the lock of the packag
     holder.release();
   }
 });
+
+// The session a host writes over node-postgres with a driver that honors the
+// signal of each query: an aborted signal stops the query before the pool
+// gets it. It keeps the signal of each query and each statement it sent.
+const honoring = (pool: Pool, afterSent: (sql: string) => void = () => {}) => {
+  const signals: (AbortSignal | undefined)[] = [];
+  const sent: string[] = [];
+  const send =
+    (
+      run: (
+        sql: string,
+        parameters: unknown[],
+      ) => Promise<{ readonly rows: readonly Record<string, unknown>[] }>,
+    ): PostgresSession['query'] =>
+    async (sql, parameters, options) => {
+      signals.push(options?.signal);
+      options?.signal?.throwIfAborted();
+      sent.push(sql);
+      const { rows } = await run(sql, [...parameters]);
+      afterSent(sql);
+      return rows;
+    };
+  const session: PostgresSession = {
+    query: send((sql, parameters) => pool.query(sql, parameters)),
+    transaction: async (work) => {
+      const client = await pool.connect();
+      try {
+        sent.push('BEGIN');
+        await client.query('BEGIN');
+        const inner: PostgresSession = {
+          query: send((sql, parameters) => client.query(sql, parameters)),
+          transaction: async (nested) => nested(inner),
+        };
+        await work(inner);
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+  };
+  return { session, signals, sent };
+};
+
+void test.each(
+  [
+    [
+      'drift',
+      (
+        declaration: PostgresDeclaration,
+        on: PostgresSession,
+        signal: AbortSignal,
+      ) => declaration.drift(on, { signal }),
+    ],
+    [
+      'check',
+      (
+        declaration: PostgresDeclaration,
+        on: PostgresSession,
+        signal: AbortSignal,
+      ) => declaration.check(on, { signal }),
+    ],
+    [
+      'apply',
+      (
+        declaration: PostgresDeclaration,
+        on: PostgresSession,
+        signal: AbortSignal,
+      ) => declaration.apply(on, { rows: 'replace', signal }),
+    ],
+  ] as const,
+  ([name, run]) =>
+    test(`${name} with an aborted signal rejects with its reason and sends no statement`, async () => {
+      await using db = await database();
+      const pool = db.pool();
+      const host = honoring(pool);
+      const declaration = new PostgresDeclaration([
+        'CREATE TABLE public.runs (id int PRIMARY KEY)',
+      ]);
+      const reason = new Error('the host stops');
+
+      await assert.rejects(
+        run(declaration, host.session, AbortSignal.abort(reason)),
+        (error) => error === reason,
+      );
+
+      assert.deepEqual(host.sent, []);
+      assert.deepEqual(await relations(pool, 'public'), []);
+    }),
+);
+
+test('a signal that aborts while apply makes the objects rejects apply with its reason, and the transaction leaves nothing applied', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const controller = new AbortController();
+  const reason = new Error('the host stops');
+  const host = honoring(pool, (sql) => {
+    if (sql.startsWith('CREATE TABLE public.runs')) controller.abort(reason);
+  });
+  const declaration = new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY)',
+    'CREATE TABLE public.steps (id int PRIMARY KEY)',
+  ]);
+
+  await assert.rejects(
+    declaration.apply(host.session, {
+      rows: 'replace',
+      signal: controller.signal,
+    }),
+    (error) => error === reason,
+  );
+
+  assert.deepEqual(await relations(pool, 'public'), []);
+});
+
+test('drift, check and apply give their signal to each query they send: the apply of a new database, the apply that keeps the rows of a stale table, and the check after it', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const host = honoring(pool);
+  const { signal } = new AbortController();
+  const made = new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY)',
+    'CREATE INDEX runs_by_id ON public.runs (id)',
+    'CREATE VIEW public.run_ids AS SELECT id FROM public.runs',
+  ]);
+  const changed = new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY, name text)',
+    'CREATE INDEX runs_by_id ON public.runs (id)',
+    'CREATE VIEW public.run_ids AS SELECT id FROM public.runs',
+  ]);
+
+  await made.drift(host.session, { signal });
+  await made.apply(host.session, { rows: 'replace', signal });
+  await changed.apply(host.session, { rows: 'keep', signal });
+  await changed.check(host.session, { signal });
+
+  assert.ok(host.signals.length > 0);
+  assert.deepEqual(new Set(host.signals), new Set([signal]));
+});

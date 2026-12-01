@@ -106,7 +106,7 @@ SchemaDriftError: The database does not store the declaration as declared:
 Apply the declaration.
 ```
 
-A package calls `check` in its constructor or its `open`. It does not call `apply` ([ADR 0007](./docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md)).
+A package calls `check` in its constructor or its `open`, and gives it the signal of its `open`: `await check(session, { signal })`. It does not call `apply` ([ADR 0007](./docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md)).
 
 ## Apply a declaration
 
@@ -557,16 +557,17 @@ fits
 
 ## What each call does in the database
 
-| Call                                                  | What happens underneath                                                                                                                                                                                                                                       |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new SqliteDeclaration`                               | Runs each statement once in the dev database, and keeps the text that SQLite stores for each declared object.                                                                                                                                                 |
-| `new PostgresDeclaration`, `new SqlServerDeclaration` | Reads the kind and the qualified name of each statement from its head, and computes its checksum. Opens no connection.                                                                                                                                        |
-| SQLite `drift`, `check`                               | Reads `sqlite_schema` of the target.                                                                                                                                                                                                                          |
-| Postgres `drift`, `check`                             | One `SELECT` that joins the declared names and checksums (as parameters) to the catalog (`pg_class`, `pg_proc`, `pg_namespace`) and to the ledger. When the ledger table does not exist (`42P01`), one `SELECT` of the catalog.                               |
-| SQL Server `drift`, `check`                           | One `SELECT` that joins the declared names and checksums to `sys.objects`, `sys.indexes`, `sys.schemas`, `sys.sequences` and the ledger. When the ledger table does not exist (error 208), one `SELECT` of the catalog.                                       |
-| SQLite `apply`                                        | A savepoint in the caller's transaction, or its own `BEGIN IMMEDIATE`. The steps of sqlite-drift.                                                                                                                                                             |
-| Postgres `apply`                                      | `session.transaction`: `pg_advisory_xact_lock(<constant of the package>)`, the ledger read again, then `CREATE`, `DROP`, `ALTER … RENAME`, `INSERT … OVERRIDING SYSTEM VALUE SELECT`, `setval` and the ledger `INSERT … ON CONFLICT`.                         |
-| SQL Server `apply`                                    | `session.transaction` with `SET XACT_ABORT ON`: `sp_getapplock N'@zukhruf/schema-drift', 'Exclusive', @LockOwner = 'Transaction'`, the ledger read again, then `CREATE`, `DROP`, `sp_rename`, `SET IDENTITY_INSERT`, `sp_refreshview` and the ledger `MERGE`. |
+| Call                                                          | What happens underneath                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new SqliteDeclaration`                                       | Runs each statement once in the dev database, and keeps the text that SQLite stores for each declared object.                                                                                                                                                              |
+| `new PostgresDeclaration`, `new SqlServerDeclaration`         | Reads the kind and the qualified name of each statement from its head, and computes its checksum. Opens no connection.                                                                                                                                                     |
+| SQLite `drift`, `check`                                       | Reads `sqlite_schema` of the target.                                                                                                                                                                                                                                       |
+| Postgres `drift`, `check`                                     | One `SELECT` that joins the declared names and checksums (as parameters) to the catalog (`pg_class`, `pg_proc`, `pg_namespace`) and to the ledger. When the ledger table does not exist (`42P01`), one `SELECT` of the catalog.                                            |
+| SQL Server `drift`, `check`                                   | One `SELECT` that joins the declared names and checksums to `sys.objects`, `sys.indexes`, `sys.schemas`, `sys.sequences` and the ledger. When the ledger table does not exist (error 208), one `SELECT` of the catalog.                                                    |
+| SQLite `apply`                                                | A savepoint in the caller's transaction, or its own `BEGIN IMMEDIATE`. The steps of sqlite-drift.                                                                                                                                                                          |
+| Postgres `apply`                                              | `session.transaction`: `pg_advisory_xact_lock(<constant of the package>)`, the ledger read again, then `CREATE`, `DROP`, `ALTER … RENAME`, `INSERT … OVERRIDING SYSTEM VALUE SELECT`, `setval` and the ledger `INSERT … ON CONFLICT`.                                      |
+| SQL Server `apply`                                            | `session.transaction` with `SET XACT_ABORT ON`: `sp_getapplock N'@zukhruf/schema-drift', 'Exclusive', @LockOwner = 'Transaction'`, the ledger read again, then `CREATE`, `DROP`, `sp_rename`, `SET IDENTITY_INSERT`, `sp_refreshview` and the ledger `MERGE`.              |
+| `signal` of Postgres and SQL Server `drift`, `check`, `apply` | Goes to each `session.query` as its third argument, so the host's driver stops the query. `apply` with an aborted signal rejects with its reason before `session.transaction`. A signal that aborts during `apply` rejects the next query, and the transaction rolls back. |
 
 ## The ledger
 
@@ -752,13 +753,14 @@ export class PostgresDeclaration {
     statements: readonly string[],
     options?: { readonly ledgerSchema?: string },
   );
-  drift(session: PostgresSession): Promise<DriftReport>;
+  /** Each query gets the signal. */
+  drift(session: PostgresSession, options?: SignalOption): Promise<DriftReport>;
   /** Throws SchemaDriftError when the drift is not 'fits'. */
-  check(session: PostgresSession): Promise<void>;
-  /** The host chooses rows when it applies. It has no default. */
+  check(session: PostgresSession, options?: SignalOption): Promise<void>;
+  /** The host chooses rows when it applies. It has no default. An aborted signal rejects before the transaction begins. */
   apply(
     session: PostgresSession,
-    options: { readonly rows: Rows },
+    options: { readonly rows: Rows } & SignalOption,
   ): Promise<void>;
 }
 ```
@@ -791,13 +793,17 @@ export class SqlServerDeclaration {
     statements: readonly string[],
     options?: { readonly ledgerSchema?: string },
   );
-  drift(session: SqlServerSession): Promise<DriftReport>;
+  /** Each query gets the signal. */
+  drift(
+    session: SqlServerSession,
+    options?: SignalOption,
+  ): Promise<DriftReport>;
   /** Throws SchemaDriftError when the drift is not 'fits'. */
-  check(session: SqlServerSession): Promise<void>;
-  /** The host chooses rows when it applies. It has no default. */
+  check(session: SqlServerSession, options?: SignalOption): Promise<void>;
+  /** The host chooses rows when it applies. It has no default. An aborted signal rejects before the transaction begins. */
   apply(
     session: SqlServerSession,
-    options: { readonly rows: Rows },
+    options: { readonly rows: Rows } & SignalOption,
   ): Promise<void>;
 }
 ```

@@ -840,3 +840,148 @@ test('check does not wait while another transaction holds the lock of the packag
 
   await assert.rejects(declaration.check(session(checking)), SchemaDriftError);
 });
+
+// The session a host writes over mssql with a driver that honors the signal
+// of each query: an aborted signal stops the query before the pool gets it.
+// It keeps the signal of each query and each statement it sent.
+const honoring = (pool: Pool, afterSent: (sql: string) => void = () => {}) => {
+  const signals: (AbortSignal | undefined)[] = [];
+  const sent: string[] = [];
+  const send =
+    (request: () => ReturnType<Pool['request']>): SqlServerSession['query'] =>
+    async (sql, parameters, options) => {
+      signals.push(options?.signal);
+      options?.signal?.throwIfAborted();
+      sent.push(sql);
+      const query = request();
+      for (const [name, value] of Object.entries(parameters))
+        query.input(name, value);
+      const { recordset } = await query.query(sql);
+      afterSent(sql);
+      return recordset ?? [];
+    };
+  const session: SqlServerSession = {
+    query: send(() => pool.request()),
+    transaction: async (work) => {
+      const transaction = pool.transaction();
+      let aborted = false;
+      transaction.on('rollback', (byServer: boolean) => {
+        aborted = byServer;
+      });
+      sent.push('BEGIN TRANSACTION');
+      await transaction.begin();
+      try {
+        const inner: SqlServerSession = {
+          query: send(() => transaction.request()),
+          transaction: async (nested) => nested(inner),
+        };
+        await work(inner);
+        await transaction.commit();
+      } catch (error) {
+        if (!aborted) await transaction.rollback();
+        throw error;
+      }
+    },
+  };
+  return { session, signals, sent };
+};
+
+const tables = (pool: Pool) =>
+  rows(pool, 'SELECT name FROM sys.tables ORDER BY name');
+
+void test.each(
+  [
+    [
+      'drift',
+      (
+        declaration: SqlServerDeclaration,
+        on: SqlServerSession,
+        signal: AbortSignal,
+      ) => declaration.drift(on, { signal }),
+    ],
+    [
+      'check',
+      (
+        declaration: SqlServerDeclaration,
+        on: SqlServerSession,
+        signal: AbortSignal,
+      ) => declaration.check(on, { signal }),
+    ],
+    [
+      'apply',
+      (
+        declaration: SqlServerDeclaration,
+        on: SqlServerSession,
+        signal: AbortSignal,
+      ) => declaration.apply(on, { rows: 'replace', signal }),
+    ],
+  ] as const,
+  ([name, run]) =>
+    test(`${name} with an aborted signal rejects with its reason and sends no statement`, async () => {
+      await using db = await database();
+      const pool = await db.pool();
+      const host = honoring(pool);
+      const declaration = new SqlServerDeclaration([
+        'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
+      ]);
+      const reason = new Error('the host stops');
+
+      await assert.rejects(
+        run(declaration, host.session, AbortSignal.abort(reason)),
+        (error) => error === reason,
+      );
+
+      assert.deepEqual(host.sent, []);
+      assert.deepEqual(await tables(pool), []);
+    }),
+);
+
+test('a signal that aborts while apply makes the objects rejects apply with its reason, and the transaction leaves nothing applied', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  const controller = new AbortController();
+  const reason = new Error('the host stops');
+  // apply makes each object with sp_executesql: the first one made is runs.
+  const host = honoring(pool, (sql) => {
+    if (sql.includes('sys.sp_executesql')) controller.abort(reason);
+  });
+  const declaration = new SqlServerDeclaration([
+    'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
+    'CREATE TABLE dbo.steps (id int PRIMARY KEY)',
+  ]);
+
+  await assert.rejects(
+    declaration.apply(host.session, {
+      rows: 'replace',
+      signal: controller.signal,
+    }),
+    (error) => error === reason,
+  );
+
+  assert.deepEqual(await tables(pool), []);
+});
+
+test('drift, check and apply give their signal to each query they send: the apply of a new database, the apply that keeps the rows of a stale table, and the check after it', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  const host = honoring(pool);
+  const { signal } = new AbortController();
+  const made = new SqlServerDeclaration([
+    'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
+    'CREATE INDEX runs_by_id ON dbo.runs (id)',
+    'CREATE VIEW dbo.run_ids AS SELECT id FROM dbo.runs',
+  ]);
+  const changed = new SqlServerDeclaration([
+    'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100) NULL)',
+    'CREATE INDEX runs_by_id ON dbo.runs (id)',
+    'CREATE VIEW dbo.run_ids AS SELECT id FROM dbo.runs',
+  ]);
+
+  await made.drift(host.session, { signal });
+  await made.apply(host.session, { rows: 'replace', signal });
+  await changed.apply(host.session, { rows: 'keep', signal });
+  await changed.check(host.session, { signal });
+
+  assert.ok(host.signals.length > 0);
+  assert.deepEqual(new Set(host.signals), new Set([signal]));
+});

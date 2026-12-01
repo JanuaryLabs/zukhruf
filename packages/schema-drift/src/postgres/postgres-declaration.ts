@@ -106,53 +106,72 @@ export class PostgresDeclaration {
   }
 
   /** The drift of the declaration, and each declared object that is missing or stale, in the order of the declaration. */
-  async drift(session: PostgresSession): Promise<DriftReport> {
+  async drift(
+    session: PostgresSession,
+    options: SignalOption = {},
+  ): Promise<DriftReport> {
     let rows: readonly Record<string, unknown>[];
     try {
-      rows = await this.#read(session, true);
+      rows = await this.#read(session, true, options);
     } catch (error) {
       if (!undefinedTable(error)) throw error;
-      rows = await this.#read(session, false);
+      rows = await this.#read(session, false, options);
     }
     return this.#report(this.#drifts(rows));
   }
 
   /** Throws SchemaDriftError when the drift is not 'fits'. A package calls it when it opens (ADR 0007). */
-  async check(session: PostgresSession): Promise<void> {
-    const { drift, objects } = await this.drift(session);
+  async check(
+    session: PostgresSession,
+    options: SignalOption = {},
+  ): Promise<void> {
+    const { drift, objects } = await this.drift(session, options);
     if (drift !== 'fits') throw new SchemaDriftError(objects);
   }
 
   /** The host chooses rows when it applies. It has no default. */
   async apply(
     session: PostgresSession,
-    options: { readonly rows: Rows },
+    options: { readonly rows: Rows } & SignalOption,
   ): Promise<void> {
-    const { rows } = options;
+    const { rows, ...queryOptions } = options;
     if (rows !== 'replace' && rows !== 'keep')
       throw new TypeError(
         `apply needs rows: 'replace' or 'keep'. It has no default. It got ${String(rows)}.`,
       );
+    // The transaction of the session takes no signal: an aborted signal
+    // stops apply before it begins one.
+    options.signal?.throwIfAborted();
     await session.transaction(async (transaction) => {
       await transaction.query(
         `SELECT pg_catalog.pg_advisory_xact_lock(${LOCK})`,
         [],
+        queryOptions,
       );
       // The read inside the lock: a failed query would end the transaction,
       // so the try of the ledger runs in a savepoint.
-      await transaction.query('SAVEPOINT zukhruf_schema_drift', []);
+      await transaction.query(
+        'SAVEPOINT zukhruf_schema_drift',
+        [],
+        queryOptions,
+      );
       let read: readonly Record<string, unknown>[];
       let ledger = true;
       try {
-        read = await this.#read(transaction, true);
-        await transaction.query('RELEASE SAVEPOINT zukhruf_schema_drift', []);
+        read = await this.#read(transaction, true, queryOptions);
+        await transaction.query(
+          'RELEASE SAVEPOINT zukhruf_schema_drift',
+          [],
+          queryOptions,
+        );
       } catch (error) {
         if (!undefinedTable(error)) throw error;
         await transaction.query(
           'ROLLBACK TO SAVEPOINT zukhruf_schema_drift',
           [],
+          queryOptions,
         );
-        read = await this.#read(transaction, false);
+        read = await this.#read(transaction, false, queryOptions);
         ledger = false;
       }
       const drifts = this.#drifts(read);
@@ -162,11 +181,13 @@ export class PostgresDeclaration {
         this.#statements,
         drifts,
         rows,
+        queryOptions,
       ).run();
       if (!ledger)
         await transaction.query(
           `CREATE TABLE ${this.#ledger} (name text NOT NULL, kind text NOT NULL, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT pg_catalog.now(), PRIMARY KEY (kind, name))`,
           [],
+          queryOptions,
         );
       const written = this.#statements.filter((statement) =>
         made.has(statement),
@@ -182,6 +203,7 @@ export class PostgresDeclaration {
           kind,
           checksum,
         ]),
+        queryOptions,
       );
     });
   }
@@ -191,6 +213,7 @@ export class PostgresDeclaration {
   async #read(
     session: PostgresSession,
     ledger: boolean,
+    options: SignalOption,
   ): Promise<readonly Record<string, unknown>[]> {
     if (this.#statements.length === 0) return [];
     const values = this.#statements.map(
@@ -210,6 +233,7 @@ ORDER BY d.position`,
         qualified,
         RELKINDS[kind],
       ]),
+      options,
     );
   }
 
@@ -285,6 +309,7 @@ class Application {
   readonly #statements: readonly DeclaredStatement[];
   readonly #drifts: ReadonlyMap<DeclaredStatement, ObjectDrift>;
   readonly #rows: Rows;
+  readonly #queryOptions: SignalOption;
   readonly #made = new Set<DeclaredStatement>();
   readonly #temporary = randomBytes(6).toHex();
   #renamed = 0;
@@ -294,11 +319,13 @@ class Application {
     statements: readonly DeclaredStatement[],
     drifts: ReadonlyMap<DeclaredStatement, ObjectDrift>,
     rows: Rows,
+    queryOptions: SignalOption,
   ) {
     this.#session = session;
     this.#statements = statements;
     this.#drifts = drifts;
     this.#rows = rows;
+    this.#queryOptions = queryOptions;
   }
 
   async run(): Promise<ReadonlySet<DeclaredStatement>> {
@@ -688,7 +715,7 @@ WHERE t.tgrelid = $1::pg_catalog.regclass AND NOT t.tgisinternal ORDER BY t.tgna
     sql: string,
     parameters: readonly unknown[] = [],
   ): Promise<readonly Record<string, unknown>[]> {
-    return this.#session.query(sql, parameters);
+    return this.#session.query(sql, parameters, this.#queryOptions);
   }
 }
 
