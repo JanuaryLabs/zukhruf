@@ -23,6 +23,7 @@ import {
   SqliteJobQueueWarning,
   UnsupportedStartAfterError,
 } from '../index.ts';
+import { ofWorker } from '../testing/of-worker.ts';
 import { SqliteJobQueueThread } from './index.ts';
 
 /** What an attachable clock is given: pg-boss names the type but does not export it. */
@@ -828,14 +829,7 @@ describe('SqliteJobQueueThread', () => {
             });
             await untilAborted(started.promise, t.signal);
             await queue.deleteQueue('jobs');
-            // The process's warnings also hold those of the tests that run
-            // beside it (@zukhruf/nx ADR 0026); each worker id is its own.
-            const ours = () =>
-              warnings.filter((warning) =>
-                String(Reflect.get(warning, 'detail')).endsWith(
-                  `worker: ${worker}`,
-                ),
-              );
+            const ours = () => ofWorker(warnings, worker);
 
             // Act
             await queue.stop({ graceful: false, close: false });

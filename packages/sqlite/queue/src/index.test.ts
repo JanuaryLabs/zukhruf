@@ -18,6 +18,7 @@ import {
 } from './index.ts';
 import { DateFollowsClock } from './testing/date-follows-clock.ts';
 import { id } from './testing/job-id.ts';
+import { ofWorker } from './testing/of-worker.ts';
 
 // Lets what a tick fired finish: SQLite's fetch waits one event-loop turn.
 async function settle(clock: TestClock) {
@@ -664,46 +665,47 @@ describe('SqliteJobQueue', () => {
     };
     process.on('warning', onWarning);
     const clock = new TestClock('2026-01-01T00:00:00.000Z');
-    using _date = new DateFollowsClock(clock);
-    const queue = new SqliteJobQueue({
-      clock,
-      schedule: true,
-      supervise: false,
+    await DateFollowsClock.run(clock, async () => {
+      const queue = new SqliteJobQueue({
+        clock,
+        schedule: true,
+        supervise: false,
+      });
+      try {
+        await queue.start();
+        await clock.tick(0);
+        await queue.createQueue('fifo', { policy: 'key_strict_fifo' });
+        await queue.schedule('fifo', '* * * * *');
+
+        // Act: the cron pass at 30 s files the occurrence, and the send-it
+        // worker forwards it to a queue that refuses a job with no key.
+        await clock.tick(30_000);
+        await setImmediate();
+
+        // Assert
+        const [warning] = warnings;
+        assert.equal(warnings.length, 1);
+        assert.ok(warning instanceof TimekeeperWarning);
+        assert.deepEqual(
+          { ...warning, message: warning.message },
+          {
+            name: 'TimekeeperWarning',
+            code: 'ZUKHRUF_SQLITE_QUEUE_SEND_IT_UNREPORTED',
+            detail: 'schedule: fifo\nkey: ',
+            message:
+              "A send-it job failed, and no 'error' listener took the failure: key_strict_fifo queues require a singletonKey",
+          },
+        );
+        assert.ok(Error.isError(warning.cause));
+        assert.equal(
+          warning.cause.message,
+          'key_strict_fifo queues require a singletonKey',
+        );
+      } finally {
+        process.off('warning', onWarning);
+        await queue.stop({ graceful: false, close: true });
+      }
     });
-    try {
-      await queue.start();
-      await clock.tick(0);
-      await queue.createQueue('fifo', { policy: 'key_strict_fifo' });
-      await queue.schedule('fifo', '* * * * *');
-
-      // Act: the cron pass at 30 s files the occurrence, and the send-it
-      // worker forwards it to a queue that refuses a job with no key.
-      await clock.tick(30_000);
-      await setImmediate();
-
-      // Assert
-      const [warning] = warnings;
-      assert.equal(warnings.length, 1);
-      assert.ok(warning instanceof TimekeeperWarning);
-      assert.deepEqual(
-        { ...warning, message: warning.message },
-        {
-          name: 'TimekeeperWarning',
-          code: 'ZUKHRUF_SQLITE_QUEUE_SEND_IT_UNREPORTED',
-          detail: 'schedule: fifo\nkey: ',
-          message:
-            "A send-it job failed, and no 'error' listener took the failure: key_strict_fifo queues require a singletonKey",
-        },
-      );
-      assert.ok(Error.isError(warning.cause));
-      assert.equal(
-        warning.cause.message,
-        'key_strict_fifo queues require a singletonKey',
-      );
-    } finally {
-      process.off('warning', onWarning);
-      await queue.stop({ graceful: false, close: true });
-    }
   });
 
   // SQLite-only: pg-boss's stop lets the error of failWip escape (ADR 0003).
@@ -734,8 +736,9 @@ describe('SqliteJobQueue', () => {
       await setImmediate();
 
       // Assert
-      const [warning] = warnings;
-      assert.equal(warnings.length, 1);
+      const ours = ofWorker(warnings, worker);
+      const [warning] = ours;
+      assert.equal(ours.length, 1);
       assert.ok(warning instanceof SqliteJobQueueWarning);
       assert.deepEqual(
         { ...warning, message: warning.message },
@@ -787,8 +790,9 @@ describe('SqliteJobQueue', () => {
       await setImmediate();
 
       // Assert
-      const [warning] = warnings;
-      assert.equal(warnings.length, 1);
+      const ours = ofWorker(warnings, worker);
+      const [warning] = ours;
+      assert.equal(ours.length, 1);
       assert.ok(warning instanceof SqliteJobQueueWarning);
       assert.deepEqual(
         { ...warning, message: warning.message },

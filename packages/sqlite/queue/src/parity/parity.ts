@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 
+import { DateFollowsClock } from '../testing/date-follows-clock.ts';
 import {
   type ParityRun,
   PgBossBackend,
@@ -63,10 +64,12 @@ export class Parity {
     options: RunOptions,
   ): Promise<T> {
     const run = await backend.open(options);
-    try {
-      return await scenario(run);
-    } finally {
-      await run.close();
-    }
+    return await DateFollowsClock.run(run.clock, async () => {
+      try {
+        return await scenario(run);
+      } finally {
+        await run.close();
+      }
+    });
   }
 }

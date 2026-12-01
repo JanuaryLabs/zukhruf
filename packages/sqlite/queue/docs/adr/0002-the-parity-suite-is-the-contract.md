@@ -1,5 +1,7 @@
 # The parity suite is the contract
 
+Superseded in part on 2026-12-02 (#6354) for `Date.now`. The tests of a parity file now run at the same time (ADR 0026 of `@zukhruf/nx`), so `Date.now` is no longer a global for the length of a run: it reads the `TestClock` of the scope that calls it, and the real time outside any (`DateFollowsClock.run`, `src/testing/date-follows-clock.ts`). Each run's scope starts once the run is open and ends after it closes, and a scenario that builds its engines by hand runs them in a scope of its own clock. A scope cannot reach the code that called it. The sentences "This replaces a global for the length of a run" and "A parity file runs its tests one after the other" no longer hold.
+
 The package promises zero divergence from pg-boss ([ADR 0001](./0001-pg-boss-api-on-sqlite.md)). A test that states the expected result by hand proves only what its author thinks pg-boss does. pg-boss has many behaviors that its documentation does not state, for example the order of a batch, the fields of an `error` event, and the escapes that Postgres refuses in JSON.
 
 Thus the oracle is pg-boss itself. Each parity test runs one scenario two times: on real pg-boss 12.39.0 over an in-memory PGlite, and on this package. Both runs use a pg-boss `TestClock` at the same start time. `Parity.assertSame` deep-compares what the two runs observed, and the test passes only when they are equal. pg-boss runs its own test suite on PGlite too, so PGlite gives the Postgres behavior that pg-boss expects.

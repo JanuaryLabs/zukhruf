@@ -483,7 +483,6 @@ describe('timekeeper', () => {
       const otherTimers = new SubSecondTimers(clock);
       const holder = build(holderTimers);
       const other = build(otherTimers);
-      using dateFollowsClock = new DateFollowsClock(clock);
       try {
         await holder.start();
         await flush(clock);
@@ -553,7 +552,6 @@ describe('timekeeper', () => {
       const secondTimers = new SubSecondTimers(clock);
       const first = build(firstTimers, 30);
       const second = build(secondTimers, 10);
-      using dateFollowsClock = new DateFollowsClock(clock);
       try {
         await first.start();
         await flush(clock);
@@ -1010,18 +1008,19 @@ describe('timekeeper', () => {
   it('keeps time by default, and not when schedule is given as undefined', async () => {
     // Built by hand: the harness always names schedule (attorney.js:415).
     const read = async (queue: JobQueue, clock: TestClock) => {
-      using dateFollowsClock = new DateFollowsClock(clock);
-      try {
-        await queue.start();
-        await flush(clock);
-        const sendIt = await outcome(() => queue.findJobs(SEND_IT));
-        await queue.createQueue('jobs');
-        await queue.schedule('jobs', '* * * * *');
-        await clock.tick(30_000);
-        return { sendIt, targets: (await queue.findJobs('jobs')).length };
-      } finally {
-        await queue.stop({ graceful: false, close: false });
-      }
+      return await DateFollowsClock.run(clock, async () => {
+        try {
+          await queue.start();
+          await flush(clock);
+          const sendIt = await outcome(() => queue.findJobs(SEND_IT));
+          await queue.createQueue('jobs');
+          await queue.schedule('jobs', '* * * * *');
+          await clock.tick(30_000);
+          return { sendIt, targets: (await queue.findJobs('jobs')).length };
+        } finally {
+          await queue.stop({ graceful: false, close: false });
+        }
+      });
     };
     const observe = async (options: object) => {
       await using pglite = new PGlite();
@@ -1180,17 +1179,18 @@ describe('timekeeper', () => {
     // the error event throws, and the send-it handler must still resolve
     // (timekeeper.js:1125-1136).
     const observe = async (queue: JobQueue, clock: TestClock) => {
-      using dateFollowsClock = new DateFollowsClock(clock);
-      try {
-        await queue.start();
-        await flush(clock);
-        await queue.createQueue('fifo', { policy: 'key_strict_fifo' });
-        await queue.schedule('fifo', '* * * * *');
-        await clock.tick(30_000);
-        return (await queue.findJobs(SEND_IT)).map(({ state }) => state);
-      } finally {
-        await queue.stop({ graceful: false, close: false });
-      }
+      return await DateFollowsClock.run(clock, async () => {
+        try {
+          await queue.start();
+          await flush(clock);
+          await queue.createQueue('fifo', { policy: 'key_strict_fifo' });
+          await queue.schedule('fifo', '* * * * *');
+          await clock.tick(30_000);
+          return (await queue.findJobs(SEND_IT)).map(({ state }) => state);
+        } finally {
+          await queue.stop({ graceful: false, close: false });
+        }
+      });
     };
 
     await using pglite = new PGlite();

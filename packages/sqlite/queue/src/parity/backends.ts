@@ -17,7 +17,6 @@ import { open } from '@zukhruf/sqlite-open';
 
 import type { JobQueue } from '../index.ts';
 import { SqliteJobQueue } from '../index.ts';
-import { DateFollowsClock } from '../testing/date-follows-clock.ts';
 import { SqliteJobQueueThread } from '../thread/index.ts';
 import { cleanUpAfter } from './clean-up-after.ts';
 
@@ -151,8 +150,7 @@ export class ParityRun {
   readonly sql: (text: string) => Promise<void>;
   // The rows one query answers, for state no public method reads back.
   readonly rows: (text: string) => Promise<Record<string, unknown>[]>;
-  readonly #close: () => Promise<void>;
-  readonly #dateFollowsClock: DateFollowsClock;
+  readonly close: () => Promise<void>;
 
   constructor(
     queue: JobQueue,
@@ -175,19 +173,10 @@ export class ParityRun {
     this.warnings = events.warnings;
     this.stopped = events.stopped;
     this.clock = clock;
-    this.#close = close;
-    this.#dateFollowsClock = new DateFollowsClock(clock);
+    this.close = close;
   }
 
   static readonly start = '2026-01-01T00:00:00.000Z';
-
-  async close(): Promise<void> {
-    try {
-      await this.#close();
-    } finally {
-      this.#dateFollowsClock[Symbol.dispose]();
-    }
-  }
 }
 
 // A fresh PGlite runs initdb, about 0.5 s of CPU per run on a CPU-bound CI, so
