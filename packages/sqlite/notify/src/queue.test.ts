@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { readdir, rm, stat, writeFile } from 'node:fs/promises';
 import type { Socket } from 'node:net';
 import { describe, test } from 'node:test';
@@ -668,6 +669,23 @@ describe("a listener's presence beside the database", () => {
         sender.notify('jobs', 'n0');
         assert.equal(await connectAfterTheSender(address), 'ECONNREFUSED');
         await flood.terminate();
+        // The listener takes its queue again. A connect that succeeds proves
+        // only one free place, which that connect then holds itself. The
+        // listener ends a connection only once it took it, and it takes the
+        // queue in order, so the end of this one proves that every connection
+        // of the flood left the queue; nothing else connects to the address.
+        await waitFor(
+          async () => {
+            const probe = await new PipeAddress(address).connect();
+            try {
+              probe.resume().end();
+              await once(probe, 'end', { signal: t.signal });
+            } finally {
+              probe.destroy();
+            }
+          },
+          { signal: t.signal },
+        );
         sender.notify('jobs', 'n1');
 
         assert.equal(addressesOf(path, process.pid).length, 1);
