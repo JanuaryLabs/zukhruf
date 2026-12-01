@@ -1,7 +1,6 @@
 {
   "name": "@zukhruf/random",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.8.70",
   "description": "The generators of numpy.random in JavaScript, to the last bit: SeedSequence, PCG64, the legacy MT19937, Generator, default_rng and RandomState.",
   "license": "MIT",
   "repository": {
@@ -37,7 +36,10 @@
     "!**/*.tsbuildinfo",
     "!**/*.test.*"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "devDependencies": {
-    "@zukhruf/parameterized-test": "*"
+    "@zukhruf/parameterized-test": "^0.8.70"
   }
 }

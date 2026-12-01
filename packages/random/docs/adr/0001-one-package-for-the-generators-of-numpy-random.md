@@ -61,6 +61,8 @@ A package could replace only the MT19937 core, about 40 of 381 lines. The rest s
 
 ### Private
 
+Superseded on 2026-12-01: the package is public on npm. Ezz chose "Make random public", so a reader outside zukhruf can seed `@zukhruf/evals`' paired bootstrap with it (zukhruf #6850).
+
 The package is private, and a workspace reaches it through its path, as `@zukhruf/python` and `@zukhruf/statistics` are reached. Ezz chose this on 2026-11-06 ("either works"). This breaks workspace ADR 0001, rule 8, in the same way as their ADR 0001. mteb is private and lists it as a dependency. relevance-filtering is public, but only its eval uses this package, and npm does not ship its eval. So it lists the package as a development dependency, which npm never installs for its users.
 
 ## Considered Options

@@ -4,7 +4,11 @@
 
 The generators of `numpy.random` in JavaScript, to the last bit. Use it when a TypeScript port must draw the same numbers as a Python program that seeds NumPy, such as the bootstrap of a benchmark or the split of a dataset.
 
-The package is private: a workspace reaches it through its path (ADR 0001). It is in the publish set of backlog #3865. The words are defined in [CONTEXT.md](CONTEXT.md).
+The package is on npm, so a program outside zukhruf can seed `@zukhruf/evals`' paired bootstrap with it. The words are defined in [CONTEXT.md](CONTEXT.md).
+
+```sh
+npm install @zukhruf/random
+```
 
 ## Use it
 
