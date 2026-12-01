@@ -985,3 +985,44 @@ test('drift, check and apply give their signal to each query they send: the appl
   assert.ok(host.signals.length > 0);
   assert.deepEqual(new Set(host.signals), new Set([signal]));
 });
+
+test('statements are the statements the caller gave, in order, in a frozen copy', () => {
+  const given = [
+    'CREATE SCHEMA app',
+    'CREATE TABLE app.runs (id int PRIMARY KEY)',
+    'CREATE INDEX runs_by_id ON app.runs (id)',
+  ];
+  const declaration = new SqlServerDeclaration(given);
+
+  given.push('CREATE TABLE app.later (id int)');
+
+  assert.deepEqual(declaration.statements, [
+    'CREATE SCHEMA app',
+    'CREATE TABLE app.runs (id int PRIMARY KEY)',
+    'CREATE INDEX runs_by_id ON app.runs (id)',
+  ]);
+  assert.throws(
+    () =>
+      Array.prototype.push.call(declaration.statements, 'CREATE SCHEMA other'),
+    TypeError,
+  );
+});
+
+test('a declaration that composes two declarations of one object is refused by the constructor', () => {
+  const store = new SqlServerDeclaration([
+    'CREATE TABLE app.checkpoints (id nvarchar(100) PRIMARY KEY)',
+  ]);
+  const other = new SqlServerDeclaration([
+    'CREATE TABLE app.checkpoints (id int PRIMARY KEY)',
+  ]);
+
+  assert.throws(
+    () =>
+      new SqlServerDeclaration([
+        'CREATE SCHEMA app',
+        ...store.statements,
+        ...other.statements,
+      ]),
+    { message: 'A declaration names each object once: table app.checkpoints' },
+  );
+});

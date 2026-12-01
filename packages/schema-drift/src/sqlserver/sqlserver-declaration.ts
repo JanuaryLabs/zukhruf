@@ -88,6 +88,8 @@ function invalidObjectName(error: unknown): boolean {
  * XACT_ABORT on, under the lock of the package (ADR 0014).
  */
 export class SqlServerDeclaration {
+  /** The statements as the caller gave them, in order, frozen, so a package can compose another package's declaration into its own. */
+  readonly statements: readonly string[];
   readonly #statements: readonly DeclaredStatement[];
   readonly #ledger: string;
 
@@ -96,7 +98,8 @@ export class SqlServerDeclaration {
     statements: readonly string[],
     options?: { readonly ledgerSchema?: string },
   ) {
-    const read = statements.map(declared);
+    this.statements = Object.freeze([...statements]);
+    const read = this.statements.map(declared);
     const keys = new Set<string>();
     for (const { kind, qualified } of read) {
       const key = `${kind} ${qualified}`;
