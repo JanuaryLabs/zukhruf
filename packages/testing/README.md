@@ -601,7 +601,11 @@ import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 test('a retry runs the error rows again', async (t) => {
   await using folder = await PromptfooFolder.create({
     environment: process.env,
-    files: { 'promptfooconfig.ts': config, 'provider.ts': provider },
+    files: {
+      'package.json': '{"type":"module"}',
+      'promptfooconfig.ts': config,
+      'provider.ts': provider,
+    },
   });
 
   const summary = await folder.eval(['--repeat', '2'], { signal: t.signal });
@@ -614,7 +618,7 @@ test('a retry runs the error rows again', async (t) => {
 ```
 
 - The environment of each run has only these values: the `NODE_OPTIONS` of `environment`, when it has one, `HOME` is the folder, `PROMPTFOO_CONFIG_DIR` is `.promptfoo` in the folder, `PROMPTFOO_DISABLE_TELEMETRY=1`, `PROMPTFOO_DISABLE_UPDATE=1`, `PROMPTFOO_DISABLE_SHARING=true` and `PROMPTFOO_PASS_RATE_THRESHOLD=0`. The `env` of `create` comes after them, so a value there replaces one of them. Thus no run writes to the `~/.promptfoo` of the user, and no API key of the test process gets to promptfoo.
-- `environment` is the environment of the test process, such as `process.env`, as a database fixture takes it. The folder keeps only its `NODE_OPTIONS`, which carries the instrumentation of the test run, such as the `--import` of a mutation prover, into the code that promptfoo runs. Node passes `NODE_V8_COVERAGE` to each child itself, so coverage needs nothing more ([ADR 0040](./docs/adr/0040-a-promptfoo-folder-takes-the-environment-and-passes-only-its-node-options-to-each-run.md)).
+- `environment` is the environment of the test process, such as `process.env`, as a database fixture takes it. The folder keeps only its `NODE_OPTIONS`, which carries the instrumentation of the test run, such as the `--import` of a mutation prover, into the code that promptfoo runs. promptfoo loads each `.ts` file through tsx, and tsx reads the file itself in a folder with no `"type"`, so a loader that `--import` gives never sees that load: give the folder a `package.json` with `"type":"module"`, as the example does, and Node loads the files. Node passes `NODE_V8_COVERAGE` to each child itself, so coverage needs nothing more ([ADR 0040](./docs/adr/0040-a-promptfoo-folder-takes-the-environment-and-passes-only-its-node-options-to-each-run.md)).
 - The environment has no `PATH`, because promptfoo does not need one. Give `env: { PATH: process.env.PATH }` when a provider starts a command.
 - With the pass rate threshold 0, an eval whose assertions fail exits with 0. An exit code other than 0 is an `ExitError` of `@zukhruf/process`, with the exit code and the stderr of promptfoo.
 - `nodeFlags` go to node before the promptfoo bin, for example `['--import', './preload.mjs']`. A relative path is relative to the folder.
