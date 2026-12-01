@@ -22,6 +22,7 @@ async function evaluate(signal: AbortSignal): Promise<EvaluateSummaryV3> {
   await using folder = await PromptfooFolder.create({
     environment: process.env,
     files: {
+      'package.json': '{"type":"module"}',
       'assertion.ts': `import { Recall, ScorerSet } from '${source('../index.ts')}';
 import { ConfigCase, TreeWalk, ValueMatches } from '${source('../structured/index.ts')}';
 import { PromptfooAssertion } from '${source('./index.ts')}';

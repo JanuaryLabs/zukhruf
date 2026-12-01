@@ -72,6 +72,7 @@ const expected: {
 } = JSON.parse(readFileSync(join(FOLDER, 'expected.json'), 'utf8'));
 
 const FILES = {
+  'package.json': '{"type":"module"}',
   'task.ts': TASK,
   'provider.ts': `import { bm25S } from '${source('../index.ts')}';
 import { RetrievalProvider } from '${source('./index.ts')}';
@@ -175,6 +176,7 @@ const skipFirstExpected: {
 } = JSON.parse(readFileSync(join(SKIP_FIRST_FOLDER, 'expected.json'), 'utf8'));
 
 const SKIP_FIRST_FILES = {
+  'package.json': '{"type":"module"}',
   'task.ts': `import { AbsTaskRetrieval, TaskMetadata } from '${source('../index.ts')}';
 
 export class SkipFirstResultFixture extends AbsTaskRetrieval {
