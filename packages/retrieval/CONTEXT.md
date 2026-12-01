@@ -72,6 +72,14 @@ _Avoid_: Store retriever, backend
 An engine retriever that embeds the query and ranks the passages by the cosine similarity of their vectors, in the SQL of the engine. Haystack uses the same name (`PgvectorEmbeddingRetriever`).
 _Avoid_: Vector search (the engine's search that an embedding retriever runs, ADR 0003), semantic search, dense retriever
 
+**Vector search**:
+The engine's search that an embedding retriever runs: the passages whose vectors are nearest to the query vectors. On SQL Server it is a strategy that the retriever holds, `SqlServerVectorSearch`, because the exact search (`VECTOR_DISTANCE`, `ExactSearch`) and the approximate search over a DiskANN index (`VECTOR_SEARCH`) are different SQL; on SQLite and Postgres the engine's SQL is one, and Postgres picks an HNSW index itself ([ADR 0026](./docs/adr/0026-the-sql-server-embedding-retriever-holds-a-vector-search-exact-or-approximate.md)).
+_Avoid_: Search mode, index kind (Microsoft.Extensions.VectorData's name for the index, not the search)
+
+**Passage vectors**:
+The relation of the passage contract that holds `id, vector, model`, one row for each passage and model identity. On SQL Server, `SqlServerPassageVectors({ store, table })` names it once, and each vector search over it takes it.
+_Avoid_: Embeddings table, vector store
+
 **Keyword retriever**:
 An engine retriever that ranks the passages by the keyword index: FTS5 `bm25()` on SQLite, the lexemes held plus `ts_rank` (or `ts_rank_cd` under `'all'`) on Postgres, `RANK` of `FREETEXTTABLE` or `CONTAINSTABLE` on SQL Server.
 _Avoid_: Full-text search, lexical search, sparse retriever, BM25 (the name of one ranking function)

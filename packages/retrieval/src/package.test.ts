@@ -27,7 +27,7 @@ test('a consumer imports each subpath by its package name, and the package depen
     const { ModelMismatchError, PassageGapError, VectorMissingError } = core;
     const { SqliteBM25Retriever, SqliteEmbeddingRetriever, SqlitePassageStore } = await import('@zukhruf/retrieval/sqlite');
     const { PgvectorEmbeddingRetriever, PgvectorKeywordRetriever, PostgresPassageStore } = await import('@zukhruf/retrieval/postgres');
-    const { SqlServerEmbeddingRetriever, SqlServerKeywordRetriever, SqlServerPassageStore } = await import('@zukhruf/retrieval/sqlserver');
+    const { ExactSearch, SqlServerEmbeddingRetriever, SqlServerKeywordRetriever, SqlServerPassageStore, SqlServerPassageVectors } = await import('@zukhruf/retrieval/sqlserver');
     const { default: manifest } = await import('@zukhruf/retrieval/package.json', { with: { type: 'json' } });
     console.log(JSON.stringify({
       modelMismatch: new ModelMismatchError(
@@ -42,7 +42,7 @@ test('a consumer imports each subpath by its package name, and the package depen
       postprocessors: [core.Collapse, core.ContextWindow, core.LongContextReorder, core.MaximalMarginalRelevance, core.PostprocessingRetriever].map((type) => type.name),
       sqlite: [SqliteBM25Retriever, SqliteEmbeddingRetriever, SqlitePassageStore].map((type) => type.name),
       postgres: [PgvectorEmbeddingRetriever, PgvectorKeywordRetriever, PostgresPassageStore].map((type) => type.name),
-      sqlserver: [SqlServerEmbeddingRetriever, SqlServerKeywordRetriever, SqlServerPassageStore].map((type) => type.name),
+      sqlserver: [ExactSearch, SqlServerEmbeddingRetriever, SqlServerKeywordRetriever, SqlServerPassageStore, SqlServerPassageVectors].map((type) => type.name),
       postgresConditions: Object.keys(manifest.exports['./postgres']),
       sqlserverConditions: Object.keys(manifest.exports['./sqlserver']),
       dependencies: Object.keys(manifest.dependencies ?? {}),
@@ -89,9 +89,11 @@ test('a consumer imports each subpath by its package name, and the package depen
       'PostgresPassageStore',
     ],
     sqlserver: [
+      'ExactSearch',
       'SqlServerEmbeddingRetriever',
       'SqlServerKeywordRetriever',
       'SqlServerPassageStore',
+      'SqlServerPassageVectors',
     ],
     postgresConditions: ['@zukhruf/source', 'types', 'import', 'default'],
     sqlserverConditions: ['@zukhruf/source', 'types', 'import', 'default'],

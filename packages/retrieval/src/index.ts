@@ -1,5 +1,6 @@
 export type { BatchRetriever } from './batch-retriever.ts';
 export { Collapse } from './collapse.ts';
+export type { CheckedRetrieveOptions } from './count.ts';
 export { arithmeticMean, max, sum } from './combinations.ts';
 export type { Combination } from './combinations.ts';
 export { ContextWindow } from './context-window.ts';
@@ -11,6 +12,7 @@ export { HydeRetriever } from './hyde-retriever.ts';
 export type { ListScores } from './list-scores.ts';
 export { LongContextReorder } from './long-context-reorder.ts';
 export { MaximalMarginalRelevance } from './maximal-marginal-relevance.ts';
+export type { ModelIdentity } from './model-identity.ts';
 export { ModelMismatchError } from './model-mismatch-error.ts';
 export { MultiQueryRetriever } from './multi-query-retriever.ts';
 export {
