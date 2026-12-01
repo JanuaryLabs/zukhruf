@@ -262,7 +262,7 @@ void test.each(
     [['--test-isolation', 'none'], '--test-isolation'],
   ] as const,
   ([flags, named]) =>
-    test(`the flags option ${flags.join(' ')} fails the graph: every file starts at once and its tests run at the same time`, async (t) => {
+    test(`the flags option ${flags.join(' ')} fails the graph: the runner owns the file limit and the tests of a file run at the same time`, async (t) => {
       await using probe = await workspace(
         t.signal,
         {

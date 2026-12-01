@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { availableParallelism } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
@@ -187,31 +186,6 @@ void test('the tests of a file run at the same time: top-level tests, the tests 
 
   assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
   assert.ok(lines.includes('ℹ pass 7'), lines.join('\n'));
-});
-
-// Node runs availableParallelism() - 1 files at once by default, so the run
-// has more files than that.
-void test('every test file of the run starts at once, more files than the machine has CPUs', async (t) => {
-  await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
-  await mkdir(join(folder.path, 'src'));
-  const starts = join(folder.path, 'starts');
-  await writeFile(starts, '');
-  const count = availableParallelism() + 1;
-  for (let file = 0; file < count; file++) {
-    await writeFile(
-      join(folder.path, `src/f${file}.test.mjs`),
-      waitsForAll(starts, count, `test('f${file}', waits('f${file}'));`),
-    );
-  }
-
-  const { end, lines } = await runIn(
-    folder.path,
-    ['--test-timeout=10000', '--selection=src/**/*.test.mjs'],
-    t.signal,
-  );
-
-  assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
-  assert.ok(lines.includes(`ℹ pass ${count}`), lines.join('\n'));
 });
 
 void test.each(

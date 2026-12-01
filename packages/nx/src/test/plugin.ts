@@ -66,7 +66,7 @@ export const createNodes: CreateNodes<TestOptions> = [
     );
     if (serial.length > 0) {
       throw new Error(
-        `The flags option of @zukhruf/nx/test holds ${serial.join(' ')}: every test file starts at once and the tests of a file run at the same time (ADR 0026, #6729), so a flag that limits the files or shares one process between them is refused. Fix the shared state that needs it instead.`,
+        `The flags option of @zukhruf/nx/test holds ${serial.join(' ')}: the runner owns how many test files start at once (Node's default until a limit shared by every run of the machine replaces it, #6828), and the tests of a file run at the same time (ADR 0026, #6729), so a flag that limits the files or shares one process between them is refused. Fix the shared state that needs it instead.`,
       );
     }
     const configFiles = files.filter((file) =>
