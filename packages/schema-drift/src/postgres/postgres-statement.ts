@@ -34,7 +34,7 @@ const OPERATOR = /[+\-*/<>=~!@#%^&|`?]/;
 const WORD_START = /[A-Za-z_\u0080-￿]/;
 const WORD = /[A-Za-z0-9_$\u0080-￿]/;
 const NUMBER =
-  /^(?:0[xXoObB][0-9a-fA-F_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?)/y;
+  /(?:0[xXoObB][0-9a-fA-F_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?)/y;
 const DOLLAR_TAG = /\$(?:[A-Za-z_\u0080-￿][A-Za-z0-9_\u0080-￿]*)?\$/y;
 
 // The tokens of a statement by the lexical rules of Postgres (ADR 0010): a

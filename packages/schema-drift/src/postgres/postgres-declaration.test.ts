@@ -234,6 +234,23 @@ test('a change that a person makes by hand after apply is not seen: the drift st
   assert.equal((await declaration.drift(session(pool))).drift, 'fits');
 });
 
+test('the checksum of a statement: a space inside a number is drift, since a number is one token', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await new PostgresDeclaration([
+    'CREATE TABLE public.limits (id int PRIMARY KEY, size int NOT NULL DEFAULT 100)',
+  ]).apply(session(pool), { rows: 'replace' });
+
+  const spaced = new PostgresDeclaration([
+    'CREATE TABLE public.limits (id int PRIMARY KEY, size int NOT NULL DEFAULT 1 00)',
+  ]);
+
+  assert.deepEqual(await spaced.drift(session(pool)), {
+    drift: 'stale',
+    objects: [{ name: 'public.limits', kind: 'table', drift: 'stale' }],
+  });
+});
+
 const UNREADABLE =
   'A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE or SCHEMA) and its name: ';
 
