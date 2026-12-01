@@ -50,7 +50,7 @@ const rule: Rule.RuleModule = {
       serialTarget:
         'Target "{{target}}" sets "parallelism": false, so Nx runs no other task beside it and the whole run waits on it alone. Remove the key; a task that cannot share the machine fixes the state it shares instead (#6729).',
       serialTestRun:
-        'Target "{{target}}" runs node --test with {{flag}}, which caps how many test files run at once. Remove the flag: every file runs at once by default, and a test that cannot share the machine fixes the state it shares instead (#6308).',
+        'Target "{{target}}" runs node --test with {{flag}}, which caps how many test files run at once. Remove the flag: the test runner of @zukhruf/nx owns how many files run at once, and a test that cannot share the machine fixes the state it shares instead (#6308).',
     },
   },
   create(context) {
