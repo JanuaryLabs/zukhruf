@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { ChildProcess } from 'node:child_process';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { once } from 'node:events';
@@ -425,8 +426,13 @@ describe('the test program', () => {
     const spawned: ChildProcess[] = [];
     // The wait for ready fails at once: the signal aborts at the spawn.
     const wait = new AbortController();
+    // The channel is the whole process's, and the tests of this file run at
+    // the same time (@zukhruf/nx ADR 0026): a spawn is this test's when it
+    // comes in the async context of this test's start.
+    const ownStart = new AsyncLocalStorage<true>();
     const record = (message: unknown) => {
       if (
+        ownStart.getStore() === true &&
         typeof message === 'object' &&
         message !== null &&
         'process' in message &&
@@ -438,9 +444,10 @@ describe('the test program', () => {
     };
     subscribe('child_process', record);
     try {
-      await assert.rejects(startProgram(path, { signal: wait.signal }), {
-        name: 'AbortError',
-      });
+      await assert.rejects(
+        ownStart.run(true, () => startProgram(path, { signal: wait.signal })),
+        { name: 'AbortError' },
+      );
 
       assert.equal(spawned.length, 1);
       assert.throws(() => process.kill(spawned[0]!.pid!, 0), {

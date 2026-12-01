@@ -4,7 +4,7 @@ import { subscribe } from 'node:diagnostics_channel';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe } from 'node:test';
-import { setTimeout as delay, setImmediate } from 'node:timers/promises';
+import { setImmediate } from 'node:timers/promises';
 import { Worker } from 'node:worker_threads';
 
 import { createClock } from '@sinonjs/fake-timers';
@@ -217,44 +217,61 @@ describe('NotificationsThread', () => {
   // waits for the write lock (open.ts busy_timeout) stops every timer of the
   // host until the lock frees.
   it("keeps the host's timers on time while a notify waits for another connection's write lock", async (t) => {
-    // Arrange: the test's own connection holds the write lock.
+    // Arrange: the host measures the drift of its own timers in a process of
+    // its own, since the tests of this file run at the same time (@zukhruf/nx
+    // ADR 0026) and their synchronous node:sqlite work would hold up this
+    // process's timers too. The host's own connection holds the write lock.
     await using folder = await new TemporaryFiles().directory('notify-');
-    const path = join(folder.path, 'app.sqlite');
-    await using notifications = await NotificationsThread.create({
-      path,
-      clock: globalThis,
-    });
-    const heard = hear(notifications);
-    await notifications.listen('jobs');
-    const holder = open(path);
-    let latest = performance.now();
-    let worstDrift = 0;
-    const interval = setInterval(() => {
-      const now = performance.now();
-      worstDrift = Math.max(worstDrift, now - latest - 50);
-      latest = now;
-    }, 50);
-    try {
-      holder.exec('BEGIN IMMEDIATE');
 
-      // Act: the notify waits for the lock, which frees after 2 s.
-      const sent = notifications.notify('jobs', 'email');
-      await delay(2000);
-      holder.exec('COMMIT');
-      await untilAborted(sent, t.signal);
+    // Act: the notify waits for the lock, which frees after 2 s.
+    await using host = await startHost(
+      folder.path,
+      `
+        const { open } = await import(${JSON.stringify(import.meta.resolve('@zukhruf/sqlite-open'))});
+        const path = join(dir, 'app.sqlite');
+        const notifications = await NotificationsThread.create({ path, clock: globalThis });
+        const heard = [];
+        const first = Promise.withResolvers();
+        notifications.on('notification', (notification) => {
+          heard.push(notification);
+          first.resolve();
+        });
+        await notifications.listen('jobs');
+        const holder = open(path);
+        let latest = performance.now();
+        let worstDrift = 0;
+        const interval = setInterval(() => {
+          const now = performance.now();
+          worstDrift = Math.max(worstDrift, now - latest - 50);
+          latest = now;
+        }, 50);
+        holder.exec('BEGIN IMMEDIATE');
+        const sent = notifications.notify('jobs', 'email');
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        holder.exec('COMMIT');
+        await sent;
+        clearInterval(interval);
+        await first.promise;
+        holder.close();
+        await notifications[Symbol.asyncDispose]();
+        report({ worstDrift, heard, pid: process.pid });
+      `,
+    );
+    const report = Object(await host.report(t.signal));
+    const worstDrift = Number(Reflect.get(report, 'worstDrift'));
 
-      // Assert
-      assert.ok(
-        worstDrift < 100,
-        `A 50 ms timer of the host ran ${Math.round(worstDrift)} ms late`,
-      );
-      assert.deepEqual(await heard.count(1, { signal: t.signal }), [
-        { processId: process.pid, channel: 'jobs', payload: 'email' },
-      ]);
-    } finally {
-      clearInterval(interval);
-      holder.close();
-    }
+    // Assert
+    assert.ok(
+      worstDrift < 100,
+      `A 50 ms timer of the host ran ${Math.round(worstDrift)} ms late`,
+    );
+    assert.deepEqual(Reflect.get(report, 'heard'), [
+      {
+        processId: Reflect.get(report, 'pid'),
+        channel: 'jobs',
+        payload: 'email',
+      },
+    ]);
   });
 
   describe('when its thread ends', () => {
