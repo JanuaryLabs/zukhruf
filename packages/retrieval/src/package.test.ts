@@ -24,7 +24,7 @@ test('a consumer imports each subpath by its package name, and the package depen
   // Act
   const result = await run(`
     const core = await import('@zukhruf/retrieval');
-    const { ApproximateSearchUnavailableError, ModelMismatchError, PassageGapError, VectorMissingError } = core;
+    const { ApproximateSearchUnavailableError, ModelMismatchError, PassageGapError, RankWindowTooSmallError, VectorMissingError } = core;
     const { AndMatch, CommonTermsMatch, OrMatch, SqliteBM25Retriever, SqliteEmbeddingRetriever, SqliteKeywordIndex, SqlitePassageStore } = await import('@zukhruf/retrieval/sqlite');
     const { AllWords, DropMostFrequent, PgvectorEmbeddingRetriever, PgvectorKeywordRetriever, PostgresKeywordIndex, PostgresPassageStore } = await import('@zukhruf/retrieval/postgres');
     const { ApproximateSearch, ContainsAll, ContainsAny, ExactSearch, FreeText, SqlServerEmbeddingRetriever, SqlServerKeywordIndex, SqlServerKeywordRetriever, SqlServerPassageStore, SqlServerPassageVectors } = await import('@zukhruf/retrieval/sqlserver');
@@ -36,6 +36,7 @@ test('a consumer imports each subpath by its package name, and the package depen
       ).name,
       vectorMissing: new VectorMissingError('p').name,
       passageGap: new PassageGapError('s', 1, 2).name,
+      rankWindowTooSmall: new RankWindowTooSmallError(3, 3, 1).name,
       approximateSearchUnavailable: new ApproximateSearchUnavailableError({ cause: new Error('102') }).name,
       retrievers: [core.EmbeddingRerankRetriever, core.FusionRetriever, core.HydeRetriever, core.MultiQueryRetriever, core.RerankRetriever].map((type) => type.name),
       fusions: [core.RankFusion, core.ScoreFusion].map((type) => type.name),
@@ -55,6 +56,7 @@ test('a consumer imports each subpath by its package name, and the package depen
     modelMismatch: 'ModelMismatchError',
     vectorMissing: 'VectorMissingError',
     passageGap: 'PassageGapError',
+    rankWindowTooSmall: 'RankWindowTooSmallError',
     approximateSearchUnavailable: 'ApproximateSearchUnavailableError',
     retrievers: [
       'EmbeddingRerankRetriever',
