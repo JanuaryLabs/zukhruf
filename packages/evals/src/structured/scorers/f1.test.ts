@@ -9,11 +9,11 @@ import {
   Totals,
 } from '../../index.ts';
 import {
-  ConfigCase,
   JsonSchema,
   JsonValue,
   PathMatches,
   TreeWalk,
+  ValueVarsCase,
 } from '../index.ts';
 
 test('F1 gives one record the bits of f1_from_counts, 2·p·r/(p + r) = 0.33333333333333337 where part/whole gives 1/3, and its part 2·hits and whole actual + expected add up to the micro F1 over many records', () => {
@@ -21,10 +21,10 @@ test('F1 gives one record the bits of f1_from_counts, 2·p·r/(p + r) = 0.333333
     { f1: new F1(new PathMatches(), { form: new PrecisionRecallForm() }) },
     { comparer: new TreeWalk() },
   );
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({ type: 'object' }), { draft: '7' }),
   }).from({ expected: { a: 1 } });
-  const full = new ConfigCase({
+  const full = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({ type: 'object' }), { draft: '7' }),
   }).from({ expected: { a: 1, b: 2 } });
 
@@ -47,7 +47,7 @@ test("F1 gives by default the counts form of scikit-learn's fbeta_score, so the 
     { f1: new F1(new PathMatches()) },
     { comparer: new TreeWalk() },
   );
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({ type: 'object' }), { draft: '7' }),
   }).from({ expected: { a: 1 } });
 
@@ -70,10 +70,10 @@ test('F1 gives 0 when only one value has paths, and a ratio with the whole 0 whe
     },
     { comparer: new TreeWalk() },
   );
-  const empty = new ConfigCase({
+  const empty = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({ type: 'object' }), { draft: '7' }),
   }).from({ expected: {} });
-  const full = new ConfigCase({
+  const full = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({ type: 'object' }), { draft: '7' }),
   }).from({ expected: { a: 1 } });
 

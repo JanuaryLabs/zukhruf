@@ -14,7 +14,6 @@ import {
 } from '../../index.ts';
 import {
   type Comparison,
-  ConfigCase,
   JsonSchema,
   JsonValue,
   ParseSuccess,
@@ -23,6 +22,7 @@ import {
   TreeWalk,
   ValidSchema,
   ValueMatches,
+  ValueVarsCase,
 } from '../index.ts';
 
 test('Penalized gives the part 0 for a record that fails any of its gates, and keeps the whole, so an invalid record keeps its expected values in the denominator of recall', () => {
@@ -34,7 +34,7 @@ test('Penalized gives the part 0 for a record that fails any of its gates, and k
     },
     { comparer: new TreeWalk() },
   );
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({ type: 'object', required: ['z'] }),
       { draft: '7' },
@@ -67,10 +67,10 @@ test('each gate can fail a record: ParseSuccess for text that is not parsed, Val
     },
     { comparer: new TreeWalk() },
   );
-  const valid = new ConfigCase({
+  const valid = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({ type: 'object' }), { draft: '7' }),
   }).from({ expected: {} });
-  const invalid = new ConfigCase({
+  const invalid = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({ type: 'object', minLength: 'not a number' }),
       { draft: '7' },
@@ -118,7 +118,7 @@ test('Penalized gives the ratio of its scorer as it is when every gate holds, so
 
   const scorecard = scorer.score(
     { a: 1, b: 2, c: 3, d: 4, e: 5 },
-    new ConfigCase({
+    new ValueVarsCase({
       schema: new JsonSchema(JsonValue.from({ type: 'object' }), {
         draft: '7',
       }),
@@ -145,7 +145,7 @@ test('a gate gives 1 of 1 or 0 of 1, and AtLeast holds when the value of its sco
 
   const scorecard = scorer.score(
     { a: 1, b: 2, c: 3, d: 4, e: 5 },
-    new ConfigCase({
+    new ValueVarsCase({
       schema: new JsonSchema(JsonValue.from({ type: 'object' }), {
         draft: '7',
       }),
@@ -182,7 +182,7 @@ class FixedPenalty extends Penalty<Comparison> {
 
 test('Penalized throws a RangeError for a factor above 1, below 0 or NaN, so a penalty cannot raise a part above its whole or below 0', () => {
   const recall = new Recall(new ValueMatches());
-  const testCase = new ConfigCase().from({ expected: { a: 1 } });
+  const testCase = new ValueVarsCase().from({ expected: { a: 1 } });
 
   const scores = [1.5, -0.25, Number.NaN].map(
     (factor) => () =>
@@ -223,7 +223,7 @@ test('Penalized multiplies the part by each factor in the order of its arguments
     },
     { comparer: new TreeWalk() },
   );
-  const testCase = new ConfigCase().from({
+  const testCase = new ValueVarsCase().from({
     expected: { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 },
   });
 

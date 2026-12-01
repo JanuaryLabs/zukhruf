@@ -3,11 +3,11 @@ import { test } from 'node:test';
 
 import { Ratio, ScorerSet } from '../../index.ts';
 import {
-  ConfigCase,
   JsonSchema,
   JsonValue,
   RequiredKeyRecall,
   TreeWalk,
+  ValueVarsCase,
 } from '../index.ts';
 
 // An answer is a list of offers, and each offer must have a kind and a value.
@@ -48,7 +48,8 @@ const ratios = (actual: unknown, schema: JsonSchema = offers) =>
         'actual items only': new RequiredKeyRecall({ actualItemsOnly: true }),
       },
       { comparer: new TreeWalk() },
-    ).score(actual, new ConfigCase({ schema }).from({ expected: {} })).ratios,
+    ).score(actual, new ValueVarsCase({ schema }).from({ expected: {} }))
+      .ratios,
   );
 
 test('with actualItemsOnly, an answer with an empty array has every required key, as the keys of an item are required only of an item; without it the keys of the items count, as evaluate.py counts them', () => {

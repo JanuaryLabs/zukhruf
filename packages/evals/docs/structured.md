@@ -79,10 +79,10 @@ A label and an explanation write a field in the same form, such as `$.offers[*].
 The walk reads `JsonData` of @zukhruf/python: an int and a float stay apart, and a dict keeps the order of its keys. A JavaScript value enters through `JsonValue.from(value)`, and JSON text enters through `JsonValue.parse(text)`.
 
 ```ts
-import { ConfigCase, TreeWalk } from '@zukhruf/evals/structured';
+import { TreeWalk, ValueVarsCase } from '@zukhruf/evals/structured';
 
 const walk = new TreeWalk(offerSpec);
-const comparison = walk.compare(actual, new ConfigCase().from({ expected }));
+const comparison = walk.compare(actual, new ValueVarsCase().from({ expected }));
 comparison.parsed; // true: the actual value is an object or an array
 comparison.leaves(); // the leaf pairs: each side with its own path and value, and its scoring category
 comparison.arrays(); // the item pairs of each array
@@ -278,7 +278,7 @@ totals.get('recall').value; // the micro recall of the run
 
 A `Case` holds the expected value, its JSON Schema when the scorers need one, and its weight. A case reader reads a case from the plain object that a runner holds for one test (Strategy):
 
-- `new ConfigCase({ schema? })` reads `config.expected` as a JavaScript value. `schema` is one `JsonSchema` that serves every case. A case weighs 1.
+- `new ValueVarsCase({ schema? })` reads `vars.expected` as a JavaScript value, as a TypeScript promptfoo config writes it, and `vars.weight` (a test without a weight weighs 1). `schema` is one `JsonSchema` that serves every case.
 - `new TextVarsCase({ schema? })` reads `vars.expected` as JSON text and `vars.schema` as a JSON value. JSON text keeps `7.0` a float, as `json.loads` reads it. `schema` is the function that builds the `JsonSchema` of each case from that value. The default is `(value) => new JsonSchema(value)`. A row without a weight weighs 1.
 
 A case without a schema serves only the scorers that do not read a schema. `SchemaCompliance`, `ValidSchema`, `TypePrecision` and `RequiredKeyRecall` throw for it.
@@ -293,40 +293,6 @@ promptfoo parses each row, so an integral float such as `7.0` is already `7` in 
 
 ## Use it with promptfoo
 
-`PromptfooAssertion` adapts a scorer set to a per-row assertion. It reads the case from the config of the assertion:
-
-```ts
-// promptfoo/assertions/offers.ts
-import { z } from 'zod';
-
-import { PromptfooAssertion } from '@zukhruf/evals/promptfoo';
-import { ConfigCase, JsonSchema, JsonValue } from '@zukhruf/evals/structured';
-
-import { offerScorer } from './offer-scorer.ts';
-
-export default new PromptfooAssertion(
-  offerScorer,
-  new ConfigCase({
-    schema: new JsonSchema(JsonValue.from(z.toJSONSchema(offersSchema))),
-  }),
-).grade;
-```
-
-```json
-{
-  "vars": { "url": "…" },
-  "assert": [
-    {
-      "type": "javascript",
-      "value": "file://assertions/offers.ts",
-      "config": { "expected": { "offers": [] } }
-    }
-  ]
-}
-```
-
-The assertion passes when the scorecard passes. Each ratio becomes a named score, with its whole as the weight, as the scorer gave it. promptfoo adds the value × the weight, so the column header shows the same ratio of sums as `Totals` of cases of weight 1. The weight of the case stays out of the stored weight, and `Run` applies it once ([core ADR 0009](adr/0009-the-promptfoo-adapter-gives-the-samples-of-a-run-with-the-latest-result-of-each-answer.md)).
-
 `ScorerAssertion` of `@zukhruf/evals/promptfoo` adapts one scorer. It reads the case from the vars of the test, because an assertion that `defaultTest` shares gets only the vars of each test. `weight` sets how much its value counts in the score of the test, and `threshold` sets when it passes. `comparer` compares the answer with the case, and `cases` reads the case. All four are required:
 
 ```ts
@@ -339,13 +305,22 @@ new ScorerAssertion(truth, {
 });
 ```
 
-The assertion gives the value of the ratio. promptfoo shows the mean of each metric over the tests, so give it a `SampleAveraged` scorer.
+The assertion grades a row as a promptfoo GradingResult: the value of the ratio is the score of the row and its named score, with the whole of the ratio as the weight. promptfoo adds the value × the weight over the rows, so the column header shows the same ratio of sums as `Totals` of cases of weight 1, the micro average. A `SampleAveraged` scorer has the whole 1, so its column shows the mean of the rows. The row passes when the value reaches the threshold. The weight of the case stays out of the stored weight, and `Run` applies it once ([core ADR 0009](adr/0009-the-promptfoo-adapter-gives-the-samples-of-a-run-with-the-latest-result-of-each-answer.md), ADR 0018).
+
+`BreakdownAssertion` adapts a `Grouped` scorer, such as `PerField`. It gives one named score for each group, such as `$.offers[*].kind recall`, with the whole of the group as the weight. It has no weight and no threshold, and it passes: a breakdown changes neither the score nor the pass of the test (ADR 0018).
+
+```ts
+new BreakdownAssertion(new PerField(new Recall(new ValueMatches())), {
+  comparer: new TreeWalk(spec),
+  cases,
+});
+```
 
 ### Assertion modules
 
-promptfoo stores the config of an eval as JSON, and `--resume` and `--retry-errors` build the run from the stored config. A function does not survive JSON. So a config does not hold a scorer assertion. It holds a file reference to the function of the scorer assertion (ADR 0013).
+promptfoo stores the config of an eval as JSON, and `--resume` and `--retry-errors` build the run from the stored config. A function does not survive JSON. So a config does not hold a scorer assertion. It holds a file reference to the function of the assertion (ADR 0013).
 
-`AssertionModule` holds the scorer assertions of one module under their names. Give it the URL of the module, and give its `functions` as the default export of the module:
+`AssertionModule` holds the scorer assertions and the breakdowns of one module under their names. Give it the URL of the module, and give its `functions` as the default export of the module:
 
 ```ts
 // evals/scorers.ts
@@ -398,7 +373,6 @@ export default {
 [
   {
     "type": "javascript",
-    "metric": "valid_json",
     "weight": 1,
     "threshold": 1,
     "value": "file:///…/evals/scorers.ts:valid_json"
@@ -406,7 +380,7 @@ export default {
 ]
 ```
 
-The name is the metric. A name that the module does not have is a compile error. Keep the test generator in another module: promptfoo reads `file://…:load` on the default export too.
+The name is the named score of the assertion, and the label of each group of a breakdown. The JSON assertion has no promptfoo `metric`: promptfoo replaces the named score of an assertion's `metric` with the score of the assertion times its weight, so the whole would be lost (ADR 0018). The assertion of a breakdown has the weight 0 and no threshold. A name that the module does not have is a compile error. Keep the test generator in another module: promptfoo reads `file://…:load` on the default export too.
 
 ## SOB as a configuration
 
@@ -541,7 +515,7 @@ const scored = (modality: Modality) => ({
 });
 ```
 
-Each subset has its own scorers, so each subset has its own names. The scorers of all subsets report under one metric: give the scorer assertion its `metric`.
+Each subset has its own scorers, so each subset has its own names. The scorers of all subsets report under one named score: give the scorer assertion its `metric`.
 
 ```ts
 // evals/scorers.ts. spec, cases and scored: as above.
@@ -623,18 +597,19 @@ bootstrap.interval(run, 'truth'); // { low, high, resamples, nResamples }, or un
 - [ADR 0003: SOB parity is a separate, lossless port of evaluate.py](adr/structured/0003-sob-parity-is-a-separate-lossless-port-of-evaluate-py.md)
 - [ADR 0004: scorers give ratios, a ratio of sums adds them, and runners are adapters](adr/structured/0004-scorers-give-ratios-and-runners-are-adapters.md)
 - [ADR 0005: metrics are classes named by what they measure, and a benchmark is a composition kept by its caller](adr/structured/0005-metrics-are-classes-named-by-what-they-measure.md)
-- [ADR 0006: with promptfoo, each metric is one assertion that reads the vars of its test](adr/structured/0006-with-promptfoo-each-metric-is-one-assertion-that-reads-the-vars-of-its-test.md)
-- [ADR 0007: a metric assertion is a promptfoo assertion object in a TypeScript config](adr/structured/0007-a-metric-assertion-is-a-promptfoo-assertion-object-in-a-typescript-config.md)
+- [ADR 0006: with promptfoo, each metric is one assertion that reads the vars of its test](adr/structured/0006-with-promptfoo-each-metric-is-one-assertion-that-reads-the-vars-of-its-test.md) (superseded in part by ADR 0018)
+- [ADR 0007: a metric assertion is a promptfoo assertion object in a TypeScript config](adr/structured/0007-a-metric-assertion-is-a-promptfoo-assertion-object-in-a-typescript-config.md) (superseded in part by ADR 0018)
 - [ADR 0008: type precision follows JSON Schema draft 7 and has no gate](adr/structured/0008-type-precision-follows-draft-7-and-has-no-gate.md)
 - [ADR 0009: a scorer gives a value for one answer, and a metric adds the values of many answers](adr/structured/0009-a-scorer-gives-a-value-for-one-answer-and-a-metric-adds-many.md)
 - [ADR 0010: the caller gives the bootstrap its interval, and @zukhruf/statistics draws it](adr/structured/0010-the-caller-gives-the-bootstrap-its-interval.md)
 - [ADR 0011: one comparison core: the alignment of each array is a Strategy, and SOB is a configuration in its caller](adr/structured/0011-one-comparison-core-alignment-per-array-and-sob-is-a-configuration.md)
 - [ADR 0012: a penalty multiplies the part of a ratio, and the caller scores each subset with its own scorers](adr/structured/0012-a-penalty-multiplies-the-part-of-a-ratio-and-the-caller-scores-each-subset-with-its-own-scorers.md)
-- [ADR 0013: a scorer assertion reaches promptfoo as a file reference to a function of its assertion module](adr/structured/0013-a-scorer-assertion-reaches-promptfoo-as-a-file-reference-to-a-function-of-its-assertion-module.md)
+- [ADR 0013: a scorer assertion reaches promptfoo as a file reference to a function of its assertion module](adr/structured/0013-a-scorer-assertion-reaches-promptfoo-as-a-file-reference-to-a-function-of-its-assertion-module.md) (superseded in part by ADR 0018)
 - [ADR 0014: field errors have five classes, and the field diff pairs items as the scorer pairs them](adr/structured/0014-field-errors-have-five-classes-and-the-field-diff-pairs-items-as-the-scorer-pairs-them.md) (superseded in part by ADR 0017)
 - [ADR 0015: the null rule is a setting of the comparison, so the alignment and every scorer read null alike](adr/structured/0015-the-null-rule-is-a-setting-of-the-comparison-so-the-alignment-and-every-scorer-read-null-alike.md)
 - [ADR 0016: the two sides of a comparison are actual and expected](adr/structured/0016-the-two-sides-of-a-comparison-are-actual-and-expected.md)
 - [ADR 0017: the walk gives each leaf pair its MUC-5 scoring category, and nearness is a comparator of each field](adr/structured/0017-the-walk-gives-each-leaf-pair-its-muc-5-scoring-category-and-nearness-is-a-comparator-of-each-field.md)
+- [ADR 0018: one promptfoo assertion grades a scorer as a GradingResult weighted by its whole, and a breakdown is its own assertion](adr/structured/0018-one-promptfoo-assertion-grades-a-scorer-as-a-grading-result-weighted-by-its-whole.md)
 
 ## Development
 

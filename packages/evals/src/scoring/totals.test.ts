@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { Ratio, RatioOfSums, Recall, ScorerSet, Totals } from '../index.ts';
-import { ConfigCase, TreeWalk, ValueMatches } from '../structured/index.ts';
+import { TreeWalk, ValueMatches, ValueVarsCase } from '../structured/index.ts';
 
 test('Totals adds the scorecards of a run into micro averages: all right values over all expected values, not the mean of each record', () => {
   const scorer = new ScorerSet(
@@ -15,7 +15,7 @@ test('Totals adds the scorecards of a run into micro averages: all right values 
     [{ a: 1 }, { a: 1 }],
     [{ a: 1 }, { a: 1, b: 2, c: 3 }],
   ] as const)
-    totals.add(scorer.score(actual, new ConfigCase().from({ expected })), 1);
+    totals.add(scorer.score(actual, new ValueVarsCase().from({ expected })), 1);
 
   assert.equal(totals.get('recall').value, 2 / 4);
 });

@@ -3,7 +3,6 @@ import { test } from 'node:test';
 
 import { Ratio, ScorerSet } from '../../index.ts';
 import {
-  ConfigCase,
   JsonSchema,
   JsonValue,
   SchemaCompliance,
@@ -11,6 +10,7 @@ import {
   TreeWalk,
   TypePrecision,
   ValidSchema,
+  ValueVarsCase,
 } from '../index.ts';
 
 const scorer = new ScorerSet(
@@ -44,9 +44,11 @@ test('the $schema keyword names the draft, for the validator and the types alike
   const read = (value: object) =>
     scorer.score(
       { a: 'x' },
-      new ConfigCase({ schema: new JsonSchema(JsonValue.from(value)) }).from({
-        expected: {},
-      }),
+      new ValueVarsCase({ schema: new JsonSchema(JsonValue.from(value)) }).from(
+        {
+          expected: {},
+        },
+      ),
     );
 
   const latest = read(schema);
@@ -66,7 +68,7 @@ test('the $schema keyword names the draft, for the validator and the types alike
 });
 
 test('under 2020-12, prefixItems gives the schema of the first items and items that of the items after them, for the validator and the types alike', () => {
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({
         type: 'array',
@@ -119,7 +121,7 @@ test('a schema read as draft 7 by the caller ignores prefixItems and the keyword
 test('TypePrecision follows items, a $ref to $defs and anyOf to the type of a nested value, and anyOf to the items of a nested array', () => {
   const refAnyOf = scorer.score(
     { xs: ['a', 2, null] },
-    new ConfigCase({
+    new ValueVarsCase({
       schema: new JsonSchema(
         JsonValue.from({
           type: 'object',
@@ -131,7 +133,7 @@ test('TypePrecision follows items, a $ref to $defs and anyOf to the type of a ne
   );
   const nestedArray = scorer.score(
     { xs: ['a', 2] },
-    new ConfigCase({
+    new ValueVarsCase({
       schema: new JsonSchema(
         JsonValue.from({
           type: 'object',
@@ -158,7 +160,7 @@ test('TypePrecision follows items, a $ref to $defs and anyOf to the type of a ne
 test('an array is not a valid schema: ValidSchema gives 0 of 1, and building it does not throw', () => {
   const scorecard = scorer.score(
     {},
-    new ConfigCase({ schema: new JsonSchema(JsonValue.from([])) }).from({
+    new ValueVarsCase({ schema: new JsonSchema(JsonValue.from([])) }).from({
       expected: {},
     }),
   );
@@ -197,7 +199,7 @@ test('a format is an annotation: a value that breaks its format agrees with the 
   ].map(
     (schema) =>
       scorer
-        .score(actual, new ConfigCase({ schema }).from({ expected: {} }))
+        .score(actual, new ValueVarsCase({ schema }).from({ expected: {} }))
         .ratios.get('valid')?.value,
   );
 

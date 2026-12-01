@@ -4,16 +4,16 @@ import { test } from 'node:test';
 import {
   ByBestMatch,
   ComparisonSpec,
-  ConfigCase,
   type Item,
   JsonValue,
   TreeWalk,
+  ValueVarsCase,
 } from '../index.ts';
 
 // JSON.stringify gives {} for a Map and a Set, so an actual dict of the
 // package's own JsonData would be scored as an empty answer.
 test('an actual Map or Set is refused with a TypeError that names what to give, and a JsonValue of the same data is compared', () => {
-  const testCase = new ConfigCase().from({ expected: { a: 1 } });
+  const testCase = new ValueVarsCase().from({ expected: { a: 1 } });
   const data = JsonValue.from({ a: 1 }).value;
   const walk = new TreeWalk();
 
@@ -57,7 +57,7 @@ test('a set array by best match names the actual item that has no pair, with its
   const [offers] = walk
     .compare(
       { offers: [lookalike, credits, discount] },
-      new ConfigCase().from({ expected: { offers: [credits, discount] } }),
+      new ValueVarsCase().from({ expected: { offers: [credits, discount] } }),
     )
     .arrays();
 
@@ -91,7 +91,7 @@ test('an array by position leaves the actual item after the last expected item w
   const [tags] = new TreeWalk()
     .compare(
       { tags: ['a', 'b', 'c'] },
-      new ConfigCase().from({ expected: { tags: ['a', 'x'] } }),
+      new ValueVarsCase().from({ expected: { tags: ['a', 'x'] } }),
     )
     .arrays();
 
@@ -104,7 +104,7 @@ test('an array by position leaves each expected item after the last actual item 
   const [tags] = new TreeWalk()
     .compare(
       { tags: ['a'] },
-      new ConfigCase().from({ expected: { tags: ['a', 'b', 'c'] } }),
+      new ValueVarsCase().from({ expected: { tags: ['a', 'b', 'c'] } }),
     )
     .arrays();
 
@@ -120,7 +120,7 @@ test('an actual item that has a pair and a field its expected item lacks is not 
   const [offers] = new TreeWalk()
     .compare(
       { offers: [{ kind: 'credits', note: 'extra' }] },
-      new ConfigCase().from({ expected: { offers: [{ kind: 'credits' }] } }),
+      new ValueVarsCase().from({ expected: { offers: [{ kind: 'credits' }] } }),
     )
     .arrays();
 
@@ -134,11 +134,11 @@ test('when one side has no array at the path, each item of the other side has no
   const [actualOnly] = walk
     .compare(
       { offers: ['a', 'b'] },
-      new ConfigCase().from({ expected: { offers: null } }),
+      new ValueVarsCase().from({ expected: { offers: null } }),
     )
     .arrays();
   const [expectedOnly] = walk
-    .compare({}, new ConfigCase().from({ expected: { offers: ['c'] } }))
+    .compare({}, new ValueVarsCase().from({ expected: { offers: ['c'] } }))
     .arrays();
 
   assert.deepEqual(
@@ -176,7 +176,7 @@ test('an array inside a paired item names its unpaired actual item at the actual
           { kind: 'credits', tags: ['a', 'extra'] },
         ],
       },
-      new ConfigCase().from({
+      new ValueVarsCase().from({
         expected: {
           offers: [
             { kind: 'credits', tags: ['a'] },

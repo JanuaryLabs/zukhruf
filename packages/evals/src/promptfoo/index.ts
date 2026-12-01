@@ -4,11 +4,8 @@ export {
   type ModuleAssertion,
   type VarsContext,
 } from './assertion-module.ts';
-export {
-  type AssertionContext,
-  type GradingResult,
-  PromptfooAssertion,
-} from './promptfoo-assertion.ts';
+export { BreakdownAssertion } from './breakdown-assertion.ts';
+export { type GradingResult } from './grading-result.ts';
 export { ScorerAssertion } from './scorer-assertion.ts';
 export { FailedCall, type FailedCallResponse } from './failed-call.ts';
 export {

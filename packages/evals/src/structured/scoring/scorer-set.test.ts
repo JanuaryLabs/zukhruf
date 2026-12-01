@@ -15,7 +15,6 @@ import {
   AllMatched,
   ByBestMatch,
   ComparisonSpec,
-  ConfigCase,
   ExactMatch,
   ItemMatches,
   JsonSchema,
@@ -30,6 +29,7 @@ import {
   TypePrecision,
   ValidSchema,
   ValueMatches,
+  ValueVarsCase,
 } from '../index.ts';
 
 // A ScorerSet of the scorers that startup-credits composes (README, "Score a
@@ -70,7 +70,7 @@ test('an invalid record gives the part 0 and keeps its wholes: valid 0 of 1, rec
       ),
     },
   );
-  const cases = new ConfigCase({
+  const cases = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from(offersSchema)),
   });
 
@@ -111,7 +111,7 @@ test('a text answer is unparsed: valid 0 of 1, type precision 0 of 0, and the re
     },
     { comparer: new TreeWalk() },
   );
-  const cases = new ConfigCase({
+  const cases = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from(offersSchema)),
   });
 
@@ -140,7 +140,7 @@ test('type precision counts the wrong-typed values of an invalid record and leav
       ),
     },
   );
-  const cases = new ConfigCase({
+  const cases = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from(offersSchema)),
   });
 
@@ -174,7 +174,7 @@ test('a record with every field right does not pass when the schema rejects it, 
     },
     { comparer: new TreeWalk() },
   );
-  const cases = new ConfigCase({
+  const cases = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({
         type: 'object',
@@ -214,7 +214,7 @@ test('a valid record whose every leaf is right and every item paired passes with
       { kind: 'b', amount: 2 },
     ],
   };
-  const cases = new ConfigCase({
+  const cases = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from(offersSchema)),
   });
 
@@ -231,7 +231,7 @@ test('a valid record whose every leaf is right and every item paired passes with
     { comparer: new TreeWalk(spec) },
   ).score(
     { offers: [...expected.offers, {}] },
-    new ConfigCase().from({ expected }),
+    new ValueVarsCase().from({ expected }),
   );
 
   assert.equal(perfect.passed, true);
@@ -266,7 +266,9 @@ test('with two set arrays, one expected item without a pair fails the record, an
 
   const scorecard = scorer.score(
     { tags: [{ name: 'a' }], notes: [] },
-    new ConfigCase().from({ expected: { tags: [{ name: 'a' }], notes: [{}] } }),
+    new ValueVarsCase().from({
+      expected: { tags: [{ name: 'a' }], notes: [{}] },
+    }),
   );
 
   assert.equal(scorecard.passed, false);
@@ -287,7 +289,7 @@ test('a case without a schema passes when its scorers read none, and gives no sc
 
   const scorecard = scorer.score(
     { a: 1 },
-    new ConfigCase().from({ expected: { a: 1 } }),
+    new ValueVarsCase().from({ expected: { a: 1 } }),
   );
 
   assert.equal(scorecard.passed, true);
@@ -306,7 +308,7 @@ test('PerField gives a ratio for each field that its scorer counts a value in, u
 
   const scorecard = scorer.score(
     { b: null, c: 1 },
-    new ConfigCase().from({ expected: { a: null, b: 1, c: 1 } }),
+    new ValueVarsCase().from({ expected: { a: null, b: 1, c: 1 } }),
   );
 
   assert.deepEqual(
@@ -332,7 +334,7 @@ test('PerField gives no ratio for an array under a scorer of leaves, nor for a l
 
   const scorecard = scorer.score(
     { xs: [{ k: 1 }], n: 1 },
-    new ConfigCase().from({ expected: { xs: [{ k: 1 }, { k: 2 }], n: 1 } }),
+    new ValueVarsCase().from({ expected: { xs: [{ k: 1 }, { k: 2 }], n: 1 } }),
   );
 
   assert.deepEqual(
@@ -359,7 +361,7 @@ test('PerField of a wrong value at the right path: present but not right, field 
 
   const scorecard = scorer.score(
     { a: 'y', xs: [{ k: 1 }] },
-    new ConfigCase().from({ expected: { a: 'x', xs: [{ k: 1 }] } }),
+    new ValueVarsCase().from({ expected: { a: 'x', xs: [{ k: 1 }] } }),
   );
 
   assert.deepEqual(scorecard.ratios.get('recall'), new Ratio(1, 2));
@@ -381,7 +383,7 @@ test('PerField(TokenF1) gives partial credit for shared words, compares a number
 
   const scorecard = scorer.score(
     { t: 'AWS credits', n: 1000 },
-    new ConfigCase().from({
+    new ValueVarsCase().from({
       expected: { t: 'AWS credits for startups', n: 1000, m: 'gone' },
     }),
   );
@@ -403,7 +405,7 @@ test('a gate inside PerField reads the whole record: an invalid record gives eac
     },
     { comparer: new TreeWalk() },
   );
-  const cases = new ConfigCase({
+  const cases = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({ type: 'object', required: ['z'] })),
   });
 
@@ -427,7 +429,7 @@ test('the reason names each schema error once, and at most 5 of them with a coun
     { valid: new SchemaCompliance() },
     { comparer: new TreeWalk() },
   );
-  const sevenNumbers = new ConfigCase({
+  const sevenNumbers = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({
         type: 'object',
@@ -440,7 +442,7 @@ test('the reason names each schema error once, and at most 5 of them with a coun
       }),
     ),
   });
-  const twoSameBranches = new ConfigCase({
+  const twoSameBranches = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({
         anyOf: [
@@ -483,7 +485,7 @@ test('each gate explains why a record fails it, the checks are the gates, and th
     },
     { comparer: new TreeWalk() },
   );
-  const cases = new ConfigCase({
+  const cases = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({ type: 'object', minProperties: -1 }),
     ),
@@ -525,7 +527,7 @@ test('ScorerSet reads an actual JSON text as json.loads does, without loss: 1.0 
     },
     { comparer: new TreeWalk() },
   );
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({ type: 'object' }), { draft: '7' }),
   }).from({ expected: { a: 1 } });
 
@@ -557,7 +559,7 @@ test('ScorerSet keeps an actual text that is not JSON as an unparsed value: ever
     },
     { comparer: new TreeWalk() },
   );
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({ type: 'object' }), { draft: '7' }),
   }).from({ expected: { a: 'x' } });
 
@@ -593,7 +595,7 @@ test('ScorerSet passes a value when each of its gates holds, whatever the other 
     },
     { comparer: new TreeWalk() },
   );
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({ type: 'object' }), { draft: '7' }),
   }).from({ expected: { a: 1, b: 2 } });
 
@@ -628,7 +630,7 @@ test('ScorerSet reads an actual JsonValue as it is: a string candidate that look
     { 'parse success': new ParseSuccess() },
     { comparer: new TreeWalk() },
   );
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({ type: 'object' }), { draft: '7' }),
   }).from({ expected: { a: 'x' } });
 
@@ -650,7 +652,7 @@ test('TypePrecision has no gate of its own: it reads the types that a schema tha
     },
     { comparer: new TreeWalk() },
   );
-  const invalid = new ConfigCase({
+  const invalid = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({
         type: 'object',
@@ -660,7 +662,7 @@ test('TypePrecision has no gate of its own: it reads the types that a schema tha
       { draft: '7' },
     ),
   }).from({ expected: { a: 'x' } });
-  const valid = new ConfigCase({
+  const valid = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({ type: 'object', properties: { a: { type: 'string' } } }),
       { draft: '7' },
@@ -695,7 +697,7 @@ test('RequiredKeyRecall has no gate of its own: it counts the required keys of a
     },
     { comparer: new TreeWalk() },
   );
-  const invalid = new ConfigCase({
+  const invalid = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({
         type: 'object',
@@ -705,7 +707,7 @@ test('RequiredKeyRecall has no gate of its own: it counts the required keys of a
       { draft: '7' },
     ),
   }).from({ expected: { a: 'x' } });
-  const requiresNothing = new ConfigCase({
+  const requiresNothing = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({ type: 'object' }), { draft: '7' }),
   }).from({ expected: { a: 'x' } });
 
@@ -735,7 +737,7 @@ test('RequiredKeyRecall gives a ratio with the whole 0 for a schema that require
     },
     { comparer: new TreeWalk() },
   );
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({ type: 'object', properties: { a: { type: 'string' } } }),
       { draft: '7' },

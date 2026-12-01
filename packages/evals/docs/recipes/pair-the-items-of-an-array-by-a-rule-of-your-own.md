@@ -20,11 +20,11 @@ import { Precision, Recall } from '@zukhruf/evals';
 import {
   ByBestMatch,
   ComparisonSpec,
-  ConfigCase,
   ItemMatches,
   type Match,
   TreeWalk,
   ValueMatches,
+  ValueVarsCase,
 } from '@zukhruf/evals/structured';
 import { type JsonData, toJsonParseValue } from '@zukhruf/python';
 
@@ -51,7 +51,7 @@ class SameSentence implements Match {
 }
 
 // The label of one page: two offers, each with the sentences that state it.
-const testCase = new ConfigCase().from({
+const testCase = new ValueVarsCase().from({
   expected: {
     offers: [
       { amount: 5000, mentions: ['Get $5,000 in cloud credits.'] },

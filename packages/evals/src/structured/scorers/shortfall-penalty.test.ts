@@ -9,7 +9,12 @@ import {
   ScorerSet,
   ShortfallPenalty,
 } from '../../index.ts';
-import { ConfigCase, ParseSuccess, PathMatches, TreeWalk } from '../index.ts';
+import {
+  ParseSuccess,
+  PathMatches,
+  TreeWalk,
+  ValueVarsCase,
+} from '../index.ts';
 
 void test.each(
   [
@@ -43,7 +48,7 @@ test('ShortfallPenalty gives min(1, (value / target) ** power) with the bits of 
     },
     { comparer: new TreeWalk() },
   );
-  const testCase = new ConfigCase().from({
+  const testCase = new ValueVarsCase().from({
     expected: { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 },
   });
   // The path F1 of each actual value: 1, 0, 0.5 (3 hits of 6 actual and 6
@@ -84,7 +89,7 @@ test('a ShortfallPenalty in a ScorerSet gives its factor over 1 and no check, so
 
   const scorecard = scorer.score(
     { g: 7 },
-    new ConfigCase().from({ expected: { a: 1 } }),
+    new ValueVarsCase().from({ expected: { a: 1 } }),
   );
 
   const ratio = scorecard.ratios.get('coverage');
