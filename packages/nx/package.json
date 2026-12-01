@@ -95,6 +95,7 @@
       "@zukhruf/pool",
       "@zukhruf/process",
       "@zukhruf/python",
+      "@zukhruf/random",
       "@zukhruf/relevance-filtering",
       "@zukhruf/retrieval",
       "@zukhruf/rpc",
