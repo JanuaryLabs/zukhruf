@@ -43,6 +43,12 @@
       "types": "./dist/sqlite.d.ts",
       "import": "./dist/sqlite.js",
       "default": "./dist/sqlite.js"
+    },
+    "./sqlserver": {
+      "@zukhruf/source": "./src/sqlserver.ts",
+      "types": "./dist/sqlserver.d.ts",
+      "import": "./dist/sqlserver.js",
+      "default": "./dist/sqlserver.js"
     }
   },
   "files": [

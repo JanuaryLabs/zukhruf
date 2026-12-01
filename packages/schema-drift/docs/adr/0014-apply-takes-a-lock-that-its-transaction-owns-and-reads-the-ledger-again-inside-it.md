@@ -1,6 +1,6 @@
 # Apply takes a lock that its transaction owns, and reads the ledger again inside it
 
-> **Design accepted 2026-12-01.** Built on Postgres; the SQL Server path has no code yet.
+> **Design accepted 2026-12-01.** Built on Postgres and SQL Server.
 
 Status: Accepted 2026-12-01 (backlog #2625).
 

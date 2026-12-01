@@ -1,6 +1,6 @@
 # The constructor reads the kind and the qualified name of each statement from its head, and refuses one it cannot read
 
-> **Design accepted 2026-12-01.** Built on Postgres; the SQL Server path has no code yet.
+> **Design accepted 2026-12-01.** Built on Postgres and SQL Server.
 
 Status: Accepted 2026-12-01 (backlog #2625).
 
