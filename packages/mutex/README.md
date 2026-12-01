@@ -120,7 +120,9 @@ Some work may run in parallel, but too much of it at once harms the machine or a
 import { Mutex, Semaphore } from '@zukhruf/mutex';
 import { SocketStore } from '@zukhruf/mutex/socket';
 
-const tests = new Semaphore(new Mutex(new SocketStore(…)), 'tests', {
+const tests = new Semaphore({
+  mutex: new Mutex(new SocketStore(…)),
+  name: 'tests',
   permits: 14,
 });
 
@@ -459,7 +461,7 @@ class LockServerWarning extends Error {
 - [ADR 0035](./docs/adr/0035-a-sql-server-key-is-a-lease-that-ends-unless-its-holder-renews-it.md): a SQL Server key is a lease that ends unless its holder renews it.
 - [ADR 0036](./docs/adr/0036-a-key-is-a-backend-of-leader-election.md): a key is a backend of leader election.
 - [ADR 0038](./docs/adr/0038-a-semaphore-holds-a-line-key-and-one-key-for-each-permit-through-the-mutex.md) (proposed): a semaphore holds a line key and one key for each permit, through the mutex.
-- [ADR 0039](./docs/adr/0039-a-permit-is-a-handle-that-its-holder-gives-back.md) (proposed): a permit is a handle that its holder gives back.
+- [ADR 0039](./docs/adr/0039-a-permit-is-a-handle-that-its-holder-gives-back.md): a permit is a handle that its holder gives back.
 
 **Copied code**: [Code that is in two places](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 
