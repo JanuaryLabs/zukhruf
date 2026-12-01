@@ -72,9 +72,6 @@ const DIAGRAM_OUTPUTS = ['svg', 'canvas', 'html'];
 
 export default defineConfig(
   nx.configs['flat/base'],
-  // Snowball's JavaScript stemmers, kept byte for byte (sha256 in
-  // packages/mteb/docs/ported-from-mteb.md).
-  globalIgnores(['packages/mteb/vendor/']),
   // The frozen files of the relevance-filtering research rounds, kept byte for
   // byte (their sha256 files beside them). Their scripts ran from the
   // research folder, not from this workspace.
@@ -306,16 +303,6 @@ export default defineConfig(
   {
     files: ['packages/shadcn/src/**'],
     rules: { 'island/no-ambient-time': 'off' },
-  },
-  // The examples of @zukhruf/mteb are not shipped. They are command line
-  // programs: they read their arguments and print the scores.
-  {
-    files: ['packages/mteb/examples/**'],
-    rules: {
-      '@nx/enforce-module-boundaries': moduleBoundaryRule('tests'),
-      'island/no-console': 'off',
-      'island/no-process-env': 'off',
-    },
   },
   // pg-pool's end() resolves before the sockets of its clients close, so the
   // FORCE drop of a test database can end a session the pool still owns
