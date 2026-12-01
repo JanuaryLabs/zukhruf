@@ -6,9 +6,20 @@
 // after every other word, because Node reads a flag after a file as a file
 // pattern and drops it with exit code 0 when another pattern matches (ADR
 // 0004). The other words keep their order, so a value stays after its flag.
+// Every file starts at once, and the tests of a file run at the same time
+// (ADR 0026).
+import { glob } from 'node:fs/promises';
+import { extname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
 import { Command } from '@zukhruf/process';
 
 import { testFile } from './test-file.ts';
+
+// A URL, since Node reads a Windows path in `--import` as a URL scheme.
+const concurrentTests = pathToFileURL(
+  join(import.meta.dirname, `concurrent-tests${extname(import.meta.filename)}`),
+).href;
 
 const marker = '--selection=';
 const words = process.argv.slice(2);
@@ -20,13 +31,21 @@ const namesTestFile = (word: string) =>
   !word.startsWith('-') && testFile.test(word);
 const named = forwarded.filter(namesTestFile);
 const others = forwarded.filter((word) => !namesTestFile(word));
+const files = named.length > 0 ? named : selection;
+const fileCount = (await Array.fromAsync(glob(files))).length;
 
 // node --test reads no stdin. The test process starts in its own session
 // (process ADR 0004), so the Ctrl-C of a terminal reaches only this process,
 // which passes it on, as it passes on SIGTERM and SIGHUP (process ADR 0011).
 const node = await new Command(
   process.execPath,
-  [...others, ...(named.length > 0 ? named : selection)],
+  [
+    `--import=${concurrentTests}`,
+    // Node takes only a number here: it ignores `Infinity` and `true`.
+    `--test-concurrency=${Math.max(1, fileCount)}`,
+    ...others,
+    ...files,
+  ],
   { env: process.env, clock: globalThis },
 ).start({ stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' });
 const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;

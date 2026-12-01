@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
@@ -124,3 +125,217 @@ void test(
     );
   },
 );
+
+// A test file whose tests each record their start in `starts` and then wait
+// until `count` tests have started, across every file of the run. Tests that
+// run one at a time never reach the count, and the first stops at the run's
+// --test-timeout.
+const waitsForAll = (starts: string, count: number, declarations: string) =>
+  [
+    "import { appendFileSync, readFileSync } from 'node:fs';",
+    "import { describe, it, test } from 'node:test';",
+    "import { setTimeout as delay } from 'node:timers/promises';",
+    'const waits = (name) => async (t) => {',
+    `  appendFileSync(${JSON.stringify(starts)}, name + '\\n');`,
+    `  while (readFileSync(${JSON.stringify(starts)}, 'utf8').trim().split('\\n').length < ${count}) await delay(10, undefined, { signal: t.signal });`,
+    '};',
+    declarations,
+    '',
+  ].join('\n');
+
+// The runner run in `folder` on its test files under `src`, as the test
+// target runs it. Without NODE_TEST_CONTEXT of the test that runs this one:
+// with it, the test process would run no file.
+const runIn = async (folder: string, words: string[], signal: AbortSignal) => {
+  await using run = await new Command(
+    process.execPath,
+    [runner, '--test', '--test-reporter=spec', ...words],
+    {
+      cwd: folder,
+      env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+      clock: globalThis,
+    },
+  ).start({ signal });
+  const lines = (await Array.fromAsync(run.lines())).map((line) =>
+    stripVTControlCharacters(line),
+  );
+  return { end: await run.ended, lines };
+};
+
+void test('the tests of a file run at the same time: top-level tests, the tests of a describe and of a describe inside it', async (t) => {
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+  await mkdir(join(folder.path, 'src'));
+  const starts = join(folder.path, 'starts');
+  await writeFile(starts, '');
+  await writeFile(
+    join(folder.path, 'src/all.test.mjs'),
+    waitsForAll(
+      starts,
+      7,
+      [
+        "test('a', waits('a')); test('b', waits('b')); test('c', waits('c'));",
+        "describe('group', () => { it('d', waits('d')); it('e', waits('e')); describe('inner', () => { it('f', waits('f')); it('g', waits('g')); }); });",
+      ].join('\n'),
+    ),
+  );
+
+  const { end, lines } = await runIn(
+    folder.path,
+    ['--test-timeout=10000', '--selection=src/**/*.test.mjs'],
+    t.signal,
+  );
+
+  assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+  assert.ok(lines.includes('ℹ pass 7'), lines.join('\n'));
+});
+
+// Node runs availableParallelism() - 1 files at once by default, so the run
+// has more files than that.
+void test('every test file of the run starts at once, more files than the machine has CPUs', async (t) => {
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+  await mkdir(join(folder.path, 'src'));
+  const starts = join(folder.path, 'starts');
+  await writeFile(starts, '');
+  const count = availableParallelism() + 1;
+  for (let file = 0; file < count; file++) {
+    await writeFile(
+      join(folder.path, `src/f${file}.test.mjs`),
+      waitsForAll(starts, count, `test('f${file}', waits('f${file}'));`),
+    );
+  }
+
+  const { end, lines } = await runIn(
+    folder.path,
+    ['--test-timeout=10000', '--selection=src/**/*.test.mjs'],
+    t.signal,
+  );
+
+  assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+  assert.ok(lines.includes(`ℹ pass ${count}`), lines.join('\n'));
+});
+
+void test.each(
+  [
+    ['beta', ['beta', 'beta two']],
+    ['^group gamma$', ['gamma']],
+  ] as const,
+  ([pattern, selected]) =>
+    test(`--test-name-pattern=${pattern} selects the tests that it selects with no concurrency`, async (t) => {
+      await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+      await mkdir(join(folder.path, 'src'));
+      await writeFile(
+        join(folder.path, 'src/names.test.mjs'),
+        [
+          "import { describe, test } from 'node:test';",
+          "test('alpha', () => {}); test('beta', () => {});",
+          "describe('group', () => { test('gamma', () => {}); test('beta two', () => {}); });",
+          '',
+        ].join('\n'),
+      );
+
+      const { end, lines } = await runIn(
+        folder.path,
+        [`--test-name-pattern=${pattern}`, '--selection=src/**/*.test.mjs'],
+        t.signal,
+      );
+
+      assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+      // The spec reporter marks a suite as passed too, so only test names count.
+      assert.deepEqual(
+        lines
+          .flatMap((line) => /^\s*✔ (\S.*) \(/.exec(line)?.slice(1) ?? [])
+          .filter((name) =>
+            ['alpha', 'beta', 'gamma', 'beta two'].includes(name),
+          ),
+        selected,
+        lines.join('\n'),
+      );
+    }),
+);
+
+// Node itself, with no runner, is the oracle for what each modifier counts.
+// The run with --test-only has no expectFailure test: Node fails a suite whose
+// expectFailure test --test-only filters out (v26.13.1), and under the runner
+// every top-level test is in a suite.
+void test.each(
+  [
+    ['without --test-only', [], true],
+    ['with --test-only', ['--test-only'], false],
+  ] as const,
+  ([title, only, expectFailure]) =>
+    test(`skip, todo, only and expectFailure count as they count with no concurrency, ${title}`, async (t) => {
+      await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+      await mkdir(join(folder.path, 'src'));
+      await writeFile(
+        join(folder.path, 'src/modifiers.test.mjs'),
+        [
+          "import { describe, it, only, skip, test, todo } from 'node:test';",
+          "test('plain', () => {});",
+          "test.only('marked only', () => {});",
+          "only('only export', () => {});",
+          "describe('group', () => { it.only('nested only', () => {}); it('nested plain', () => {}); });",
+          "test.skip('skipped', () => { throw new Error('ran'); });",
+          "skip('skip export');",
+          "describe.skip('skipped group', () => { it('in', () => { throw new Error('ran'); }); });",
+          "test.todo('todo failing', () => { throw new Error('todo'); });",
+          "todo('todo export');",
+          ...(expectFailure
+            ? [
+                "test.expectFailure('expected failure', () => { throw new Error('expected'); });",
+              ]
+            : []),
+          '',
+        ].join('\n'),
+      );
+      const counts = (lines: string[]) =>
+        lines.filter((line) =>
+          /^ℹ (tests|pass|fail|cancelled|skipped|todo) /.test(line),
+        );
+      await using plain = await new Command(
+        process.execPath,
+        ['--test', '--test-reporter=spec', ...only, 'src/modifiers.test.mjs'],
+        {
+          cwd: folder.path,
+          env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+          clock: globalThis,
+        },
+      ).start({ signal: t.signal });
+      const expected = counts(
+        (await Array.fromAsync(plain.lines())).map((line) =>
+          stripVTControlCharacters(line),
+        ),
+      );
+
+      const { end, lines } = await runIn(
+        folder.path,
+        [...only, '--selection=src/**/*.test.mjs'],
+        t.signal,
+      );
+
+      assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+      assert.deepEqual(counts(lines), expected, lines.join('\n'));
+    }),
+);
+
+void test('a failing test fails the run with exit code 1, and the failure names the line of the test file', async (t) => {
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+  await mkdir(join(folder.path, 'src'));
+  await writeFile(
+    join(folder.path, 'src/bad.test.mjs'),
+    [
+      "import { test } from 'node:test';",
+      "test('ok', () => {});",
+      "test('bad', () => { throw new Error('bad'); });",
+      '',
+    ].join('\n'),
+  );
+
+  const { end, lines } = await runIn(
+    folder.path,
+    ['--selection=src/**/*.test.mjs'],
+    t.signal,
+  );
+
+  assert.deepEqual(end, { exitCode: 1 }, lines.join('\n'));
+  assert.ok(lines.includes('test at src/bad.test.mjs:3:1'), lines.join('\n'));
+});

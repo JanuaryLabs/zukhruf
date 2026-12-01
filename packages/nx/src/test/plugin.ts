@@ -45,7 +45,9 @@ const inputs: TargetConfiguration['inputs'] = [
  * owns test files and is not a Vitest project (ADR 0004), cached and keyed by
  * the Node version, the platform, the CPU type and the Docker engine (ADR
  * 0023). A project with the tag `test:docker` also gets the global setup of
- * `@zukhruf/testing` (ADR 0005).
+ * `@zukhruf/testing` (ADR 0005). Its runner starts every file at once and
+ * runs the tests of a file at the same time, so `flags` takes no
+ * `--test-concurrency` and no `--test-isolation=none` (ADR 0026).
  */
 export const createNodes: CreateNodes<TestOptions> = [
   '{package.json,**/package.json,project.json,**/project.json,**/*.test.{ts,mts,cts,js,mjs},**/{vite,vitest}.config.{js,ts,mjs,mts,cjs,cts}}',
@@ -55,6 +57,18 @@ export const createNodes: CreateNodes<TestOptions> = [
     // and the slowest server, SQL Server, 180 s) plus 60 s for the test
     // itself, and no repo adds a flag for each project.
     const { timeout = 300_000, flags = [] } = options ?? {};
+    const serial = flags.filter(
+      (flag, at) =>
+        flag.startsWith('--test-concurrency') ||
+        /^--(?:experimental-)?test-isolation=none$/.test(flag) ||
+        (/^--(?:experimental-)?test-isolation$/.test(flag) &&
+          flags[at + 1] === 'none'),
+    );
+    if (serial.length > 0) {
+      throw new Error(
+        `The flags option of @zukhruf/nx/test holds ${serial.join(' ')}: every test file starts at once and the tests of a file run at the same time (ADR 0026, #6729), so a flag that limits the files or shares one process between them is refused. Fix the shared state that needs it instead.`,
+      );
+    }
     const configFiles = files.filter((file) =>
       ['package.json', 'project.json'].includes(basename(file)),
     );
