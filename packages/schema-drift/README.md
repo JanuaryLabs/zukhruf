@@ -1,6 +1,6 @@
 # @zukhruf/schema-drift
 
-> **Design accepted 2026-12-01.** The root entry point and `./sqlite` are built. `./postgres` and `./sqlserver` are the API on paper, which the maintainer approved, and are not built yet (backlog #2625).
+> **Design accepted 2026-12-01.** The root entry point, `./sqlite` and `./postgres` are built. `./sqlserver` is the API on paper, which the maintainer approved, and is not built yet (backlog #2625).
 
 A package keeps tables, indexes, views and other objects in a database. A later version of the package can declare them otherwise, for example with one more column. The database still stores the objects as the earlier version made them, and the new code fails on them, for example with `column "reloading" does not exist` (elt #2625). This package compares the objects of a database with their **declaration**, and makes the database store them as declared. No person keeps a version number. The industry calls this declarative schema management, and the difference that it finds schema drift (Atlas, Liquibase).
 
@@ -70,7 +70,9 @@ A warehouse that an older elt made with `CREATE TABLE IF NOT EXISTS` has the tab
 ```ts
 const report = await warehouse.drift(session);
 // { drift: 'stale',
-//   objects: [{ name: '_warehouse.extraction_coverage', kind: 'table', drift: 'stale' }] }
+//   objects: [
+//     { name: '_warehouse.extraction_coverage', kind: 'table', drift: 'stale' },
+//     { name: '_warehouse.extraction_coverage_target', kind: 'index', drift: 'missing' } ] }
 ```
 
 - `drift` is `missing` when the database stores none of the objects, `fits` when it stores each one as declared, and `stale` for all other cases.
@@ -89,6 +91,7 @@ const report = await warehouse.drift(session);
 | Any, or none          | Does not exist        | `missing` |
 
 - The checksum is the SHA-256 of the tokens of the statement. A comment, and a change of the spaces and line breaks between two tokens, is not drift. A change of a string, of a quoted name, of a dollar-quoted body (Postgres), of a `[bracketed]` name or of an `N'…'` string (SQL Server) is drift. A change of case of a word is drift too ([ADR 0010](./docs/adr/0010-a-checksum-covers-the-tokens-of-a-statement-and-comments-and-the-spaces-between-tokens-are-not-drift.md)).
+- A declared schema fits when it exists, with or without a ledger row: its statement holds only its name.
 - An object with no ledger row is stale, also when its shape is the declared one. The package cannot know who made it, or from which text. Thus `apply` repairs a database that older code made with `IF NOT EXISTS`.
 - A change that a person makes by hand after `apply` is not seen. The ledger row still has the checksum of the declared statement. Liquibase (`MD5SUM`) and Flyway (`validate`) have the same limit. A dropped object is seen: it is missing.
 
@@ -99,6 +102,7 @@ const report = await warehouse.drift(session);
 ```
 SchemaDriftError: The database does not store the declaration as declared:
   _warehouse.extraction_coverage (table) is stale.
+  _warehouse.extraction_coverage_target (index) is missing.
 Apply the declaration.
 ```
 
@@ -128,6 +132,7 @@ With `rows: 'replace'`, `apply` drops a stale table and makes it from its statem
 
 - A declared table that refers to the replaced table is replaced too, so no kept row refers to a row that is gone.
 - A view that depends on the table is dropped first, and made again after it: a declared view from its statement, any other view from its definition that `apply` read before the drop.
+- A declared index on the table is made from its statement. An index and a trigger that the declaration does not name are made again from their catalog definitions, as with `rows: 'keep'`.
 - A foreign key of a table that the declaration does not name is made again after the table. When that table has a row that refers to a row that is gone, `apply` fails with the error of the database, and the transaction rolls back.
 - A stale sequence is dropped and made from its statement. It starts again.
 
@@ -140,7 +145,7 @@ With `rows: 'keep'`, `apply` rebuilds each stale table and keeps its rows. This 
 3. It renames the stored table to a temporary name, and renames its constraints, its indexes and its owned sequences away too. The declared names are then free.
 4. It makes the table from its statement, under its declared name. Each name that the database gives (`<table>_pkey`, `<table>_<column>_seq`) is the name that a new database gives.
 5. It copies the columns that both tables have, read from the catalog of the target, by name, in the order of the primary key. It writes the stored values of an identity column: `OVERRIDING SYSTEM VALUE` on Postgres, `SET IDENTITY_INSERT … ON` on SQL Server. It does not copy a column that the database computes (generated, computed, `rowversion`).
-6. On Postgres, it sets the sequence of each identity column to the largest copied value (`setval`). SQL Server moves the identity on its own when it inserts a larger value.
+6. On Postgres, it sets the sequence of each identity or `serial` column to the largest copied value (`setval`). SQL Server moves the identity on its own when it inserts a larger value.
 7. It drops the old table, and makes again the indexes and triggers of step 1 from their catalog definitions.
 8. It makes again the foreign keys and the views of step 1: a declared view from its statement, any other view from its definition. On SQL Server, it runs `sp_refreshview` on each view that is not schema-bound and that refers to the table.
 
@@ -151,6 +156,100 @@ A stale sequence keeps its last value: `apply` reads it, makes the sequence from
 - `apply` does not find a renamed column. A new name reads as one column dropped and one column added. To keep the values, copy them with your own SQL before `apply`.
 - When a stored row does not fit the declared table (`NOT NULL`, `CHECK`, a foreign key, a type), `apply` fails with the error of the database, and the transaction rolls back.
 - The grants, the comments and the row-level security policies of a rebuilt table or a made-again view are gone. The host grants them again after `apply`.
+
+## Work on Postgres
+
+`@zukhruf/schema-drift/postgres` imports no driver. The host gives a `PostgresSession` over its own driver. The example writes one over node-postgres, makes the table as an older elt did, and repairs it.
+
+```ts
+import pg from 'pg';
+
+import {
+  PostgresDeclaration,
+  type PostgresSession,
+} from '@zukhruf/schema-drift/postgres';
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+// The session over node-postgres: queries on the pool, and a transaction on
+// one client of it.
+const session: PostgresSession = {
+  query: async (sql, parameters) =>
+    (await pool.query(sql, [...parameters])).rows,
+  transaction: async (work) => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const inner: PostgresSession = {
+        query: async (sql, parameters) =>
+          (await client.query(sql, [...parameters])).rows,
+        transaction: async (nested) => nested(inner),
+      };
+      await work(inner);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  },
+};
+// An older elt made the table with IF NOT EXISTS, without reloading.
+await pool.query(`CREATE SCHEMA _warehouse;
+  CREATE TABLE IF NOT EXISTS _warehouse.extraction_coverage (stream text PRIMARY KEY, target_schema text NOT NULL);
+  INSERT INTO _warehouse.extraction_coverage VALUES ('orders', 'raw')`);
+
+const warehouse = new PostgresDeclaration(
+  [
+    'CREATE SCHEMA _warehouse',
+    `CREATE TABLE _warehouse.extraction_coverage (
+       stream text PRIMARY KEY,
+       target_schema text NOT NULL,
+       reloading boolean NOT NULL DEFAULT false
+     )`,
+    'CREATE INDEX extraction_coverage_target ON _warehouse.extraction_coverage (target_schema)',
+  ],
+  { ledgerSchema: '_warehouse' },
+);
+console.log(await warehouse.drift(session));
+try {
+  await warehouse.check(session);
+} catch (error) {
+  console.log(String(error));
+}
+await warehouse.apply(session, { rows: 'keep' });
+console.log(await warehouse.drift(session));
+console.log(
+  (await pool.query('SELECT * FROM _warehouse.extraction_coverage')).rows,
+);
+await pool.end();
+```
+
+Output:
+
+```
+{
+  drift: 'stale',
+  objects: [
+    {
+      name: '_warehouse.extraction_coverage',
+      kind: 'table',
+      drift: 'stale'
+    },
+    {
+      name: '_warehouse.extraction_coverage_target',
+      kind: 'index',
+      drift: 'missing'
+    }
+  ]
+}
+SchemaDriftError: The database does not store the declaration as declared:
+  _warehouse.extraction_coverage (table) is stale.
+  _warehouse.extraction_coverage_target (index) is missing.
+Apply the declaration.
+{ drift: 'fits', objects: [] }
+[ { stream: 'orders', target_schema: 'raw', reloading: false } ]
+```
 
 ## Work on SQLite
 
@@ -366,12 +465,13 @@ The key is `(kind, name)`. The table lives in the schema that `ledgerSchema` nam
 | `A declared object needs a schema in its name: …`                                   | The Postgres or SQL Server constructor found a name with no schema.                                                                                                                                                                                                    |
 | `A declaration does not use IF NOT EXISTS: …`                                       | A constructor found `IF NOT EXISTS`. On SQLite, the message of sqlite-drift: `An element of a declaration makes one object. …`.                                                                                                                                        |
 | `A declared schema has only its name: …`                                            | A `CREATE SCHEMA` has `AUTHORIZATION` or objects in it.                                                                                                                                                                                                                |
+| `A statement of a declaration must close each …`                                    | The Postgres constructor found a string, a quoted name, a dollar-quoted body or a comment that does not close.                                                                                                                                                         |
 | `A declaration names each object once: …`                                           | Two statements make objects of one kind and one qualified name, also two overloads of one function.                                                                                                                                                                    |
 | `apply needs rows: 'replace' or 'keep'. …` (`TypeError`)                            | A JavaScript caller gave `apply` no `rows`. TypeScript refuses the call. Nothing changes.                                                                                                                                                                              |
 | The error of SQLite                                                                 | `new SqliteDeclaration` fails when a statement does not run in the dev database.                                                                                                                                                                                       |
 | `The dev database must be empty. …`                                                 | `new SqliteDeclaration` fails when the dev database has an object.                                                                                                                                                                                                     |
 | `no such module: …`, `no such function: …`                                          | `new SqliteDeclaration`, or SQLite `apply` on the target database, when that connection does not have a module or a function that a statement uses.                                                                                                                    |
-| `An element of a declaration holds one statement. …`                                | `new SqliteDeclaration` fails when one string holds two statements.                                                                                                                                                                                                    |
+| `An element of a declaration holds one statement. …`                                | `new SqliteDeclaration` fails when one string holds two statements. The Postgres constructor ends the message with `:` and the element.                                                                                                                                |
 | `An element of a declaration makes one object. …`                                   | `new SqliteDeclaration` fails when a statement makes no object, for example `CREATE TABLE IF NOT EXISTS` of a declared table, a `TEMP` table, or an `INSERT`.                                                                                                          |
 | `The virtual table … cannot keep its rows: …`                                       | SQLite `apply` with `rows: 'keep'`, and a virtual table is stale. Nothing changes.                                                                                                                                                                                     |
 | `database is locked`                                                                | SQLite `apply` with no transaction waits for the busy timeout of the connection, then fails.                                                                                                                                                                           |
@@ -619,4 +719,8 @@ src/
   sqlite.ts                           the ./sqlite entry point
   sqlite/sqlite-declaration.ts        SqliteDeclaration
   sqlite/sqlite-declaration.test.ts   the tests, on real SQLite files
+  postgres.ts                         the ./postgres entry point
+  postgres/postgres-statement.ts      the tokens, the checksum and the head of a statement
+  postgres/postgres-declaration.ts    PostgresDeclaration, PostgresSession
+  postgres/postgres-declaration.test.ts   the tests, on a real Postgres of @zukhruf/testing/postgres
 ```
