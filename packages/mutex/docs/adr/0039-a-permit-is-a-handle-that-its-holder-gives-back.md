@@ -2,6 +2,8 @@
 
 Status: Proposed 2026-12-01 (backlog #6848). Design for review: no code exists yet.
 
+Status 2026-12-01, later: its main reason is gone. Ezz rejected the consumer below: "test hooks are banned" (his CLAUDE.md, and `zukhruf/no-test-lifecycle-hooks` of `@zukhruf/eslint`, which no test file of this workspace breaks). A runner that adds a `beforeEach` and an `afterEach` around every test is the same hidden lifecycle. So #6828 does not take a permit in hooks, and this decision must be argued again from the leading systems alone before Ezz rules on it.
+
 Decision-makers: the zukhruf session 550d4ce3 proposes it from the leading systems below and from the first consumer's need; Ezz rules on it on paper.
 
 ## Context
