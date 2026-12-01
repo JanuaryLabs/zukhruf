@@ -26,7 +26,7 @@ export type MswServer = Pick<
 export interface MswInterception extends AsyncDisposable {
   /** For `server.use()` in a part of the test, and for `server.events`. */
   server: MswServer;
-  /** A clone of each request that the interception answers while it is open, in the order of arrival: the requests of the async context that opened it, and of a context made before any interception (#6881). */
+  /** A clone of each request of its scope while it is open, in the order of arrival: the requests of the async context that opened it, and of a context made before any interception (#6881). */
   requests: Request[];
   /** Close the interception, and wait until each connection that the close closed has closed. Rejects with a `NetConnectNotAllowedError` when the interception refused a connection. */
   cleanup: () => Promise<void>;

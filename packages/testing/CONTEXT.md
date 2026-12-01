@@ -138,7 +138,7 @@ A directory that `TemporaryFiles` creates for one test, below a parent directory
 _Avoid_: Scratch directory, tmpdir
 
 **Interception**:
-A set of the test's handlers on the one msw network of the test process. The network answers each request with the handlers of the open interceptions of the request's async context, the newest first, and fails each request that no handler answers; a context made before any interception gets every open interception, and a context whose own interceptions are all closed reaches the network (#6881). An interception records a clone of each request that it answers, and refuses each connection to an address that is not a loopback address. A request to the origin `http://localhost` (port 80), which is what an HTTP request over a Unix socket becomes, passes through, and the interception does not record it.
+A set of the test's handlers on the one msw network of the test process. The network answers each request with the handlers of the open interceptions of the request's async context, the newest first, and fails each request that no handler answers; a context made before any interception gets every open interception, and a context whose own interceptions are all closed reaches the network (#6881). An interception records a clone of each request of its scope, also one that a newer interception of the same test answered, and refuses each connection to an address that is not a loopback address. A request to the origin `http://localhost` (port 80), which is what an HTTP request over a Unix socket becomes, passes through, and the interception does not record it.
 _Avoid_: Mock server
 
 **Preload**:
