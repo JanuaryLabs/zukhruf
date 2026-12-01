@@ -1,6 +1,6 @@
 # Postgres and SQL Server compare a checksum of each declared statement with a ledger row, and need no dev database
 
-> **Design accepted 2026-12-01.** Built on Postgres; the SQL Server path has no code yet.
+> **Design accepted 2026-12-01.** Built on Postgres and SQL Server.
 
 Status: Accepted 2026-12-01 (backlog #2625).
 

@@ -1,0 +1,769 @@
+import { randomBytes } from 'node:crypto';
+
+import type { DriftReport, DriftedObject, Rows } from '../drift.ts';
+import { SchemaDriftError } from '../schema-drift-error.ts';
+import {
+  type CatalogName,
+  type DeclaredStatement,
+  declared,
+} from './sqlserver-statement.ts';
+
+export type SignalOption = { readonly signal?: AbortSignal };
+
+/**
+ * The port through which the declaration sends its SQL: the host writes it
+ * over its own driver. The parameters are named, `@p0` for the key `p0`.
+ * `transaction(work)` runs the work on one connection in one transaction.
+ * A copy of the SqlServerSession of @zukhruf/checkpoint
+ * (docs/copied-session-ports.md).
+ */
+export type SqlServerSession = {
+  query(
+    sql: string,
+    parameters: Readonly<Record<string, unknown>>,
+    options?: SignalOption,
+  ): Promise<readonly Record<string, unknown>[]>;
+  transaction(
+    work: (session: SqlServerSession) => Promise<void>,
+  ): Promise<void>;
+};
+
+type ObjectDrift = 'missing' | 'stale';
+
+const LEDGER = 'zukhruf_schema_drift';
+
+// The types of sys.objects that each kind of object has, between spaces.
+const TYPES: Readonly<Record<DeclaredStatement['kind'], string>> = {
+  table: ' U ',
+  view: ' V ',
+  sequence: ' SO ',
+  function: ' FN IF TF FS FT ',
+  procedure: ' P PC ',
+  index: '',
+  schema: '',
+};
+
+// Whether the catalog lists the object of each row of d.
+const PRESENT = `CASE
+  WHEN d.kind = N'schema' THEN CASE WHEN EXISTS (SELECT 1 FROM sys.schemas AS s WHERE s.name = d.name) THEN 1 ELSE 0 END
+  WHEN d.kind = N'index' THEN CASE WHEN EXISTS (SELECT 1 FROM sys.indexes AS i JOIN sys.objects AS o ON o.object_id = i.object_id JOIN sys.schemas AS s ON s.schema_id = o.schema_id WHERE s.name = d.[schema] AND o.name = d.[table] AND i.name = d.name) THEN 1 ELSE 0 END
+  ELSE CASE WHEN EXISTS (SELECT 1 FROM sys.objects AS o JOIN sys.schemas AS s ON s.schema_id = o.schema_id WHERE s.name = d.[schema] AND o.name = d.name AND CHARINDEX(N' ' + RTRIM(o.type) + N' ', d.types) > 0) THEN 1 ELSE 0 END
+END`;
+
+// The lock of the package, which the transaction owns (ADR 0014).
+const LOCK = `DECLARE @locked int;
+EXEC @locked = sys.sp_getapplock @Resource = N'@zukhruf/schema-drift', @LockMode = 'Exclusive', @LockOwner = 'Transaction';
+IF @locked < 0 THROW 51000, N'apply could not take the lock of @zukhruf/schema-drift.', 1;`;
+
+function quote(identifier: string): string {
+  return `[${identifier.replaceAll(']', ']]')}]`;
+}
+
+function qualify({ schema, name }: CatalogName): string {
+  return `${quote(schema)}.${quote(name)}`;
+}
+
+function sameName(a: CatalogName, b: CatalogName): boolean {
+  return a.schema === b.schema && a.name === b.name;
+}
+
+// The error of a query that names a table that does not exist.
+function invalidObjectName(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'number' in error &&
+    error.number === 208
+  );
+}
+
+/**
+ * The tables, indexes, views, sequences, functions, procedures and schemas
+ * that a package owns in a SQL Server database, by the CREATE statements that
+ * make them, one statement for each object. The constructor reads the kind
+ * and the qualified name of each statement from its head (ADR 0011), and the
+ * checksum of its tokens (ADR 0010). `drift` compares each checksum with the
+ * ledger row of its object (ADR 0009); `apply` makes each missing object and
+ * replaces or rebuilds each stale one (ADR 0012), in one transaction with
+ * XACT_ABORT on, under the lock of the package (ADR 0014).
+ */
+export class SqlServerDeclaration {
+  readonly #statements: readonly DeclaredStatement[];
+  readonly #ledger: string;
+
+  /** ledgerSchema is the schema of the ledger table. Default: 'dbo'. */
+  constructor(
+    statements: readonly string[],
+    options?: { readonly ledgerSchema?: string },
+  ) {
+    const read = statements.map(declared);
+    const keys = new Set<string>();
+    for (const { kind, qualified } of read) {
+      const key = `${kind} ${qualified}`;
+      if (keys.has(key))
+        throw new Error(`A declaration names each object once: ${key}`);
+      keys.add(key);
+    }
+    this.#statements = read;
+    this.#ledger = qualify({
+      schema: options?.ledgerSchema ?? 'dbo',
+      name: LEDGER,
+    });
+  }
+
+  /** The drift of the declaration, and each declared object that is missing or stale, in the order of the declaration. */
+  async drift(session: SqlServerSession): Promise<DriftReport> {
+    return this.#report(this.#drifts((await this.#read(session)).rows));
+  }
+
+  /** Throws SchemaDriftError when the drift is not 'fits'. A package calls it when it opens (ADR 0007). */
+  async check(session: SqlServerSession): Promise<void> {
+    const { drift, objects } = await this.drift(session);
+    if (drift !== 'fits') throw new SchemaDriftError(objects);
+  }
+
+  /** The host chooses rows when it applies. It has no default. */
+  async apply(
+    session: SqlServerSession,
+    options: { readonly rows: Rows },
+  ): Promise<void> {
+    const { rows } = options;
+    if (rows !== 'replace' && rows !== 'keep')
+      throw new TypeError(
+        `apply needs rows: 'replace' or 'keep'. It has no default. It got ${String(rows)}.`,
+      );
+    await session.transaction(async (transaction) => {
+      await transaction.query(`SET XACT_ABORT ON;\n${LOCK}`, {});
+      // The read inside the lock runs with XACT_ABORT off: under it, the
+      // error of a missing ledger would end the transaction and the lock.
+      const read = await this.#read(transaction, 'SET XACT_ABORT OFF;\n');
+      const drifts = this.#drifts(read.rows);
+      if (drifts.size === 0) return;
+      const application = new Application(
+        transaction,
+        this.#statements,
+        drifts,
+        rows,
+      );
+      const made = await application.run();
+      if (!read.ledger)
+        await application.query(
+          `CREATE TABLE ${this.#ledger} (name nvarchar(400) NOT NULL, kind nvarchar(20) NOT NULL, checksum char(64) NOT NULL, applied_at datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), PRIMARY KEY (kind, name))`,
+        );
+      const written = this.#statements.filter((statement) =>
+        made.has(statement),
+      );
+      await application.query(
+        `MERGE ${this.#ledger} WITH (HOLDLOCK) AS l
+USING (VALUES ${written.map((_, index) => `(@n${index}, @k${index}, @c${index})`).join(', ')}) AS d (name, kind, checksum)
+ON l.kind = d.kind AND l.name = d.name
+WHEN MATCHED THEN UPDATE SET checksum = d.checksum, applied_at = SYSUTCDATETIME()
+WHEN NOT MATCHED THEN INSERT (name, kind, checksum) VALUES (d.name, d.kind, d.checksum);`,
+        Object.fromEntries(
+          written.flatMap(({ qualified, kind, checksum }, index) => [
+            [`n${index}`, qualified],
+            [`k${index}`, kind],
+            [`c${index}`, checksum],
+          ]),
+        ),
+      );
+    });
+  }
+
+  // One query: the declared objects, whether the catalog lists each one, and
+  // the checksum of its ledger row. When the ledger table does not exist
+  // (error 208), one query of the catalog alone (ADR 0009).
+  async #read(
+    session: SqlServerSession,
+    prefix = '',
+  ): Promise<{
+    readonly rows: readonly Record<string, unknown>[];
+    readonly ledger: boolean;
+  }> {
+    if (this.#statements.length === 0) return { rows: [], ledger: true };
+    const values = this.#statements.map(
+      (_, index) =>
+        `(@i${index}, @k${index}, @s${index}, @n${index}, @t${index}, @q${index}, @y${index})`,
+    );
+    const parameters = Object.fromEntries(
+      this.#statements.flatMap((statement, index) => [
+        [`i${index}`, index],
+        [`k${index}`, statement.kind],
+        [`s${index}`, statement.object.schema],
+        [`n${index}`, statement.object.name],
+        [`t${index}`, statement.kind === 'index' ? statement.table.name : ''],
+        [`q${index}`, statement.qualified],
+        [`y${index}`, TYPES[statement.kind]],
+      ]),
+    );
+    const query = (ledger: boolean) =>
+      session.query(
+        `${prefix}SELECT d.position, ${PRESENT} AS present, ${ledger ? 'l.checksum' : 'CAST(NULL AS char(64))'} AS recorded
+FROM (VALUES ${values.join(', ')}) AS d (position, kind, [schema], name, [table], qualified, types)
+${ledger ? `LEFT JOIN ${this.#ledger} AS l ON l.kind = d.kind AND l.name = d.qualified` : ''}
+ORDER BY d.position`,
+        parameters,
+      );
+    try {
+      return { rows: await query(true), ledger: true };
+    } catch (error) {
+      if (!invalidObjectName(error)) throw error;
+      return { rows: await query(false), ledger: false };
+    }
+  }
+
+  // A declared schema has only its name, so it is missing or it fits. Each
+  // other object fits when it exists and its ledger row has its checksum.
+  #drifts(
+    rows: readonly Record<string, unknown>[],
+  ): ReadonlyMap<DeclaredStatement, ObjectDrift> {
+    const drifts = new Map<DeclaredStatement, ObjectDrift>();
+    for (const row of rows) {
+      const statement = this.#statements[Number(row.position)];
+      if (statement === undefined) continue;
+      if (row.present !== 1) drifts.set(statement, 'missing');
+      else if (
+        statement.kind !== 'schema' &&
+        row.recorded !== statement.checksum
+      )
+        drifts.set(statement, 'stale');
+    }
+    return drifts;
+  }
+
+  #report(drifts: ReadonlyMap<DeclaredStatement, ObjectDrift>): DriftReport {
+    const objects = this.#statements.flatMap((statement): DriftedObject[] => {
+      const drift = drifts.get(statement);
+      return drift === undefined
+        ? []
+        : [{ name: statement.qualified, kind: statement.kind, drift }];
+    });
+    if (objects.length === 0) return { drift: 'fits', objects };
+    const none =
+      objects.length === this.#statements.length &&
+      objects.every(({ drift }) => drift === 'missing');
+    return { drift: none ? 'missing' : 'stale', objects };
+  }
+}
+
+// A module of the catalog, with the SET options it was made under, which
+// its text needs when it runs again.
+type Module = {
+  readonly definition: string;
+  readonly ansiNulls: boolean;
+  readonly quotedIdentifier: boolean;
+};
+
+type View = Module & {
+  readonly object: CatalogName;
+  readonly depth: number;
+  readonly schemaBound: boolean;
+};
+
+type Trigger = Module & {
+  readonly object: CatalogName;
+  readonly parent: CatalogName;
+  readonly disabled: boolean;
+};
+
+type ForeignKey = {
+  readonly table: CatalogName;
+  readonly name: string;
+  readonly definition: string;
+  readonly disabled: boolean;
+};
+
+type Index = { readonly name: string; readonly definition: string };
+
+// What the catalog has on one table before apply drops it or renames it away.
+type Capture = {
+  readonly views: readonly View[];
+  readonly foreignKeys: readonly ForeignKey[];
+  readonly indexes: readonly Index[];
+  readonly constraints: readonly string[];
+  readonly triggers: readonly Trigger[];
+  readonly key: readonly string[];
+};
+
+// One apply, inside the transaction and the lock: it works on the stale and
+// the missing objects, in the order of the declaration (ADR 0012), and gives
+// each declared object that it made. Each batch runs with XACT_ABORT on, so
+// an error rolls the whole transaction back.
+class Application {
+  readonly #session: SqlServerSession;
+  readonly #statements: readonly DeclaredStatement[];
+  readonly #drifts: ReadonlyMap<DeclaredStatement, ObjectDrift>;
+  readonly #rows: Rows;
+  readonly #made = new Set<DeclaredStatement>();
+  readonly #temporary = randomBytes(6).toHex();
+  #renamed = 0;
+
+  constructor(
+    session: SqlServerSession,
+    statements: readonly DeclaredStatement[],
+    drifts: ReadonlyMap<DeclaredStatement, ObjectDrift>,
+    rows: Rows,
+  ) {
+    this.#session = session;
+    this.#statements = statements;
+    this.#drifts = drifts;
+    this.#rows = rows;
+  }
+
+  async run(): Promise<ReadonlySet<DeclaredStatement>> {
+    for (const statement of this.#statements) {
+      if (this.#made.has(statement)) continue;
+      const drift = this.#drifts.get(statement);
+      if (drift === 'missing') await this.#make(statement);
+      else if (drift === 'stale') await this.#replace(statement);
+    }
+    return this.#made;
+  }
+
+  query(
+    sql: string,
+    parameters: Readonly<Record<string, unknown>> = {},
+  ): Promise<readonly Record<string, unknown>[]> {
+    return this.#session.query(`SET XACT_ABORT ON;\n${sql}`, parameters);
+  }
+
+  async #replace(statement: DeclaredStatement): Promise<void> {
+    const name = qualify(statement.object);
+    switch (statement.kind) {
+      case 'table':
+        await this.#tables(
+          this.#rows === 'keep'
+            ? [statement]
+            : await this.#referring(statement),
+        );
+        return;
+      case 'view':
+        await this.#view(statement);
+        return;
+      case 'sequence':
+        await this.#sequence(statement);
+        return;
+      case 'index':
+        await this.query(
+          `DROP INDEX ${quote(statement.object.name)} ON ${qualify(statement.table)}`,
+        );
+        break;
+      case 'function':
+        await this.query(`DROP FUNCTION ${name}`);
+        break;
+      case 'procedure':
+        await this.query(`DROP PROCEDURE ${name}`);
+        break;
+      case 'schema':
+        // A declared schema has only its name: it is missing or it fits.
+        return;
+    }
+    await this.#make(statement);
+  }
+
+  // The stale table, and each declared table that refers to one of them, so
+  // no kept row refers to a row that is gone (rows: 'replace').
+  async #referring(table: DeclaredStatement): Promise<DeclaredStatement[]> {
+    const group = [table];
+    for (let index = 0; index < group.length; index += 1) {
+      const referred = group[index];
+      if (referred === undefined) break;
+      const referrers = await this.query(
+        `SELECT s.name AS [schema], o.name
+FROM sys.foreign_keys AS k
+JOIN sys.objects AS o ON o.object_id = k.parent_object_id
+JOIN sys.schemas AS s ON s.schema_id = o.schema_id
+WHERE k.referenced_object_id = OBJECT_ID(@table) AND k.parent_object_id <> k.referenced_object_id`,
+        { table: qualify(referred.object) },
+      );
+      for (const referrer of referrers) {
+        const declaredTable = this.#statements.find(
+          (statement) =>
+            statement.kind === 'table' &&
+            sameName(catalogName(referrer), statement.object),
+        );
+        if (declaredTable !== undefined && !group.includes(declaredTable))
+          group.push(declaredTable);
+      }
+    }
+    return group.toSorted(
+      (a, b) => this.#statements.indexOf(a) - this.#statements.indexOf(b),
+    );
+  }
+
+  // Replaces (rows: 'replace') or rebuilds (rows: 'keep') each table of the
+  // group, and makes again what depends on them (ADR 0012).
+  async #tables(group: readonly DeclaredStatement[]): Promise<void> {
+    const captures: Capture[] = [];
+    for (const table of group) captures.push(await this.#capture(table.object));
+    const views = merged(captures.flatMap(({ views }) => views));
+    const foreignKeys = captures
+      .flatMap(({ foreignKeys }) => foreignKeys)
+      .filter(
+        ({ table }) => !group.some(({ object }) => sameName(table, object)),
+      );
+    await this.#dropBound(views);
+    for (const { table, name } of foreignKeys)
+      await this.query(
+        `ALTER TABLE ${qualify(table)} DROP CONSTRAINT ${quote(name)}`,
+      );
+    const kept = new Map<DeclaredStatement, CatalogName>();
+    if (this.#rows === 'keep')
+      for (const [index, table] of group.entries()) {
+        const capture = captures[index];
+        if (capture === undefined) continue;
+        // The old table and its constraints go away first, so each name
+        // that the statement makes is free (ADR 0012). An index name is
+        // unique only in its table, so the indexes keep theirs.
+        const old = { schema: table.object.schema, name: this.#away() };
+        await this.#rename(table.object, old.name);
+        for (const constraint of capture.constraints)
+          await this.#rename(
+            { schema: table.object.schema, name: constraint },
+            this.#away(),
+          );
+        kept.set(table, old);
+      }
+    else
+      for (const table of group.toReversed())
+        await this.query(`DROP TABLE ${qualify(table.object)}`);
+    for (const table of group) await this.#make(table);
+    for (const [index, table] of group.entries()) {
+      const old = kept.get(table);
+      const capture = captures[index];
+      if (old === undefined || capture === undefined) continue;
+      await this.#copy(table.object, old, capture.key);
+      await this.query(`DROP TABLE ${qualify(old)}`);
+    }
+    for (const [index, table] of group.entries()) {
+      const capture = captures[index];
+      if (capture === undefined) continue;
+      for (const statement of this.#statements)
+        if (
+          statement.kind === 'index' &&
+          sameName(statement.table, table.object)
+        )
+          await this.#make(statement);
+      for (const index of capture.indexes)
+        if (!this.#declaresIndex(table.object, index.name))
+          await this.query(index.definition);
+      await this.#triggers(capture.triggers);
+    }
+    for (const { table, name, definition, disabled } of foreignKeys) {
+      await this.query(
+        `ALTER TABLE ${qualify(table)} WITH CHECK ADD CONSTRAINT ${quote(name)} ${definition}`,
+      );
+      if (disabled)
+        await this.query(
+          `ALTER TABLE ${qualify(table)} NOCHECK CONSTRAINT ${quote(name)}`,
+        );
+    }
+    await this.#views(views);
+  }
+
+  // Copies the columns that both tables have, by name, in the order of the
+  // old table's primary key, with the stored values of an identity column.
+  // SQL Server moves the identity past the largest value that it inserts.
+  async #copy(
+    table: CatalogName,
+    old: CatalogName,
+    key: readonly string[],
+  ): Promise<void> {
+    const columns = await this.query(
+      `SELECT n.name, n.is_identity AS [identity]
+FROM sys.columns AS n
+JOIN sys.columns AS o ON o.object_id = OBJECT_ID(@old) AND o.name = n.name
+WHERE n.object_id = OBJECT_ID(@table) AND n.is_computed = 0 AND n.generated_always_type = 0 AND n.system_type_id <> 189
+ORDER BY n.column_id`,
+      { table: qualify(table), old: qualify(old) },
+    );
+    if (columns.length === 0) return;
+    const names = columns.map(({ name }) => quote(String(name))).join(', ');
+    const order =
+      key.length === 0 ? '' : ` ORDER BY ${key.map(quote).join(', ')}`;
+    const insert = `INSERT INTO ${qualify(table)} (${names}) SELECT ${names} FROM ${qualify(old)}${order};`;
+    await this.query(
+      columns.some(({ identity }) => identity === true)
+        ? `SET IDENTITY_INSERT ${qualify(table)} ON;\n${insert}\nSET IDENTITY_INSERT ${qualify(table)} OFF;`
+        : insert,
+    );
+  }
+
+  // A stale view is dropped with the schema-bound views that read it, made
+  // from its statement, and the views that read it are made again or
+  // refreshed.
+  async #view(view: DeclaredStatement): Promise<void> {
+    const views = await this.#dependents(view.object);
+    const triggers = await this.#triggersOf(view.object);
+    await this.#dropBound(views);
+    await this.query(`DROP VIEW ${qualify(view.object)}`);
+    await this.#make(view);
+    await this.#triggers(triggers);
+    await this.#views(views);
+  }
+
+  // A stale sequence is made from its statement. With rows: 'keep', it
+  // keeps its last value: its next value follows the last one given.
+  async #sequence(sequence: DeclaredStatement): Promise<void> {
+    const name = qualify(sequence.object);
+    const [last] =
+      this.#rows === 'keep'
+        ? await this.query(
+            `SELECT CONVERT(nvarchar(60), last_used_value) AS value FROM sys.sequences WHERE object_id = OBJECT_ID(@name)`,
+            { name },
+          )
+        : [];
+    await this.query(`DROP SEQUENCE ${name}`);
+    await this.#make(sequence);
+    if (typeof last?.value === 'string')
+      await this.query(
+        `DECLARE @restart nvarchar(max) = N'ALTER SEQUENCE ${name.replaceAll("'", "''")} RESTART WITH '
+  + CONVERT(nvarchar(60), CONVERT(decimal(38, 0), @last) + (SELECT CONVERT(decimal(38, 0), increment) FROM sys.sequences WHERE object_id = OBJECT_ID(@name)));
+EXEC sys.sp_executesql @restart;`,
+        { name, last: last.value },
+      );
+  }
+
+  // Drops the schema-bound views among the views, the views that read
+  // others first. SQL Server refuses to drop or rename what they read
+  // (errors 3729, 15336); a view that is not schema-bound stays.
+  async #dropBound(views: readonly View[]): Promise<void> {
+    for (const view of views.toReversed())
+      if (view.schemaBound)
+        await this.query(`DROP VIEW ${qualify(view.object)}`);
+  }
+
+  // Makes each dropped view again, the views that others read first: a
+  // declared view from its statement, any other view from its definition.
+  // Each view that is not schema-bound gets sp_refreshview.
+  async #views(views: readonly View[]): Promise<void> {
+    for (const view of views) {
+      if (!view.schemaBound) {
+        await this.query('EXEC sys.sp_refreshview @name', {
+          name: qualify(view.object),
+        });
+        continue;
+      }
+      const statement = this.#statements.find(
+        (candidate) =>
+          candidate.kind === 'view' && sameName(view.object, candidate.object),
+      );
+      if (statement !== undefined) await this.#make(statement);
+      else await this.#module(view);
+    }
+  }
+
+  async #triggers(triggers: readonly Trigger[]): Promise<void> {
+    for (const trigger of triggers) {
+      await this.#module(trigger);
+      if (trigger.disabled)
+        await this.query(
+          `DISABLE TRIGGER ${qualify(trigger.object)} ON ${qualify(trigger.parent)}`,
+        );
+    }
+  }
+
+  async #capture(table: CatalogName): Promise<Capture> {
+    const name = qualify(table);
+    const foreignKeys = await this.query(
+      `SELECT s.name AS [schema], o.name, k.name AS [constraint], k.is_disabled AS disabled,
+  k.delete_referential_action_desc AS on_delete, k.update_referential_action_desc AS on_update,
+  pc.name AS [column], rc.name AS referenced
+FROM sys.foreign_keys AS k
+JOIN sys.objects AS o ON o.object_id = k.parent_object_id
+JOIN sys.schemas AS s ON s.schema_id = o.schema_id
+JOIN sys.foreign_key_columns AS fc ON fc.constraint_object_id = k.object_id
+JOIN sys.columns AS pc ON pc.object_id = fc.parent_object_id AND pc.column_id = fc.parent_column_id
+JOIN sys.columns AS rc ON rc.object_id = fc.referenced_object_id AND rc.column_id = fc.referenced_column_id
+WHERE k.referenced_object_id = OBJECT_ID(@table) AND k.parent_object_id <> k.referenced_object_id
+ORDER BY s.name, o.name, k.name, fc.constraint_column_id`,
+      { table: name },
+    );
+    const indexes = await this.query(
+      `SELECT i.name, i.is_unique AS [unique], i.type_desc AS type, i.filter_definition AS filter,
+  c.name AS [column], ic.is_descending_key AS descending, ic.is_included_column AS included
+FROM sys.indexes AS i
+JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+WHERE i.object_id = OBJECT_ID(@table) AND i.type IN (1, 2) AND i.is_primary_key = 0 AND i.is_unique_constraint = 0 AND i.is_hypothetical = 0
+ORDER BY i.index_id, ic.is_included_column, ic.key_ordinal, ic.index_column_id`,
+      { table: name },
+    );
+    const constraints = await this.query(
+      `SELECT name FROM sys.objects WHERE parent_object_id = OBJECT_ID(@table) AND type IN ('PK', 'UQ', 'D', 'C', 'F', 'EC') ORDER BY name`,
+      { table: name },
+    );
+    const key = await this.query(
+      `SELECT c.name
+FROM sys.indexes AS i
+JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+WHERE i.object_id = OBJECT_ID(@table) AND i.is_primary_key = 1 AND ic.key_ordinal > 0
+ORDER BY ic.key_ordinal`,
+      { table: name },
+    );
+    return {
+      views: await this.#dependents(table),
+      foreignKeys: grouped(foreignKeys, ({ schema, name, constraint }) =>
+        [schema, name, constraint].join('.'),
+      ).map((columns) => {
+        const [first] = columns;
+        const action = (value: unknown) => String(value).replaceAll('_', ' ');
+        return {
+          table: catalogName(first ?? {}),
+          name: String(first?.constraint),
+          disabled: first?.disabled === true,
+          definition: `FOREIGN KEY (${columns.map(({ column }) => quote(String(column))).join(', ')}) REFERENCES ${name} (${columns.map(({ referenced }) => quote(String(referenced))).join(', ')}) ON DELETE ${action(first?.on_delete)} ON UPDATE ${action(first?.on_update)}`,
+        };
+      }),
+      indexes: grouped(indexes, ({ name }) => String(name)).map((columns) => {
+        const [first] = columns;
+        const keys = columns
+          .filter(({ included }) => included !== true)
+          .map(
+            ({ column, descending }) =>
+              `${quote(String(column))} ${descending === true ? 'DESC' : 'ASC'}`,
+          );
+        const included = columns
+          .filter(({ included }) => included === true)
+          .map(({ column }) => quote(String(column)));
+        return {
+          name: String(first?.name),
+          definition: `CREATE ${first?.unique === true ? 'UNIQUE ' : ''}${String(first?.type)} INDEX ${quote(String(first?.name))} ON ${name} (${keys.join(', ')})${included.length > 0 ? ` INCLUDE (${included.join(', ')})` : ''}${typeof first?.filter === 'string' ? ` WHERE ${first.filter}` : ''}`,
+        };
+      }),
+      constraints: constraints.map(({ name }) => String(name)),
+      triggers: await this.#triggersOf(table),
+      key: key.map(({ name }) => String(name)),
+    };
+  }
+
+  // The views that read the object, and the views that read those, the
+  // views that others read first.
+  async #dependents(object: CatalogName): Promise<View[]> {
+    const rows = await this.query(
+      `WITH dependents (id, depth) AS (
+  SELECT d.referencing_id, 1
+  FROM sys.sql_expression_dependencies AS d
+  JOIN sys.views AS v ON v.object_id = d.referencing_id
+  WHERE d.referenced_id = OBJECT_ID(@object)
+  UNION ALL
+  SELECT d.referencing_id, dependents.depth + 1
+  FROM dependents
+  JOIN sys.sql_expression_dependencies AS d ON d.referenced_id = dependents.id
+  JOIN sys.views AS v ON v.object_id = d.referencing_id
+  WHERE d.referencing_id <> dependents.id
+)
+SELECT s.name AS [schema], v.name, x.depth, m.definition, m.is_schema_bound AS bound,
+  m.uses_ansi_nulls AS ansi_nulls, m.uses_quoted_identifier AS quoted_identifier
+FROM (SELECT id, MAX(depth) AS depth FROM dependents GROUP BY id) AS x
+JOIN sys.views AS v ON v.object_id = x.id
+JOIN sys.schemas AS s ON s.schema_id = v.schema_id
+JOIN sys.sql_modules AS m ON m.object_id = v.object_id
+ORDER BY x.depth, s.name, v.name`,
+      { object: qualify(object) },
+    );
+    return rows.map((row) => ({
+      object: catalogName(row),
+      depth: Number(row.depth),
+      schemaBound: row.bound === true,
+      ...module(row),
+    }));
+  }
+
+  async #triggersOf(object: CatalogName): Promise<Trigger[]> {
+    const rows = await this.query(
+      `SELECT s.name AS [schema], t.name, t.is_disabled AS disabled, m.definition,
+  m.uses_ansi_nulls AS ansi_nulls, m.uses_quoted_identifier AS quoted_identifier
+FROM sys.triggers AS t
+JOIN sys.objects AS o ON o.object_id = t.object_id
+JOIN sys.schemas AS s ON s.schema_id = o.schema_id
+JOIN sys.sql_modules AS m ON m.object_id = t.object_id
+WHERE t.parent_id = OBJECT_ID(@object)
+ORDER BY t.name`,
+      { object: qualify(object) },
+    );
+    return rows.map((row) => ({
+      object: catalogName(row),
+      parent: object,
+      disabled: row.disabled === true,
+      ...module(row),
+    }));
+  }
+
+  // Runs the text of a module of the catalog again, as its own batch and
+  // with the SET options that it was made under.
+  async #module({
+    definition,
+    ansiNulls,
+    quotedIdentifier,
+  }: Module): Promise<void> {
+    await this.query(
+      `SET ANSI_NULLS ${ansiNulls ? 'ON' : 'OFF'};
+SET QUOTED_IDENTIFIER ${quotedIdentifier ? 'ON' : 'OFF'};
+EXEC sys.sp_executesql @definition;`,
+      { definition },
+    );
+  }
+
+  async #rename(object: CatalogName, name: string): Promise<void> {
+    await this.query(
+      `EXEC sys.sp_rename @objname = @object, @newname = @name, @objtype = N'OBJECT'`,
+      { object: qualify(object), name },
+    );
+  }
+
+  #declaresIndex(table: CatalogName, name: string): boolean {
+    return this.#statements.some(
+      (statement) =>
+        statement.kind === 'index' &&
+        sameName(statement.table, table) &&
+        statement.object.name === name,
+    );
+  }
+
+  #away(): string {
+    this.#renamed += 1;
+    return `zukhruf_schema_drift_${this.#temporary}_${this.#renamed}`;
+  }
+
+  // CREATE VIEW, FUNCTION, PROCEDURE and SCHEMA must be the only statement
+  // of their batch, so each statement runs through sp_executesql.
+  async #make(statement: DeclaredStatement): Promise<void> {
+    await this.query('EXEC sys.sp_executesql @statement', {
+      statement: statement.statement,
+    });
+    this.#made.add(statement);
+  }
+}
+
+function catalogName(row: Record<string, unknown>): CatalogName {
+  return { schema: String(row.schema), name: String(row.name) };
+}
+
+function module(row: Record<string, unknown>): Module {
+  return {
+    definition: String(row.definition),
+    ansiNulls: row.ansi_nulls === true,
+    quotedIdentifier: row.quoted_identifier === true,
+  };
+}
+
+// The rows of each key, in the order of their first row.
+function grouped(
+  rows: readonly Record<string, unknown>[],
+  key: (row: Record<string, unknown>) => string,
+): Record<string, unknown>[][] {
+  return [...Map.groupBy(rows, key).values()];
+}
+
+// The views of several tables, each once, at its deepest place.
+function merged(views: readonly View[]): View[] {
+  const deepest = new Map<string, View>();
+  for (const view of views) {
+    const key = qualify(view.object);
+    const known = deepest.get(key);
+    if (known === undefined || known.depth < view.depth) deepest.set(key, view);
+  }
+  return [...deepest.values()].toSorted((a, b) => a.depth - b.depth);
+}

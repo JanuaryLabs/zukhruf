@@ -1,6 +1,6 @@
 # @zukhruf/schema-drift
 
-> **Design accepted 2026-12-01.** The root entry point, `./sqlite` and `./postgres` are built. `./sqlserver` is the API on paper, which the maintainer approved, and is not built yet (backlog #2625).
+> **Design accepted 2026-12-01.** The root entry point, `./sqlite`, `./postgres` and `./sqlserver` are built (backlog #2625).
 
 A package keeps tables, indexes, views and other objects in a database. A later version of the package can declare them otherwise, for example with one more column. The database still stores the objects as the earlier version made them, and the new code fails on them, for example with `column "reloading" does not exist` (elt #2625). This package compares the objects of a database with their **declaration**, and makes the database store them as declared. No person keeps a version number. The industry calls this declarative schema management, and the difference that it finds schema drift (Atlas, Liquibase).
 
@@ -251,6 +251,131 @@ Apply the declaration.
 [ { stream: 'orders', target_schema: 'raw', reloading: false } ]
 ```
 
+## Work on SQL Server
+
+`@zukhruf/schema-drift/sqlserver` imports no driver. The host gives a `SqlServerSession` over its own driver. The example writes one over mssql, makes the table as an older elt did, and repairs it.
+
+```ts
+import mssql from 'mssql';
+
+import {
+  SqlServerDeclaration,
+  type SqlServerSession,
+} from '@zukhruf/schema-drift/sqlserver';
+
+const pool = await new mssql.ConnectionPool(
+  process.env.DATABASE_URL ?? '',
+).connect();
+const bind = (
+  request: mssql.Request,
+  parameters: Readonly<Record<string, unknown>>,
+) => {
+  for (const [name, value] of Object.entries(parameters))
+    request.input(name, value);
+  return request;
+};
+// The session over mssql: queries on the pool, and a transaction of the pool.
+// apply runs with XACT_ABORT on, so an error rolls the transaction back in
+// the server, and mssql then refuses a second rollback.
+const session: SqlServerSession = {
+  query: async (sql, parameters) =>
+    (await bind(pool.request(), parameters).query(sql)).recordset ?? [],
+  transaction: async (work) => {
+    const transaction = new mssql.Transaction(pool);
+    let aborted = false;
+    transaction.on('rollback', (byServer: boolean) => {
+      aborted = byServer;
+    });
+    await transaction.begin();
+    try {
+      const inner: SqlServerSession = {
+        query: async (sql, parameters) =>
+          (await bind(transaction.request(), parameters).query(sql))
+            .recordset ?? [],
+        transaction: async (nested) => nested(inner),
+      };
+      await work(inner);
+      await transaction.commit();
+    } catch (error) {
+      if (!aborted) await transaction.rollback();
+      throw error;
+    }
+  },
+};
+// An older elt made the table behind a guard, without reloading.
+await pool.query('CREATE SCHEMA _warehouse');
+await pool.query(`IF OBJECT_ID(N'_warehouse.extraction_coverage', N'U') IS NULL
+    CREATE TABLE _warehouse.extraction_coverage (stream nvarchar(200) PRIMARY KEY, target_schema nvarchar(200) NOT NULL);
+  INSERT INTO _warehouse.extraction_coverage VALUES (N'orders', N'raw')`);
+
+const warehouse = new SqlServerDeclaration(
+  [
+    'CREATE SCHEMA _warehouse',
+    `CREATE TABLE _warehouse.extraction_coverage (
+       stream nvarchar(200) PRIMARY KEY,
+       target_schema nvarchar(200) NOT NULL,
+       reloading bit NOT NULL DEFAULT 0
+     )`,
+    'CREATE INDEX extraction_coverage_target ON _warehouse.extraction_coverage (target_schema)',
+  ],
+  { ledgerSchema: '_warehouse' },
+);
+console.log(await warehouse.drift(session));
+try {
+  await warehouse.check(session);
+} catch (error) {
+  console.log(String(error));
+}
+await warehouse.apply(session, { rows: 'keep' });
+console.log(await warehouse.drift(session));
+console.log(
+  (await pool.query('SELECT * FROM _warehouse.extraction_coverage')).recordset,
+);
+await pool.close();
+```
+
+Output:
+
+```
+{
+  drift: 'stale',
+  objects: [
+    {
+      name: '_warehouse.extraction_coverage',
+      kind: 'table',
+      drift: 'stale'
+    },
+    {
+      name: '_warehouse.extraction_coverage.extraction_coverage_target',
+      kind: 'index',
+      drift: 'missing'
+    }
+  ]
+}
+SchemaDriftError: The database does not store the declaration as declared:
+  _warehouse.extraction_coverage (table) is stale.
+  _warehouse.extraction_coverage.extraction_coverage_target (index) is missing.
+Apply the declaration.
+{ drift: 'fits', objects: [] }
+[ { stream: 'orders', target_schema: 'raw', reloading: false } ]
+```
+
+- The qualified name of an index has its table: `_warehouse.extraction_coverage.extraction_coverage_target`. SQL Server keeps an index name unique only in its table.
+- The catalog compares names by the collation of the database, as SQL Server does.
+- `apply` runs each declared statement through `sp_executesql`, so `CREATE VIEW`, `CREATE FUNCTION`, `CREATE PROCEDURE` and `CREATE SCHEMA` each run as the only statement of their batch. The body of a function or a procedure can hold statements of its own, with `;` between them. Each other kind is one statement.
+- The constructor refuses a `GO` on its own line, as two statements, and a statement that starts with `IF`, such as `IF OBJECT_ID(…) IS NULL CREATE TABLE …`, as `IF NOT EXISTS`: the guard hides a stale object behind its name.
+- `apply` starts each batch of its transaction with `SET XACT_ABORT ON`. A `SET` inside `sp_executesql` ends with it, and drivers such as mssql send each query with parameters through `sp_executesql`. Thus an error rolls the whole transaction back in the server. A session must then not roll back again: mssql refuses a second rollback with `EABORT` and hides the error of the database. The example listens for the `rollback` event of the transaction.
+- Inside the lock, `apply` reads the ledger with `XACT_ABORT` off: under it, error 208 of a missing ledger would end the transaction and its lock.
+
+### Keep the rows on SQL Server
+
+- `apply` renames the old table away with `sp_rename`, and renames away each of its constraints (primary key, unique, default, check, foreign key), also those that SQL Server named. A constraint name is unique in its schema; an index name is unique only in its table, so the indexes of the old table keep their names.
+- SQL Server refuses to rename or drop a table that a schema-bound view reads (errors 15336, 3729). `apply` drops the schema-bound views that read the table, and makes them again after it: a declared view from its statement, any other view from `sys.sql_modules`, with the `ANSI_NULLS` and `QUOTED_IDENTIFIER` that it was made under. A view that is not schema-bound stays, and `apply` runs `sp_refreshview` on it, so a `SELECT *` view sees the declared columns.
+- It makes again the clustered and nonclustered indexes that the declaration does not name, with `UNIQUE`, `DESC`, `INCLUDE` and the filter, from `sys.indexes` and `sys.index_columns`. Their options (fill factor, compression, partitions) are not made again. A columnstore, XML or spatial index is not made again.
+- It makes again the triggers of the table from `sys.sql_modules`, and the foreign keys of other tables `WITH CHECK`, with their `ON DELETE` and `ON UPDATE`. A trigger or a foreign key that was disabled is disabled again.
+- It copies with `SET IDENTITY_INSERT … ON` when the declared table has an identity column that both tables have. It does not copy a computed column, a `rowversion` column or a column of a temporal period.
+- A stale sequence with `rows: 'keep'` restarts at its `last_used_value` plus the increment of the declared sequence. A sequence that never gave a value starts at the `START WITH` of its statement.
+
 ## Work on SQLite
 
 `@zukhruf/schema-drift/sqlite` is `@zukhruf/sqlite-drift`, moved in with its behaviour. It uses only `node:sqlite`.
@@ -463,15 +588,15 @@ The key is `(kind, name)`. The table lives in the schema that `ledgerSchema` nam
 | `SchemaDriftError`                                                                  | `check` found an object that is missing or stale. `objects` lists each one with its name, kind and drift. Apply the declaration ([ADR 0016](./docs/adr/0016-the-package-owns-one-error-class-schemadrifterror-and-every-other-error-is-the-error-of-the-database.md)). |
 | `A statement of a declaration must start with CREATE …`                             | The Postgres or SQL Server constructor cannot read the kind and the name from the head of a statement.                                                                                                                                                                 |
 | `A declared object needs a schema in its name: …`                                   | The Postgres or SQL Server constructor found a name with no schema.                                                                                                                                                                                                    |
-| `A declaration does not use IF NOT EXISTS: …`                                       | A constructor found `IF NOT EXISTS`. On SQLite, the message of sqlite-drift: `An element of a declaration makes one object. …`.                                                                                                                                        |
+| `A declaration does not use IF NOT EXISTS: …`                                       | A constructor found `IF NOT EXISTS`. On SQL Server, also a statement that starts with `IF`, such as `IF OBJECT_ID(…) IS NULL CREATE TABLE …`. On SQLite, the message of sqlite-drift: `An element of a declaration makes one object. …`.                               |
 | `A declared schema has only its name: …`                                            | A `CREATE SCHEMA` has `AUTHORIZATION` or objects in it.                                                                                                                                                                                                                |
-| `A statement of a declaration must close each …`                                    | The Postgres constructor found a string, a quoted name, a dollar-quoted body or a comment that does not close.                                                                                                                                                         |
+| `A statement of a declaration must close each …`                                    | The Postgres or SQL Server constructor found a string, a quoted name, a dollar-quoted body, a `[bracketed]` name or a comment that does not close.                                                                                                                     |
 | `A declaration names each object once: …`                                           | Two statements make objects of one kind and one qualified name, also two overloads of one function.                                                                                                                                                                    |
 | `apply needs rows: 'replace' or 'keep'. …` (`TypeError`)                            | A JavaScript caller gave `apply` no `rows`. TypeScript refuses the call. Nothing changes.                                                                                                                                                                              |
 | The error of SQLite                                                                 | `new SqliteDeclaration` fails when a statement does not run in the dev database.                                                                                                                                                                                       |
 | `The dev database must be empty. …`                                                 | `new SqliteDeclaration` fails when the dev database has an object.                                                                                                                                                                                                     |
 | `no such module: …`, `no such function: …`                                          | `new SqliteDeclaration`, or SQLite `apply` on the target database, when that connection does not have a module or a function that a statement uses.                                                                                                                    |
-| `An element of a declaration holds one statement. …`                                | `new SqliteDeclaration` fails when one string holds two statements. The Postgres constructor ends the message with `:` and the element.                                                                                                                                |
+| `An element of a declaration holds one statement. …`                                | `new SqliteDeclaration` fails when one string holds two statements. The Postgres and SQL Server constructors end the message with `:` and the element; on SQL Server, a `GO` on its own line is a second statement.                                                    |
 | `An element of a declaration makes one object. …`                                   | `new SqliteDeclaration` fails when a statement makes no object, for example `CREATE TABLE IF NOT EXISTS` of a declared table, a `TEMP` table, or an `INSERT`.                                                                                                          |
 | `The virtual table … cannot keep its rows: …`                                       | SQLite `apply` with `rows: 'keep'`, and a virtual table is stale. Nothing changes.                                                                                                                                                                                     |
 | `database is locked`                                                                | SQLite `apply` with no transaction waits for the busy timeout of the connection, then fails.                                                                                                                                                                           |
@@ -723,4 +848,8 @@ src/
   postgres/postgres-statement.ts      the tokens, the checksum and the head of a statement
   postgres/postgres-declaration.ts    PostgresDeclaration, PostgresSession
   postgres/postgres-declaration.test.ts   the tests, on a real Postgres of @zukhruf/testing/postgres
+  sqlserver.ts                        the ./sqlserver entry point
+  sqlserver/sqlserver-statement.ts    the tokens, the checksum and the head of a statement
+  sqlserver/sqlserver-declaration.ts  SqlServerDeclaration, SqlServerSession
+  sqlserver/sqlserver-declaration.test.ts the tests, on a real SQL Server of @zukhruf/testing/sqlserver
 ```

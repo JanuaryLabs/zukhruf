@@ -1,6 +1,6 @@
 # A column that the declaration drops loses its data, as the declaration states
 
-> **Design accepted 2026-12-01.** Built on Postgres; the SQL Server path has no code yet.
+> **Design accepted 2026-12-01.** Built on Postgres and SQL Server.
 
 Status: Accepted 2026-12-01 (backlog #2625).
 
