@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
+import { WarningsHeardHere } from '../testing/warnings-heard-here.ts';
 import { ParityRun } from './backends.ts';
 import { Parity } from './parity.ts';
 
@@ -15,8 +16,7 @@ describe('fetch', () => {
           warnings.push(warning.message);
         }
       };
-      process.on('warning', onWarning);
-      try {
+      return await WarningsHeardHere.run(onWarning, async () => {
         await queue.start();
         await queue.createQueue('jobs');
         // Sent in this order, a millisecond apart: ids say nothing about it.
@@ -46,9 +46,7 @@ describe('fetch', () => {
           await flush(clock);
         }
         return { ran, warnings: warnings.sort() };
-      } finally {
-        process.off('warning', onWarning);
-      }
+      });
     });
 
     // Always `ORDER BY priority desc, created_on` (node_modules/pg-boss/dist/
@@ -95,8 +93,7 @@ describe('fetch', () => {
           warnings.push(warning.message);
         }
       };
-      process.on('warning', onWarning);
-      try {
+      return await WarningsHeardHere.run(onWarning, async () => {
         await queue.start();
         await queue.createQueue('jobs');
         for (const n of [1, 2, 3]) {
@@ -119,9 +116,7 @@ describe('fetch', () => {
           await flush(clock);
         }
         return { batches, warnings };
-      } finally {
-        process.off('warning', onWarning);
-      }
+      });
     });
 
     // attorney.js:371 copies the options and manager.js:1181 destructures

@@ -9,6 +9,7 @@ import { keyed } from '../testing/keyed.ts';
 import { outcome } from '../testing/outcome.ts';
 import { sortSettled } from '../testing/sort-settled.ts';
 import { supervised } from '../testing/supervised.ts';
+import { WarningsHeardHere } from '../testing/warnings-heard-here.ts';
 import { ParityRun } from './backends.ts';
 import { Observe } from './observe.ts';
 import { Parity } from './parity.ts';
@@ -591,8 +592,7 @@ describe('fetch()', () => {
           warnings.push(warning.message);
         }
       };
-      process.on('warning', onWarning);
-      try {
+      return await WarningsHeardHere.run(onWarning, async () => {
         await queue.start();
         await queue.createQueue('jobs');
         await queue.fetch('jobs', { priority: true, orderByCreatedOn: true });
@@ -611,9 +611,7 @@ describe('fetch()', () => {
         // process.emitWarning delivers on the next tick.
         await clock.tick(0);
         return { whenTrue, afterFetch, afterWork: warnings };
-      } finally {
-        process.off('warning', onWarning);
-      }
+      });
     });
 
     // manager.js:2073-2080, 2086.

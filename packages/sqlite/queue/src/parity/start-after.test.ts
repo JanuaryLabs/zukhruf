@@ -4,6 +4,7 @@ import { describe } from 'node:test';
 import { it } from '@zukhruf/parameterized-test';
 
 import { SqliteJobQueue, UnsupportedStartAfterError } from '../index.ts';
+import { DateFollowsClock } from '../testing/date-follows-clock.ts';
 import { PgBossBackend } from './backends.ts';
 import { Observe } from './observe.ts';
 import { Parity } from './parity.ts';
@@ -105,22 +106,24 @@ describe('startAfter', () => {
     ({ form, pgBoss: pgBossAnswer }) =>
       it(`refuses ${form}, a form outside the supported subset that pg-boss ${pgBossAnswer}, by name`, async () => {
         const pgBoss = await new PgBossBackend().open();
-        try {
-          await pgBoss.queue.start();
-          await pgBoss.queue.createQueue('jobs');
-          if (pgBossAnswer === 'rejects')
-            await assert.rejects(
-              pgBoss.queue.send('jobs', { n: 1 }, { startAfter: form }),
-              form,
-            );
-          else
-            assert.ok(
-              await pgBoss.queue.send('jobs', { n: 1 }, { startAfter: form }),
-              `pg-boss accepts ${form}`,
-            );
-        } finally {
-          await pgBoss.close();
-        }
+        await DateFollowsClock.run(pgBoss.clock, async () => {
+          try {
+            await pgBoss.queue.start();
+            await pgBoss.queue.createQueue('jobs');
+            if (pgBossAnswer === 'rejects')
+              await assert.rejects(
+                pgBoss.queue.send('jobs', { n: 1 }, { startAfter: form }),
+                form,
+              );
+            else
+              assert.ok(
+                await pgBoss.queue.send('jobs', { n: 1 }, { startAfter: form }),
+                `pg-boss accepts ${form}`,
+              );
+          } finally {
+            await pgBoss.close();
+          }
+        });
 
         const queue = new SqliteJobQueue({ path: ':memory:', schedule: false });
         try {
