@@ -1,6 +1,6 @@
 # @zukhruf/authentication
 
-> Ezz accepted each ADR on 2026-11-19. Built and tested, not yet on npm.
+> Ezz accepted each ADR on 2026-11-19.
 
 An app that signs its users in with [better-auth](https://www.better-auth.com) asks the same two questions on every request: who sent it, and may it pass. This package answers both at the edges of the app. On the server, a Hono middleware reads the better-auth session from the request and refuses a request without one. In the browser, a React Router loader sends a visitor without a session to the sign-in page, and brings them back to the page they asked for, never to another site.
 
