@@ -1,8 +1,8 @@
 # The package is @zukhruf/schema-drift, with one import path for each engine, and sqlite-drift moves into it
 
-> **Design for review.**
+> **Design accepted 2026-12-01: no code yet.**
 
-Status: Proposed 2026-12-01 (backlog #2625).
+Status: Accepted 2026-12-01 (backlog #2625).
 
 Decision-makers: Ezz, with the session ab798a6e. Ezz chose one package with a path for each engine over `postgres-drift` and `sqlserver-drift` beside `sqlite-drift` (2026-12-01).
 

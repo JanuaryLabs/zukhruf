@@ -1,8 +1,8 @@
 # Postgres and SQL Server compare a checksum of each declared statement with a ledger row, and need no dev database
 
-> **Design for review.**
+> **Design accepted 2026-12-01: no code yet.**
 
-Status: Proposed 2026-12-01 (backlog #2625).
+Status: Accepted 2026-12-01 (backlog #2625).
 
 Decision-makers: Ezz, with the session ab798a6e. Ezz ruled on 2026-12-01: "a dev database is Prisma's shadow database", and production must not need one; Postgres and SQL Server compare a checksum of each declared statement. The session chose where the ledger lives.
 

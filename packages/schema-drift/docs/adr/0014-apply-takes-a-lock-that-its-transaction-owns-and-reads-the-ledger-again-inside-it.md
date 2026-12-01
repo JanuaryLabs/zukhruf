@@ -1,8 +1,8 @@
 # Apply takes a lock that its transaction owns, and reads the ledger again inside it
 
-> **Design for review.**
+> **Design accepted 2026-12-01: no code yet.**
 
-Status: Proposed 2026-12-01 (backlog #2625).
+Status: Accepted 2026-12-01 (backlog #2625).
 
 Decision-makers: Ezz, with the session ab798a6e. Ezz ruled a lock that the transaction owns, a second read of the ledger inside it, and no lock for `drift` and `check` (2026-12-01). The session chose the key of the Postgres lock.
 
