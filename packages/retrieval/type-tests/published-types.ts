@@ -363,11 +363,11 @@ export const keptOrder: Of<StoredPassage<Label>> = orderOnly.retrieve('q');
 export const notScored: ScoredLabels = orderOnly.retrieve('q'); // TS2322
 export const pinnedScores = new PostprocessingRetriever({
   retriever: scoredEngine,
-  postprocessors: [pin], // TS2322
+  postprocessors: [pin], // TS2375
 });
 export const cutOrder = new PostprocessingRetriever({
   retriever: engine,
-  postprocessors: [cutoff], // TS2322
+  postprocessors: [cutoff], // TS2375
 });
 export const rerankedLive = new FusionRetriever({
   retrievers: {

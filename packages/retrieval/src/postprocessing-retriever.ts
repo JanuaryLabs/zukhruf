@@ -3,6 +3,7 @@ import { untilAborted } from '@zukhruf/async';
 import type { Passage } from './passage.ts';
 import type { Postprocessor } from './postprocessor.ts';
 import { type QueryType, needOf } from './query-bundle.ts';
+import { RankWindowTooSmallError } from './rank-window-too-small-error.ts';
 import { RankWindow } from './rank-window.ts';
 import type { RankedPassage } from './ranked-passage.ts';
 import type { RetrievalResult } from './retrieval-result.ts';
@@ -25,11 +26,19 @@ import type { Retriever } from './retriever.ts';
  * passage type of the retriever, so `ContextWindow` goes only over a
  * retriever of stored passages (ADR 0015). The call gives the first `topK`
  * passages of the last postprocessor (ADR 0006), and a window smaller than
- * that `topK` is a `RangeError` before the retriever is called. A `topK` of 0
- * gives no passages and calls neither the retriever nor a postprocessor (ADR
- * 0023). The failures of the retriever pass up unchanged (ADR 0014). When
- * the caller aborts, the call rejects at once with the signal's reason,
- * whatever the retriever and the postprocessors do (ADR 0017).
+ * that `topK` is a `RangeError` before the retriever is called. When the
+ * retriever fills the window, more matches can lie past it, so postprocessors
+ * that leave fewer passages than the smaller of the call's `topK` and every
+ * `topK` they declare, as a `Collapse` of one source that fills the window
+ * does, reject the call with a `RankWindowTooSmallError`. The rule reads the
+ * declared numbers, not the classes, so it holds a host's postprocessor too,
+ * a relevance filter included (ADR 0019). When the retriever gives less than
+ * the window, its source holds no more, and the call gives the short list
+ * (ADR 0028). A `topK` of 0 gives no passages and calls neither the
+ * retriever nor a postprocessor (ADR 0023). The failures of the retriever pass
+ * up unchanged (ADR 0014). When the caller aborts, the call rejects at once
+ * with the signal's reason, whatever the retriever and the postprocessors do
+ * (ADR 0017).
  */
 export class PostprocessingRetriever<
   in Q extends QueryType = QueryType,
@@ -43,6 +52,8 @@ export class PostprocessingRetriever<
   readonly #retriever: Retriever<Q, P, I>;
   readonly #postprocessors: readonly Postprocessor<P, I>[];
   readonly #window: RankWindow;
+  /** The smallest `topK` that a postprocessor declares, if any. */
+  readonly #cap: number;
 
   constructor(
     options:
@@ -76,6 +87,9 @@ export class PostprocessingRetriever<
     this.#retriever = options.retriever;
     this.#postprocessors = options.postprocessors;
     this.#window = RankWindow.of(options.rankWindowSize);
+    this.#cap = Math.min(
+      ...options.postprocessors.map(({ topK }) => topK ?? Infinity),
+    );
   }
 
   async retrieve(
@@ -87,7 +101,7 @@ export class PostprocessingRetriever<
     signal?.throwIfAborted();
     if (call === undefined) return { passages: [], failures: new Map() };
     return untilAborted(
-      this.#postprocess(query, { ...options, topK: call.window }, call.topK),
+      this.#postprocess(query, { ...options, topK: call.window }, call),
       signal,
     );
   }
@@ -95,7 +109,7 @@ export class PostprocessingRetriever<
   async #postprocess(
     query: Q,
     options: RetrieveOptions<P>,
-    topK: number,
+    call: { readonly topK: number; readonly window: number },
   ): Promise<RetrievalResult<P, I>> {
     const signal =
       options.signal === undefined ? {} : { signal: options.signal };
@@ -108,6 +122,13 @@ export class PostprocessingRetriever<
       options.signal?.throwIfAborted();
       passages = await postprocessor.postprocess(passages, need, signal);
     }
-    return { passages: passages.slice(0, topK), failures: result.failures };
+    const expected = Math.min(call.topK, this.#cap);
+    if (result.passages.length >= call.window && passages.length < expected) {
+      throw new RankWindowTooSmallError(expected, call.window, passages.length);
+    }
+    return {
+      passages: passages.slice(0, call.topK),
+      failures: result.failures,
+    };
   }
 }

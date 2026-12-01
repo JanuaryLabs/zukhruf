@@ -29,7 +29,11 @@ import { VectorMissingError } from './vector-missing-error.ts';
 export class MaximalMarginalRelevance implements Postprocessor<Passage> {
   readonly #model: EmbeddingModel;
   readonly #lambda: number;
-  readonly #topK: number;
+  /**
+   * The most passages it picks, declared to `PostprocessingRetriever`, which
+   * expects that many from a full window (ADR 0028).
+   */
+  readonly topK: number;
 
   constructor(options: {
     /** The model that made the vectors of the passages; it embeds the query. */
@@ -43,7 +47,7 @@ export class MaximalMarginalRelevance implements Postprocessor<Passage> {
     if (!(this.#lambda >= 0 && this.#lambda <= 1)) {
       throw new RangeError(`The lambda is from 0 to 1, not ${this.#lambda}`);
     }
-    this.#topK = positiveInteger('topK', options.topK);
+    this.topK = positiveInteger('topK', options.topK);
   }
 
   async postprocess<I extends RankedPassage>(
@@ -74,7 +78,7 @@ export class MaximalMarginalRelevance implements Postprocessor<Passage> {
       redundancy: Number.NEGATIVE_INFINITY,
     }));
     const picked: typeof remaining = [];
-    while (picked.length < this.#topK && remaining.length > 0) {
+    while (picked.length < this.topK && remaining.length > 0) {
       const last = picked.at(-1);
       const value = (candidate: (typeof remaining)[number]): number =>
         last === undefined

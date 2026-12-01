@@ -49,6 +49,11 @@ type Arguments<P extends Passage, F extends string> = [P] extends [
  * from sources where only some passages carry the field keeps every
  * passage without it (ADR 0025).
  *
+ * It drops by its data, so it declares no `topK`: in a
+ * `PostprocessingRetriever` whose retriever filled the rank window, a
+ * Collapse that leaves fewer passages than the call's `topK` rejects the call
+ * with a `RankWindowTooSmallError` (ADR 0028).
+ *
  * A Collapse is a `Postprocessor<P>` for every passage type that has its
  * field, but it declares no `implements`: TypeScript defers the check of `F`
  * against the passages inside the class (type-tests/published-types.ts proves
