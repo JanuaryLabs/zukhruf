@@ -218,6 +218,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Every test file starts at once (#6729), so a machine holds the images
+      # and containers of all its projects at the same time. The runner's
+      # preinstalled toolchains, which no test uses, left too little disk:
+      # SQL Server's image failed to extract with "no space left on device" (#6825).
+      - name: Free the disk that the tests need
+        background: true
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
       # sqlite-open's native target builds with zig cc (packages/sqlite/open/docs/adr/0006).
       - name: Set up Zig
         background: true
@@ -239,7 +250,7 @@ jobs:
         uses: $/.github/actions/setup-workspace
         with: *nx-cache-inputs
 
-      - name: Wait for Zig and OpenTofu
+      - name: Wait for the disk, Zig and OpenTofu
         wait-all:
 
       # The plan job reads this profile in the next runs: keep the artifact
