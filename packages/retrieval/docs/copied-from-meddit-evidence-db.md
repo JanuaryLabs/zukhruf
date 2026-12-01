@@ -1,6 +1,6 @@
 # Code copied from Meddit's evidence-db
 
-`PgvectorKeywordRetriever`'s default matching, `{ strategy: 'frequency', dropTokensThreshold: 10 }`, drops the most frequent term of a query while fewer than the threshold of passages match ([ADR 0018](./adr/0018-each-keyword-retriever-matches-in-the-strongest-form-of-its-engine.md)). Meddit's label store already does this for its label sections. This package keeps its own copy, and does not share it with Meddit yet.
+`DropMostFrequent`, the match of `PgvectorKeywordRetriever` that ADR 0018 measured best, drops the most frequent term of a query while fewer than the threshold of passages match, 10 when absent ([ADR 0018](./adr/0018-each-keyword-retriever-matches-in-the-strongest-form-of-its-engine.md)). Meddit's label store already does this for its label sections. This package keeps its own copy, and does not share it with Meddit yet.
 
 The reason is the Rule of Three. It counts places, not packages. This is the second place, so the code is copied, and it is extracted only when a third place needs it (backlog #5738, until a third consumer). Meddit's maintainer reconciles Meddit's retrieval packages with this one himself (backlog #5479), so no shared package is proposed. Until then, a fix in one copy is made in the other copy too, and the commit names both files.
 

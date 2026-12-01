@@ -7,9 +7,13 @@ import { test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 import { Postgres } from '@zukhruf/testing/postgres';
 
+import type { Metadata } from '../index.ts';
 import {
+  AllWords,
+  DropMostFrequent,
   PgvectorKeywordRetriever,
-  type PostgresMatching,
+  PostgresKeywordIndex,
+  type PostgresMatch,
   PostgresPassageStore,
   type PostgresSession,
 } from '../postgres.ts';
@@ -71,13 +75,16 @@ test("under matching { strategy: 'all' } the passages come best first with ts_ra
     { id: 'd', text: 'nothing here at all' },
   ]);
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: { column: 'keywords' },
-    matching: { strategy: 'all' },
+    matching: new AllWords(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        column: 'keywords',
+      }),
+    ),
   });
 
   // Act
@@ -109,7 +116,7 @@ test("under matching { strategy: 'all' } the passages come best first with ts_ra
   });
 });
 
-test("the words of the query join with AND under matching { strategy: 'all' }, and by default, where AND matches fewer than 10 passages, the most frequent word is dropped", async () => {
+test('the words of the query join with AND under AllWords, and under DropMostFrequent, where AND matches fewer than 10 passages, the most frequent word is dropped', async () => {
   // Arrange
   await using database = await server().database();
   const pool = database.pool();
@@ -119,23 +126,24 @@ test("the words of the query join with AND under matching { strategy: 'all' }, a
     { id: 'signing', text: 'signing certificates' },
     { id: 'neither', text: 'nothing here' },
   ]);
-  const options = {
+  const index = new PostgresKeywordIndex({
     store: new PostgresPassageStore({
       session: session(pool),
       passages: 'docs_passages',
       metadata: (columns) => columns,
     }),
-    index: { column: 'keywords' },
-  };
+    column: 'keywords',
+  });
 
   // Act
   const byDefault = (
-    await new PgvectorKeywordRetriever(options).retrieve('rotate signing')
+    await new PgvectorKeywordRetriever({
+      matching: new DropMostFrequent(index),
+    }).retrieve('rotate signing')
   ).passages;
   const all = (
     await new PgvectorKeywordRetriever({
-      ...options,
-      matching: { strategy: 'all' },
+      matching: new AllWords(index),
     }).retrieve('rotate signing')
   ).passages;
 
@@ -154,12 +162,16 @@ test('keywords are matched in place of the words of query, and the words of quer
     { id: 'renew', text: 'renew the certificate' },
   ]);
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: { column: 'keywords' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        column: 'keywords',
+      }),
+    ),
   });
 
   // Act
@@ -194,13 +206,16 @@ test('each keyword is one phrase, so its lexemes match side by side and in order
   // Under AND, every keyword must match, so a keyword split into words
   // would change what matches.
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: { column: 'keywords' },
-    matching: { strategy: 'all' },
+    matching: new AllWords(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        column: 'keywords',
+      }),
+    ),
   });
 
   // Act
@@ -249,12 +264,16 @@ test('a keyword with tsquery syntax in it is one phrase of plain text: its opera
     { id: 'heart', text: 'a healthy heart' },
   ]);
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: { column: 'keywords' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        column: 'keywords',
+      }),
+    ),
   });
   const byKeyword = async (keyword: string) =>
     ids(
@@ -288,12 +307,16 @@ test('the query and the index use the english configuration: a word finds its ot
     { id: 'other', text: 'vault keeps secrets' },
   ]);
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: { column: 'keywords' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        column: 'keywords',
+      }),
+    ),
   });
 
   // Act
@@ -331,12 +354,18 @@ test('the configuration of the index value reaches the query: with simple, a sto
     metadata: (columns) => columns,
   });
   const simple = new PgvectorKeywordRetriever({
-    store,
-    index: { column: 'keywords', configuration: 'simple' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({
+        store,
+        column: 'keywords',
+        configuration: 'simple',
+      }),
+    ),
   });
   const english = new PgvectorKeywordRetriever({
-    store,
-    index: { column: 'keywords' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({ store, column: 'keywords' }),
+    ),
   });
 
   // Act
@@ -371,12 +400,17 @@ test('a configuration is a value, never SQL: a configuration that would change t
   const hostile =
     "english', 'x') || to_tsquery('english', 'vault') || plainto_tsquery('english";
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: { column: 'keywords', configuration: hostile },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        column: 'keywords',
+        configuration: hostile,
+      }),
+    ),
   });
 
   // Act
@@ -402,13 +436,16 @@ test('each word of the query is plain text, so tsquery syntax in it matches as t
   ]);
   // Under AND, a word that runs as an operator would change what matches.
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: { column: 'keywords' },
-    matching: { strategy: 'all' },
+    matching: new AllWords(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        column: 'keywords',
+      }),
+    ),
   });
 
   // Act
@@ -448,12 +485,16 @@ test('a query of no words gives no passages', async () => {
   const pool = database.pool();
   await contract(pool, [{ id: 'a', text: 'rotate the key' }]);
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: { column: 'keywords' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        column: 'keywords',
+      }),
+    ),
   });
 
   // Act
@@ -476,12 +517,16 @@ test('a keyword search gives 10 passages when the call gives no topK, topK when 
     })),
   );
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: { column: 'keywords' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        column: 'keywords',
+      }),
+    ),
   });
 
   // Act
@@ -514,12 +559,16 @@ test('an aborted keyword search rejects with the reason of its signal', async ()
   const pool = database.pool();
   await contract(pool, [{ id: 'a', text: 'rotate the key' }]);
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: { column: 'keywords' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        column: 'keywords',
+      }),
+    ),
   });
   const reason = new Error('cancelled');
 
@@ -542,12 +591,16 @@ test('the search reads the index column that the retriever names, by a name that
     INSERT INTO "docs ""passages""" VALUES ('a', 's', 0, 0, 14, 'rotate the key', to_tsvector('english', 'vault secrets'), to_tsvector('english', 'rotate'));
   `);
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs "passages"',
-      metadata: (columns) => columns,
-    }),
-    index: { column: 'key "words"' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs "passages"',
+          metadata: (columns) => columns,
+        }),
+        column: 'key "words"',
+      }),
+    ),
   });
 
   // Act
@@ -586,12 +639,16 @@ test('passages that are a view over the table that holds the index are searched 
     INSERT INTO docs_parts VALUES ('a', 'doc-a', 0, 0, 14, 'compile C code'), ('b', 'doc-b', 0, 0, 21, 'fix a broken git repo');
   `);
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: { column: 'keywords' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        column: 'keywords',
+      }),
+    ),
   });
 
   // Act
@@ -630,7 +687,11 @@ test('a store with a schema searches the keyword index of the passages of that s
     INSERT INTO rag.docs_passages (id, source, seq, start, "end", text) VALUES ('rag-a', 'doc-rag-a', 0, 0, 14, 'rotate the key');
   `);
   const retriever = (store: PostgresPassageStore) =>
-    new PgvectorKeywordRetriever({ store, index: { column: 'keywords' } });
+    new PgvectorKeywordRetriever({
+      matching: new DropMostFrequent(
+        new PostgresKeywordIndex({ store, column: 'keywords' }),
+      ),
+    });
 
   // Act
   const fromSchema = (
@@ -688,12 +749,14 @@ test('two stores on two databases, alive at once, each search the keyword index 
     metadata: (columns) => columns,
   });
   const fromFirst = new PgvectorKeywordRetriever({
-    store: firstStore,
-    index: { column: 'keywords' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({ store: firstStore, column: 'keywords' }),
+    ),
   });
   const fromSecond = new PgvectorKeywordRetriever({
-    store: secondStore,
-    index: { column: 'keywords' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({ store: secondStore, column: 'keywords' }),
+    ),
   });
 
   // Act
@@ -722,12 +785,16 @@ test('the metadata of each passage is what the metadata of its store reads from 
     return { product };
   });
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: metadata.read,
-    }),
-    index: { column: 'keywords' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: metadata.read,
+        }),
+        column: 'keywords',
+      }),
+    ),
   });
 
   // Act
@@ -796,12 +863,16 @@ test("the keyword search passes the call's signal to the session, which cancels 
     },
   };
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: cancelling,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: { column: 'keywords' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: cancelling,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        column: 'keywords',
+      }),
+    ),
   });
   // A transaction that holds the table, so the search waits on its lock
   // until the session cancels it.
@@ -842,51 +913,28 @@ test("the keyword search passes the call's signal to the session, which cancels 
   }
 });
 
-test("a matching strategy other than 'all' or 'frequency' is refused with a RangeError when the retriever is made", () => {
-  // Arrange
-  const store = new PostgresPassageStore({
-    session: { query: () => Promise.reject(new Error('no query runs')) },
-    passages: 'docs_passages',
-    metadata: (columns) => columns,
-  });
-
-  // Act
-  const make = () =>
-    new PgvectorKeywordRetriever({
-      store,
-      index: { column: 'keywords' },
-      // @ts-expect-error: Postgres has no OR (ADR 0018)
-      matching: { strategy: 'any' },
-    });
-
-  // Assert
-  assert.throws(
-    make,
-    new RangeError("The strategy of matching is 'all' or 'frequency', not any"),
-  );
-});
-
-// A keyword retriever over the contract's index, with the matching and the
+// A keyword retriever over the contract's index, with the match and the
 // configuration given.
 const keywordsOf = (
   pool: pg.Pool,
-  matching?: PostgresMatching,
+  match: (index: PostgresKeywordIndex) => PostgresMatch<Metadata>,
   configuration?: string,
 ) =>
   new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: {
-      column: 'keywords',
-      ...(configuration === undefined ? {} : { configuration }),
-    },
-    ...(matching === undefined ? {} : { matching }),
+    matching: match(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        column: 'keywords',
+        ...(configuration === undefined ? {} : { configuration }),
+      }),
+    ),
   });
 
-test("by default, a question that AND answers with at least 10 passages gives AND's passages in AND's order", async () => {
+test("under DropMostFrequent, a question that AND answers with at least 10 passages gives AND's passages in AND's order", async () => {
   // Arrange: passage n has n words between 'rotate' and 'key', and every
   // passage has 14 words, so a passage whose words are closer is the better
   // match under either ranking.
@@ -908,12 +956,18 @@ test("by default, a question that AND answers with at least 10 passages gives AN
 
   // Act
   const byDefault = (
-    await keywordsOf(pool).retrieve('rotate key', { topK: 20 })
+    await keywordsOf(pool, (index) => new DropMostFrequent(index)).retrieve(
+      'rotate key',
+      { topK: 20 },
+    )
   ).passages;
   const and = (
-    await keywordsOf(pool, { strategy: 'all' }).retrieve('rotate key', {
-      topK: 20,
-    })
+    await keywordsOf(pool, (index) => new AllWords(index)).retrieve(
+      'rotate key',
+      {
+        topK: 20,
+      },
+    )
   ).passages;
 
   // Assert
@@ -921,7 +975,7 @@ test("by default, a question that AND answers with at least 10 passages gives AN
   assert.deepEqual(ids(byDefault), ids(and));
 });
 
-test('by default, a question with a word that no passage holds still finds the passages of its other words', async () => {
+test('under DropMostFrequent, a question with a word that no passage holds still finds the passages of its other words', async () => {
   // Arrange
   await using database = await server().database();
   const pool = database.pool();
@@ -932,13 +986,17 @@ test('by default, a question with a word that no passage holds still finds the p
   ]);
 
   // Act
-  const results = (await keywordsOf(pool).retrieve('rotate zzyzx')).passages;
+  const results = (
+    await keywordsOf(pool, (index) => new DropMostFrequent(index)).retrieve(
+      'rotate zzyzx',
+    )
+  ).passages;
 
   // Assert
   assert.deepEqual(ids(results).toSorted(), ['r1', 'r2']);
 });
 
-test('by default, where AND matches fewer than 10 passages, the most frequent word is dropped first, by the statistics of the column after ANALYZE and by a count of each word before it, and a passage that holds more of the words ranks first', async () => {
+test('under DropMostFrequent, where AND matches fewer than 10 passages, the most frequent word is dropped first, by the statistics of the column after ANALYZE and by a count of each word before it, and a passage that holds more of the words ranks first', async () => {
   // Arrange: 'dose' is in 30 passages, 'renal' in 14, 'apixaban' in 12.
   // All three are in 2 passages; without 'dose', 12 match. The question
   // names 'apixaban' last, so a drop by position would keep 'dose'.
@@ -955,7 +1013,7 @@ test('by default, where AND matches fewer than 10 passages, the most frequent wo
     ...numbered('r', 2, 'renal dose'),
     ...numbered('d', 26, 'dose'),
   ]);
-  const retriever = keywordsOf(pool);
+  const retriever = keywordsOf(pool, (index) => new DropMostFrequent(index));
   const statistics = async () =>
     (
       await pool.query<{ lexemes: string[] | null }>(
@@ -992,7 +1050,7 @@ test('by default, where AND matches fewer than 10 passages, the most frequent wo
   assert.deepEqual(after, expected);
 });
 
-test("by default, a doctor's 'or', '-' and quotes are words of the question, never operators", async () => {
+test("under DropMostFrequent, a doctor's 'or', '-' and quotes are words of the question, never operators", async () => {
   // Arrange: the simple configuration keeps 'or' as a word.
   await using database = await server().database();
   const pool = database.pool();
@@ -1008,14 +1066,18 @@ test("by default, a doctor's 'or', '-' and quotes are words of the question, nev
 
   // Act: as websearch_to_tsquery, this is 'heart' OR NOT 'failure': 'z'.
   const results = (
-    await keywordsOf(pool, undefined, 'simple').retrieve('"heart" or -failure')
+    await keywordsOf(
+      pool,
+      (index) => new DropMostFrequent(index),
+      'simple',
+    ).retrieve('"heart" or -failure')
   ).passages;
 
   // Assert: 'or' is the rarest word, and 'x' holds it.
   assert.deepEqual(ids(results), ['x']);
 });
 
-test("by default, the score is the number of the question's words that a passage holds plus ts_rank with normalization 33 against the OR of its words, so a passage that holds more of them ranks first", async () => {
+test("under DropMostFrequent, the score is the number of the question's words that a passage holds plus ts_rank with normalization 33 against the OR of its words, so a passage that holds more of them ranks first", async () => {
   // Arrange: 'fewer' is short and repeats its words, so ts_rank alone ranks
   // it above 'more', which holds every word of the question.
   await using database = await server().database();
@@ -1034,8 +1096,11 @@ test("by default, the score is the number of the question's words that a passage
   ]);
 
   // Act
-  const results = (await keywordsOf(pool).retrieve('apixaban renal dose'))
-    .passages;
+  const results = (
+    await keywordsOf(pool, (index) => new DropMostFrequent(index)).retrieve(
+      'apixaban renal dose',
+    )
+  ).passages;
 
   // Assert
   const { rows: engine } = await pool.query<{ id: string; rank: number }>(
@@ -1053,7 +1118,7 @@ test("by default, the score is the number of the question's words that a passage
 });
 
 void test.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY], (value) =>
-  test(`a dropTokensThreshold of ${value}, which is not a positive finite number, is refused with a RangeError when the retriever is made`, () => {
+  test(`a dropTokensThreshold of ${value}, which is not a positive finite number, is refused with a RangeError when DropMostFrequent is made`, () => {
     // Arrange
     const store = new PostgresPassageStore({
       session: { query: () => Promise.reject(new Error('no query runs')) },
@@ -1064,22 +1129,23 @@ void test.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY], (value) =>
     // Act
     const make = () =>
       new PgvectorKeywordRetriever({
-        store,
-        index: { column: 'keywords' },
-        matching: { strategy: 'frequency', dropTokensThreshold: value },
+        matching: new DropMostFrequent(
+          new PostgresKeywordIndex({ store, column: 'keywords' }),
+          { dropTokensThreshold: value },
+        ),
       });
 
     // Assert
     assert.throws(
       make,
       new RangeError(
-        `The dropTokensThreshold of matching is a positive finite number, not ${String(value)}`,
+        `The dropTokensThreshold of DropMostFrequent is a positive finite number, not ${String(value)}`,
       ),
     );
   }),
 );
 
-test('by default, on a column whose statistics track 1,000 lexemes, every statement reads the passages through the GIN index, for a word that the statistics do not track and for words they do, only a word they do not track is counted, and each drop is one statement', async () => {
+test('under DropMostFrequent, on a column whose statistics track 1,000 lexemes, every statement reads the passages through the GIN index, for a word that the statistics do not track and for words they do, only a word they do not track is counted, and each drop is one statement', async () => {
   // Arrange: 20,000 passages of 30 words of a skewed vocabulary, on a
   // server of their own. VACUUM empties the pending list of the GIN index,
   // as autovacuum does on a live table; ANALYZE tracks the 1,000 most
@@ -1128,12 +1194,16 @@ test('by default, on a column whose statistics track 1,000 lexemes, every statem
     },
   };
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: explaining,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: { column: 'keywords' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: explaining,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        column: 'keywords',
+      }),
+    ),
   });
 
   // Act
@@ -1166,7 +1236,7 @@ test('by default, on a column whose statistics track 1,000 lexemes, every statem
   ]);
 });
 
-test('by default, passages that are a view read the statistics of the table that holds the index column, so after ANALYZE no word that the statistics track is counted', async () => {
+test('under DropMostFrequent, passages that are a view read the statistics of the table that holds the index column, so after ANALYZE no word that the statistics track is counted', async () => {
   // Arrange: elt's view over the table of the index, with 'dose' in 30
   // parts, 'renal' in 14 and 'apixaban' in 12, as the statistics after
   // ANALYZE of the table track them. A view has no statistics of its own.
@@ -1186,17 +1256,21 @@ test('by default, passages that are a view read the statistics of the table that
   `);
   const statements: string[] = [];
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: {
-        query: async (sql, parameters) => {
-          statements.push(sql);
-          return (await pool.query(sql, [...parameters])).rows;
-        },
-      },
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: { column: 'keywords' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: {
+            query: async (sql, parameters) => {
+              statements.push(sql);
+              return (await pool.query(sql, [...parameters])).rows;
+            },
+          },
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        column: 'keywords',
+      }),
+    ),
   });
 
   // Act
@@ -1224,7 +1298,7 @@ test('by default, passages that are a view read the statistics of the table that
   assert.equal(statements.length, 4);
 });
 
-test("by default, the call's filter selects the passages that the AND is counted in, so a two-word question whose AND the filter brings below 10 passages drops its most frequent word", async () => {
+test("under DropMostFrequent, the call's filter selects the passages that the AND is counted in, so a two-word question whose AND the filter brings below 10 passages drops its most frequent word", async () => {
   // Arrange: 'rotate' is in 17 passages and 'key' in 16. AND matches 14
   // passages, 2 of them git's.
   await using database = await server().database();
@@ -1244,10 +1318,13 @@ test("by default, the call's filter selects the passages that the AND is counted
 
   // Act
   const results = (
-    await keywordsOf(pool).retrieve('rotate key', {
-      topK: 20,
-      filter: { field: 'metadata.product', operator: '==', value: 'git' },
-    })
+    await keywordsOf(pool, (index) => new DropMostFrequent(index)).retrieve(
+      'rotate key',
+      {
+        topK: 20,
+        filter: { field: 'metadata.product', operator: '==', value: 'git' },
+      },
+    )
   ).passages;
 
   // Assert: without 'rotate', git's passages that hold 'key', those that
@@ -1260,7 +1337,7 @@ test("by default, the call's filter selects the passages that the AND is counted
   ]);
 });
 
-test('by default, a question whose AND matches exactly 10 passages keeps every word', async () => {
+test('under DropMostFrequent, a question whose AND matches exactly 10 passages keeps every word', async () => {
   // Arrange: 'rotate' is in 13 passages and 'key' in 15; AND matches 10.
   await using database = await server().database();
   const pool = database.pool();
@@ -1276,8 +1353,12 @@ test('by default, a question whose AND matches exactly 10 passages keeps every w
   ]);
 
   // Act
-  const results = (await keywordsOf(pool).retrieve('rotate key', { topK: 20 }))
-    .passages;
+  const results = (
+    await keywordsOf(pool, (index) => new DropMostFrequent(index)).retrieve(
+      'rotate key',
+      { topK: 20 },
+    )
+  ).passages;
 
   // Assert
   assert.deepEqual(
@@ -1294,17 +1375,21 @@ void test.each([-1, 2.5, Number.NaN, Number.POSITIVE_INFINITY], (topK) =>
     // Arrange: a session that records each statement.
     const statements: string[] = [];
     const retriever = new PgvectorKeywordRetriever({
-      store: new PostgresPassageStore({
-        session: {
-          query: async (sql) => {
-            statements.push(sql);
-            return [];
-          },
-        },
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { column: 'keywords' },
+      matching: new DropMostFrequent(
+        new PostgresKeywordIndex({
+          store: new PostgresPassageStore({
+            session: {
+              query: async (sql) => {
+                statements.push(sql);
+                return [];
+              },
+            },
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          column: 'keywords',
+        }),
+      ),
     });
 
     // Act
@@ -1326,12 +1411,16 @@ test("a topK of 0 in the call gives no passages, as Elasticsearch's size 0", asy
   const pool = database.pool();
   await contract(pool, [{ id: 'k', text: 'rotate the signing key' }]);
   const retriever = new PgvectorKeywordRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: { column: 'keywords' },
+    matching: new DropMostFrequent(
+      new PostgresKeywordIndex({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        column: 'keywords',
+      }),
+    ),
   });
 
   // Act

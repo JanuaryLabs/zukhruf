@@ -7,6 +7,10 @@ import { waitFor } from '@zukhruf/testing/async';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import {
+  ContainsAll,
+  ContainsAny,
+  FreeText,
+  SqlServerKeywordIndex,
   SqlServerKeywordRetriever,
   SqlServerPassageStore,
   type SqlServerSession,
@@ -164,13 +168,16 @@ test(
       t.signal,
     );
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
-      matching: { predicate: 'CONTAINS', operator: 'AND' },
+      matching: new ContainsAll(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
 
     // Act
@@ -231,12 +238,16 @@ test(
   `);
     await fullTextIndex(pool, 'docs_index', 'pk_docs_index', t.signal);
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_index' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_index',
+        }),
+      ),
     });
 
     // Act
@@ -273,26 +284,24 @@ test(
       ],
       t.signal,
     );
-    const options = {
+    const index = new SqlServerKeywordIndex({
       store: new SqlServerPassageStore({
         session: session(pool),
         passages: 'docs_passages',
         metadata: (columns) => columns,
       }),
-      index: { table: 'docs_passages' },
-    };
+      table: 'docs_passages',
+    });
 
     // Act
     const and = (
       await new SqlServerKeywordRetriever({
-        ...options,
-        matching: { predicate: 'CONTAINS', operator: 'AND' },
+        matching: new ContainsAll(index),
       }).retrieve('rotate signing')
     ).passages;
     const or = (
       await new SqlServerKeywordRetriever({
-        ...options,
-        matching: { predicate: 'CONTAINS', operator: 'OR' },
+        matching: new ContainsAny(index),
       }).retrieve('rotate signing')
     ).passages;
 
@@ -319,12 +328,16 @@ test(
       t.signal,
     );
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
 
     // Act
@@ -364,21 +377,19 @@ test(
       ],
       t.signal,
     );
-    const options = {
+    const index = new SqlServerKeywordIndex({
       store: new SqlServerPassageStore({
         session: session(pool),
         passages: 'docs_passages',
         metadata: (columns) => columns,
       }),
-      index: { table: 'docs_passages' },
-    };
+      table: 'docs_passages',
+    });
     const and = new SqlServerKeywordRetriever({
-      ...options,
-      matching: { predicate: 'CONTAINS', operator: 'AND' },
+      matching: new ContainsAll(index),
     });
     const or = new SqlServerKeywordRetriever({
-      ...options,
-      matching: { predicate: 'CONTAINS', operator: 'OR' },
+      matching: new ContainsAny(index),
     });
     const keywords = ['heart failure', 'ACE inhibitor'] as const;
 
@@ -429,12 +440,16 @@ test(
       t.signal,
     );
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
     const byKeyword = async (keyword: string) =>
       ids(
@@ -479,16 +494,22 @@ test(
       schema: 'stop',
       stoplist: 'SYSTEM',
     });
-    const retriever = (schema: string, operator: 'AND' | 'OR' = 'AND') =>
+    const retriever = (
+      schema: string,
+      Match: typeof ContainsAll | typeof ContainsAny = ContainsAll,
+    ) =>
       new SqlServerKeywordRetriever({
-        store: new SqlServerPassageStore({
-          session: session(pool),
-          schema,
-          passages: 'docs_passages',
-          metadata: (columns) => columns,
-        }),
-        index: { table: 'docs_passages' },
-        matching: { predicate: 'CONTAINS', operator },
+        matching: new Match(
+          new SqlServerKeywordIndex({
+            store: new SqlServerPassageStore({
+              session: session(pool),
+              schema,
+              passages: 'docs_passages',
+              metadata: (columns) => columns,
+            }),
+            table: 'docs_passages',
+          }),
+        ),
       });
 
     // Act
@@ -497,7 +518,7 @@ test(
       offStopWordOnly: ids((await retriever('dbo').retrieve('the')).passages),
       system: ids((await retriever('stop').retrieve('the cat')).passages),
       systemOr: ids(
-        (await retriever('stop', 'OR').retrieve('the cat')).passages,
+        (await retriever('stop', ContainsAny).retrieve('the cat')).passages,
       ),
       systemWord: ids((await retriever('stop').retrieve('cat')).passages),
     };
@@ -546,23 +567,29 @@ test(
       { schema: 'phrases' },
     );
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
-      matching: { predicate: 'CONTAINS', operator: 'AND' },
+      matching: new ContainsAll(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
     const asText = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        schema: 'phrases',
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
-      matching: { predicate: 'CONTAINS', operator: 'AND' },
+      matching: new ContainsAll(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            schema: 'phrases',
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
 
     // Act
@@ -616,7 +643,7 @@ test(
 );
 
 test(
-  'a word of punctuation only is dropped, so it does not stop an AND from matching, and a query of no words gives no passages, by default and under CONTAINS',
+  'a word of punctuation only is dropped, so it does not stop an AND from matching, and a query of no words gives no passages, under FreeText and under ContainsAll',
   { skip: emulation },
   async (t) => {
     // Arrange: SQL Server reads a phrase of punctuation only as a noise word,
@@ -625,14 +652,14 @@ test(
     await using database = await server().database();
     const pool = await database.pool();
     await contract(pool, [{ id: 'a', text: 'rotate the key' }], t.signal);
-    const options = {
+    const index = new SqlServerKeywordIndex({
       store: new SqlServerPassageStore({
         session: session(pool),
         passages: 'docs_passages',
         metadata: (columns) => columns,
       }),
-      index: { table: 'docs_passages' },
-    };
+      table: 'docs_passages',
+    });
     const results = async (retriever: SqlServerKeywordRetriever) => ({
       punctuation: ids(
         (await retriever.retrieve('rotate & | ! ~ ( key')).passages,
@@ -650,12 +677,11 @@ test(
     });
 
     // Act
-    const byDefault = await results(new SqlServerKeywordRetriever(options));
+    const byDefault = await results(
+      new SqlServerKeywordRetriever({ matching: new FreeText(index) }),
+    );
     const contains = await results(
-      new SqlServerKeywordRetriever({
-        ...options,
-        matching: { predicate: 'CONTAINS', operator: 'AND' },
-      }),
+      new SqlServerKeywordRetriever({ matching: new ContainsAll(index) }),
     );
 
     // Assert
@@ -674,7 +700,7 @@ test(
 );
 
 test(
-  'a condition over 4,000 characters reaches the caller as the error 4110 of SQL Server, by default and under CONTAINS',
+  'a condition over 4,000 characters reaches the caller as the error 4110 of SQL Server, under FreeText and under ContainsAll',
   { skip: emulation },
   async (t) => {
     // Arrange: the driver binds a text over 4,000 characters as NVARCHAR(MAX),
@@ -682,21 +708,22 @@ test(
     await using database = await server().database();
     const pool = await database.pool();
     await contract(pool, [{ id: 'a', text: 'rotate the key' }], t.signal);
-    const options = {
+    const index = new SqlServerKeywordIndex({
       store: new SqlServerPassageStore({
         session: session(pool),
         passages: 'docs_passages',
         metadata: (columns) => columns,
       }),
-      index: { table: 'docs_passages' },
-    };
+      table: 'docs_passages',
+    });
     const text = Array(600).fill('rotate').join(' ');
 
     // Act
-    const byDefault = new SqlServerKeywordRetriever(options).retrieve(text);
+    const byDefault = new SqlServerKeywordRetriever({
+      matching: new FreeText(index),
+    }).retrieve(text);
     const contains = new SqlServerKeywordRetriever({
-      ...options,
-      matching: { predicate: 'CONTAINS', operator: 'AND' },
+      matching: new ContainsAll(index),
     }).retrieve(text);
 
     // Assert
@@ -722,12 +749,16 @@ test(
       t.signal,
     );
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
 
     // Act
@@ -764,12 +795,16 @@ test(
     const pool = await database.pool();
     await contract(pool, [{ id: 'a', text: 'rotate the key' }], t.signal);
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
     const reason = new Error('cancelled');
 
@@ -805,12 +840,16 @@ test(
       );
     await fullTextIndex(pool, '[docs ]]parts]]]', 'pk_docs_parts', t.signal);
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs ]parts]' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs ]parts]',
+        }),
+      ),
     });
 
     // Act
@@ -854,8 +893,9 @@ test(
     });
     const retriever = (store: SqlServerPassageStore) =>
       new SqlServerKeywordRetriever({
-        store,
-        index: { table: 'docs_passages' },
+        matching: new FreeText(
+          new SqlServerKeywordIndex({ store, table: 'docs_passages' }),
+        ),
       });
 
     // Act
@@ -918,20 +958,28 @@ test(
       t.signal,
     );
     const fromFirst = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(firstPool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(firstPool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
     const fromSecond = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(secondPool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(secondPool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
 
     // Act
@@ -968,12 +1016,16 @@ test(
       return { product };
     });
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: metadata.read,
-      }),
-      index: { table: 'docs_passages' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: metadata.read,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
 
     // Act
@@ -1017,17 +1069,21 @@ test(
     const signals: (AbortSignal | undefined)[] = [];
     const host = session(pool);
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: {
-          query: (sql, parameters, options) => {
-            signals.push(options?.signal);
-            return host.query(sql, parameters);
-          },
-        },
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: {
+              query: (sql, parameters, options) => {
+                signals.push(options?.signal);
+                return host.query(sql, parameters);
+              },
+            },
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
     const controller = new AbortController();
     const { signal } = controller;
@@ -1040,43 +1096,6 @@ test(
     assert.deepEqual(signals, [signal]);
   },
 );
-
-test('a matching predicate other than FREETEXT or CONTAINS, or a CONTAINS operator other than AND or OR, is refused with a RangeError when the retriever is made', () => {
-  // Arrange
-  const store = new SqlServerPassageStore({
-    session: { query: () => Promise.reject(new Error('no query runs')) },
-    passages: 'docs_passages',
-    metadata: (columns) => columns,
-  });
-
-  // Act
-  const predicate = () =>
-    new SqlServerKeywordRetriever({
-      store,
-      index: { table: 'docs_passages' },
-      // @ts-expect-error: a JavaScript caller can pass any predicate
-      matching: { predicate: 'CONTAINSTABLE', operator: 'AND' },
-    });
-  const operator = () =>
-    new SqlServerKeywordRetriever({
-      store,
-      index: { table: 'docs_passages' },
-      // @ts-expect-error: a JavaScript caller can pass any operator
-      matching: { predicate: 'CONTAINS', operator: 'XOR' },
-    });
-
-  // Assert
-  assert.throws(
-    predicate,
-    new RangeError(
-      "The predicate of matching is 'FREETEXT' or 'CONTAINS', not CONTAINSTABLE",
-    ),
-  );
-  assert.throws(
-    operator,
-    new RangeError("The operator of matching is 'AND' or 'OR', not XOR"),
-  );
-});
 
 test('the CONTAINS condition that the session receives joins the phrases with AND under matching { predicate: CONTAINS, operator: AND }, and with OR under operator OR', async () => {
   // Arrange: the session records the parameters of each query and gives no row.
@@ -1095,18 +1114,14 @@ test('the CONTAINS condition that the session receives joins the phrases with AN
     passages: 'docs_passages',
     metadata: (columns) => columns,
   });
-  const index = { table: 'docs_passages' };
+  const index = new SqlServerKeywordIndex({ store, table: 'docs_passages' });
 
   // Act
   await new SqlServerKeywordRetriever({
-    store,
-    index,
-    matching: { predicate: 'CONTAINS', operator: 'AND' },
+    matching: new ContainsAll(index),
   }).retrieve('rotate signing');
   await new SqlServerKeywordRetriever({
-    store,
-    index,
-    matching: { predicate: 'CONTAINS', operator: 'OR' },
+    matching: new ContainsAny(index),
   }).retrieve('rotate signing');
 
   // Assert
@@ -1133,16 +1148,12 @@ test('under CONTAINS the condition that the session receives has each keyword as
     passages: 'docs_passages',
     metadata: (columns) => columns,
   });
-  const index = { table: 'docs_passages' };
+  const index = new SqlServerKeywordIndex({ store, table: 'docs_passages' });
   const and = new SqlServerKeywordRetriever({
-    store,
-    index,
-    matching: { predicate: 'CONTAINS', operator: 'AND' },
+    matching: new ContainsAll(index),
   });
   const or = new SqlServerKeywordRetriever({
-    store,
-    index,
-    matching: { predicate: 'CONTAINS', operator: 'OR' },
+    matching: new ContainsAny(index),
   });
   const keywords = ['heart failure', 'ACE inhibitor'] as const;
 
@@ -1161,7 +1172,7 @@ test('under CONTAINS the condition that the session receives has each keyword as
   ]);
 });
 
-test('by default the session receives a text whole as the condition of FREETEXTTABLE, each keyword as a FORMSOF(INFLECTIONAL) phrase of an ISABOUT in CONTAINSTABLE, with top_n_by_rank equal to topK only when the call has no filter and only in the branch the engine runs when OBJECT_ID of the passages is OBJECT_ID of the index table, and a query of no words sends no statement', async () => {
+test('under FreeText the session receives a text whole as the condition of FREETEXTTABLE, each keyword as a FORMSOF(INFLECTIONAL) phrase of an ISABOUT in CONTAINSTABLE, with top_n_by_rank equal to topK only when the call has no filter and only in the branch the engine runs when OBJECT_ID of the passages is OBJECT_ID of the index table, and a query of no words sends no statement', async () => {
   // Arrange: the session records the table functions of each statement with
   // the values of their arguments and the branch each runs in: when OBJECT_ID
   // of the passages is OBJECT_ID of the index table, when it is not, or
@@ -1193,8 +1204,9 @@ test('by default the session receives a text whole as the condition of FREETEXTT
     metadata: (columns) => columns,
   });
   const retriever = new SqlServerKeywordRetriever({
-    store,
-    index: { table: 'docs_passages' },
+    matching: new FreeText(
+      new SqlServerKeywordIndex({ store, table: 'docs_passages' }),
+    ),
   });
   const filter = {
     field: 'metadata.product',
@@ -1265,7 +1277,7 @@ test('by default the session receives a text whole as the condition of FREETEXTT
 });
 
 test(
-  'by default a question finds a passage by an inflection of its word, through FREETEXTTABLE, whose RANK is the score, while CONTAINS AND finds none',
+  'under FreeText a question finds a passage by an inflection of its word, through FREETEXTTABLE, whose RANK is the score, while ContainsAll finds none',
   { skip: emulation },
   async (t) => {
     // Arrange
@@ -1281,23 +1293,24 @@ test(
       ],
       t.signal,
     );
-    const options = {
+    const index = new SqlServerKeywordIndex({
       store: new SqlServerPassageStore({
         session: session(pool),
         passages: 'docs_passages',
         metadata: (columns) => columns,
       }),
-      index: { table: 'docs_passages' },
-    };
-    const retriever = new SqlServerKeywordRetriever(options);
+      table: 'docs_passages',
+    });
+    const retriever = new SqlServerKeywordRetriever({
+      matching: new FreeText(index),
+    });
 
     // Act
     const running = (await retriever.retrieve('running')).passages;
     const mouse = (await retriever.retrieve('mouse')).passages;
     const contains = (
       await new SqlServerKeywordRetriever({
-        ...options,
-        matching: { predicate: 'CONTAINS', operator: 'AND' },
+        matching: new ContainsAll(index),
       }).retrieve('running')
     ).passages;
 
@@ -1322,7 +1335,7 @@ test(
 );
 
 test(
-  'by default CONTAINS syntax in a text is text: OR and NEAR are words, and an open quote, parenthesis or prefix star is no error',
+  'under FreeText CONTAINS syntax in a text is text: OR and NEAR are words, and an open quote, parenthesis or prefix star is no error',
   { skip: emulation },
   async (t) => {
     // Arrange
@@ -1339,12 +1352,16 @@ test(
       t.signal,
     );
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
 
     // Act
@@ -1364,7 +1381,7 @@ test(
 );
 
 test(
-  'by default each keyword is one phrase with its inflections, a passage that holds any keyword matches, and words of a keyword apart or out of order do not',
+  'under FreeText each keyword is one phrase with its inflections, a passage that holds any keyword matches, and words of a keyword apart or out of order do not',
   { skip: emulation },
   async (t) => {
     // Arrange
@@ -1381,12 +1398,16 @@ test(
       t.signal,
     );
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
 
     // Act
@@ -1406,7 +1427,7 @@ test(
 );
 
 test(
-  'by default a call with a filter still gives topK passages that pass it when the passages that rank higher fail it',
+  'under FreeText a call with a filter still gives topK passages that pass it when the passages that rank higher fail it',
   { skip: emulation },
   async (t) => {
     // Arrange: the vault passages hold key twice and rank above the consul
@@ -1423,12 +1444,16 @@ test(
       t.signal,
     );
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
     const filter = {
       field: 'metadata.product',
@@ -1455,7 +1480,7 @@ test(
 );
 
 test(
-  'by default a call with no filter still gives topK passages when the passages are a view that hides the passages that rank higher',
+  'under FreeText a call with no filter still gives topK passages when the passages are a view that hides the passages that rank higher',
   { skip: emulation },
   async (t) => {
     // Arrange: the vault passages hold key twice and rank above the consul
@@ -1478,12 +1503,16 @@ test(
         "CREATE VIEW docs_consul AS SELECT * FROM docs_passages WHERE product = N'consul'",
       );
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_consul',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_consul',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
 
     // Act
@@ -1499,7 +1528,7 @@ test(
 );
 
 test(
-  'by default a call with no filter gives topK passages with the best scores that FREETEXTTABLE and the ISABOUT of CONTAINSTABLE give with no cut, each a match with its uncut score, best first and a tie in binary order of the id',
+  'under FreeText a call with no filter gives topK passages with the best scores that FREETEXTTABLE and the ISABOUT of CONTAINSTABLE give with no cut, each a match with its uncut score, best first and a tie in binary order of the id',
   { skip: emulation },
   async (t) => {
     // Arrange: the full-text index exists on the empty table, and change
@@ -1526,12 +1555,16 @@ test(
     );
     await populated(pool, '[dbo].docs_passages', t.signal);
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
     const uncut = async (from: string, condition: string) =>
       (
@@ -1626,17 +1659,21 @@ void test.each([-1, 2.5, Number.NaN, Number.POSITIVE_INFINITY], (topK) =>
     // Arrange: a session that records each statement.
     const statements: string[] = [];
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: {
-          query: async (sql) => {
-            statements.push(sql);
-            return [];
-          },
-        },
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: {
+              query: async (sql) => {
+                statements.push(sql);
+                return [];
+              },
+            },
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
 
     // Act
@@ -1665,12 +1702,16 @@ test(
       t.signal,
     );
     const retriever = new SqlServerKeywordRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: { table: 'docs_passages' },
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
     });
 
     // Act

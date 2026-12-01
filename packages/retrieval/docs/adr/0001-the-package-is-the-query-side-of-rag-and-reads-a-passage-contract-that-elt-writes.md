@@ -1,5 +1,7 @@
 # The package is the query side of RAG and reads a passage contract that elt writes
 
+Superseded in part on 2026-12-01 (#5475) for "The engine retrievers take `store` and only their own part". The embedding retriever of SQL Server takes a vector search over `SqlServerPassageVectors({ store, table })` ([ADR 0026](./0026-the-sql-server-embedding-retriever-holds-a-vector-search-exact-or-approximate.md)), and each keyword retriever takes a match over a keyword index of its engine, such as `SqlServerKeywordIndex({ store, table })` ([ADR 0027](./0027-a-keyword-retriever-holds-a-match-of-its-engine-over-its-keyword-index.md)); the store stays the root of the composition.
+
 Superseded in part on 2026-11-26 (#5586) for "It never cuts and never embeds documents. It embeds only the query." elt cuts and embeds the documents for the index, and the package never writes a vector; a reranker may embed the text of the candidates of a query when that query runs, as `EmbeddingRerankRetriever` does ([ADR 0022](./0022-a-reranker-may-embed-the-text-of-the-candidates-when-the-query-runs.md)).
 
 Superseded in part on 2026-11-25 (#5584) for the type of a passage of the contract. It is `StoredPassage<M>`, a `Passage<M>` with `source`, `seq`, `start` and `end`; a passage of any other source has only `id`, `text` and `metadata` ([ADR 0015](./0015-a-passage-is-typed-by-its-metadata-and-only-a-stored-passage-has-source-seq-start-and-end.md)). The rest of the decision below stays true.

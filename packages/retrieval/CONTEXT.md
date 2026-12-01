@@ -23,7 +23,7 @@ The tables that elt writes and that the engine retrievers read: the passages (`i
 _Avoid_: Schema, store, collection, index (for the whole contract)
 
 **Passage store**:
-The root of the composition of an engine: it holds the connection, the passages relation and, on Postgres and SQL Server, the schema of the contract, each in one place. The engine retrievers and `ContextWindow` take the store and add only their own part: the vectors and the model, or the keyword index. It reads stored passages by id and the neighbours of a passage in its source. Haystack's retrievers take a `document_store` the same way ([ADR 0001](./docs/adr/0001-the-package-is-the-query-side-of-rag-and-reads-a-passage-contract-that-elt-writes.md)). Its `metadata` reads the metadata `M` of each passage from the other columns of its row, so the store and every retriever over it give `StoredPassage<M>` ([ADR 0015](./docs/adr/0015-a-passage-is-typed-by-its-metadata-and-only-a-stored-passage-has-source-seq-start-and-end.md)).
+The root of the composition of an engine: it holds the connection, the passages relation and, on Postgres and SQL Server, the schema of the contract, each in one place. The embedding retrievers of SQLite and Postgres, the passage vectors of SQL Server, the keyword index of each engine and `ContextWindow` take the store and add only their own part: the vectors, or the table or column of the keyword index; a retriever over a passage vectors or a keyword index reaches the store through it. It reads stored passages by id and the neighbours of a passage in its source. Haystack's retrievers take a `document_store` the same way ([ADR 0001](./docs/adr/0001-the-package-is-the-query-side-of-rag-and-reads-a-passage-contract-that-elt-writes.md)). Its `metadata` reads the metadata `M` of each passage from the other columns of its row, so the store and every retriever over it give `StoredPassage<M>` ([ADR 0015](./docs/adr/0015-a-passage-is-typed-by-its-metadata-and-only-a-stored-passage-has-source-seq-start-and-end.md)).
 _Avoid_: Document store, repository
 
 **Model identity**:
@@ -81,12 +81,16 @@ The relation of the passage contract that holds `id, vector, model`, one row for
 _Avoid_: Embeddings table, vector store
 
 **Keyword retriever**:
-An engine retriever that ranks the passages by the keyword index: FTS5 `bm25()` on SQLite, the lexemes held plus `ts_rank` (or `ts_rank_cd` under `'all'`) on Postgres, `RANK` of `FREETEXTTABLE` or `CONTAINSTABLE` on SQL Server.
+An engine retriever that ranks the passages by the keyword index: FTS5 `bm25()` on SQLite, the lexemes held plus `ts_rank` (or `ts_rank_cd` under `AllWords`) on Postgres, `RANK` of `FREETEXTTABLE` or `CONTAINSTABLE` on SQL Server.
 _Avoid_: Full-text search, lexical search, sparse retriever, BM25 (the name of one ranking function)
 
+**Keyword index**:
+The index of the passage contract that a keyword retriever searches, which elt writes: an FTS5 table on SQLite, a `tsvector` column on Postgres, a full-text index on SQL Server. `SqliteKeywordIndex({ store, table })`, `PostgresKeywordIndex({ store, column, configuration? })` and `SqlServerKeywordIndex({ store, table })` name it once, and each match over it takes it ([ADR 0027](./docs/adr/0027-a-keyword-retriever-holds-a-match-of-its-engine-over-its-keyword-index.md)).
+_Avoid_: Full-text table, search index
+
 **Matching**:
-The `matching` option of a keyword retriever: how the words of a query find and rank passages, as a discriminated union of that engine only, under the leaders' names for the engine's own mechanism. SQLite `{ operator: 'OR', cutoffFrequency? } | { operator: 'AND' }` (Elasticsearch `operator` and `cutoff_frequency`; `{ operator: 'OR', cutoffFrequency: 20_000 }` when absent), Postgres `{ strategy: 'frequency', dropTokensThreshold? } | { strategy: 'all' }` (Meilisearch `matchingStrategy`, Typesense `drop_tokens_threshold`; `{ strategy: 'frequency', dropTokensThreshold: 10 }` when absent; Postgres has no OR), SQL Server `{ predicate: 'FREETEXT' } | { predicate: 'CONTAINS', operator: 'AND' | 'OR' }` (T-SQL; `{ predicate: 'FREETEXT' }` when absent). No form is shared across engines ([ADR 0018](./docs/adr/0018-each-keyword-retriever-matches-in-the-strongest-form-of-its-engine.md)).
-_Avoid_: Operator as the name of the option (the filter's word, ADR 0009; `operator` stays a field of the SQLite and SQL Server unions), mode, match type
+The `matching` of a keyword retriever: a match, the Strategy (GoF) of its own engine that finds and ranks the passages for the words of a query over a keyword index of that engine, named after the leaders of the engine's own mechanism. SQLite `AndMatch`, `OrMatch` and `CommonTermsMatch` (Elasticsearch `operator` and `cutoff_frequency`, Lucene `CommonTermsQuery`), Postgres `AllWords` and `DropMostFrequent` (Meilisearch `matchingStrategy`, Typesense `drop_tokens_threshold`; Postgres has no OR), SQL Server `FreeText`, `ContainsAll` and `ContainsAny` (T-SQL `FREETEXT` and `CONTAINS`). The match is required and no form is shared across engines ([ADR 0018](./docs/adr/0018-each-keyword-retriever-matches-in-the-strongest-form-of-its-engine.md), [ADR 0027](./docs/adr/0027-a-keyword-retriever-holds-a-match-of-its-engine-over-its-keyword-index.md)).
+_Avoid_: Operator as the name of the option (the filter's word, ADR 0009), mode, match type, matching strategy (Meilisearch's name for one engine's option)
 
 **Batch search**:
 One call that searches many queries at once, `retrieveMany(queries, options)`, as one model call and one SQL query. Each query is a string or a query bundle. It gives one retrieval result for each query, in the order of the queries.
