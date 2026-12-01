@@ -136,6 +136,16 @@ run "a_value_with_a_newline_is_refused" {
   expect_failures = [var.env]
 }
 
+run "a_value_with_a_hash_is_refused" {
+  command = plan
+
+  variables {
+    env = { CLICKHOUSE_CONFIG_XML = "<clickhouse><!-- 26.1 (#6033) --></clickhouse>" }
+  }
+
+  expect_failures = [var.env]
+}
+
 run "a_key_that_is_not_an_env_name_is_refused" {
   command = plan
 

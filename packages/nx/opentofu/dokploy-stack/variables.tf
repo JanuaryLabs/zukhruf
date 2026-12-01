@@ -59,6 +59,13 @@ variable "env" {
     error_message = "A value of env holds a newline, which would end its line of the env file."
   }
 
+  # Dokploy writes values unquoted and cuts each at its first '#', with no error.
+  # Quoting is no fix: Dokploy 0.30 escapes the quotes.
+  validation {
+    condition     = alltrue([for value in values(var.env) : !strcontains(value, "#")])
+    error_message = "A value of env holds a '#', where Dokploy cuts it with no error: ${join(", ", [for key, value in var.env : key if strcontains(value, "#")])}."
+  }
+
   validation {
     condition     = length(setintersection(keys(var.env), ["APP_NAME", "COMPOSE_PROJECT_NAME", "DOCKER_CONFIG"])) == 0
     error_message = "env names APP_NAME, COMPOSE_PROJECT_NAME or DOCKER_CONFIG, which Dokploy writes."
