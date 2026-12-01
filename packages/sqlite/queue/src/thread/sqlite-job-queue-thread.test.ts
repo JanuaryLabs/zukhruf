@@ -1,10 +1,11 @@
 import { AssertionError } from 'node:assert';
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage, createHook } from 'node:async_hooks';
 import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
+import { setTimeout as delay, setImmediate } from 'node:timers/promises';
 
 import { type Clock, TestClock, systemClock } from 'pg-boss';
 
@@ -26,6 +27,39 @@ import { SqliteJobQueueThread } from './index.ts';
 
 /** What an attachable clock is given: pg-boss names the type but does not export it. */
 type Target = Parameters<TestClock['attach']>[0];
+
+const timeoutsOfTest = new AsyncLocalStorage<Set<number>>();
+const ownerOfTimeout = new Map<number, Set<number>>();
+createHook({
+  init(asyncId, type) {
+    const timeouts = timeoutsOfTest.getStore();
+    if (type !== 'Timeout' || !timeouts) return;
+    timeouts.add(asyncId);
+    ownerOfTimeout.set(asyncId, timeouts);
+  },
+  destroy(asyncId) {
+    ownerOfTimeout.get(asyncId)?.delete(asyncId);
+    ownerOfTimeout.delete(asyncId);
+  },
+}).enable();
+
+/**
+ * The timers of the host that its own test's code arms from here on and that
+ * still wait. The process's count would hold the timers of the tests that run
+ * beside it (@zukhruf/nx ADR 0026), so a timer belongs to the test in whose
+ * async context it is armed. A timer that fired or was cleared leaves at its
+ * destroy, which comes a turn later, so `live()` waits one turn first.
+ */
+function watchTimeouts(): { live(): Promise<number> } {
+  const timeouts = new Set<number>();
+  timeoutsOfTest.enterWith(timeouts);
+  return {
+    async live() {
+      await setImmediate();
+      return timeouts.size;
+    },
+  };
+}
 
 /** What a caller reads of a thrown value: its class, its text and its own fields. */
 function seen(thrown: unknown) {
@@ -717,11 +751,8 @@ describe('SqliteJobQueueThread', () => {
     it("of systemClock, leaves the engine's timers in its thread", async () => {
       // Arrange
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
-      const timeouts = () =>
-        process
-          .getActiveResourcesInfo()
-          .filter((resource) => resource === 'Timeout').length;
-      const before = timeouts();
+      const timeouts = watchTimeouts();
+      const before = await timeouts.live();
       await using queue = new SqliteJobQueueThread({
         path: join(dir.path, 'queue.db'),
         schedule: false,
@@ -735,7 +766,7 @@ describe('SqliteJobQueueThread', () => {
       await queue.work('jobs', async () => {});
 
       // Assert
-      assert.equal(timeouts(), before);
+      assert.equal(await timeouts.live(), before);
     });
   });
 
@@ -797,20 +828,32 @@ describe('SqliteJobQueueThread', () => {
             });
             await untilAborted(started.promise, t.signal);
             await queue.deleteQueue('jobs');
+            // The process's warnings also hold those of the tests that run
+            // beside it (@zukhruf/nx ADR 0026); each worker id is its own.
+            const ours = () =>
+              warnings.filter((warning) =>
+                String(Reflect.get(warning, 'detail')).endsWith(
+                  `worker: ${worker}`,
+                ),
+              );
 
             // Act
             await queue.stop({ graceful: false, close: false });
             if (hears === "an 'error' event") {
               await untilAborted(heard.promise, t.signal);
+              // A warning of the thread comes in a later message than its
+              // error; the answer of a call comes after every message the
+              // thread posted before it.
+              await queue.getQueues();
             } else {
-              await waitFor(() => assert.notEqual(warnings.length, 0), {
+              await waitFor(() => assert.notEqual(ours().length, 0), {
                 signal: t.signal,
               });
             }
 
             // Assert
             if (hears === 'a process warning') {
-              const [warning] = warnings;
+              const [warning] = ours();
               assert.deepEqual(errors, []);
               assert.ok(warning instanceof SqliteJobQueueWarning);
               assert.deepEqual(
@@ -824,7 +867,7 @@ describe('SqliteJobQueueThread', () => {
                 },
               );
             } else {
-              assert.deepEqual(warnings, []);
+              assert.deepEqual(ours(), []);
               // The stop's error comes first; the worker's poll of the
               // deleted queue may fail after it.
               const [first] = errors;

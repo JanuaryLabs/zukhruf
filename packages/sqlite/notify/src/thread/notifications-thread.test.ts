@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { AsyncLocalStorage } from 'node:async_hooks';
+import { AsyncLocalStorage, createHook } from 'node:async_hooks';
 import { subscribe } from 'node:diagnostics_channel';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -77,6 +77,39 @@ function watchThreads(): { readonly workers: Worker[] } {
   const workers: Worker[] = [];
   threadsOfTest.enterWith(workers);
   return { workers };
+}
+
+const timeoutsOfTest = new AsyncLocalStorage<Set<number>>();
+const ownerOfTimeout = new Map<number, Set<number>>();
+createHook({
+  init(asyncId, type) {
+    const timeouts = timeoutsOfTest.getStore();
+    if (type !== 'Timeout' || !timeouts) return;
+    timeouts.add(asyncId);
+    ownerOfTimeout.set(asyncId, timeouts);
+  },
+  destroy(asyncId) {
+    ownerOfTimeout.get(asyncId)?.delete(asyncId);
+    ownerOfTimeout.delete(asyncId);
+  },
+}).enable();
+
+/**
+ * The timers of the host that its own test's code arms from here on and that
+ * still wait. The process's count would hold the timers of the tests that run
+ * beside it (@zukhruf/nx ADR 0026), so a timer belongs to the test in whose
+ * async context it is armed. A timer that fired or was cleared leaves at its
+ * destroy, which comes a turn later, so `live()` waits one turn first.
+ */
+function watchTimeouts(): { live(): Promise<number> } {
+  const timeouts = new Set<number>();
+  timeoutsOfTest.enterWith(timeouts);
+  return {
+    async live() {
+      await setImmediate();
+      return timeouts.size;
+    },
+  };
 }
 
 /**
@@ -783,11 +816,8 @@ describe('NotificationsThread', () => {
     it('of globalThis, leaves the timers in its thread', async () => {
       // Arrange
       await using folder = await new TemporaryFiles().directory('notify-');
-      const timeouts = () =>
-        process
-          .getActiveResourcesInfo()
-          .filter((resource) => resource === 'Timeout').length;
-      const before = timeouts();
+      const timeouts = watchTimeouts();
+      const before = await timeouts.live();
       await using notifications = await NotificationsThread.create({
         path: join(folder.path, 'app.sqlite'),
         clock: globalThis,
@@ -797,7 +827,7 @@ describe('NotificationsThread', () => {
       await notifications.listen('jobs');
 
       // Assert
-      assert.equal(timeouts(), before);
+      assert.equal(await timeouts.live(), before);
     });
 
     it('that is not globalThis, arms every timer on it and leaves none armed after the dispose', async () => {
