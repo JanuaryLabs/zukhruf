@@ -241,12 +241,17 @@ Output:
 
 ## Search by keywords
 
-A keyword retriever queries the keyword index that elt writes: FTS5 on SQLite, `tsvector` on Postgres, full-text on SQL Server. A word of the user is never an operator of the engine. SQLite quotes each word as an FTS5 phrase. Postgres reads the text as `to_tsvector` does, so tsquery syntax is text. SQL Server's FREETEXT takes the text whole and has no operators, and CONTAINS quotes each word as a phrase. A query bundle can give it whole keywords in `keywords` (see "Give each search its own text"): each keyword is one phrase in the syntax of the engine, an FTS5 phrase, a `phraseto_tsquery` or a CONTAINS phrase, so `'heart failure'` matches those words side by side and in order, and not "failure of the heart". Its score is higher for a better match on every engine; `SqliteBM25Retriever` negates `bm25()` ([ADR 0004](./docs/adr/0004-a-keyword-retriever-queries-the-keyword-index-that-elt-writes.md)). How the words match is each engine's own `matching` option, a union typed for that engine only ([ADR 0018](./docs/adr/0018-each-keyword-retriever-matches-in-the-strongest-form-of-its-engine.md)): `{ operator: 'OR', cutoffFrequency? } | { operator: 'AND' }` on SQLite, `{ strategy: 'frequency', dropTokensThreshold? } | { strategy: 'all' }` on Postgres, which has no OR, and `{ predicate: 'FREETEXT' } | { predicate: 'CONTAINS', operator: 'AND' | 'OR' }` on SQL Server, where FREETEXT has no operator. SQL Server is `{ predicate: 'FREETEXT' }` when absent, its own natural-language form: a text goes whole to `FREETEXTTABLE`, which word-breaks it, adds the inflections of its words, ORs them and ranks with BM25, so CONTAINS syntax in it is text, and each keyword is a `FORMSOF(INFLECTIONAL, "…")` phrase of an `ISABOUT`, which a passage that holds any keyword matches. With no filter, when the passages are the table of the index, the engine stops ranking at `topK` (`top_n_by_rank`); with a filter, or passages that are a view, it ranks every match, because that cut comes before the join and the filter. Which passages of a tie at the cut survive follows the engine. Postgres is `{ strategy: 'frequency', dropTokensThreshold: 10 }` when absent (Meilisearch `matchingStrategy: 'frequency'`, Typesense `drop_tokens_threshold`): the AND of the lexemes of the text, as `to_tsvector` reads it, and while fewer than 10 passages match, the AND without the most frequent lexeme, by `pg_stats` of the column; a passage scores the lexemes it holds plus `ts_rank(…, 33)`. Through the retriever it gives nDCG@10 0.518 on SciFact, 0.295 on NFCorpus and 0.430 on TREC-COVID (AND 0.070, 0.206, 0.270), with a TREC-COVID p95 of 51 ms. SQLite is `{ operator: 'OR', cutoffFrequency: 20_000 }` when absent (Elasticsearch `cutoff_frequency`, Lucene `CommonTermsQuery`): a word in more than 20,000 passages only adds to the score of the passages that rarer words find, a query of only such words runs as their AND, and a word that no passage holds is left out. A `cutoffFrequency` under 1 is a share of the passages. Below 20,000 passages the default is plain OR. Through the retriever, with porter, it gives nDCG@10 0.686 on SciFact, 0.317 on NFCorpus and 0.545 on TREC-COVID (OR 0.585), and on TREC-COVID repeated four times (685,328 passages) a p95 of 200 to 247 ms against OR's 1,190 ms. OR alone has no bound, and `node:sqlite` cannot stop a running statement.
+A keyword retriever queries the keyword index that elt writes: FTS5 on SQLite, `tsvector` on Postgres, full-text on SQL Server. A word of the user is never an operator of the engine. SQLite quotes each word as an FTS5 phrase. Postgres reads the text as `to_tsvector` does, so tsquery syntax is text. SQL Server's FREETEXT takes the text whole and has no operators, and CONTAINS quotes each word as a phrase. A query bundle can give it whole keywords in `keywords` (see "Give each search its own text"): each keyword is one phrase in the syntax of the engine, an FTS5 phrase, a `phraseto_tsquery` or a CONTAINS phrase, so `'heart failure'` matches those words side by side and in order, and not "failure of the heart". Its score is higher for a better match on every engine; `SqliteBM25Retriever` negates `bm25()` ([ADR 0004](./docs/adr/0004-a-keyword-retriever-queries-the-keyword-index-that-elt-writes.md)). How the words match is the `matching` of the retriever, a match of its own engine over the keyword index of that engine ([ADR 0018](./docs/adr/0018-each-keyword-retriever-matches-in-the-strongest-form-of-its-engine.md), [ADR 0027](./docs/adr/0027-a-keyword-retriever-holds-a-match-of-its-engine-over-its-keyword-index.md)): `AndMatch`, `OrMatch` or `CommonTermsMatch` over a `SqliteKeywordIndex`, `AllWords` or `DropMostFrequent` over a `PostgresKeywordIndex`, since Postgres has no OR, and `FreeText`, `ContainsAll` or `ContainsAny` over a `SqlServerKeywordIndex`. A match is required: it holds its index, so the retriever has no default. The measured best form of each engine follows. On SQL Server it is `FreeText`, its own natural-language form: a text goes whole to `FREETEXTTABLE`, which word-breaks it, adds the inflections of its words, ORs them and ranks with BM25, so CONTAINS syntax in it is text, and each keyword is a `FORMSOF(INFLECTIONAL, "…")` phrase of an `ISABOUT`, which a passage that holds any keyword matches. With no filter, when the passages are the table of the index, the engine stops ranking at `topK` (`top_n_by_rank`); with a filter, or passages that are a view, it ranks every match, because that cut comes before the join and the filter. Which passages of a tie at the cut survive follows the engine. On Postgres it is `DropMostFrequent`, with a `dropTokensThreshold` of 10 when absent (Meilisearch `matchingStrategy: 'frequency'`, Typesense `drop_tokens_threshold`): the AND of the lexemes of the text, as `to_tsvector` reads it, and while fewer than 10 passages match, the AND without the most frequent lexeme, by `pg_stats` of the column; a passage scores the lexemes it holds plus `ts_rank(…, 33)`. Through the retriever it gives nDCG@10 0.518 on SciFact, 0.295 on NFCorpus and 0.430 on TREC-COVID (AND 0.070, 0.206, 0.270), with a TREC-COVID p95 of 51 ms. On SQLite it is `CommonTermsMatch` with a `cutoffFrequency` of 20,000 (Elasticsearch `cutoff_frequency`, Lucene `CommonTermsQuery`): a word in more than 20,000 passages only adds to the score of the passages that rarer words find, a query of only such words runs as their AND, and a word that no passage holds is left out. A `cutoffFrequency` under 1 is a share of the passages. Below 20,000 passages it is plain OR. Through the retriever, with porter, it gives nDCG@10 0.686 on SciFact, 0.317 on NFCorpus and 0.545 on TREC-COVID (OR 0.585), and on TREC-COVID repeated four times (685,328 passages) a p95 of 200 to 247 ms against OR's 1,190 ms. OR alone has no bound, and `node:sqlite` cannot stop a running statement.
 
 On SQLite the index is an FTS5 table whose external content is a keywords table, kept in step by triggers. The passages view gives the `rowid` of that table, and the retriever joins the passages on it ([ADR 0004](./docs/adr/0004-a-keyword-retriever-queries-the-keyword-index-that-elt-writes.md), the amendment of 2026-11-24).
 
 ```ts
-import { SqliteBM25Retriever } from '@zukhruf/retrieval/sqlite';
+import {
+  AndMatch,
+  CommonTermsMatch,
+  SqliteBM25Retriever,
+  SqliteKeywordIndex,
+} from '@zukhruf/retrieval/sqlite';
 
 // elt writes the keyword index: a keywords table with the rowid of each
 // passage, and an FTS5 table with it as external content, kept in step by
@@ -258,12 +263,11 @@ database.exec(`
   INSERT INTO docs_passages_fts (docs_passages_fts) VALUES ('rebuild');
 `);
 
-const keywords = new SqliteBM25Retriever({ store, index: 'docs_passages_fts' });
-const everyWord = new SqliteBM25Retriever({
-  store,
-  index: 'docs_passages_fts',
-  matching: { operator: 'AND' }, // the default is { operator: 'OR', cutoffFrequency: 20_000 }
+const index = new SqliteKeywordIndex({ store, table: 'docs_passages_fts' });
+const keywords = new SqliteBM25Retriever({
+  matching: new CommonTermsMatch(index, { cutoffFrequency: 20_000 }),
 });
+const everyWord = new SqliteBM25Retriever({ matching: new AndMatch(index) });
 
 for (const search of [keywords, everyWord]) {
   const { passages } = await search.retrieve('backup mailbox');
@@ -280,17 +284,23 @@ Output:
 [ 'mail-guide#0 1.918' ]
 ```
 
-On Postgres the query has to use the text search configuration of the index. `PgvectorKeywordRetriever` takes it in the index value, `index: { column, configuration }`, `'english'` when absent, as Haystack's `language`, LlamaIndex's `text_search_config` and LangChain's `tsv_lang` do. The configuration is a parameter of the statement, never SQL.
+On Postgres the query has to use the text search configuration of the index. `PostgresKeywordIndex` takes it beside the column, `{ store, column, configuration }`, `'english'` when absent, as Haystack's `language`, LlamaIndex's `text_search_config` and LangChain's `tsv_lang` do. The configuration is a parameter of the statement, never SQL.
 
 ```ts
-import { PgvectorKeywordRetriever } from '@zukhruf/retrieval/postgres';
+import {
+  DropMostFrequent,
+  PgvectorKeywordRetriever,
+  PostgresKeywordIndex,
+} from '@zukhruf/retrieval/postgres';
 
 const pgKeywords = new PgvectorKeywordRetriever({
-  store: pgStore,
-  index: {
-    column: 'keywords', // GENERATED ALWAYS AS (to_tsvector('simple', text)) STORED
-    configuration: 'simple', // keeps stop words and does not stem
-  },
+  matching: new DropMostFrequent(
+    new PostgresKeywordIndex({
+      store: pgStore,
+      column: 'keywords', // GENERATED ALWAYS AS (to_tsvector('simple', text)) STORED
+      configuration: 'simple', // keeps stop words and does not stem
+    }),
+  ),
 });
 console.log(
   (await pgKeywords.retrieve('backup mailbox')).passages.map(
@@ -315,7 +325,9 @@ import mssql from 'mssql';
 
 import {
   ExactSearch,
+  FreeText,
   SqlServerEmbeddingRetriever,
+  SqlServerKeywordIndex,
   SqlServerKeywordRetriever,
   SqlServerPassageStore,
   SqlServerPassageVectors,
@@ -347,8 +359,12 @@ const msMeaning = new SqlServerEmbeddingRetriever({
   search: new ExactSearch(msVectors),
 });
 const msKeywords = new SqlServerKeywordRetriever({
-  store: msStore,
-  index: { table: 'docs_passages' }, // the table with the full-text index on [text]
+  matching: new FreeText(
+    new SqlServerKeywordIndex({
+      store: msStore,
+      table: 'docs_passages', // the table with the full-text index on [text]
+    }),
+  ),
 });
 
 console.log(
@@ -1259,6 +1275,13 @@ type QueryBundle = {
   readonly customEmbeddings?: readonly [string, ...string[]]; // [query] when absent; the mean of their vectors; a blank text is a RangeError
 };
 type QueryType = string | QueryBundle; // a string is { query }
+type KeywordQuery =
+  // what a keyword match matches: the keywords of the bundle, or its query when it has none
+  | {
+      readonly kind: 'keywords';
+      readonly keywords: readonly [string, ...string[]];
+    }
+  | { readonly kind: 'text'; readonly text: string };
 
 interface Retriever<
   in Q extends QueryType = QueryType,
@@ -1536,9 +1559,33 @@ class SqliteEmbeddingRetriever<
     readonly scoreThreshold?: number; // keeps a score >= it, from -1 to 1; not finite is a RangeError
   });
 }
-type SqliteMatching =
-  | { readonly operator: 'OR'; readonly cutoffFrequency?: number } // a count, or a share under 1
-  | { readonly operator: 'AND' };
+class SqliteKeywordIndex<M extends Metadata = Metadata> {
+  constructor(options: {
+    readonly store: SqlitePassageStore<M>;
+    readonly table: string; // the FTS5 table, in the database of the store
+  });
+}
+interface SqliteMatch<M extends Metadata> {
+  readonly index: SqliteKeywordIndex<M>; // the index it searches; a match of another engine does not fit
+  retrieve(
+    query: KeywordQuery,
+    options: CheckedRetrieveOptions<StoredPassage<M>>,
+  ): RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>; // best first
+}
+class AndMatch<M extends Metadata = Metadata> implements SqliteMatch<M> {
+  constructor(index: SqliteKeywordIndex<M>); // every term
+}
+class OrMatch<M extends Metadata = Metadata> implements SqliteMatch<M> {
+  constructor(index: SqliteKeywordIndex<M>); // any term
+}
+class CommonTermsMatch<
+  M extends Metadata = Metadata,
+> implements SqliteMatch<M> {
+  constructor(
+    index: SqliteKeywordIndex<M>,
+    options: { readonly cutoffFrequency: number }, // a count, or a share under 1; not positive and finite is a RangeError
+  );
+}
 class SqliteBM25Retriever<
   in out M extends Metadata = Metadata,
 > implements Retriever<
@@ -1546,11 +1593,7 @@ class SqliteBM25Retriever<
   StoredPassage<M>,
   ScoredPassage<StoredPassage<M>>
 > {
-  constructor(options: {
-    readonly store: SqlitePassageStore<M>;
-    readonly index: string; // the FTS5 table
-    readonly matching?: SqliteMatching; // { operator: 'OR', cutoffFrequency: 20_000 }
-  });
+  constructor(options: { readonly matching: SqliteMatch<M> });
 }
 
 // @zukhruf/retrieval/postgres
@@ -1581,10 +1624,34 @@ class PgvectorEmbeddingRetriever<
     readonly scoreThreshold?: number; // keeps a score >= it, from -1 to 1; not finite is a RangeError
   });
 }
-type PostgresMatching =
-  // no OR on Postgres
-  | { readonly strategy: 'frequency'; readonly dropTokensThreshold?: number }
-  | { readonly strategy: 'all' };
+class PostgresKeywordIndex<M extends Metadata = Metadata> {
+  constructor(options: {
+    readonly store: PostgresPassageStore<M>;
+    readonly column: string; // the tsvector column of the passages
+    readonly configuration?: string; // 'english'
+  });
+}
+interface PostgresMatch<M extends Metadata> {
+  readonly index: PostgresKeywordIndex<M>; // the index it searches; a match of another engine does not fit
+  retrieve(
+    query: KeywordQuery,
+    options: CheckedRetrieveOptions<StoredPassage<M>>,
+  ): Promise<
+    RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>
+  >; // best first
+}
+// no OR on Postgres
+class AllWords<M extends Metadata = Metadata> implements PostgresMatch<M> {
+  constructor(index: PostgresKeywordIndex<M>); // every term, by ts_rank_cd
+}
+class DropMostFrequent<
+  M extends Metadata = Metadata,
+> implements PostgresMatch<M> {
+  constructor(
+    index: PostgresKeywordIndex<M>,
+    options?: { readonly dropTokensThreshold?: number }, // 10; not positive and finite is a RangeError
+  );
+}
 class PgvectorKeywordRetriever<
   in out M extends Metadata = Metadata,
 > implements Retriever<
@@ -1592,14 +1659,7 @@ class PgvectorKeywordRetriever<
   StoredPassage<M>,
   ScoredPassage<StoredPassage<M>>
 > {
-  constructor(options: {
-    readonly store: PostgresPassageStore<M>;
-    readonly index: {
-      readonly column: string; // the tsvector column of the passages
-      readonly configuration?: string; // 'english'
-    };
-    readonly matching?: PostgresMatching; // { strategy: 'frequency', dropTokensThreshold: 10 }
-  });
+  constructor(options: { readonly matching: PostgresMatch<M> });
 }
 
 // @zukhruf/retrieval/sqlserver
@@ -1648,9 +1708,30 @@ class ExactSearch<
 > implements SqlServerVectorSearch<M> {
   constructor(vectors: SqlServerPassageVectors<M>); // VECTOR_DISTANCE over every vector
 }
-type SqlServerMatching =
-  | { readonly predicate: 'FREETEXT' }
-  | { readonly predicate: 'CONTAINS'; readonly operator: 'AND' | 'OR' };
+class SqlServerKeywordIndex<M extends Metadata = Metadata> {
+  constructor(options: {
+    readonly store: SqlServerPassageStore<M>;
+    readonly table: string; // the base table with the full-text index on [text], in the schema of the store
+  });
+}
+interface SqlServerMatch<M extends Metadata> {
+  readonly index: SqlServerKeywordIndex<M>; // the index it searches; a match of another engine does not fit
+  retrieve(
+    query: KeywordQuery,
+    options: CheckedRetrieveOptions<StoredPassage<M>>,
+  ): Promise<
+    RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>
+  >; // best first
+}
+class FreeText<M extends Metadata = Metadata> implements SqlServerMatch<M> {
+  constructor(index: SqlServerKeywordIndex<M>); // FREETEXTTABLE, or an ISABOUT of the keywords
+}
+class ContainsAll<M extends Metadata = Metadata> implements SqlServerMatch<M> {
+  constructor(index: SqlServerKeywordIndex<M>); // CONTAINSTABLE, phrases joined by AND
+}
+class ContainsAny<M extends Metadata = Metadata> implements SqlServerMatch<M> {
+  constructor(index: SqlServerKeywordIndex<M>); // CONTAINSTABLE, phrases joined by OR
+}
 class SqlServerKeywordRetriever<
   in out M extends Metadata = Metadata,
 > implements Retriever<
@@ -1658,11 +1739,7 @@ class SqlServerKeywordRetriever<
   StoredPassage<M>,
   ScoredPassage<StoredPassage<M>>
 > {
-  constructor(options: {
-    readonly store: SqlServerPassageStore<M>;
-    readonly index: { readonly table: string }; // the base table with the full-text index on [text]
-    readonly matching?: SqlServerMatching; // { predicate: 'FREETEXT' }
-  });
+  constructor(options: { readonly matching: SqlServerMatch<M> });
 }
 ```
 
@@ -1674,7 +1751,7 @@ class SqlServerKeywordRetriever<
 
 **Decisions**
 
-- [ADR 0001](./docs/adr/0001-the-package-is-the-query-side-of-rag-and-reads-a-passage-contract-that-elt-writes.md): the package is the query side of RAG and reads a passage contract that elt writes (superseded in part by ADR 0015 and ADR 0022).
+- [ADR 0001](./docs/adr/0001-the-package-is-the-query-side-of-rag-and-reads-a-passage-contract-that-elt-writes.md): the package is the query side of RAG and reads a passage contract that elt writes (superseded in part by ADR 0015, ADR 0022, ADR 0026 and ADR 0027).
 - [ADR 0002](./docs/adr/0002-a-retriever-is-a-port-for-any-source.md): a retriever is a port for any source (superseded in part by ADR 0013, ADR 0014, ADR 0015 and ADR 0021).
 - [ADR 0003](./docs/adr/0003-an-embedding-retriever-runs-the-vector-search-in-the-sql-of-its-engine-one-query-or-a-batch.md): an embedding retriever runs the vector search in the SQL of its engine, one query or a batch (superseded in part by ADR 0013, ADR 0014 and ADR 0026).
 - [ADR 0004](./docs/adr/0004-a-keyword-retriever-queries-the-keyword-index-that-elt-writes.md): a keyword retriever queries the keyword index that elt writes (superseded in part by ADR 0013 and ADR 0018).
@@ -1691,7 +1768,7 @@ class SqlServerKeywordRetriever<
 - [ADR 0015](./docs/adr/0015-a-passage-is-typed-by-its-metadata-and-only-a-stored-passage-has-source-seq-start-and-end.md): a passage is typed by its metadata, and only a stored passage has source, seq, start and end (superseded in part by ADR 0020 and ADR 0021).
 - [ADR 0016](./docs/adr/0016-a-scored-passage-may-have-no-score-and-a-list-is-in-the-retrievers-order.md): a scored passage may have no score, and a list is in the retriever's order (superseded by ADR 0021).
 - [ADR 0017](./docs/adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md): every async port takes an optional abort signal, and a composite rejects at once when it aborts (superseded in part by ADR 0021).
-- [ADR 0018](./docs/adr/0018-each-keyword-retriever-matches-in-the-strongest-form-of-its-engine.md): each keyword retriever matches in the strongest form of its engine.
+- [ADR 0018](./docs/adr/0018-each-keyword-retriever-matches-in-the-strongest-form-of-its-engine.md): each keyword retriever matches in the strongest form of its engine (superseded in part by ADR 0027).
 - [ADR 0019](./docs/adr/0019-a-score-threshold-belongs-to-the-embedding-retriever-or-to-rerank-where-the-scale-of-the-score-is-known.md): a score threshold belongs to the embedding retriever or to Rerank, where the scale of the score is known (superseded in part by ADR 0021 and ADR 0022).
 - [ADR 0020](./docs/adr/0020-a-fusion-is-a-rank-fusion-or-a-score-fusion-over-ids-with-a-normalizer-for-each-list-and-a-combination.md): a fusion is a rank fusion or a score fusion over ids, with a normalizer for each list and a combination.
 - [ADR 0021](./docs/adr/0021-a-retriever-says-whether-it-gives-scores-a-ranked-passage-has-none-and-a-scored-passage-always-has-one.md): a retriever says whether it gives scores: a ranked passage has none, and a scored passage always has one (superseded in part by ADR 0023, amended by ADR 0024).
@@ -1700,3 +1777,4 @@ class SqlServerKeywordRetriever<
 - [ADR 0024](./docs/adr/0024-a-composite-that-reranks-or-fuses-keeps-the-fields-of-each-item-and-replaces-only-its-score.md): a composite that reranks or fuses keeps the fields of each item and replaces only its score.
 - [ADR 0025](./docs/adr/0025-a-collapse-puts-the-passages-without-a-value-in-one-group-or-each-in-its-own-group.md): a collapse puts the passages without a value in one group, or each in its own group.
 - [ADR 0026](./docs/adr/0026-the-sql-server-embedding-retriever-holds-a-vector-search-exact-or-approximate.md): the SQL Server embedding retriever holds a vector search, exact or approximate.
+- [ADR 0027](./docs/adr/0027-a-keyword-retriever-holds-a-match-of-its-engine-over-its-keyword-index.md): a keyword retriever holds a match of its engine over its keyword index.

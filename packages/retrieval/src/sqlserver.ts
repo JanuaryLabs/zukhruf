@@ -1,9 +1,13 @@
 export { ExactSearch } from './sqlserver/exact-search.ts';
 export { SqlServerEmbeddingRetriever } from './sqlserver/sqlserver-embedding-retriever.ts';
+export { SqlServerKeywordIndex } from './sqlserver/sqlserver-keyword-index.ts';
+export { SqlServerKeywordRetriever } from './sqlserver/sqlserver-keyword-retriever.ts';
 export {
-  SqlServerKeywordRetriever,
-  type SqlServerMatching,
-} from './sqlserver/sqlserver-keyword-retriever.ts';
+  ContainsAll,
+  ContainsAny,
+  FreeText,
+  type SqlServerMatch,
+} from './sqlserver/sqlserver-match.ts';
 export { SqlServerPassageStore } from './sqlserver/sqlserver-passage-store.ts';
 export { SqlServerPassageVectors } from './sqlserver/sqlserver-passage-vectors.ts';
 export type { SqlServerSession } from './sqlserver/sqlserver-session.ts';

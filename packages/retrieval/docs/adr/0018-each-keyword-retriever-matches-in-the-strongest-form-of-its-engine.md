@@ -1,5 +1,7 @@
 # Each keyword retriever matches in the strongest form of its engine
 
+Superseded in part on 2026-12-01 (#5475) for the `matching` option, its unions and its defaults. Each keyword retriever takes `{ matching }`, required: a match class of its own engine over a keyword index of that engine, such as `new CommonTermsMatch(new SqliteKeywordIndex({ store, table }), { cutoffFrequency: 20_000 })`; the forms, their SQL and the measurements below stay true, and the default of each engine is the form a caller states ([ADR 0027](./0027-a-keyword-retriever-holds-a-match-of-its-engine-over-its-keyword-index.md)).
+
 Status: Accepted 2026-11-25 (backlog #5633, #5669).
 
 Reproduction (2026-12-01, #6818): the harness behind 'Measured' is committed as the recipe [beir-keyword](https://github.com/ezzabuzaid/mteb/tree/main/recipes/beir-keyword) of ezzabuzaid/mteb, which pins the MTEB copies of SciFact, NFCorpus and TREC-COVID and runs the shipped retrievers through promptfoo and `@zukhruf/evals/ranking`. It reproduces the SQLite rows and the Postgres SciFact and NFCorpus rows to 4 decimals; Postgres TREC-COVID varies from run to run (0.4234 to 0.4297, backlog #6840); the SQL Server rows came from SQL Server 2022 under amd64 emulation and are re-measured natively in #6819.

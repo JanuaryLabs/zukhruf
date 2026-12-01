@@ -26,8 +26,10 @@ import {
   sum,
 } from './index.ts';
 import {
+  CommonTermsMatch,
   SqliteBM25Retriever,
   SqliteEmbeddingRetriever,
+  SqliteKeywordIndex,
   SqlitePassageStore,
 } from './sqlite.ts';
 import { embeddingModel } from './testing/embedding-model.ts';
@@ -80,12 +82,17 @@ function contract(
 
 const keywords = (database: DatabaseSync) =>
   new SqliteBM25Retriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: 'docs_passages_fts',
+    matching: new CommonTermsMatch(
+      new SqliteKeywordIndex({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passages_fts',
+      }),
+      { cutoffFrequency: 20_000 },
+    ),
   });
 
 type Call = {

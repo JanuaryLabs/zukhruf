@@ -34,8 +34,11 @@ import {
   sum,
 } from './index.ts';
 import {
+  AndMatch,
+  CommonTermsMatch,
   SqliteBM25Retriever,
   SqliteEmbeddingRetriever,
+  SqliteKeywordIndex,
   SqlitePassageStore,
 } from './sqlite.ts';
 import { aloneAndPostprocessed } from './testing/alone-and-postprocessed.ts';
@@ -95,12 +98,17 @@ const model = (signals: (AbortSignal | undefined)[]) =>
 
 const keywords = (database: DatabaseSync) =>
   new SqliteBM25Retriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: 'docs_passages_fts',
+    matching: new CommonTermsMatch(
+      new SqliteKeywordIndex({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passages_fts',
+      }),
+      { cutoffFrequency: 20_000 },
+    ),
   });
 
 const retrievers = (
@@ -601,13 +609,16 @@ test('each retriever gets the query bundle unchanged and reads its own text: the
       source: { retriever: source },
       keywords: {
         retriever: new SqliteBM25Retriever({
-          store: new SqlitePassageStore({
-            database,
-            passages: 'docs_passages',
-            metadata: (columns) => columns,
-          }),
-          index: 'docs_passages_fts',
-          matching: { operator: 'AND' },
+          matching: new AndMatch(
+            new SqliteKeywordIndex({
+              store: new SqlitePassageStore({
+                database,
+                passages: 'docs_passages',
+                metadata: (columns) => columns,
+              }),
+              table: 'docs_passages_fts',
+            }),
+          ),
         }),
       },
       meaning: {

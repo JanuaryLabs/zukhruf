@@ -25,9 +25,9 @@ test('a consumer imports each subpath by its package name, and the package depen
   const result = await run(`
     const core = await import('@zukhruf/retrieval');
     const { ModelMismatchError, PassageGapError, VectorMissingError } = core;
-    const { SqliteBM25Retriever, SqliteEmbeddingRetriever, SqlitePassageStore } = await import('@zukhruf/retrieval/sqlite');
-    const { PgvectorEmbeddingRetriever, PgvectorKeywordRetriever, PostgresPassageStore } = await import('@zukhruf/retrieval/postgres');
-    const { ExactSearch, SqlServerEmbeddingRetriever, SqlServerKeywordRetriever, SqlServerPassageStore, SqlServerPassageVectors } = await import('@zukhruf/retrieval/sqlserver');
+    const { AndMatch, CommonTermsMatch, OrMatch, SqliteBM25Retriever, SqliteEmbeddingRetriever, SqliteKeywordIndex, SqlitePassageStore } = await import('@zukhruf/retrieval/sqlite');
+    const { AllWords, DropMostFrequent, PgvectorEmbeddingRetriever, PgvectorKeywordRetriever, PostgresKeywordIndex, PostgresPassageStore } = await import('@zukhruf/retrieval/postgres');
+    const { ContainsAll, ContainsAny, ExactSearch, FreeText, SqlServerEmbeddingRetriever, SqlServerKeywordIndex, SqlServerKeywordRetriever, SqlServerPassageStore, SqlServerPassageVectors } = await import('@zukhruf/retrieval/sqlserver');
     const { default: manifest } = await import('@zukhruf/retrieval/package.json', { with: { type: 'json' } });
     console.log(JSON.stringify({
       modelMismatch: new ModelMismatchError(
@@ -40,9 +40,9 @@ test('a consumer imports each subpath by its package name, and the package depen
       fusions: [core.RankFusion, core.ScoreFusion].map((type) => type.name),
       strategies: [core.arithmeticMean, core.distributionBased, core.max, core.minMax, core.none, core.reciprocalRank, core.sum].map((strategy) => strategy.name),
       postprocessors: [core.Collapse, core.ContextWindow, core.LongContextReorder, core.MaximalMarginalRelevance, core.PostprocessingRetriever].map((type) => type.name),
-      sqlite: [SqliteBM25Retriever, SqliteEmbeddingRetriever, SqlitePassageStore].map((type) => type.name),
-      postgres: [PgvectorEmbeddingRetriever, PgvectorKeywordRetriever, PostgresPassageStore].map((type) => type.name),
-      sqlserver: [ExactSearch, SqlServerEmbeddingRetriever, SqlServerKeywordRetriever, SqlServerPassageStore, SqlServerPassageVectors].map((type) => type.name),
+      sqlite: [AndMatch, CommonTermsMatch, OrMatch, SqliteBM25Retriever, SqliteEmbeddingRetriever, SqliteKeywordIndex, SqlitePassageStore].map((type) => type.name),
+      postgres: [AllWords, DropMostFrequent, PgvectorEmbeddingRetriever, PgvectorKeywordRetriever, PostgresKeywordIndex, PostgresPassageStore].map((type) => type.name),
+      sqlserver: [ContainsAll, ContainsAny, ExactSearch, FreeText, SqlServerEmbeddingRetriever, SqlServerKeywordIndex, SqlServerKeywordRetriever, SqlServerPassageStore, SqlServerPassageVectors].map((type) => type.name),
       postgresConditions: Object.keys(manifest.exports['./postgres']),
       sqlserverConditions: Object.keys(manifest.exports['./sqlserver']),
       dependencies: Object.keys(manifest.dependencies ?? {}),
@@ -79,18 +79,29 @@ test('a consumer imports each subpath by its package name, and the package depen
       'PostprocessingRetriever',
     ],
     sqlite: [
+      'AndMatch',
+      'CommonTermsMatch',
+      'OrMatch',
       'SqliteBM25Retriever',
       'SqliteEmbeddingRetriever',
+      'SqliteKeywordIndex',
       'SqlitePassageStore',
     ],
     postgres: [
+      'AllWords',
+      'DropMostFrequent',
       'PgvectorEmbeddingRetriever',
       'PgvectorKeywordRetriever',
+      'PostgresKeywordIndex',
       'PostgresPassageStore',
     ],
     sqlserver: [
+      'ContainsAll',
+      'ContainsAny',
       'ExactSearch',
+      'FreeText',
       'SqlServerEmbeddingRetriever',
+      'SqlServerKeywordIndex',
       'SqlServerKeywordRetriever',
       'SqlServerPassageStore',
       'SqlServerPassageVectors',

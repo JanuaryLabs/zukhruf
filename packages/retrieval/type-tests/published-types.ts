@@ -33,23 +33,34 @@ import {
   sum,
 } from '../dist/index.js';
 import {
+  AllWords,
+  DropMostFrequent,
   PgvectorEmbeddingRetriever,
   PgvectorKeywordRetriever,
-  type PostgresMatching,
+  PostgresKeywordIndex,
+  type PostgresMatch,
   PostgresPassageStore,
   type PostgresSession,
 } from '../dist/postgres.js';
 import {
+  AndMatch,
+  CommonTermsMatch,
+  OrMatch,
   SqliteBM25Retriever,
   SqliteEmbeddingRetriever,
-  type SqliteMatching,
+  SqliteKeywordIndex,
+  type SqliteMatch,
   SqlitePassageStore,
 } from '../dist/sqlite.js';
 import {
+  ContainsAll,
+  ContainsAny,
   ExactSearch,
+  FreeText,
   SqlServerEmbeddingRetriever,
+  SqlServerKeywordIndex,
   SqlServerKeywordRetriever,
-  type SqlServerMatching,
+  type SqlServerMatch,
   SqlServerPassageStore,
   SqlServerPassageVectors,
   type SqlServerSession,
@@ -406,7 +417,12 @@ const labels = new SqlitePassageStore({
   passages: 'labels',
   metadata: label,
 });
-const keyword = new SqliteBM25Retriever({ store: labels, index: 'labels_fts' });
+const keyword = new SqliteBM25Retriever({
+  matching: new CommonTermsMatch(
+    new SqliteKeywordIndex({ store: labels, table: 'labels_fts' }),
+    { cutoffFrequency: 20_000 },
+  ),
+});
 const embedding = new SqliteEmbeddingRetriever({
   store: labels,
   vectors: 'label_vectors',
@@ -418,8 +434,9 @@ const articles = new PostgresPassageStore({
   metadata: article,
 });
 const articleKeyword = new PgvectorKeywordRetriever({
-  store: articles,
-  index: { column: 'search' },
+  matching: new DropMostFrequent(
+    new PostgresKeywordIndex({ store: articles, column: 'search' }),
+  ),
 });
 export const typedStore: Promise<ReadonlyMap<string, StoredPassage<Label>>> =
   labels.get(['p1']);
@@ -443,12 +460,17 @@ export const typedArticles: Of<StoredPassage<Article>> =
 // The store's metadata is required: the bag is `(columns) => columns`.
 export const untyped = new SqlitePassageStore({ database, passages: 'x' }); // TS2741
 export const bagged: Of<StoredPassage> = new SqliteBM25Retriever({
-  store: new SqlitePassageStore({
-    database,
-    passages: 'x',
-    metadata: (columns) => columns,
-  }),
-  index: 'x_fts',
+  matching: new CommonTermsMatch(
+    new SqliteKeywordIndex({
+      store: new SqlitePassageStore({
+        database,
+        passages: 'x',
+        metadata: (columns) => columns,
+      }),
+      table: 'x_fts',
+    }),
+    { cutoffFrequency: 20_000 },
+  ),
 }).retrieve('q', {
   filter: { field: 'metadata.any', operator: '==', value: 1 },
 });
@@ -560,12 +582,17 @@ export const untypedLacking = new PostprocessingRetriever({
 });
 export const bagField: Of<StoredPassage> = new PostprocessingRetriever({
   retriever: new SqliteBM25Retriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'x',
-      metadata: (columns) => columns,
-    }),
-    index: 'x_fts',
+    matching: new CommonTermsMatch(
+      new SqliteKeywordIndex({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'x',
+          metadata: (columns) => columns,
+        }),
+        table: 'x_fts',
+      }),
+      { cutoffFrequency: 20_000 },
+    ),
   }),
   postprocessors: [new Collapse({ field: 'metadata.anything' })],
 }).retrieve('q');
@@ -640,102 +667,91 @@ export const oldSession: PostgresSession = {
   },
 };
 
-// Each keyword retriever takes the matching of its own engine, a
-// discriminated union with no shared form (ADR 0018). The old `operator` is
-// gone, with no alias; another engine's matching and a contradictory
-// combination do not compile.
+// Each keyword retriever takes a match of its own engine, a Strategy over
+// the keyword index of that engine (ADR 0027): the match is required, the old
+// `index` and `operator` options are gone with no alias, an option means
+// something only on the match that reads it, and a match takes only the
+// keyword index of its own engine.
 declare const sqlServerSession: SqlServerSession;
 const documents = new SqlServerPassageStore({
   session: sqlServerSession,
   passages: 'documents',
   metadata: (columns) => columns,
 });
-const anyWord: SqliteMatching = { operator: 'OR' };
-const commonTerms: SqliteMatching = { operator: 'OR', cutoffFrequency: 20_000 };
-const allLexemes: PostgresMatching = { strategy: 'all' };
-const dropMostFrequent: PostgresMatching = {
-  strategy: 'frequency',
-  dropTokensThreshold: 10,
-};
-const containsAny: SqlServerMatching = {
-  predicate: 'CONTAINS',
-  operator: 'OR',
-};
-export const sqliteMatching = new SqliteBM25Retriever({
+const labelsIndex = new SqliteKeywordIndex({
   store: labels,
-  index: 'labels_fts',
-  matching: anyWord,
+  table: 'labels_fts',
 });
-export const sqliteCommonTerms = new SqliteBM25Retriever({
-  store: labels,
-  index: 'labels_fts',
-  matching: commonTerms,
-});
-export const postgresMatching = new PgvectorKeywordRetriever({
+const articlesIndex = new PostgresKeywordIndex({
   store: articles,
-  index: { column: 'search' },
-  matching: allLexemes,
+  column: 'search',
 });
-export const postgresFrequency = new PgvectorKeywordRetriever({
-  store: articles,
-  index: { column: 'search' },
-  matching: dropMostFrequent,
-});
-export const sqlServerMatching = new SqlServerKeywordRetriever({
+const documentsIndex = new SqlServerKeywordIndex({
   store: documents,
-  index: { table: 'documents' },
-  matching: containsAny,
+  table: 'documents',
 });
-export const sqliteOperator = new SqliteBM25Retriever({
-  store: labels,
-  index: 'labels_fts',
-  operator: 'OR', // TS2353
+export const sqliteMatches: SqliteMatch<Label>[] = [
+  new AndMatch(labelsIndex),
+  new OrMatch(labelsIndex),
+  new CommonTermsMatch(labelsIndex, { cutoffFrequency: 20_000 }),
+];
+export const postgresMatches: PostgresMatch<Article>[] = [
+  new AllWords(articlesIndex),
+  new DropMostFrequent(articlesIndex),
+  new DropMostFrequent(articlesIndex, { dropTokensThreshold: 10 }),
+];
+export const sqlServerMatches: SqlServerMatch<Metadata>[] = [
+  new FreeText(documentsIndex),
+  new ContainsAll(documentsIndex),
+  new ContainsAny(documentsIndex),
+];
+export const sqliteMatching: Of<StoredPassage<Label>> = new SqliteBM25Retriever(
+  { matching: new OrMatch(labelsIndex) },
+).retrieve('q');
+export const postgresMatching: Of<StoredPassage<Article>> =
+  new PgvectorKeywordRetriever({
+    matching: new AllWords(articlesIndex),
+  }).retrieve('q');
+export const sqlServerMatching: Of<StoredPassage> =
+  new SqlServerKeywordRetriever({
+    matching: new ContainsAny(documentsIndex),
+  }).retrieve('q');
+export const sqliteNoMatch = new SqliteBM25Retriever({}); // TS2741
+export const sqliteIndex = new SqliteBM25Retriever({
+  matching: new OrMatch(labelsIndex),
+  index: 'labels_fts', // TS2353
 });
 export const postgresOperator = new PgvectorKeywordRetriever({
-  store: articles,
-  index: { column: 'search' },
+  matching: new AllWords(articlesIndex),
   operator: 'AND', // TS2353
 });
-export const sqlServerOperator = new SqlServerKeywordRetriever({
-  store: documents,
-  index: { table: 'documents' },
-  operator: 'OR', // TS2353
+export const sqlServerPredicate = new SqlServerKeywordRetriever({
+  matching: new ContainsAll(documentsIndex),
+  predicate: 'CONTAINS', // TS2353
 });
-export const sqliteGivenPostgres = new SqliteBM25Retriever({
-  store: labels,
-  index: 'labels_fts',
-  matching: allLexemes, // TS2322
-});
-export const postgresGivenSqlServer = new PgvectorKeywordRetriever({
-  store: articles,
-  index: { column: 'search' },
-  matching: containsAny, // TS2322
-});
-export const sqlServerGivenSqlite = new SqlServerKeywordRetriever({
-  store: documents,
-  index: { table: 'documents' },
-  matching: anyWord, // TS2322
-});
-export const andWithCutoff: SqliteMatching = {
-  operator: 'AND',
+export const commonTermsNoCutoff = new CommonTermsMatch(labelsIndex); // TS2554
+const cutoffFrequency = { cutoffFrequency: 20_000 };
+export const andWithCutoff = new AndMatch(labelsIndex, cutoffFrequency); // TS2554
+export const frequencyWithCutoff = new DropMostFrequent(articlesIndex, {
   cutoffFrequency: 20_000, // TS2353
-};
-export const allWithThreshold: PostgresMatching = {
-  strategy: 'all',
-  dropTokensThreshold: 10, // TS2353
-};
-export const postgresOr: PostgresMatching = { strategy: 'all', operator: 'OR' }; // TS2353
-export const frequencyWithCutoff: PostgresMatching = {
-  strategy: 'frequency',
-  cutoffFrequency: 20_000, // TS2353
-};
-// CONTAINS takes its Boolean operator.
-export const contains: SqlServerMatching = { predicate: 'CONTAINS' }; // TS2322
-// FREETEXT has no operator.
-export const freeTextWithOperator: SqlServerMatching = {
-  predicate: 'FREETEXT',
-  operator: 'AND', // TS2353
-};
+});
+const and = { operator: 'AND' } as const;
+export const containsWithOperator = new ContainsAll(documentsIndex, and); // TS2554
+export const sqliteGivenPostgres = new AndMatch(articlesIndex); // TS2345
+export const postgresGivenSqlServer = new AllWords(documentsIndex); // TS2345
+export const sqlServerGivenSqlite = new FreeText(labelsIndex); // TS2345
+export const sqliteGivenPostgresMatch = new SqliteBM25Retriever({
+  matching: new AllWords(articlesIndex), // TS2322
+});
+// A match names the keyword index it searches, and an index of another engine
+// is another class, so the Postgres and SQL Server matches, alike in their
+// method, still refuse each other's retriever.
+export const postgresGivenSqlServerMatch = new PgvectorKeywordRetriever({
+  matching: new FreeText(documentsIndex), // TS2322
+});
+export const sqlServerGivenPostgresMatch = new SqlServerKeywordRetriever({
+  matching: new AllWords(articlesIndex), // TS2322
+});
 
 // A score threshold is an option of the object that knows the scale of its
 // scores: each embedding retriever, with the cosine similarity, and

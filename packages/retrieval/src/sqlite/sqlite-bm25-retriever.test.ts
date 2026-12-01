@@ -4,9 +4,14 @@ import { type DatabaseSync, constants } from 'node:sqlite';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
+import type { Metadata } from '../index.ts';
 import {
+  AndMatch,
+  CommonTermsMatch,
+  OrMatch,
   SqliteBM25Retriever,
-  type SqliteMatching,
+  SqliteKeywordIndex,
+  type SqliteMatch,
   SqlitePassageStore,
 } from '../sqlite.ts';
 import { ids } from '../testing/ids.ts';
@@ -42,12 +47,17 @@ test('the passages come best first with -bm25() as the score, so a better match 
     { id: 'd', text: 'nothing here at all' },
   ]);
   const retriever = new SqliteBM25Retriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: 'docs_passages_fts',
+    matching: new CommonTermsMatch(
+      new SqliteKeywordIndex({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passages_fts',
+      }),
+      { cutoffFrequency: 20_000 },
+    ),
   });
 
   // Act
@@ -84,12 +94,17 @@ test('passages that are a view with an integer rowid column are searched through
     INSERT INTO docs_keywords VALUES (70, 'a', 'doc-a', 0, 'compile C code'), (30, 'b', 'doc-b', 0, 'fix a broken git repo');
   `);
   const retriever = new SqliteBM25Retriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: 'docs_passages_fts',
+    matching: new CommonTermsMatch(
+      new SqliteKeywordIndex({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passages_fts',
+      }),
+      { cutoffFrequency: 20_000 },
+    ),
   });
 
   // Act
@@ -114,7 +129,7 @@ test('passages that are a view with an integer rowid column are searched through
   assert.deepEqual(ids(compile), ['a']);
 });
 
-test('the words of the query join with OR by default and under matching { operator: OR }, where no word is in more than 20,000 passages, and with AND under matching { operator: AND }', async () => {
+test('the words of the query join with OR under CommonTermsMatch with a cutoffFrequency of 20,000, where no word is in more than 20,000 passages, and under OrMatch, and with AND under AndMatch', async () => {
   // Arrange
   using database = contract([
     { id: 'both', text: 'rotate the signing key' },
@@ -122,30 +137,30 @@ test('the words of the query join with OR by default and under matching { operat
     { id: 'signing', text: 'signing certificates' },
     { id: 'neither', text: 'nothing here' },
   ]);
-  const options = {
+  const index = new SqliteKeywordIndex({
     store: new SqlitePassageStore({
       database,
       passages: 'docs_passages',
       metadata: (columns) => columns,
     }),
-    index: 'docs_passages_fts',
-  };
+    table: 'docs_passages_fts',
+  });
 
   // Act
   const byDefault = (
-    await new SqliteBM25Retriever(options).retrieve('rotate signing')
+    await new SqliteBM25Retriever({
+      matching: new CommonTermsMatch(index, { cutoffFrequency: 20_000 }),
+    }).retrieve('rotate signing')
   ).passages;
   const and = (
-    await new SqliteBM25Retriever({
-      ...options,
-      matching: { operator: 'AND' },
-    }).retrieve('rotate signing')
+    await new SqliteBM25Retriever({ matching: new AndMatch(index) }).retrieve(
+      'rotate signing',
+    )
   ).passages;
   const or = (
-    await new SqliteBM25Retriever({
-      ...options,
-      matching: { operator: 'OR' },
-    }).retrieve('rotate signing')
+    await new SqliteBM25Retriever({ matching: new OrMatch(index) }).retrieve(
+      'rotate signing',
+    )
   ).passages;
 
   // Assert
@@ -162,12 +177,17 @@ test('keywords are matched in place of the words of query, and the words of quer
     { id: 'renew', text: 'renew the certificate' },
   ]);
   const retriever = new SqliteBM25Retriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: 'docs_passages_fts',
+    matching: new CommonTermsMatch(
+      new SqliteKeywordIndex({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passages_fts',
+      }),
+      { cutoffFrequency: 20_000 },
+    ),
   });
 
   // Act
@@ -197,22 +217,16 @@ test('each keyword is one phrase, so its words match side by side and in order, 
     { id: 'both', text: 'heart failure treated with an ACE inhibitor' },
     { id: 'apart', text: 'failure of the heart and an inhibitor of ACE' },
   ]);
-  const options = {
+  const index = new SqliteKeywordIndex({
     store: new SqlitePassageStore({
       database,
       passages: 'docs_passages',
       metadata: (columns) => columns,
     }),
-    index: 'docs_passages_fts',
-  };
-  const and = new SqliteBM25Retriever({
-    ...options,
-    matching: { operator: 'AND' },
+    table: 'docs_passages_fts',
   });
-  const or = new SqliteBM25Retriever({
-    ...options,
-    matching: { operator: 'OR' },
-  });
+  const and = new SqliteBM25Retriever({ matching: new AndMatch(index) });
+  const or = new SqliteBM25Retriever({ matching: new OrMatch(index) });
   const keywords = ['heart failure', 'ACE inhibitor'] as const;
 
   // Act
@@ -248,12 +262,17 @@ test('a keyword with FTS5 syntax in it is one phrase of text: its OR, quotes and
     { id: 'hf', text: 'heart failure' },
   ]);
   const retriever = new SqliteBM25Retriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: 'docs_passages_fts',
+    matching: new CommonTermsMatch(
+      new SqliteKeywordIndex({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passages_fts',
+      }),
+      { cutoffFrequency: 20_000 },
+    ),
   });
   const byKeyword = async (keyword: string) =>
     ids(
@@ -289,13 +308,16 @@ test('each word of the query is a phrase, so FTS5 syntax in it matches as text a
   ]);
   // Under AND, a word that runs as an operator would change what matches.
   const retriever = new SqliteBM25Retriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: 'docs_passages_fts',
-    matching: { operator: 'AND' },
+    matching: new AndMatch(
+      new SqliteKeywordIndex({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passages_fts',
+      }),
+    ),
   });
 
   // Act
@@ -332,12 +354,17 @@ test('a query of no words gives no passages', async () => {
   // Arrange
   using database = contract([{ id: 'a', text: 'rotate the key' }]);
   const retriever = new SqliteBM25Retriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: 'docs_passages_fts',
+    matching: new CommonTermsMatch(
+      new SqliteKeywordIndex({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passages_fts',
+      }),
+      { cutoffFrequency: 20_000 },
+    ),
   });
 
   // Act
@@ -351,12 +378,17 @@ test('keywords of no words reject with a RangeError that names keywords, since a
   // Arrange
   using database = contract([{ id: 'a', text: 'rotate the key' }]);
   const retriever = new SqliteBM25Retriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: 'docs_passages_fts',
+    matching: new CommonTermsMatch(
+      new SqliteKeywordIndex({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passages_fts',
+      }),
+      { cutoffFrequency: 20_000 },
+    ),
   });
 
   // Act
@@ -392,12 +424,17 @@ void test.each(
       // Arrange
       using database = contract([{ id: 'a', text: 'rotate the key' }]);
       const retriever = new SqliteBM25Retriever({
-        store: new SqlitePassageStore({
-          database,
-          passages: 'docs_passages',
-          metadata: (columns) => columns,
-        }),
-        index: 'docs_passages_fts',
+        matching: new CommonTermsMatch(
+          new SqliteKeywordIndex({
+            store: new SqlitePassageStore({
+              database,
+              passages: 'docs_passages',
+              metadata: (columns) => columns,
+            }),
+            table: 'docs_passages_fts',
+          }),
+          { cutoffFrequency: 20_000 },
+        ),
       });
 
       // Act
@@ -419,12 +456,17 @@ test('a keyword search gives 10 passages when the call gives no topK, topK when 
     })),
   );
   const retriever = new SqliteBM25Retriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: 'docs_passages_fts',
+    matching: new CommonTermsMatch(
+      new SqliteKeywordIndex({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passages_fts',
+      }),
+      { cutoffFrequency: 20_000 },
+    ),
   });
 
   // Act
@@ -455,12 +497,17 @@ test('an aborted keyword search rejects with the reason of its signal', async ()
   // Arrange
   using database = contract([{ id: 'a', text: 'rotate the key' }]);
   const retriever = new SqliteBM25Retriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: 'docs_passages_fts',
+    matching: new CommonTermsMatch(
+      new SqliteKeywordIndex({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passages_fts',
+      }),
+      { cutoffFrequency: 20_000 },
+    ),
   });
   const reason = new Error('cancelled');
 
@@ -484,12 +531,17 @@ test('a passages relation and an index whose names need quoting are searched by 
     INSERT INTO "docs ""keywords""" (id, source, seq, start, "end", text) VALUES ('a', 's', 0, 0, 14, 'rotate the key');
   `);
   const retriever = new SqliteBM25Retriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs "passages"',
-      metadata: (columns) => columns,
-    }),
-    index: 'docs "fts"',
+    matching: new CommonTermsMatch(
+      new SqliteKeywordIndex({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs "passages"',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs "fts"',
+      }),
+      { cutoffFrequency: 20_000 },
+    ),
   });
 
   // Act
@@ -514,12 +566,17 @@ test('the metadata of each passage is what the metadata of its store reads from 
     return { product };
   });
   const retriever = new SqliteBM25Retriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: metadata.read,
-    }),
-    index: 'docs_passages_fts',
+    matching: new CommonTermsMatch(
+      new SqliteKeywordIndex({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: metadata.read,
+        }),
+        table: 'docs_passages_fts',
+      }),
+      { cutoffFrequency: 20_000 },
+    ),
   });
 
   // Act
@@ -545,44 +602,25 @@ test('the metadata of each passage is what the metadata of its store reads from 
   assert.deepEqual(metadata.columns[0], { product: 'kms' });
 });
 
-test('a matching operator other than AND or OR is refused with a RangeError when the retriever is made', () => {
-  // Arrange
-  using database = contract([]);
-  const store = new SqlitePassageStore({
-    database,
-    passages: 'docs_passages',
-    metadata: (columns) => columns,
-  });
-
-  // Act
-  const make = () =>
-    new SqliteBM25Retriever({
-      store,
-      index: 'docs_passages_fts',
-      // @ts-expect-error: a JavaScript caller can pass any operator
-      matching: { operator: 'XOR' },
-    });
-
-  // Assert
-  assert.throws(
-    make,
-    new RangeError("The operator of matching is 'AND' or 'OR', not XOR"),
-  );
-});
-
-// A keyword retriever over the contract's index, with the matching given.
-const keywordsOf = (database: DatabaseSync, matching?: SqliteMatching) =>
+// A keyword retriever over the contract's index, with the match given.
+const keywordsOf = (
+  database: DatabaseSync,
+  match: (index: SqliteKeywordIndex) => SqliteMatch<Metadata>,
+) =>
   new SqliteBM25Retriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: 'docs_passages_fts',
-    ...(matching === undefined ? {} : { matching }),
+    matching: match(
+      new SqliteKeywordIndex({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passages_fts',
+      }),
+    ),
   });
 
-test('a question with a word that no passage holds still finds the passages of its other words, by default and when its other words are all common', async () => {
+test('a question with a word that no passage holds still finds the passages of its other words, under a cutoffFrequency of 20,000 and when its other words are all common', async () => {
   // Arrange
   using database = contract([
     { id: 'r1', text: 'rotate the key' },
@@ -591,14 +629,18 @@ test('a question with a word that no passage holds still finds the passages of i
   ]);
 
   // Act
-  const byDefault = (await keywordsOf(database).retrieve('rotate zzyzx'))
-    .passages;
+  const byDefault = (
+    await keywordsOf(
+      database,
+      (index) => new CommonTermsMatch(index, { cutoffFrequency: 20_000 }),
+    ).retrieve('rotate zzyzx')
+  ).passages;
   // 'rotate' is in 2 passages, so with a cutoff of 1 it is common.
   const common = (
-    await keywordsOf(database, {
-      operator: 'OR',
-      cutoffFrequency: 1,
-    }).retrieve('rotate zzyzx')
+    await keywordsOf(
+      database,
+      (index) => new CommonTermsMatch(index, { cutoffFrequency: 1 }),
+    ).retrieve('rotate zzyzx')
   ).passages;
 
   // Assert
@@ -619,13 +661,15 @@ test('with a count cutoffFrequency, a passage that holds only words in more pass
 
   // Act
   const results = (
-    await keywordsOf(database, {
-      operator: 'OR',
-      cutoffFrequency: 2,
-    }).retrieve('apixaban dose')
+    await keywordsOf(
+      database,
+      (index) => new CommonTermsMatch(index, { cutoffFrequency: 2 }),
+    ).retrieve('apixaban dose')
   ).passages;
   const or = (
-    await keywordsOf(database, { operator: 'OR' }).retrieve('apixaban dose')
+    await keywordsOf(database, (index) => new OrMatch(index)).retrieve(
+      'apixaban dose',
+    )
   ).passages;
 
   // Assert
@@ -646,10 +690,10 @@ test('a word in as many passages as cutoffFrequency is rare and a word in one mo
 
   // Act
   const results = (
-    await keywordsOf(database, {
-      operator: 'OR',
-      cutoffFrequency: 2,
-    }).retrieve('twice thrice')
+    await keywordsOf(
+      database,
+      (index) => new CommonTermsMatch(index, { cutoffFrequency: 2 }),
+    ).retrieve('twice thrice')
   ).passages;
 
   // Assert: 'twice' finds, 'thrice' only scores.
@@ -666,10 +710,10 @@ test('a query of only words in more passages than cutoffFrequency runs as their 
 
   // Act
   const results = (
-    await keywordsOf(database, {
-      operator: 'OR',
-      cutoffFrequency: 1,
-    }).retrieve('rotate signing')
+    await keywordsOf(
+      database,
+      (index) => new CommonTermsMatch(index, { cutoffFrequency: 1 }),
+    ).retrieve('rotate signing')
   ).passages;
 
   // Assert
@@ -688,10 +732,10 @@ test('a keyword is counted as one phrase, so a phrase in no more passages than c
 
   // Act
   const results = (
-    await keywordsOf(database, {
-      operator: 'OR',
-      cutoffFrequency: 2,
-    }).retrieve({ query: 'q', keywords: ['heart failure', 'dose'] })
+    await keywordsOf(
+      database,
+      (index) => new CommonTermsMatch(index, { cutoffFrequency: 2 }),
+    ).retrieve({ query: 'q', keywords: ['heart failure', 'dose'] })
   ).passages;
 
   // Assert
@@ -709,10 +753,10 @@ test('a cutoffFrequency under 1 is a share of the passages that the index holds'
   const search = async (cutoffFrequency: number) =>
     ids(
       (
-        await keywordsOf(database, {
-          operator: 'OR',
-          cutoffFrequency,
-        }).retrieve('twice thrice')
+        await keywordsOf(
+          database,
+          (index) => new CommonTermsMatch(index, { cutoffFrequency }),
+        ).retrieve('twice thrice')
       ).passages,
     );
 
@@ -726,7 +770,7 @@ test('a cutoffFrequency under 1 is a share of the passages that the index holds'
   });
 });
 
-test('by default a word in 20,000 passages is rare and a word in 20,001 is common', async () => {
+test('under a cutoffFrequency of 20,000 a word in 20,000 passages is rare and a word in 20,001 is common', async () => {
   // Arrange: 'common' is in 20,001 passages, 'edge' in 20,000, 'rare' in 2.
   using database = contract([
     { id: 'rare', text: 'rare words' },
@@ -736,7 +780,10 @@ test('by default a word in 20,000 passages is rare and a word in 20,001 is commo
       text: 'common edge',
     })),
   ]);
-  const retriever = keywordsOf(database);
+  const retriever = keywordsOf(
+    database,
+    (index) => new CommonTermsMatch(index, { cutoffFrequency: 20_000 }),
+  );
 
   // Act
   const common = (await retriever.retrieve('rare common')).passages;
@@ -749,19 +796,22 @@ test('by default a word in 20,000 passages is rare and a word in 20,001 is commo
 });
 
 void test.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY], (value) =>
-  test(`a cutoffFrequency of ${value}, which is not a positive finite number, is refused with a RangeError when the retriever is made`, () => {
+  test(`a cutoffFrequency of ${value}, which is not a positive finite number, is refused with a RangeError when CommonTermsMatch is made`, () => {
     // Arrange
     using database = contract([]);
 
     // Act
     const make = () =>
-      keywordsOf(database, { operator: 'OR', cutoffFrequency: value });
+      keywordsOf(
+        database,
+        (index) => new CommonTermsMatch(index, { cutoffFrequency: value }),
+      );
 
     // Assert
     assert.throws(
       make,
       new RangeError(
-        `The cutoffFrequency of matching is a positive finite number, not ${String(value)}`,
+        `The cutoffFrequency of CommonTermsMatch is a positive finite number, not ${String(value)}`,
       ),
     );
   }),
@@ -777,12 +827,17 @@ void test.each([-1, 2.5, Number.NaN, Number.POSITIVE_INFINITY], (topK) =>
       return constants.SQLITE_OK;
     });
     const retriever = new SqliteBM25Retriever({
-      store: new SqlitePassageStore({
-        database,
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      index: 'docs_passages_fts',
+      matching: new CommonTermsMatch(
+        new SqliteKeywordIndex({
+          store: new SqlitePassageStore({
+            database,
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages_fts',
+        }),
+        { cutoffFrequency: 20_000 },
+      ),
     });
 
     // Act
@@ -802,12 +857,17 @@ test("a topK of 0 in the call gives no passages, as Elasticsearch's size 0", asy
   // Arrange
   using database = contract([{ id: 'k', text: 'rotate the signing key' }]);
   const retriever = new SqliteBM25Retriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    index: 'docs_passages_fts',
+    matching: new CommonTermsMatch(
+      new SqliteKeywordIndex({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passages_fts',
+      }),
+      { cutoffFrequency: 20_000 },
+    ),
   });
 
   // Act

@@ -8,22 +8,24 @@ import { binary } from './binary.ts';
 import { bind } from './bind.ts';
 import { dialect } from './dialect.ts';
 import { passage, passageJson } from './passage-row.ts';
-import type { SqlServerSession } from './sqlserver-session.ts';
-
-/** The full-text indexed table that a match searches, and the passages it indexes. */
-export interface FullTextIndex<M extends Metadata> {
-  readonly session: SqlServerSession;
-  readonly passages: string;
-  readonly metadata: (columns: Metadata) => M;
-  readonly table: string;
-}
+import {
+  type FullTextIndex,
+  type SqlServerKeywordIndex,
+  indexOf,
+} from './sqlserver-keyword-index.ts';
 
 /**
  * Strategy (GoF): one way to match a keyword query in SQL Server full-text
- * search and rank the passages it finds; `SqlServerKeywordRetriever` picks
- * one in its constructor.
+ * search and rank the passages it finds; `SqlServerKeywordRetriever` holds
+ * one and runs the steps around it (ADR 0027). Each follows Microsoft's
+ * T-SQL: `FreeText` is the natural-language `FREETEXTTABLE`, and
+ * `ContainsAll` and `ContainsAny` are the `CONTAINS` predicate with its
+ * Boolean `AND` and `OR` (ADR 0018).
  */
 export interface SqlServerMatch<M extends Metadata> {
+  /** The keyword index that the match searches; a match of another engine has another index, so a retriever refuses it. */
+  readonly index: SqlServerKeywordIndex<M>;
+  /** The passages that match the query and pass the filter, best first, at most `topK`. */
   retrieve(
     query: KeywordQuery,
     options: CheckedRetrieveOptions<StoredPassage<M>>,
@@ -33,11 +35,16 @@ export interface SqlServerMatch<M extends Metadata> {
 }
 
 /** A passage matches when it holds every phrase: they join with `AND`. */
-export class ContainsAll<M extends Metadata> implements SqlServerMatch<M> {
+export class ContainsAll<
+  M extends Metadata = Metadata,
+> implements SqlServerMatch<M> {
   readonly #index: FullTextIndex<M>;
 
-  constructor(index: FullTextIndex<M>) {
-    this.#index = index;
+  readonly index: SqlServerKeywordIndex<M>;
+
+  constructor(index: SqlServerKeywordIndex<M>) {
+    this.index = index;
+    this.#index = indexOf(index);
   }
 
   retrieve(
@@ -51,11 +58,16 @@ export class ContainsAll<M extends Metadata> implements SqlServerMatch<M> {
 }
 
 /** A passage matches when it holds any phrase: they join with `OR`. */
-export class ContainsAny<M extends Metadata> implements SqlServerMatch<M> {
+export class ContainsAny<
+  M extends Metadata = Metadata,
+> implements SqlServerMatch<M> {
   readonly #index: FullTextIndex<M>;
 
-  constructor(index: FullTextIndex<M>) {
-    this.#index = index;
+  readonly index: SqlServerKeywordIndex<M>;
+
+  constructor(index: SqlServerKeywordIndex<M>) {
+    this.index = index;
+    this.#index = indexOf(index);
   }
 
   retrieve(
@@ -80,11 +92,16 @@ export class ContainsAny<M extends Metadata> implements SqlServerMatch<M> {
  * left out, because it cuts before the join and the filter and would give
  * fewer than `topK` passages (ADR 0018).
  */
-export class FreeText<M extends Metadata> implements SqlServerMatch<M> {
+export class FreeText<
+  M extends Metadata = Metadata,
+> implements SqlServerMatch<M> {
   readonly #index: FullTextIndex<M>;
 
-  constructor(index: FullTextIndex<M>) {
-    this.#index = index;
+  readonly index: SqlServerKeywordIndex<M>;
+
+  constructor(index: SqlServerKeywordIndex<M>) {
+    this.index = index;
+    this.#index = indexOf(index);
   }
 
   retrieve(

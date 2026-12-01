@@ -1,4 +1,4 @@
-import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type { SQLInputValue } from 'node:sqlite';
 
 import type { CheckedRetrieveOptions } from '../count.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
@@ -8,20 +8,23 @@ import type { ScoredPassage } from '../scored-passage.ts';
 import { where } from '../sql/where.ts';
 import { dialect } from './dialect.ts';
 import { passageRows } from './passage-rows.ts';
-
-/** The FTS5 index that a match searches, and the passages it indexes. */
-export interface Fts5Index<M extends Metadata> {
-  readonly database: DatabaseSync;
-  readonly passages: string;
-  readonly index: string;
-  readonly metadata: (columns: Metadata) => M;
-}
+import {
+  type Fts5Index,
+  type SqliteKeywordIndex,
+  indexOf,
+} from './sqlite-keyword-index.ts';
 
 /**
  * Strategy (GoF): one way to match a keyword query in FTS5 and rank the
- * passages it finds; `SqliteBM25Retriever` picks one in its constructor.
+ * passages it finds; `SqliteBM25Retriever` holds one and runs the steps
+ * around it (ADR 0027). Each follows Elasticsearch's `match` query:
+ * `AndMatch` is its `operator: 'and'`, `OrMatch` its `operator: 'or'`, and
+ * `CommonTermsMatch` its `cutoff_frequency` (ADR 0018).
  */
 export interface SqliteMatch<M extends Metadata> {
+  /** The keyword index that the match searches; a match of another engine has another index, so a retriever refuses it. */
+  readonly index: SqliteKeywordIndex<M>;
+  /** The passages that match the query and pass the filter, best first, at most `topK`. */
   retrieve(
     query: KeywordQuery,
     options: CheckedRetrieveOptions<StoredPassage<M>>,
@@ -29,11 +32,14 @@ export interface SqliteMatch<M extends Metadata> {
 }
 
 /** A passage matches when it holds every term: the implicit operator of FTS5. */
-export class AndMatch<M extends Metadata> implements SqliteMatch<M> {
+export class AndMatch<M extends Metadata = Metadata> implements SqliteMatch<M> {
   readonly #index: Fts5Index<M>;
 
-  constructor(index: Fts5Index<M>) {
-    this.#index = index;
+  readonly index: SqliteKeywordIndex<M>;
+
+  constructor(index: SqliteKeywordIndex<M>) {
+    this.index = index;
+    this.#index = indexOf(index);
   }
 
   retrieve(
@@ -45,11 +51,14 @@ export class AndMatch<M extends Metadata> implements SqliteMatch<M> {
 }
 
 /** A passage matches when it holds any term. */
-export class OrMatch<M extends Metadata> implements SqliteMatch<M> {
+export class OrMatch<M extends Metadata = Metadata> implements SqliteMatch<M> {
   readonly #index: Fts5Index<M>;
 
-  constructor(index: Fts5Index<M>) {
-    this.#index = index;
+  readonly index: SqliteKeywordIndex<M>;
+
+  constructor(index: SqliteKeywordIndex<M>) {
+    this.index = index;
+    this.#index = indexOf(index);
   }
 
   retrieve(
@@ -62,21 +71,35 @@ export class OrMatch<M extends Metadata> implements SqliteMatch<M> {
 
 /**
  * Common terms (Lucene `CommonTermsQuery`, Elasticsearch `cutoff_frequency`):
- * the terms in at most `cutoff` passages find the passages, and the terms in
+ * the terms in at most `cutoffFrequency` passages find the passages, and the terms in
  * more only add to the bm25 of those passages, as the FTS5 query
  * `(rare OR) AND (all OR)`; a query of only common terms runs as their AND.
  * A term that no passage holds is left out, since it can only empty an AND.
  * The count bounds the rows by construction, which SQLite needs: `node:sqlite`
  * runs a statement synchronously and cannot interrupt it (ADR 0018).
  */
-export class CommonTermsMatch<M extends Metadata> implements SqliteMatch<M> {
+export class CommonTermsMatch<
+  M extends Metadata = Metadata,
+> implements SqliteMatch<M> {
   readonly #index: Fts5Index<M>;
   readonly #cutoff: number;
+  readonly index: SqliteKeywordIndex<M>;
 
-  /** `cutoff` is a count of passages (1 or more) or a share of them (under 1). */
-  constructor(index: Fts5Index<M>, cutoff: number) {
-    this.#index = index;
-    this.#cutoff = cutoff;
+  constructor(
+    index: SqliteKeywordIndex<M>,
+    options: {
+      /**
+       * A term in more passages than this only adds to the score of the
+       * passages that rarer terms find, and a query of only such terms runs
+       * as their AND. A count of passages (1 or more) or a share of the
+       * passages (under 1).
+       */
+      readonly cutoffFrequency: number;
+    },
+  ) {
+    this.index = index;
+    this.#index = indexOf(index);
+    this.#cutoff = cutoffOf(options.cutoffFrequency);
   }
 
   retrieve(
@@ -118,6 +141,16 @@ export class CommonTermsMatch<M extends Metadata> implements SqliteMatch<M> {
     const match = `(${rare.join(' OR ')}) AND (${held.join(' OR ')})`;
     return bm25(this.#index, match, options);
   }
+}
+
+/** A cutoff the type cannot refuse: NaN, an infinity, zero or less. */
+function cutoffOf(cutoffFrequency: number): number {
+  if (Number.isFinite(cutoffFrequency) && cutoffFrequency > 0) {
+    return cutoffFrequency;
+  }
+  throw new RangeError(
+    `The cutoffFrequency of CommonTermsMatch is a positive finite number, not ${String(cutoffFrequency)}`,
+  );
 }
 
 /**

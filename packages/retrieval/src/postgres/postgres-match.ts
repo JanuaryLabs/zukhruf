@@ -7,26 +7,25 @@ import { where } from '../sql/where.ts';
 import { bind } from './bind.ts';
 import { dialect } from './dialect.ts';
 import { passage, passageJson } from './passage-row.ts';
-import type { PostgresSession } from './postgres-session.ts';
-
-/** The `tsvector` column that a match searches, and the passages it indexes. */
-export interface TsvectorIndex<M extends Metadata> {
-  readonly session: PostgresSession;
-  readonly passages: string;
-  readonly metadata: (columns: Metadata) => M;
-  /** The column as one SQL identifier. */
-  readonly column: string;
-  /** The name of the column, as `pg_stats.attname` holds it. */
-  readonly columnName: string;
-  readonly configuration: string;
-}
+import {
+  type PostgresKeywordIndex,
+  type TsvectorIndex,
+  indexOf,
+} from './postgres-keyword-index.ts';
 
 /**
  * Strategy (GoF): one way to match a keyword query in Postgres full-text
- * search and rank the passages it finds; `PgvectorKeywordRetriever` picks one
- * in its constructor.
+ * search and rank the passages it finds; `PgvectorKeywordRetriever` holds one
+ * and runs the steps around it (ADR 0027). `AllWords` is Meilisearch's
+ * `matchingStrategy: 'all'`, and `DropMostFrequent` its `'frequency'` with
+ * Typesense's `drop_tokens_threshold` (ADR 0018). Postgres has no OR: it has
+ * no IDF and ranks every matched row, so an OR cannot be ranked well or in
+ * time at scale.
  */
 export interface PostgresMatch<M extends Metadata> {
+  /** The keyword index that the match searches; a match of another engine has another index, so a retriever refuses it. */
+  readonly index: PostgresKeywordIndex<M>;
+  /** The passages that match the query and pass the filter, best first, at most `topK`. */
   retrieve(
     query: KeywordQuery,
     options: CheckedRetrieveOptions<StoredPassage<M>>,
@@ -36,11 +35,16 @@ export interface PostgresMatch<M extends Metadata> {
 }
 
 /** A passage matches when it holds every keyword as a phrase, or every lexeme of a text. */
-export class AllWords<M extends Metadata> implements PostgresMatch<M> {
+export class AllWords<
+  M extends Metadata = Metadata,
+> implements PostgresMatch<M> {
   readonly #index: TsvectorIndex<M>;
 
-  constructor(index: TsvectorIndex<M>) {
-    this.#index = index;
+  readonly index: PostgresKeywordIndex<M>;
+
+  constructor(index: PostgresKeywordIndex<M>) {
+    this.index = index;
+    this.#index = indexOf(index);
   }
 
   retrieve(
@@ -67,13 +71,23 @@ export class AllWords<M extends Metadata> implements PostgresMatch<M> {
  * passage holds plus `ts_rank(column, OR of the terms, 1 | 32)`, which is in
  * [0, 1), so the terms held order first.
  */
-export class DropMostFrequent<M extends Metadata> implements PostgresMatch<M> {
+export class DropMostFrequent<
+  M extends Metadata = Metadata,
+> implements PostgresMatch<M> {
   readonly #index: TsvectorIndex<M>;
   readonly #threshold: number;
+  readonly index: PostgresKeywordIndex<M>;
 
-  constructor(index: TsvectorIndex<M>, threshold: number) {
-    this.#index = index;
-    this.#threshold = threshold;
+  constructor(
+    index: PostgresKeywordIndex<M>,
+    options: {
+      /** Drop the most frequent term while fewer than this many passages match: 10 when absent. */
+      readonly dropTokensThreshold?: number;
+    } = {},
+  ) {
+    this.index = index;
+    this.#index = indexOf(index);
+    this.#threshold = thresholdOf(options.dropTokensThreshold ?? 10);
   }
 
   async retrieve(
@@ -286,6 +300,16 @@ export class DropMostFrequent<M extends Metadata> implements PostgresMatch<M> {
       failures: new Map(),
     };
   }
+}
+
+/** A threshold the type cannot refuse: NaN, an infinity, zero or less. */
+function thresholdOf(dropTokensThreshold: number): number {
+  if (Number.isFinite(dropTokensThreshold) && dropTokensThreshold > 0) {
+    return dropTokensThreshold;
+  }
+  throw new RangeError(
+    `The dropTokensThreshold of DropMostFrequent is a positive finite number, not ${String(dropTokensThreshold)}`,
+  );
 }
 
 /**
