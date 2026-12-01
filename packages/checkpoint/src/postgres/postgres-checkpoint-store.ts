@@ -1,6 +1,7 @@
 import { hash } from 'node:crypto';
 
 import { FencingToken } from '@zukhruf/fencing';
+import { PostgresDeclaration } from '@zukhruf/schema-drift/postgres';
 
 import type { CheckpointStore } from '../checkpoint-store.ts';
 import type {
@@ -53,34 +54,37 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
     this.#states = `${identifier(schema)}.zukhruf_checkpoint_states`;
   }
 
-  /** Creates the tables when they are missing, and gives the store. */
+  /**
+   * The two tables of the store in a schema, with the ledger of schema-drift
+   * in the same schema. The host applies it before the first store opens
+   * (ADR 0014).
+   */
+  static declaration(schema = 'public'): PostgresDeclaration {
+    return new PostgresDeclaration(
+      [
+        `CREATE TABLE ${identifier(schema)}.zukhruf_checkpoints (id bytea PRIMARY KEY, consumer_group text NOT NULL, stream text NOT NULL, partition text NOT NULL, group_id bytea NOT NULL, stream_id bytea NOT NULL, epoch bigint NOT NULL, checkpoint_id bigint, version integer, position text)`,
+        `CREATE TABLE ${identifier(schema)}.zukhruf_checkpoint_states (id bytea NOT NULL, state_id bytea NOT NULL, key_id bytea NOT NULL, key text NOT NULL, version integer NOT NULL, value text NOT NULL, PRIMARY KEY (id, state_id, key_id))`,
+      ],
+      { ledgerSchema: schema },
+    );
+  }
+
+  /**
+   * Checks the tables of the schema and gives the store. Throws
+   * SchemaDriftError when a table is missing or stale, and runs no DDL.
+   */
   static async open(options: {
     readonly session: PostgresSession;
     readonly schema?: string;
     readonly signal?: AbortSignal;
   }): Promise<PostgresCheckpointStore> {
-    const store = new PostgresCheckpointStore(
-      options.session,
-      options.schema ?? 'public',
+    const { session } = options;
+    const schema = options.schema ?? 'public';
+    await PostgresCheckpointStore.declaration(schema).check(
+      session,
+      signalOf(options),
     );
-    await options.session.transaction(async (session) => {
-      await session.query(
-        `SELECT pg_advisory_xact_lock(hashtext('zukhruf_checkpoint_tables'))`,
-        [],
-        signalOf(options),
-      );
-      await session.query(
-        `CREATE TABLE IF NOT EXISTS ${store.#checkpoints} (id bytea PRIMARY KEY, consumer_group text NOT NULL, stream text NOT NULL, partition text NOT NULL, group_id bytea NOT NULL, stream_id bytea NOT NULL, epoch bigint NOT NULL, checkpoint_id bigint, version integer, position text)`,
-        [],
-        signalOf(options),
-      );
-      await session.query(
-        `CREATE TABLE IF NOT EXISTS ${store.#states} (id bytea NOT NULL, state_id bytea NOT NULL, key_id bytea NOT NULL, key text NOT NULL, version integer NOT NULL, value text NOT NULL, PRIMARY KEY (id, state_id, key_id))`,
-        [],
-        signalOf(options),
-      );
-    });
-    return store;
+    return new PostgresCheckpointStore(session, schema);
   }
 
   async claim(

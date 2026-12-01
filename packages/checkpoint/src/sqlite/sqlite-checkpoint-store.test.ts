@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
+import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { open } from '@zukhruf/sqlite-open';
 
 import { ConsumerGroup, CorruptCheckpointError } from '../index.ts';
@@ -9,8 +10,48 @@ import { position, text } from '../testing/formats.ts';
 
 const inbox = { stream: 'messages', partition: 'inbox' };
 
+test('a store over a database with no tables throws SchemaDriftError that names both tables as missing, and makes no table', () => {
+  using database = open(':memory:');
+
+  assert.throws(
+    () => new SqliteCheckpointStore({ database }),
+    (error) => {
+      assert.ok(error instanceof SchemaDriftError);
+      assert.deepEqual(error.objects, [
+        { name: 'zukhruf_checkpoints', kind: 'table', drift: 'missing' },
+        { name: 'zukhruf_checkpoint_states', kind: 'table', drift: 'missing' },
+      ]);
+      return true;
+    },
+  );
+  assert.deepEqual(
+    database.prepare('SELECT name FROM sqlite_schema').all(),
+    [],
+  );
+});
+
+test('a store over a table of an older shape throws SchemaDriftError that names it as stale', () => {
+  using database = open(':memory:');
+  SqliteCheckpointStore.declaration.apply(database, { rows: 'keep' });
+  // An earlier version of the package made its table with no version column.
+  database.exec(`DROP TABLE zukhruf_checkpoints;
+    CREATE TABLE zukhruf_checkpoints (consumer_group TEXT NOT NULL, stream TEXT NOT NULL, partition TEXT NOT NULL, epoch INTEGER NOT NULL, checkpoint_id INTEGER, position TEXT, PRIMARY KEY (consumer_group, stream, partition)) STRICT`);
+
+  assert.throws(
+    () => new SqliteCheckpointStore({ database }),
+    (error) => {
+      assert.ok(error instanceof SchemaDriftError);
+      assert.deepEqual(error.objects, [
+        { name: 'zukhruf_checkpoints', kind: 'table', drift: 'stale' },
+      ]);
+      return true;
+    },
+  );
+});
+
 test('a new store over the same database keeps the checkpoints', async () => {
   using database = open(':memory:');
+  SqliteCheckpointStore.declaration.apply(database, { rows: 'keep' });
   const first = await new ConsumerGroup(
     'copy',
     new SqliteCheckpointStore({ database }),
@@ -27,6 +68,7 @@ test('a new store over the same database keeps the checkpoints', async () => {
 
 test('a write that gives a promise is refused, and the commit writes nothing', async () => {
   using database = open(':memory:');
+  SqliteCheckpointStore.declaration.apply(database, { rows: 'keep' });
   database.exec('CREATE TABLE output (row TEXT NOT NULL)');
   const group = new ConsumerGroup(
     'copy',
@@ -50,6 +92,7 @@ test('a write that gives a promise is refused, and the commit writes nothing', a
 
 test('a stored position that is not JSON makes the claim reject with CorruptCheckpointError', async () => {
   using database = open(':memory:');
+  SqliteCheckpointStore.declaration.apply(database, { rows: 'keep' });
   const group = new ConsumerGroup(
     'copy',
     new SqliteCheckpointStore({ database }),
@@ -103,6 +146,8 @@ void test.each(
   ({ read, values }) =>
     test(`the host drops a table while ${read} is paused, and the read then gives every row`, async () => {
       using database = open(':memory:');
+      SqliteCheckpointStore.declaration.apply(database, { rows: 'keep' });
+      SqliteCheckpointStore.declaration.apply(database, { rows: 'keep' });
       database.exec('CREATE TEMP TABLE stage (row TEXT)');
       const group = new ConsumerGroup(
         'copy',

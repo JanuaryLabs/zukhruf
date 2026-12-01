@@ -1,5 +1,7 @@
 # The package owns three error classes, one for each next step
 
+Superseded in part on 2026-12-01 (#2625) for the errors of an open. The constructor of the SQLite store and `open` of the Postgres and SQL Server stores throw `SchemaDriftError` of `@zukhruf/schema-drift` when a table of the store is missing or stale. The next step is the host's: apply the declaration of the store. The package does not own or re-export this class ([ADR 0014](./0014-a-store-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md)).
+
 Status: Accepted 2026-11-28 (backlog #6201).
 
 Decision-makers: the zukhruf session mutex-d0, from the surveys of 2026-11-27.

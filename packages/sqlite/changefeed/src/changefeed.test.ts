@@ -37,9 +37,12 @@ type Batches = AsyncGenerator<readonly ChangeEvent[], void, undefined>;
 // The stream of the owner's database in the host's consumer group.
 const stream = 'owner';
 
-// The host's own SQLite database, which keeps the feed's checkpoint.
+// The host's own SQLite database, which keeps the feed's checkpoint. The host
+// applies the declaration of the checkpoint store when it opens it.
 function hostOf(dir: string): DatabaseSync {
-  return sqliteOpen.open(join(dir, 'host.sqlite'));
+  const host = sqliteOpen.open(join(dir, 'host.sqlite'));
+  SqliteCheckpointStore.declaration.apply(host, { rows: 'keep' });
+  return host;
 }
 
 // A feed whose checkpoint is in the host's database, and that reads each row

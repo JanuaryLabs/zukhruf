@@ -8,6 +8,7 @@ checkpointStoreContract({
   name: 'SqliteCheckpointStore',
   open: async () => {
     const database = open(':memory:');
+    SqliteCheckpointStore.declaration.apply(database, { rows: 'keep' });
     return {
       store: new SqliteCheckpointStore({ database }),
       [Symbol.asyncDispose]: async () => database.close(),
@@ -20,6 +21,7 @@ checkpointStoreWriteContract({
   open: async () => {
     const database = open(':memory:');
     database.exec('CREATE TABLE output (row TEXT NOT NULL)');
+    SqliteCheckpointStore.declaration.apply(database, { rows: 'keep' });
     const ran: string[] = [];
     const insert = (row: string) => {
       ran.push(row);

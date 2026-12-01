@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import mssql from 'mssql';
 
+import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import { ConsumerGroup, CorruptCheckpointError } from '../index.ts';
@@ -63,6 +64,9 @@ checkpointStoreContract({
   name: 'SqlServerCheckpointStore',
   open: async () => {
     const database = await connected();
+    await SqlServerCheckpointStore.declaration().apply(session(database.pool), {
+      rows: 'keep',
+    });
     return {
       store: await SqlServerCheckpointStore.open({
         session: session(database.pool),
@@ -81,6 +85,9 @@ checkpointStoreWriteContract({
       .query(
         'CREATE TABLE dbo.output (id int IDENTITY PRIMARY KEY, row nvarchar(200) NOT NULL)',
       );
+    await SqlServerCheckpointStore.declaration().apply(session(database.pool), {
+      rows: 'keep',
+    });
     const ran: string[] = [];
     const insert = async (transaction: SqlServerSession, row: string) => {
       ran.push(row);
@@ -111,49 +118,131 @@ checkpointStoreWriteContract({
 
 const inbox = { stream: 'messages', partition: 'inbox' };
 
-test('eight first opens of one database at once each give a store', async () => {
+test('open on a database with no tables throws SchemaDriftError that names both tables as missing, and makes no table', async () => {
   await using database = await connected();
-  const schemas = Array.from({ length: 16 }, (_, round) => `round${round}`);
-  for (const schema of schemas)
-    await database.pool.request().query(`CREATE SCHEMA ${schema}`);
 
-  // The first round opens the connections of the pool one after another; the
-  // opens of the later rounds reach the database together, and a race of
-  // their first opens shows in one round or another.
-  let stores: SqlServerCheckpointStore[] = [];
-  for (const schema of schemas)
-    stores = await Promise.all(
-      Array.from({ length: 8 }, () =>
-        SqlServerCheckpointStore.open({
-          session: session(database.pool),
-          schema,
-        }),
-      ),
-    );
-  await Promise.all(
-    stores.map(async (store, index) => {
-      const context = await new ConsumerGroup('copy', store).claim(
-        { ...inbox, partition: `inbox-${index}` },
-        position,
-      );
-      context.state('seen', text).set('row', `inbox-${index}`);
-      await context.commit(1);
+  await assert.rejects(
+    SqlServerCheckpointStore.open({ session: session(database.pool) }),
+    (error) => {
+      assert.ok(error instanceof SchemaDriftError);
+      assert.deepEqual(error.objects, [
+        { name: 'dbo.zukhruf_checkpoints', kind: 'table', drift: 'missing' },
+        {
+          name: 'dbo.zukhruf_checkpoint_states',
+          kind: 'table',
+          drift: 'missing',
+        },
+      ]);
+      return true;
+    },
+  );
+  assert.deepEqual(
+    (await database.pool.request().query('SELECT name FROM sys.tables'))
+      .recordset,
+    [],
+  );
+});
+
+test('open on the tables that the earlier version made throws SchemaDriftError that names both as stale, and gives a store after the host applies with rows keep', async () => {
+  await using database = await connected();
+  // The DDL of the earlier open: the same shape, and no ledger row.
+  await database.pool.request().query(
+    `CREATE TABLE dbo.zukhruf_checkpoints (id binary(32) NOT NULL PRIMARY KEY, consumer_group nvarchar(max) NOT NULL, stream nvarchar(max) NOT NULL, partition nvarchar(max) NOT NULL, group_id binary(32) NOT NULL, stream_id binary(32) NOT NULL, epoch bigint NOT NULL, checkpoint_id bigint NULL, version int NULL, position nvarchar(max) NULL);
+       CREATE TABLE dbo.zukhruf_checkpoint_states (id binary(32) NOT NULL, state_id binary(32) NOT NULL, key_id binary(32) NOT NULL, [key] nvarchar(max) NOT NULL, version int NOT NULL, value nvarchar(max) NOT NULL, PRIMARY KEY (id, state_id, key_id));`,
+  );
+
+  await assert.rejects(
+    SqlServerCheckpointStore.open({ session: session(database.pool) }),
+    (error) => {
+      assert.ok(error instanceof SchemaDriftError);
+      assert.deepEqual(error.objects, [
+        { name: 'dbo.zukhruf_checkpoints', kind: 'table', drift: 'stale' },
+        {
+          name: 'dbo.zukhruf_checkpoint_states',
+          kind: 'table',
+          drift: 'stale',
+        },
+      ]);
+      return true;
+    },
+  );
+  await SqlServerCheckpointStore.declaration().apply(session(database.pool), {
+    rows: 'keep',
+  });
+  const group = new ConsumerGroup(
+    'copy',
+    await SqlServerCheckpointStore.open({ session: session(database.pool) }),
+  );
+  await (await group.claim(inbox, position)).commit(1);
+  assert.deepEqual((await group.claim(inbox, position)).checkpoint, {
+    position: 1,
+    checkpointId: 1,
+  });
+});
+
+test('the declaration of a schema makes the tables in that schema, and open with that schema keeps checkpoints there', async () => {
+  await using database = await connected();
+  await database.pool.request().query('CREATE SCHEMA copy');
+  await SqlServerCheckpointStore.declaration('copy').apply(
+    session(database.pool),
+    { rows: 'keep' },
+  );
+
+  const group = new ConsumerGroup(
+    'copy',
+    await SqlServerCheckpointStore.open({
+      session: session(database.pool),
+      schema: 'copy',
     }),
   );
-  const seen: number[] = [];
-  for (const store of stores)
-    seen.push(
-      (await Array.fromAsync(new ConsumerGroup('copy', store).list())).length,
-    );
+  const context = await group.claim(inbox, position);
+  context.state('seen', text).set('row', 'inbox');
+  await context.commit(1);
 
+  const reader = await group.claim(inbox, position);
+  assert.deepEqual(reader.checkpoint, { position: 1, checkpointId: 1 });
+  assert.equal(await reader.state('seen', text).get('row'), 'inbox');
   assert.deepEqual(
-    seen,
-    Array.from({ length: 8 }, () => 8),
+    (
+      await database.pool
+        .request()
+        .query<{ name: string }>(
+          "SELECT SCHEMA_NAME(schema_id) + N'.' + name AS name FROM sys.tables ORDER BY name",
+        )
+    ).recordset.map(({ name }) => name),
+    [
+      'copy.zukhruf_checkpoint_states',
+      'copy.zukhruf_checkpoints',
+      'copy.zukhruf_schema_drift',
+    ],
+  );
+});
+
+test('open gives its signal to the queries of its check, so a driver that honors the signal stops it', async () => {
+  const reason = new Error('the host stops');
+  // A driver that honors the signal of a query, over a database it never reaches.
+  const driver: SqlServerSession = {
+    query: async (_sql, _parameters, options) => {
+      options?.signal?.throwIfAborted();
+      throw new Error('no signal reached the query');
+    },
+    transaction: async (work) => work(driver),
+  };
+
+  await assert.rejects(
+    SqlServerCheckpointStore.open({
+      session: driver,
+      signal: AbortSignal.abort(reason),
+    }),
+    (error) => error === reason,
   );
 });
 
 test('a stored position that is not JSON makes the claim reject with CorruptCheckpointError', async () => {
   await using database = await connected();
+  await SqlServerCheckpointStore.declaration().apply(session(database.pool), {
+    rows: 'keep',
+  });
   const group = new ConsumerGroup(
     'copy',
     await SqlServerCheckpointStore.open({ session: session(database.pool) }),
