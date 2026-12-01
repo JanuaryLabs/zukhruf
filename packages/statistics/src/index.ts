@@ -11,6 +11,7 @@ export { InvertedCdf } from './quantile/inverted-cdf.ts';
 export { Linear } from './quantile/linear.ts';
 export { Lower } from './quantile/lower.ts';
 export { QuantileMethod } from './quantile/quantile-method.ts';
+export { addReduceat } from './sum/add-reduceat.ts';
 export { mean } from './sum/mean.ts';
 export { nanmean } from './sum/nanmean.ts';
 export { std } from './sum/std.ts';

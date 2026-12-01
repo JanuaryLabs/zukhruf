@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { pythonRound, pythonRoundToInteger } from './python.ts';
+import { pythonRound } from './python.ts';
 
 // The expected values are those of CPython 3.12.
 
@@ -29,25 +29,5 @@ test('round to 5 and 2 digits rounds the exact binary value, a tie to even', () 
   assert.deepEqual(
     rounded,
     cases.map(([, five, two]) => [five, two]),
-  );
-});
-
-test('round to an integer rounds a tie to even', () => {
-  const cases: [number, number][] = [
-    [0.5, 0],
-    [1.5, 2],
-    [2.5, 2],
-    [-0.5, 0],
-    [-1.5, -2],
-    [2.4999999999999996, 2],
-    [1.5000000000000002, 2],
-    [3.0000000000000004, 3],
-  ];
-
-  const rounded = cases.map(([value]) => pythonRoundToInteger(value) + 0);
-
-  assert.deepEqual(
-    rounded,
-    cases.map(([, integer]) => integer),
   );
 });

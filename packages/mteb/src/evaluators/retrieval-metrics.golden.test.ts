@@ -3,11 +3,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import {
-  confidenceScores,
-  evaluateAbstention,
-  nauc,
-} from './retrieval-metrics.ts';
+import { nauc } from '@zukhruf/evals';
+import { confidenceScores } from '@zukhruf/evals/ranking';
+
+import { evaluateAbstention } from './retrieval-metrics.ts';
 
 // Golden cases: random qrels and runs (graded, negative and unjudged
 // relevance, ties, scores that collide as float32, unsorted cutoffs) that

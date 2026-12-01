@@ -14,6 +14,7 @@ export type {
 } from './scoring/scorecard-scorer.ts';
 export { Totals } from './scoring/totals.ts';
 export { Bootstrap } from './scoring/bootstrap.ts';
+export { nauc } from './scoring/nauc.ts';
 export { Run } from './scoring/run.ts';
 export {
   type Call,
