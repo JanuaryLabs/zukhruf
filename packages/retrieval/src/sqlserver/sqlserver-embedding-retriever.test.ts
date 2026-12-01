@@ -9,8 +9,10 @@ import { DimensionMismatchError } from '@zukhruf/vectors';
 
 import { type Metadata, ModelMismatchError, type QueryType } from '../index.ts';
 import {
+  ExactSearch,
   SqlServerEmbeddingRetriever,
   SqlServerPassageStore,
+  SqlServerPassageVectors,
   type SqlServerSession,
 } from '../sqlserver.ts';
 import { embeddingModel } from '../testing/embedding-model.ts';
@@ -128,12 +130,16 @@ test(
       { id: 'e', vector: [-1, 1, 1, 1] },
     ]);
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
     });
 
@@ -189,12 +195,16 @@ test(
       { ids: 'server' },
     );
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel({ q: [1, 0, 0, 0] }),
     });
 
@@ -235,12 +245,16 @@ test(
       })),
     );
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel({ q: [1, 0, 0, 0] }),
     });
 
@@ -277,12 +291,16 @@ test(
     );
     const retriever = (query: MockEmbeddingModelV4 | string) =>
       new SqlServerEmbeddingRetriever({
-        store: new SqlServerPassageStore({
-          session: session(pool),
-          passages: 'docs_passages',
-          metadata: (columns) => columns,
-        }),
-        vectors: 'docs_passage_vectors',
+        search: new ExactSearch(
+          new SqlServerPassageVectors({
+            store: new SqlServerPassageStore({
+              session: session(pool),
+              passages: 'docs_passages',
+              metadata: (columns) => columns,
+            }),
+            table: 'docs_passage_vectors',
+          }),
+        ),
         model: query,
       });
 
@@ -335,12 +353,16 @@ test(
       { id: 'b', vector: [1, 0, 0, 0], model: 'test/Mini (4 dimensions)' },
     ]);
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel(
         { q: [1, 0, 0, 0] },
         { provider: 'other', modelId: 'mini' },
@@ -370,17 +392,21 @@ test(
     const query = embeddingModel({ q: [1, 0] });
     const sent: string[] = [];
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: {
-          query: (sql, parameters) => {
-            sent.push(sql);
-            return session(pool).query(sql, parameters);
-          },
-        },
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: {
+              query: (sql, parameters) => {
+                sent.push(sql);
+                return session(pool).query(sql, parameters);
+              },
+            },
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: query,
     });
 
@@ -418,12 +444,16 @@ test(
       { id: 'near', vector: [1, 1, 0, 0] },
     ]);
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel({ q: [1, 0, 0, 0] }),
     });
 
@@ -447,24 +477,32 @@ test(
     ]);
     const query = embeddingModel({ q: [1, 0, 0, 0] });
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: query,
     });
 
     // Act
     const result = retriever.retrieve('q');
     const withoutProvider = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: 'mini',
     }).retrieve('q');
 
@@ -497,12 +535,16 @@ test(
     await contract(pool, []);
     const query = embeddingModel({ q: [1, 0, 0, 0] });
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: query,
     });
 
@@ -529,12 +571,16 @@ test(
     await contract(pool, [{ id: 'x', vector: [1, 0, 0, 0] }]);
     const query = embeddingModel({});
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: query,
     });
 
@@ -561,12 +607,16 @@ test(
       { id: 'b', vector: [0.5, -0.25, 1, 2] },
     ]);
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel({ q: [1, 0, 0, 0] }),
     });
 
@@ -613,17 +663,21 @@ test(
     });
     const sent: string[] = [];
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: {
-          query: (sql, parameters) => {
-            sent.push(sql);
-            return session(pool).query(sql, parameters);
-          },
-        },
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: {
+              query: (sql, parameters) => {
+                sent.push(sql);
+                return session(pool).query(sql, parameters);
+              },
+            },
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: query,
     });
 
@@ -670,12 +724,16 @@ test(
       'toward y': [0, 2, 0, 0],
     });
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: query,
     });
 
@@ -728,17 +786,21 @@ test(
     const queries = Array.from({ length: count }, (_, i) => `q${i}`);
     const sent: string[] = [];
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: {
-          query: (sql, parameters) => {
-            sent.push(sql);
-            return session(pool).query(sql, parameters);
-          },
-        },
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: {
+              query: (sql, parameters) => {
+                sent.push(sql);
+                return session(pool).query(sql, parameters);
+              },
+            },
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel(
         Object.fromEntries(queries.map((text, i) => [text, vectorOf(i)])),
       ),
@@ -803,12 +865,16 @@ test(
     });
     const retriever = (query: MockEmbeddingModelV4) =>
       new SqlServerEmbeddingRetriever({
-        store: new SqlServerPassageStore({
-          session: session(pool),
-          passages: 'docs_passages',
-          metadata: (columns) => columns,
-        }),
-        vectors: 'docs_passage_vectors',
+        search: new ExactSearch(
+          new SqlServerPassageVectors({
+            store: new SqlServerPassageStore({
+              session: session(pool),
+              passages: 'docs_passages',
+              metadata: (columns) => columns,
+            }),
+            table: 'docs_passage_vectors',
+          }),
+        ),
         model: query,
       });
     const reason = new Error('cancelled');
@@ -875,12 +941,16 @@ test(
       },
     ]);
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel({ q: [1, 0, 0, 0] }),
     });
     const filtered = async (filter: Parameters<typeof retriever.retrieve>[1]) =>
@@ -973,12 +1043,16 @@ test(
       { id: 'v2', vector: [0, 1, 0, 0], product: 'vault' },
     ]);
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel({ q: [1, 0, 0, 0] }),
     });
     const filter = {
@@ -1033,12 +1107,16 @@ test(
       },
     ]);
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel({ q: [1, 0, 0, 0] }),
     });
     const filtered = async (filter: Parameters<typeof retriever.retrieve>[1]) =>
@@ -1124,12 +1202,16 @@ test(
     const pool = await database.pool();
     await contract(pool, [{ id: 'a', vector: [1, 0, 0, 0], product: 'vault' }]);
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel({ q: [1, 0, 0, 0] }),
     });
 
@@ -1180,12 +1262,16 @@ test(
     const pool = await database.pool();
     await contract(pool, [{ id: 'a', vector: [1, 0, 0, 0] }]);
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel({ q: [1, 0, 0, 0] }),
     });
 
@@ -1243,12 +1329,16 @@ test(
     INSERT INTO [docs vectors] VALUES (N'a', CAST(N'[1,0]' AS VECTOR(2)), N'test/mini (2 dimensions)');
   `);
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs ]passages]',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs ]passages]',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs vectors',
+        }),
+      ),
       model: embeddingModel({ q: [1, 0] }),
     });
 
@@ -1286,8 +1376,12 @@ test(
     });
     const retriever = (store: SqlServerPassageStore) =>
       new SqlServerEmbeddingRetriever({
-        store,
-        vectors: 'docs_passage_vectors',
+        search: new ExactSearch(
+          new SqlServerPassageVectors({
+            store: store,
+            table: 'docs_passage_vectors',
+          }),
+        ),
         model: embeddingModel({ q: [1, 0, 0, 0] }),
       });
 
@@ -1354,8 +1448,12 @@ test(
     });
     const retriever = (store: SqlServerPassageStore) =>
       new SqlServerEmbeddingRetriever({
-        store,
-        vectors: 'docs_passage_vectors',
+        search: new ExactSearch(
+          new SqlServerPassageVectors({
+            store: store,
+            table: 'docs_passage_vectors',
+          }),
+        ),
         model: embeddingModel({ q: [1, 0, 0, 0] }),
       });
     const fromFirst = retriever(firstStore);
@@ -1418,8 +1516,12 @@ test(
       metadata: metadata.read,
     });
     const retriever = new SqlServerEmbeddingRetriever({
-      store,
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: store,
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel({ a: [1, 0, 0, 0], b: [0, 1, 0, 0] }),
     });
 
@@ -1488,8 +1590,12 @@ test(
       },
     });
     const retriever = new SqlServerEmbeddingRetriever({
-      store,
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: store,
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel({ a: [1, 0, 0, 0], b: [0, 1, 0, 0] }),
     });
 
@@ -1524,17 +1630,21 @@ test(
     const signals: (AbortSignal | undefined)[] = [];
     const host = session(pool);
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: {
-          query: (sql, parameters, options) => {
-            signals.push(options?.signal);
-            return host.query(sql, parameters);
-          },
-        },
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: {
+              query: (sql, parameters, options) => {
+                signals.push(options?.signal);
+                return host.query(sql, parameters);
+              },
+            },
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel({ a: [1, 0, 0, 0], b: [0, 1, 0, 0] }),
     });
     const controller = new AbortController();
@@ -1582,12 +1692,16 @@ void test.each(
           { id: 'd', vector: [-1, 0, 0, 0] },
         ]);
         const retriever = new SqlServerEmbeddingRetriever({
-          store: new SqlServerPassageStore({
-            session: session(pool),
-            passages: 'docs_passages',
-            metadata: (columns) => columns,
-          }),
-          vectors: 'docs_passage_vectors',
+          search: new ExactSearch(
+            new SqlServerPassageVectors({
+              store: new SqlServerPassageStore({
+                session: session(pool),
+                passages: 'docs_passages',
+                metadata: (columns) => columns,
+              }),
+              table: 'docs_passage_vectors',
+            }),
+          ),
           model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
           scoreThreshold: 0.5,
         });
@@ -1621,17 +1735,21 @@ void test.each(
       const statements: string[] = [];
       const model = embeddingModel({ 'rotate a key': [1, 0, 0, 0] });
       const retriever = new SqlServerEmbeddingRetriever({
-        store: new SqlServerPassageStore({
-          session: {
-            query: async (sql) => {
-              statements.push(sql);
-              return [];
-            },
-          },
-          passages: 'docs_passages',
-          metadata: (columns) => columns,
-        }),
-        vectors: 'docs_passage_vectors',
+        search: new ExactSearch(
+          new SqlServerPassageVectors({
+            store: new SqlServerPassageStore({
+              session: {
+                query: async (sql) => {
+                  statements.push(sql);
+                  return [];
+                },
+              },
+              passages: 'docs_passages',
+              metadata: (columns) => columns,
+            }),
+            table: 'docs_passage_vectors',
+          }),
+        ),
         model,
       });
 
@@ -1674,17 +1792,21 @@ void test.each(
       const statements: string[] = [];
       const model = embeddingModel({ 'rotate a key': [1, 0, 0, 0] });
       const retriever = new SqlServerEmbeddingRetriever({
-        store: new SqlServerPassageStore({
-          session: {
-            query: async (sql) => {
-              statements.push(sql);
-              return [];
-            },
-          },
-          passages: 'docs_passages',
-          metadata: (columns) => columns,
-        }),
-        vectors: 'docs_passage_vectors',
+        search: new ExactSearch(
+          new SqlServerPassageVectors({
+            store: new SqlServerPassageStore({
+              session: {
+                query: async (sql) => {
+                  statements.push(sql);
+                  return [];
+                },
+              },
+              passages: 'docs_passages',
+              metadata: (columns) => columns,
+            }),
+            table: 'docs_passage_vectors',
+          }),
+        ),
         model,
       });
       // Act: retrieveMany checks each query, not only the first.
@@ -1714,12 +1836,16 @@ test(
     const pool = await database.pool();
     await contract(pool, [{ id: 'a', vector: [1, 0, 0, 0] }]);
     const retriever = new SqlServerEmbeddingRetriever({
-      store: new SqlServerPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new ExactSearch(
+        new SqlServerPassageVectors({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model,
     });
 

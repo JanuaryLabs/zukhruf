@@ -46,10 +46,12 @@ import {
   SqlitePassageStore,
 } from '../dist/sqlite.js';
 import {
+  ExactSearch,
   SqlServerEmbeddingRetriever,
   SqlServerKeywordRetriever,
   type SqlServerMatching,
   SqlServerPassageStore,
+  SqlServerPassageVectors,
   type SqlServerSession,
 } from '../dist/sqlserver.js';
 
@@ -753,8 +755,12 @@ export const thresholds = [
     scoreThreshold: 0.5,
   }),
   new SqlServerEmbeddingRetriever({
-    store: documents,
-    vectors: 'document_vectors',
+    search: new ExactSearch(
+      new SqlServerPassageVectors({
+        store: documents,
+        table: 'document_vectors',
+      }),
+    ),
     model: embeddings,
     scoreThreshold: 0.5,
   }),

@@ -314,9 +314,11 @@ Output:
 import mssql from 'mssql';
 
 import {
+  ExactSearch,
   SqlServerEmbeddingRetriever,
   SqlServerKeywordRetriever,
   SqlServerPassageStore,
+  SqlServerPassageVectors,
 } from '@zukhruf/retrieval/sqlserver';
 
 const connection = await new mssql.ConnectionPool(
@@ -336,10 +338,13 @@ const msStore = new SqlServerPassageStore({
   passages: 'docs_passages',
   metadata: Doc.parse,
 });
-const msMeaning = new SqlServerEmbeddingRetriever({
+const msVectors = new SqlServerPassageVectors({
   store: msStore,
-  vectors: 'docs_passage_vectors', // [rag].[docs_passage_vectors]
+  table: 'docs_passage_vectors', // [rag].[docs_passage_vectors]
+});
+const msMeaning = new SqlServerEmbeddingRetriever({
   model,
+  search: new ExactSearch(msVectors),
 });
 const msKeywords = new SqlServerKeywordRetriever({
   store: msStore,
@@ -366,7 +371,7 @@ Output:
 [ 'mail-guide#0', 'vault-guide#2' ]
 ```
 
-- **The vector search is exact.** `VECTOR_DISTANCE` reads every vector of the identity of the query; it uses no DiskANN index. The approximate `VECTOR_SEARCH` waits: on SQL Server 2025 it is a preview, filters after the search and needs a read-only table with an INT key ([ADR 0003](./docs/adr/0003-an-embedding-retriever-runs-the-vector-search-in-the-sql-of-its-engine-one-query-or-a-batch.md)).
+- **The vector search is a strategy that the retriever holds.** `ExactSearch` runs `VECTOR_DISTANCE` over every vector of the identity of the query and uses no DiskANN index. Two retrievers over one `SqlServerPassageVectors` read the same relation, so they can be fused or compared. The approximate `VECTOR_SEARCH` waits: on SQL Server 2025 it is a preview, filters after the search and needs a read-only table with an INT key ([ADR 0003](./docs/adr/0003-an-embedding-retriever-runs-the-vector-search-in-the-sql-of-its-engine-one-query-or-a-batch.md)).
 - **Ids, sources and model identities compare in binary**, `Latin1_General_100_BIN2`, so `A` is not `a` and a tie orders as on SQLite and Postgres, whatever the collation of the database is. A filter compares in the collation of its column, usually case-insensitive.
 - **The keyword index is a table.** `FREETEXTTABLE` and `CONTAINSTABLE` read a full-text index of a base table, never of a view, so `index.table` names the table whose full-text key is the passage id; the passages can be a view over it ([ADR 0004](./docs/adr/0004-a-keyword-retriever-queries-the-keyword-index-that-elt-writes.md)), and then the search ranks every match, since a cut before the join would drop passages. The score is `RANK`, from 0 to 1000 ([Limit search results with RANK](https://learn.microsoft.com/en-us/sql/relational-databases/search/limit-search-results-with-rank)).
 - **Make the index with `STOPLIST = OFF`.** With the system stoplist, a stop word or a single letter in a CONTAINS `AND` query gives no passages. A word of punctuation only is dropped from the query, because SQL Server reads it as a stop word under every stoplist.
@@ -1619,11 +1624,29 @@ class SqlServerEmbeddingRetriever<
   in out M extends Metadata = Metadata,
 > implements BatchRetriever<StoredPassage<M>, ScoredPassage<StoredPassage<M>>> {
   constructor(options: {
-    readonly store: SqlServerPassageStore<M>;
-    readonly vectors: string;
     readonly model: EmbeddingModel;
+    readonly search: SqlServerVectorSearch<M>; // such as new ExactSearch(vectors)
     readonly scoreThreshold?: number; // keeps a score >= it, from -1 to 1; not finite is a RangeError
   });
+}
+class SqlServerPassageVectors<M extends Metadata = Metadata> {
+  constructor(options: {
+    readonly store: SqlServerPassageStore<M>;
+    readonly table: string; // the passage vectors (id, vector, model), in the schema of the store
+  });
+}
+interface SqlServerVectorSearch<M extends Metadata> {
+  storedIdentities(signal: AbortSignal | undefined): Promise<ModelIdentity[]>;
+  search(
+    vectors: readonly (readonly number[])[],
+    identity: ModelIdentity,
+    options: CheckedRetrieveOptions<StoredPassage<M>>,
+  ): Promise<ScoredPassage<StoredPassage<M>>[][]>; // one list per query vector, best first
+}
+class ExactSearch<
+  M extends Metadata = Metadata,
+> implements SqlServerVectorSearch<M> {
+  constructor(vectors: SqlServerPassageVectors<M>); // VECTOR_DISTANCE over every vector
 }
 type SqlServerMatching =
   | { readonly predicate: 'FREETEXT' }
@@ -1653,7 +1676,7 @@ class SqlServerKeywordRetriever<
 
 - [ADR 0001](./docs/adr/0001-the-package-is-the-query-side-of-rag-and-reads-a-passage-contract-that-elt-writes.md): the package is the query side of RAG and reads a passage contract that elt writes (superseded in part by ADR 0015 and ADR 0022).
 - [ADR 0002](./docs/adr/0002-a-retriever-is-a-port-for-any-source.md): a retriever is a port for any source (superseded in part by ADR 0013, ADR 0014, ADR 0015 and ADR 0021).
-- [ADR 0003](./docs/adr/0003-an-embedding-retriever-runs-the-vector-search-in-the-sql-of-its-engine-one-query-or-a-batch.md): an embedding retriever runs the vector search in the SQL of its engine, one query or a batch (superseded in part by ADR 0013 and ADR 0014).
+- [ADR 0003](./docs/adr/0003-an-embedding-retriever-runs-the-vector-search-in-the-sql-of-its-engine-one-query-or-a-batch.md): an embedding retriever runs the vector search in the SQL of its engine, one query or a batch (superseded in part by ADR 0013, ADR 0014 and ADR 0026).
 - [ADR 0004](./docs/adr/0004-a-keyword-retriever-queries-the-keyword-index-that-elt-writes.md): a keyword retriever queries the keyword index that elt writes (superseded in part by ADR 0013 and ADR 0018).
 - [ADR 0005](./docs/adr/0005-a-score-is-higher-for-a-better-passage.md): a score is higher for a better passage (superseded in part by ADR 0016, ADR 0019 and ADR 0021).
 - [ADR 0006](./docs/adr/0006-a-retriever-gives-10-passages-when-the-caller-gives-no-topk.md): a retriever gives 10 passages when the caller gives no topK.
@@ -1676,3 +1699,4 @@ class SqlServerKeywordRetriever<
 - [ADR 0023](./docs/adr/0023-a-composite-that-fuses-reranks-or-diversifies-asks-its-retriever-for-a-rank-window-and-gives-the-topk-of-the-call.md): a composite that fuses, reranks or diversifies asks its retriever for a rank window and gives the topK of the call.
 - [ADR 0024](./docs/adr/0024-a-composite-that-reranks-or-fuses-keeps-the-fields-of-each-item-and-replaces-only-its-score.md): a composite that reranks or fuses keeps the fields of each item and replaces only its score.
 - [ADR 0025](./docs/adr/0025-a-collapse-puts-the-passages-without-a-value-in-one-group-or-each-in-its-own-group.md): a collapse puts the passages without a value in one group, or each in its own group.
+- [ADR 0026](./docs/adr/0026-the-sql-server-embedding-retriever-holds-a-vector-search-exact-or-approximate.md): the SQL Server embedding retriever holds a vector search, exact or approximate.
