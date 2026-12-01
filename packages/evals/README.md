@@ -354,7 +354,7 @@ A label outside the class set counts in no class, as scikit-learn gives it when 
 
 ## Score ranked lists
 
-`./ranking` compares the ranked list of one query with the qrels of that query: the grade of each judged document. Each measure gives a ratio for one query, and the mean over the queries is the mean of the run. The arithmetic follows pytrec_eval 0.5.11, bit for bit, because every MTEB and BEIR number comes from it ([ranking ADR 0001](docs/adr/ranking/0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md)), and the order of scored ids follows trec_eval 10.0, which compares the scores as doubles where pytrec_eval's wheels compare them as C floats ([ranking ADR 0002](docs/adr/ranking/0002-ranking-orders-scored-ids-by-the-exact-score-as-trec-eval-10-does.md)). The golden test compares each number with the output of `src/ranking/fixtures/pytrec-eval/generate.py` (pytrec_eval built against trec_eval 10.0), on the 44 cases of `src/ranking/fixtures/pytrec-eval/cases.json`.
+`./ranking` compares the ranked list of one query with the qrels of that query: the grade of each judged document. Each measure gives a ratio for one query, and the mean over the queries is the mean of the run. The arithmetic follows pytrec_eval 0.5.11, bit for bit, because every MTEB and BEIR number comes from it ([ranking ADR 0001](docs/adr/ranking/0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md)), and the order of scored ids follows trec_eval 10.0, which compares the scores as doubles where pytrec_eval's wheels compare them as C floats ([ranking ADR 0002](docs/adr/ranking/0002-ranking-orders-scored-ids-by-the-exact-score-as-trec-eval-10-does.md)). The golden test compares each number with the output of `src/ranking/fixtures/pytrec-eval/generate.py` (pytrec_eval built against trec_eval 10.0), on the 44 cases of `src/ranking/fixtures/pytrec-eval/cases.json`. A second golden test, `src/ranking/mteb.golden.test.ts`, compares each number with what MTEB 2.26.28 gives through its own functions, from `src/ranking/fixtures/mteb/generate.py`: ties, `skip_first_result`, `top_ranked`, MTEB's cutoffs, a query that judges no document relevant, a query with empty qrels and the mean over the queries. MTEB ranks by the score as a C float in its ndcg, map, recall, precision and hit rate, which come from pytrec_eval's wheel, and as a double in its own MRR@k, so two scores that are one float32 are where `./ranking` differs from those five (ranking ADR 0002). MTEB rounds the means of those five to 5 decimals; `./ranking` gives the mean unrounded. Its nAUC keys come from `nauc` of the core over `confidenceScores` of `./ranking` ([ranking ADR 0003](docs/adr/ranking/0003-nauc-is-in-the-core-and-the-confidence-scores-of-a-query-in-ranking.md)).
 
 It needs no peer: `npm install @zukhruf/evals`.
 
@@ -424,6 +424,21 @@ const perQuery = new ScorerSet(
 ```
 
 The mean of `Totals` is CPython's `sum(values) / len(values)`, which MTEB and BEIR take. pytrec_eval's `compute_aggregated_measure` takes numpy's mean, which differs in the last bit for 76 of the 828 means of the golden cases. A plain `Precision` with no `SampleAveraged` gives the sum of the hits over the sum of the k: the same number in algebra, and other bits in 21 of 148 means.
+
+### How well the confidence predicts the score
+
+`nauc(confidence, metrics)` gives the normalized area under the abstention curve, nAUC ([arXiv 2402.12997](https://arxiv.org/abs/2402.12997)), as MTEB 2.26.28 computes it: abstain on the least confident instances first, at the rates 0.0 to 0.9, and compare the area under the curve of the mean metric that is left with the flat curve (0) and the oracle curve, which abstains on the worst metrics first (1). It is in the core, because the instances can be the tests of any family. `confidenceScores(scores)` of `./ranking` gives MTEB's three confidences of one query from the scores of its ranked list, in the order of the answer: `max`, `std` (numpy.std) and `diff1`, the margin between the two highest scores ([ranking ADR 0003](docs/adr/ranking/0003-nauc-is-in-the-core-and-the-confidence-scores-of-a-query-in-ranking.md)).
+
+```ts
+import { nauc } from '@zukhruf/evals';
+import { confidenceScores } from '@zukhruf/evals/ranking';
+
+const confidences = runs.map((scores) => confidenceScores(scores).max);
+const ndcgAt10 = scorecards.map(
+  (scorecard) => scorecard.ratios.get('nDCG@10')?.value ?? 0,
+);
+nauc(confidences, ndcgAt10); // MTEB's nauc_ndcg_at_10_max
+```
 
 With promptfoo, one test is one query: `vars.expected` holds its qrels, and the output is its ranked list. Give `ScorerAssertion` the comparer and `new QrelsVarsCase()`, as in [Use it with promptfoo](#use-it-with-promptfoo).
 
@@ -788,6 +803,11 @@ export class Bootstrap {
   /** From the resamples whose tests have a whole, with their count; undefined when none has one. */
   interval(run: Run, name: string): BootstrapInterval | undefined;
 }
+/** MTEB's nAUC of the metric of each instance against its confidence, in the same order; NaN when the oracle curve is flat (ranking ADR 0003). */
+export function nauc(
+  confidence: readonly number[],
+  metrics: readonly number[],
+): number;
 /** Columns and rows of cells, each a text with its tone (ADR 0008). */
 export class Table {
   constructor(columns: readonly string[], rows: readonly (readonly Cell[])[]);
@@ -1116,6 +1136,12 @@ export class ReciprocalRank implements Scorer<Ranking> {
 export class HitRate implements Scorer<Ranking> {
   constructor(options: { k: number });
 }
+/** MTEB's confidence_scores of one query from its scores in the order of the answer; 0 for each with no scores. */
+export function confidenceScores(scores: readonly number[]): {
+  readonly max: number;
+  readonly std: number;
+  readonly diff1: number;
+};
 ```
 
 ## Who uses each part
@@ -1156,5 +1182,6 @@ The package was built in two items: mutex #3888 (the core, `./promptfoo` and the
 
 **Decisions of `./ranking`**
 
-- [Ranking ADR 0001: ranking follows pytrec_eval per query, and the run takes the mean of the queries](docs/adr/ranking/0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md) (superseded in part by ranking ADR 0002)
+- [Ranking ADR 0001: ranking follows pytrec_eval per query, and the run takes the mean of the queries](docs/adr/ranking/0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md) (superseded in part by ranking ADRs 0002 and 0003)
 - [Ranking ADR 0002: ranking orders scored ids by the exact score, as trec_eval 10.0 does](docs/adr/ranking/0002-ranking-orders-scored-ids-by-the-exact-score-as-trec-eval-10-does.md)
+- [Ranking ADR 0003: nAUC is in the core, and the confidence scores of a query in ./ranking](docs/adr/ranking/0003-nauc-is-in-the-core-and-the-confidence-scores-of-a-query-in-ranking.md)

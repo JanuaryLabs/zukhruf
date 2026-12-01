@@ -232,6 +232,12 @@ The lowest grade that is relevant. It is 1, trec_eval's and pytrec_eval's defaul
 **Unjudged document**:
 A document of a ranked list that the qrels do not hold. It is not relevant and gains nothing, as trec_eval reads it, but it takes its rank. A judged document with a grade of 0 or less is not relevant either.
 
+**Confidence scores**:
+MTEB's three confidences of one query, from the scores of its ranked list: the highest score (`max`), their standard deviation (`std`) and the margin between the two highest (`diff1`). `confidenceScores` gives them.
+
+**nAUC**:
+The normalized area under the abstention curve of a metric (arXiv 2402.12997): how well a confidence of each instance predicts its metric, from 0 (no better than abstaining at random) to 1 (the oracle, which abstains on the worst metrics first). `nauc` of the core gives MTEB's number (ranking ADR 0003).
+
 ### Structured
 
 **Record**:

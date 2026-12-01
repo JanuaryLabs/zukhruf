@@ -1,5 +1,6 @@
 export { compareStrings } from './compare-strings.ts';
 export { type DumpsOptions, dumpsJson } from './dumps-json.ts';
+export { floatRound } from './float-round.ts';
 export { floatRepr } from './float-repr.ts';
 export type { JsonData } from './json-data.ts';
 export { loadsJson } from './loads-json.ts';
