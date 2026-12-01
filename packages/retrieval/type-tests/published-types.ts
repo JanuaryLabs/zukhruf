@@ -4,6 +4,7 @@
 // src/published-types.test.ts compiles this file and expects, on each line
 // marked `// TS<code>`, exactly that error, and no other error.
 import {
+  ApproximateSearchUnavailableError,
   Collapse,
   ContextWindow,
   EmbeddingRerankRetriever,
@@ -53,6 +54,7 @@ import {
   SqlitePassageStore,
 } from '../dist/sqlite.js';
 import {
+  ApproximateSearch,
   ContainsAll,
   ContainsAny,
   ExactSearch,
@@ -780,6 +782,16 @@ export const thresholds = [
     model: embeddings,
     scoreThreshold: 0.5,
   }),
+  new SqlServerEmbeddingRetriever({
+    search: new ApproximateSearch(
+      new SqlServerPassageVectors({
+        store: documents,
+        table: 'document_vectors',
+      }),
+    ),
+    model: embeddings,
+    scoreThreshold: 0.5,
+  }),
   new RerankRetriever({ retriever: plain, model, scoreThreshold: 0.5 }),
   new EmbeddingRerankRetriever({
     retriever: plain,
@@ -901,3 +913,7 @@ const issueEmbeddingRerank = new EmbeddingRerankRetriever({
 export const widenedRerank: RerankRetriever = issueRerank; // TS2322
 // prettier-ignore
 export const widenedEmbeddingRerank: EmbeddingRerankRetriever = issueEmbeddingRerank; // TS2322
+
+// SQL Server refused the approximate search; the cause is its error.
+export const approximateRefused = (error: unknown): unknown =>
+  error instanceof ApproximateSearchUnavailableError ? error.cause : undefined;

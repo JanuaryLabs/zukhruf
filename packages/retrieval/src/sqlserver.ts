@@ -1,3 +1,4 @@
+export { ApproximateSearch } from './sqlserver/approximate-search.ts';
 export { ExactSearch } from './sqlserver/exact-search.ts';
 export { SqlServerEmbeddingRetriever } from './sqlserver/sqlserver-embedding-retriever.ts';
 export { SqlServerKeywordIndex } from './sqlserver/sqlserver-keyword-index.ts';

@@ -1,3 +1,4 @@
+export { ApproximateSearchUnavailableError } from './approximate-search-unavailable-error.ts';
 export type { BatchRetriever } from './batch-retriever.ts';
 export { Collapse } from './collapse.ts';
 export type { CheckedRetrieveOptions } from './count.ts';

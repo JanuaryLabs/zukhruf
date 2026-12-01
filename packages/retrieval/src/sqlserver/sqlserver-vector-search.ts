@@ -7,7 +7,7 @@ import type { ScoredPassage } from '../scored-passage.ts';
  * Strategy (GoF): one way to find, in SQL Server, the passages whose vectors
  * are nearest to the query vectors; `SqlServerEmbeddingRetriever` holds one
  * and runs the steps around it (ADR 0010). `ExactSearch` compares every
- * vector.
+ * vector; `ApproximateSearch` walks a DiskANN index of version 3.
  */
 export interface SqlServerVectorSearch<M extends Metadata> {
   /** The model identities of the vectors that the search reads, in binary order of their text. */

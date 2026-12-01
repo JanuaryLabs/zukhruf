@@ -73,7 +73,7 @@ An engine retriever that embeds the query and ranks the passages by the cosine s
 _Avoid_: Vector search (the engine's search that an embedding retriever runs, ADR 0003), semantic search, dense retriever
 
 **Vector search**:
-The engine's search that an embedding retriever runs: the passages whose vectors are nearest to the query vectors. On SQL Server it is a strategy that the retriever holds, `SqlServerVectorSearch`, because the exact search (`VECTOR_DISTANCE`, `ExactSearch`) and the approximate search over a DiskANN index (`VECTOR_SEARCH`) are different SQL; on SQLite and Postgres the engine's SQL is one, and Postgres picks an HNSW index itself ([ADR 0026](./docs/adr/0026-the-sql-server-embedding-retriever-holds-a-vector-search-exact-or-approximate.md)).
+The engine's search that an embedding retriever runs: the passages whose vectors are nearest to the query vectors. On SQL Server it is a strategy that the retriever holds, `SqlServerVectorSearch`, because the exact search (`VECTOR_DISTANCE`, `ExactSearch`) and the approximate search over a DiskANN index of version 3 (`VECTOR_SEARCH`, `ApproximateSearch`) are different SQL; on SQLite and Postgres the engine's SQL is one, and Postgres picks an HNSW index itself ([ADR 0026](./docs/adr/0026-the-sql-server-embedding-retriever-holds-a-vector-search-exact-or-approximate.md)).
 _Avoid_: Search mode, index kind (Microsoft.Extensions.VectorData's name for the index, not the search)
 
 **Passage vectors**:

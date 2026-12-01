@@ -3,5 +3,16 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "packages/retrieval/src",
   "projectType": "library",
-  "tags": ["layer:island", "std:base", "test:docker"]
+  "tags": ["layer:island", "std:base", "test:docker"],
+  "targets": {
+    "test-azure": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build", "^build"],
+      "cache": false,
+      "options": {
+        "cwd": "{projectRoot}",
+        "command": "node --env-file=\"$HOME/.config/zukhruf/azure-sql.env\" --conditions=@zukhruf/source --test --no-warnings --test-timeout=600000 \"src/**/*.azure.spec.ts\""
+      }
+    }
+  }
 }
