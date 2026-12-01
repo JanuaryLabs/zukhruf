@@ -29,23 +29,27 @@ type Row = Record<string, SQLOutputValue>;
 // host's database stays open while the caller holds a row (#6514).
 const PAGE = 1000;
 
-const tables = new SqliteDeclaration([
-  `CREATE TABLE zukhruf_checkpoints (consumer_group TEXT NOT NULL, stream TEXT NOT NULL, partition TEXT NOT NULL, epoch INTEGER NOT NULL, checkpoint_id INTEGER, version INTEGER, position TEXT, PRIMARY KEY (consumer_group, stream, partition)) STRICT`,
-  `CREATE TABLE zukhruf_checkpoint_states (consumer_group TEXT NOT NULL, stream TEXT NOT NULL, partition TEXT NOT NULL, state TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY (consumer_group, stream, partition, state, key)) STRICT, WITHOUT ROWID`,
-]);
-
 /**
  * Keeps checkpoints in two tables of a SQLite database that the host opens
  * (ADR 0011). A destination in the same database commits its output with the
  * checkpoint, in the `write` of the commit.
  */
 export class SqliteCheckpointStore implements CheckpointStore<SqliteWrite> {
+  /**
+   * The two tables of the store. The host applies it before the first store
+   * opens (ADR 0014).
+   */
+  static readonly declaration = new SqliteDeclaration([
+    `CREATE TABLE zukhruf_checkpoints (consumer_group TEXT NOT NULL, stream TEXT NOT NULL, partition TEXT NOT NULL, epoch INTEGER NOT NULL, checkpoint_id INTEGER, version INTEGER, position TEXT, PRIMARY KEY (consumer_group, stream, partition)) STRICT`,
+    `CREATE TABLE zukhruf_checkpoint_states (consumer_group TEXT NOT NULL, stream TEXT NOT NULL, partition TEXT NOT NULL, state TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY (consumer_group, stream, partition, state, key)) STRICT, WITHOUT ROWID`,
+  ]);
+
   readonly #database: DatabaseSync;
 
+  /** Throws SchemaDriftError when a table is missing or stale, and runs no DDL. */
   constructor(options: { readonly database: DatabaseSync }) {
+    SqliteCheckpointStore.declaration.check(options.database);
     this.#database = options.database;
-    // Rows 'keep': a newer version of the package keeps the saved checkpoints.
-    tables.apply(this.#database, { rows: 'keep' });
   }
 
   async claim(

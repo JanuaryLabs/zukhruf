@@ -32,6 +32,7 @@ const positionFormat: Format<Position> = {
 };
 
 const database = new DatabaseSync('copy.sqlite');
+SqliteCheckpointStore.declaration.apply(database, { rows: 'keep' });
 const group = new ConsumerGroup(
   'mail-copy',
   new SqliteCheckpointStore({ database }),
@@ -50,9 +51,27 @@ for await (const page of readMessages(from)) {
 }
 ```
 
-`readMessages` and `insertRows` are the reader's own code. The rows and the position commit in one SQLite transaction, or neither does.
+`readMessages` and `insertRows` are the reader's own code. The rows and the position commit in one SQLite transaction, or neither does. The host applies the tables of the store before the store opens (see the next section).
 
 The SQLite store reads `entries` and `list` in pages of 1000 rows and holds no open statement between two values, so the host can write to its database or drop a table there while it iterates.
+
+## Apply the tables before a store opens
+
+Each SQL store keeps two tables, `zukhruf_checkpoints` and `zukhruf_checkpoint_states`, and exports their declaration, a declaration of [`@zukhruf/schema-drift`](../schema-drift/README.md). The host applies it, at deploy, at start or from its own tool. The store only checks it when it opens, and runs no DDL ([ADR 0014](./docs/adr/0014-a-store-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md)).
+
+```ts
+import { PostgresCheckpointStore } from '@zukhruf/checkpoint/postgres';
+
+await PostgresCheckpointStore.declaration('copy').apply(session, {
+  rows: 'keep',
+});
+const store = await PostgresCheckpointStore.open({ session, schema: 'copy' });
+```
+
+- `SqliteCheckpointStore.declaration` is a `SqliteDeclaration`. `PostgresCheckpointStore.declaration(schema)` and `SqlServerCheckpointStore.declaration(schema)` give the declaration of the tables in one schema, with the ledger of schema-drift in the same schema. The schema defaults to `public` and `dbo`, as in `open`. The host makes the schema: the declaration does not declare it.
+- `rows` is the host's choice. Give `'keep'`: a checkpoint is progress, and a store with no checkpoints reads each stream again from its start. A newer version of the package that changes a table then keeps the columns that both shapes have.
+- `new SqliteCheckpointStore({ database })` and `open` throw `SchemaDriftError` of `@zukhruf/schema-drift` when a table is missing or stale. Its `objects` names each table. The next step is the host's: apply the declaration.
+- Tables that an earlier version of the package made have no ledger row on Postgres and SQL Server, so `open` names them as stale. Apply once with `rows: 'keep'`.
 
 ## Resume a reader from its checkpoint
 
@@ -141,11 +160,11 @@ if (position) await context.commit(position);
 
 ## Keep checkpoints in Postgres or SQL Server
 
-`PostgresCheckpointStore.open` and `SqlServerCheckpointStore.open` create two tables in the schema when they are missing: `zukhruf_checkpoints` and `zukhruf_checkpoint_states` ([ADR 0011](./docs/adr/0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md)). An entry of a Postgres index holds about 2700 bytes, and a key of a SQL Server index 900 bytes, so each row is keyed by the SHA-256 of the JSON text of its names. A consumer group, a stream, a partition or a map state key of any length fits. The names are kept as text in columns that no index holds, for `list` and `entries`.
+`PostgresCheckpointStore.open` and `SqlServerCheckpointStore.open` check the two tables of the store in the schema, which the host applies first (see "Apply the tables before a store opens"; [ADR 0011](./docs/adr/0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md)). An entry of a Postgres index holds about 2700 bytes, and a key of a SQL Server index 900 bytes, so each row is keyed by the SHA-256 of the JSON text of its names. A consumer group, a stream, a partition or a map state key of any length fits. The names are kept as text in columns that no index holds, for `list` and `entries`.
 
 - `entries` of these stores gives the keys in the order of their hashes.
 - `list` and `reset` find a consumer group and a stream by their hashes, so names that differ only in case or a trailing space stay apart.
-- The tables of a Postgres store before this version are keyed by the text of the names. The store does not read them, and its first query on them fails. Drop the two tables, and `open` creates them again; each partition then starts with no checkpoint.
+- The tables of a Postgres store before 2026-11-29 (#6505) are keyed by the text of the names. `open` names them as stale. Apply the declaration with `rows: 'replace'`: it makes the tables of the new shape, and each partition then starts with no checkpoint.
 
 ## Write your own store
 
@@ -158,15 +177,17 @@ A store is an implementation of `CheckpointStore` ([ADR 0011](./docs/adr/0011-th
 
 ## Errors
 
-| Error                         | When                                                                                                                                                                                  |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CheckpointFencedError`       | A commit of a context whose epoch is older than the stored epoch: a newer claim or a reset took the partition. The commit wrote nothing. The reader stops. It does not retry.         |
-| `IncompatibleCheckpointError` | `decode` of a format threw for a stored version. The error of `decode` is its `cause`. Migrate the version in `decode`, or reset the partition.                                       |
-| `CorruptCheckpointError`      | A stored checkpoint or value is not a valid record of the store: its JSON does not parse, or a field is missing. Only a reset repairs it.                                             |
-| The error of the driver       | The store cannot reach its database. The package does not wrap it ([ADR 0012](./docs/adr/0012-the-package-owns-three-error-classes-one-for-each-next-step.md)). The reader can retry. |
+| Error                         | When                                                                                                                                                                                                                                                                                                                                   |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CheckpointFencedError`       | A commit of a context whose epoch is older than the stored epoch: a newer claim or a reset took the partition. The commit wrote nothing. The reader stops. It does not retry.                                                                                                                                                          |
+| `IncompatibleCheckpointError` | `decode` of a format threw for a stored version. The error of `decode` is its `cause`. Migrate the version in `decode`, or reset the partition.                                                                                                                                                                                        |
+| `CorruptCheckpointError`      | A stored checkpoint or value is not a valid record of the store: its JSON does not parse, or a field is missing. Only a reset repairs it.                                                                                                                                                                                              |
+| `SchemaDriftError`            | Of `@zukhruf/schema-drift`. The constructor of the SQLite store or `open` found a table of the store missing or stale. `objects` names each table. The host applies the declaration of the store ([ADR 0014](./docs/adr/0014-a-store-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md)). |
+| The error of the driver       | The store cannot reach its database. The package does not wrap it ([ADR 0012](./docs/adr/0012-the-package-owns-three-error-classes-one-for-each-next-step.md)). The reader can retry.                                                                                                                                                  |
 
 ## What the package does not do
 
+- **It does not make its tables.** Each SQL store exports their declaration, and the host applies it, as Spring Batch leaves its scripts to the host with `initialize-schema=never` and pg-boss runs no DDL with `migrate: false` ([ADR 0014](./docs/adr/0014-a-store-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md)).
 - **It does not decide when to commit.** The reader commits after each page, each batch or each interval. A commit cadence belongs to the reader, as auto commit belongs to the Kafka consumer and the commit policy to the Debezium engine ([ADR 0001](./docs/adr/0001-the-package-keeps-the-progress-of-a-reader-of-a-stream-and-the-checkpoint-stores-of-elt-and-the-position-of-sqlite-changefeed-move-into-it.md)).
 - **It does not assign partitions to workers.** A claim takes a partition, and a newer claim takes it from an older one. Load balancing over workers is the work of a group coordinator, such as `@zukhruf/election` or `@zukhruf/pool`.
 - **It does not know the start of a stream.** "The first record", "the newest record" and "a time" are words of the input. The reader picks its start when `context.checkpoint` is `undefined`.
@@ -215,6 +236,9 @@ No package on npm does this work for any store. Each candidate of the search on 
 import type { DatabaseSync } from 'node:sqlite';
 
 import type { FencingToken } from '@zukhruf/fencing';
+import type { PostgresDeclaration } from '@zukhruf/schema-drift/postgres';
+import type { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
+import type { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';
 
 export type Json =
   | null
@@ -386,6 +410,9 @@ export class CorruptCheckpointError extends Error {
 /** Returns undefined: an async write does not compile, and is refused at run time. */
 export type SqliteWrite = (database: DatabaseSync) => undefined;
 export class SqliteCheckpointStore implements CheckpointStore<SqliteWrite> {
+  /** The two tables of the store. The host applies it. */
+  static readonly declaration: SqliteDeclaration;
+  /** Throws SchemaDriftError when a table is missing or stale, and runs no DDL. */
   constructor(options: { readonly database: DatabaseSync });
 }
 
@@ -400,7 +427,9 @@ export type PostgresSession = {
 };
 export type PostgresWrite = (session: PostgresSession) => Promise<void>;
 export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
-  /** Creates the tables when they are missing, and gives the store. */
+  /** The two tables of the store in a schema, with the ledger in that schema. The host applies it. */
+  static declaration(schema?: string): PostgresDeclaration;
+  /** Checks the tables of the schema and gives the store. Throws SchemaDriftError when a table is missing or stale, and runs no DDL. */
   static open(options: {
     readonly session: PostgresSession;
     readonly schema?: string;
@@ -421,7 +450,9 @@ export type SqlServerSession = {
 };
 export type SqlServerWrite = (session: SqlServerSession) => Promise<void>;
 export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite> {
-  /** Creates the tables when they are missing, and gives the store. */
+  /** The two tables of the store in a schema, with the ledger in that schema. The host applies it. */
+  static declaration(schema?: string): SqlServerDeclaration;
+  /** Checks the tables of the schema and gives the store. Throws SchemaDriftError when a table is missing or stale, and runs no DDL. */
   static open(options: {
     readonly session: SqlServerSession;
     readonly schema?: string;
@@ -444,6 +475,7 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
 - [ADR 0008](./docs/adr/0008-a-newer-claim-fences-an-older-one-and-a-commit-of-a-fenced-claim-throws-and-writes-nothing.md): a newer claim fences an older one, and a commit of a fenced claim throws and writes nothing.
 - [ADR 0009](./docs/adr/0009-a-consumer-group-lists-and-resets-its-checkpoints-and-a-reset-fences-the-live-owner.md): a consumer group lists and resets its checkpoints, and a reset fences the live owner.
 - [ADR 0010](./docs/adr/0010-a-tracker-gives-the-highest-position-below-which-every-record-is-done.md): a tracker gives the highest position below which every record is done.
-- [ADR 0011](./docs/adr/0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md): the package has a memory store and stores for SQLite, Postgres and SQL Server, and a host can write its own.
-- [ADR 0012](./docs/adr/0012-the-package-owns-three-error-classes-one-for-each-next-step.md): the package owns three error classes, one for each next step.
+- [ADR 0011](./docs/adr/0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md): the package has a memory store and stores for SQLite, Postgres and SQL Server, and a host can write its own (superseded in part by ADR 0014).
+- [ADR 0012](./docs/adr/0012-the-package-owns-three-error-classes-one-for-each-next-step.md): the package owns three error classes, one for each next step (superseded in part by ADR 0014).
 - [ADR 0013](./docs/adr/0013-the-package-is-in-the-base-layer.md): the package is in the base layer.
+- [ADR 0014](./docs/adr/0014-a-store-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md): a store checks its tables when it opens, and the host applies the declaration that the store exports.

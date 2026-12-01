@@ -86,6 +86,10 @@ _Avoid_: Clear (a map state clears its keys), delete, erase
 Where checkpoints are kept: memory, a SQLite database, a Postgres or a SQL Server database. `ConsumerGroup` is its only caller.
 _Avoid_: Backend, repository, storage
 
+**Declaration**:
+The CREATE statements of the two tables of a SQL store, as a declaration of `@zukhruf/schema-drift`: `SqliteCheckpointStore.declaration`, `PostgresCheckpointStore.declaration(schema)`, `SqlServerCheckpointStore.declaration(schema)`. The host applies it. The store checks it when it opens, and runs no DDL.
+_Avoid_: Migration, schema setup, install
+
 **Session**:
 The port through which the Postgres or the SQL Server store sends its SQL: `query`, and `transaction`, which runs work on one connection in one transaction. The host writes it over its own driver, as for the sessions of `@zukhruf/retrieval`.
 _Avoid_: Client, connection, driver

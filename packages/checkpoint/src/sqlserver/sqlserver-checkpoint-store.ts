@@ -1,6 +1,7 @@
 import { hash } from 'node:crypto';
 
 import { FencingToken } from '@zukhruf/fencing';
+import { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';
 
 import type { CheckpointStore } from '../checkpoint-store.ts';
 import type {
@@ -52,30 +53,37 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
     this.#states = `${identifier(schema)}.zukhruf_checkpoint_states`;
   }
 
-  /** Creates the tables when they are missing, and gives the store. */
+  /**
+   * The two tables of the store in a schema, with the ledger of schema-drift
+   * in the same schema. The host applies it before the first store opens
+   * (ADR 0014).
+   */
+  static declaration(schema = 'dbo'): SqlServerDeclaration {
+    return new SqlServerDeclaration(
+      [
+        `CREATE TABLE ${identifier(schema)}.zukhruf_checkpoints (id binary(32) NOT NULL PRIMARY KEY, consumer_group nvarchar(max) NOT NULL, stream nvarchar(max) NOT NULL, partition nvarchar(max) NOT NULL, group_id binary(32) NOT NULL, stream_id binary(32) NOT NULL, epoch bigint NOT NULL, checkpoint_id bigint NULL, version int NULL, position nvarchar(max) NULL)`,
+        `CREATE TABLE ${identifier(schema)}.zukhruf_checkpoint_states (id binary(32) NOT NULL, state_id binary(32) NOT NULL, key_id binary(32) NOT NULL, [key] nvarchar(max) NOT NULL, version int NOT NULL, value nvarchar(max) NOT NULL, PRIMARY KEY (id, state_id, key_id))`,
+      ],
+      { ledgerSchema: schema },
+    );
+  }
+
+  /**
+   * Checks the tables of the schema and gives the store. Throws
+   * SchemaDriftError when a table is missing or stale, and runs no DDL.
+   */
   static async open(options: {
     readonly session: SqlServerSession;
     readonly schema?: string;
     readonly signal?: AbortSignal;
   }): Promise<SqlServerCheckpointStore> {
-    const store = new SqlServerCheckpointStore(
-      options.session,
-      options.schema ?? 'dbo',
+    const { session } = options;
+    const schema = options.schema ?? 'dbo';
+    await SqlServerCheckpointStore.declaration(schema).check(
+      session,
+      signalOf(options),
     );
-    await options.session.transaction(async (session) => {
-      await session.query(
-        `DECLARE @locked int;
-         EXEC @locked = sp_getapplock @Resource = N'zukhruf_checkpoint_tables', @LockMode = 'Exclusive', @LockOwner = 'Transaction';
-         IF @locked < 0 THROW 51000, N'The tables of the checkpoint store could not be locked', 1;
-         IF OBJECT_ID(N'${store.#checkpoints}', N'U') IS NULL
-           CREATE TABLE ${store.#checkpoints} (id binary(32) NOT NULL PRIMARY KEY, consumer_group nvarchar(max) NOT NULL, stream nvarchar(max) NOT NULL, partition nvarchar(max) NOT NULL, group_id binary(32) NOT NULL, stream_id binary(32) NOT NULL, epoch bigint NOT NULL, checkpoint_id bigint NULL, version int NULL, position nvarchar(max) NULL);
-         IF OBJECT_ID(N'${store.#states}', N'U') IS NULL
-           CREATE TABLE ${store.#states} (id binary(32) NOT NULL, state_id binary(32) NOT NULL, key_id binary(32) NOT NULL, [key] nvarchar(max) NOT NULL, version int NOT NULL, value nvarchar(max) NOT NULL, PRIMARY KEY (id, state_id, key_id));`,
-        {},
-        signalOf(options),
-      );
-    });
-    return store;
+    return new SqlServerCheckpointStore(session, schema);
   }
 
   async claim(

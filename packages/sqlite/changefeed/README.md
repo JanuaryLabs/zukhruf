@@ -30,6 +30,7 @@ import { SqliteCheckpointStore } from '@zukhruf/checkpoint/sqlite';
 import { Changefeed, ReadEveryRow } from '@zukhruf/sqlite-changefeed';
 
 using copy = new DatabaseSync(`${process.env.HOME}/.notes-copy/copy.sqlite`);
+SqliteCheckpointStore.declaration.apply(copy, { rows: 'keep' });
 using feed = new Changefeed(
   `${process.env.HOME}/Library/Application Support/Notes/notes.sqlite`,
   {
@@ -59,7 +60,7 @@ for await (const batch of feed.watch({
 }
 ```
 
-The feed gets three things. The consumer group and the stream tell where the feed keeps what it saw: a checkpoint of `@zukhruf/checkpoint`, in a store that the host owns. The start tells what the first pass gives. This is a durable feed: its store is a SQLite database, and a new run goes on from the last commit. Its start is `ReadEveryRow`, so the first run gives each row as a read event.
+The feed gets three things. The consumer group and the stream tell where the feed keeps what it saw: a checkpoint of `@zukhruf/checkpoint`, in a store that the host owns. The host applies the tables of the store before the store opens, as [the README of `@zukhruf/checkpoint`](../../checkpoint/README.md#apply-the-tables-before-a-store-opens) tells. The start tells what the first pass gives. This is a durable feed: its store is a SQLite database, and a new run goes on from the last commit. Its start is `ReadEveryRow`, so the first run gives each row as a read event.
 
 When the copy is in the database of the store, commit it with the checkpoint. `write` runs in the transaction of the commit, so the rows and the checkpoint commit together, or neither does:
 
