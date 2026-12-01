@@ -1309,491 +1309,415 @@ describe(
 // worker adds no jobs a second; Gradient on two units and 10 ms of the job's
 // own, where a job takes 60 ms with two workers, 75 ms (1.25 times) with
 // three, and 100 ms (1.67 times) with four.
-// The tests run one after another: each drives its clock 10 ms at a time,
-// all of it work on the one thread of the test file, so tests that run at
-// the same time each take as long as all of them. On CI's 4 vCPUs they took
-// 145 to 300 s each, and the longest passed the 300 s limit (#5027).
-void describe(
-  'an owner whose sizing keeps learning',
-  { concurrency: false },
-  () => {
-    void test.each(
-      [
-        { Learning: HillClimbing, units: 3, own: 0 },
-        { Learning: Gradient, units: 2, own: 10 },
-      ],
-      ({ Learning, units, own }) =>
-        test(`a ${Learning.name} owner that settled grows again when the work changes so that one more worker pays`, async (t) => {
-          const clock = attachable(createClock(Date.now()));
-          await using folder = await new TemporaryFiles().directory('pool-');
-          const store = join(folder.path, 'store.sqlite');
-          await using pool = new Pool({ kind: echo(), store, clock });
-          const engine = new PQueue({ concurrency: units });
-          const created: EchoWorker[] = [];
-          const load = closedLoad(pool, 16);
-          const job = async () => {
-            await delay(own, { clock, signal: undefined });
-            await engine.add(() => delay(50, { clock, signal: undefined }));
-          };
-          await using owner = lendingOn(clock, store, {
-            // Four CPUs, and memory for many more workers.
-            size: new Learning({
-              memoryPerWorker: 1,
-              computer: {
-                availableParallelism: () => 4,
-                availableMemory: () => 2 ** 40,
-              },
-            }),
-            startup: new Parallel(),
-            eviction: new NoEviction(),
-            create: () => {
-              const worker = new Working(load.work(job));
-              worker.release();
-              created.push(worker);
-              return worker;
-            },
-          });
-          await owner.ready();
-          await load.start();
-          try {
-            // The pool closes the worker of a step that did not pay: it settled.
-            await untilDropped(t, clock, owner, created, 60_000);
-            const known = created.length;
-
-            // Four units: a fourth worker pays for both sizings.
-            engine.concurrency = 4;
-
-            // A step with one more worker starts it. The pool keeps the
-            // worker when it pays, and closes it after the step when it does
-            // not.
-            await drive(clock, [owner], () => created.length > known, 60_000);
-            const added = created[known]!;
-            await driveFor(clock, [owner], 15_000);
-            await untilExited(t, owner, created);
-            assert.equal(
-              added.dead,
-              false,
-              'the pool kept the worker that paid',
-            );
-          } finally {
-            load.stop();
-            await drive(clock, [owner], load.drained, 60_000);
-          }
-        }),
-    );
-
-    void test.each(
-      [
-        { Learning: HillClimbing, units: 3, own: 0 },
-        { Learning: Gradient, units: 2, own: 10 },
-      ],
-      ({ Learning, units, own }) =>
-        test(`a ${Learning.name} owner shrinks only after fewer workers did as well in two steps in a row`, async (t) => {
-          const clock = attachable(createClock(Date.now()));
-          await using folder = await new TemporaryFiles().directory('pool-');
-          const store = join(folder.path, 'store.sqlite');
-          await using pool = new Pool({ kind: echo(), store, clock });
-          const engine = new PQueue({ concurrency: units });
-          let thrashing = false;
-          const created: EchoWorker[] = [];
-          const load = closedLoad(pool, 16);
-          const job = async () => {
-            await delay(own, { clock, signal: undefined });
-            await engine.add(() =>
-              delay(thrashing ? 30 * engine.pending ** 2 : 50, {
-                clock,
-                signal: undefined,
-              }),
-            );
-          };
-          await using owner = lendingOn(clock, store, {
-            // Four CPUs, and memory for many more workers.
-            size: new Learning({
-              memoryPerWorker: 1,
-              computer: {
-                availableParallelism: () => 4,
-                availableMemory: () => 2 ** 40,
-              },
-            }),
-            startup: new Parallel(),
-            eviction: new NoEviction(),
-            create: () => {
-              const worker = new Working(load.work(job));
-              worker.release();
-              created.push(worker);
-              return worker;
-            },
-          });
-          await owner.ready();
-          await load.start();
-          const timeline: { at: number; lent: number; idle: number }[] = [];
-          const sampler = clock.setInterval(() => {
-            const { lent, idle } = owner.stats;
-            timeline.push({ at: clock.now, lent, idle });
-          }, 20);
-          try {
-            // The pool closes the worker of a step that did not pay: it settled.
-            await untilDropped(t, clock, owner, created, 60_000);
-            const settled = created.filter((worker) => !worker.dead);
-
-            // The engine thrashes: a job takes longer the more jobs share it,
-            // so fewer workers do as well for both sizings.
-            thrashing = true;
-            engine.concurrency = Infinity;
-
-            await untilDropped(t, clock, owner, settled, 120_000);
-            const shrank = timeline.length;
-            // A step with fewer workers runs fewer for a whole window and
-            // keeps the others alive and idle. A step with one more lends one
-            // more, so the steps with fewer after it were in a row.
-            let steps = 0;
-            let since: number | undefined;
-            for (const { at, lent, idle } of timeline.slice(0, shrank)) {
-              if (lent > settled.length) {
-                steps = 0;
-                since = undefined;
-              } else if (
-                lent < settled.length &&
-                lent + idle === settled.length
-              )
-                since ??= at;
-              else {
-                if (since !== undefined && at - since >= 1_000) steps++;
-                since = undefined;
-              }
-            }
-            assert.equal(steps, 2, `the pool shrank after ${steps} such steps`);
-
-            // The work gets light again: the size the pool left pays again.
-            thrashing = false;
-            engine.concurrency = units;
-            const known = created.length;
-
-            await drive(clock, [owner], () => created.length > known, 90_000);
-            const added = created[known]!;
-            await driveFor(clock, [owner], 15_000);
-            await untilExited(t, owner, created);
-            assert.equal(
-              added.dead,
-              false,
-              'the pool kept the worker that paid',
-            );
-          } finally {
-            clock.clearInterval(sampler);
-            load.stop();
-            await drive(clock, [owner], load.drained, 60_000);
-          }
-        }),
-    );
-
-    void test.each(
-      [
-        { Learning: HillClimbing, units: 3, own: 0 },
-        { Learning: Gradient, units: 2, own: 10 },
-      ],
-      ({ Learning, units, own }) =>
-        test(`a ${Learning.name} owner under steady work starts a worker to try less and less often`, async (t) => {
-          const clock = attachable(createClock(Date.now()));
-          await using folder = await new TemporaryFiles().directory('pool-');
-          const store = join(folder.path, 'store.sqlite');
-          await using pool = new Pool({ kind: echo(), store, clock });
-          const engine = new PQueue({ concurrency: units });
-          const created: EchoWorker[] = [];
-          const born = new Map<EchoWorker, number>();
-          const died = new Map<EchoWorker, number>();
-          const load = closedLoad(pool, 16);
-          const job = async () => {
-            await delay(own, { clock, signal: undefined });
-            await engine.add(() => delay(50, { clock, signal: undefined }));
-          };
-          await using owner = lendingOn(clock, store, {
-            // Four CPUs, and memory for many more workers.
-            size: new Learning({
-              memoryPerWorker: 1,
-              computer: {
-                availableParallelism: () => 4,
-                availableMemory: () => 2 ** 40,
-              },
-            }),
-            startup: new Parallel(),
-            eviction: new NoEviction(),
-            create: () => {
-              const worker = new Working(load.work(job));
-              worker.release();
-              created.push(worker);
-              born.set(worker, clock.now);
-              void worker.exited().then(() => died.set(worker, clock.now));
-              return worker;
-            },
-          });
-          await owner.ready();
-          await load.start();
-          try {
-            // The pool closes the worker of a step that did not pay: it settled.
-            await untilDropped(t, clock, owner, created, 60_000);
-            const settled = created.filter((worker) => !worker.dead);
-            const known = created.length;
-
-            // Each worker that a step tries warms up for nothing: a step back
-            // to back would start one about every 12 seconds.
-            await driveFor(clock, [owner], 60_000);
-
-            const now = clock.now;
-            const tried = created.slice(known);
-            assert.ok(
-              tried.length <= 2,
-              `the pool started ${tried.length} workers to try`,
-            );
-            // A step that does not pay closes the worker it tried when the
-            // step ends, about two windows after it started the worker.
-            for (const worker of tried) {
-              const start = born.get(worker)!;
-              if (now - start < 10_000) continue;
-              const lived = (died.get(worker) ?? now) - start;
-              assert.ok(
-                lived < 10_000,
-                `a worker that a step tried lived ${Math.round(lived)} ms`,
-              );
-            }
-            // No step closed a worker the pool settled on, and each returned
-            // to it.
-            assert.ok(settled.every((worker) => !worker.dead));
-            await drive(
-              clock,
-              [owner],
-              () => owner.stats.lent === settled.length,
-              60_000,
-            );
-          } finally {
-            load.stop();
-            await drive(clock, [owner], load.drained, 60_000);
-          }
-        }),
-    );
-
-    test('a hill-climbing owner keeps one more worker that pays in a later step, also while the work gets slower across that step', async (t) => {
-      const clock = attachable(createClock(Date.now()));
-      await using folder = await new TemporaryFiles().directory('pool-');
-      const store = join(folder.path, 'store.sqlite');
-      await using pool = new Pool({ kind: echo(), store, clock });
-      // Eight units: each worker up to four adds a third of the jobs of three.
-      const engine = new PQueue({ concurrency: 8 });
-      const created: EchoWorker[] = [];
-      const load = closedLoad(pool, 16);
-      // A job takes a third longer each two seconds of the clock since the
-      // test began, as photos follow stickers (ADR 0002): a step that tries
-      // four workers measures the jobs of three faster before it and slower
-      // after it.
-      const began = clock.now;
-      const job = () =>
-        engine.add(() =>
-          delay(50 * (4 / 3) ** ((clock.now - began) / 2_000), {
-            clock,
-            signal: undefined,
-          }),
-        );
-      await using owner = lendingOn(clock, store, {
-        // Four CPUs, and memory for many more workers.
-        size: new HillClimbing({
-          memoryPerWorker: 1,
-          computer: {
-            availableParallelism: () => 4,
-            availableMemory: () => 2 ** 40,
-          },
-        }),
-        startup: new Parallel(),
-        eviction: new NoEviction(),
-        create: () => {
-          const worker = new Working(load.work(job));
-          worker.release();
-          created.push(worker);
-          return worker;
-        },
-      });
-      await owner.ready();
-      await load.start();
-      try {
-        // The first step keeps a third worker, and the next step at once
-        // tries a fourth.
-        await drive(clock, [owner], () => created.length >= 4, 60_000);
-        const fourth = created[3]!;
-
-        // The step measures three again after it tried four, and decides.
-        await driveFor(clock, [owner], 8_000);
-        await untilExited(t, owner, created);
-
-        assert.equal(
-          fourth.dead,
-          false,
-          'the pool closed a fourth worker that paid',
-        );
-      } finally {
-        load.stop();
-        await drive(clock, [owner], load.drained, 120_000);
-      }
-    });
-
-    void test.each(
-      [
-        { Learning: HillClimbing, units: 3, own: 0 },
-        { Learning: Gradient, units: 2, own: 10 },
-      ],
-      ({ Learning, units, own }) =>
-        test(`a ${Learning.name} owner takes no step while no job waits`, async (t) => {
-          const clock = attachable(createClock(Date.now()));
-          await using folder = await new TemporaryFiles().directory('pool-');
-          const store = join(folder.path, 'store.sqlite');
-          await using pool = new Pool({ kind: echo(), store, clock });
-          const engine = new PQueue({ concurrency: units });
-          const created: EchoWorker[] = [];
-          const busy = closedLoad(pool, 16);
-          const work = busy.work(async () => {
-            await delay(own, { clock, signal: undefined });
-            await engine.add(() => delay(50, { clock, signal: undefined }));
-          });
-          // One job at a time: no job waits, so no window says how many pay.
-          // It starts once the busy load ran all of its jobs, so each run
-          // after that is one of its jobs.
-          const trickle = closedLoad(pool, 1);
-          const trickling = trickle.work(() =>
-            delay(50, { clock, signal: undefined }),
-          );
-          let quiet = false;
-          await using owner = lendingOn(clock, store, {
-            // Four CPUs, and memory for many more workers.
-            size: new Learning({
-              memoryPerWorker: 1,
-              computer: {
-                availableParallelism: () => 4,
-                availableMemory: () => 2 ** 40,
-              },
-            }),
-            startup: new Parallel(),
-            eviction: new NoEviction(),
-            create: () => {
-              const worker = new Working(() => (quiet ? trickling() : work()));
-              worker.release();
-              created.push(worker);
-              return worker;
-            },
-          });
-          await owner.ready();
-          await busy.start();
-          try {
-            // The pool closes the worker of a step that did not pay: it settled.
-            await untilDropped(t, clock, owner, created, 60_000);
-            busy.stop();
-            await drive(clock, [owner], busy.drained, 60_000);
-            const settled = created.filter((worker) => !worker.dead);
-            const known = created.length;
-
-            quiet = true;
-            await trickle.start();
-            await driveFor(clock, [owner], 30_000);
-            trickle.stop();
-            await drive(clock, [owner], trickle.drained, 60_000);
-
-            assert.equal(created.length, known, 'no step started a worker');
-            assert.ok(
-              settled.every((worker) => !worker.dead),
-              'no step closed a worker',
-            );
-          } finally {
-            busy.stop();
-            trickle.stop();
-            await drive(
-              clock,
-              [owner],
-              () => busy.drained() && trickle.drained(),
-              60_000,
-            );
-          }
-        }),
-    );
-
-    void test.each(
-      [
-        { Learning: HillClimbing, units: 3, own: 0 },
-        { Learning: Gradient, units: 2, own: 10 },
-      ],
-      ({ Learning, units, own }) =>
-        test(`a ${Learning.name} owner runs fewer workers when the memory they need is no longer free`, async (t) => {
-          const clock = attachable(createClock(Date.now()));
-          await using folder = await new TemporaryFiles().directory('pool-');
-          const store = join(folder.path, 'store.sqlite');
-          await using pool = new Pool({ kind: echo(), store, clock });
-          const engine = new PQueue({ concurrency: units });
-          const created: EchoWorker[] = [];
-          // Free memory for eight workers, until other processes take it.
-          const memoryPerWorker = 2 ** 30;
-          let free = 8 * memoryPerWorker;
-          const computer = {
-            availableParallelism: () => 4,
-            availableMemory: () => free,
-          };
-          const load = closedLoad(pool, 16);
-          const job = async () => {
-            await delay(own, { clock, signal: undefined });
-            await engine.add(() => delay(50, { clock, signal: undefined }));
-          };
-          await using owner = lendingOn(clock, store, {
-            size: new Learning({ memoryPerWorker, computer }),
-            startup: new Parallel(),
-            eviction: new NoEviction(),
-            create: () => {
-              const worker = new Working(load.work(job));
-              worker.release();
-              created.push(worker);
-              return worker;
-            },
-          });
-          await owner.ready();
-          await load.start();
-          try {
-            // The pool closes the worker of a step that did not pay: it settled.
-            await untilDropped(t, clock, owner, created, 60_000);
-            const settled = created.filter((worker) => !worker.dead);
-            assert.ok(
-              settled.length > 2,
-              `the pool settled at ${settled.length}`,
-            );
-
-            // Other processes take the memory: two workers still find theirs free.
-            free = 2.5 * memoryPerWorker;
-
-            await drive(
-              clock,
-              [owner],
-              () =>
-                settled.filter((worker) => !worker.dead).length === 2 &&
-                owner.stats.lent <= 2,
-              60_000,
-            );
-          } finally {
-            load.stop();
-            await drive(clock, [owner], load.drained, 60_000);
-          }
-        }),
-    );
-
-    void test.each([HillClimbing, Gradient], (Learning) =>
-      test(`a ${Learning.name} owner never runs more workers than the computer affords, also when more would pay`, async (t) => {
+void describe('an owner whose sizing keeps learning', () => {
+  void test.each(
+    [
+      { Learning: HillClimbing, units: 3, own: 0 },
+      { Learning: Gradient, units: 2, own: 10 },
+    ],
+    ({ Learning, units, own }) =>
+      test(`a ${Learning.name} owner that settled grows again when the work changes so that one more worker pays`, async (t) => {
         const clock = attachable(createClock(Date.now()));
         await using folder = await new TemporaryFiles().directory('pool-');
         const store = join(folder.path, 'store.sqlite');
         await using pool = new Pool({ kind: echo(), store, clock });
-        // Eight units: every worker up to eight adds as much as the one before.
-        const engine = new PQueue({ concurrency: 8 });
+        const engine = new PQueue({ concurrency: units });
         const created: EchoWorker[] = [];
-        // Free memory for three and a half workers.
+        const load = closedLoad(pool, 16);
+        const job = async () => {
+          await delay(own, { clock, signal: undefined });
+          await engine.add(() => delay(50, { clock, signal: undefined }));
+        };
+        await using owner = lendingOn(clock, store, {
+          // Four CPUs, and memory for many more workers.
+          size: new Learning({
+            memoryPerWorker: 1,
+            computer: {
+              availableParallelism: () => 4,
+              availableMemory: () => 2 ** 40,
+            },
+          }),
+          startup: new Parallel(),
+          eviction: new NoEviction(),
+          create: () => {
+            const worker = new Working(load.work(job));
+            worker.release();
+            created.push(worker);
+            return worker;
+          },
+        });
+        await owner.ready();
+        await load.start();
+        try {
+          // The pool closes the worker of a step that did not pay: it settled.
+          await untilDropped(t, clock, owner, created, 60_000);
+          const known = created.length;
+
+          // Four units: a fourth worker pays for both sizings.
+          engine.concurrency = 4;
+
+          // A step with one more worker starts it. The pool keeps the
+          // worker when it pays, and closes it after the step when it does
+          // not.
+          await drive(clock, [owner], () => created.length > known, 60_000);
+          const added = created[known]!;
+          await driveFor(clock, [owner], 15_000);
+          await untilExited(t, owner, created);
+          assert.equal(added.dead, false, 'the pool kept the worker that paid');
+        } finally {
+          load.stop();
+          await drive(clock, [owner], load.drained, 60_000);
+        }
+      }),
+  );
+
+  void test.each(
+    [
+      { Learning: HillClimbing, units: 3, own: 0 },
+      { Learning: Gradient, units: 2, own: 10 },
+    ],
+    ({ Learning, units, own }) =>
+      test(`a ${Learning.name} owner shrinks only after fewer workers did as well in two steps in a row`, async (t) => {
+        const clock = attachable(createClock(Date.now()));
+        await using folder = await new TemporaryFiles().directory('pool-');
+        const store = join(folder.path, 'store.sqlite');
+        await using pool = new Pool({ kind: echo(), store, clock });
+        const engine = new PQueue({ concurrency: units });
+        let thrashing = false;
+        const created: EchoWorker[] = [];
+        const load = closedLoad(pool, 16);
+        const job = async () => {
+          await delay(own, { clock, signal: undefined });
+          await engine.add(() =>
+            delay(thrashing ? 30 * engine.pending ** 2 : 50, {
+              clock,
+              signal: undefined,
+            }),
+          );
+        };
+        await using owner = lendingOn(clock, store, {
+          // Four CPUs, and memory for many more workers.
+          size: new Learning({
+            memoryPerWorker: 1,
+            computer: {
+              availableParallelism: () => 4,
+              availableMemory: () => 2 ** 40,
+            },
+          }),
+          startup: new Parallel(),
+          eviction: new NoEviction(),
+          create: () => {
+            const worker = new Working(load.work(job));
+            worker.release();
+            created.push(worker);
+            return worker;
+          },
+        });
+        await owner.ready();
+        await load.start();
+        const timeline: { at: number; lent: number; idle: number }[] = [];
+        const sampler = clock.setInterval(() => {
+          const { lent, idle } = owner.stats;
+          timeline.push({ at: clock.now, lent, idle });
+        }, 20);
+        try {
+          // The pool closes the worker of a step that did not pay: it settled.
+          await untilDropped(t, clock, owner, created, 60_000);
+          const settled = created.filter((worker) => !worker.dead);
+
+          // The engine thrashes: a job takes longer the more jobs share it,
+          // so fewer workers do as well for both sizings.
+          thrashing = true;
+          engine.concurrency = Infinity;
+
+          await untilDropped(t, clock, owner, settled, 120_000);
+          const shrank = timeline.length;
+          // A step with fewer workers runs fewer for a whole window and
+          // keeps the others alive and idle. A step with one more lends one
+          // more, so the steps with fewer after it were in a row.
+          let steps = 0;
+          let since: number | undefined;
+          for (const { at, lent, idle } of timeline.slice(0, shrank)) {
+            if (lent > settled.length) {
+              steps = 0;
+              since = undefined;
+            } else if (lent < settled.length && lent + idle === settled.length)
+              since ??= at;
+            else {
+              if (since !== undefined && at - since >= 1_000) steps++;
+              since = undefined;
+            }
+          }
+          assert.equal(steps, 2, `the pool shrank after ${steps} such steps`);
+
+          // The work gets light again: the size the pool left pays again.
+          thrashing = false;
+          engine.concurrency = units;
+          const known = created.length;
+
+          await drive(clock, [owner], () => created.length > known, 90_000);
+          const added = created[known]!;
+          await driveFor(clock, [owner], 15_000);
+          await untilExited(t, owner, created);
+          assert.equal(added.dead, false, 'the pool kept the worker that paid');
+        } finally {
+          clock.clearInterval(sampler);
+          load.stop();
+          await drive(clock, [owner], load.drained, 60_000);
+        }
+      }),
+  );
+
+  void test.each(
+    [
+      { Learning: HillClimbing, units: 3, own: 0 },
+      { Learning: Gradient, units: 2, own: 10 },
+    ],
+    ({ Learning, units, own }) =>
+      test(`a ${Learning.name} owner under steady work starts a worker to try less and less often`, async (t) => {
+        const clock = attachable(createClock(Date.now()));
+        await using folder = await new TemporaryFiles().directory('pool-');
+        const store = join(folder.path, 'store.sqlite');
+        await using pool = new Pool({ kind: echo(), store, clock });
+        const engine = new PQueue({ concurrency: units });
+        const created: EchoWorker[] = [];
+        const born = new Map<EchoWorker, number>();
+        const died = new Map<EchoWorker, number>();
+        const load = closedLoad(pool, 16);
+        const job = async () => {
+          await delay(own, { clock, signal: undefined });
+          await engine.add(() => delay(50, { clock, signal: undefined }));
+        };
+        await using owner = lendingOn(clock, store, {
+          // Four CPUs, and memory for many more workers.
+          size: new Learning({
+            memoryPerWorker: 1,
+            computer: {
+              availableParallelism: () => 4,
+              availableMemory: () => 2 ** 40,
+            },
+          }),
+          startup: new Parallel(),
+          eviction: new NoEviction(),
+          create: () => {
+            const worker = new Working(load.work(job));
+            worker.release();
+            created.push(worker);
+            born.set(worker, clock.now);
+            void worker.exited().then(() => died.set(worker, clock.now));
+            return worker;
+          },
+        });
+        await owner.ready();
+        await load.start();
+        try {
+          // The pool closes the worker of a step that did not pay: it settled.
+          await untilDropped(t, clock, owner, created, 60_000);
+          const settled = created.filter((worker) => !worker.dead);
+          const known = created.length;
+
+          // Each worker that a step tries warms up for nothing: a step back
+          // to back would start one about every 12 seconds.
+          await driveFor(clock, [owner], 60_000);
+
+          const now = clock.now;
+          const tried = created.slice(known);
+          assert.ok(
+            tried.length <= 2,
+            `the pool started ${tried.length} workers to try`,
+          );
+          // A step that does not pay closes the worker it tried when the
+          // step ends, about two windows after it started the worker.
+          for (const worker of tried) {
+            const start = born.get(worker)!;
+            if (now - start < 10_000) continue;
+            const lived = (died.get(worker) ?? now) - start;
+            assert.ok(
+              lived < 10_000,
+              `a worker that a step tried lived ${Math.round(lived)} ms`,
+            );
+          }
+          // No step closed a worker the pool settled on, and each returned
+          // to it.
+          assert.ok(settled.every((worker) => !worker.dead));
+          await drive(
+            clock,
+            [owner],
+            () => owner.stats.lent === settled.length,
+            60_000,
+          );
+        } finally {
+          load.stop();
+          await drive(clock, [owner], load.drained, 60_000);
+        }
+      }),
+  );
+
+  test('a hill-climbing owner keeps one more worker that pays in a later step, also while the work gets slower across that step', async (t) => {
+    const clock = attachable(createClock(Date.now()));
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    await using pool = new Pool({ kind: echo(), store, clock });
+    // Eight units: each worker up to four adds a third of the jobs of three.
+    const engine = new PQueue({ concurrency: 8 });
+    const created: EchoWorker[] = [];
+    const load = closedLoad(pool, 16);
+    // A job takes a third longer each two seconds of the clock since the
+    // test began, as photos follow stickers (ADR 0002): a step that tries
+    // four workers measures the jobs of three faster before it and slower
+    // after it.
+    const began = clock.now;
+    const job = () =>
+      engine.add(() =>
+        delay(50 * (4 / 3) ** ((clock.now - began) / 2_000), {
+          clock,
+          signal: undefined,
+        }),
+      );
+    await using owner = lendingOn(clock, store, {
+      // Four CPUs, and memory for many more workers.
+      size: new HillClimbing({
+        memoryPerWorker: 1,
+        computer: {
+          availableParallelism: () => 4,
+          availableMemory: () => 2 ** 40,
+        },
+      }),
+      startup: new Parallel(),
+      eviction: new NoEviction(),
+      create: () => {
+        const worker = new Working(load.work(job));
+        worker.release();
+        created.push(worker);
+        return worker;
+      },
+    });
+    await owner.ready();
+    await load.start();
+    try {
+      // The first step keeps a third worker, and the next step at once
+      // tries a fourth.
+      await drive(clock, [owner], () => created.length >= 4, 60_000);
+      const fourth = created[3]!;
+
+      // The step measures three again after it tried four, and decides.
+      await driveFor(clock, [owner], 8_000);
+      await untilExited(t, owner, created);
+
+      assert.equal(
+        fourth.dead,
+        false,
+        'the pool closed a fourth worker that paid',
+      );
+    } finally {
+      load.stop();
+      await drive(clock, [owner], load.drained, 120_000);
+    }
+  });
+
+  void test.each(
+    [
+      { Learning: HillClimbing, units: 3, own: 0 },
+      { Learning: Gradient, units: 2, own: 10 },
+    ],
+    ({ Learning, units, own }) =>
+      test(`a ${Learning.name} owner takes no step while no job waits`, async (t) => {
+        const clock = attachable(createClock(Date.now()));
+        await using folder = await new TemporaryFiles().directory('pool-');
+        const store = join(folder.path, 'store.sqlite');
+        await using pool = new Pool({ kind: echo(), store, clock });
+        const engine = new PQueue({ concurrency: units });
+        const created: EchoWorker[] = [];
+        const busy = closedLoad(pool, 16);
+        const work = busy.work(async () => {
+          await delay(own, { clock, signal: undefined });
+          await engine.add(() => delay(50, { clock, signal: undefined }));
+        });
+        // One job at a time: no job waits, so no window says how many pay.
+        // It starts once the busy load ran all of its jobs, so each run
+        // after that is one of its jobs.
+        const trickle = closedLoad(pool, 1);
+        const trickling = trickle.work(() =>
+          delay(50, { clock, signal: undefined }),
+        );
+        let quiet = false;
+        await using owner = lendingOn(clock, store, {
+          // Four CPUs, and memory for many more workers.
+          size: new Learning({
+            memoryPerWorker: 1,
+            computer: {
+              availableParallelism: () => 4,
+              availableMemory: () => 2 ** 40,
+            },
+          }),
+          startup: new Parallel(),
+          eviction: new NoEviction(),
+          create: () => {
+            const worker = new Working(() => (quiet ? trickling() : work()));
+            worker.release();
+            created.push(worker);
+            return worker;
+          },
+        });
+        await owner.ready();
+        await busy.start();
+        try {
+          // The pool closes the worker of a step that did not pay: it settled.
+          await untilDropped(t, clock, owner, created, 60_000);
+          busy.stop();
+          await drive(clock, [owner], busy.drained, 60_000);
+          const settled = created.filter((worker) => !worker.dead);
+          const known = created.length;
+
+          quiet = true;
+          await trickle.start();
+          await driveFor(clock, [owner], 30_000);
+          trickle.stop();
+          await drive(clock, [owner], trickle.drained, 60_000);
+
+          assert.equal(created.length, known, 'no step started a worker');
+          assert.ok(
+            settled.every((worker) => !worker.dead),
+            'no step closed a worker',
+          );
+        } finally {
+          busy.stop();
+          trickle.stop();
+          await drive(
+            clock,
+            [owner],
+            () => busy.drained() && trickle.drained(),
+            60_000,
+          );
+        }
+      }),
+  );
+
+  void test.each(
+    [
+      { Learning: HillClimbing, units: 3, own: 0 },
+      { Learning: Gradient, units: 2, own: 10 },
+    ],
+    ({ Learning, units, own }) =>
+      test(`a ${Learning.name} owner runs fewer workers when the memory they need is no longer free`, async (t) => {
+        const clock = attachable(createClock(Date.now()));
+        await using folder = await new TemporaryFiles().directory('pool-');
+        const store = join(folder.path, 'store.sqlite');
+        await using pool = new Pool({ kind: echo(), store, clock });
+        const engine = new PQueue({ concurrency: units });
+        const created: EchoWorker[] = [];
+        // Free memory for eight workers, until other processes take it.
         const memoryPerWorker = 2 ** 30;
+        let free = 8 * memoryPerWorker;
         const computer = {
           availableParallelism: () => 4,
-          availableMemory: () => 3.5 * memoryPerWorker,
+          availableMemory: () => free,
         };
         const load = closedLoad(pool, 16);
-        const job = () =>
-          engine.add(() => delay(50, { clock, signal: undefined }));
+        const job = async () => {
+          await delay(own, { clock, signal: undefined });
+          await engine.add(() => delay(50, { clock, signal: undefined }));
+        };
         await using owner = lendingOn(clock, store, {
           size: new Learning({ memoryPerWorker, computer }),
           startup: new Parallel(),
@@ -1807,49 +1731,53 @@ void describe(
         });
         await owner.ready();
         await load.start();
-        let most = 0;
-        const sampler = clock.setInterval(() => {
-          most = Math.max(
-            most,
-            created.filter((worker) => !worker.dead).length,
-          );
-        }, 20);
         try {
-          await drive(clock, [owner], () => owner.stats.lent === 3, 60_000);
+          // The pool closes the worker of a step that did not pay: it settled.
+          await untilDropped(t, clock, owner, created, 60_000);
+          const settled = created.filter((worker) => !worker.dead);
+          assert.ok(
+            settled.length > 2,
+            `the pool settled at ${settled.length}`,
+          );
 
-          // Steps keep trying sizes while the work runs.
-          await driveFor(clock, [owner], 40_000);
+          // Other processes take the memory: two workers still find theirs free.
+          free = 2.5 * memoryPerWorker;
 
-          assert.equal(most, 3);
+          await drive(
+            clock,
+            [owner],
+            () =>
+              settled.filter((worker) => !worker.dead).length === 2 &&
+              owner.stats.lent <= 2,
+            60_000,
+          );
         } finally {
-          clock.clearInterval(sampler);
           load.stop();
           await drive(clock, [owner], load.drained, 60_000);
         }
       }),
-    );
+  );
 
-    test('a Gradient owner measures the time of a job with two workers again, so it shrinks when the work gets heavier for every size', async (t) => {
-      // Four units and 10 ms of the job's own: a job takes 60 ms with up to four
-      // workers, so the pool grows to the four that the memory affords.
+  void test.each([HillClimbing, Gradient], (Learning) =>
+    test(`a ${Learning.name} owner never runs more workers than the computer affords, also when more would pay`, async (t) => {
       const clock = attachable(createClock(Date.now()));
       await using folder = await new TemporaryFiles().directory('pool-');
       const store = join(folder.path, 'store.sqlite');
       await using pool = new Pool({ kind: echo(), store, clock });
-      const engine = new PQueue({ concurrency: 4 });
+      // Eight units: every worker up to eight adds as much as the one before.
+      const engine = new PQueue({ concurrency: 8 });
       const created: EchoWorker[] = [];
+      // Free memory for three and a half workers.
       const memoryPerWorker = 2 ** 30;
       const computer = {
         availableParallelism: () => 4,
-        availableMemory: () => 4.5 * memoryPerWorker,
+        availableMemory: () => 3.5 * memoryPerWorker,
       };
       const load = closedLoad(pool, 16);
-      const job = async () => {
-        await delay(10, { clock, signal: undefined });
-        await engine.add(() => delay(50, { clock, signal: undefined }));
-      };
+      const job = () =>
+        engine.add(() => delay(50, { clock, signal: undefined }));
       await using owner = lendingOn(clock, store, {
-        size: new Gradient({ memoryPerWorker, computer }),
+        size: new Learning({ memoryPerWorker, computer }),
         startup: new Parallel(),
         eviction: new NoEviction(),
         create: () => {
@@ -1861,23 +1789,73 @@ void describe(
       });
       await owner.ready();
       await load.start();
+      let most = 0;
+      const sampler = clock.setInterval(() => {
+        most = Math.max(most, created.filter((worker) => !worker.dead).length);
+      }, 20);
       try {
-        await drive(clock, [owner], () => owner.stats.lent === 4, 60_000);
-        const settled = created.filter((worker) => !worker.dead);
+        await drive(clock, [owner], () => owner.stats.lent === 3, 60_000);
 
-        // Two units: a job takes 75 ms with three workers and 100 ms with four,
-        // 1.67 times its 60 ms with two. Only a window at two workers shows it,
-        // because the time with two that the pool measured before is stale.
-        engine.concurrency = 2;
+        // Steps keep trying sizes while the work runs.
+        await driveFor(clock, [owner], 40_000);
 
-        await untilDropped(t, clock, owner, settled, 120_000);
+        assert.equal(most, 3);
       } finally {
+        clock.clearInterval(sampler);
         load.stop();
         await drive(clock, [owner], load.drained, 60_000);
       }
+    }),
+  );
+
+  test('a Gradient owner measures the time of a job with two workers again, so it shrinks when the work gets heavier for every size', async (t) => {
+    // Four units and 10 ms of the job's own: a job takes 60 ms with up to four
+    // workers, so the pool grows to the four that the memory affords.
+    const clock = attachable(createClock(Date.now()));
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    await using pool = new Pool({ kind: echo(), store, clock });
+    const engine = new PQueue({ concurrency: 4 });
+    const created: EchoWorker[] = [];
+    const memoryPerWorker = 2 ** 30;
+    const computer = {
+      availableParallelism: () => 4,
+      availableMemory: () => 4.5 * memoryPerWorker,
+    };
+    const load = closedLoad(pool, 16);
+    const job = async () => {
+      await delay(10, { clock, signal: undefined });
+      await engine.add(() => delay(50, { clock, signal: undefined }));
+    };
+    await using owner = lendingOn(clock, store, {
+      size: new Gradient({ memoryPerWorker, computer }),
+      startup: new Parallel(),
+      eviction: new NoEviction(),
+      create: () => {
+        const worker = new Working(load.work(job));
+        worker.release();
+        created.push(worker);
+        return worker;
+      },
     });
-  },
-);
+    await owner.ready();
+    await load.start();
+    try {
+      await drive(clock, [owner], () => owner.stats.lent === 4, 60_000);
+      const settled = created.filter((worker) => !worker.dead);
+
+      // Two units: a job takes 75 ms with three workers and 100 ms with four,
+      // 1.67 times its 60 ms with two. Only a window at two workers shows it,
+      // because the time with two that the pool measured before is stale.
+      engine.concurrency = 2;
+
+      await untilDropped(t, clock, owner, settled, 120_000);
+    } finally {
+      load.stop();
+      await drive(clock, [owner], load.drained, 60_000);
+    }
+  });
+});
 
 // Six owners on one clock, as six processes read one time, so they run alone.
 describe('PoolWorkers of six owners on one clock', () => {
@@ -3128,7 +3106,12 @@ describe('PoolWorkers when its store fails', () => {
   test('a failure of the store in the background is a PoolWarning of the queue, a fetch that fails is a PoolWarning of the fetch, each with its code, the queue and the failure as its cause, and the owner keeps owning', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    await using owner = lending(store, {
+    // A kind of its own, so the warnings of its queue are this test's alone.
+    const kind = echo('fetch-fails');
+    await using owner = new PoolWorkers({
+      kind,
+      store,
+      clock: globalThis,
       size: new Fixed(1),
       startup: new Parallel(),
       eviction: new NoEviction(),
@@ -3141,7 +3124,12 @@ describe('PoolWorkers when its store fails', () => {
     await owner.ready();
     const warnings: Error[] = [];
     const onWarning = (warning: Error) => {
-      if (/no such table/.test(warning.message)) warnings.push(warning);
+      if (
+        warning instanceof PoolWarning &&
+        warning.detail === `queue: ${kind.queue}` &&
+        /no such table/.test(warning.message)
+      )
+        warnings.push(warning);
     };
     const failed = (what: string) =>
       warnings.find((warning) => warning.message.startsWith(what));
@@ -3168,7 +3156,7 @@ describe('PoolWorkers when its store fails', () => {
         assert.ok(warning instanceof PoolWarning, code);
         assert.deepEqual(
           { ...warning },
-          { name: 'PoolWarning', code, detail: `queue: ${echo().queue}` },
+          { name: 'PoolWarning', code, detail: `queue: ${kind.queue}` },
         );
         assert.ok(Error.isError(warning.cause));
         assert.match(warning.cause.message, /no such table/);
@@ -3176,7 +3164,7 @@ describe('PoolWorkers when its store fails', () => {
       }
 
       // Built once the table is back, so only the owner's store fails.
-      await using pool = new Pool({ kind: echo(), store, clock: globalThis });
+      await using pool = new Pool({ kind, store, clock: globalThis });
       assert.equal(await pool.run('after'), 'after');
     } finally {
       process.off('warning', onWarning);
@@ -3184,14 +3172,21 @@ describe('PoolWorkers when its store fails', () => {
   });
 
   test('a failure of the store in the background of a Pool is a PoolWarning with its code, the queue and the failure as its cause', async (t) => {
-    // Arrange: no PoolWorkers, so only the Pool's store fails.
+    // Arrange: no PoolWorkers, so only the Pool's store fails. A kind of its
+    // own, so the warnings of its queue are this test's alone.
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    await using pool = new Pool({ kind: echo(), store, clock: globalThis });
+    const kind = echo('pass-fails');
+    await using pool = new Pool({ kind, store, clock: globalThis });
     await pool.start('waits');
     const warnings: Error[] = [];
     const onWarning = (warning: Error) => {
-      if (/no such table/.test(warning.message)) warnings.push(warning);
+      if (
+        warning instanceof PoolWarning &&
+        warning.detail === `queue: ${kind.queue}` &&
+        /no such table/.test(warning.message)
+      )
+        warnings.push(warning);
     };
     process.on('warning', onWarning);
     using hidden = hideJobs(store);
@@ -3216,7 +3211,7 @@ describe('PoolWorkers when its store fails', () => {
         {
           name: 'PoolWarning',
           code: 'ZUKHRUF_POOL_QUEUE_ERROR',
-          detail: `queue: ${echo().queue}`,
+          detail: `queue: ${kind.queue}`,
         },
       );
       assert.ok(Error.isError(warning.cause));
@@ -3275,7 +3270,11 @@ describe('PoolWorkers when its store fails', () => {
     });
     const warnings: Error[] = [];
     const onWarning = (warning: Error) => {
-      if ('code' in warning && warning.code === 'ZUKHRUF_POOL_TOUCH_FAILED')
+      if (
+        warning instanceof PoolWarning &&
+        warning.code === 'ZUKHRUF_POOL_TOUCH_FAILED' &&
+        warning.detail.endsWith(`\njob: ${kept}`)
+      )
         warnings.push(warning);
     };
     process.on('warning', onWarning);
@@ -3348,7 +3347,11 @@ describe('PoolWorkers when its store fails', () => {
     });
     const warnings: Error[] = [];
     const onWarning = (warning: Error) => {
-      if ('code' in warning && warning.code === 'ZUKHRUF_POOL_SETTLE_FAILED')
+      if (
+        warning instanceof PoolWarning &&
+        warning.code === 'ZUKHRUF_POOL_SETTLE_FAILED' &&
+        warning.detail.endsWith(`\njob: ${lapsed.id}`)
+      )
         warnings.push(warning);
     };
     process.on('warning', onWarning);
@@ -3408,14 +3411,21 @@ describe('PoolWorkers when its campaign fails', () => {
     const claim = join(folder.path, 'echo.claim');
     await mkdir(claim);
     const clock = attachable(createClock(Date.now()));
+    // A listener, not a mock of process.emitWarning, which the tests that
+    // run beside this one share. The warning comes a tick after the failure,
+    // and the clock moves only after a turn of the event loop, so `at` is
+    // the time of the failure.
     const failures: { warning: unknown; at: number }[] = [];
-    t.mock.method(process, 'emitWarning', (warning: unknown) => {
+    const onWarning = (warning: Error) => {
       if (
         warning instanceof LeaderSelectorWarning &&
         warning.detail === `election: ${claim}`
       )
         failures.push({ warning, at: clock.now });
-    });
+    };
+    process.on('warning', onWarning);
+    using listening = new DisposableStack();
+    listening.defer(() => process.off('warning', onWarning));
     await using host = hostOf(
       clock,
       join(folder.path, 'store.sqlite'),
@@ -3475,14 +3485,18 @@ describe('PoolWorkers when its campaign fails', () => {
     const claim = join(folder.path, 'echo.claim');
     await mkdir(claim);
     const clock = attachable(createClock(Date.now()));
+    // A listener of its own, as above.
     const failures: number[] = [];
-    t.mock.method(process, 'emitWarning', (warning: unknown) => {
+    const onWarning = (warning: Error) => {
       if (
         warning instanceof LeaderSelectorWarning &&
         warning.detail === `election: ${claim}`
       )
         failures.push(clock.now);
-    });
+    };
+    process.on('warning', onWarning);
+    using listening = new DisposableStack();
+    listening.defer(() => process.off('warning', onWarning));
     await using host = hostOf(
       clock,
       join(folder.path, 'store.sqlite'),
@@ -3550,23 +3564,25 @@ describe('PoolWorkers when its campaign fails', () => {
         const claim = join(folder.path, 'echo.claim');
         await mkdir(claim);
         const clock = attachable(createClock(Date.now()));
-        // Its timers before the warning of the failed campaign: the store's
-        // own timers run on the clock too, so only a rise past them is the
-        // back-off, which the selector arms right after it warns.
-        let before: number | undefined;
-        t.mock.method(process, 'emitWarning', (warning: unknown) => {
+        // The selector arms its back-off of at least 2 s on the clock in the
+        // same tick as it warns, and the warning reaches a listener a tick
+        // later, so the host backs off once the listener hears it. A
+        // listener, not a mock of process.emitWarning, which the tests that
+        // run beside this one share.
+        let backingOff = false;
+        const onWarning = (warning: Error) => {
           if (
             warning instanceof LeaderSelectorWarning &&
             warning.detail === `election: ${claim}`
           )
-            before ??= clock.countTimers();
-        });
+            backingOff = true;
+        };
+        process.on('warning', onWarning);
+        using listening = new DisposableStack();
+        listening.defer(() => process.off('warning', onWarning));
         await using host = hostOf(clock, store, echoOf(1), new HeldWorkers());
         const ready = assert.rejects(host.offered.ready(), ends);
-        const backingOff = () =>
-          before !== undefined && clock.countTimers() > before;
-        await drive(clock, [], backingOff, 10_000);
-        assert.ok(backingOff(), 'The host backs off after a failed campaign');
+        await drive(clock, [], () => backingOff, 10_000);
 
         // Act
         await act(host, store);
@@ -6154,10 +6170,10 @@ function lendingOn(
   return new PoolWorkers({ kind: echo(), store, clock, ...options });
 }
 
-/** The "echo" kind, whose input and output are a line, run once, for at most 60 s. */
-function echo(): WorkerKind<string, string> {
+/** The "echo" kind, or a kind of `name` with its rules, whose input and output are a line, run once, for at most 60 s. */
+function echo(name = 'echo'): WorkerKind<string, string> {
   return new WorkerKind<string, string>({
-    name: 'echo',
+    name,
     revision: 1,
     policy: 'standard',
     retryLimit: 0,

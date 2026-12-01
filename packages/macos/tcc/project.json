@@ -11,7 +11,7 @@
       "cache": false,
       "options": {
         "cwd": "{projectRoot}",
-        "command": "node --test --no-warnings --test-timeout=600000 --test-concurrency=1 \"src/**/*.prompt.spec.ts\""
+        "command": "node --test --no-warnings --test-timeout=600000 \"src/**/*.prompt.spec.ts\""
       }
     }
   }

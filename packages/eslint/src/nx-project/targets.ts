@@ -32,3 +32,41 @@ export function projectTargets(manifest: AstNode, filename: string): Target[] {
     return isType(target, 'JSONObjectExpression') ? [{ name, target }] : [];
   });
 }
+
+const RUN_COMMANDS = 'nx:run-commands';
+
+function isString(node: unknown): node is AstNode {
+  return isType(node, 'JSONLiteral') && typeof node['value'] === 'string';
+}
+
+/**
+ * The command lines of a target that `nx:run-commands` runs: the top-level
+ * `command`, `options.command`, and each entry of `options.commands`, a line
+ * or an object with a `command`. The options of another executor are its own.
+ */
+export function commandLines(target: AstNode): AstNode[] {
+  const keys = new Map(objectProperties(target));
+  const executor = keys.get('executor')?.['value'];
+  if (
+    executor !== undefined &&
+    !(isString(executor) && executor['value'] === RUN_COMMANDS)
+  ) {
+    return [];
+  }
+  const options = new Map(objectProperties(keys.get('options')?.['value']));
+  const commands = options.get('commands')?.['value'];
+  const entries: unknown[] =
+    isType(commands, 'JSONArrayExpression') &&
+    Array.isArray(commands['elements'])
+      ? commands['elements']
+      : [];
+  return [
+    keys.get('command')?.['value'],
+    options.get('command')?.['value'],
+    ...entries.map((entry) =>
+      isType(entry, 'JSONObjectExpression')
+        ? new Map(objectProperties(entry)).get('command')?.['value']
+        : entry,
+    ),
+  ].filter(isString);
+}

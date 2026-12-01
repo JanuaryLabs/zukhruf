@@ -4,7 +4,8 @@ import type { Rule } from 'eslint';
 
 import { type AstNode, isType } from '../authoring/ast.ts';
 import { objectProperties } from '../authoring/json-ast.ts';
-import { type Target, projectTargets } from './targets.ts';
+import { serialTestFlags } from './command-scripts.ts';
+import { type Target, commandLines, projectTargets } from './targets.ts';
 
 /** The target configurations of a `targetDefaults` value: one object or an array of them. */
 function targetEntries(value: unknown): unknown[] {
@@ -29,20 +30,27 @@ function targetDefaults(nxJson: AstNode): Target[] {
 
 /**
  * Nx runs a task whose target sets `"parallelism": false` with no other task
- * beside it, in the whole run, so the machine waits on that one task. Tests
- * that cannot share the machine fix the state they share instead (#6729).
+ * beside it, in the whole run, so the machine waits on that one task. A
+ * command that runs `node --test` with `--test-concurrency` or
+ * `--test-isolation=none` caps how many test files run at once in the same
+ * way; the test target that `@zukhruf/nx` infers owns how many files run at
+ * once (Node's default until #6828).
+ * Tests that cannot share the machine fix the state they share instead
+ * (#6729).
  */
 const rule: Rule.RuleModule = {
   meta: {
     type: 'problem',
     docs: {
       description:
-        'Disallow "parallelism": false on an Nx target: Nx runs nothing beside such a task',
+        'Disallow "parallelism": false on an Nx target, and node --test flags that cap how many test files run at once',
     },
     schema: [],
     messages: {
       serialTarget:
         'Target "{{target}}" sets "parallelism": false, so Nx runs no other task beside it and the whole run waits on it alone. Remove the key; a task that cannot share the machine fixes the state it shares instead (#6729).',
+      serialTestRun:
+        'Target "{{target}}" runs node --test with {{flag}}, which caps how many test files run at once. Remove the flag: every file runs at once by default, and a test that cannot share the machine fixes the state it shares instead (#6308).',
     },
   },
   create(context) {
@@ -60,16 +68,25 @@ const rule: Rule.RuleModule = {
           );
           const value = parallelism?.['value'];
           if (
-            parallelism === undefined ||
-            !isType(value, 'JSONLiteral') ||
-            value['value'] !== false
-          )
-            continue;
-          context.report({
-            node: parallelism,
-            messageId: 'serialTarget',
-            data: { target: name },
-          });
+            parallelism !== undefined &&
+            isType(value, 'JSONLiteral') &&
+            value['value'] === false
+          ) {
+            context.report({
+              node: parallelism,
+              messageId: 'serialTarget',
+              data: { target: name },
+            });
+          }
+          for (const line of commandLines(target)) {
+            for (const flag of serialTestFlags(String(line['value']))) {
+              context.report({
+                node: line,
+                messageId: 'serialTestRun',
+                data: { target: name, flag },
+              });
+            }
+          }
         }
       },
     };

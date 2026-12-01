@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
@@ -32,8 +31,8 @@ const runner = (returned: string) =>
   ].join('\n');
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('return-await', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('return-await', () => {
   test('base reports a promise returned without await inside an await using scope, and passes it awaited', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({

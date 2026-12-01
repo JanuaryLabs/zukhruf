@@ -23,7 +23,6 @@ const VALUE_FLAGS = new Set([
   '--test-reporter-destination',
   '--test-name-pattern',
   '--test-skip-pattern',
-  '--test-concurrency',
   '--test-timeout',
   '--watch-path',
   '--tsconfig',
@@ -81,6 +80,8 @@ function simpleCommands(line: string): string[][] {
 interface NodeRun {
   readonly test: boolean;
   readonly testTimeout: boolean;
+  /** `--test-concurrency` and `--test-isolation=none`, as written. */
+  readonly serialFlags: readonly string[];
   readonly conditions: readonly string[];
   readonly positionals: readonly string[];
 }
@@ -94,6 +95,7 @@ function nodeRun(words: string[]): NodeRun | undefined {
   const positionals: string[] = [];
   let test = false;
   let testTimeout = false;
+  const serialFlags: string[] = [];
   for (index++; index < words.length; index++) {
     const word = words[index] ?? '';
     if (word === '--test') {
@@ -109,6 +111,22 @@ function nodeRun(words: string[]): NodeRun | undefined {
     ) {
       testTimeout = true;
       if (word === '--test-timeout') index++;
+    } else if (
+      word === '--test-concurrency' ||
+      word.startsWith('--test-concurrency=')
+    ) {
+      if (word === '--test-concurrency') index++;
+      serialFlags.push(word);
+    } else if (
+      word === '--test-isolation' ||
+      word.startsWith('--test-isolation=')
+    ) {
+      if (word === '--test-isolation') index++;
+      const value =
+        word === '--test-isolation'
+          ? words[index]
+          : word.slice('--test-isolation='.length);
+      if (value === 'none') serialFlags.push('--test-isolation=none');
     } else if (VALUE_FLAGS.has(word)) {
       index++;
     } else if (!word.startsWith('-')) {
@@ -117,7 +135,7 @@ function nodeRun(words: string[]): NodeRun | undefined {
       if (!test) break;
     }
   }
-  return { test, testTimeout, conditions, positionals };
+  return { test, testTimeout, serialFlags, conditions, positionals };
 }
 
 function scriptsOf(run: NodeRun, cwd: string): Script[] {
@@ -153,5 +171,17 @@ export function runsTestsWithoutTimeout(line: string): boolean {
   return simpleCommands(line).some((words) => {
     const run = nodeRun(words);
     return run !== undefined && run.test && !run.testTimeout;
+  });
+}
+
+/**
+ * The flags of a `node --test` or `tsx --test` run in `line` that cap how
+ * many test files run at once: `--test-concurrency` with any value, and
+ * `--test-isolation=none`, which runs every file in the one process.
+ */
+export function serialTestFlags(line: string): string[] {
+  return simpleCommands(line).flatMap((words) => {
+    const run = nodeRun(words);
+    return run?.test ? run.serialFlags : [];
   });
 }

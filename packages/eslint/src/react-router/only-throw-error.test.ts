@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
@@ -40,8 +39,8 @@ const thrownAt = (findings: { ruleId: string | null; file: string }[]) =>
     .map(({ file }) => file);
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('only-throw-error', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('only-throw-error', () => {
   test('a react-router file may throw redirect(), replace() and data(), in a loader and in a helper', async () => {
     // Arrange: the helper sits outside any routes folder, as an auth gate does.
     await using workspace = await fixtureWorkspace({

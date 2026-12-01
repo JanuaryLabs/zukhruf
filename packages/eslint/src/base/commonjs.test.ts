@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
@@ -24,8 +23,8 @@ const requireAt = (findings: { ruleId: string | null; file: string }[]) =>
     .map(({ file }) => file);
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('commonjs', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('commonjs', () => {
   test('a CommonJS file (.cjs or .cts) may call require(), its only import form', async () => {
     // Arrange: an Electron Forge hook, which Forge loads with require().
     await using workspace = await fixtureWorkspace({

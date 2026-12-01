@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
@@ -30,8 +29,8 @@ const giveBack = [
 ].join('\n');
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('warning-code', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('warning-code', () => {
   test('base reports a process warning with no code in shipped code, tests and test helpers', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
@@ -13,8 +12,8 @@ const config = fixtureConfig(`{
 const RULE = 'zukhruf/no-nx-parallel-cap';
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('no-nx-parallel-cap', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('no-nx-parallel-cap', () => {
   test('an NX_PARALLEL below 100% in the env of a workflow, a job or a step is reported', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({

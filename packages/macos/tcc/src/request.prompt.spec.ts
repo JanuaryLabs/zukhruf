@@ -25,7 +25,7 @@ import {
 // These tests need a person at the Mac. Each one says the status that it
 // needs; `tccutil reset <service> <bundle id of the terminal app>` makes a
 // service not determined again.
-describe('a request that a person answers', { concurrency: false }, () => {
+describe('a request that a person answers', () => {
   void test.each([new SpeechRecognition(), new Bluetooth()], (service) =>
     test(`of ${service.constructor.name} shows the prompt, and the answer decides the status`, async (t) => {
       // Arrange

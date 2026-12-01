@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { relative } from 'node:path';
 import { describe, test } from 'node:test';
 
@@ -43,8 +42,8 @@ async function findings(
 }
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('one-test-runner', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('one-test-runner', () => {
   test('a node:test file in a Vitest project, by a vite.config that sets test or by a vitest.config, and a Vitest file in any other project, are reported', async () => {
     // Act
     const reported = await findings({

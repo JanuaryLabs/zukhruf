@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
@@ -56,8 +55,8 @@ function severities(config: unknown): Record<string, unknown> {
 }
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('strict', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('strict', () => {
   test('./shadcn-strict after the shadcn config turns on the six @shadcn/lint rules and no-data-slot-restyle at error', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({

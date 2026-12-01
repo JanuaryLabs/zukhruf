@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
 import { fixtureWorkspace } from './testing/fixture-workspace.ts';
@@ -27,8 +26,8 @@ const reactProjectConfig = [
 ].join('\n');
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('react', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('react', () => {
   test('./react lints a .tsx file on ESLint 10 with type information and reports a number that renders as text', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
 import {
@@ -16,8 +15,8 @@ const RULE: RuleUnderTest = {
 };
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('no-silent-catch', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('no-silent-catch', () => {
   test('a rejection callback that returns nothing on a promise made in the same expression is reported, in .catch and as the second argument of .then', async () => {
     // Act
     const lines = await reportedLines(RULE, 'src/cleanup.ts', [

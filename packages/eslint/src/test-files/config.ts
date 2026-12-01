@@ -7,6 +7,7 @@ import noGlobalTestMock from './no-global-test-mock.ts';
 import noOwnModuleMock from './no-own-module-mock.ts';
 import noOwnWaitLimit from './no-own-wait-limit.ts';
 import noProcessEnvWrite from './no-process-env-write.ts';
+import noSerialTests from './no-serial-tests.ts';
 import noShortTestTimeout from './no-short-test-timeout.ts';
 import noSleepPollLoop from './no-sleep-poll-loop.ts';
 import noTabularTest from './no-tabular-test.ts';
@@ -33,6 +34,7 @@ const testFileRules = {
   'one-test-runner': oneTestRunner,
   'prefer-each': preferEach,
   'no-tabular-test': noTabularTest,
+  'no-serial-tests': noSerialTests,
 };
 
 const rules = {
