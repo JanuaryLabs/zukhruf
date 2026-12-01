@@ -1,5 +1,7 @@
 # A failed call is the answer null
 
+Superseded in part on 2026-12-01 (#6809) for `PromptfooAssertion`. It is deleted; a `ScorerAssertion` gives each ratio its whole as the weight now, so the rule for `PromptfooAssertion` holds for it: an `afterEach` hook fits only scorers whose whole is 1 (structured [ADR 0018](./structured/0018-one-promptfoo-assertion-grades-a-scorer-as-a-grading-result-weighted-by-its-whole.md)).
+
 Status: Accepted 2026-11-08 by Ezz ("Approve both (Recommended)", backlog #3970), after he approved the design ("Approve (Recommended)") and its retry rule ("Final null (Recommended)"). The package part is built: `FailedCall` in `./promptfoo` (2026-11-08). The three places use it since 2026-11-08 (@zukhruf/evals 0.8.9): context-compiler ca784c1 (startup-credits' two providers) and offers-evals 4bce6cd (SOB's afterEach hook). The meaning of the answer null in `./classification` is in ADR 0006.
 
 ## Context

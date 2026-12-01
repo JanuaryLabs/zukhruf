@@ -39,7 +39,7 @@ export { RequiredKeyRecall } from './scorers/required-key-recall.ts';
 export { SchemaCompliance } from './scorers/schema-compliance.ts';
 export { ValidSchema } from './scorers/valid-schema.ts';
 export { Case } from './scoring/case.ts';
-export { ConfigCase } from './scoring/config-case.ts';
+export { ValueVarsCase } from './scoring/value-vars-case.ts';
 export { TextVarsCase } from './scoring/text-vars-case.ts';
 export { PerField } from './scoring/per-field.ts';
 export { FieldDiff } from './report/field-diff.ts';

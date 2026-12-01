@@ -13,7 +13,7 @@ import {
   type Verdict,
   decide,
 } from '../index.ts';
-import { ConfigCase, TreeWalk, ValueMatches } from '../structured/index.ts';
+import { TreeWalk, ValueMatches, ValueVarsCase } from '../structured/index.ts';
 
 const scorer = new ScorerSet(
   { recall: new Recall(new ValueMatches()) },
@@ -21,7 +21,7 @@ const scorer = new ScorerSet(
 );
 const scorecard = scorer.score(
   { a: 1 },
-  new ConfigCase().from({ expected: { a: 1 } }),
+  new ValueVarsCase().from({ expected: { a: 1 } }),
 );
 const paired = new PairedBootstrap({
   nResamples: 10,
@@ -102,7 +102,7 @@ test('a paired bootstrap names the run that gives no ratio of the name', () => {
   const precision = new ScorerSet(
     { precision: new Precision(new ValueMatches()) },
     { comparer: new TreeWalk() },
-  ).score({ a: 1 }, new ConfigCase().from({ expected: { a: 1 } }));
+  ).score({ a: 1 }, new ValueVarsCase().from({ expected: { a: 1 } }));
   const recallRun = new Run();
   const precisionRun = new Run();
   recallRun.add('t1', scorecard, 1);

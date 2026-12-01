@@ -3,12 +3,12 @@ import { test } from 'node:test';
 
 import { PrecisionRecallForm, SampleAveraged, ScorerSet } from '../../index.ts';
 import {
-  ConfigCase,
   JsonSchema,
   JsonValue,
   TextVarsCase,
   TokenF1,
   TreeWalk,
+  ValueVarsCase,
 } from '../index.ts';
 
 const schema = { type: 'object' };
@@ -27,7 +27,7 @@ test('TokenF1 gives the token F1 of a leaf with the arithmetic of token_f1: 2·p
 
   const scorecard = scorer.score(
     { a: 'x b c d e' },
-    new ConfigCase({
+    new ValueVarsCase({
       schema: new JsonSchema(JsonValue.from(schema), { draft: '7' }),
     }).from({ expected: { a: 'X' } }),
   );
@@ -44,7 +44,7 @@ test('TokenF1 gives by default the token F1 in the counts form of scikit-learn: 
 
   const scorecard = scorer.score(
     { a: 'x b c d e' },
-    new ConfigCase({
+    new ValueVarsCase({
       schema: new JsonSchema(JsonValue.from(schema), { draft: '7' }),
     }).from({ expected: { a: 'X' } }),
   );
@@ -62,7 +62,7 @@ test("TokenF1 gives the sum of the token F1 of each expected leaf over the expec
 
   const scorecard = scorer.score(
     { a: 'caf', b: 'é', c: 'x', d: 'y' },
-    new ConfigCase({
+    new ValueVarsCase({
       schema: new JsonSchema(JsonValue.from(schema), { draft: '7' }),
     }).from({ expected: { a: 'café', b: 'éthe', c: 'x' } }),
   );
@@ -112,7 +112,7 @@ test('an expected value that has no leaf gives a ratio with the whole 0, which S
 
   const scorecard = scorer.score(
     { a: 'x' },
-    new ConfigCase({
+    new ValueVarsCase({
       schema: new JsonSchema(JsonValue.from(schema), { draft: '7' }),
     }).from({ expected: { offers: [] } }),
   );
@@ -137,7 +137,7 @@ test('TokenF1 gives the whenNoWords of its caller for a leaf where neither value
 
   const scorecard = scorer.score(
     { a: '!', b: 'y' },
-    new ConfigCase({
+    new ValueVarsCase({
       schema: new JsonSchema(JsonValue.from(schema), { draft: '7' }),
     }).from({ expected: { a: 'The', b: 'y' } }),
   );
@@ -163,19 +163,19 @@ test('TokenF1 reads a path that the actual value does not have as the absentAs o
   const scorecards = [
     scorer.score(
       { b: 'z' },
-      new ConfigCase({
+      new ValueVarsCase({
         schema: new JsonSchema(JsonValue.from(schema), { draft: '7' }),
       }).from({ expected: { a: 'x y', b: 'z' } }),
     ),
     scorer.score(
       { a: null },
-      new ConfigCase({
+      new ValueVarsCase({
         schema: new JsonSchema(JsonValue.from(schema), { draft: '7' }),
       }).from({ expected: { a: null } }),
     ),
     scorer.score(
       { a: null },
-      new ConfigCase({
+      new ValueVarsCase({
         schema: new JsonSchema(JsonValue.from(schema), { draft: '7' }),
       }).from({ expected: { a: 'null' } }),
     ),

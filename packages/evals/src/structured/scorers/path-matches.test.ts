@@ -3,11 +3,11 @@ import { test } from 'node:test';
 
 import { Precision, Recall, ScorerSet } from '../../index.ts';
 import {
-  ConfigCase,
   JsonSchema,
   JsonValue,
   PathMatches,
   TreeWalk,
+  ValueVarsCase,
 } from '../index.ts';
 
 test('Recall and Precision of PathMatches count the leaf paths that both values have, whatever their values, of the expected paths and of the actual paths; a path that only one value has is no hit', () => {
@@ -18,7 +18,7 @@ test('Recall and Precision of PathMatches count the leaf paths that both values 
     },
     { comparer: new TreeWalk() },
   );
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({ type: 'object' }), { draft: '7' }),
   }).from({ expected: { a: 1, b: { c: 2 }, d: [3] } });
 

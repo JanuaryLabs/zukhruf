@@ -1,5 +1,7 @@
 # A scorer assertion reaches promptfoo as a file reference to a function of its assertion module
 
+Superseded in part on 2026-12-01 (#6809) for the function of a scorer assertion and for `PromptfooAssertion`. The module gives `grade(metric)` of each scorer assertion, a GradingResult in place of a number, and `grade(name)` of a `BreakdownAssertion`; `assert` gives no `metric`; `PromptfooAssertion` is deleted ([ADR 0018](./0018-one-promptfoo-assertion-grades-a-scorer-as-a-grading-result-weighted-by-its-whole.md)). The file reference to a function of the module stays.
+
 Status: Accepted 2026-11-07 by Ezz (backlog #3905). It amends [ADR 0007](0007-a-metric-assertion-is-a-promptfoo-assertion-object-in-a-typescript-config.md): the assertion object with a function `value` goes out of the config. A TypeScript config and one assertion for each scorer stay.
 
 ## Context

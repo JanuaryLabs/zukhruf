@@ -7,30 +7,35 @@ import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
 import { Ratio, Recall, ScorerSet } from '../index.ts';
 import {
-  ConfigCase,
   ParseSuccess,
   TreeWalk,
   ValueMatches,
+  ValueVarsCase,
 } from '../structured/index.ts';
 import { FailedCall } from './index.ts';
 
 // Runs promptfoo eval in a folder on two cases: a provider of the consumer's
 // own answers case a, and its call of case b fails, so it answers
-// FailedCall's response. A PromptfooAssertion scores the recall.
+// FailedCall's response. A ScorerAssertion scores the recall.
 async function evaluate(signal: AbortSignal): Promise<EvaluateSummaryV3> {
   const source = (path: string) => new URL(path, import.meta.url).href;
   await using folder = await PromptfooFolder.create({
     environment: process.env,
     files: {
       'package.json': '{"type":"module"}',
-      'assertion.ts': `import { Recall, ScorerSet } from '${source('../index.ts')}';
-import { ConfigCase, TreeWalk, ValueMatches } from '${source('../structured/index.ts')}';
-import { PromptfooAssertion } from '${source('./index.ts')}';
+      'assertion.ts': `import { Recall } from '${source('../index.ts')}';
+import { ValueVarsCase, TreeWalk, ValueMatches } from '${source('../structured/index.ts')}';
+import { AssertionModule, ScorerAssertion } from '${source('./index.ts')}';
 
-export default new PromptfooAssertion(
-  new ScorerSet({ recall: new Recall(new ValueMatches()) }, { comparer: new TreeWalk() }),
-  new ConfigCase(),
-).grade;
+export const module = new AssertionModule(import.meta.url, {
+  recall: new ScorerAssertion(new Recall(new ValueMatches()), {
+    weight: 1,
+    threshold: 0,
+    comparer: new TreeWalk(),
+    cases: new ValueVarsCase(),
+  }),
+});
+export default module.functions;
 `,
       'provider.ts': `import { FailedCall } from '${source('./index.ts')}';
 
@@ -45,18 +50,15 @@ export default class {
   }
 }
 `,
-      'promptfooconfig.ts': `const recall = (expected: unknown) => ({
-  type: 'javascript' as const,
-  value: 'file://assertion.ts',
-  config: { expected },
-});
+      'promptfooconfig.ts': `import { module } from './assertion.ts';
 
 export default {
   prompts: ['{{q}}'],
   providers: ['file://provider.ts'],
+  defaultTest: { assert: module.assert('recall') },
   tests: [
-    { vars: { q: 'a' }, assert: [recall({ a: 1, b: 2 })] },
-    { vars: { q: 'b' }, assert: [recall({ a: 1 })] },
+    { vars: { q: 'a', expected: { a: 1, b: 2 } } },
+    { vars: { q: 'b', expected: { a: 1 } } },
   ],
 };
 `,
@@ -107,7 +109,7 @@ test('./structured reads the answer null as an unparsed answer: no parse, and no
 
   const scorecard = scorer.score(
     FailedCall.answer,
-    new ConfigCase().from({ expected: { a: 1 } }),
+    new ValueVarsCase().from({ expected: { a: 1 } }),
   );
 
   assert.deepEqual(

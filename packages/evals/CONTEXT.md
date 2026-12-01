@@ -35,7 +35,7 @@ _Avoid_: test row, sample (runner words)
 How much one case counts in a weighted average. A case weighs what its test gives, else 1.
 
 **Case reader**:
-A rule that reads a case from the plain object that a runner holds for one test, such as the vars of a test or the config of an assertion.
+A rule that reads a case from the plain object that a runner holds for one test, such as the vars of a test.
 
 **Comparer**:
 The rule of a family that compares an answer with its case and gives the input of the scorers: `TreeWalk` in `./structured`, `LabelComparer` in `./classification`. A comparer works once for each answer, and each scorer reads its result.

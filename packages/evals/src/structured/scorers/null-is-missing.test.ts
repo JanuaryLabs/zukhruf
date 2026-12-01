@@ -9,7 +9,6 @@ import {
   ByPosition,
   Case,
   ComparisonSpec,
-  ConfigCase,
   FieldDiff,
   FieldErrors,
   JsonSchema,
@@ -19,6 +18,7 @@ import {
   TreeWalk,
   TypePrecision,
   ValueMatches,
+  ValueVarsCase,
 } from '../index.ts';
 
 test('with nullIsMissing, PathMatches and ValueMatches read a null as no value on both sides, as the table of the README counts; without it a null is a value', () => {
@@ -34,7 +34,7 @@ test('with nullIsMissing, PathMatches and ValueMatches read a null as no value o
     );
   // same value, another value, no actual value, no expected value, neither.
   const actual = { same: 1, other: 2, gone: null, extra: 3, none: null };
-  const testCase = new ConfigCase().from({
+  const testCase = new ValueVarsCase().from({
     expected: { same: 1, other: 1, gone: 4, extra: null, none: null },
   });
 
@@ -70,7 +70,7 @@ test('with nullIsMissing, TokenF1 leaves out an expected null and reads an actua
       },
       { comparer: new TreeWalk(new ComparisonSpec({ nullIsMissing })) },
     );
-  const testCase = new ConfigCase({ schema }).from({
+  const testCase = new ValueVarsCase({ schema }).from({
     expected: { a: 'x', b: null },
   });
 
@@ -84,7 +84,7 @@ test('with nullIsMissing, TokenF1 leaves out an expected null and reads an actua
 });
 
 test('with nullIsMissing, AllMatched passes an expected null that the actual item does not have, as a support offer has no value; without it the null is a leaf that the actual item lacks', () => {
-  const testCase = new ConfigCase().from({
+  const testCase = new ValueVarsCase().from({
     expected: { offers: [{ kind: 'support', value: null }] },
   });
   const actual = { offers: [{ kind: 'support' }] };
@@ -117,7 +117,7 @@ test('with nullIsMissing, AllMatched passes an actual null where the expected ke
     { perfect: new AllMatched() },
     { comparer: new TreeWalk(new ComparisonSpec({ nullIsMissing: true })) },
   );
-  const testCase = new ConfigCase().from({ expected: { a: 5 } });
+  const testCase = new ValueVarsCase().from({ expected: { a: 5 } });
 
   const extraNull = allMatched.score({ a: 5, b: null }, testCase);
   const nullForValue = allMatched.score({ a: null }, testCase);
@@ -167,7 +167,7 @@ void test.each(
       const actual = {
         offers: [{ kind: 'discount', percent: null, value: null }],
       };
-      const testCase = new ConfigCase().from({
+      const testCase = new ValueVarsCase().from({
         expected: {
           offers: [
             { kind: 'support', percent: null, value: null },
@@ -294,7 +294,7 @@ void test.each(
       const [xs] = walk
         .compare(
           { xs: actual },
-          new ConfigCase().from({ expected: { xs: expected } }),
+          new ValueVarsCase().from({ expected: { xs: expected } }),
         )
         .arrays();
 

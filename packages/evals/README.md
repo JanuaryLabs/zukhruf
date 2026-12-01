@@ -20,7 +20,7 @@ The answers of evals have different shapes: a structured record, a label, a rank
 
 A subpath imports only the core. It never imports another subpath.
 
-The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Run`, `RunLog`, `RunPair` and `PairedBootstrap`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion`. The families are `./structured`, `./classification` and `./ranking`.
+The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Run`, `RunLog`, `RunPair` and `PairedBootstrap`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion` and `BreakdownAssertion`. The families are `./structured`, `./classification` and `./ranking`.
 
 ## Score one answer
 
@@ -253,7 +253,7 @@ The design does not resample clustered tests, such as many questions about one p
 
 ## Compare structured values
 
-`./structured` compares a structured value with the value that a person labelled: one walk pairs the leaves of the two values, the alignment of each array is a Strategy (by position, or by best match with the Hungarian algorithm), and each scorer gives a ratio for one record. SOB's evaluate.py is a configuration of the same scorers. [docs/structured.md](docs/structured.md) shows the whole API: `ComparisonSpec`, `TreeWalk`, `Comparison`, `PathMatches`, `ValueMatches`, `PartialCreditMatches`, `ItemMatches`, `TokenF1`, `TypePrecision`, `RequiredKeyRecall`, the gates, `PerField`, `JsonSchema`, `ConfigCase` and `TextVarsCase`. Its decisions are the ADRs in [docs/adr/structured](docs/adr/structured), from the time when it was `@zukhruf/structured-eval`.
+`./structured` compares a structured value with the value that a person labelled: one walk pairs the leaves of the two values, the alignment of each array is a Strategy (by position, or by best match with the Hungarian algorithm), and each scorer gives a ratio for one record. SOB's evaluate.py is a configuration of the same scorers. [docs/structured.md](docs/structured.md) shows the whole API: `ComparisonSpec`, `TreeWalk`, `Comparison`, `PathMatches`, `ValueMatches`, `PartialCreditMatches`, `ItemMatches`, `TokenF1`, `TypePrecision`, `RequiredKeyRecall`, the gates, `PerField`, `JsonSchema`, `ValueVarsCase` and `TextVarsCase`. Its decisions are the ADRs in [docs/adr/structured](docs/adr/structured), from the time when it was `@zukhruf/structured-eval`.
 
 It needs two optional peers: `npm install @zukhruf/evals @cfworker/json-schema munkres`.
 
@@ -265,7 +265,7 @@ It needs no peer: `npm install @zukhruf/evals`. Its sums are `sum` and `mean` of
 
 ### For each answer
 
-A case holds the expected labels and the weight: `new LabelCase({ expected, weight })`. `expected` is a label or a list of labels. `LabelVarsCase` reads `vars.expected` and `vars.weight` of a test (a test without a weight weighs 1). `LabelConfigCase` reads `config.expected` of an assertion, with the weight 1.
+A case holds the expected labels and the weight: `new LabelCase({ expected, weight })`. `expected` is a label or a list of labels. `LabelVarsCase` reads `vars.expected` and `vars.weight` of a test (a test without a weight weighs 1).
 
 `new LabelComparer({ labels })` reads the actual labels of an answer and gives a `LabelComparison`. `labels` is the class set (see [The class set](#the-class-set)), and each comparison holds it. The comparer reads a label or a list of labels as they are. It reads text in this order:
 
@@ -429,13 +429,13 @@ With promptfoo, one test is one query: `vars.expected` holds its qrels, and the 
 
 ## Use it with promptfoo
 
-`ScorerAssertion` is in `./promptfoo`. It takes the comparer and the case reader of a family. The sample below scores labels. [docs/structured.md](docs/structured.md) has a structured sample.
+`ScorerAssertion` and `BreakdownAssertion` are in `./promptfoo`. Each takes the comparer and the case reader of a family, and reads the case from the vars of the test. The sample below scores labels. [docs/structured.md](docs/structured.md) has a structured sample.
 
-`PromptfooAssertion` adapts a scorer set to a per-row assertion. Each ratio becomes a named score with its whole as the weight, as the scorer gave it, so the column header shows the same ratio of sums as `Totals` of cases of weight 1. The weight of the case is not in the stored weight: `Run` applies it once (ADR 0009). It reads the case from the config of the assertion.
+`ScorerAssertion` holds one scorer with its `weight` (how much it counts in the score of the test) and its `threshold` (when it passes). Both numbers are required. It grades a row as a promptfoo GradingResult: the value of the ratio is the score of the row and its named score, and the whole of the ratio is the weight of the named score. promptfoo adds a named score over the rows as the sum of value × weight over the sum of the weights, so the column header shows the ratio of sums, the same as `Totals` of cases of weight 1. A `SampleAveraged` scorer has the whole 1, so its column shows the mean of the rows. The row passes when the value reaches the threshold. The weight of the case is not in the stored weight: `Run` applies it once (ADR 0009). structured ADR 0018 gives the reasons.
 
-`ScorerAssertion` holds one scorer with its `weight` (how much it counts in the score of the test) and its `threshold` (when it passes). Both numbers are required. It reads the case from the vars of the test.
+`BreakdownAssertion` holds a `Grouped` scorer, such as `PerField` or `PerClass`. It gives one named score for each group, under the label `<group> <name>`, with the whole of the group as the weight. A breakdown is not a score of its own: it has no weight and no threshold, its assertion has the weight 0, and it passes, so it changes neither the score nor the pass of the test.
 
-promptfoo stores the config of a run as JSON, and `--resume` and `--retry-errors` build the run from that stored config. A function does not survive JSON, so a config holds no scorer assertion. An `AssertionModule` holds the scorer assertions by name, in a module that promptfoo loads. Its `assert(...names)` gives JSON assertions whose `value` is the file reference `file://<module>:<name>`. promptfoo loads the function from the default export of the module when it grades, on the first run and on a resumed run (structured ADR 0013 in docs/adr/structured).
+promptfoo stores the config of a run as JSON, and `--resume` and `--retry-errors` build the run from that stored config. A function does not survive JSON, so a config holds no scorer assertion. An `AssertionModule` holds the assertions by name, in a module that promptfoo loads. Its `assert(...names)` gives JSON assertions whose `value` is the file reference `file://<module>:<name>`. promptfoo loads the function from the default export of the module when it grades, on the first run and on a resumed run (structured ADR 0013 in docs/adr/structured).
 
 ```ts
 // page-kinds/scorers.ts: the module that promptfoo loads
@@ -479,7 +479,7 @@ export default {
 } satisfies UnifiedConfig;
 ```
 
-The name is the promptfoo `metric`, unless the scorer assertion gives its own `metric`. A name that the module does not hold is a compile error. promptfoo shows the mean of each `metric` over the tests. A `ScorerAssertion` gives one value for one test, so a micro average needs `PromptfooAssertion`, whose ratios keep their wholes.
+The name is the named score of a scorer assertion, unless the scorer assertion gives its own `metric`. A name that the module does not hold is a compile error. The JSON assertion has no promptfoo `metric`: promptfoo replaces the named score of an assertion's `metric` with the score of the assertion times its weight, and the whole of the ratio would be lost.
 
 ### A failed call
 
@@ -522,7 +522,7 @@ export async function afterEach({
 }
 ```
 
-A hook cannot write `namedScoreWeights`, so promptfoo gives each score of the hook the weight 1. Use the hook only with scorer assertions whose metrics weigh 1, as in SOB. A `PromptfooAssertion` gives each ratio its whole as the weight, so it needs the first form. `PromptfooSamples` reads such a result as a failed sample, the answer null with the error of the result, and weighs each of its scores 1, as promptfoo does; after `--retry-errors`, the row of the retried call takes its place.
+A hook cannot write `namedScoreWeights`, so promptfoo gives each score of the hook the weight 1. Use the hook only with scorers whose whole is 1, such as a `SampleAveraged` scorer or a gate, as in SOB. A scorer with other wholes, and a breakdown, need the first form. `PromptfooSamples` reads such a result as a failed sample, the answer null with the error of the result, and weighs each of its scores 1, as promptfoo does; after `--retry-errors`, the row of the retried call takes its place.
 
 A failure of the run, such as a 401, is not a failed call: each call would fail. Throw it. The result then stays an error result, and `promptfoo retry <evalId>` runs it again.
 
@@ -547,7 +547,7 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `Error`               | `totals.get(name)` gets a name that no scorecard gave.                                                                                                                                                                                                                      |
 | `Error`               | `bootstrap.interval` gets a name that a scorecard does not give.                                                                                                                                                                                                            |
 | `Error`               | `paired.verdict` gets a name that no scorecard of the baseline run or of the change run gives.                                                                                                                                                                              |
-| `Error`               | `LabelVarsCase` or `LabelConfigCase` reads an expected value that is not a label or a list of labels. `LabelVarsCase` reads a `vars.weight` that is not a number.                                                                                                           |
+| `Error`               | `LabelVarsCase` reads an expected value that is not a label or a list of labels. `LabelVarsCase` reads a `vars.weight` that is not a number.                                                                                                                                |
 | `TypeError`           | `BrierScore` without a `positiveLabel` sorts the labels of an answer, and they mix a number and a string, which scikit-learn refuses.                                                                                                                                       |
 | `TypeError`           | `LabelComparer` gets an actual answer that is not a label, a list of labels or text, such as a `Map` or a `Set`.                                                                                                                                                            |
 | `TypeError`           | `ProbabilityComparer` gets an actual answer that is not a `Map`, a plain object or the JSON text of an object.                                                                                                                                                              |
@@ -571,7 +571,8 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `average`, `zeroDivision`, `beta`                                                                               | scikit-learn: `average=`, `zero_division=`, `beta=`                                                                                                                                                                                                                |
 | `NormalizedDcg`, `RankedMatches` with `Recall` and `Precision`, `AveragePrecision`, `ReciprocalRank`, `HitRate` | trec_eval and pytrec_eval: `ndcg_cut`, `recall`, `P`, `map_cut` and `map`, `recip_rank`, `success`; ranx: `ndcg@k`, `recall@k`, `precision@k`, `map@k`, `mrr@k`, `hit_rate@k`; ir_measures: `nDCG@k`, `R@k`, `P@k`, `AP@k`, `RR@k`, `Success@k`; MTEB: `HitRate@k` |
 | Qrels, a ranked list of `{ id, score }`                                                                         | trec_eval: the qrels file and the run file; pytrec_eval: the `qrel` and `run` dicts                                                                                                                                                                                |
-| `ScorerAssertion`: `metric`, `weight`, `threshold`                                                              | promptfoo: the fields of an assertion                                                                                                                                                                                                                              |
+| `ScorerAssertion`: `weight`, `threshold`; the named score with the whole as its weight                          | promptfoo: the weight and threshold of an assertion; `namedScores` and `namedScoreWeights` of a GradingResult; DeepEval: a metric's `threshold`                                                                                                                    |
+| `BreakdownAssertion`: a named score for each group                                                              | Inspect AI: the `grouped` metric                                                                                                                                                                                                                                   |
 | `AssertionModule`: `file://<module>:<name>`                                                                     | promptfoo: a `javascript` assertion whose `value` is a file reference                                                                                                                                                                                              |
 | Optional peers of a subpath                                                                                     | torchmetrics extras, such as `torchmetrics[text]`                                                                                                                                                                                                                  |
 
@@ -860,26 +861,14 @@ export class UnscoredAnswerError extends Error {
   }[];
 }
 
-/** The part of promptfoo's GradingResult that the assertion gives. */
+/** The part of promptfoo's GradingResult that an assertion gives. */
 export type GradingResult = {
   readonly pass: boolean;
   readonly score: number;
   readonly reason: string;
-  readonly namedScores?: Readonly<Record<string, number>>;
-  readonly namedScoreWeights?: Readonly<Record<string, number>>;
-  readonly componentResults?: readonly GradingResult[];
+  readonly namedScores: Readonly<Record<string, number>>;
+  readonly namedScoreWeights: Readonly<Record<string, number>>;
 };
-/** The part of the context that promptfoo gives a javascript assertion: the config of the assertion holds the case. */
-export type AssertionContext = {
-  readonly config?: Readonly<Record<string, unknown>>;
-};
-export class PromptfooAssertion<Case extends Weighted> {
-  constructor(scorer: ScorecardScorer<Case>, cases: CaseReader<Case>);
-  readonly grade: (
-    output: unknown,
-    context: { config?: Readonly<Record<string, unknown>> },
-  ) => GradingResult;
-}
 /** One scorer with its weight and threshold. It is not a promptfoo assertion: an AssertionModule gives it to promptfoo. */
 export class ScorerAssertion<Case extends Weighted, Input> {
   constructor(
@@ -895,35 +884,49 @@ export class ScorerAssertion<Case extends Weighted, Input> {
   readonly metric: string | undefined;
   readonly weight: number;
   readonly threshold: number;
-  readonly value: (
-    output: string,
-    context: { vars: Readonly<Record<string, unknown>> },
-  ) => number;
+  /** The value of the ratio as the score and the named score metric, the whole as its weight; pass = value >= threshold. */
+  grade(
+    metric: string,
+  ): (output: unknown, context: VarsContext) => GradingResult;
 }
-/** A promptfoo javascript assertion that holds only JSON. */
-export type FileAssertion = {
-  readonly type: 'javascript';
-  readonly metric: string;
-  readonly weight: number;
-  readonly threshold: number;
-  readonly value: string; // file://<module>:<name>
-};
+/** A Grouped scorer: one named score for each group, weighted by its whole; no weight, no threshold, and it passes. */
+export class BreakdownAssertion<Case extends Weighted, Input> {
+  constructor(
+    grouped: Grouped<Input, unknown>,
+    options: { comparer: Comparer<Case, Input>; cases: CaseReader<Case> },
+  );
+  /** Labels each group `${group} ${label}`. */
+  grade(
+    label: string,
+  ): (output: unknown, context: VarsContext) => GradingResult;
+}
+/** A promptfoo javascript assertion that holds only JSON, with no metric. A breakdown has the weight 0 and no threshold. */
+export type FileAssertion =
+  | {
+      readonly type: 'javascript';
+      readonly weight: number;
+      readonly threshold: number;
+      readonly value: string; // file://<module>:<name>
+    }
+  | {
+      readonly type: 'javascript';
+      readonly weight: 0;
+      readonly value: string; // file://<module>:<name>
+    };
 /** The vars of the test that promptfoo gives a javascript assertion of a shared defaultTest. */
 export type VarsContext = {
   readonly vars: Readonly<Record<string, unknown>>;
 };
-/** What an assertion module needs of an assertion. A ScorerAssertion is one. */
-export type ModuleAssertion = {
-  readonly metric?: string | undefined;
-  readonly weight: number;
-  readonly threshold: number;
-  readonly value: (output: string, context: VarsContext) => number;
-};
-/** The module that promptfoo loads the function of each scorer assertion from (structured ADR 0013 in docs/adr/structured). */
+/** An assertion of an assertion module: a scorer or a breakdown. */
+export type ModuleAssertion =
+  ScorerAssertion<Weighted, unknown> | BreakdownAssertion<Weighted, unknown>;
+/** The module that promptfoo loads the function of each assertion from (structured ADR 0013 in docs/adr/structured). */
 export class AssertionModule<Name extends string> {
   constructor(url: string, assertions: Readonly<Record<Name, ModuleAssertion>>);
-  /** The default export of the module: the value function of each name. */
-  readonly functions: Readonly<Record<string, ModuleAssertion['value']>>;
+  /** The default export of the module: the grade of each name, under the scorer's metric or the name. */
+  readonly functions: Readonly<
+    Record<string, (output: unknown, context: VarsContext) => GradingResult>
+  >;
   assert(...names: Name[]): FileAssertion[];
 }
 /** A model call that failed for its one test, also after its retries: the answer null (ADR 0005). */
@@ -954,8 +957,6 @@ export class LabelCase implements Weighted {
 }
 /** Reads `vars.expected` (a label or a list of labels) and `vars.weight` (1 when none). */
 export class LabelVarsCase implements CaseReader<LabelCase> {}
-/** Reads `config.expected`, with the weight 1. */
-export class LabelConfigCase implements CaseReader<LabelCase> {}
 
 export class LabelComparison {
   constructor(sides: {
@@ -1142,10 +1143,10 @@ The package was built in two items: mutex #3888 (the core, `./promptfoo` and the
 **Decisions**
 
 - [ADR 0001: one package, with a subpath for each shape of answer](docs/adr/0001-one-package-with-a-subpath-for-each-shape-of-answer.md)
-- [ADR 0002: the core is generic over the answer](docs/adr/0002-the-core-is-generic-over-the-answer.md)
+- [ADR 0002: the core is generic over the answer](docs/adr/0002-the-core-is-generic-over-the-answer.md) (superseded in part by structured ADR 0018)
 - [ADR 0003: classification follows scikit-learn, from the counts of each class](docs/adr/0003-classification-follows-scikit-learn-from-the-counts-of-each-class.md)
 - [ADR 0004: two runs are compared by a paired bootstrap over their tests](docs/adr/0004-two-runs-are-compared-by-a-paired-bootstrap-over-their-tests.md)
-- [ADR 0005: a failed call is the answer null](docs/adr/0005-a-failed-call-is-the-answer-null.md)
+- [ADR 0005: a failed call is the answer null](docs/adr/0005-a-failed-call-is-the-answer-null.md) (superseded in part by structured ADR 0018)
 - [ADR 0006: classification counts only the classes that the caller gives](docs/adr/0006-classification-counts-only-the-classes-that-the-caller-gives.md)
 - [ADR 0007: a run log keeps each answer of a run with its case, scorecard, metadata, usage and latency](docs/adr/0007-a-run-log-keeps-each-answer-of-a-run-with-its-case-scorecard-metadata-usage-and-latency.md)
 - [ADR 0008: primitives are data in the core, and the renderers of `./report` visit them](docs/adr/0008-primitives-are-data-in-the-core-and-the-renderers-of-report-visit-them.md) (superseded in part by ADR 0011)

@@ -13,7 +13,6 @@ import {
   ByBestMatch,
   ByPosition,
   ComparisonSpec,
-  ConfigCase,
   ItemMatches,
   JsonSchema,
   JsonValue,
@@ -25,6 +24,7 @@ import {
   TreeWalk,
   TypePrecision,
   ValueMatches,
+  ValueVarsCase,
 } from '../index.ts';
 
 // The alignment cases of the records engine (record-scorer.test.ts), ported to
@@ -39,7 +39,7 @@ test('an array that the spec does not name pairs by position, as ByPosition does
     )
       .score(
         { xs: ['b', 'a'] },
-        new ConfigCase({
+        new ValueVarsCase({
           schema: new JsonSchema(JsonValue.from({}), { draft: '7' }),
         }).from({ expected: { xs: ['a', 'b'] } }),
       )
@@ -80,7 +80,7 @@ test('ByBestMatch pairs a reordered list item by item, so each value and each it
       comparer: new TreeWalk(spec),
     }).score(
       { offers: expected.offers.toReversed() },
-      new ConfigCase({
+      new ValueVarsCase({
         schema: new JsonSchema(JsonValue.from({}), { draft: '7' }),
       }).from({ expected: expected }),
     );
@@ -131,7 +131,7 @@ test('ByBestMatch takes the pairing with the most agreeing leaves, where pairing
         { f1: 1, f2: 1, f3: 9, f4: 9, f5: 9 },
       ],
     },
-    new ConfigCase({
+    new ValueVarsCase({
       schema: new JsonSchema(JsonValue.from({}), { draft: '7' }),
     }).from({ expected: expected }),
   );
@@ -165,7 +165,7 @@ test('a match gets the actual item first and the expected item second, as JSON d
       ),
     },
   );
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({}), { draft: '7' }),
   }).from({ expected: { xs: [{ ref: 1, v: 'a' }] } });
 
@@ -207,7 +207,7 @@ test('without a match, ByBestMatch leaves items that agree on nothing unpaired',
 
   const scorecard = scorer.score(
     { xs: [{ v: 'b' }, { v: 'c' }] },
-    new ConfigCase({
+    new ValueVarsCase({
       schema: new JsonSchema(JsonValue.from({}), { draft: '7' }),
     }).from({ expected: { xs: [{ v: 'a' }] } }),
   );
@@ -239,7 +239,7 @@ test('ItemMatches adds the items of every array: an expected item without a pair
 
   const scorecard = scorer.score(
     { tags: [{ name: 'a' }], notes: [], extra: ['x'] },
-    new ConfigCase({
+    new ValueVarsCase({
       schema: new JsonSchema(JsonValue.from({}), { draft: '7' }),
     }).from({ expected: { tags: [{ name: 'a' }], notes: [{}, {}] } }),
   );
@@ -266,7 +266,7 @@ test('Precision, Recall and F1 of ItemMatches count the paired items of the actu
       comparer: new TreeWalk(spec),
     }).score(
       { xs: [{ id: 1, ys: ['b', 'a', 'c'] }] },
-      new ConfigCase({
+      new ValueVarsCase({
         schema: new JsonSchema(JsonValue.from({}), { draft: '7' }),
       }).from({ expected: { xs: [{ id: 1, ys: ['a', 'b'] }] } }),
     );
@@ -293,7 +293,7 @@ test('Precision, Recall and F1 of ItemMatches count the paired items of the actu
 
 test('each side of a leaf pair keeps its own path: an actual item that ByBestMatch pairs with an expected item at another position keeps its actual position, and TypePrecision reads the schema there', () => {
   const spec = new ComparisonSpec({ arrays: { '$.xs': new ByBestMatch() } });
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({
         type: 'object',
@@ -339,7 +339,7 @@ test('NumberWithin on a field agrees inside its tolerance, an int with a float t
       ),
     },
   );
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({}), { draft: '7' }),
   }).from({ expected: { offers: [{ value: { amount: 10, count: 3 } }] } });
 
@@ -364,7 +364,7 @@ test('NormalizedText on a field agrees across case, spaces and Unicode width, no
       ),
     },
   );
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({}), { draft: '7' }),
   }).from({ expected: { t: 'café credits', n: 1 } });
 
@@ -389,7 +389,7 @@ test('TokenOverlapAtLeast on a field agrees when the F1 of the words, as SQuAD r
       ),
     },
   );
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({}), { draft: '7' }),
   }).from({ expected: { t: 'AWS credits for startups', u: 'aws credits' } });
 
@@ -419,7 +419,7 @@ test('TokenOverlapAtLeast compares the F1 in the counts form by default, and in 
       ),
     },
   );
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(JsonValue.from({}), { draft: '7' }),
   }).from({ expected: { a: 'X', b: 'X', c: 'X' } });
 
@@ -439,7 +439,7 @@ test('the agreement that ByBestMatch maximizes uses the comparator of each field
     )
       .score(
         { xs: [{ n: 10.2 }] },
-        new ConfigCase({
+        new ValueVarsCase({
           schema: new JsonSchema(JsonValue.from({}), { draft: '7' }),
         }).from({ expected: { xs: [{ n: 20 }, { n: 10 }] } }),
       )
@@ -471,7 +471,7 @@ test('an excluded field and all its children are out of the leaf pairs, the item
       comparer: new TreeWalk(spec),
     }).score(
       { a: 1, notes: { x: 'other' }, xs: [{ k: 'b', note: 'p' }], ys: [] },
-      new ConfigCase({
+      new ValueVarsCase({
         schema: new JsonSchema(JsonValue.from({}), { draft: '7' }),
       }).from({
         expected: {
@@ -522,7 +522,7 @@ test('a scorer assertion compares through its spec: true agrees with 1 only with
   const values = [
     assertion(),
     assertion(new ComparisonSpec({ comparator: new PythonEquality() })),
-  ].map(({ value }) => value('{"a": true}', { vars }));
+  ].map((scorer) => scorer.grade('recall')('{"a": true}', { vars }).score);
 
   assert.deepEqual(values, [0, 1]);
 });

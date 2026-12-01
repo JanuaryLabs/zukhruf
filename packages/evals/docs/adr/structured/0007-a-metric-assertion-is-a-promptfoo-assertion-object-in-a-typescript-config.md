@@ -1,5 +1,7 @@
 # A metric assertion is a promptfoo assertion object in a TypeScript config
 
+Superseded in part on 2026-12-01 (#6809) for `PromptfooAssertion`. It is deleted: no assertion reads its case from the `config` of a per-row assertion now, and a `FileAssertion` holds no `metric` ([ADR 0018](./0018-one-promptfoo-assertion-grades-a-scorer-as-a-grading-result-weighted-by-its-whole.md)).
+
 Status: amended by [ADR 0013](0013-a-scorer-assertion-reaches-promptfoo-as-a-file-reference-to-a-function-of-its-assertion-module.md) (accepted 2026-11-07). A config does not hold the assertion object now: a scorer assertion reaches promptfoo as a file reference to a function of its assertion module, because promptfoo stores a config as JSON and `--resume` and `--retry-errors` build the run from it. A TypeScript config and one assertion for each scorer stay.
 
 Status: amended by [ADR 0011](0011-one-comparison-core-alignment-per-array-and-sob-is-a-configuration.md) (accepted 2026-11-06). `JsonTextCase` is replaced by `TextVarsCase`, and `ScorerAssertion` also takes the `spec` of its walk and the `cases` reader. The assertion object in a TypeScript config stays.

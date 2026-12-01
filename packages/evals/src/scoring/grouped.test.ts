@@ -4,9 +4,9 @@ import { test } from 'node:test';
 import { Grouped, Precision, Ratio, type Scorer, ScorerSet } from '../index.ts';
 import {
   type Comparison,
-  ConfigCase,
   ItemMatches,
   TreeWalk,
+  ValueVarsCase,
 } from '../structured/index.ts';
 
 // A breakdown whose group is a projection of the input, not the input: for
@@ -51,7 +51,7 @@ test('a Grouped whose group is a projection of the input gives one ratio for eac
         { kind: 'discount' },
       ],
     },
-    new ConfigCase().from({ expected: { offers: [{ kind: 'credits' }] } }),
+    new ValueVarsCase().from({ expected: { offers: [{ kind: 'credits' }] } }),
   );
 
   assert.deepEqual(
@@ -75,11 +75,11 @@ test('the score of a record is the mean of its plain scorers: a Grouped breakdow
 
   const perfect = scorer.score(
     { offers: [{ kind: 'credits' }] },
-    new ConfigCase().from({ expected: { offers: [{ kind: 'credits' }] } }),
+    new ValueVarsCase().from({ expected: { offers: [{ kind: 'credits' }] } }),
   );
   const extra = scorer.score(
     { offers: [{ kind: 'credits' }, { kind: 'support' }] },
-    new ConfigCase().from({ expected: { offers: [{ kind: 'credits' }] } }),
+    new ValueVarsCase().from({ expected: { offers: [{ kind: 'credits' }] } }),
   );
 
   assert.deepEqual(

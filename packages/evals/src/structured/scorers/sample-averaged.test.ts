@@ -10,12 +10,12 @@ import {
   Totals,
 } from '../../index.ts';
 import {
-  ConfigCase,
   JsonSchema,
   JsonValue,
   PathMatches,
   TreeWalk,
   ValueMatches,
+  ValueVarsCase,
 } from '../index.ts';
 
 test('Totals gives the micro average of a plain scorer and the samples average of a SampleAveraged one: all hits over all expected values, or the mean of the values of the records', () => {
@@ -34,7 +34,7 @@ test('Totals gives the micro average of a plain scorer and the samples average o
   totals.add(
     scorer.score(
       { a: 1 },
-      new ConfigCase({
+      new ValueVarsCase({
         schema: new JsonSchema(JsonValue.from(schema), { draft: '7' }),
       }).from({ expected: { a: 1 } }),
     ),
@@ -43,7 +43,7 @@ test('Totals gives the micro average of a plain scorer and the samples average o
   totals.add(
     scorer.score(
       { a: 1 },
-      new ConfigCase({
+      new ValueVarsCase({
         schema: new JsonSchema(JsonValue.from(schema), { draft: '7' }),
       }).from({ expected: { a: 1, b: 2, c: 3 } }),
     ),
@@ -79,13 +79,13 @@ test('SampleAveraged gives the value of its scorer over 1, F1 with the bits of f
 
   const full = scorer.score(
     { a: 1, b: 2, c: 3, d: 4, e: 5 },
-    new ConfigCase({
+    new ValueVarsCase({
       schema: new JsonSchema(JsonValue.from(schema), { draft: '7' }),
     }).from({ expected: { a: 1 } }),
   );
   const empty = scorer.score(
     { a: 1 },
-    new ConfigCase({
+    new ValueVarsCase({
       schema: new JsonSchema(JsonValue.from(schema), { draft: '7' }),
     }).from({ expected: {} }),
   );

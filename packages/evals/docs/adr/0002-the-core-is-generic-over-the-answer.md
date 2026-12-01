@@ -1,5 +1,7 @@
 # The core is generic over the answer
 
+Superseded in part on 2026-12-01 (#6809) for `PromptfooAssertion`. It is deleted; `./promptfoo` holds `ScorerAssertion`, `BreakdownAssertion` and `AssertionModule` (structured [ADR 0018](./structured/0018-one-promptfoo-assertion-grades-a-scorer-as-a-grading-result-weighted-by-its-whole.md)).
+
 Amended by structured [ADR 0016](structured/0016-the-two-sides-of-a-comparison-are-actual-and-expected.md) (accepted 2026-11-10, backlog #4247): the counts of one input are the hits, the actual and the expected: `Counts({ hits, actual, expected })`.
 
 Status: Accepted 2026-11-07 by Ezz ("Approved, start #3888").

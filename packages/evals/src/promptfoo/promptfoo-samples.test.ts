@@ -34,8 +34,8 @@ const readers: PromptfooReaders<
 
 // The files of a promptfoo eval with the provider given as the body of its
 // callApi(prompt), on a test for each q of `tests`, each scored by a
-// PromptfooAssertion of the recall against its expected value. `assertion`
-// is the body of the assertion module's function (output, context), which
+// ScorerAssertion of the recall against its expected value. `assertion` is
+// the body of the assertion module's function (output, context), which
 // grades with `grade` by default.
 function evaluation({
   callApi,
@@ -57,14 +57,16 @@ function evaluation({
   const source = (path: string) => new URL(path, import.meta.url).href;
   return {
     'package.json': '{"type":"module"}',
-    'assertion.ts': `import { Recall, ScorerSet } from '${source('../index.ts')}';
-import { ConfigCase, TreeWalk, ValueMatches } from '${source('../structured/index.ts')}';
-import { PromptfooAssertion } from '${source('./index.ts')}';
+    'assertion.ts': `import { Recall } from '${source('../index.ts')}';
+import { ValueVarsCase, TreeWalk, ValueMatches } from '${source('../structured/index.ts')}';
+import { ScorerAssertion } from '${source('./index.ts')}';
 
-const grade = new PromptfooAssertion(
-  new ScorerSet({ recall: new Recall(new ValueMatches()) }, { comparer: new TreeWalk() }),
-  new ConfigCase(),
-).grade;
+const grade = new ScorerAssertion(new Recall(new ValueMatches()), {
+  weight: 1,
+  threshold: 0,
+  comparer: new TreeWalk(),
+  cases: new ValueVarsCase(),
+}).grade('recall');
 
 export default (output: unknown, context: { vars: Record<string, unknown> }) => {
   ${assertion}
@@ -90,13 +92,7 @@ export default class {
     tests.map(({ q, expected, metadata }) => ({
       vars: { q, expected },
       ...(metadata === undefined ? {} : { metadata }),
-      assert: [
-        {
-          type: 'javascript',
-          value: 'file://assertion.ts',
-          config: { expected },
-        },
-      ],
+      assert: [{ type: 'javascript', value: 'file://assertion.ts' }],
     })),
   )},
 };
@@ -362,29 +358,23 @@ test('the ratio of sums of the samples is the number that promptfoo gives the ru
   assert.equal(interval?.low, 1 / 5);
 });
 
-test('each writer stores the whole that its scorer gave, and Run weighs each test by the weight of its case once', async (t) => {
+test('each assertion stores the whole that its scorer gave, and Run weighs each test by the weight of its case once', async (t) => {
   // Arrange
   const source = (path: string) => new URL(path, import.meta.url).href;
   await using folder = await PromptfooFolder.create({
     environment: process.env,
     files: {
       'package.json': '{"type":"module"}',
-      'assertion.ts': `import { Recall, ScorerSet } from '${source('../index.ts')}';
+      'assertion.ts': `import { Recall } from '${source('../index.ts')}';
 import { ExactMatch, TextVarsCase, TreeWalk, ValueMatches } from '${source('../structured/index.ts')}';
-import { AssertionModule, PromptfooAssertion, ScorerAssertion } from '${source('./index.ts')}';
+import { AssertionModule, ScorerAssertion } from '${source('./index.ts')}';
 
 const cases = new TextVarsCase();
-const grade = new PromptfooAssertion(
-  new ScorerSet({ recall: new Recall(new ValueMatches()) }, { comparer: new TreeWalk() }),
-  cases,
-).grade;
 export const module = new AssertionModule(import.meta.url, {
+  recall: new ScorerAssertion(new Recall(new ValueMatches()), { weight: 1, threshold: 0, comparer: new TreeWalk(), cases }),
   exact: new ScorerAssertion(new ExactMatch(), { weight: 1, threshold: 0, comparer: new TreeWalk(), cases }),
 });
-export default {
-  grade: (output: unknown, context: { vars: Record<string, unknown> }) => grade(output, { config: context.vars }),
-  ...module.functions,
-};
+export default module.functions;
 `,
       'provider.ts': `export default class {
   id() {
@@ -401,10 +391,7 @@ export default {
   prompts: ['{{q}}'],
   providers: ['file://provider.ts'],
   defaultTest: {
-    assert: [
-      { type: 'javascript', value: 'file://assertion.ts:grade' },
-      ...module.assert('exact'),
-    ],
+    assert: module.assert('recall', 'exact'),
   },
   tests: [
     { vars: { q: 'one', expected: '{"a": 1}', weight: 1 } },

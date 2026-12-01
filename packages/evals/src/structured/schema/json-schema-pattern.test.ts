@@ -3,13 +3,13 @@ import { test } from 'node:test';
 
 import { ScorerSet } from '../../index.ts';
 import {
-  ConfigCase,
   type Draft,
   JsonSchema,
   JsonValue,
   SchemaCompliance,
   TreeWalk,
   TypePrecision,
+  ValueVarsCase,
 } from '../index.ts';
 
 // JSON Schema reads a pattern as ECMA-262 with the u flag (2020-12 Core §6.4,
@@ -39,7 +39,7 @@ const matches = (pattern: string, text: string): boolean[] =>
   drafts.flatMap((draft) => {
     const byPattern = scorer.score(
       { v: text },
-      new ConfigCase({
+      new ValueVarsCase({
         schema: schema(
           { type: 'object', properties: { v: { type: 'string', pattern } } },
           draft,
@@ -48,7 +48,7 @@ const matches = (pattern: string, text: string): boolean[] =>
     );
     const byName = scorer.score(
       { [text]: 'x' },
-      new ConfigCase({
+      new ValueVarsCase({
         schema: schema(
           {
             type: 'object',
@@ -90,7 +90,7 @@ test('a pattern is valid as ECMA-262 with the u flag, not as Python re: \\p{L} a
       scorer
         .score(
           { a: 'x' },
-          new ConfigCase({
+          new ValueVarsCase({
             schema: schema(
               {
                 type: 'object',

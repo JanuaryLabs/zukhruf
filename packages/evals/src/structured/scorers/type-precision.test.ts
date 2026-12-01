@@ -3,11 +3,11 @@ import { test } from 'node:test';
 
 import { SampleAveraged, ScorerSet } from '../../index.ts';
 import {
-  ConfigCase,
   JsonSchema,
   JsonValue,
   TreeWalk,
   TypePrecision,
+  ValueVarsCase,
 } from '../index.ts';
 
 // The type precision of an actual value under a schema, with no gate: the
@@ -22,7 +22,7 @@ const typePrecision = (schema: object, actual: unknown): number | undefined =>
   )
     .score(
       actual,
-      new ConfigCase({
+      new ValueVarsCase({
         schema: new JsonSchema(JsonValue.from(schema), { draft: '7' }),
       }).from({ expected: {} }),
     )
@@ -300,7 +300,7 @@ test('TypePrecision counts over the actual leaves, and an actual value that has 
     },
     { comparer: new TreeWalk() },
   );
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({ type: 'object', properties: { a: { type: 'string' } } }),
       { draft: '7' },

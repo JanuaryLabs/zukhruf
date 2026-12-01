@@ -1,5 +1,7 @@
 # With promptfoo, each metric is one assertion that reads the vars of its test
 
+Superseded in part on 2026-12-01 (#6809) for `PromptfooAssertion` and for the mean of a `ScorerAssertion` over the tests. `PromptfooAssertion` is deleted, and a `ScorerAssertion` gives a GradingResult whose named score has the whole of its ratio as the weight, so its header shows the ratio of sums; a `Grouped` scorer is a `BreakdownAssertion` ([ADR 0018](./0018-one-promptfoo-assertion-grades-a-scorer-as-a-grading-result-weighted-by-its-whole.md)). One assertion for each scorer, with the case from the vars of the test, stays.
+
 Status: amended by [ADR 0011](0011-one-comparison-core-alignment-per-array-and-sob-is-a-configuration.md) (accepted 2026-11-06). `JsonPair` is replaced by `Comparison`, and `JsonTextCase` is replaced by `TextVarsCase`. One assertion for each scorer, with the case from the vars of the test, stays.
 
 Status: amended by [ADR 0009](0009-a-scorer-gives-a-value-for-one-answer-and-a-metric-adds-many.md). Its words changed: a metric of this ADR is a scorer now, a scorer is a scorecard scorer, `MetricScorer` is `ScorerSet`, `MetricAssertion` is `ScorerAssertion`, and `CanonicalEquality` is `ExactMatch`.

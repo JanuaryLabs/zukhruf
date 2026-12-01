@@ -17,7 +17,7 @@ import {
 } from '../structured/index.ts';
 import { AssertionModule, ScorerAssertion } from './index.ts';
 
-test('a row that promptfoo eval --retry-errors runs again gets the named scores of its file references, from defaultTest and from its own assert', async (t) => {
+test('a row that promptfoo eval --retry-errors runs again gets the named scores of its file references with their wholes as weights, from defaultTest and from its own assert', async (t) => {
   // Arrange
   const source = (path: string) => new URL(path, import.meta.url).href;
   await using folder = await PromptfooFolder.create({
@@ -53,12 +53,13 @@ export default {
   defaultTest: { assert: scorers.assert('exact_match') },
   tests: [
     { vars: { q: 'a', expected: '{"a": 1}' } },
-    { vars: { q: 'b', expected: '{"a": 1}' }, assert: scorers.assert('key_recall_b') },
+    { vars: { q: 'b', expected: '{"a": 1, "b": 2}' }, assert: scorers.assert('key_recall_b') },
   ],
 };
 `,
       // Answers every row with the expected record, but fails row b on its
-      // first call.
+      // first call. The record of b has two keys, so its key recall has the
+      // whole 2.
       'provider.mjs': `import { existsSync, writeFileSync } from 'node:fs';
 
 export default class {
@@ -71,7 +72,7 @@ export default class {
       writeFileSync(failed, '');
       return { error: 'the first call of b fails' };
     }
-    return { output: '{"a": 1}' };
+    return { output: prompt === 'b' ? '{"a": 1, "b": 2}' : '{"a": 1}' };
   }
 }
 `,
@@ -88,6 +89,7 @@ export default class {
           error?: string;
           success: boolean;
           namedScores: Record<string, number>;
+          gradingResult: { namedScoreWeights?: Record<string, number> } | null;
         }[];
       };
     } = JSON.parse(await folder.read(file));
@@ -114,11 +116,15 @@ export default class {
     { exact_match: 1, key_recall: 1 },
     'The retried row must get the score of each of its assertions',
   );
+  assert.deepEqual(retried.get('b')?.gradingResult?.namedScoreWeights, {
+    exact_match: 1,
+    key_recall: 2,
+  });
   assert.equal(retried.get('b')?.success, true);
   assert.deepEqual(retried.get('a')?.namedScores, { exact_match: 1 });
 });
 
-test('assert gives each name a promptfoo javascript assertion of JSON only: the metric, the weight, the threshold and a file reference to the function of the name in the module', () => {
+test('assert gives each name a promptfoo javascript assertion of JSON only: the weight, the threshold and a file reference to the function of the name in the module, and no metric', () => {
   const module = new AssertionModule('file:///evals/scorers.ts', {
     exact_match: new ScorerAssertion(new ExactMatch(), {
       weight: 2,
@@ -140,24 +146,23 @@ test('assert gives each name a promptfoo javascript assertion of JSON only: the 
   assert.deepEqual(JSON.parse(JSON.stringify(assertions)), [
     {
       type: 'javascript',
-      metric: 'key_recall',
       weight: 0,
       threshold: 0,
       value: 'file:///evals/scorers.ts:key_recall_text',
     },
     {
       type: 'javascript',
-      metric: 'exact_match',
       weight: 2,
       threshold: 0.5,
       value: 'file:///evals/scorers.ts:exact_match',
     },
   ]);
   assert.deepEqual(
-    ['{"a": 1}', '{"a": 2}'].map((output) =>
-      module.functions['exact_match']?.(output, {
-        vars: { expected: '{"a": 1}' },
-      }),
+    ['{"a": 1}', '{"a": 2}'].map(
+      (output) =>
+        module.functions['exact_match']?.(output, {
+          vars: { expected: '{"a": 1}' },
+        }).score,
     ),
     [1, 0],
   );

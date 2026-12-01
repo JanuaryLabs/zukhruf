@@ -5,10 +5,10 @@ import { test } from '@zukhruf/parameterized-test';
 import {
   ComparisonSpec,
   type ComparisonSpecOptions,
-  ConfigCase,
   NormalizedText,
   NumberWithin,
   TreeWalk,
+  ValueVarsCase,
 } from '../index.ts';
 
 // The scoring category of each leaf pair that the walk gives, by its path.
@@ -18,7 +18,7 @@ const categories = (
   answer: unknown,
 ) =>
   new TreeWalk(new ComparisonSpec(options))
-    .compare(answer, new ConfigCase().from({ expected }))
+    .compare(answer, new ValueVarsCase().from({ expected }))
     .leaves()
     .map((pair) => [
       (pair.expected ?? pair.actual).path.toString(),

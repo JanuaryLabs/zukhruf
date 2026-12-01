@@ -3,7 +3,6 @@ import { test } from 'node:test';
 
 import { Recall, ScorerSet } from '../../index.ts';
 import {
-  ConfigCase,
   JsonSchema,
   JsonValue,
   PathMatches,
@@ -11,6 +10,7 @@ import {
   TreeWalk,
   TypePrecision,
   ValueMatches,
+  ValueVarsCase,
 } from '../index.ts';
 
 // A path is its steps, not a string (ADR 0011). SOB's evaluate.py writes a
@@ -28,7 +28,7 @@ test('a key that holds "." or "[" is one step, on each side: {"a.b": 1} is not {
     scorer
       .score(
         actual,
-        new ConfigCase({
+        new ValueVarsCase({
           schema: new JsonSchema(JsonValue.from({ type: 'object' }), {
             draft: '7',
           }),
@@ -57,7 +57,7 @@ test('an empty key is a step: the leaf at {"": 1} is a leaf', () => {
 
   const scorecard = scorer.score(
     { '': 1 },
-    new ConfigCase({
+    new ValueVarsCase({
       schema: new JsonSchema(JsonValue.from({ type: 'object' }), {
         draft: '7',
       }),
@@ -74,7 +74,7 @@ test('TypePrecision reads a name that holds "." or "[" as one property of the sc
     },
     { comparer: new TreeWalk() },
   );
-  const testCase = new ConfigCase({
+  const testCase = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({
         type: 'object',
@@ -104,7 +104,7 @@ test('RequiredKeyRecall compares fields by their steps: a required property name
     },
     { comparer: new TreeWalk() },
   );
-  const dotted = new ConfigCase({
+  const dotted = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({
         type: 'object',
@@ -114,7 +114,7 @@ test('RequiredKeyRecall compares fields by their steps: a required property name
       { draft: '7' },
     ),
   }).from({ expected: {} });
-  const empty = new ConfigCase({
+  const empty = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({
         type: 'object',
@@ -142,7 +142,7 @@ test('RequiredKeyRecall reads a field without its item positions, and a key "0" 
     },
     { comparer: new TreeWalk() },
   );
-  const items = new ConfigCase({
+  const items = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({
         type: 'object',
@@ -157,7 +157,7 @@ test('RequiredKeyRecall reads a field without its item positions, and a key "0" 
       { draft: '7' },
     ),
   }).from({ expected: {} });
-  const zero = new ConfigCase({
+  const zero = new ValueVarsCase({
     schema: new JsonSchema(
       JsonValue.from({
         type: 'object',

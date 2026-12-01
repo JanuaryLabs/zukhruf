@@ -3,10 +3,10 @@ import { test } from 'node:test';
 
 import { F1, Precision, Recall, ScorerSet } from '../../index.ts';
 import {
-  ConfigCase,
   PartialCreditMatches,
   TreeWalk,
   ValueMatches,
+  ValueVarsCase,
 } from '../index.ts';
 
 // MUC-5 (Chinchor 1993): POS = COR + PAR + INC + MIS, ACT = COR + PAR + INC +
@@ -23,7 +23,7 @@ test('PartialCreditMatches gives the recall, precision and F of MUC-5, a partial
     },
     { comparer: new TreeWalk() },
   );
-  const testCase = new ConfigCase().from({
+  const testCase = new ValueVarsCase().from({
     expected: { id: 7, name: 'Acme Corp', size: 5000, gone: 'x' },
   });
 

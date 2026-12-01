@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ConfigCase, JsonSchema, JsonValue, TextVarsCase } from '../index.ts';
+import {
+  JsonSchema,
+  JsonValue,
+  TextVarsCase,
+  ValueVarsCase,
+} from '../index.ts';
 
 test('TextVarsCase reads vars.expected as JSON text without loss, its weight, and builds each schema with its function, by default with the draft of its $schema or 2020-12', () => {
   const draft7 = { $schema: 'http://json-schema.org/draft-07/schema#' };
@@ -25,9 +30,9 @@ test('TextVarsCase reads vars.expected as JSON text without loss, its weight, an
   assert.equal(ownDraft.from({ expected: '{}' }).schema, undefined);
 });
 
-test('ConfigCase reads config.expected as a JavaScript value, gives every case its one schema, and weighs each case 1', () => {
+test('ValueVarsCase reads vars.expected as a JavaScript value and vars.weight, gives every case its one schema, and weighs a test without a weight 1', () => {
   const schema = new JsonSchema(JsonValue.from({ type: 'object' }));
-  const cases = new ConfigCase({ schema });
+  const cases = new ValueVarsCase({ schema });
 
   const first = cases.from({ expected: { a: 7 }, weight: 3 });
   const second = cases.from({ expected: null });
@@ -36,18 +41,23 @@ test('ConfigCase reads config.expected as a JavaScript value, gives every case i
   assert.equal(first.schema, schema);
   assert.equal(second.schema, schema);
   assert.equal(second.expected, null);
-  assert.equal(first.weight, 1);
-  assert.equal(new ConfigCase().from({ expected: {} }).schema, undefined);
+  assert.equal(first.weight, 3);
+  assert.equal(second.weight, 1);
+  assert.equal(new ValueVarsCase().from({ expected: {} }).schema, undefined);
 });
 
 test('JsonValue.parse throws a SyntaxError for text that is not JSON, so a reader can skip the line', () => {
   assert.throws(() => JsonValue.parse('{"metadata": '), SyntaxError);
 });
 
-test('a config case needs config.expected, and a text vars case needs vars.expected as JSON text and a weight that is a number', () => {
+test('a value vars case needs vars.expected, a text vars case needs vars.expected as JSON text, and both need a weight that is a number', () => {
   assert.throws(
-    () => new ConfigCase().from({ schema: {} }),
-    /config\.expected/,
+    () => new ValueVarsCase().from({ schema: {} }),
+    /vars\.expected/,
+  );
+  assert.throws(
+    () => new ValueVarsCase().from({ expected: {}, weight: 'heavy' }),
+    /vars\.weight is a number, not "heavy"/,
   );
   assert.throws(
     () => new TextVarsCase().from({ expected: {} }),

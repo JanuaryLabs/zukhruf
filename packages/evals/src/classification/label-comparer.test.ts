@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import {
-  LabelCase,
-  LabelComparer,
-  LabelConfigCase,
-  LabelVarsCase,
-} from './index.ts';
+import { LabelCase, LabelComparer, LabelVarsCase } from './index.ts';
 
 const actual = (answer: unknown, expected: number | string | string[]) => [
   ...new LabelComparer({ labels: [expected].flat() }).compare(
@@ -36,20 +31,19 @@ test('LabelComparer refuses an actual answer that is not a label, a list of labe
   );
 });
 
-test('LabelVarsCase reads vars.expected and vars.weight, and LabelConfigCase reads config.expected with the weight 1; both refuse an expected value that is not a label or a list of labels', () => {
+test('LabelVarsCase reads vars.expected as a label or a list of labels and vars.weight, weighs a test without a weight 1, and refuses an expected value that is not a label or a list of labels', () => {
   const vars = new LabelVarsCase().from({ expected: ['a', 'b'], weight: 3 });
-  const config = new LabelConfigCase().from({ expected: 2, weight: 3 });
+  const unweighted = new LabelVarsCase().from({ expected: 2 });
 
   assert.deepEqual([[...vars.expected], vars.weight], [['a', 'b'], 3]);
-  assert.equal(new LabelVarsCase().from({ expected: 'a' }).weight, 1);
-  assert.deepEqual([[...config.expected], config.weight], [[2], 1]);
+  assert.deepEqual([[...unweighted.expected], unweighted.weight], [[2], 1]);
   assert.throws(
     () => new LabelVarsCase().from({ expected: { a: 1 } }),
     /vars\.expected is a label \(a number or a string\) or a list of labels/,
   );
   assert.throws(
-    () => new LabelConfigCase().from({}),
-    /config\.expected is a label/,
+    () => new LabelVarsCase().from({}),
+    /vars\.expected is a label/,
   );
   assert.throws(
     () => new LabelVarsCase().from({ expected: 'a', weight: 'heavy' }),
