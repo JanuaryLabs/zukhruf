@@ -1,15 +1,40 @@
 import assert from 'node:assert/strict';
-// The default export is the module object itself, which mock.method can patch;
-// syncBuiltinESMExports then copies the patch to the named exports.
+import { AsyncLocalStorage } from 'node:async_hooks';
+// The default export is the module object itself; syncBuiltinESMExports copies
+// a function replaced on it to the named exports that durableWrite of
+// @zukhruf/fs imports.
 import fsPromises from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname } from 'node:path';
-import { type TestContext, describe } from 'node:test';
+import { describe } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
 import { FileTokenSource } from './index.ts';
+
+const real = { open: fsPromises.open, rename: fsPromises.rename };
+
+type Disk = Partial<typeof real>;
+
+// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so a
+// function of node:fs/promises is replaced once, for the whole process, by one
+// that calls the fake of the onDisk scope it runs in, or the real function
+// outside any. A fake that reaches the disk calls `real`, since the named
+// exports lead back to the fake.
+const disks = new AsyncLocalStorage<Disk>();
+Object.assign(fsPromises, {
+  open: (...args: Parameters<typeof real.open>) =>
+    (disks.getStore()?.open ?? real.open)(...args),
+  rename: (...args: Parameters<typeof real.rename>) =>
+    (disks.getStore()?.rename ?? real.rename)(...args),
+});
+syncBuiltinESMExports();
+
+/** Runs `scope` on `disk`: its fakes answer the calls of `scope`, and of each callback and promise started in it. */
+function onDisk<T>(disk: Disk, scope: () => T): T {
+  return disks.run(disk, scope);
+}
 
 type DiskEvent =
   | { op: 'write' | 'sync'; path: string }
@@ -17,38 +42,12 @@ type DiskEvent =
 
 /**
  * Records what this process asks the operating system to write and make
- * durable, by patching node:fs/promises `open` (and each handle's `writeFile`
+ * durable, by faking node:fs/promises `open` (and each handle's `writeFile`
  * and `sync`) and `rename`. It pins those Node APIs: an equivalent call such
  * as `fs.fsync(fd)` would not be seen. Every call still reaches the real disk.
  */
-function recordDiskWrites(t: TestContext) {
+function recordDiskWrites() {
   const events: DiskEvent[] = [];
-  const open = fsPromises.open;
-  const rename = fsPromises.rename;
-  t.mock.method(
-    fsPromises,
-    'open',
-    async (...args: Parameters<typeof fsPromises.open>) => {
-      const handle = await open(...args);
-      const path = String(args[0]);
-      const writeFile = handle.writeFile.bind(handle);
-      const sync = handle.sync.bind(handle);
-      handle.writeFile = async (...data: Parameters<typeof writeFile>) => {
-        events.push({ op: 'write', path });
-        return writeFile(...data);
-      };
-      handle.sync = async () => {
-        events.push({ op: 'sync', path });
-        return sync();
-      };
-      return handle;
-    },
-  );
-  t.mock.method(fsPromises, 'rename', async (from: string, to: string) => {
-    events.push({ op: 'rename', from, to });
-    return rename(from, to);
-  });
-  syncBuiltinESMExports();
   return {
     events,
     /** The rename that put a new file into `directory`, and where it sits among the events. */
@@ -63,25 +62,33 @@ function recordDiskWrites(t: TestContext) {
       );
       return { index, from: event.from, to: event.to };
     },
-    [Symbol.dispose]() {
-      t.mock.restoreAll();
-      syncBuiltinESMExports();
+    async open(...args: Parameters<typeof real.open>) {
+      const handle = await real.open(...args);
+      const path = String(args[0]);
+      const writeFile = handle.writeFile.bind(handle);
+      const sync = handle.sync.bind(handle);
+      handle.writeFile = async (...data: Parameters<typeof writeFile>) => {
+        events.push({ op: 'write', path });
+        return writeFile(...data);
+      };
+      handle.sync = async () => {
+        events.push({ op: 'sync', path });
+        return sync();
+      };
+      return handle;
+    },
+    async rename(...[from, to]: Parameters<typeof real.rename>) {
+      events.push({ op: 'rename', from: String(from), to: String(to) });
+      return real.rename(from, to);
     },
   };
 }
 
 /** Makes `sync` fail with `code`, as a file system would, on every handle opened at a path that `refused` matches. */
-function refuseSync(
-  t: TestContext,
-  refused: (path: string) => boolean,
-  code: string,
-) {
-  const open = fsPromises.open;
-  t.mock.method(
-    fsPromises,
-    'open',
-    async (...args: Parameters<typeof fsPromises.open>) => {
-      const handle = await open(...args);
+function refuseSync(refused: (path: string) => boolean, code: string) {
+  return {
+    async open(...args: Parameters<typeof real.open>) {
+      const handle = await real.open(...args);
       if (refused(String(args[0]))) {
         handle.sync = async () => {
           throw Object.assign(new Error(`${code}: fsync failed`), {
@@ -92,27 +99,20 @@ function refuseSync(
       }
       return handle;
     },
-  );
-  syncBuiltinESMExports();
-  return {
-    [Symbol.dispose]() {
-      t.mock.restoreAll();
-      syncBuiltinESMExports();
-    },
   };
 }
 
 describe('FileTokenSource durability', () => {
-  test('a minted token is written and on disk before it replaces the previous one', async (t) => {
+  test('a minted token is written and on disk before it replaces the previous one', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory(
       'zukhruf-fencing-',
     );
     const tokens = new FileTokenSource(directory.path, { clock: globalThis });
-    using disk = recordDiskWrites(t);
+    const disk = recordDiskWrites();
 
     // Act
-    const token = await tokens.next('product:42');
+    const token = await onDisk(disk, () => tokens.next('product:42'));
 
     // Assert: content first, then its sync, then the one-step replacement, which holds the minted token.
     const replacement = disk.replacementIn(directory.path);
@@ -142,16 +142,16 @@ describe('FileTokenSource durability', () => {
           ? 'Windows never syncs a directory'
           : false,
     },
-    async (t) => {
+    async () => {
       // Arrange
       await using directory = await new TemporaryFiles().directory(
         'zukhruf-fencing-',
       );
       const tokens = new FileTokenSource(directory.path, { clock: globalThis });
-      using disk = recordDiskWrites(t);
+      const disk = recordDiskWrites();
 
       // Act
-      await tokens.next('product:42');
+      await onDisk(disk, () => tokens.next('product:42'));
 
       // Assert
       const replacement = disk.replacementIn(directory.path);
@@ -166,7 +166,7 @@ describe('FileTokenSource durability', () => {
     },
   );
 
-  test('a token that cannot reach the disk leaves the directory as it was and does not use up a token', async (t) => {
+  test('a token that cannot reach the disk leaves the directory as it was and does not use up a token', async () => {
     // Arrange: one token is minted, then the disk refuses to sync any new file in the directory.
     await using directory = await new TemporaryFiles().directory(
       'zukhruf-fencing-',
@@ -175,15 +175,13 @@ describe('FileTokenSource durability', () => {
     const first = await tokens.next('product:42');
     const filesBefore = await fsPromises.readdir(directory.path);
 
+    const disk = refuseSync((path) => dirname(path) === directory.path, 'EIO');
+
     // Act
-    {
-      using _refused = refuseSync(
-        t,
-        (path) => dirname(path) === directory.path,
-        'EIO',
-      );
-      await assert.rejects(tokens.next('product:42'), { code: 'EIO' });
-    }
+    await assert.rejects(
+      onDisk(disk, () => tokens.next('product:42')),
+      { code: 'EIO' },
+    );
 
     // Assert
     assert.deepEqual(
@@ -214,7 +212,7 @@ describe('FileTokenSource durability', () => {
               ? 'Windows never syncs a directory'
               : false,
         },
-        async (t) => {
+        async () => {
           // Arrange: a file system whose directories answer fsync with `code`.
           await using directory = await new TemporaryFiles().directory(
             'zukhruf-fencing-',
@@ -222,19 +220,15 @@ describe('FileTokenSource durability', () => {
           const tokens = new FileTokenSource(directory.path, {
             clock: globalThis,
           });
-          using _refused = refuseSync(
-            t,
-            (path) => path === directory.path,
-            code,
-          );
+          const disk = refuseSync((path) => path === directory.path, code);
 
           // Act
-          const minting = tokens.next('product:42');
+          const minting = onDisk(disk, () => tokens.next('product:42'));
 
           // Assert: a file system that cannot sync directories at all still works; a disk error does not pass silently.
           if (outcome === 'mints') {
             const first = await minting;
-            const second = await tokens.next('product:42');
+            const second = await onDisk(disk, () => tokens.next('product:42'));
             assert.ok(
               second.isNewerThan(first),
               'Tokens must still be minted, each newer than the last',

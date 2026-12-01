@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { addAbortListener } from 'node:events';
-// The default export is the module object itself, which mock.method can patch;
-// syncBuiltinESMExports then copies the patch to the named exports.
+// The default export is the module object itself; mock.method can patch it,
+// and syncBuiltinESMExports copies a function replaced on it to the named
+// exports that the writers of @zukhruf/fs import.
 import fsPromises from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join, sep } from 'node:path';
@@ -19,6 +21,29 @@ import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { NetworkDirectoryError, SqliteElection, type Term } from '../index.ts';
+
+const real = { open: fsPromises.open, rename: fsPromises.rename };
+
+type Disk = Partial<typeof real>;
+
+// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so a
+// function of node:fs/promises is replaced once, for the whole process, by one
+// that calls the fake of the onDisk scope it runs in, or the real function
+// outside any. A fake that reaches the disk calls `real`, since the named
+// exports lead back to the fake.
+const disks = new AsyncLocalStorage<Disk>();
+Object.assign(fsPromises, {
+  open: (...args: Parameters<typeof real.open>) =>
+    (disks.getStore()?.open ?? real.open)(...args),
+  rename: (...args: Parameters<typeof real.rename>) =>
+    (disks.getStore()?.rename ?? real.rename)(...args),
+});
+syncBuiltinESMExports();
+
+/** Runs `scope` on `disk`: its fakes answer the calls of `scope`, and of each callback and promise started in it. */
+function onDisk<T>(disk: Disk, scope: () => T): T {
+  return disks.run(disk, scope);
+}
 
 const indexUrl = new URL('../index.ts', import.meta.url);
 
@@ -369,16 +394,16 @@ describe('The files of a SQLite election', () => {
           ? 'Windows never syncs a directory'
           : false,
     },
-    async (t) => {
+    async () => {
       // Arrange
       await using directory = await new TemporaryFiles().directory(
         'election-test-',
       );
       const election = electionIn(directory.path);
-      using disk = recordDiskWrites(t);
+      const disk = recordDiskWrites();
 
       // Act
-      await using _term = await election.campaign();
+      await using _term = await onDisk(disk, () => election.campaign());
 
       // Assert: after the epoch file is replaced, its directory reaches the disk too.
       const replacement = disk.events.findIndex(
@@ -863,18 +888,15 @@ type DiskEvent =
 
 /**
  * Records what this process asks the operating system to write and make
- * durable, by patching node:fs/promises `open` (and each handle's `writeFile`
+ * durable, by faking node:fs/promises `open` (and each handle's `writeFile`
  * and `sync`) and `rename`. Every call still reaches the real disk.
  */
-function recordDiskWrites(t: TestContext) {
+function recordDiskWrites() {
   const events: DiskEvent[] = [];
-  const open = fsPromises.open;
-  const rename = fsPromises.rename;
-  t.mock.method(
-    fsPromises,
-    'open',
-    async (...args: Parameters<typeof fsPromises.open>) => {
-      const handle = await open(...args);
+  return {
+    events,
+    async open(...args: Parameters<typeof real.open>) {
+      const handle = await real.open(...args);
       const path = String(args[0]);
       const writeFile = handle.writeFile.bind(handle);
       const sync = handle.sync.bind(handle);
@@ -888,17 +910,9 @@ function recordDiskWrites(t: TestContext) {
       };
       return handle;
     },
-  );
-  t.mock.method(fsPromises, 'rename', async (from: string, to: string) => {
-    events.push({ op: 'rename', from, to });
-    return rename(from, to);
-  });
-  syncBuiltinESMExports();
-  return {
-    events,
-    [Symbol.dispose]() {
-      t.mock.restoreAll();
-      syncBuiltinESMExports();
+    async rename(...[from, to]: Parameters<typeof real.rename>) {
+      events.push({ op: 'rename', from: String(from), to: String(to) });
+      return real.rename(from, to);
     },
   };
 }
