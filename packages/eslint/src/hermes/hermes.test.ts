@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { fixtureConfig, lint } from '../testing/run-eslint.ts';
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('hermes', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('hermes', () => {
   test('hermes/recommended flags what Hermes lacks in app code, and leaves Node-side files alone', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({

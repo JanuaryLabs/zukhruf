@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { basename } from 'node:path';
 import { describe, test } from 'node:test';
 
@@ -29,8 +28,8 @@ const reported = (
     .sort();
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('test-runner', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('test-runner', () => {
   test('base reports a Jest or Mocha import in a test file and in a setup file', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({

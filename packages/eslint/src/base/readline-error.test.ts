@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
@@ -29,8 +28,8 @@ const coordinator = [
 ].join('\n');
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('readline-error', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('readline-error', () => {
   test('base reports a readline interface over a socket with no error listener in shipped code, tests and test helpers', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({

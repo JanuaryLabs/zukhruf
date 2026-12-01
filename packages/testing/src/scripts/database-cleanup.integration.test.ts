@@ -171,8 +171,8 @@ async function readState(
   });
 }
 
-// Each test below scopes its servers with a label of its own (VERIFICATION), so each gets servers of its own, and they run four at a time.
-describe('the databases of a run', { concurrency: 4 }, () => {
+// Each test below scopes its servers with a label of its own (VERIFICATION), so each gets servers of its own, and they run at the same time.
+describe('the databases of a run', () => {
   void test.each(kinds, (kind) =>
     test(
       `a database whose test process was killed is dropped by the reaper after the run ends (${kind.name})`,

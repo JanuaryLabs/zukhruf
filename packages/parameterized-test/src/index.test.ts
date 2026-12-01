@@ -505,7 +505,7 @@ function checkTypes() {
   );
   const stores = [{ name: 'one', open: () => ({ value: 1 }) }];
   void describe.each(stores, (store) =>
-    describe(store.name, { concurrency: false }, () => {
+    describe(store.name, () => {
       test('fresh instance', (t) => t.assert.equal(store.open().value, 1));
     }),
   );
@@ -515,13 +515,9 @@ function checkTypes() {
     }),
   );
   void test.each([1], (n) =>
-    test(
-      String(n),
-      { timeout: 300_000, skip: false, concurrency: false },
-      async (t) => {
-        t.assert.equal(n.toFixed(), '1');
-      },
-    ),
+    test(String(n), { timeout: 300_000, skip: false }, async (t) => {
+      t.assert.equal(n.toFixed(), '1');
+    }),
   );
 
   // @ts-expect-error The native import must not advertise an extension it never loaded.

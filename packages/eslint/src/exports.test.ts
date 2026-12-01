@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
-import { availableParallelism } from 'node:os';
 import { basename, dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -147,8 +146,8 @@ const workspaceRules = existsSync(workspaceRulesPath)
   : null;
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('exports', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('exports', () => {
   void test.each(specifiers, (specifier) =>
     test(`${specifier} loads only packages that @zukhruf/eslint reaches over declared edges`, async () => {
       // Arrange

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { basename } from 'node:path';
 import { describe, test } from 'node:test';
 
@@ -26,8 +25,8 @@ const unassigned = (findings: { ruleId: string | null; file: string }[]) =>
     .sort();
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('side-effect-imports', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('side-effect-imports', () => {
   test('base allows the side-effect imports of the standard: a stylesheet, env.ts and startup.ts', async () => {
     // Arrange: a Vite entry and a backend server, as the standard lays them out.
     await using workspace = await fixtureWorkspace({

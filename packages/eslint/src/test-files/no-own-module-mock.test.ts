@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
@@ -47,8 +46,8 @@ async function findings(lines: string[]): Promise<[number, string][]> {
 }
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('no-own-module-mock', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('no-own-module-mock', () => {
   test('a module mock of a relative path or of a package of the same workspace is reported, in each mock API of Vitest, Jest and node:test', async () => {
     // Act
     const reported = await findings([

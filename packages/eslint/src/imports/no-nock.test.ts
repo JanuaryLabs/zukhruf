@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
 import {
@@ -14,8 +13,8 @@ const RULE: RuleUnderTest = {
 };
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('no-nock', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('no-nock', () => {
   test('an import of nock is reported in every form: default, type-only, a subpath, a re-export and a dynamic import', async () => {
     // Act
     const lines = await reportedLines(RULE, 'src/api.test.ts', [

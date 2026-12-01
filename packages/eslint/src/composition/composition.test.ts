@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
@@ -17,8 +16,8 @@ const ruleIds = (findings: { ruleId: string | null }[]) =>
   findings.map(({ ruleId }) => ruleId);
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('composition', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('composition', () => {
   test('a later config that sets no-restricted-syntax cannot silence the package’s checks', async () => {
     // Arrange: a framework preset after the package's configs, setting the one
     // key every hand-written ban used to share (Nx's React preset sets exactly this).

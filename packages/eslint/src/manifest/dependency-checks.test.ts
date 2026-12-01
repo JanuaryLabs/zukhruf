@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 
 import { describe, test } from '@zukhruf/parameterized-test';
 
@@ -257,8 +256,8 @@ const esbuild = (options?: Record<string, unknown>) => ({
 });
 
 // Each test lints a workspace of its own, in ESLint processes of its own,
-// so the tests run at the same time, as many as this machine's processors.
-describe('dependency checks', { concurrency: availableParallelism() }, () => {
+// so the tests run at the same time.
+describe('dependency checks', () => {
   test('a bundled app must declare the npm packages its workspace imports pull in, from the root and from its folder', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace(

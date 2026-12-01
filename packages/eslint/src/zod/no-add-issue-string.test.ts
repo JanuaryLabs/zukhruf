@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
 import {
@@ -18,8 +17,8 @@ const RULE: RuleUnderTest = {
 const REFINEMENT_CONTEXT = `declare const ctx: { addIssue(arg: string | { code: 'custom'; message: string; path?: PropertyKey[] }): void };`;
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('no-add-issue-string', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('no-add-issue-string', () => {
   test('addIssue given a string is reported: a literal, a template, a variable and a string property', async () => {
     // Act
     const lines = await reportedLines(RULE, 'src/schema.ts', [

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
 import { Linter } from 'eslint';
@@ -41,8 +40,8 @@ async function outputOfProgram(code: string): Promise<string> {
 }
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('crypto-hash', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('crypto-hash', () => {
   test('eslint --fix on three chains removes createHash from the import', () => {
     // Arrange
     const code = `import { createHash } from 'node:crypto';\nconst a = createHash('sha1').update(x).digest('hex');\nconst b = createHash('md5').update(y).digest('hex');\nconst c = createHash('sha256').update(z).digest('hex');`;

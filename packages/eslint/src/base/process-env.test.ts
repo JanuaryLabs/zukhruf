@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
@@ -39,8 +38,8 @@ const typeFindings = (findings: { ruleId: string | null; message: string }[]) =>
     .sort();
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('process-env', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('process-env', () => {
   test('base lets env.ts add its parsed environment to the ProcessEnv type, as the standard does', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({

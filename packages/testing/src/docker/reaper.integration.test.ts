@@ -91,13 +91,9 @@ const quick: ReaperSettings = {
  * it.
  */
 const groups: (() => void)[] = [];
-const group = (
-  name: string,
-  options: { concurrency: number },
-  suite: () => void,
-): void => {
+const group = (name: string, suite: () => void): void => {
   groups.push(() => {
-    describe(name, options, suite);
+    describe(name, suite);
   });
 };
 
@@ -434,29 +430,35 @@ async function proxiedReaper(
     },
     { name: reaperName(run) },
   );
-  const finished = endedOnce(reaper.id, run, since);
+  const finished = endedOnce(run, since);
   finished.catch(() => {});
   await reaper.start();
   return { id: reaper.id, finished };
 }
 
 /**
- * Resolves when the reaper `id` of `run` ended, from `since` on, after one
- * start and one end, with how it ended. A reaper removes itself, so its exit
+ * Resolves when the reaper of `run` ended, from `since` on, after one start
+ * and one end, with how it ended. It follows the reaper by the label of its
+ * run, which a rename keeps, so a test starts it before the reaper exists:
+ * the engine replays only its last 256 events from `since`, and the tests
+ * that run beside it fill those with events of their own. A reaper removes itself, so its exit
  * code is 137 at its end and the engine destroys it: `removed`. A reaper with
  * a call that hit its request time limit exits 0 under the name of a kept
  * reaper, and stays (ADR 0031): `kept`. A crash that its restart policy
  * followed with a start rejects.
  */
 async function endedOnce(
-  id: string,
   run: string,
   since: number,
 ): Promise<'removed' | 'kept'> {
   const actions: (string | undefined)[] = [];
   for await (const { Action, Actor } of docker.events({
     since,
-    filters: { container: [id], event: ['start', 'die', 'destroy'] },
+    filters: {
+      type: ['container'],
+      label: [`${REAPER_LABEL}=${run}`],
+      event: ['start', 'die', 'destroy'],
+    },
   })) {
     const kept =
       Action === 'die' &&
@@ -843,7 +845,7 @@ async function databasesOf(handle: Database, run: string): Promise<string[]> {
 }
 
 // Each test scopes its objects by its own run id, so these run four at a time.
-group('the reaper of a run', { concurrency: 4 }, () => {
+group('the reaper of a run', () => {
   test('one reaper of a run keeps the run’s objects while one of its holders lives, and removes them, with their anonymous volumes, after the last one ended', async (t) => {
     const run = randomUUID();
     await present('alpine:latest');
@@ -1811,13 +1813,13 @@ exec sleep 3600`,
       },
     });
     const since = Math.floor(Date.now() / 1000) - 1;
+    const ended = endedOnce(run, since);
+    ended.catch(() => {});
     const child = await holder(run, settings);
     cleanup.defer(() => killed(child));
     const owned = await object(run);
     const reaper = await docker.containers.find(reaperName(run));
     assert.ok(reaper);
-    const ended = endedOnce(reaper.id, run, since);
-    ended.catch(() => {});
     // The reaper removes itself, and its logs with it: the test reads them
     // while it runs. docker exec exits 137 when its container is removed
     // during the call, as a call that the limit killed does.
@@ -2514,7 +2516,7 @@ exec sleep 3600`,
 });
 
 // Each test starts a privileged docker:dind engine of its own; two at a time bound the load on the engine host.
-group('the reaper on a second engine of its own', { concurrency: 2 }, () => {
+group('the reaper on a second engine of its own', () => {
   test('a hold whose /var/run/docker.sock reaches another engine removes that reaper, holds one on the socket of its client, and that reaper removes the run’s objects on its engine once the holder is killed', async (t) => {
     await using directory = await new TemporaryFiles().directory(
       'zukhruf-testing-reaper-',
@@ -3067,7 +3069,7 @@ function sshHolder(
   );
 }
 
-group('the reaper over SSH', { concurrency: 3 }, () => {
+group('the reaper over SSH', () => {
   // The wait ends at the time limit of the test target, 300 s, with the start
   // of the SSH server and the hold. With a keep-alive byte each 15 s, about 12.6 s of
   // retransmissions, the grace and the passes, it ends in about 35 s; with no
@@ -3158,7 +3160,7 @@ function sshLeaseHolder(
   );
 }
 
-group('an engine lease over SSH', { concurrency: 1 }, () => {
+group('an engine lease over SSH', () => {
   // The wait ends at the time limit of the test target, 300 s, with the start
   // of the SSH server and the lease. With a keep-alive byte each 15 s and about
   // 12.6 s of retransmissions, it ends in about 30 s; with no keep-alive byte,

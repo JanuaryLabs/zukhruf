@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 import { basename } from 'node:path';
 import { describe, test } from 'node:test';
 
@@ -18,8 +17,8 @@ function recommendedConfig(): string {
 }
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('modern-node', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('modern-node', () => {
   test('modern-node/recommended reports each check it turns on', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({

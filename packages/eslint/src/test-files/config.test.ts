@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
 
 import { describe, test } from '@zukhruf/parameterized-test';
 
@@ -8,8 +7,8 @@ import { fixtureConfig, printConfig } from '../testing/run-eslint.ts';
 import { isRecord } from '../unknown-values.ts';
 
 // Each test starts processes of its own over a workspace of its own, so the
-// tests run at the same time, as many as this machine's processors.
-describe('config', { concurrency: availableParallelism() }, () => {
+// tests run at the same time.
+describe('config', () => {
   void test.each(
     [
       { rule: 'prefer-each', as: 'an error', severity: 2 },

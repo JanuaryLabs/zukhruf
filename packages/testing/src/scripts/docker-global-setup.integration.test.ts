@@ -587,7 +587,7 @@ async function reusedAndExited(
  * Each test below reuses a server with its own probe label, thus its own
  * fingerprint. A teardown of a run removes only servers older than the TTL,
  * so only the sweeps of these tests, eight days ahead, remove a server that
- * a test created. The tests of one file run one at a time. A test keeps its
+ * a test created. The tests of one file run at the same time. A test keeps its
  * server under a live process lease (`holder`) until the sweep under test
  * holds the sweep lease of that server: while it holds it, no other sweep
  * of this tree removes the server.
@@ -822,8 +822,8 @@ function leaseRemoval(proxy: EngineProxy, id: string) {
   };
 }
 
-// Each test below keeps its runs under a state root of its own (runEnvironment), and its reaper removes only its own run, so they run four at a time.
-describe('a run and its recovery', { concurrency: 4 }, () => {
+// Each test below keeps its runs under a state root of its own (runEnvironment), and its reaper removes only its own run, so they run at the same time.
+describe('a run and its recovery', () => {
   void test.each(
     ['failure', 'timeout', 'SIGINT', 'SIGTERM', 'recovery'] as const,
     (mode) =>
@@ -1682,7 +1682,7 @@ describe('a run and its recovery', { concurrency: 4 }, () => {
   });
 });
 
-// The tests below run one at a time: a sweep eight days ahead removes every server past the TTL that no live lease holds (see the note "Each test below reuses a server with its own probe label"), and one waits on a fixed window of real time.
+// The tests below run at the same time as the others: a sweep eight days ahead removes every server past the TTL that no live lease holds, and each test keeps its own server under a live lease until its sweep holds that server's sweep lease (see the note "Each test below reuses a server with its own probe label"), and one waits on a fixed window of real time.
 
 test(
   'a server older than the TTL with no process lease is removed when a run that used Docker ends',
