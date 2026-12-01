@@ -251,6 +251,35 @@ test('the timeout and flags options change the command, and a Docker flag in fla
   );
 });
 
+void test.each(
+  [
+    [['--test-concurrency=1'], '--test-concurrency=1'],
+    [['--test-isolation=none'], '--test-isolation=none'],
+    [
+      ['--experimental-test-isolation=none'],
+      '--experimental-test-isolation=none',
+    ],
+    [['--test-isolation', 'none'], '--test-isolation'],
+  ] as const,
+  ([flags, named]) =>
+    test(`the flags option ${flags.join(' ')} fails the graph: every file starts at once and its tests run at the same time`, async (t) => {
+      await using probe = await workspace(
+        t.signal,
+        {
+          'packages/a/package.json': packageJson('a'),
+          'packages/a/src/x.test.ts': passing('x'),
+        },
+        { plugin: pluginEntry, options: { flags } },
+      );
+
+      const shown = await probe.nx('show', 'project', 'a', '--json');
+
+      assert.notEqual(shown.exitCode, 0, shown.output);
+      assert.ok(shown.output.includes(named), shown.output);
+      assert.match(shown.output, /ADR 0026, #6729/);
+    }),
+);
+
 test('a test:docker project gets its own global setup, else the one of @zukhruf/testing, with force-exit, and the same cached and keyed target as any other project', async (t) => {
   const testing = join(zukhrufModules, '@zukhruf/testing');
   await using probe = await workspace(t.signal, {
