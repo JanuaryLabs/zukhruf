@@ -857,7 +857,7 @@ export class Heatmap {
 
 // @zukhruf/evals/promptfoo
 
-/** The rows of one promptfoo run (afterAll context.results, or results.results of an export) as the samples of a RunLog (ADR 0009). */
+/** The rows of one promptfoo run (afterAll context.results, or results.results of an export) as the samples of a RunLog (ADR 0009). An export of several providers is a run of each: Map.groupBy(results, ({ provider }) => provider.label ?? provider.id) gives the rows of each. */
 export class PromptfooSamples<Answer, C extends Weighted> implements Iterable<
   Sample<Answer, C>
 > {

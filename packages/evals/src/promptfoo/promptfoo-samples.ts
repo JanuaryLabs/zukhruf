@@ -12,6 +12,13 @@ import { UnscoredAnswerError } from './unscored-answer-error.ts';
 export type PromptfooResult = {
   readonly testIdx: number;
   readonly promptIdx: number;
+  // The provider that answered the row, typed as promptfoo 0.126.0 types it
+  // (EvaluateResult.provider: Pick<ProviderOptions, 'id' | 'label'>), so its
+  // own rows pass as they are; its evaluator always writes the id
+  // (dist/src/evaluator-5tUcjTs8.js:7399-7401). One export of several
+  // providers is a run of each (ADR 0009): Map.groupBy over
+  // provider.label ?? provider.id gives them.
+  readonly provider: { readonly id?: string; readonly label?: string };
   readonly repeatIndex?: number;
   readonly vars: Readonly<Record<string, unknown>>;
   readonly testCase: {
