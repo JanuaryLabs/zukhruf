@@ -1,6 +1,6 @@
 # The package declares its objects, the host applies them, and the package only checks when it opens
 
-> **Design accepted 2026-12-01: no code yet.**
+> **Design accepted 2026-12-01.**
 
 Status: Accepted 2026-12-01 (backlog #2625).
 

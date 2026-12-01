@@ -18,7 +18,7 @@
       "path": "../notify/tsconfig.lib.json"
     },
     {
-      "path": "../drift/tsconfig.lib.json"
+      "path": "../../schema-drift/tsconfig.lib.json"
     },
     {
       "path": "../../rpc/tsconfig.lib.json"

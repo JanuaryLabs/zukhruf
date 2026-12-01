@@ -1,7 +1,7 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 
 import { FencingToken } from '@zukhruf/fencing';
-import { Declaration } from '@zukhruf/sqlite-drift';
+import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 import { transaction } from '@zukhruf/sqlite-transaction';
 
 import type { CheckpointStore } from '../checkpoint-store.ts';
@@ -29,14 +29,10 @@ type Row = Record<string, SQLOutputValue>;
 // host's database stays open while the caller holds a row (#6514).
 const PAGE = 1000;
 
-// Rows 'keep': a newer version of the package keeps the saved checkpoints.
-const tables = new Declaration(
-  [
-    `CREATE TABLE zukhruf_checkpoints (consumer_group TEXT NOT NULL, stream TEXT NOT NULL, partition TEXT NOT NULL, epoch INTEGER NOT NULL, checkpoint_id INTEGER, version INTEGER, position TEXT, PRIMARY KEY (consumer_group, stream, partition)) STRICT`,
-    `CREATE TABLE zukhruf_checkpoint_states (consumer_group TEXT NOT NULL, stream TEXT NOT NULL, partition TEXT NOT NULL, state TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY (consumer_group, stream, partition, state, key)) STRICT, WITHOUT ROWID`,
-  ],
-  { rows: 'keep' },
-);
+const tables = new SqliteDeclaration([
+  `CREATE TABLE zukhruf_checkpoints (consumer_group TEXT NOT NULL, stream TEXT NOT NULL, partition TEXT NOT NULL, epoch INTEGER NOT NULL, checkpoint_id INTEGER, version INTEGER, position TEXT, PRIMARY KEY (consumer_group, stream, partition)) STRICT`,
+  `CREATE TABLE zukhruf_checkpoint_states (consumer_group TEXT NOT NULL, stream TEXT NOT NULL, partition TEXT NOT NULL, state TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY (consumer_group, stream, partition, state, key)) STRICT, WITHOUT ROWID`,
+]);
 
 /**
  * Keeps checkpoints in two tables of a SQLite database that the host opens
@@ -48,7 +44,8 @@ export class SqliteCheckpointStore implements CheckpointStore<SqliteWrite> {
 
   constructor(options: { readonly database: DatabaseSync }) {
     this.#database = options.database;
-    tables.apply(this.#database);
+    // Rows 'keep': a newer version of the package keeps the saved checkpoints.
+    tables.apply(this.#database, { rows: 'keep' });
   }
 
   async claim(

@@ -1,6 +1,6 @@
 # The package is @zukhruf/schema-drift, with one import path for each engine, and sqlite-drift moves into it
 
-> **Design accepted 2026-12-01: no code yet.**
+> **Design accepted 2026-12-01.**
 
 Status: Accepted 2026-12-01 (backlog #2625).
 

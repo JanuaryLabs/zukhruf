@@ -16,7 +16,7 @@ DacFx rebuilds a table when it cannot change it in place. Its publish script, in
 
 DacFx drops the foreign keys of other tables and the schema-bound views first, and makes them again after. SQL Server refuses `DROP TABLE` while a foreign key refers to the table (error 3726) or a schema-bound view reads it (3729). Postgres refuses `DROP TABLE` while a view or a foreign key depends on it (2BP01), unless `CASCADE`, which drops them.
 
-Postgres gives names to the objects that a table makes: `<table>_pkey`, `<table>_<column>_key`, `<table>_<column>_seq`. Index and constraint names are unique in a schema. A table made under a temporary name gets the temporary names, and a rename of the table does not rename them. sqlite-drift renames the old table away first, so the declared text stays as declared ([sqlite-drift ADR 0003](../../../sqlite/drift/docs/adr/0003-keep-rows-rebuilds-a-table-and-keeps-its-references.md)).
+Postgres gives names to the objects that a table makes: `<table>_pkey`, `<table>_<column>_key`, `<table>_<column>_seq`. Index and constraint names are unique in a schema. A table made under a temporary name gets the temporary names, and a rename of the table does not rename them. sqlite-drift renames the old table away first, so the declared text stays as declared ([sqlite-drift ADR 0003](./0003-keep-rows-rebuilds-a-table-and-keeps-its-references.md)).
 
 ## Decision
 

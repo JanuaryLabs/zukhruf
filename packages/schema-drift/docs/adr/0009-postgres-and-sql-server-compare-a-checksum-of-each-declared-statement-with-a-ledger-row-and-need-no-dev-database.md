@@ -6,7 +6,7 @@ Status: Accepted 2026-12-01 (backlog #2625).
 
 Decision-makers: Ezz, with the session ab798a6e. Ezz ruled on 2026-12-01: "a dev database is Prisma's shadow database", and production must not need one; Postgres and SQL Server compare a checksum of each declared statement. The session chose where the ledger lives.
 
-SQLite keeps the CREATE text of each object, so sqlite-drift compares text ([ADR 0001](../../../sqlite/drift/docs/adr/0001-compare-the-text-that-sqlite-stores.md)). Postgres and SQL Server keep no CREATE text of a table. To compare a table with its declaration, a tool must read the catalog of the target, and read the catalog of a copy made from the declaration. The leaders make that copy in a dev database:
+SQLite keeps the CREATE text of each object, so sqlite-drift compares text ([ADR 0001](./0001-compare-the-text-that-sqlite-stores.md)). Postgres and SQL Server keep no CREATE text of a table. To compare a table with its declaration, a tool must read the catalog of the target, and read the catalog of a copy made from the declaration. The leaders make that copy in a dev database:
 
 - Atlas: a dev database, "engine, version, extensions" equal to the target (`atlasgo.io/concepts/dev-database`).
 - pg-schema-diff: a temporary database on the same server (`pkg/tempdb/factory.go`).
@@ -30,7 +30,7 @@ A dev database needs `CREATE DATABASE` on the server of production, or a second 
 
 - **A dev database and a reader of the catalog**, as Atlas, pg-schema-diff and pg-delta. It sees a hand edit, but it needs `CREATE DATABASE` in production or a second server, and a reader of each clause of two engines. Ezz rejected it.
 - **A reader of the catalog of the target only, compared with a model that the package parses from the statement.** The package would need a parser of the full DDL of two engines, and each default and type would need the normal form that the engine gives it.
-- **A version number in a table.** A person forgets to raise it ([sqlite-drift ADR 0001](../../../sqlite/drift/docs/adr/0001-compare-the-text-that-sqlite-stores.md), Considered Options).
+- **A version number in a table.** A person forgets to raise it ([sqlite-drift ADR 0001](./0001-compare-the-text-that-sqlite-stores.md), Considered Options).
 - **One checksum of the whole declaration.** It cannot name the object that changed, and one change would make every object stale.
 - **A checksum of each statement in a ledger.** This option was selected.
 

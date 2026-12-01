@@ -15,7 +15,7 @@ export function analysedAsFed(
   design: Pick<Design, 'lead' | 'vectorText'>,
 ): Map<string, AnalysedReport> {
   using database = open(':memory:');
-  eventSchema.apply(database);
+  eventSchema.apply(database, { rows: 'replace' });
   const templates = new Templates(database, design.lead);
   const analysed = new Map<string, AnalysedReport>();
   const sorted = reports.toSorted(

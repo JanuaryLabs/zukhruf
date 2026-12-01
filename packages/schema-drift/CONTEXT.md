@@ -1,6 +1,6 @@
 # Schema drift
 
-> **Design for review.** The words of the API on paper (backlog #2625).
+> **Design accepted 2026-12-01.** The words of the API (backlog #2625).
 
 A package keeps objects in a database: tables, indexes, views and more. A later version of the package can declare them otherwise. The database still stores them as the earlier version made them. This context compares the objects of a database with their declaration, and makes the database store them as declared. The package declares, and the host applies.
 

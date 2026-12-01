@@ -22,7 +22,7 @@ _Avoid_: Port, facade, compatible API
 
 **Divergence**:
 A difference between what pg-boss and this package give for the same calls: a result, a stored row, an event or an error. Zero divergence is the contract.
-_Avoid_: Bug, incompatibility, drift (drift is a word of `@zukhruf/sqlite-drift`)
+_Avoid_: Bug, incompatibility, drift (drift is a word of `@zukhruf/schema-drift`)
 
 **Parity suite**:
 The tests in `src/parity`. Each scenario runs on real pg-boss over PGlite, then on this package on the main thread, then on `SqliteJobQueueThread`, each with one test clock. The test passes only when each observation is deep-equal to pg-boss's (one scenario runs without the thread form, ADR 0008).

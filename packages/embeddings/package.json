@@ -42,7 +42,7 @@
   },
   "dependencies": {
     "@zukhruf/embedding-cache": "^0.8.70",
-    "@zukhruf/sqlite-drift": "^0.8.70",
+    "@zukhruf/schema-drift": "^0.8.70",
     "@zukhruf/sqlite-transaction": "^0.8.70",
     "@zukhruf/vectors": "^0.8.70",
     "ai": "^7.0.179"

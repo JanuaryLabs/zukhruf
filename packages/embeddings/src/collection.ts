@@ -48,7 +48,7 @@ export class Collection {
         }),
       }),
     });
-    collectionSchema.apply(this.#database);
+    collectionSchema.apply(this.#database, { rows: 'replace' });
     this.#search = new VectorSearch({
       database: this.#database,
       table: 'embedding_document',

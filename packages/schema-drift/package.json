@@ -1,26 +1,27 @@
 {
-  "name": "@zukhruf/sqlite-drift",
+  "name": "@zukhruf/schema-drift",
   "version": "0.8.70",
-  "description": "Declarative schema management for SQLite. A declaration lists the CREATE statements of the tables, indexes, views and triggers one caller owns. Gives the drift from what SQLite stores (missing, fits or stale) and applies the declaration.",
+  "description": "Declarative schema management for SQLite, Postgres and SQL Server: a package exports the CREATE statements of its objects, the host applies them, and the package checks and throws SchemaDriftError for each missing or stale object.",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/JanuaryLabs/zukhruf",
-    "directory": "packages/sqlite/drift"
+    "directory": "packages/schema-drift"
   },
   "bugs": {
     "url": "https://github.com/JanuaryLabs/zukhruf/issues"
   },
-  "homepage": "https://github.com/JanuaryLabs/zukhruf/tree/main/packages/sqlite/drift#readme",
+  "homepage": "https://github.com/JanuaryLabs/zukhruf/tree/main/packages/schema-drift#readme",
   "keywords": [
-    "sqlite",
-    "node-sqlite",
-    "schema",
     "schema-drift",
     "declarative-schema",
+    "schema",
     "migration",
-    "sqlite-schema",
-    "ddl"
+    "ddl",
+    "sqlite",
+    "node-sqlite",
+    "postgres",
+    "sql-server"
   ],
   "type": "module",
   "exports": {
@@ -30,6 +31,12 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./sqlite": {
+      "@zukhruf/source": "./src/sqlite.ts",
+      "types": "./dist/sqlite.d.ts",
+      "import": "./dist/sqlite.js",
+      "default": "./dist/sqlite.js"
     }
   },
   "files": [

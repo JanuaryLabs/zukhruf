@@ -1,0 +1,7 @@
+{
+  "name": "schema-drift",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/schema-drift/src",
+  "projectType": "library",
+  "tags": ["layer:island", "std:base"]
+}

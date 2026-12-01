@@ -41,7 +41,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@zukhruf/sqlite-drift": "^0.8.70",
+    "@zukhruf/schema-drift": "^0.8.70",
     "@zukhruf/sqlite-transaction": "^0.8.70",
     "ml-hclust": "^4.0.0"
   },
