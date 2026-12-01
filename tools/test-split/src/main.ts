@@ -9,6 +9,7 @@
 // `nx run-many -t test --projects`, and `shard`, empty or the `i/k` of
 // `--test-shard` for its one project.
 import { readFile, readdir } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
@@ -29,7 +30,7 @@ const { values } = parseArgs({
 const options = {
   target: positive('minutes') * 60_000,
   machines: Math.floor(positive('machines')),
-  parallel: Math.floor(positive('parallel')),
+  parallel: tasksAtOnce(values.parallel),
 };
 const profiles = values.profiles;
 if (profiles === undefined) {
@@ -102,7 +103,22 @@ process.stdout.write(
   `matrix=${JSON.stringify({ include })}\nmachines=${include.length}\n`,
 );
 
-function positive(name: 'minutes' | 'machines' | 'parallel') {
+// The number of tasks that Nx runs at once for an NX_PARALLEL of `value`: a
+// count, or a share of this machine's processors such as 100%, as Nx 24.0.6
+// reads it (concurrency() in command-line/yargs-utils/shared-options.js).
+function tasksAtOnce(value: string | undefined) {
+  const count = value?.endsWith('%')
+    ? (availableParallelism() * Number(value.slice(0, -1))) / 100
+    : Number(value);
+  if (!(count > 0)) {
+    throw new Error(
+      `--parallel must be a number or a share such as 100%, got ${value}`,
+    );
+  }
+  return Math.max(1, Math.floor(count));
+}
+
+function positive(name: 'minutes' | 'machines') {
   const value = Number(values[name]);
   if (!(value > 0)) {
     throw new Error(`--${name} must be a number above 0, got ${values[name]}`);

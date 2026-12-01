@@ -27,9 +27,8 @@ permissions:
   actions: read
   contents: read
 
-# nx.json runs 6 tasks at once for the 14-core Mac that the sessions push from.
-# A runner has 4 CPUs (macOS 3), so every nx call here keeps Nx's default of 3:
-# NX_PARALLEL wins over nx.json.
+# Nx runs as many tasks at once as the runner has processors (#6729): every
+# nx call here reads NX_PARALLEL, which wins over nx.json.
 #
 # The jobs that run Nx tasks read and write their results in the shared cache
 # of ezzabuzaid/nx-cache (#6676), whose OpenTofu writes the variable and the
@@ -38,7 +37,7 @@ permissions:
 # token under the same name, so a pull request never writes a result that main
 # reads. Nx ignores a write that gets 403 or 409 (nx 24.0.6 http_remote_cache.rs).
 env:
-  NX_PARALLEL: 3
+  NX_PARALLEL: 100%
 
 jobs:
   ci:
@@ -86,7 +85,7 @@ jobs:
       # No Nx project holds these files, so nx affected never lints them.
       - name: Lint the root package.json, the lockfile and the workflows
         background: true
-        run: npx eslint package.json package-lock.json .github
+        run: npx eslint package.json package-lock.json nx.json .github
 
       - name: Audit the workflows
         background: true

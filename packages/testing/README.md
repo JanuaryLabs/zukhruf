@@ -984,4 +984,4 @@ npx nx run testing:test        # builds, then runs the tests
 npx nx run testing:typecheck   # formats, lints, then type checks
 ```
 
-The tests that need Docker run on every machine, and fail when the engine does not answer. CI runs every test on Linux, where Docker runs Linux containers. The `test` target runs alone (`parallelism: false`): Nx starts no other task while it runs, because its database servers slow down the timing tests of the other projects.
+The tests that need Docker run on every machine, and fail when the engine does not answer. CI runs every test on Linux, where Docker runs Linux containers. The `test` target runs beside the other tasks: no target may run alone (`zukhruf/no-serial-target`, #6729). A test that fails because another task runs beside it shares state or a timing, and that is work to remove (#6308).

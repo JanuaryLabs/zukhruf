@@ -1,7 +1,7 @@
 import * as jsonc from 'jsonc-eslint-parser';
 
 import { type Concept, enable } from '../concept.ts';
-import { PACKAGE_JSON, PROJECT_JSON } from '../files.ts';
+import { NX_JSON, PACKAGE_JSON, PROJECT_JSON } from '../files.ts';
 import noDependsOnProject from './no-depends-on-project.ts';
 import noDuplicateNxKey from './no-duplicate-nx-key.ts';
 import noGeneratePackageJson from './no-generate-package-json.ts';
@@ -9,6 +9,7 @@ import noMissingAssetInput from './no-missing-asset-input.ts';
 import noMissingCommandExecutor from './no-missing-command-executor.ts';
 import noMissingDependencyBuild from './no-missing-dependency-build.ts';
 import noMissingTestTimeout from './no-missing-test-timeout.ts';
+import noSerialTarget from './no-serial-target.ts';
 
 /** Rules of a target, wherever Nx reads it: project.json or the `nx` key of package.json. */
 const targetRules = {
@@ -16,7 +17,11 @@ const targetRules = {
   'no-depends-on-project': noDependsOnProject,
   'no-generate-package-json': noGeneratePackageJson,
   'no-missing-test-timeout': noMissingTestTimeout,
+  'no-serial-target': noSerialTarget,
 };
+
+/** Rules of a target default, which `nx.json` gives every matching target. */
+const targetDefaultRules = { 'no-serial-target': noSerialTarget };
 
 const rules = {
   'no-missing-asset-input': noMissingAssetInput,
@@ -26,9 +31,9 @@ const rules = {
 };
 
 /**
- * Nx project configuration, in project.json and in the `nx` key of
- * package.json: target options that Nx reads without complaint when they are
- * wrong.
+ * Nx project configuration, in project.json, in the `nx` key of package.json
+ * and in the target defaults of nx.json: target options that Nx reads without
+ * complaint when they are wrong.
  */
 export const nxProjectJson: Concept = {
   name: 'nx-project-json',
@@ -46,6 +51,12 @@ export const nxProjectJson: Concept = {
       files: PACKAGE_JSON,
       languageOptions: { parser: jsonc },
       rules: enable(targetRules),
+    },
+    {
+      name: 'zukhruf/nx-project-json/nx-json',
+      files: NX_JSON,
+      languageOptions: { parser: jsonc },
+      rules: enable(targetDefaultRules),
     },
   ],
 };
