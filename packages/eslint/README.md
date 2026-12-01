@@ -16,7 +16,7 @@ This package gives each check its own key, writes every glob as `**/…`, scopes
 
 ## Use it
 
-You need ESLint 9.30 or later.
+You need ESLint 10.
 
 ```sh
 npm install --save-dev @zukhruf/eslint
@@ -385,7 +385,7 @@ The kit's own source styles its parts, so a repo that lints the kit and opts in 
 
 ## React Native: Hermes
 
-`@zukhruf/eslint/react-native` needs `eslint-plugin-es-x`. es-x 10 needs ESLint 10.6 or later; on ESLint 9, install `eslint-plugin-es-x@9`. `hermes/recommended` checks the code that ships in the app, and leaves tests, config files and scripts alone, because those run in Node:
+`@zukhruf/eslint/react-native` needs `eslint-plugin-es-x`. es-x 10 needs ESLint 10.6 or later. `hermes/recommended` checks the code that ships in the app, and leaves tests, config files and scripts alone, because those run in Node:
 
 - the `Intl` APIs Hermes does not have: es-x's `no-intl-displaynames`, `no-intl-durationformat`, `no-intl-listformat`, `no-intl-locale`, `no-intl-pluralrules`, `no-intl-relativetimeformat` and `no-intl-segmenter`;
 - Node's built-in modules: `import-x/no-nodejs-modules`;

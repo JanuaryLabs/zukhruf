@@ -58,7 +58,7 @@
     "@zukhruf/process": "^0.8.70"
   },
   "peerDependencies": {
-    "eslint": "^9.30.0 || ^10.0.0",
+    "eslint": "^10.0.0",
     "nx": ">=21.0.0",
     "prettier": "^3.0.0"
   },
