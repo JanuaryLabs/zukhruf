@@ -1,6 +1,6 @@
 # @zukhruf/embedding-cache
 
-> Ezz accepted each ADR on 2026-11-19. Built and tested, not yet on npm.
+> Ezz accepted each ADR on 2026-11-19.
 
 A model call is the slow and paid part of an embedding. This package wraps an AI SDK embedding model so that each `embed` and `embedMany` call through it calls the model only for text that it did not embed before. A hit gives back exactly the numbers that the model gave the first time.
 
