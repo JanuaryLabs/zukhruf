@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { subscribe } from 'node:diagnostics_channel';
 import { BlockList, Socket } from 'node:net';
 
@@ -67,7 +68,28 @@ const ipcOrigin = 'http://localhost';
 /** Each HTTP request to the IPC origin passes through, before the handlers of the interceptions, so the engine requests of the Docker fixtures reach the engine. */
 const ipcPassthrough = http.all(`${ipcOrigin}/*`, () => passthrough());
 
-/** The handlers of each open interception, the newest interception first, after the passthrough of the IPC origin. */
+/** The interceptions that were opened in the async context: a test's own, from the call of `intercept()` on. */
+const openedHere = new AsyncLocalStorage<readonly Open[]>();
+
+/**
+ * The open interceptions that answer and record a request of the current
+ * async context: the ones its own test opened, so tests that run at the same
+ * time (ADR 0026 of @zukhruf/nx) do not answer or record each other's
+ * requests (#6881). A context that opened none, such as a server started
+ * before the interception, gets every open interception. A context whose own
+ * interceptions are all closed gets none: its requests reach the network, as
+ * they do once no interception of the process is open.
+ */
+function scopeOf(open: readonly Open[]): readonly Open[] {
+  const own = openedHere.getStore();
+  if (own === undefined) return open;
+  return own.filter((interception) => open.includes(interception));
+}
+
+/** Each HTTP request of a context whose own interceptions are all closed. */
+const closedPassthrough = http.all('*', () => passthrough());
+
+/** The handlers of each interception in the scope of the request, the newest interception first, after the passthrough of the IPC origin. */
 class OpenHandlers extends HandlersController {
   readonly #open: readonly Open[];
 
@@ -77,11 +99,14 @@ class OpenHandlers extends HandlersController {
   }
 
   protected getState() {
+    const scope = scopeOf(this.#open);
     return this.getInitialState([
       ipcPassthrough,
-      ...this.#open
-        .toReversed()
-        .flatMap(({ handlers }) => handlers.currentHandlers()),
+      ...(scope.length === 0
+        ? [closedPassthrough]
+        : scope
+            .toReversed()
+            .flatMap(({ handlers }) => handlers.currentHandlers())),
     ]);
   }
 
@@ -122,7 +147,7 @@ class Interceptions {
       ) {
         return;
       }
-      for (const { server } of this.#open) {
+      for (const { server } of scopeOf(this.#open)) {
         server.events.emit(event);
       }
     });
@@ -211,6 +236,7 @@ export class Msw {
     };
     const interceptions = Interceptions.process();
     interceptions.add(interception);
+    openedHere.enterWith([...(openedHere.getStore() ?? []), interception]);
     const owned = new AsyncDisposableStack();
     owned.defer(async () => {
       const live = [...interception.sockets].filter(

@@ -232,6 +232,239 @@ test('while two interceptions are open, a request that only the first one handle
   assert.equal(await two.text(), 'two');
 });
 
+/** Resolves for every caller once `count` callers have arrived, so two tests act only while both interceptions are open. */
+function barrier(count: number) {
+  let arrived = 0;
+  const all = Promise.withResolvers<void>();
+  return () => {
+    arrived += 1;
+    if (arrived === count) all.resolve();
+    return all.promise;
+  };
+}
+
+test(
+  'two tests that run at the same time with a handler for the same URL each get the answer of their own handler',
+  { concurrency: true },
+  async (t) => {
+    const bothOpen = barrier(2);
+
+    await Promise.all(
+      ['a', 'b'].map((name) =>
+        t.test(name, async () => {
+          await using _interception = new Msw().intercept(
+            http.get('https://api.example.invalid/who', () =>
+              HttpResponse.text(name),
+            ),
+          );
+          await bothOpen();
+
+          const response = await fetch('https://api.example.invalid/who');
+
+          assert.equal(await response.text(), name);
+        }),
+      ),
+    );
+  },
+);
+
+test(
+  'two tests that run at the same time each record only their own requests',
+  { concurrency: true },
+  async (t) => {
+    const bothOpen = barrier(2);
+    const bothSent = barrier(2);
+
+    await Promise.all(
+      ['a', 'b'].map((name) =>
+        t.test(name, async () => {
+          await using interception = new Msw().intercept(
+            http.post(
+              'https://api.example.invalid/events',
+              () => new HttpResponse(null, { status: 204 }),
+            ),
+          );
+          await bothOpen();
+
+          await fetch('https://api.example.invalid/events', {
+            method: 'POST',
+            body: name,
+          });
+          await bothSent();
+
+          assert.deepEqual(
+            await Promise.all(
+              interception.requests.map((request) => request.text()),
+            ),
+            [name],
+          );
+        }),
+      ),
+    );
+  },
+);
+
+test(
+  'two tests that run at the same time each get the events of their own requests only',
+  { concurrency: true },
+  async (t) => {
+    const bothOpen = barrier(2);
+    const bothSent = barrier(2);
+
+    await Promise.all(
+      ['a', 'b'].map((name) =>
+        t.test(name, async () => {
+          await using interception = new Msw().intercept(
+            http.get('https://api.example.invalid/who', () =>
+              HttpResponse.text(name),
+            ),
+          );
+          const events: { type: string; test: string | null }[] = [];
+          interception.server.events.on('*', (event) => {
+            events.push({
+              type: event.type,
+              test:
+                'request' in event ? event.request.headers.get('x-test') : null,
+            });
+          });
+          await bothOpen();
+
+          await (
+            await fetch('https://api.example.invalid/who', {
+              headers: { 'x-test': name },
+            })
+          ).text();
+          await bothSent();
+
+          assert.ok(
+            events.some(({ type }) => type === 'request:start'),
+            JSON.stringify(events),
+          );
+          assert.deepEqual(
+            events.filter(({ test }) => test !== name),
+            [],
+          );
+        }),
+      ),
+    );
+  },
+);
+
+test(
+  'a test that runs beside another gets the msw error for a URL that only the other test handles, and the other test records nothing',
+  { concurrency: true },
+  async (t) => {
+    const bothOpen = barrier(2);
+    const bothDone = barrier(2);
+
+    await Promise.all([
+      t.test('asks', async () => {
+        await using _interception = new Msw().intercept();
+        await bothOpen();
+
+        try {
+          await assert.rejects(
+            fetch('https://other.example.invalid/user'),
+            bypassRejected,
+          );
+        } finally {
+          await bothDone();
+        }
+      }),
+      t.test('handles', async () => {
+        await using interception = new Msw().intercept(
+          http.get('https://other.example.invalid/user', () =>
+            HttpResponse.text('other'),
+          ),
+        );
+        await bothOpen();
+        await bothDone();
+
+        assert.deepEqual(interception.requests, []);
+      }),
+    ]);
+  },
+);
+
+test(
+  'when one of two tests that run at the same time closes its interception, its requests reach the network, and the other keeps answering and recording only its own',
+  { concurrency: true },
+  async (t) => {
+    await using local = await new HttpServer((_request, response) => {
+      response.end('network');
+    }).serve(new TcpEndpoint());
+    const bothOpen = barrier(2);
+    const closedAndAsked = Promise.withResolvers<void>();
+
+    await Promise.all([
+      t.test('closes', async () => {
+        try {
+          const interception = new Msw().intercept(
+            http.get(`${local.origin}/who`, () => HttpResponse.text('closes')),
+          );
+          await bothOpen();
+          await interception.cleanup();
+
+          const response = await fetch(`${local.origin}/who`);
+
+          assert.equal(await response.text(), 'network');
+        } finally {
+          closedAndAsked.resolve();
+        }
+      }),
+      t.test('stays', async () => {
+        await using interception = new Msw().intercept(
+          http.get(`${local.origin}/who`, () => HttpResponse.text('stays')),
+        );
+        await bothOpen();
+        await closedAndAsked.promise;
+
+        const response = await fetch(`${local.origin}/who`);
+
+        assert.equal(await response.text(), 'stays');
+        assert.deepEqual(
+          interception.requests.map(({ url }) => url),
+          [`${local.origin}/who`],
+        );
+      }),
+    ]);
+  },
+);
+
+test('a request from a context made before the interception, such as a client started earlier, gets the answer of the open interception, and requests records it', async () => {
+  const msw = import.meta.resolve('./msw.ts');
+
+  const run = await new Command(
+    process.execPath,
+    [
+      '--input-type=module',
+      '--eval',
+      `
+    import assert from 'node:assert/strict';
+    import { HttpResponse, http } from 'msw';
+    import { Msw } from ${JSON.stringify(msw)};
+
+    const start = Promise.withResolvers();
+    const answered = start.promise.then(() =>
+      fetch('https://api.example.invalid/early'),
+    );
+    await using interception = new Msw().intercept(
+      http.get('https://api.example.invalid/early', () => HttpResponse.text('early')),
+    );
+    start.resolve();
+
+    assert.equal(await (await answered).text(), 'early');
+    assert.deepEqual(
+      interception.requests.map(({ url }) => url),
+      ['https://api.example.invalid/early'],
+    );
+    `,
+    ],
+    { env: process.env, clock: globalThis },
+  ).run();
+  if (run.exitCode !== 0) throw new ExitError('the child', run);
+});
+
 test('disposal waits until fetch has closed each connection that the server closed, so the next test keeps the timers that it fakes', async () => {
   const msw = import.meta.resolve('./msw.ts');
 
