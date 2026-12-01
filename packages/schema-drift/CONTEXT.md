@@ -1,0 +1,127 @@
+# Schema drift
+
+> **Design for review.** The words of the API on paper (backlog #2625).
+
+A package keeps objects in a database: tables, indexes, views and more. A later version of the package can declare them otherwise. The database still stores them as the earlier version made them. This context compares the objects of a database with their declaration, and makes the database store them as declared. The package declares, and the host applies.
+
+## Language
+
+### The declaration
+
+**Schema drift**:
+The difference between the objects that a database stores and their declaration. Atlas and Liquibase use the term. The name of the package comes from it.
+_Avoid_: Schema (alone: in Postgres and SQL Server, a schema is a namespace of objects; in SQLite, it is one attached database), mismatch, diff
+
+**Declaration**:
+The CREATE statements of the objects that one package owns in a database, in the order to make them. The package exports it, and the host applies it. Declarative schema management is the industry term for this way of work (Atlas).
+_Avoid_: Schema (see above), migration, layout, version
+
+**Element**:
+One string of the `statements` of a declaration. It holds one statement, and the statement makes one declared object. A closing semicolon and comments after the statement are permitted.
+_Avoid_: Statement (the statement is the SQL that an element holds), entry, changeset (a Liquibase changeset is a change, not a shape)
+
+**Object**:
+A thing that a CREATE statement makes in a database and that the catalog lists. On SQLite: a table, a virtual table, an index, a view or a trigger. On Postgres and SQL Server: a table, an index, a view, a sequence, a function, a procedure or a schema.
+_Avoid_: Relation (a relation is a table or a view only), entity
+
+**Kind**:
+What an object is: `table`, `virtual table`, `trigger`, `index`, `view`, `sequence`, `function`, `procedure` or `schema`. The constructor reads it from the head of the statement on Postgres and SQL Server.
+_Avoid_: Type (a type is the type of a column), object type
+
+**Declared object**:
+The object that one statement of a declaration makes. `drift`, `check` and `apply` examine only declared objects.
+_Avoid_: Main object, root
+
+**Owned object**:
+On SQLite, an object that a statement adds to `sqlite_schema` after its declared object, for example the shadow tables of a virtual table or `sqlite_sequence`. SQLite makes and drops it with its declared object (sqlite-drift ADR 0004).
+_Avoid_: Shadow object (a shadow table is one kind of owned object), internal object
+
+**Head**:
+The words of a statement before its body: `CREATE`, the optional `OR REPLACE`, `OR ALTER`, `UNIQUE`, `CLUSTERED` or `NONCLUSTERED`, the kind, and the name. For an index, the head ends with the table after `ON`.
+_Avoid_: Prefix, signature (the signature of a function is its arguments)
+
+**Qualified name**:
+The name of an object with its schema, as `_warehouse.extraction_coverage`. An index takes the schema of its table. On SQL Server, the qualified name of an index also has its table: `dbo.runs.runs_by_name`. On SQLite, the name has no schema.
+_Avoid_: Full name, path, identifier (an identifier is one part of a name)
+
+### Drift
+
+**Drift**:
+How the database stores the objects of a declaration: `missing` when it stores none of them, `fits` when it stores each one as declared, and `stale` for all other cases. Of one object: `missing` or `stale`.
+_Avoid_: Status, state, mismatch, outdated
+
+**Missing**:
+The drift of an object that the catalog does not list.
+_Avoid_: Absent, not found
+
+**Stale**:
+The drift of an object that the catalog lists, but not as declared. On Postgres and SQL Server, also an object that has no ledger row.
+_Avoid_: Outdated, dirty, changed
+
+**Fits**:
+The drift of a declaration whose objects the database stores as declared.
+_Avoid_: Matches, up to date, clean
+
+**Drift report**:
+What `drift` gives: the drift of the declaration, and each declared object that is missing or stale, with its name, kind and drift.
+_Avoid_: Diff, plan (a plan is a list of changes; the report lists no change)
+
+**Check**:
+To find the drift and throw `SchemaDriftError` when it is not `fits`. A package checks when it opens, and runs no DDL.
+_Avoid_: Validate (Flyway's word for a compare of checksums), verify, assert
+
+### How the engines compare
+
+**Dev database**:
+On SQLite only: the empty database in memory where a declaration runs its statements once, to read the text that SQLite stores. The term comes from Atlas. Postgres and SQL Server have none.
+_Avoid_: Shadow database (the Prisma term), blank database, scratch database
+
+**Token**:
+One word of SQL by the rules of the tokenizer of its engine: a keyword, a name, a quoted name, a number, a string or a symbol. A string, a quoted name, a dollar-quoted body (Postgres), a `[bracketed]` name and an `N'…'` string (SQL Server) are each one token. A comment and the spaces between tokens are not tokens.
+_Avoid_: Lexeme, word
+
+**Checksum**:
+On Postgres and SQL Server: the SHA-256, in hex, of the tokens of one statement. Liquibase keeps an MD5 of each changeset (`MD5SUM`), and Flyway a checksum of each migration, for the same work.
+_Avoid_: Hash (alone), fingerprint, digest
+
+**Ledger**:
+On Postgres and SQL Server: the table `zukhruf_schema_drift`, with one row for each declared object that `apply` made: its qualified name, its kind, the checksum of its statement and when it was applied. This term is ours: the nearest industry terms are Liquibase's change log table and Flyway's schema history table, which keep one row for each change, not one for each object.
+_Avoid_: History table (it keeps no history), change log, migrations table
+
+**Ledger row**:
+The row of one object in the ledger.
+_Avoid_: Record, entry
+
+### Apply
+
+**Apply**:
+To make the database store each object of a declaration as declared, and on Postgres and SQL Server to write the ledger rows. The host applies; the package does not.
+_Avoid_: Migrate (apply converts no values), sync, install, push
+
+**Rows**:
+The option of a declaration that tells `apply` what to do with the rows of a stale table: `replace` or `keep`. It has no default.
+_Avoid_: Mode, strategy, policy
+
+**Replace**:
+To drop a stored object and make it from its statement. The rows of a replaced table are gone.
+_Avoid_: Reset, recreate (a rebuild keeps the rows)
+
+**Keep**:
+The `rows` option that makes `apply` rebuild each stale table and not replace it.
+_Avoid_: Migrate (keep converts no values), preserve
+
+**Rebuild**:
+To rename a stored table away, make the table from its statement, copy the columns that both tables have, and drop the old table. DacFx calls this a table rebuild.
+_Avoid_: Replace (a replaced table loses its rows), transform, recreate, alter
+
+**Dependent**:
+An object that the database binds to a table and that a drop of the table must remove first: a view that reads the table, or a foreign key of another table that refers to it. `apply` reads each dependent from the catalog before a drop, and makes it again after.
+_Avoid_: Child (a child table is one kind), reference
+
+**Lock of the package**:
+The lock that `apply` takes in its transaction, so two hosts do not apply at the same time: `pg_advisory_xact_lock` on Postgres, `sp_getapplock` with `@LockOwner = 'Transaction'` on SQL Server. The commit or the rollback releases it.
+_Avoid_: Mutex, lease (a lease ends by time)
+
+**Session**:
+The port through which the Postgres and SQL Server declarations send their SQL. The host writes it over its own driver. It has `query` and `transaction`.
+_Avoid_: Connection, client, pool, driver
