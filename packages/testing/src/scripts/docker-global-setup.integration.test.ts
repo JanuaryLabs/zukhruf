@@ -703,7 +703,7 @@ async function proxiedReaper(
   stack.defer(async () => {
     await (await docker.containers.find(reaper.id))?.remove({ force: true });
   });
-  const finished = endedOnce(reaper.id, run, since);
+  const finished = endedOnce(run, since);
   finished.catch(() => {});
   // The reaper reads the age of a server in whole seconds.
   await setTimeout(1_100);
@@ -712,22 +712,28 @@ async function proxiedReaper(
 }
 
 /**
- * Resolves when the reaper `id` of `run` ended, from `since` on, after one
- * start and one end, with how it ended. A reaper removes itself, so its exit
+ * Resolves when the reaper of `run` ended, from `since` on, after one start
+ * and one end, with how it ended. It follows the reaper by the label of its
+ * run, which a rename keeps, so a test starts it before the reaper exists:
+ * the engine replays only its last 256 events from `since`, and the tests
+ * that run beside it fill those with events of their own. A reaper removes itself, so its exit
  * code is 137 at its end and the engine destroys it: `removed`. A reaper with
  * a call that hit its request time limit exits 0 under the name of a kept
  * reaper, and stays (ADR 0031): `kept`. A crash that its restart policy
  * followed with a start rejects.
  */
 async function endedOnce(
-  id: string,
   run: string,
   since: number,
 ): Promise<'removed' | 'kept'> {
   const actions: (string | undefined)[] = [];
   for await (const { Action, Actor } of docker.events({
     since,
-    filters: { container: [id], event: ['start', 'die', 'destroy'] },
+    filters: {
+      type: ['container'],
+      label: [`${REAPER_LABEL}=${run}`],
+      event: ['start', 'die', 'destroy'],
+    },
   })) {
     const kept =
       Action === 'die' &&
