@@ -26,7 +26,7 @@ export type MswServer = Pick<
 export interface MswInterception extends AsyncDisposable {
   /** For `server.use()` in a part of the test, and for `server.events`. */
   server: MswServer;
-  /** A clone of each request that the process sends while the interception is open, in the order of arrival. */
+  /** A clone of each request that the interception answers while it is open, in the order of arrival: the requests of the async context that opened it, and of a context made before any interception (#6881). */
   requests: Request[];
   /** Close the interception, and wait until each connection that the close closed has closed. Rejects with a `NetConnectNotAllowedError` when the interception refused a connection. */
   cleanup: () => Promise<void>;
@@ -216,7 +216,7 @@ class Interceptions {
   }
 }
 
-/** Each acquisition adds its handlers to the msw network of the process. The network fails each request that no handler of an open interception answers, and each connection to an address that is not a loopback address fails from the first acquisition on. */
+/** Each acquisition adds its handlers to the msw network of the process. The network answers a request with the handlers of the open interceptions of its async context and fails each request that none of them answers; a request whose own interceptions are all closed passes through (#6881). Each connection to an address that is not a loopback address fails from the first acquisition on. */
 export class Msw {
   intercept(...initialHandlers: AnyHandler[]): MswInterception {
     const handlers = new InMemoryHandlersController(initialHandlers);
