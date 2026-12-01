@@ -351,7 +351,7 @@ Every leaf pair of a comparison agrees, and every item has a pair. Under the nul
 > **Design for review (#6108).** The words of [docs/report.md](docs/report.md). With them, the **Runner** above runs the tests and stores the results; it no longer shows them.
 
 **Run log**:
-The record of one run: each answer with its test, epoch, case, scorecard, metadata, latency and usage, and the id, label and time of the run (core ADR 0007). A building block reads a run log. Inspect AI calls it the eval log.
+The record of one run: each answer with its test, epoch, case, scorecard, metadata, latency, usage and response model, and the id, label, request model and time of the run (core ADR 0007). A building block reads a run log. Inspect AI calls it the eval log.
 _Avoid_: results, run (a `Run` holds only the scorecards of ADR 0004)
 
 **Sample**:
@@ -360,6 +360,10 @@ _Avoid_: row, result (runner words)
 
 **Replayed**:
 A sample whose answer came from a cache of the runner or the harness, with no new call. It keeps the usage of the call that first gave the answer, and it spent nothing: what a run spent is the usage of its samples that were not replayed. Not the provider's prompt cache, which only lowers the price of the input of a new call.
+
+**Response model** and **request model**:
+The model that generated an answer, as its response names it, and the model that a run asked for (OpenTelemetry GenAI's `gen_ai.response.model` and `gen_ai.request.model`). They differ when a router serves a request with another model. A replayed answer has the response model of the call that first gave it.
+_Avoid_: label (the name of a run that a page shows), served model
 
 **Run pair**:
 Two run logs on the same tests: a baseline and a change. A pair of logs with other tests cannot be built (core ADR 0007).

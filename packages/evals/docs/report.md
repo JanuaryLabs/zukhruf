@@ -50,7 +50,12 @@ import { PromptfooSamples } from '@zukhruf/evals/promptfoo';
 // In an afterAll extension of promptfoo: context.results.
 // After a run: the results.results of `promptfoo export eval <id> -o run.json`.
 const log = new RunLog(
-  { id: evalId, label: 'claude-haiku-5-5', createdAt },
+  {
+    id: evalId,
+    label: 'claude-haiku-5-5',
+    requestModel: 'anthropic/claude-haiku-5-5', // the model the run asked for
+    createdAt,
+  },
   new PromptfooSamples(results, {
     // The test id (ADR 0004, point 1). promptfoo's description is optional,
     // so a config whose tests all have one refuses a test without it.
@@ -61,6 +66,12 @@ const log = new RunLog(
     },
     cases: pages, // the CaseReader of the eval reads the case from the vars
     answer: (output) => JsonValue.from(output), // the stored output as the comparer reads it
+    // The model that generated the answer, where the provider writes it:
+    // promptfoo keeps none on a chat row.
+    responseModel: ({ response }) => {
+      const model = response?.metadata?.['model'];
+      return typeof model === 'string' ? model : undefined;
+    },
   }),
 );
 ```

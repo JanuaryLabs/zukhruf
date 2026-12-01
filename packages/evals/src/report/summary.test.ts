@@ -9,7 +9,12 @@ import { render } from '../testing/render.ts';
 import { sample } from '../testing/sample.ts';
 import { type Score, type Slice, Summary } from './index.ts';
 
-const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };
+const info = {
+  id: 'eval-1',
+  label: 'model',
+  requestModel: undefined,
+  createdAt: new Date(0),
+};
 
 const pages: Slice<string, null>[] = [
   { name: 'page', key: (sample) => String(sample.metadata.page) },

@@ -317,7 +317,12 @@ void test.each(
 test('a scorer and a report block take no null rule of their own', () => {
   const comparer = new TreeWalk();
   const log = new RunLog<unknown, Case>(
-    { id: 'eval-1', label: 'model', createdAt: new Date(0) },
+    {
+      id: 'eval-1',
+      label: 'model',
+      requestModel: undefined,
+      createdAt: new Date(0),
+    },
     [],
   );
 

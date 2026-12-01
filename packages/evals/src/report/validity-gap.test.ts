@@ -10,7 +10,12 @@ import { sample } from '../testing/sample.ts';
 import { type Score, ValidityGap } from './index.ts';
 import { measure } from './part.ts';
 
-const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };
+const info = {
+  id: 'eval-1',
+  label: 'model',
+  requestModel: undefined,
+  createdAt: new Date(0),
+};
 
 // The ratio of a gate: 1 of 1 when it held, 0 of 1 when not.
 const held = new Ratio(1, 1);

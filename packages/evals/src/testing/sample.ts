@@ -22,7 +22,7 @@ export const sample = (
   scorecard: { ratios: new Map(Object.entries(ratios)) },
   metadata,
   latencyMs: 0,
-  call: { replayed: false, usage: undefined },
+  call: { replayed: false, usage: undefined, responseModel: undefined },
   outcome: 'answered',
   answer: 'an answer',
 });

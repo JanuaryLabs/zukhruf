@@ -10,7 +10,12 @@ import { Cutoffs } from './index.ts';
 // A run of the label whose tests give each name its ratio, one epoch each.
 const log = (label: string, tests: Record<string, Record<string, Ratio>>) =>
   new RunLog(
-    { id: `eval-${label}`, label, createdAt: new Date('2026-11-30T12:00:00Z') },
+    {
+      id: `eval-${label}`,
+      label,
+      requestModel: undefined,
+      createdAt: new Date('2026-11-30T12:00:00Z'),
+    },
     Object.entries(tests).map(([id, ratios]) => sample(id, ratios)),
   );
 

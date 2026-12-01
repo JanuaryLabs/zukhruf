@@ -8,7 +8,12 @@ import { sample } from '../testing/sample.ts';
 import { seeded } from '../testing/seeded.ts';
 import { measure } from './part.ts';
 
-const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };
+const info = {
+  id: 'eval-1',
+  label: 'model',
+  requestModel: undefined,
+  createdAt: new Date(0),
+};
 
 // A bootstrap whose generator counts its draws.
 const counting = () => {

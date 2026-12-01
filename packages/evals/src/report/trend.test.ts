@@ -14,7 +14,12 @@ import { measure } from './part.ts';
 // A run of the id, created on the day, with the samples.
 const log = (id: string, day: string, samples: Sample<string, null>[]) =>
   new RunLog(
-    { id, label: `model of ${id}`, createdAt: new Date(`${day}T12:00:00Z`) },
+    {
+      id,
+      label: `model of ${id}`,
+      requestModel: undefined,
+      createdAt: new Date(`${day}T12:00:00Z`),
+    },
     samples,
   );
 

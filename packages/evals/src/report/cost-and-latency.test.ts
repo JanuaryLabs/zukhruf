@@ -6,7 +6,12 @@ import { RunLog, type Sample, Table, type Usage } from '../index.ts';
 import { render } from '../testing/render.ts';
 import { CostAndLatency } from './index.ts';
 
-const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };
+const info = {
+  id: 'eval-1',
+  label: 'model',
+  requestModel: undefined,
+  createdAt: new Date(0),
+};
 
 // One answered sample of a test, with the call that gave its answer and the
 // time it took.
@@ -29,7 +34,7 @@ const sample = (
   scorecard: { ratios: new Map() },
   metadata: {},
   latencyMs,
-  call: { replayed, usage },
+  call: { replayed, usage, responseModel: undefined },
   outcome: 'answered',
   answer: 'an answer',
 });

@@ -1,5 +1,7 @@
 # A run log keeps each answer of a run with its case, scorecard, metadata, usage and latency
 
+Status update (2026-12-01, #6329): a call keeps the model that generated its answer, and a run keeps the model it asked for. `Call` gains `responseModel: string | undefined`, the model as the response names it (OpenTelemetry GenAI `gen_ai.response.model`, Inspect AI's `ModelOutput.model`); for a replay it is the first call's model, as the usage is (point 5). `RunInfo` gains `requestModel: string | undefined`, the model the run asked for (OpenTelemetry GenAI `gen_ai.request.model`, Inspect AI's `EvalSpec.model`), beside the label, which stays the name a page shows; a system with no model, such as a baseline, has none. The two differ when a router serves a request with another model, as OpenRouter can, which offers-evals' climb checks for each answer (offers-evals #4593). Both are required keys whose value may be undefined, like the usage, so a runner states that it does not know. The promptfoo adapter reads the response model through a reader of the host (core ADR 0009): promptfoo 0.126.0 keeps no response model on a chat row.
+
 Status: accepted and built (2026-11-27, #6109): `src/scoring/run-log.ts`. Ezz ruled the shape (value objects built with `new`; "Adapter + Iterator" for the reader). The log also refuses epochs of one test with other weights when it is built, since `Run.add` refuses them (ADR 0004, point 2).
 
 ## Context

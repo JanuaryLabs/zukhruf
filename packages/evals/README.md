@@ -732,10 +732,11 @@ export type Usage = {
   readonly cachedInput: number; // read from the provider's prompt cache
   readonly cost: number | undefined;
 };
-/** A new call or a replay, with the usage of the call that gave the answer (a replay's first call). A replay spent nothing. */
+/** A new call or a replay, with the usage and the model of the call that gave the answer (a replay's first call). A replay spent nothing. */
 export type Call = {
   readonly replayed: boolean;
   readonly usage: Usage | undefined;
+  readonly responseModel: string | undefined; // the model that generated the answer, as the response names it (OpenTelemetry gen_ai.response.model)
 };
 /** One answer of a run, to one test, in one epoch: answered or failed (ADR 0005, ADR 0007). */
 export type Sample<Answer, C> = {
@@ -758,6 +759,7 @@ export type Sample<Answer, C> = {
 export type RunInfo = {
   readonly id: string;
   readonly label: string;
+  readonly requestModel: string | undefined; // the model the run asked for (OpenTelemetry gen_ai.request.model); undefined for a system with no model
   readonly createdAt: Date;
 };
 /** The record of one run. A RangeError for two samples of one test and epoch, or epochs of one test with other weights. */
@@ -844,6 +846,7 @@ export class PromptfooSamples<Answer, C extends Weighted> implements Iterable<
       readonly test: (result: PromptfooResult) => string; // promptfoo has no stable test id
       readonly cases: CaseReader<C>; // reads the case from the vars
       readonly answer: (output: unknown) => Answer;
+      readonly responseModel: (result: PromptfooResult) => string | undefined; // promptfoo keeps no response model on a chat row: read it where the provider writes it
     },
   ); // RangeError: rows of more than one prompt, two rows of one test and epoch that promptfoo cannot order, or an error row that was neither retried nor graded by a hook; UnscoredAnswerError: a row that promptfoo graded as failed with no named score
 }

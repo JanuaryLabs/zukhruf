@@ -7,7 +7,12 @@ import { render } from '../testing/render.ts';
 import { sample } from '../testing/sample.ts';
 import { RepeatSpread, type Score } from './index.ts';
 
-const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };
+const info = {
+  id: 'eval-1',
+  label: 'model',
+  requestModel: undefined,
+  createdAt: new Date(0),
+};
 
 // The samples of a test, one for each epoch, giving the name each value.
 const epochs = (testId: string, name: string, values: readonly number[]) =>

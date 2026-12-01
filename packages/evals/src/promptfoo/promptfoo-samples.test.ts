@@ -20,7 +20,8 @@ import {
 } from './index.ts';
 
 // The readers of these tests: the test id is the var q, the case is the
-// expected value of the vars with weight 1, and the answer is the output.
+// expected value of the vars with weight 1, the answer is the output, and no
+// row has a response model.
 const readers: PromptfooReaders<
   unknown,
   { readonly expected: unknown; readonly weight: number }
@@ -28,6 +29,7 @@ const readers: PromptfooReaders<
   test: (result) => String(result.vars['q']),
   cases: { from: (vars) => ({ expected: vars['expected'], weight: 1 }) },
   answer: (output) => output,
+  responseModel: () => undefined,
 };
 
 // The files of a promptfoo eval with the provider given as the body of its
@@ -169,6 +171,7 @@ test('an answered row is a sample with its case, its answer, its ratios, its met
       call: {
         replayed: false,
         usage: { input: 10, output: 5, cachedInput: 3, cost: 0.01 },
+        responseModel: undefined,
       },
     },
   );
@@ -254,16 +257,60 @@ test('a row that the provider replayed keeps the usage that the provider gave, a
         {
           replayed: true,
           usage: { input: 10, output: 5, cachedInput: 0, cost: 0.01 },
+          responseModel: undefined,
         },
       ],
-      ['b', { replayed: true, usage: undefined }],
+      ['b', { replayed: true, usage: undefined, responseModel: undefined }],
       [
         'c',
         {
           replayed: true,
           usage: { input: 0, output: 0, cachedInput: 0, cost: 0.02 },
+          responseModel: undefined,
         },
       ],
+    ],
+  );
+});
+
+test('the call of each sample has the model that the host reads from its row, a replay too, and none where the host reads none, though the row has a model under another key', async (t) => {
+  // Arrange
+  await using folder = await PromptfooFolder.create({
+    environment: process.env,
+    files: evaluation({
+      callApi: `if (prompt === 'a')
+        return { output: '{"a": 1}', metadata: { servedModel: 'deepseek/deepseek-v4.1-flash' } };
+      if (prompt === 'b')
+        return { output: '{"a": 1}', cached: true, metadata: { servedModel: 'anthropic/claude-haiku-5-5' } };
+      return { output: '{"a": 1}', metadata: { model: 'openai/gpt-6.1' } };`,
+      tests: [
+        { q: 'a', expected: { a: 1 } },
+        { q: 'b', expected: { a: 1 } },
+        { q: 'c', expected: { a: 1 } },
+      ],
+    }),
+  });
+  const summary = await folder.eval([], { signal: t.signal });
+
+  // Act
+  const samples = [
+    ...new PromptfooSamples(summary.results, {
+      ...readers,
+      // The host's provider writes the response model under servedModel.
+      responseModel: (result) => {
+        const model = result.response?.metadata?.['servedModel'];
+        return typeof model === 'string' ? model : undefined;
+      },
+    }),
+  ];
+
+  // Assert
+  assert.deepEqual(
+    samples.map(({ test, call }) => [test, call.replayed, call.responseModel]),
+    [
+      ['a', false, 'deepseek/deepseek-v4.1-flash'],
+      ['b', true, 'anthropic/claude-haiku-5-5'],
+      ['c', false, undefined],
     ],
   );
 });
@@ -281,7 +328,12 @@ test('the ratio of sums of the samples is the number that promptfoo gives the ru
   });
   const summary = await folder.eval([], { signal: t.signal });
   const log = new RunLog(
-    { id: 'eval', label: 'provider', createdAt: new Date(0) },
+    {
+      id: 'eval',
+      label: 'provider',
+      requestModel: undefined,
+      createdAt: new Date(0),
+    },
     new PromptfooSamples(summary.results, readers),
   );
   let draw = 0;
@@ -366,11 +418,17 @@ export default {
 
   // Act
   const run = new RunLog(
-    { id: 'eval', label: 'provider', createdAt: new Date(0) },
+    {
+      id: 'eval',
+      label: 'provider',
+      requestModel: undefined,
+      createdAt: new Date(0),
+    },
     new PromptfooSamples(summary.results, {
       test: (result) => String(result.vars['q']),
       cases: new TextVarsCase(),
       answer: (output) => output,
+      responseModel: () => undefined,
     }),
   ).run();
 
@@ -720,6 +778,56 @@ export async function afterAll(context) {
   );
 });
 
+test('after --retry-errors, the call of a retried test has the model that the host reads from the retried row, not from the stale error row', async (t) => {
+  // Arrange
+  await using folder = await PromptfooFolder.create({
+    environment: process.env,
+    files: {
+      ...evaluation({
+        // The call of a fails on another model until the run of
+        // --retry-errors, as a 503 of one upstream would.
+        callApi: `if (!process.argv.includes('--retry-errors')) return { error: '503 Service Unavailable', metadata: { servedModel: 'openai/gpt-6.1' } };
+    return { output: '{"a": 1}', metadata: { servedModel: 'deepseek/deepseek-v4.1-flash' } };`,
+        tests: [{ q: 'a', expected: { a: 1 } }],
+        extensions: [
+          'file://extension.ts:afterEach',
+          'file://extension.ts:afterAll',
+        ],
+      }),
+      'extension.ts': `${gradingHook}
+export async function afterAll(context) {
+  writeFileSync('after-all.json', JSON.stringify(context.results));
+}
+`,
+    },
+  });
+  await folder.eval([], { signal: t.signal });
+  await folder.eval(['--retry-errors'], { signal: t.signal });
+  const rows: PromptfooResult[] = JSON.parse(
+    await folder.read('after-all.json'),
+  );
+  const responseModel = (result: PromptfooResult) => {
+    const model = result.response?.metadata?.['servedModel'];
+    return typeof model === 'string' ? model : undefined;
+  };
+
+  // Act
+  const [sample] = [
+    ...new PromptfooSamples(rows, { ...readers, responseModel }),
+  ];
+
+  // Assert
+  assert.deepEqual(
+    rows.map((row) => [row.failureReason, responseModel(row)]).toSorted(),
+    [
+      [ResultFailureReason.NONE, 'deepseek/deepseek-v4.1-flash'],
+      [ResultFailureReason.ERROR, 'openai/gpt-6.1'],
+    ],
+    'afterAll of the retry got the stale error row, with its model, beside the retried row',
+  );
+  assert.equal(sample?.call.responseModel, 'deepseek/deepseek-v4.1-flash');
+});
+
 test('the rows that promptfoo hands an afterAll extension, an answered row and a graded error row, are its samples as they are', async (t) => {
   await using folder = await PromptfooFolder.create({
     environment: process.env,
@@ -746,6 +854,7 @@ export async function afterAll(context) {
     test: (result) => String(result.vars.q),
     cases: { from: (vars) => ({ expected: vars.expected, weight: 1 }) },
     answer: (output) => output,
+    responseModel: () => undefined,
   });
   writeFileSync(
     'samples.json',
