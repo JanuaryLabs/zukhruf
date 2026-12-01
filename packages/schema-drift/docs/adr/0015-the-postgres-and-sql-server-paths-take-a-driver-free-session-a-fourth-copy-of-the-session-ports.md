@@ -1,6 +1,6 @@
 # The Postgres and SQL Server paths take a driver-free session, a fourth copy of the session ports
 
-> **Design accepted 2026-12-01: no code yet.**
+> **Design accepted 2026-12-01.** Built on Postgres; the SQL Server path has no code yet.
 
 Status: Accepted 2026-12-01 (backlog #2625, #6882).
 

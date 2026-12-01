@@ -1,6 +1,6 @@
 # Keep rows rebuilds a stale table, and replace drops and makes each stale object
 
-> **Design accepted 2026-12-01: no code yet.**
+> **Design accepted 2026-12-01.** Built on Postgres; the SQL Server path has no code yet.
 
 Status: Accepted 2026-12-01 (backlog #2625).
 

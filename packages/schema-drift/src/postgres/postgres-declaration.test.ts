@@ -1,0 +1,731 @@
+import assert from 'node:assert/strict';
+import { hash } from 'node:crypto';
+
+import { test } from '@zukhruf/parameterized-test';
+import { waitFor } from '@zukhruf/testing/async';
+import { Postgres, type PostgresDatabase } from '@zukhruf/testing/postgres';
+
+import { SchemaDriftError } from '../index.ts';
+import { PostgresDeclaration, type PostgresSession } from '../postgres.ts';
+
+type Pool = ReturnType<PostgresDatabase['pool']>;
+
+// The session a host writes over node-postgres: queries on the pool, and a
+// transaction on one client of it.
+const session = (pool: Pool): PostgresSession => ({
+  query: async (sql, parameters) =>
+    (await pool.query(sql, [...parameters])).rows,
+  transaction: async (work) => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const inner: PostgresSession = {
+        query: async (sql, parameters) =>
+          (await client.query(sql, [...parameters])).rows,
+        transaction: async (nested) => nested(inner),
+      };
+      await work(inner);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  },
+});
+
+const database = () => new Postgres({ environment: process.env }).database();
+
+async function rows(pool: Pool, sql: string): Promise<unknown[]> {
+  return (await pool.query(sql)).rows;
+}
+
+// The relations of a schema, as the catalog names them.
+async function relations(pool: Pool, schema: string): Promise<unknown[]> {
+  return (
+    await pool.query(
+      `SELECT c.relname AS name, c.relkind AS kind FROM pg_class AS c JOIN pg_namespace AS n ON n.oid = c.relnamespace
+       WHERE n.nspname = $1 ORDER BY c.relname`,
+      [schema],
+    )
+  ).rows;
+}
+
+test('a new database stores none of a declaration, and apply makes each object and its ledger row in the ledger schema', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const declaration = new PostgresDeclaration(
+    [
+      'CREATE SCHEMA app',
+      'CREATE TABLE app.runs (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL)',
+      'CREATE UNIQUE INDEX runs_by_name ON app.runs (name)',
+      'CREATE OR REPLACE VIEW app.run_names AS SELECT name FROM app.runs',
+      'CREATE SEQUENCE app.numbers',
+      "CREATE FUNCTION app.next_number() RETURNS bigint LANGUAGE sql AS $$ SELECT nextval('app.numbers') $$",
+      'CREATE PROCEDURE app.forget() LANGUAGE sql AS $$ DELETE FROM app.runs $$',
+      'CREATE SCHEMA "App Data"',
+      'CREATE TABLE "App Data"."Mixed" (a int)',
+      'CREATE TABLE App.Folded (a int)',
+    ],
+    { ledgerSchema: 'app' },
+  );
+
+  const before = await declaration.drift(session(pool));
+  await declaration.apply(session(pool), { rows: 'replace' });
+
+  assert.deepEqual(before, {
+    drift: 'missing',
+    objects: [
+      { name: 'app', kind: 'schema', drift: 'missing' },
+      { name: 'app.runs', kind: 'table', drift: 'missing' },
+      { name: 'app.runs_by_name', kind: 'index', drift: 'missing' },
+      { name: 'app.run_names', kind: 'view', drift: 'missing' },
+      { name: 'app.numbers', kind: 'sequence', drift: 'missing' },
+      { name: 'app.next_number', kind: 'function', drift: 'missing' },
+      { name: 'app.forget', kind: 'procedure', drift: 'missing' },
+      { name: 'App Data', kind: 'schema', drift: 'missing' },
+      { name: 'App Data.Mixed', kind: 'table', drift: 'missing' },
+      { name: 'app.folded', kind: 'table', drift: 'missing' },
+    ],
+  });
+  assert.deepEqual(await declaration.drift(session(pool)), {
+    drift: 'fits',
+    objects: [],
+  });
+  assert.deepEqual(
+    await rows(
+      pool,
+      'SELECT kind, name, length(checksum) AS checksum FROM app.zukhruf_schema_drift ORDER BY kind, name',
+    ),
+    [
+      { kind: 'function', name: 'app.next_number', checksum: 64 },
+      { kind: 'index', name: 'app.runs_by_name', checksum: 64 },
+      { kind: 'procedure', name: 'app.forget', checksum: 64 },
+      { kind: 'schema', name: 'App Data', checksum: 64 },
+      { kind: 'schema', name: 'app', checksum: 64 },
+      { kind: 'sequence', name: 'app.numbers', checksum: 64 },
+      { kind: 'table', name: 'App Data.Mixed', checksum: 64 },
+      { kind: 'table', name: 'app.folded', checksum: 64 },
+      { kind: 'table', name: 'app.runs', checksum: 64 },
+      { kind: 'view', name: 'app.run_names', checksum: 64 },
+    ],
+  );
+  assert.deepEqual(
+    await rows(
+      pool,
+      "SELECT to_regclass('public.zukhruf_schema_drift') AS ledger",
+    ),
+    [{ ledger: null }],
+  );
+});
+
+test('a table that older code made with IF NOT EXISTS has no ledger row, so it is stale, and check throws SchemaDriftError naming each object', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await pool.query(
+    'CREATE TABLE IF NOT EXISTS public.extraction_coverage (stream text PRIMARY KEY, target_schema text NOT NULL)',
+  );
+  const declaration = new PostgresDeclaration([
+    'CREATE TABLE public.extraction_coverage (stream text PRIMARY KEY, target_schema text NOT NULL)',
+    'CREATE INDEX extraction_coverage_target ON public.extraction_coverage (target_schema)',
+  ]);
+
+  await assert.rejects(declaration.check(session(pool)), (error) => {
+    assert.ok(error instanceof SchemaDriftError);
+    assert.deepEqual(error.objects, [
+      { name: 'public.extraction_coverage', kind: 'table', drift: 'stale' },
+      {
+        name: 'public.extraction_coverage_target',
+        kind: 'index',
+        drift: 'missing',
+      },
+    ]);
+    assert.equal(
+      error.message,
+      [
+        'The database does not store the declaration as declared:',
+        '  public.extraction_coverage (table) is stale.',
+        '  public.extraction_coverage_target (index) is missing.',
+        'Apply the declaration.',
+      ].join('\n'),
+    );
+    return true;
+  });
+});
+
+test('apply with rows keep repairs a warehouse that an older version made: the rows stay, the new column gets its default, and check passes', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await pool.query(`CREATE SCHEMA _warehouse;
+    CREATE TABLE IF NOT EXISTS _warehouse.extraction_coverage (stream text PRIMARY KEY, target_schema text NOT NULL);
+    INSERT INTO _warehouse.extraction_coverage VALUES ('orders', 'raw'), ('users', 'raw')`);
+  const warehouse = new PostgresDeclaration(
+    [
+      'CREATE SCHEMA _warehouse',
+      `CREATE TABLE _warehouse.extraction_coverage (
+         stream text PRIMARY KEY,
+         target_schema text NOT NULL,
+         reloading boolean NOT NULL DEFAULT false
+       )`,
+    ],
+    { ledgerSchema: '_warehouse' },
+  );
+
+  await warehouse.apply(session(pool), { rows: 'keep' });
+
+  await warehouse.check(session(pool));
+  assert.deepEqual(
+    await rows(
+      pool,
+      'SELECT * FROM _warehouse.extraction_coverage ORDER BY stream',
+    ),
+    [
+      { stream: 'orders', target_schema: 'raw', reloading: false },
+      { stream: 'users', target_schema: 'raw', reloading: false },
+    ],
+  );
+});
+
+test('a changed statement makes its object stale, and the other objects still fit', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY)',
+    'CREATE INDEX runs_id ON public.runs (id)',
+  ]).apply(session(pool), { rows: 'replace' });
+
+  const report = await new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY, name text)',
+    'CREATE INDEX runs_id ON public.runs (id)',
+  ]).drift(session(pool));
+
+  assert.deepEqual(report, {
+    drift: 'stale',
+    objects: [{ name: 'public.runs', kind: 'table', drift: 'stale' }],
+  });
+});
+
+test('an applied object that a person drops by hand is missing, though its ledger row stays', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const declaration = new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY)',
+    'CREATE INDEX runs_id ON public.runs (id)',
+  ]);
+  await declaration.apply(session(pool), { rows: 'replace' });
+  await pool.query('DROP INDEX public.runs_id');
+
+  assert.deepEqual(await declaration.drift(session(pool)), {
+    drift: 'stale',
+    objects: [{ name: 'public.runs_id', kind: 'index', drift: 'missing' }],
+  });
+});
+
+test('a change that a person makes by hand after apply is not seen: the drift stays fits', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const declaration = new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY)',
+  ]);
+  await declaration.apply(session(pool), { rows: 'replace' });
+  await pool.query('ALTER TABLE public.runs ADD COLUMN note text');
+
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+});
+
+const UNREADABLE =
+  'A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE or SCHEMA) and its name: ';
+
+const notes = [
+  'CREATE SCHEMA app',
+  `CREATE TABLE app.notes (id int PRIMARY KEY, body text NOT NULL DEFAULT 'a -- b', "Label" text)`,
+  'CREATE FUNCTION app.shout(t text) RETURNS text LANGUAGE sql AS $body$ SELECT upper(t) $body$',
+] as const;
+
+void test.each(
+  [
+    {
+      change: 'a new comment, also a nested one, in a statement',
+      table: `CREATE TABLE app.notes ( -- the notes
+         id int PRIMARY KEY, /* a /* nested */ comment */ body text NOT NULL DEFAULT 'a -- b', "Label" text)`,
+      drift: [],
+    },
+    {
+      change: 'new line wraps, a new indent and a closing semicolon',
+      table: `CREATE TABLE app.notes (
+          id   int PRIMARY KEY,
+          body text NOT NULL DEFAULT 'a -- b',
+          "Label" text
+        );`,
+      drift: [],
+    },
+    {
+      change: 'a change in a string after a -- inside it',
+      table: `CREATE TABLE app.notes (id int PRIMARY KEY, body text NOT NULL DEFAULT 'a -- c', "Label" text)`,
+      drift: [{ name: 'app.notes', kind: 'table', drift: 'stale' }],
+    },
+    {
+      change: 'a change of case in a quoted name',
+      table: `CREATE TABLE app.notes (id int PRIMARY KEY, body text NOT NULL DEFAULT 'a -- b', "label" text)`,
+      drift: [{ name: 'app.notes', kind: 'table', drift: 'stale' }],
+    },
+    {
+      change: 'a change of case of a word',
+      table: `CREATE TABLE app.notes (id int PRIMARY KEY, body TEXT NOT NULL DEFAULT 'a -- b', "Label" text)`,
+      drift: [{ name: 'app.notes', kind: 'table', drift: 'stale' }],
+    },
+    {
+      change: 'a change in a dollar-quoted body',
+      shout:
+        'CREATE FUNCTION app.shout(t text) RETURNS text LANGUAGE sql AS $body$ SELECT lower(t) $body$',
+      drift: [{ name: 'app.shout', kind: 'function', drift: 'stale' }],
+    },
+    {
+      change: 'a new space inside a dollar-quoted body',
+      shout:
+        'CREATE FUNCTION app.shout(t text) RETURNS text LANGUAGE sql AS $body$  SELECT upper(t) $body$',
+      drift: [{ name: 'app.shout', kind: 'function', drift: 'stale' }],
+    },
+  ] as const,
+  (row) =>
+    test(`the checksum of a statement: ${row.change} is ${row.drift.length === 0 ? 'not drift' : 'drift'}`, async () => {
+      await using db = await database();
+      const pool = db.pool();
+      await new PostgresDeclaration(notes).apply(session(pool), {
+        rows: 'replace',
+      });
+
+      const report = await new PostgresDeclaration([
+        notes[0],
+        'table' in row ? row.table : notes[1],
+        'shout' in row ? row.shout : notes[2],
+      ]).drift(session(pool));
+
+      assert.deepEqual(report, {
+        drift: row.drift.length === 0 ? 'fits' : 'stale',
+        objects: row.drift,
+      });
+    }),
+);
+
+void test.each(
+  [
+    {
+      statement: 'CREATE TEMP TABLE app.t (a int)',
+      message: UNREADABLE,
+    },
+    {
+      statement:
+        'CREATE TRIGGER t AFTER INSERT ON app.t FOR EACH ROW EXECUTE FUNCTION app.f()',
+      message: UNREADABLE,
+    },
+    {
+      statement: 'CREATE MATERIALIZED VIEW app.v AS SELECT 1',
+      message: UNREADABLE,
+    },
+    {
+      statement: 'INSERT INTO app.t VALUES (1)',
+      message: UNREADABLE,
+    },
+    {
+      statement: 'CREATE INDEX CONCURRENTLY ON app.t (a)',
+      message: UNREADABLE,
+    },
+    {
+      statement: 'CREATE INDEX ON app.t (a)',
+      message: UNREADABLE,
+    },
+    {
+      statement: 'CREATE OR REPLACE TABLE app.t (a int)',
+      message: UNREADABLE,
+    },
+    {
+      statement: 'CREATE TABLE IF NOT EXISTS app.t (a int)',
+      message: 'A declaration does not use IF NOT EXISTS: ',
+    },
+    {
+      statement: 'CREATE INDEX IF NOT EXISTS i ON app.t (a)',
+      message: 'A declaration does not use IF NOT EXISTS: ',
+    },
+    {
+      statement: 'CREATE SCHEMA IF NOT EXISTS app',
+      message: 'A declaration does not use IF NOT EXISTS: ',
+    },
+    {
+      statement: 'CREATE TABLE t (a int)',
+      message: 'A declared object needs a schema in its name: ',
+    },
+    {
+      statement: 'CREATE INDEX i ON t (a)',
+      message: 'A declared object needs a schema in its name: ',
+    },
+    {
+      statement: 'CREATE SCHEMA app AUTHORIZATION someone',
+      message: 'A declared schema has only its name: ',
+    },
+    {
+      statement: 'CREATE SCHEMA app CREATE TABLE t (a int)',
+      message: 'A declared schema has only its name: ',
+    },
+    {
+      statement: "CREATE TABLE app.t (a text DEFAULT 'x)",
+      message: 'A statement of a declaration must close each string: ',
+    },
+    {
+      statement: 'CREATE TABLE app.a (x int); CREATE TABLE app.b (x int)',
+      message: 'An element of a declaration holds one statement: ',
+    },
+  ] as const,
+  ({ statement, message }) =>
+    test(`the constructor refuses ${statement}, and names the element`, () => {
+      assert.throws(() => new PostgresDeclaration([statement]), {
+        message: `${message}${statement}`,
+      });
+    }),
+);
+
+test('the constructor refuses two overloads of one function', () => {
+  assert.throws(
+    () =>
+      new PostgresDeclaration([
+        'CREATE FUNCTION app.f(a int) RETURNS int LANGUAGE sql AS $$ SELECT a $$',
+        'CREATE FUNCTION app.f(a text) RETURNS text LANGUAGE sql AS $$ SELECT a $$',
+      ]),
+    { message: 'A declaration names each object once: function app.f' },
+  );
+});
+
+test('apply with rows replace drops the rows of a stale table and of the declared table that refers to it, and makes an undeclared view on it again', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY)',
+    'CREATE TABLE public.cases (run int NOT NULL REFERENCES public.runs (id))',
+    'CREATE TABLE public.notes (text text)',
+  ]).apply(session(pool), { rows: 'replace' });
+  await pool.query(`INSERT INTO public.runs VALUES (1);
+    INSERT INTO public.cases VALUES (1);
+    INSERT INTO public.notes VALUES ('kept');
+    CREATE VIEW public.run_ids AS SELECT id FROM public.runs`);
+  const declaration = new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY, name text)',
+    'CREATE TABLE public.cases (run int NOT NULL REFERENCES public.runs (id))',
+    'CREATE TABLE public.notes (text text)',
+  ]);
+
+  await declaration.apply(session(pool), { rows: 'replace' });
+
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.deepEqual(
+    await rows(
+      pool,
+      `SELECT (SELECT count(*)::int FROM public.runs) AS runs, (SELECT count(*)::int FROM public.cases) AS cases,
+         (SELECT count(*)::int FROM public.notes) AS notes, (SELECT count(*)::int FROM public.run_ids) AS run_ids`,
+    ),
+    [{ runs: 0, cases: 0, notes: 1, run_ids: 0 }],
+  );
+});
+
+test('apply with rows keep copies the columns that both tables have: a column that the declaration drops loses its values, and a new one gets its default', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY, name text NOT NULL, legacy text)',
+  ]).apply(session(pool), { rows: 'replace' });
+  await pool.query(
+    "INSERT INTO public.runs VALUES (2, 'nightly', 'old'), (1, 'hourly', 'old')",
+  );
+
+  await new PostgresDeclaration([
+    "CREATE TABLE public.runs (id int PRIMARY KEY, name text NOT NULL, status text NOT NULL DEFAULT 'done')",
+  ]).apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(await rows(pool, 'SELECT * FROM public.runs ORDER BY id'), [
+    { id: 1, name: 'hourly', status: 'done' },
+    { id: 2, name: 'nightly', status: 'done' },
+  ]);
+});
+
+test('after apply with rows keep, the names that the database gives are those of a new database', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await new PostgresDeclaration([
+    'CREATE TABLE public.runs (id bigserial PRIMARY KEY, code text UNIQUE)',
+  ]).apply(session(pool), { rows: 'replace' });
+  await pool.query("INSERT INTO public.runs (code) VALUES ('a')");
+
+  await new PostgresDeclaration([
+    'CREATE TABLE public.runs (id bigserial PRIMARY KEY, code text UNIQUE, name text)',
+  ]).apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(await relations(pool, 'public'), [
+    { name: 'runs', kind: 'r' },
+    { name: 'runs_code_key', kind: 'i' },
+    { name: 'runs_id_seq', kind: 'S' },
+    { name: 'runs_pkey', kind: 'i' },
+    { name: 'zukhruf_schema_drift', kind: 'r' },
+    { name: 'zukhruf_schema_drift_pkey', kind: 'i' },
+  ]);
+});
+
+test('apply with rows keep makes again an undeclared view, an undeclared index, a trigger and a foreign key of an undeclared table', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY, name text NOT NULL)',
+  ]).apply(session(pool), { rows: 'replace' });
+  await pool.query(`INSERT INTO public.runs VALUES (1, 'nightly');
+    CREATE TABLE public.cases (run int NOT NULL CONSTRAINT cases_run REFERENCES public.runs (id));
+    INSERT INTO public.cases VALUES (1);
+    CREATE VIEW public.run_names AS SELECT name FROM public.runs;
+    CREATE VIEW public.loud_run_names AS SELECT upper(name) AS name FROM public.run_names;
+    CREATE INDEX runs_by_name ON public.runs (name);
+    CREATE TABLE public.written (name text);
+    CREATE FUNCTION public.remember() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO public.written VALUES (NEW.name); RETURN NEW; END $$;
+    CREATE TRIGGER runs_written AFTER INSERT ON public.runs FOR EACH ROW EXECUTE FUNCTION public.remember()`);
+
+  await new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY, name text NOT NULL, status text)',
+  ]).apply(session(pool), { rows: 'keep' });
+
+  await pool.query("INSERT INTO public.runs VALUES (2, 'hourly')");
+  assert.deepEqual(
+    await rows(pool, 'SELECT name FROM public.loud_run_names ORDER BY name'),
+    [{ name: 'HOURLY' }, { name: 'NIGHTLY' }],
+  );
+  assert.deepEqual(await rows(pool, 'SELECT name FROM public.written'), [
+    { name: 'hourly' },
+  ]);
+  assert.deepEqual(
+    await rows(
+      pool,
+      "SELECT indexname FROM pg_indexes WHERE tablename = 'runs' ORDER BY indexname",
+    ),
+    [{ indexname: 'runs_by_name' }, { indexname: 'runs_pkey' }],
+  );
+  await assert.rejects(pool.query('INSERT INTO public.cases VALUES (9)'), {
+    code: '23503',
+    constraint: 'cases_run',
+  });
+});
+
+test('apply with rows keep keeps the stored identity values, and the next insert gets a larger id', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL)',
+  ]).apply(session(pool), { rows: 'replace' });
+  await pool.query(`INSERT INTO public.runs (name) VALUES ('a'), ('b'), ('c');
+    DELETE FROM public.runs WHERE name = 'a'`);
+
+  await new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, status text)',
+  ]).apply(session(pool), { rows: 'keep' });
+  await pool.query("INSERT INTO public.runs (name) VALUES ('d')");
+
+  assert.deepEqual(
+    await rows(pool, 'SELECT id, name FROM public.runs ORDER BY id'),
+    [
+      { id: 2, name: 'b' },
+      { id: 3, name: 'c' },
+      { id: 4, name: 'd' },
+    ],
+  );
+});
+
+void test.each(
+  [
+    { rows: 'keep', next: '7' },
+    { rows: 'replace', next: '1' },
+  ] as const,
+  (row) =>
+    test(`a stale sequence applied with rows ${row.rows} gives ${row.next} next`, async () => {
+      await using db = await database();
+      const pool = db.pool();
+      await new PostgresDeclaration(['CREATE SEQUENCE public.numbers']).apply(
+        session(pool),
+        { rows: 'replace' },
+      );
+      await pool.query(
+        "SELECT nextval('public.numbers') FROM generate_series(1, 5)",
+      );
+
+      await new PostgresDeclaration([
+        'CREATE SEQUENCE public.numbers INCREMENT BY 2',
+      ]).apply(session(pool), { rows: row.rows });
+
+      assert.deepEqual(
+        await rows(pool, "SELECT nextval('public.numbers')::text AS next"),
+        [{ next: row.next }],
+      );
+    }),
+);
+
+test('a stale view and a stale function are made from their new statements', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await new PostgresDeclaration([
+    'CREATE VIEW public.answer AS SELECT 1 AS value',
+    'CREATE FUNCTION public.twice(a int) RETURNS int LANGUAGE sql AS $$ SELECT a * 2 $$',
+  ]).apply(session(pool), { rows: 'replace' });
+  await pool.query(
+    'CREATE VIEW public.answers AS SELECT value FROM public.answer',
+  );
+  const declaration = new PostgresDeclaration([
+    'CREATE VIEW public.answer AS SELECT 42 AS value',
+    'CREATE FUNCTION public.twice(a int) RETURNS int LANGUAGE sql AS $$ SELECT a + a + 1 $$',
+  ]);
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.deepEqual(
+    await rows(
+      pool,
+      'SELECT (SELECT value FROM public.answers) AS view, public.twice(2) AS function',
+    ),
+    [{ view: 42, function: 5 }],
+  );
+});
+
+test('a stored row that does not fit the declared table makes apply fail with the error of the database, and the database stays as it was', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY, name text)',
+  ]).apply(session(pool), { rows: 'replace' });
+  await pool.query('INSERT INTO public.runs VALUES (1, NULL)');
+  const declaration = new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY, name text NOT NULL)',
+    'CREATE INDEX runs_by_name ON public.runs (name)',
+  ]);
+
+  await assert.rejects(declaration.apply(session(pool), { rows: 'keep' }), {
+    code: '23502',
+  });
+
+  assert.deepEqual(await declaration.drift(session(pool)), {
+    drift: 'stale',
+    objects: [
+      { name: 'public.runs', kind: 'table', drift: 'stale' },
+      { name: 'public.runs_by_name', kind: 'index', drift: 'missing' },
+    ],
+  });
+  assert.deepEqual(await rows(pool, 'SELECT * FROM public.runs'), [
+    { id: 1, name: null },
+  ]);
+});
+
+test('two applies at the same time on a stale database end with one rebuild and the drift fits', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await pool.query(`CREATE TABLE public.runs (id int PRIMARY KEY);
+    INSERT INTO public.runs SELECT generate_series(1, 1000);
+    CREATE TABLE public.made (tag text);
+    CREATE FUNCTION public.count_made() RETURNS event_trigger LANGUAGE plpgsql AS $$
+      BEGIN INSERT INTO public.made SELECT command_tag FROM pg_event_trigger_ddl_commands() WHERE command_tag = 'CREATE TABLE'; END $$;
+    CREATE EVENT TRIGGER count_made ON ddl_command_end EXECUTE FUNCTION public.count_made()`);
+  const declaration = new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY, name text)',
+  ]);
+
+  await Promise.all([
+    declaration.apply(session(pool), { rows: 'keep' }),
+    declaration.apply(session(pool), { rows: 'keep' }),
+  ]);
+
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.deepEqual(
+    await rows(
+      pool,
+      `SELECT (SELECT count(*)::int FROM public.runs) AS runs,
+         (SELECT count(*)::int FROM public.made) - 1 AS rebuilds`,
+    ),
+    [{ runs: 1000, rebuilds: 1 }],
+  );
+});
+
+test('apply with no rows throws TypeError and changes nothing', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const declaration = new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY)',
+  ]);
+
+  await assert.rejects(
+    // @ts-expect-error -- a JavaScript caller can leave rows out.
+    declaration.apply(session(pool), {}),
+    {
+      name: 'TypeError',
+      message:
+        "apply needs rows: 'replace' or 'keep'. It has no default. It got undefined.",
+    },
+  );
+  assert.equal((await declaration.drift(session(pool))).drift, 'missing');
+});
+
+// The key of the lock of the package, as ADR 0014 gives it: the first 8 bytes
+// of the SHA-256 of '@zukhruf/schema-drift', as a signed bigint.
+const lockOfThePackage = BigInt.asIntN(
+  64,
+  BigInt(`0x${hash('sha256', '@zukhruf/schema-drift').slice(0, 16)}`),
+).toString();
+
+test('apply waits while another transaction holds the lock of the package', async (t) => {
+  await using db = await database();
+  const pool = db.pool();
+  const holder = await pool.connect();
+  try {
+    await holder.query('BEGIN');
+    await holder.query('SELECT pg_advisory_xact_lock($1)', [lockOfThePackage]);
+    const declaration = new PostgresDeclaration([
+      'CREATE TABLE public.runs (id int PRIMARY KEY)',
+    ]);
+
+    const applied = declaration.apply(session(pool), { rows: 'replace' });
+    await waitFor(
+      async () => {
+        assert.deepEqual(
+          await rows(
+            pool,
+            "SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted",
+          ),
+          [{ waiting: 1 }],
+        );
+      },
+      { signal: t.signal },
+    );
+    assert.equal((await declaration.drift(session(pool))).drift, 'missing');
+    await holder.query('ROLLBACK');
+    await applied;
+
+    assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  } finally {
+    holder.release();
+  }
+});
+
+test('check does not wait while another transaction holds the lock of the package', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const holder = await pool.connect();
+  try {
+    await holder.query('BEGIN');
+    await holder.query('SELECT pg_advisory_xact_lock($1)', [lockOfThePackage]);
+    const declaration = new PostgresDeclaration([
+      'CREATE TABLE public.runs (id int PRIMARY KEY)',
+    ]);
+    // A wait on a lock ends with 55P03 after lock_timeout, so a check that
+    // waited would fail here instead of holding the test open.
+    const checking = db.pool({ options: '-c lock_timeout=2s' });
+
+    await assert.rejects(
+      declaration.check(session(checking)),
+      SchemaDriftError,
+    );
+  } finally {
+    await holder.query('ROLLBACK');
+    holder.release();
+  }
+});

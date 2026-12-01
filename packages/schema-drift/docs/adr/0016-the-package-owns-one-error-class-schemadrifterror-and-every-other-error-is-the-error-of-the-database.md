@@ -1,6 +1,6 @@
 # The package owns one error class, SchemaDriftError, and every other error is the error of the database
 
-> **Design accepted 2026-12-01: no code yet.**
+> **Design accepted 2026-12-01.** Built on Postgres; the SQL Server path has no code yet.
 
 Status: Accepted 2026-12-01 (backlog #2625).
 
