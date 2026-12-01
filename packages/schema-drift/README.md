@@ -157,6 +157,31 @@ A stale sequence keeps its last value: `apply` reads it, makes the sequence from
 - When a stored row does not fit the declared table (`NOT NULL`, `CHECK`, a foreign key, a type), `apply` fails with the error of the database, and the transaction rolls back.
 - The grants, the comments and the row-level security policies of a rebuilt table or a made-again view are gone. The host grants them again after `apply`.
 
+## Compose another package's declaration
+
+A package can keep its tables beside the tables of a package that it uses, in one schema with one ledger. Its declaration then takes the other declaration's `statements`: the statements as that package gave them, in order. elt's warehouse holds the tables of its checkpoint store:
+
+```ts
+import { PostgresCheckpointStore } from '@zukhruf/checkpoint/postgres';
+import { PostgresDeclaration } from '@zukhruf/schema-drift/postgres';
+
+export const warehouse = new PostgresDeclaration(
+  [
+    'CREATE SCHEMA _warehouse',
+    `CREATE TABLE _warehouse.extraction_coverage (
+       stream text PRIMARY KEY,
+       target_schema text NOT NULL
+     )`,
+    ...PostgresCheckpointStore.declaration('_warehouse').statements,
+  ],
+  { ledgerSchema: '_warehouse' },
+);
+```
+
+- The host applies `warehouse` once. The checkpoint store's own `check` then passes, because each of its statements has its ledger row in the same ledger schema.
+- `statements` is a frozen copy. A change to the array that the package gave does not change the declaration.
+- The constructor refuses two statements of one object, as for any declaration: `A declaration names each object once: …`. On SQLite, the error of SQLite: `table … already exists`.
+
 ## Work on Postgres
 
 `@zukhruf/schema-drift/postgres` imports no driver. The host gives a `PostgresSession` over its own driver. The example writes one over node-postgres, makes the table as an older elt did, and repairs it.
@@ -626,20 +651,20 @@ What is in the package now, what comes later, and what never comes:
 
 ## Who uses it
 
-zukhruf's own SQLite packages use `./sqlite`. Each one still applies its declaration when it opens, with the `rows` it had in sqlite-drift; they move to check only in #6874. The other moves follow the release, each with its backlog item.
+zukhruf's own SQLite packages use `./sqlite`. `@zukhruf/checkpoint` already only checks when a store opens (#2625, bfa664ea). The others still apply their declaration when they open, with the `rows` they had in sqlite-drift; they move to check only in #6874. The other moves follow the release, each with its backlog item.
 
-| Consumer                                                                                            | How                                                                                                                                                                                                                                       | Record                             |
-| --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `@zukhruf/checkpoint`, `@zukhruf/sqlite-queue`, `@zukhruf/sqlite-notify`                            | `apply(database, { rows: 'keep' })` when the store or the file opens, so a newer release keeps the checkpoints, the jobs and the notifications.                                                                                           | ADR 0006, #6874                    |
-| `@zukhruf/embeddings`, `@zukhruf/event-detection`                                                   | `apply(database, { rows: 'replace' })` when the collection or the detector opens. Each row comes again from the caller's documents or reports.                                                                                            | ADR 0006, #6874                    |
-| The other importers of `@zukhruf/sqlite-drift`                                                      | 24 files move to `@zukhruf/schema-drift/sqlite`: elt 10, context-compiler 6, deepagents 8. `Declaration` becomes `SqliteDeclaration`, `rows` moves from the constructor to `apply`, and `drift(...)` gives a report in place of a string. | ADR 0006                           |
-| `@zukhruf/checkpoint`                                                                               | Each of its three stores exports its declaration. `SqliteCheckpointStore` and the `open` of the Postgres and SQL Server stores only check. This supersedes checkpoint ADR 0011's "Async open() creates them".                             | checkpoint ADR 0011, backlog #2625 |
-| elt-postgresql                                                                                      | Exports the `warehouse` declaration of its fixed tables, views, functions, sequences and schemas. The hosts apply it at start.                                                                                                            | #2625                              |
-| zukhruf SQLite packages (embeddings, event-detection, sqlite-notify, sqlite-queue, embedding-cache) | Export their declarations and only check when they open.                                                                                                                                                                                  | #6874                              |
-| `@zukhruf/mutex` database lock stores                                                               | A named error when the host has not made the objects of the store.                                                                                                                                                                        | #6875                              |
-| elt-sqlite, elt-sqlserver, the vectorizer keyword indexes                                           | Declare and export their fixed tables. The hosts apply.                                                                                                                                                                                   | #6877                              |
-| deepagents stores                                                                                   | Export their declarations and only check when they open.                                                                                                                                                                                  | #6878                              |
-| context-compiler hosts                                                                              | Apply the declarations of the stores that they use.                                                                                                                                                                                       | #6879                              |
+| Consumer                                                                                            | How                                                                                                                                                                                                                                                                                                                  | Record                                                    |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `@zukhruf/sqlite-queue`, `@zukhruf/sqlite-notify`                                                   | `apply(database, { rows: 'keep' })` when the queue or the file opens, so a newer release keeps the jobs and the notifications.                                                                                                                                                                                       | ADR 0006, #6874                                           |
+| `@zukhruf/embeddings`, `@zukhruf/event-detection`                                                   | `apply(database, { rows: 'replace' })` when the collection or the detector opens. Each row comes again from the caller's documents or reports.                                                                                                                                                                       | ADR 0006, #6874                                           |
+| The other importers of `@zukhruf/sqlite-drift`                                                      | 24 files move to `@zukhruf/schema-drift/sqlite`: elt 10, context-compiler 6, deepagents 8. `Declaration` becomes `SqliteDeclaration`, `rows` moves from the constructor to `apply`, and `drift(...)` gives a report in place of a string.                                                                            | ADR 0006                                                  |
+| `@zukhruf/checkpoint`                                                                               | Each of its three stores exports its declaration: `SqliteCheckpointStore.declaration`, `PostgresCheckpointStore.declaration(schema)`, `SqlServerCheckpointStore.declaration(schema)`. Each store only checks when it opens, and the host applies. This supersedes checkpoint ADR 0011's "Async open() creates them". | checkpoint ADR 0011, checkpoint ADR 0014, bfa664ea, #2625 |
+| elt-postgresql                                                                                      | Exports the `warehouse` declaration of its fixed tables, views, functions, sequences and schemas, with the `statements` of `PostgresCheckpointStore.declaration('_warehouse')` in it. The hosts apply it at start.                                                                                                   | #2625                                                     |
+| zukhruf SQLite packages (embeddings, event-detection, sqlite-notify, sqlite-queue, embedding-cache) | Export their declarations and only check when they open.                                                                                                                                                                                                                                                             | #6874                                                     |
+| `@zukhruf/mutex` database lock stores                                                               | A named error when the host has not made the objects of the store.                                                                                                                                                                                                                                                   | #6875                                                     |
+| elt-sqlite, elt-sqlserver, the vectorizer keyword indexes                                           | Declare and export their fixed tables. The hosts apply.                                                                                                                                                                                                                                                              | #6877                                                     |
+| deepagents stores                                                                                   | Export their declarations and only check when they open.                                                                                                                                                                                                                                                             | #6878                                                     |
+| context-compiler hosts                                                                              | Apply the declarations of the stores that they use.                                                                                                                                                                                                                                                                  | #6879                                                     |
 
 ## The same concepts in other systems
 
@@ -714,6 +739,8 @@ export class SchemaDriftError extends Error {
 import type { DatabaseSync } from 'node:sqlite';
 
 export class SqliteDeclaration {
+  /** The statements as the caller gave them, in order, frozen. */
+  readonly statements: readonly string[];
   /** devDatabase opens the empty database in memory. The declaration closes it. */
   constructor(
     statements: readonly string[],
@@ -748,6 +775,8 @@ export type PostgresSession = {
 };
 
 export class PostgresDeclaration {
+  /** The statements as the caller gave them, in order, frozen. */
+  readonly statements: readonly string[];
   /** ledgerSchema is the schema of the ledger table. Default: 'public'. */
   constructor(
     statements: readonly string[],
@@ -788,6 +817,8 @@ export type SqlServerSession = {
 };
 
 export class SqlServerDeclaration {
+  /** The statements as the caller gave them, in order, frozen. */
+  readonly statements: readonly string[];
   /** ledgerSchema is the schema of the ledger table. Default: 'dbo'. */
   constructor(
     statements: readonly string[],

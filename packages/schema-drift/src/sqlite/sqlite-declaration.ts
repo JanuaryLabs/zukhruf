@@ -26,6 +26,9 @@ type Stale = { readonly object: SchemaObject; readonly found: SchemaObject };
 // sqlite_sequence) are owned objects: SQLite makes and drops them with the
 // declared object (ADR 0004).
 export class SqliteDeclaration {
+  // The statements as the caller gave them, in order, frozen, so a package can
+  // compose another package's declaration into its own.
+  readonly statements: readonly string[];
   readonly #objects: readonly SchemaObject[];
 
   // devDatabase opens the empty database in memory. SQLite keeps modules,
@@ -38,7 +41,10 @@ export class SqliteDeclaration {
   ) {
     using blank = (options?.devDatabase ?? (() => open(':memory:')))();
     empty(blank);
-    this.#objects = statements.map((statement) => declare(blank, statement));
+    this.statements = Object.freeze([...statements]);
+    this.#objects = this.statements.map((statement) =>
+      declare(blank, statement),
+    );
   }
 
   // The drift of the declaration, and each declared object that the database

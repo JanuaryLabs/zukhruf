@@ -1429,3 +1429,40 @@ test('apply with no rows does not compile, and for a JavaScript caller it throws
   assert.deepEqual(stored(database), before);
   assert.equal(count(database, 'runs'), 1);
 });
+
+test('statements are the statements the caller gave, in order, in a frozen copy', () => {
+  const given = [
+    'CREATE TABLE runs (id INTEGER PRIMARY KEY)',
+    'CREATE INDEX runs_by_id ON runs (id)',
+  ];
+  const declaration = new SqliteDeclaration(given);
+
+  given.push('CREATE TABLE later (id INTEGER)');
+
+  assert.deepEqual(declaration.statements, [
+    'CREATE TABLE runs (id INTEGER PRIMARY KEY)',
+    'CREATE INDEX runs_by_id ON runs (id)',
+  ]);
+  assert.throws(
+    () =>
+      Array.prototype.push.call(
+        declaration.statements,
+        'CREATE TABLE other (a)',
+      ),
+    TypeError,
+  );
+});
+
+test('a declaration that composes two declarations of one object is refused by the constructor with the error of SQLite', () => {
+  const store = new SqliteDeclaration([
+    'CREATE TABLE checkpoints (id TEXT PRIMARY KEY)',
+  ]);
+  const other = new SqliteDeclaration([
+    'CREATE TABLE checkpoints (id INTEGER PRIMARY KEY)',
+  ]);
+
+  assert.throws(
+    () => new SqliteDeclaration([...store.statements, ...other.statements]),
+    { message: 'table checkpoints already exists' },
+  );
+});

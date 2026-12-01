@@ -887,3 +887,91 @@ test('drift, check and apply give their signal to each query they send: the appl
   assert.ok(host.signals.length > 0);
   assert.deepEqual(new Set(host.signals), new Set([signal]));
 });
+
+test('statements are the statements the caller gave, in order, in a frozen copy', () => {
+  const given = [
+    'CREATE SCHEMA app',
+    'CREATE TABLE app.runs (id int PRIMARY KEY)',
+    'CREATE INDEX runs_by_id ON app.runs (id)',
+  ];
+  const declaration = new PostgresDeclaration(given);
+
+  given.push('CREATE TABLE app.later (id int)');
+
+  assert.deepEqual(declaration.statements, [
+    'CREATE SCHEMA app',
+    'CREATE TABLE app.runs (id int PRIMARY KEY)',
+    'CREATE INDEX runs_by_id ON app.runs (id)',
+  ]);
+  assert.throws(
+    () =>
+      Array.prototype.push.call(declaration.statements, 'CREATE SCHEMA other'),
+    TypeError,
+  );
+});
+
+test("a declaration that composes another package's statements applies them so that the other package's own check passes, as a declaration written out by hand does", async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const store = new PostgresDeclaration(
+    [
+      'CREATE TABLE app.checkpoints (id text PRIMARY KEY, body jsonb NOT NULL)',
+      'CREATE INDEX checkpoints_by_body ON app.checkpoints (body)',
+    ],
+    { ledgerSchema: 'app' },
+  );
+  const warehouse = new PostgresDeclaration(
+    [
+      'CREATE SCHEMA app',
+      'CREATE TABLE app.runs (id int PRIMARY KEY)',
+      ...store.statements,
+    ],
+    { ledgerSchema: 'app' },
+  );
+  const byHand = new PostgresDeclaration(
+    [
+      'CREATE SCHEMA app',
+      'CREATE TABLE app.runs (id int PRIMARY KEY)',
+      'CREATE TABLE app.checkpoints (id text PRIMARY KEY, body jsonb NOT NULL)',
+      'CREATE INDEX checkpoints_by_body ON app.checkpoints (body)',
+    ],
+    { ledgerSchema: 'app' },
+  );
+
+  const before = await warehouse.drift(session(pool));
+  await warehouse.apply(session(pool), { rows: 'replace' });
+
+  assert.deepEqual(before, {
+    drift: 'missing',
+    objects: [
+      { name: 'app', kind: 'schema', drift: 'missing' },
+      { name: 'app.runs', kind: 'table', drift: 'missing' },
+      { name: 'app.checkpoints', kind: 'table', drift: 'missing' },
+      { name: 'app.checkpoints_by_body', kind: 'index', drift: 'missing' },
+    ],
+  });
+  await store.check(session(pool));
+  assert.deepEqual(await byHand.drift(session(pool)), {
+    drift: 'fits',
+    objects: [],
+  });
+});
+
+test('a declaration that composes two declarations of one object is refused by the constructor', () => {
+  const store = new PostgresDeclaration([
+    'CREATE TABLE app.checkpoints (id text PRIMARY KEY)',
+  ]);
+  const other = new PostgresDeclaration([
+    'CREATE TABLE app.checkpoints (id int PRIMARY KEY)',
+  ]);
+
+  assert.throws(
+    () =>
+      new PostgresDeclaration([
+        'CREATE SCHEMA app',
+        ...store.statements,
+        ...other.statements,
+      ]),
+    { message: 'A declaration names each object once: table app.checkpoints' },
+  );
+});
