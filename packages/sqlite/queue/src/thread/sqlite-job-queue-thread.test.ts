@@ -612,7 +612,7 @@ describe('SqliteJobQueueThread', () => {
           };
         }
       })('2026-01-01T00:00:00.000Z');
-      const queue = new SqliteJobQueueThread({
+      await using queue = new SqliteJobQueueThread({
         path: join(dir.path, 'queue.db'),
         schedule: false,
         supervise: false,
@@ -645,7 +645,7 @@ describe('SqliteJobQueueThread', () => {
           };
         }
       })('2026-01-01T00:00:00.000Z');
-      const queue = new SqliteJobQueueThread({
+      await using queue = new SqliteJobQueueThread({
         path: join(dir.path, 'queue.db'),
         schedule: false,
         supervise: false,
@@ -692,7 +692,7 @@ describe('SqliteJobQueueThread', () => {
           systemClock.clearInterval(timer);
         },
       };
-      const queue = new SqliteJobQueueThread({
+      await using queue = new SqliteJobQueueThread({
         path: join(dir.path, 'queue.db'),
         schedule: false,
         supervise: false,
