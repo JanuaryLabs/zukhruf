@@ -112,31 +112,46 @@ export class SqlServerDeclaration {
   }
 
   /** The drift of the declaration, and each declared object that is missing or stale, in the order of the declaration. */
-  async drift(session: SqlServerSession): Promise<DriftReport> {
-    return this.#report(this.#drifts((await this.#read(session)).rows));
+  async drift(
+    session: SqlServerSession,
+    options: SignalOption = {},
+  ): Promise<DriftReport> {
+    return this.#report(
+      this.#drifts((await this.#read(session, options)).rows),
+    );
   }
 
   /** Throws SchemaDriftError when the drift is not 'fits'. A package calls it when it opens (ADR 0007). */
-  async check(session: SqlServerSession): Promise<void> {
-    const { drift, objects } = await this.drift(session);
+  async check(
+    session: SqlServerSession,
+    options: SignalOption = {},
+  ): Promise<void> {
+    const { drift, objects } = await this.drift(session, options);
     if (drift !== 'fits') throw new SchemaDriftError(objects);
   }
 
   /** The host chooses rows when it applies. It has no default. */
   async apply(
     session: SqlServerSession,
-    options: { readonly rows: Rows },
+    options: { readonly rows: Rows } & SignalOption,
   ): Promise<void> {
-    const { rows } = options;
+    const { rows, ...queryOptions } = options;
     if (rows !== 'replace' && rows !== 'keep')
       throw new TypeError(
         `apply needs rows: 'replace' or 'keep'. It has no default. It got ${String(rows)}.`,
       );
+    // The transaction of the session takes no signal: an aborted signal
+    // stops apply before it begins one.
+    options.signal?.throwIfAborted();
     await session.transaction(async (transaction) => {
-      await transaction.query(`SET XACT_ABORT ON;\n${LOCK}`, {});
+      await transaction.query(`SET XACT_ABORT ON;\n${LOCK}`, {}, queryOptions);
       // The read inside the lock runs with XACT_ABORT off: under it, the
       // error of a missing ledger would end the transaction and the lock.
-      const read = await this.#read(transaction, 'SET XACT_ABORT OFF;\n');
+      const read = await this.#read(
+        transaction,
+        queryOptions,
+        'SET XACT_ABORT OFF;\n',
+      );
       const drifts = this.#drifts(read.rows);
       if (drifts.size === 0) return;
       const application = new Application(
@@ -144,6 +159,7 @@ export class SqlServerDeclaration {
         this.#statements,
         drifts,
         rows,
+        queryOptions,
       );
       const made = await application.run();
       if (!read.ledger)
@@ -175,6 +191,7 @@ WHEN NOT MATCHED THEN INSERT (name, kind, checksum) VALUES (d.name, d.kind, d.ch
   // (error 208), one query of the catalog alone (ADR 0009).
   async #read(
     session: SqlServerSession,
+    options: SignalOption,
     prefix = '',
   ): Promise<{
     readonly rows: readonly Record<string, unknown>[];
@@ -203,6 +220,7 @@ FROM (VALUES ${values.join(', ')}) AS d (position, kind, [schema], name, [table]
 ${ledger ? `LEFT JOIN ${this.#ledger} AS l ON l.kind = d.kind AND l.name = d.qualified` : ''}
 ORDER BY d.position`,
         parameters,
+        options,
       );
     try {
       return { rows: await query(true), ledger: true };
@@ -294,6 +312,7 @@ class Application {
   readonly #statements: readonly DeclaredStatement[];
   readonly #drifts: ReadonlyMap<DeclaredStatement, ObjectDrift>;
   readonly #rows: Rows;
+  readonly #queryOptions: SignalOption;
   readonly #made = new Set<DeclaredStatement>();
   readonly #temporary = randomBytes(6).toHex();
   #renamed = 0;
@@ -303,11 +322,13 @@ class Application {
     statements: readonly DeclaredStatement[],
     drifts: ReadonlyMap<DeclaredStatement, ObjectDrift>,
     rows: Rows,
+    queryOptions: SignalOption,
   ) {
     this.#session = session;
     this.#statements = statements;
     this.#drifts = drifts;
     this.#rows = rows;
+    this.#queryOptions = queryOptions;
   }
 
   async run(): Promise<ReadonlySet<DeclaredStatement>> {
@@ -324,7 +345,11 @@ class Application {
     sql: string,
     parameters: Readonly<Record<string, unknown>> = {},
   ): Promise<readonly Record<string, unknown>[]> {
-    return this.#session.query(`SET XACT_ABORT ON;\n${sql}`, parameters);
+    return this.#session.query(
+      `SET XACT_ABORT ON;\n${sql}`,
+      parameters,
+      this.#queryOptions,
+    );
   }
 
   async #replace(statement: DeclaredStatement): Promise<void> {
