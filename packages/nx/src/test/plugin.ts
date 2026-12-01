@@ -45,9 +45,10 @@ const inputs: TargetConfiguration['inputs'] = [
  * owns test files and is not a Vitest project (ADR 0004), cached and keyed by
  * the Node version, the platform, the CPU type and the Docker engine (ADR
  * 0023). A project with the tag `test:docker` also gets the global setup of
- * `@zukhruf/testing` (ADR 0005). Its runner starts every file at once and
- * runs the tests of a file at the same time, so `flags` takes no
- * `--test-concurrency` and no `--test-isolation=none` (ADR 0026).
+ * `@zukhruf/testing` (ADR 0005). Its runner owns how many files start at once
+ * (Node's default until #6828) and runs the tests of a file at the same time,
+ * so `flags` takes no `--test-concurrency` and no `--test-isolation=none` (ADR
+ * 0026).
  */
 export const createNodes: CreateNodes<TestOptions> = [
   '{package.json,**/package.json,project.json,**/project.json,**/*.test.{ts,mts,cts,js,mjs},**/{vite,vitest}.config.{js,ts,mjs,mts,cjs,cts}}',
