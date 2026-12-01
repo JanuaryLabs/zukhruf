@@ -191,8 +191,8 @@ Each design error and each rule of the lease has a test in [`src/lock-stores/sql
 - **A holder that stops renewing loses its key to a waiter leaseDuration after its last renewal, on the clock of the server.** Wrong design: an end that does not count from the last renewal.
 - **A holder whose key another store took loses its lease at its next renewal.** Wrong design: a renewal that does not compare the holder.
 - **The release of a holder whose key another store took leaves the key with the new holder.** Wrong design: a release that does not compare the holder.
-- **Of stores that race for a key with no row, one gets the key and the others get no error**, under locking read committed and under read committed snapshot. Wrong design: an insert that does not catch the duplicate key.
-- **Of stores that race for a free key, one gets the key**, under both isolation levels. Wrong design: a read of the row, and then a write.
+- **Of stores that race for a key with no row, one holds the key at a time and the others get no error**, under locking read committed and under read committed snapshot. Wrong design: an insert that does not catch the duplicate key.
+- **Of stores that race for a free key, one holds the key at a time**, under both isolation levels. Wrong design: a read of the row, and then a write.
 - **A key is free for another store as soon as its release resolves.** Wrong design: a release that does not wait for the server.
 - **Two keys that differ only after 255 characters are two locks.** Wrong design: the key itself as the name.
 - **The store refuses a lease duration that is not larger than two heartbeat intervals.** Wrong design: a holder that can work after another store took its key.
