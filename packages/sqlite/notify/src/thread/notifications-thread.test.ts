@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { subscribe, unsubscribe } from 'node:diagnostics_channel';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { subscribe } from 'node:diagnostics_channel';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe } from 'node:test';
@@ -58,24 +59,24 @@ function seen(thrown: unknown) {
   };
 }
 
+const threadsOfTest = new AsyncLocalStorage<Worker[]>();
+subscribe('worker_threads', (message) => {
+  const worker = Reflect.get(Object(message), 'worker');
+  if (worker instanceof Worker) threadsOfTest.getStore()?.push(worker);
+});
+
 /**
- * The worker threads that start while it is held. Nothing a caller does ends
- * a thread, so a test that needs a lost thread ends it with
+ * The worker threads that its own test starts from here on. The channel is
+ * the whole process's, and the tests of this file run at the same time
+ * (@zukhruf/nx ADR 0026), so a thread belongs to the test in whose async
+ * context it starts, as a restart after a lost thread does too. Nothing a
+ * caller does ends a thread, so a test that needs a lost thread ends it with
  * `Worker.terminate()`, as a crash of the thread would end it.
  */
-function watchThreads() {
+function watchThreads(): { readonly workers: Worker[] } {
   const workers: Worker[] = [];
-  const record = (message: unknown) => {
-    const worker = Reflect.get(Object(message), 'worker');
-    if (worker instanceof Worker) workers.push(worker);
-  };
-  subscribe('worker_threads', record);
-  return {
-    workers,
-    [Symbol.dispose]() {
-      unsubscribe('worker_threads', record);
-    },
-  };
+  threadsOfTest.enterWith(workers);
+  return { workers };
 }
 
 /**
@@ -229,7 +230,7 @@ describe('NotificationsThread', () => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = join(folder.path, 'app.sqlite');
       const clock = createClock();
-      using threads = watchThreads();
+      const threads = watchThreads();
       await using notifications = await NotificationsThread.create({
         path,
         clock,
@@ -277,7 +278,7 @@ describe('NotificationsThread', () => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = join(folder.path, 'app.sqlite');
       const clock = createClock();
-      using threads = watchThreads();
+      const threads = watchThreads();
       await using notifications = await NotificationsThread.create({
         path,
         clock,
@@ -324,7 +325,7 @@ describe('NotificationsThread', () => {
       await mkdir(dir);
       const path = join(dir, 'app.sqlite');
       const clock = createClock();
-      using threads = watchThreads();
+      const threads = watchThreads();
       await using notifications = await NotificationsThread.create({
         path,
         clock,
@@ -380,7 +381,7 @@ describe('NotificationsThread', () => {
       const dir = join(folder.path, 'db');
       await mkdir(dir);
       const clock = createClock();
-      using threads = watchThreads();
+      const threads = watchThreads();
       await using notifications = await NotificationsThread.create({
         path: join(dir, 'app.sqlite'),
         clock,
@@ -416,8 +417,8 @@ describe('NotificationsThread', () => {
       // Arrange
       await using folder = await new TemporaryFiles().directory('notify-');
       const clock = createClock();
-      using threads = watchThreads();
-      const notifications = await NotificationsThread.create({
+      const threads = watchThreads();
+      await using notifications = await NotificationsThread.create({
         path: join(folder.path, 'app.sqlite'),
         clock,
       });
@@ -456,7 +457,7 @@ describe('NotificationsThread', () => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = join(folder.path, 'app.sqlite');
       const clock = createClock();
-      using threads = watchThreads();
+      const threads = watchThreads();
       await using notifications = await NotificationsThread.create({
         path,
         clock,
@@ -633,7 +634,7 @@ describe('NotificationsThread', () => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = join(folder.path, 'app.sqlite');
       const clock = createClock();
-      using threads = watchThreads();
+      const threads = watchThreads();
       await using notifications = await NotificationsThread.create({
         path,
         clock,
@@ -821,7 +822,7 @@ describe('NotificationsThread', () => {
           }
         },
       };
-      const notifications = await NotificationsThread.create({
+      await using notifications = await NotificationsThread.create({
         path: join(folder.path, 'app.sqlite'),
         clock,
       });
@@ -946,7 +947,7 @@ describe('NotificationsThread', () => {
         // Arrange
         await using folder = await new TemporaryFiles().directory('notify-');
         const clock = attachable(createClock());
-        using threads = watchThreads();
+        const threads = watchThreads();
         await using notifications = await NotificationsThread.create({
           path: join(folder.path, 'app.sqlite'),
           clock,
@@ -984,7 +985,7 @@ describe('NotificationsThread', () => {
         // Arrange
         await using folder = await new TemporaryFiles().directory('notify-');
         const clock = attachable(createClock());
-        const notifications = await NotificationsThread.create({
+        await using notifications = await NotificationsThread.create({
           path: join(folder.path, 'app.sqlite'),
           clock,
         });
