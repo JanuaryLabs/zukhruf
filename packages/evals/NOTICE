@@ -80,3 +80,14 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+@zukhruf/evals also contains a TypeScript port of the nAUC (abstention) metric
+and the confidence scores of a query of MTEB (Massive Text Embedding
+Benchmark), version 2.26.28, https://github.com/embeddings-benchmark/mteb,
+licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+The ported code was changed: src/scoring/nauc.ts and
+src/ranking/confidence-scores.ts name their sources. It ports the semantics of
+scikit-learn 1.9.1 (sklearn.metrics.auc), Copyright (c) scikit-learn
+developers, BSD 3-Clause License, and of NumPy 2.5.4 (stable argsort,
+linspace), Copyright (c) NumPy Developers, BSD 3-Clause License. The package
+does not include their code.

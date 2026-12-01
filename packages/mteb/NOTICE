@@ -9,15 +9,13 @@ difference.
 
 It also ports the semantics of parts of these dependencies of MTEB:
 
-- NumPy 2.5.4 (sum, mean, standard deviation, add.reduceat, stable argsort,
-  linspace, the sum of float32 values, and the file layout of a float32
-  np.memmap), Copyright (c) NumPy Developers, BSD 3-Clause License. The
-  pairwise summation of float64 values is the npm dependency
-  @stdlib/blas-ext-base-gsumpw, and the pairwise summation of float32 values
-  is the npm dependency @stdlib/blas-ext-base-ssumpw, Copyright (c) The Stdlib
-  Authors, Apache License 2.0. The package does not include their code.
-- scikit-learn 1.9.1 (sklearn.metrics.auc), Copyright (c) scikit-learn
-  developers, BSD 3-Clause License.
+- NumPy 2.5.4 (sum, mean, standard deviation, the sum of float32 values, and
+  the file layout of a float32 np.memmap), Copyright (c) NumPy Developers, BSD
+  3-Clause License. The pairwise summation of float32 values is the npm
+  dependency @stdlib/blas-ext-base-ssumpw, Copyright (c) The Stdlib Authors,
+  Apache License 2.0. The package does not include their code. (nAUC, with
+  NumPy's add.reduceat, stable argsort and linspace and scikit-learn's auc,
+  moved to @zukhruf/evals and @zukhruf/statistics on 2026-12-01, #6830.)
 - CPython 3.12 (the float sum, round, repr and format algorithms, the repr,
   strip and splitlines of a str), Copyright
   (c) Python Software Foundation, PSF License Agreement.

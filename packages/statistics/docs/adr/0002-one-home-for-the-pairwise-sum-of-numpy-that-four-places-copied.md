@@ -27,7 +27,7 @@ These parts stay with each caller, because each caller has its own rule:
 
 - the `nanMean` of the relevance-filtering eval: it removes the NaN values before the mean. `numpy.nanmean` sets them to 0 and adds all values, so its order is not the same. Amended on 2026-11-08 (backlog #3991): `numpy.nanmean` was then in three places, so this package gives `nanmean`, and the eval uses it;
 - the population standard deviation (mteb `std`, relevance-filtering `populationSd`): two places. Amended on 2026-11-23 (backlog #3992): `@zukhruf/retrieval` needs it for its distribution-based score fusion, the third place, so this package gives `std` with the `ddof` of `numpy.std`, and mteb and relevance-filtering use it. Both copies gave the bits of `numpy.std` on its golden test;
-- `addReduceat` of mteb: each segment is its first value plus the pairwise sum of the other values, with no identity. So mteb still uses `gsumpw`;
+- `addReduceat` of mteb: each segment is its first value plus the pairwise sum of the other values, with no identity. So mteb still uses `gsumpw`. Amended on 2026-12-01 (backlog #6830): nAUC moved from mteb into `@zukhruf/evals`, so this package gives `addReduceat`, proven by a NumPy 2.5.4 golden, and mteb no longer depends on `gsumpw`;
 - the float32 sums of mteb (`ssumpw`): one place.
 
 ## Considered Options
