@@ -1,5 +1,7 @@
 # A search is composed of retrievers that wrap retrievers and a list of postprocessors
 
+Superseded in part on 2026-12-01 (#5789) for `Collapse`. An engine retriever collapses in its own SQL: it holds a grouping, such as `FieldCollapse`, so `topK` counts groups. The `Collapse` postprocessor now serves only lists that no engine holds, such as a live source, a host retriever over an API or a fusion of mixed sources ([ADR 0028](./0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
+
 Superseded in part on 2026-11-28 (#6399) for the passages of `Collapse` without a value. They stay one group by default, and `nullPolicy: 'expand'` makes each its own group, as Solr's `nullPolicy=expand`. Elasticsearch's docs do not say that a missing value is the group null; its source does (`GroupingDocValuesSelector`, `SinglePassGroupingCollector`), and so does OpenSearch's ([ADR 0025](./0025-a-collapse-puts-the-passages-without-a-value-in-one-group-or-each-in-its-own-group.md)).
 
 Superseded in part on 2026-11-26 (#5728) for what `PostprocessingRetriever` passes down and gives back. Its retriever gets the options of the call with the rank window as their `topK`, the `topK` of the call when it has no `rankWindowSize`, and the call gives the first `topK` passages of the last postprocessor; a `rankWindowSize` needs at least one postprocessor ([ADR 0023](./0023-a-composite-that-fuses-reranks-or-diversifies-asks-its-retriever-for-a-rank-window-and-gives-the-topk-of-the-call.md)).

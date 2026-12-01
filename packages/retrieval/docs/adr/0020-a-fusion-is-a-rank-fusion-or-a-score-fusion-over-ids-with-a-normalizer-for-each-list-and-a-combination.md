@@ -1,5 +1,7 @@
 # A fusion is a rank fusion or a score fusion over ids, with a normalizer for each list and a combination
 
+Superseded in part on 2026-12-01 (#5789) for the key of a fusion of grouped children. When every child groups on one single-valued field, `FusionRetriever` merges on the value of that field, not on `Passage.id`, and a merged group takes its head from the child that ranks the group higher. A mix of grouped and plain children, two fields or a multi-valued field does not compile; an explicit adapter turns groups back into plain passages ([ADR 0028](./0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
+
 Status: Accepted 2026-11-26 (backlog #5400, #5585).
 
 Decision-makers: Ezz, who set the direction on 2026-11-25 ("All of it, port split included") and approved the paper of #5400 on 2026-11-26. On its splits he chose `retrievers` over `sources` for the record of `FusionRetriever` and kept the four names that no leader has (`RankedDoc`, `RankedPassage`, `RankNormalizer`, `ListScores`), and he accepted that `@zukhruf/mteb` takes the checks of the core. The leader tables of the paper (`~/.claude/plans/retrieval-fusion-families-5400.md`) decided the rest.

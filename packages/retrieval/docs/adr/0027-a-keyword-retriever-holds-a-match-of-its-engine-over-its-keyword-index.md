@@ -1,5 +1,7 @@
 # A keyword retriever holds a match of its engine over its keyword index
 
+Superseded in part on 2026-12-01 (#5789) for the port of a match. A match gives `hits(...)`, an unordered SQL relation of its matches and their scores that is not cut, in place of `retrieve(...)`. The keyword retriever applies its optional grouping, then orders and cuts to `topK`; a SQL Server match passes `top_n_by_rank` only when no grouping is set ([ADR 0028](./0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
+
 Status: Accepted 2026-12-01 (backlog #5475).
 
 Decision-makers: Ezz, on the split that the evidence did not decide: whether the keyword retrievers follow the embedding retriever of SQL Server to Strategy classes ("Both to classes"); the zukhruf session evals-muc-categories-assertions, from the code and the tests below.
