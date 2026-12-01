@@ -206,15 +206,15 @@ promptfoo has no reporter API: its only reporter class prints the progress of a 
 
 ## Field errors and the field diff
 
-`FieldErrors` and `FieldDiff` of `./structured` compare each answer again with the comparer of the eval (the `TreeWalk` with the spec of its scores), because promptfoo stores the ratios but not the pairs. They make no model call. A field error is one of five classes, the words of SemEval 2013 task 9.1 as nervaluate reports them ([structured ADR 0014](adr/structured/0014-field-errors-have-five-classes-and-the-field-diff-pairs-items-as-the-scorer-pairs-them.md)):
+`FieldErrors` and `FieldDiff` of `./structured` compare each answer again with the comparer of the eval (the `TreeWalk` with the spec of its scores), because promptfoo stores the ratios but not the pairs. They make no model call. A field error is one of five classes, the scoring categories of MUC-5 that the walk gives each leaf pair ([structured ADR 0014](adr/structured/0014-field-errors-have-five-classes-and-the-field-diff-pairs-items-as-the-scorer-pairs-them.md), [ADR 0017](adr/structured/0017-the-walk-gives-each-leaf-pair-its-muc-5-scoring-category-and-nearness-is-a-comparator-of-each-field.md)):
 
-| Class     | A leaf                                                                       | An item of an array                           |
-| --------- | ---------------------------------------------------------------------------- | --------------------------------------------- |
-| correct   | both sides have it, and they agree                                           | paired, and every leaf is correct             |
-| partial   | both sides have it, they disagree, and they share a word (token overlap > 0) | paired, with some leaves correct and some not |
-| incorrect | both sides have it, they disagree, and they share no word                    | paired, and no leaf is correct                |
-| missed    | only the expected side has it                                                | an unpaired expected item                     |
-| spurious  | only the answer has it                                                       | an unpaired actual item                       |
+| Class     | A leaf                                                                                                  | An item of an array                           |
+| --------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| correct   | both sides have it, and they agree                                                                      | paired, and every leaf is correct             |
+| partial   | both sides have it, they disagree, and the nearness of the field agrees (by default, they share a word) | paired, with some leaves correct and some not |
+| incorrect | both sides have it, they disagree, and the nearness of the field disagrees                              | paired, and no leaf is correct                |
+| missed    | only the expected side has it                                                                           | an unpaired expected item                     |
+| spurious  | only the answer has it                                                                                  | an unpaired actual item                       |
 
 The field diff pairs the items as the scorer pairs them. jsondiffpatch 0.7.7 pairs by position, or by a hash of each item: on two offers in the other order and one wrong amount, it reported 6 changed fields where `ByBestMatch` finds 1 (probe of 2026-11-27).
 

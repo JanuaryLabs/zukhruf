@@ -8,27 +8,41 @@ export type LeafValue = Exclude<JsonData, JsonData[] | Map<string, JsonData>>;
 // A value that is not an object or an array, at its path in one value.
 export type Leaf = { readonly path: Path; readonly value: LeafValue };
 
+// The scoring categories of MUC-5 (Chinchor 1993, ACL M93-1007): correct,
+// partial (a near match), incorrect, missing and spurious, here missed for
+// missing, as the reports of the package name it.
+export type ScoringCategory =
+  'correct' | 'partial' | 'incorrect' | 'missed' | 'spurious';
+
+// The scoring categories of a leaf pair with both sides.
+export type PairedCategory = Extract<
+  ScoringCategory,
+  'correct' | 'partial' | 'incorrect'
+>;
+
 // One expected leaf and the actual leaf at the same field, or one leaf with no
-// other side. Each side keeps its own path, so an actual item that an
-// alignment pairs with an expected item at another position keeps its actual
-// position. Only a pair with both sides has an agreement: the comparator of
-// its field says if the two values agree.
+// other side, with its scoring category (structured ADR 0017). Each side keeps
+// its own path, so an actual item that an alignment pairs with an expected
+// item at another position keeps its actual position.
 export type LeafPair =
   | {
+      readonly category: PairedCategory;
       readonly expected: Leaf;
       readonly actual: Leaf;
-      readonly agrees: boolean;
     }
   | {
+      readonly category: 'missed';
       readonly expected: Leaf;
       readonly actual?: undefined;
-      readonly agrees?: undefined;
     }
   | {
+      readonly category: 'spurious';
       readonly expected?: undefined;
       readonly actual: Leaf;
-      readonly agrees?: undefined;
     };
 
 // A leaf pair with both sides.
-export type BothSides = Extract<LeafPair, { readonly agrees: boolean }>;
+export type BothSides = Extract<
+  LeafPair,
+  { readonly category: PairedCategory }
+>;

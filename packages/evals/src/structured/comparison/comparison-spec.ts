@@ -2,6 +2,7 @@ import type { Alignment } from './alignment.ts';
 import { ByPosition } from './alignments/by-position.ts';
 import type { Comparator } from './comparator.ts';
 import { JsonEquality } from './comparators/json-equality.ts';
+import { SharesAWord } from './comparators/shares-a-word.ts';
 import type { Field } from './field.ts';
 import { JsonPathQuery } from './json-path-query.ts';
 
@@ -13,6 +14,12 @@ export type ComparisonSpecOptions = {
   readonly comparator?: Comparator;
   // The comparator of one field, such as `$.offers[*].value.amount`.
   readonly fields?: Readonly<Record<string, Comparator>>;
+  // The nearness of every leaf that `nearFields` does not name: a pair whose
+  // comparator disagrees is partial when it agrees, else incorrect (MUC-5's
+  // near match, structured ADR 0017). By default the two sides share a word.
+  readonly near?: Comparator;
+  // The nearness of one field, keyed as `fields`.
+  readonly nearFields?: Readonly<Record<string, Comparator>>;
   // The fields that the walk does not compare, each with all its children.
   readonly exclude?: readonly string[];
   // With nullIsMissing, a null is no value, as an absent key is none: the walk
@@ -32,6 +39,8 @@ export class ComparisonSpec {
   readonly #comparator: Comparator;
   readonly #arrays: ReadonlyMap<string, Alignment>;
   readonly #fields: ReadonlyMap<string, Comparator>;
+  readonly #near: Comparator;
+  readonly #nearFields: ReadonlyMap<string, Comparator>;
   readonly #exclude: ReadonlySet<string>;
   readonly nullIsMissing: boolean;
 
@@ -39,6 +48,8 @@ export class ComparisonSpec {
     this.#comparator = options.comparator ?? new JsonEquality();
     this.#arrays = ComparisonSpec.#byField(options.arrays ?? {});
     this.#fields = ComparisonSpec.#byField(options.fields ?? {});
+    this.#near = options.near ?? new SharesAWord();
+    this.#nearFields = ComparisonSpec.#byField(options.nearFields ?? {});
     this.#exclude = new Set(
       (options.exclude ?? []).map((key) => new JsonPathQuery(key).field.id),
     );
@@ -51,6 +62,10 @@ export class ComparisonSpec {
 
   comparatorOf(field: Field): Comparator {
     return this.#fields.get(field.id) ?? this.#comparator;
+  }
+
+  nearOf(field: Field): Comparator {
+    return this.#nearFields.get(field.id) ?? this.#near;
   }
 
   excludes(field: Field): boolean {

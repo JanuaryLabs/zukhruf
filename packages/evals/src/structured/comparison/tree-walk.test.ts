@@ -23,7 +23,7 @@ test('an actual Map or Set is refused with a TypeError that names what to give, 
   const agreeing = walk
     .compare(new JsonValue(data), testCase)
     .leaves()
-    .filter((pair) => pair.agrees === true).length;
+    .filter((pair) => pair.category === 'correct').length;
 
   for (const refusal of refusals)
     assert.throws(
