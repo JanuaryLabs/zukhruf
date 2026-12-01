@@ -87,5 +87,8 @@
     "@sdk-it/hono": {
       "typescript": "$typescript"
     }
+  },
+  "patchedDependencies": {
+    "nx@24.0.6": "patches/nx@24.0.6.patch"
   }
 }
