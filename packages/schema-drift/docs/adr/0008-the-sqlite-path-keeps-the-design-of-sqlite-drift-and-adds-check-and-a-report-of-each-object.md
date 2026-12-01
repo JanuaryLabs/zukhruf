@@ -1,0 +1,34 @@
+# The SQLite path keeps the design of sqlite-drift, and adds check and a report of each object
+
+> **Design for review.**
+
+Status: Proposed 2026-12-01 (backlog #2625).
+
+Decision-makers: Ezz, with the session ab798a6e. Ezz ruled that SQLite keeps sqlite-drift's compare of the stored text (2026-12-01). The session chose the shape of the report.
+
+sqlite-drift compares the text that SQLite stores in `sqlite_schema` with the text of the declaration, made once in an empty database in memory ([ADR 0001](../../../sqlite/drift/docs/adr/0001-compare-the-text-that-sqlite-stores.md)). The compare is free: SQLite keeps the text, and the dev database is in memory in the process. It also finds a hand edit, because the stored text changes. Its `drift(database)` gives one word: `missing`, `stale` or `fits`. A package that checks when it opens ([ADR 0007](./0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md)) must name the objects that are missing or stale, so the word is not enough.
+
+## Decision
+
+1. `SqliteDeclaration` keeps the constructor, the options, the compare and the `apply` of sqlite-drift, as its ADRs 0001 to 0005 decide.
+2. `drift(database)` gives a `DriftReport`: `{ drift, objects }`. `drift` is the word of sqlite-drift. `objects` lists each declared object that is missing or stale, with its name, its kind and its drift, in the order of the declaration.
+3. `check(database)` runs `drift`, and throws `SchemaDriftError` with the objects when the drift is not `fits`.
+4. The three engines give the same `DriftReport` and throw the same `SchemaDriftError`.
+
+## Considered Options
+
+- **Keep `drift` as a word and add `report(database)`.** Two calls for one fact, and a word of the whole declaration means nothing without the objects.
+- **Give the list only, and let the caller derive the word.** Each caller would derive `missing` and `fits` again.
+- **`drift` gives the word and the objects together.** This option was selected.
+- **A dev database for Postgres and SQL Server too.** See [ADR 0009](./0009-postgres-and-sql-server-compare-a-checksum-of-each-declared-statement-with-a-ledger-row-and-need-no-dev-database.md): Ezz ruled that no dev database is used outside SQLite.
+
+## Consequences
+
+- Each caller that compares `drift(database)` with a string reads `.drift`. The importers move anyway ([ADR 0006](./0006-the-package-is-zukhruf-schema-drift-with-one-import-path-for-each-engine-and-sqlite-drift-moves-into-it.md)).
+- The kinds of SQLite are `table`, `virtual table`, `index`, `view` and `trigger`, from the `type` column of `sqlite_schema` and the `CREATE VIRTUAL TABLE` text.
+- On SQLite, a hand edit is drift. On Postgres and SQL Server, it is not. The README says so for each engine.
+
+## Confirmation
+
+- sqlite-drift ADRs 0001 to 0005 and the tests of `packages/sqlite/drift/src/declaration.test.ts` carry over with the move.
+- The build step adds a test for each of: the report lists a stale table with its kind; the report lists a missing view; `check` throws `SchemaDriftError` whose `objects` equal the report's.

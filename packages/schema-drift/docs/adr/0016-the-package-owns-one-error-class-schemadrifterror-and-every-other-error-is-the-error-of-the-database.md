@@ -1,0 +1,38 @@
+# The package owns one error class, SchemaDriftError, and every other error is the error of the database
+
+> **Design for review.**
+
+Status: Proposed 2026-12-01 (backlog #2625).
+
+Decision-makers: Ezz, with the session ab798a6e. Ezz ruled one error class for drift and the database's own errors for all else (2026-12-01).
+
+A caller handles an error by what it does next. `check` fails in the open of a package when the host has not applied the declaration. The next step is to apply it. Each other failure is of another kind:
+
+- A statement that the constructor cannot read is a fault of the package's code. Its next step is a fix of the code.
+- A failure of `apply`, such as a row that does not fit or a foreign key that breaks, is the error of the database. The transaction rolls back. Its next step depends on the data.
+
+The leaders give a named error for a schema that does not fit: Temporal refuses to start on an old schema version; Flyway's `validate` throws "Migration checksum mismatch"; Hangfire throws when its schema is newer than the code.
+
+## Decision
+
+1. `SchemaDriftError` is the one error class of the package. `check` throws it when the drift is not `fits`. Its `objects` lists each missing or stale object: `{ name, kind, drift }`. Its message names each one and ends with "Apply the declaration."
+2. `SchemaDriftError` lives in the root entry point, and the three engines throw it.
+3. The constructor throws `Error` with a message that names the element, for a head it cannot read, a name with no schema, `IF NOT EXISTS`, a declared schema with more than its name, or two objects of one name.
+4. `drift` catches only the error of a missing ledger table (`42P01`, 208), as [ADR 0009](./0009-postgres-and-sql-server-compare-a-checksum-of-each-declared-statement-with-a-ledger-row-and-need-no-dev-database.md) decides. Every other error of the database goes to the caller as it is.
+
+## Considered Options
+
+- **A class for each refusal of the constructor.** No caller catches them: they are faults of code that a test of the package finds.
+- **Wrap the errors of `apply`.** The error of the database has the code and the detail that the caller needs. A wrap adds nothing.
+- **A code on one error class.** A caller would switch on a code, and a new code would pass silently.
+- **One class for drift, and the errors of the database as they are.** This option was selected.
+
+## Consequences
+
+- A package that checks in its open can let `SchemaDriftError` go to the host. The host sees each object by name.
+- `@zukhruf/checkpoint`'s ADR 0012 list of errors gets `SchemaDriftError` from its open, in step S3 of #2625.
+
+## Confirmation
+
+- `packages/checkpoint/docs/adr/0012-the-package-owns-three-error-classes-one-for-each-next-step.md`: one class for each next step, and the errors of the driver as they are.
+- The build step tests, on each engine: `check` on a stale database throws `SchemaDriftError` whose `objects` name the stale table; a constructor refusal names the element; a failed `apply` throws the error of the database and leaves the database as it was.
