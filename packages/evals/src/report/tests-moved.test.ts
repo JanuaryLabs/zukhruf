@@ -20,7 +20,7 @@ type Epochs = Record<string, readonly Record<string, Ratio>[]>;
 
 const log = (label: string, tests: Epochs) =>
   new RunLog(
-    { id: label, label, createdAt: new Date(0) },
+    { id: label, label, requestModel: undefined, createdAt: new Date(0) },
     Object.entries(tests).flatMap(([testId, epochs]) =>
       epochs.map((ratios, epoch): Sample<string, null> => ({
         test: testId,
@@ -30,7 +30,7 @@ const log = (label: string, tests: Epochs) =>
         scorecard: { ratios: new Map(Object.entries(ratios)) },
         metadata: {},
         latencyMs: 0,
-        call: { replayed: false, usage: undefined },
+        call: { replayed: false, usage: undefined, responseModel: undefined },
         outcome: 'answered',
         answer: 'an answer',
       })),

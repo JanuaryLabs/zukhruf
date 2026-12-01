@@ -19,7 +19,10 @@ import { sample } from '../testing/sample.ts';
 import { Verdicts } from './index.ts';
 
 const log = (label: string, samples: Sample<string, null>[]) =>
-  new RunLog({ id: label, label, createdAt: new Date(0) }, samples);
+  new RunLog(
+    { id: label, label, requestModel: undefined, createdAt: new Date(0) },
+    samples,
+  );
 
 const percentile = new PercentileInterval({
   low: 0.025,

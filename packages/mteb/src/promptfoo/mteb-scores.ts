@@ -38,6 +38,8 @@ export class MtebScores {
         test: (result) => String(result.vars['queryId']),
         cases: new QrelsVarsCase(),
         answer: scoresOf,
+        // The scores read no response model.
+        responseModel: () => undefined,
       }),
     ];
     const totals = new Totals();

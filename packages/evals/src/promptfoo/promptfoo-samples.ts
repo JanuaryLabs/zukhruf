@@ -45,11 +45,15 @@ const assertFailureReason = 1;
 const errorFailureReason = 2;
 
 // How the samples read a row: its test id (promptfoo has no stable one, ADR
-// 0004, point 1), its case from the vars, and its answer from the output.
+// 0004, point 1), its case from the vars, its answer from the output, and the
+// model that generated the answer. promptfoo 0.126.0 keeps no response model on
+// a chat row (its OpenRouter and OpenAI chat providers return none), so the
+// host reads it from where its own provider writes it.
 export type PromptfooReaders<Answer, C extends Weighted> = {
   readonly test: (result: PromptfooResult) => string;
   readonly cases: CaseReader<C>;
   readonly answer: (output: unknown) => Answer;
+  readonly responseModel: (result: PromptfooResult) => string | undefined;
 };
 
 // The samples of one promptfoo run, for new RunLog(info, samples) (ADR
@@ -188,6 +192,7 @@ export class PromptfooSamples<Answer, C extends Weighted> implements Iterable<
       call: {
         replayed: result.response?.cached === true,
         usage: PromptfooSamples.#usage(result),
+        responseModel: readers.responseModel(result),
       },
     };
     if (!graded) {

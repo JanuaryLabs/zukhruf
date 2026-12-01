@@ -6,7 +6,12 @@ import { Ratio, RunLog, RunPair, Table } from '../index.ts';
 import { sample } from '../testing/sample.ts';
 import { Influence, type Score, type Slice } from './index.ts';
 
-const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };
+const info = {
+  id: 'eval-1',
+  label: 'model',
+  requestModel: undefined,
+  createdAt: new Date(0),
+};
 
 // A test of one epoch on a page with offers, of weight 1, giving recall.
 const recallTest = (testId: string, part: number, whole: number) =>
@@ -246,8 +251,18 @@ test('a score that no sample of the run gives is an error, not a row of dashes',
 });
 
 // The runs of a pair, named as a host names its models.
-const baselineInfo = { id: 'eval-b', label: 'haiku', createdAt: new Date(0) };
-const changeInfo = { id: 'eval-c', label: 'deepseek', createdAt: new Date(1) };
+const baselineInfo = {
+  id: 'eval-b',
+  label: 'haiku',
+  requestModel: undefined,
+  createdAt: new Date(0),
+};
+const changeInfo = {
+  id: 'eval-c',
+  label: 'deepseek',
+  requestModel: undefined,
+  createdAt: new Date(1),
+};
 
 const pairTable = (section: Influence<string, null>) => {
   const [first] = section.primitives;

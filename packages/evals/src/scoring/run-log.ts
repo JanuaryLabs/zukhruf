@@ -16,10 +16,14 @@ export type Usage = {
 // answer (for a replay, the first call's) when the runner knows it. A replay
 // spent nothing, so what a run spent is the usage of its calls that were not
 // replayed, as promptfoo keeps a cached answer's tokens and counts its
-// incurred tokens apart (ADR 0007, point 5).
+// incurred tokens apart (ADR 0007, point 5). responseModel is the model that
+// generated the answer, as the response names it (OpenTelemetry GenAI
+// gen_ai.response.model, Inspect AI's ModelOutput.model), when the runner
+// keeps it; for a replay, the first call's.
 export type Call = {
   readonly replayed: boolean;
   readonly usage: Usage | undefined;
+  readonly responseModel: string | undefined;
 };
 
 type Facts<C> = {
@@ -45,10 +49,13 @@ export type Sample<Answer, C> =
     });
 
 // The facts of a run: its id, its label (the model or the provider, as the
-// runner names it) and its time.
+// runner names it), the model the run asked for (OpenTelemetry GenAI
+// gen_ai.request.model, Inspect AI's EvalSpec.model; undefined for a system
+// with no model, such as a baseline) and its time.
 export type RunInfo = {
   readonly id: string;
   readonly label: string;
+  readonly requestModel: string | undefined;
   readonly createdAt: Date;
 };
 

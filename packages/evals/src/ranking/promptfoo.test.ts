@@ -90,11 +90,17 @@ export default {
   // Act
   const summary = await folder.eval([], { signal: t.signal });
   const log = new RunLog(
-    { id: 'eval', label: 'provider', createdAt: new Date(0) },
+    {
+      id: 'eval',
+      label: 'provider',
+      requestModel: undefined,
+      createdAt: new Date(0),
+    },
     new PromptfooSamples(summary.results, {
       test: (result) => String(result.vars['q']),
       cases: new QrelsVarsCase(),
       answer: (output) => output,
+      responseModel: () => undefined,
     }),
   );
   const totals = new Totals();

@@ -5,7 +5,12 @@ import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
 import { Bootstrap, Ratio, RunLog, RunPair, type Sample } from '../index.ts';
 
-const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };
+const info = {
+  id: 'eval-1',
+  label: 'model',
+  requestModel: undefined,
+  createdAt: new Date(0),
+};
 
 test('the run of a log holds the ratio, the epoch and the weight of each sample, failed samples too', () => {
   const answered = (
@@ -21,7 +26,7 @@ test('the run of a log holds the ratio, the epoch and the weight of each sample,
     scorecard: { ratios: new Map([['recall', ratio]]) },
     metadata: {},
     latencyMs: 0,
-    call: { replayed: false, usage: undefined },
+    call: { replayed: false, usage: undefined, responseModel: undefined },
     outcome: 'answered',
     answer: 'an answer',
   });
@@ -38,7 +43,7 @@ test('the run of a log holds the ratio, the epoch and the weight of each sample,
       scorecard: { ratios: new Map([['recall', new Ratio(0, 1)]]) },
       metadata: {},
       latencyMs: 0,
-      call: { replayed: false, usage: undefined },
+      call: { replayed: false, usage: undefined, responseModel: undefined },
       outcome: 'failed',
       answer: null,
       error: 'timeout',
@@ -75,6 +80,7 @@ test('a run log keeps its facts and each sample as given, a replay with the usag
       call: {
         replayed: false,
         usage: { input: 5567, output: 5309, cachedInput: 4021, cost: 0.002 },
+        responseModel: undefined,
       },
       outcome: 'answered',
       answer: 'five credits',
@@ -91,6 +97,7 @@ test('a run log keeps its facts and each sample as given, a replay with the usag
       call: {
         replayed: true,
         usage: { input: 4021, output: 312, cachedInput: 0, cost: 0.001 },
+        responseModel: undefined,
       },
       outcome: 'answered',
       answer: 'none',
@@ -118,7 +125,7 @@ test('epochs of one test with other weights are a RangeError when the log is bui
     scorecard: { ratios: new Map([['recall', new Ratio(1, 1)]]) },
     metadata: {},
     latencyMs: 0,
-    call: { replayed: false, usage: undefined },
+    call: { replayed: false, usage: undefined, responseModel: undefined },
     outcome: 'answered',
     answer: 'an answer',
   });
@@ -138,7 +145,7 @@ test('two samples of one test and epoch are a RangeError that names them', () =>
     scorecard: { ratios: new Map([['recall', new Ratio(1, 1)]]) },
     metadata: {},
     latencyMs: 0,
-    call: { replayed: true, usage: undefined },
+    call: { replayed: true, usage: undefined, responseModel: undefined },
     outcome: 'answered',
     answer: 'an answer',
   };
@@ -162,7 +169,7 @@ test('a run pair refuses two logs whose tests differ, and names each test that o
         scorecard: { ratios: new Map([['recall', new Ratio(1, 1)]]) },
         metadata: {},
         latencyMs: 0,
-        call: { replayed: false, usage: undefined },
+        call: { replayed: false, usage: undefined, responseModel: undefined },
         outcome: 'answered',
         answer: 'an answer',
       })),
@@ -186,7 +193,7 @@ test('a run pair refuses a test whose weight is not the same in the two logs', (
         scorecard: { ratios: new Map([['recall', new Ratio(1, 1)]]) },
         metadata: {},
         latencyMs: 0,
-        call: { replayed: false, usage: undefined },
+        call: { replayed: false, usage: undefined, responseModel: undefined },
         outcome: 'failed',
         answer: null,
         error: 'timeout',
@@ -202,7 +209,7 @@ test('a run pair refuses a test whose weight is not the same in the two logs', (
 
 test('a run pair keeps its baseline and its change, in that order', () => {
   const log = (label: string) =>
-    new RunLog({ ...info, label }, [
+    new RunLog({ ...info, label, requestModel: undefined }, [
       {
         test: 'a',
         epoch: 0,
@@ -211,7 +218,7 @@ test('a run pair keeps its baseline and its change, in that order', () => {
         scorecard: { ratios: new Map([['recall', new Ratio(1, 1)]]) },
         metadata: {},
         latencyMs: 0,
-        call: { replayed: false, usage: undefined },
+        call: { replayed: false, usage: undefined, responseModel: undefined },
         outcome: 'answered',
         answer: 'an answer',
       },
@@ -234,7 +241,7 @@ test('the types refuse a failed sample with an answer or with no error, and an a
     scorecard: { ratios: new Map([['recall', new Ratio(1, 1)]]) },
     metadata: {},
     latencyMs: 0,
-    call: { replayed: true, usage: undefined },
+    call: { replayed: true, usage: undefined, responseModel: undefined },
   } as const;
   // @ts-expect-error A failed call has no answer: its answer is null.
   const failed: Sample<string, null> = {

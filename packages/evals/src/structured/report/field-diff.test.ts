@@ -13,7 +13,12 @@ import {
   TreeWalk,
 } from '../index.ts';
 
-const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };
+const info = {
+  id: 'eval-1',
+  label: 'model',
+  requestModel: undefined,
+  createdAt: new Date(0),
+};
 
 // One answered sample of a test, with the expected value of its case.
 const answered = (
@@ -29,7 +34,7 @@ const answered = (
   scorecard: { ratios: new Map() },
   metadata: {},
   latencyMs: 0,
-  call: { replayed: false, usage: undefined },
+  call: { replayed: false, usage: undefined, responseModel: undefined },
   outcome: 'answered',
   answer,
 });
@@ -398,8 +403,14 @@ const pairDiff = (
 ) =>
   new FieldDiff(
     new RunPair(
-      new RunLog({ ...info, id: 'haiku', label: 'Haiku' }, baseline),
-      new RunLog({ ...info, id: 'deepseek', label: 'DeepSeek' }, change),
+      new RunLog(
+        { ...info, id: 'haiku', label: 'Haiku', requestModel: undefined },
+        baseline,
+      ),
+      new RunLog(
+        { ...info, id: 'deepseek', label: 'DeepSeek', requestModel: undefined },
+        change,
+      ),
     ),
     { comparer: new TreeWalk(spec), worst },
   );

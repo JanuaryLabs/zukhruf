@@ -11,7 +11,12 @@ type Epochs = Record<string, readonly Ratio[]>;
 
 const log = (label: string, tests: Epochs) =>
   new RunLog(
-    { id: `eval-${label}`, label, createdAt: new Date('2026-11-30T12:00:00Z') },
+    {
+      id: `eval-${label}`,
+      label,
+      requestModel: undefined,
+      createdAt: new Date('2026-11-30T12:00:00Z'),
+    },
     Object.entries(tests).flatMap(([id, ratios]) =>
       ratios.map((ratio, epoch) =>
         sample(id, { ndcg_at_10: ratio }, { epoch }),
@@ -82,10 +87,18 @@ test('the columns are the baseline and the change, and each cell is the mean of 
 test('a test whose epochs give no ratio of the score has an empty cell, not 0', () => {
   const section = new TestScores(
     new RunPair(
-      new RunLog({ id: 'eval-1', label: 'haiku', createdAt: new Date() }, [
-        sample('a', { ndcg_at_10: new Ratio(1, 2) }),
-        sample('b', { recall_at_10: new Ratio(1, 2) }),
-      ]),
+      new RunLog(
+        {
+          id: 'eval-1',
+          label: 'haiku',
+          requestModel: undefined,
+          createdAt: new Date(),
+        },
+        [
+          sample('a', { ndcg_at_10: new Ratio(1, 2) }),
+          sample('b', { recall_at_10: new Ratio(1, 2) }),
+        ],
+      ),
       log('deepseek', eighths({ a: 4, b: 4 })),
     ),
     { score: 'ndcg_at_10' },
@@ -180,9 +193,15 @@ void test.each(
     {
       name: 'the change does not give',
       pair: new RunPair(
-        new RunLog({ id: 'eval-1', label: 'haiku', createdAt: new Date() }, [
-          sample('a', { recall_at_10: new Ratio(1, 2) }),
-        ]),
+        new RunLog(
+          {
+            id: 'eval-1',
+            label: 'haiku',
+            requestModel: undefined,
+            createdAt: new Date(),
+          },
+          [sample('a', { recall_at_10: new Ratio(1, 2) })],
+        ),
         log('deepseek', eighths({ a: 1 })),
       ),
       score: 'recall_at_10',
