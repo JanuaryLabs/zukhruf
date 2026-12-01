@@ -11,6 +11,7 @@ const source = (path: string) => new URL(path, import.meta.url).href;
 // A promptfoo eval of the BM25 fixture (40 documents, 20 queries) whose
 // config tracks it with the extension.
 const FILES = {
+  'package.json': '{"type":"module"}',
   'task.ts': `import { AbsTaskRetrieval, TaskMetadata } from '${source('../index.ts')}';
 
 export class Bm25Fixture extends AbsTaskRetrieval {

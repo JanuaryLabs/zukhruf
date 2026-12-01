@@ -23,6 +23,7 @@ test('a row that promptfoo eval --retry-errors runs again gets the named scores 
   await using folder = await PromptfooFolder.create({
     environment: process.env,
     files: {
+      'package.json': '{"type":"module"}',
       'scorers.ts': `import { Recall } from '${source('../index.ts')}';
 import { ExactMatch, PathMatches, TextVarsCase, TreeWalk } from '${source('../structured/index.ts')}';
 import { AssertionModule, ScorerAssertion } from '${source('./index.ts')}';

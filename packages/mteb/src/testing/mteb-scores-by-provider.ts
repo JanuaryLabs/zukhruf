@@ -58,6 +58,7 @@ export default RetrievalProvider.of({ task: new Task(), model: () => ${expressio
   await using folder = await PromptfooFolder.create({
     environment: process.env,
     files: {
+      'package.json': '{"type":"module"}',
       'task.ts': task,
       'models.ts': options.modelsModule ?? 'export {};\n',
       ...Object.fromEntries(

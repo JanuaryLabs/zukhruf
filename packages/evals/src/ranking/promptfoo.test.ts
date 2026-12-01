@@ -41,6 +41,7 @@ test("a promptfoo run of one row for each query scores each query as pytrec_eval
   await using folder = await PromptfooFolder.create({
     environment: process.env,
     files: {
+      'package.json': '{"type":"module"}',
       'scorers.ts': `import { Precision, Recall, SampleAveraged } from '${source('../index.ts')}';
 import { AssertionModule, ScorerAssertion } from '${source('../promptfoo/index.ts')}';
 import { AveragePrecision, NormalizedDcg, QrelsVarsCase, RankedMatches, RankingComparer, ReciprocalRank } from '${source('./index.ts')}';

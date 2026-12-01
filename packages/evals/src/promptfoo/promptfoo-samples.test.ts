@@ -54,6 +54,7 @@ function evaluation({
 }): Record<string, string> {
   const source = (path: string) => new URL(path, import.meta.url).href;
   return {
+    'package.json': '{"type":"module"}',
     'assertion.ts': `import { Recall, ScorerSet } from '${source('../index.ts')}';
 import { ConfigCase, TreeWalk, ValueMatches } from '${source('../structured/index.ts')}';
 import { PromptfooAssertion } from '${source('./index.ts')}';
@@ -315,6 +316,7 @@ test('each writer stores the whole that its scorer gave, and Run weighs each tes
   await using folder = await PromptfooFolder.create({
     environment: process.env,
     files: {
+      'package.json': '{"type":"module"}',
       'assertion.ts': `import { Recall, ScorerSet } from '${source('../index.ts')}';
 import { ExactMatch, TextVarsCase, TreeWalk, ValueMatches } from '${source('../structured/index.ts')}';
 import { AssertionModule, PromptfooAssertion, ScorerAssertion } from '${source('./index.ts')}';
