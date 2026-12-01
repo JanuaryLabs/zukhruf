@@ -20,7 +20,7 @@ export class Tables {
       () => {
         const installed = Tables.#installed(database);
         if (installed?.isAfter(Release.current)) return;
-        notifySchema.apply(database);
+        notifySchema.apply(database, { rows: 'keep' });
         database
           .prepare(
             `INSERT INTO zukhruf_notify_version (singleton, version) VALUES (1, ?)
@@ -45,7 +45,7 @@ export class Tables {
         if (installed.isAfter(Release.current)) return true;
         return (
           installed.version === Release.current.version &&
-          notifySchema.drift(database) === 'fits'
+          notifySchema.drift(database).drift === 'fits'
         );
       },
       { mode: 'deferred' },

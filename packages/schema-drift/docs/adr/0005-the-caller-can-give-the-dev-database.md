@@ -1,5 +1,7 @@
 # The caller can give the dev database
 
+Superseded in part on 2026-12-01 (#2625) for the name of the class and for `rows`: the class is `SqliteDeclaration` of `@zukhruf/schema-drift/sqlite` ([ADR 0006](./0006-the-package-is-zukhruf-schema-drift-with-one-import-path-for-each-engine-and-sqlite-drift-moves-into-it.md)), its constructor takes only `devDatabase`, and `rows` is an option of `apply` ([ADR 0007](./0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md)).
+
 A declaration makes its objects in an empty database in memory ([ADR 0001](./0001-compare-the-text-that-sqlite-stores.md)). Atlas calls this database the dev database. Prisma calls it the shadow database. Before this decision, the package opened it with `new DatabaseSync(':memory:')`.
 
 SQLite keeps three kinds of names on the connection, not in the database file:

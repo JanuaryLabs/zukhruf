@@ -45,7 +45,7 @@
       "path": "./packages/diagram"
     },
     {
-      "path": "./packages/sqlite/drift"
+      "path": "./packages/schema-drift"
     },
     {
       "path": "./packages/sqlite/federation"

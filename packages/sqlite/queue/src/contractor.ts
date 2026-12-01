@@ -29,7 +29,7 @@ export class Contractor {
         () => {
           const installed = Contractor.#installed(database);
           if (installed?.isAfter(Release.current)) return;
-          queueSchema.apply(database);
+          queueSchema.apply(database, { rows: 'keep' });
           database
             .prepare(
               `INSERT INTO pgboss_version (singleton, version) VALUES (1, ?)
@@ -57,7 +57,7 @@ export class Contractor {
         if (installed.isAfter(Release.current)) return true;
         return (
           installed.version === Release.current.version &&
-          queueSchema.drift(database) === 'fits'
+          queueSchema.drift(database).drift === 'fits'
         );
       },
       { mode: 'deferred' },

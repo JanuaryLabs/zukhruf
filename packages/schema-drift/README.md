@@ -1,6 +1,6 @@
 # @zukhruf/schema-drift
 
-> **Design accepted 2026-12-01: no code yet.** The README, the glossary and the ADRs are the API on paper, which the maintainer approved (backlog #2625).
+> **Design accepted 2026-12-01.** The root entry point and `./sqlite` are built. `./postgres` and `./sqlserver` are the API on paper, which the maintainer approved, and are not built yet (backlog #2625).
 
 A package keeps tables, indexes, views and other objects in a database. A later version of the package can declare them otherwise, for example with one more column. The database still stores the objects as the earlier version made them, and the new code fails on them, for example with `column "reloading" does not exist` (elt #2625). This package compares the objects of a database with their **declaration**, and makes the database store them as declared. No person keeps a version number. The industry calls this declarative schema management, and the difference that it finds schema drift (Atlas, Liquibase).
 
@@ -58,10 +58,10 @@ A warehouse that an older elt made with `CREATE TABLE IF NOT EXISTS` has the tab
 - `new <Engine>Declaration(statements, options)` takes one CREATE statement for each declared object, in the order to make them. List a schema before its objects, and a table before the tables and views that refer to it.
 - `rows` is `'replace'` or `'keep'`, an option of `apply`. It tells `apply` what to do with the rows of a stale table. The host gives it, because the host knows whether its rows can be made again; `drift` and `check` do not use it. It has no default, so no caller loses rows because it forgot an option.
 - On Postgres and SQL Server, the constructor reads the kind and the qualified name of each statement from its head, and refuses a statement that it cannot read ([ADR 0011](./docs/adr/0011-the-constructor-reads-the-kind-and-the-qualified-name-of-each-statement-from-its-head-and-refuses-one-it-cannot-read.md)). Each name carries its schema: `_warehouse.extraction_coverage`, not `extraction_coverage`. An index takes the schema of its table.
-- The constructor refuses `IF NOT EXISTS`, as [sqlite-drift ADR 0004](../sqlite/drift/docs/adr/0004-a-statement-owns-the-objects-its-create-makes.md) does: it hides a stale object behind its name.
+- The constructor refuses `IF NOT EXISTS`, as [sqlite-drift ADR 0004](./docs/adr/0004-a-statement-owns-the-objects-its-create-makes.md) does: it hides a stale object behind its name.
 - The constructor refuses a `CREATE SCHEMA` with `AUTHORIZATION` or with objects in it. The owner and the grants of a schema belong to the host.
 - On Postgres and SQL Server, the constructor refuses two functions or two procedures of one qualified name. The package does not declare overloads.
-- The SQLite declaration keeps the options of sqlite-drift: `devDatabase` opens the empty database in memory where the statements run once ([ADR 0008](./docs/adr/0008-the-sqlite-path-keeps-the-design-of-sqlite-drift-and-adds-check-and-a-report-of-each-object.md)).
+- The SQLite constructor keeps the `devDatabase` option of sqlite-drift: it opens the empty database in memory where the statements run once. `rows` moved from the constructor of sqlite-drift to `apply(database, { rows })` ([ADR 0007](./docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md), [ADR 0008](./docs/adr/0008-the-sqlite-path-keeps-the-design-of-sqlite-drift-and-adds-check-and-a-report-of-each-object.md)).
 
 ## Find the drift
 
@@ -77,7 +77,7 @@ const report = await warehouse.drift(session);
 - `objects` lists each declared object that is missing or stale, in the order of the declaration. It is empty when the drift is `fits`.
 - `drift` only reads. It takes no lock and needs no write permission.
 
-**SQLite** compares the text that SQLite stores in `sqlite_schema` with the text of the declaration, made once in the dev database ([sqlite-drift ADR 0001](../sqlite/drift/docs/adr/0001-compare-the-text-that-sqlite-stores.md)). A hand edit of an object is drift.
+**SQLite** compares the text that SQLite stores in `sqlite_schema` with the text of the declaration, made once in the dev database ([sqlite-drift ADR 0001](./docs/adr/0001-compare-the-text-that-sqlite-stores.md)). A hand edit of an object is drift.
 
 **Postgres and SQL Server** compare a checksum of each declared statement with the ledger row of its object, in one query ([ADR 0009](./docs/adr/0009-postgres-and-sql-server-compare-a-checksum-of-each-declared-statement-with-a-ledger-row-and-need-no-dev-database.md)):
 
@@ -108,7 +108,7 @@ A package calls `check` in its constructor or its `open`. It does not call `appl
 
 `apply` makes the database store each object of the declaration as declared. It does nothing when the drift is `fits`. It does not drop an object that the declaration does not name.
 
-**SQLite** keeps the `apply` of sqlite-drift: with `rows: 'replace'`, one stale object replaces the whole declaration; with `rows: 'keep'`, each stale table is rebuilt from its declared text ([sqlite-drift ADR 0002](../sqlite/drift/docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md), [ADR 0003](../sqlite/drift/docs/adr/0003-keep-rows-rebuilds-a-table-and-keeps-its-references.md)).
+**SQLite** keeps the `apply` of sqlite-drift: with `rows: 'replace'`, one stale object replaces the whole declaration; with `rows: 'keep'`, each stale table is rebuilt from its declared text ([sqlite-drift ADR 0002](./docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md), [ADR 0003](./docs/adr/0003-keep-rows-rebuilds-a-table-and-keeps-its-references.md)).
 
 **Postgres and SQL Server** work only on the stale and the missing objects, in the order of the declaration ([ADR 0012](./docs/adr/0012-keep-rows-rebuilds-a-stale-table-and-replace-drops-and-makes-each-stale-object.md)):
 
@@ -133,7 +133,7 @@ With `rows: 'replace'`, `apply` drops a stale table and makes it from its statem
 
 ### Keep the rows
 
-With `rows: 'keep'`, `apply` rebuilds each stale table and keeps its rows. This is the table rebuild of DacFx ([its publish script](https://learn.microsoft.com/en-us/sql/tools/sqlpackage/sqlpackage-publish)), with the old table renamed away first, as SQLite rebuilds a table ([sqlite-drift ADR 0003](../sqlite/drift/docs/adr/0003-keep-rows-rebuilds-a-table-and-keeps-its-references.md)):
+With `rows: 'keep'`, `apply` rebuilds each stale table and keeps its rows. This is the table rebuild of DacFx ([its publish script](https://learn.microsoft.com/en-us/sql/tools/sqlpackage/sqlpackage-publish)), with the old table renamed away first, as SQLite rebuilds a table ([sqlite-drift ADR 0003](./docs/adr/0003-keep-rows-rebuilds-a-table-and-keeps-its-references.md)):
 
 1. It reads, from the catalog of the target, the views that depend on the table, the foreign keys that refer to it, and the indexes and triggers on it that the declaration does not name.
 2. It drops those views and foreign keys.
@@ -151,6 +151,185 @@ A stale sequence keeps its last value: `apply` reads it, makes the sequence from
 - `apply` does not find a renamed column. A new name reads as one column dropped and one column added. To keep the values, copy them with your own SQL before `apply`.
 - When a stored row does not fit the declared table (`NOT NULL`, `CHECK`, a foreign key, a type), `apply` fails with the error of the database, and the transaction rolls back.
 - The grants, the comments and the row-level security policies of a rebuilt table or a made-again view are gone. The host grants them again after `apply`.
+
+## Work on SQLite
+
+`@zukhruf/schema-drift/sqlite` is `@zukhruf/sqlite-drift`, moved in with its behaviour. It uses only `node:sqlite`.
+
+```ts
+import { mkdtempDisposable } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
+import { open } from '@zukhruf/sqlite-open';
+
+await using scratch = await mkdtempDisposable(join(tmpdir(), 'drift-'));
+using database = open(join(scratch.path, 'app.sqlite'));
+// An earlier version made the table without failed_at.
+database.exec(`CREATE TABLE failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL);
+  INSERT INTO failures VALUES ('/data/notes', 'denied')`);
+
+const failures = new SqliteDeclaration([
+  'CREATE TABLE failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL, failed_at TEXT NOT NULL)',
+  'CREATE INDEX failures_at ON failures (failed_at)',
+]);
+console.log(failures.drift(database));
+try {
+  failures.check(database);
+} catch (error) {
+  console.log(String(error));
+}
+failures.apply(database, { rows: 'replace' });
+console.log(failures.drift(database));
+console.log(database.prepare('SELECT count(*) AS rows FROM failures').get());
+```
+
+Output:
+
+```
+{
+  drift: 'stale',
+  objects: [
+    { name: 'failures', kind: 'table', drift: 'stale' },
+    { name: 'failures_at', kind: 'index', drift: 'missing' }
+  ]
+}
+SchemaDriftError: The database does not store the declaration as declared:
+  failures (table) is stale.
+  failures_at (index) is missing.
+Apply the declaration.
+{ drift: 'fits', objects: [] }
+[Object: null prototype] { rows: 0 }
+```
+
+### A SQLite declaration compares the text that SQLite stores
+
+- `new SqliteDeclaration(statements, { devDatabase })` makes the objects once in the dev database, and keeps the text that SQLite stores for each one. [ADR 0001](./docs/adr/0001-compare-the-text-that-sqlite-stores.md) tells why.
+- The dev database is an empty database in memory. `devDatabase` is an optional function that opens it. When there is no `devDatabase`, the package opens `open(':memory:')` of `@zukhruf/sqlite-open`. See [Extensions and functions](#extensions-and-functions).
+- A statement can also add owned objects to `sqlite_schema`: the shadow tables of a virtual table, `sqlite_sequence` for `AUTOINCREMENT`, and the index of a `UNIQUE` column. SQLite makes and drops an owned object with its declared object. `drift`, `check` and `apply` examine only the declared objects. [ADR 0004](./docs/adr/0004-a-statement-owns-the-objects-its-create-makes.md) tells why.
+- The kind of an object is the `type` of `sqlite_schema` (`table`, `index`, `view`, `trigger`), and `virtual table` for a `CREATE VIRTUAL TABLE`.
+- `drift` and `check` only read, so they also work on a database opened read-only.
+- Each change to a token after the name of the object is drift: a column, a type, a CHECK, STRICT, the query of a view, a string, and a quoted name, also a space in it. SQLite stores that text as the statement has it, and `drift` compares its tokens, by the rules of the tokenizer of SQLite. A comment, and a change of the spaces and line breaks between two tokens, is not drift. Thus a comment that changes, or that wraps to more lines, does not rebuild a table. SQLite writes the text before the name again: it stores `create   table   a (x INT)` as `CREATE TABLE a (x INT)`. Thus a change of case before the name is not drift. A change of quotes is drift: `a`, `"a"` and `[a]` are different tokens. [ADR 0001](./docs/adr/0001-compare-the-text-that-sqlite-stores.md) tells why.
+- A change of meaning with no change of text is not drift. When the meaning of a column changes, change its name too.
+- SQLite takes names that are different only in ASCII case as one name.
+
+### Apply on SQLite
+
+- `apply(database, { rows })` does nothing when the drift is `fits`.
+- When no stored object is stale, `apply` makes each missing object, and the other objects keep their rows.
+- With `rows: 'replace'`, when one stored object is stale, `apply` replaces every object of the declaration, and their rows are gone. [ADR 0002](./docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md) tells why.
+- With `rows: 'keep'`, `apply` rebuilds each stale table and keeps its rows. See [Keep the rows on SQLite](#keep-the-rows-on-sqlite).
+- `apply` does not drop an object that the declaration does not name.
+- A trigger can read a table that is not its own table. SQLite does not examine the body of a trigger at `CREATE`, so a change to one table can break a trigger on another table. Before the change, `apply` records which tables with triggers compile a `DELETE`, an `INSERT` and an `UPDATE`. It finds these tables in `sqlite_schema`, also the tables that the declaration does not name. After the change, it compiles these statements again, and runs no row. When a table compiled them before and does not compile them now, `apply` fails with the error of SQLite. This check is the same with `rows: 'replace'` and `rows: 'keep'`. A trigger that did not compile before does not make `apply` fail.
+- In a transaction of the caller, `apply` works in a savepoint, and a rollback of the caller removes its changes. With no transaction, `apply` writes in its own `BEGIN IMMEDIATE` transaction. [`@zukhruf/sqlite-transaction`](../sqlite/transaction) does this work, so when SQLite ends the transaction itself, `apply` throws the original error.
+
+### Keep the rows on SQLite
+
+With `rows: 'keep'`, `apply` keeps the rows of each stale table. It replaces a stale index, trigger or view, because these have no rows. It rebuilds each stale table, in the order of the declaration:
+
+1. It renames the stored table to a temporary name, with `PRAGMA legacy_alter_table` on. Thus the references of other tables, views and triggers stay on the name of the table.
+2. It makes the table from its declared text, so SQLite stores the declared text.
+3. It copies the columns that both tables have, by name. SQLite takes names that are different only in ASCII case as one name. When both tables have a rowid, it also copies the rowid of each row. A copied `INTEGER PRIMARY KEY` column keeps its own values. When the declared table has `AUTOINCREMENT`, it keeps the largest id that the old table gave, so the id of a deleted row is not given again.
+4. It drops the old table, and makes again the indexes and triggers on the table that the declaration does not name.
+5. It runs `PRAGMA foreign_key_check`. When a kept row breaks a foreign key, `apply` fails.
+6. After it makes the missing objects, it compiles a `DELETE`, an `INSERT` and an `UPDATE` of each rebuilt table, and runs no row. SQLite does not examine the body of a trigger at `CREATE`. It examines the body when it compiles a statement that fires the trigger. When a trigger on the table names a dropped column, `apply` fails with the error of SQLite. The check of the triggers on other tables comes after this step. See [Apply on SQLite](#apply-on-sqlite).
+7. It compiles each view. Before the rebuilds, it records which views compile. When a view compiled before and does not compile now, `apply` fails. A view that did not compile before does not make `apply` fail.
+
+[ADR 0003](./docs/adr/0003-keep-rows-rebuilds-a-table-and-keeps-its-references.md) tells why.
+
+```ts
+import { mkdtempDisposable } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
+import { open } from '@zukhruf/sqlite-open';
+
+await using scratch = await mkdtempDisposable(join(tmpdir(), 'drift-'));
+using database = open(join(scratch.path, 'app.sqlite'));
+// An earlier version made runs without status. Cases refer to runs.
+database.exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+  CREATE TABLE cases (run INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE);
+  INSERT INTO runs VALUES (1, 'nightly');
+  INSERT INTO cases VALUES (1)`);
+
+const runs = new SqliteDeclaration([
+  "CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'done')",
+]);
+console.log(runs.drift(database).drift);
+runs.apply(database, { rows: 'keep' });
+console.log(runs.drift(database).drift);
+console.log(database.prepare('SELECT * FROM runs').all());
+console.log(database.prepare('SELECT count(*) AS cases FROM cases').get());
+```
+
+Output:
+
+```
+stale
+fits
+[ [Object: null prototype] { id: 1, name: 'nightly', status: 'done' } ]
+[Object: null prototype] { cases: 1 }
+```
+
+- A column that only the declaration has gets its default.
+- A column that only the stored table has is discarded, with its values.
+- `apply` does not find a renamed column. A new name reads as one column dropped and one column added, so the values of the old column are discarded. To keep them, copy them yourself before `apply`.
+- `apply` does not fill values and does not remove rows. When a stored row does not fit the declaration (NOT NULL, CHECK, a foreign key, STRICT), `apply` fails with the error of SQLite, and the table and its rows stay as they were. To keep such rows, change them with your own SQL before `apply`.
+- When foreign keys are on and a table refers to a stale table (also the stale table to itself), `apply` must turn foreign keys off. SQLite ignores `PRAGMA foreign_keys` in a transaction. Thus `apply` turns foreign keys off before its own transaction, and on again after it. In a transaction of the caller, `apply` fails before it changes the database. Call `apply` outside a transaction, or turn foreign keys off before it.
+- When no table refers to the stale table, `apply` also works in a transaction of the caller, with foreign keys on.
+- After a rebuild, `PRAGMA legacy_alter_table` has its old value again, also when `apply` fails.
+- `apply` does not rebuild a virtual table. A module keeps the data of a virtual table in its own way, and a copy of the rows can break it. For example, an external-content FTS5 index can then find the wrong rows. When a virtual table is stale, `apply` fails before it changes the database. Give the virtual table its own declaration, apply that one with `rows: 'replace'`, and fill it again after `apply`.
+
+### Extensions and functions
+
+SQLite keeps virtual-table modules, functions of the application and collations on the connection, not in the database file. Thus a statement that uses one runs only in a connection that has it. The default dev database has only what SQLite has by default. A statement that uses more fails in `new SqliteDeclaration`, for example with `no such module: vec0`. Give `devDatabase`, and open the dev database as you open the target database: load the same extensions, and register the same functions. The example loads the `vec0` module of the sqlite-vec extension. [ADR 0005](./docs/adr/0005-the-caller-can-give-the-dev-database.md) tells why.
+
+```ts
+import { mkdtempDisposable } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+
+import * as sqliteVec from 'sqlite-vec';
+
+import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
+import { open } from '@zukhruf/sqlite-open';
+
+function openWithVectors(path: string): DatabaseSync {
+  const database = open(path, { allowExtension: true });
+  database.loadExtension(sqliteVec.getLoadablePath());
+  return database;
+}
+
+await using scratch = await mkdtempDisposable(join(tmpdir(), 'drift-'));
+using database = openWithVectors(join(scratch.path, 'app.sqlite'));
+
+const vectors = new SqliteDeclaration(
+  ['CREATE VIRTUAL TABLE vectors USING vec0(embedding float[4])'],
+  { devDatabase: () => openWithVectors(':memory:') },
+);
+console.log(vectors.drift(database).drift);
+vectors.apply(database, { rows: 'replace' });
+console.log(vectors.drift(database).drift);
+```
+
+Output:
+
+```
+missing
+fits
+```
+
+- The dev database must be empty when the declaration starts. When it has an object, `new SqliteDeclaration` fails.
+- `new SqliteDeclaration` closes the dev database, also when it fails. Do not use the connection after you give it.
+- The target database must load the same modules. When it does not, `apply` fails with the error of SQLite, for example `no such module: vec0`. `drift` and `check` read only `sqlite_schema`, so they still give the drift.
+
+### Write a SQLite declaration
+
+- A declaration must stand alone in the dev database. Do not declare a trigger or an index on a table that the declaration does not name. When a statement uses a function, a module or a collation, the dev database must have it too.
+- With `rows: 'replace'`, give each table its own declaration when it must keep its rows while another table changes.
 
 ## What each call does in the database
 
@@ -180,16 +359,26 @@ The key is `(kind, name)`. The table lives in the schema that `ledgerSchema` nam
 
 ## Errors
 
-| Error                                                   | When                                                                                                                                                                                                                                                                   |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SchemaDriftError`                                      | `check` found an object that is missing or stale. `objects` lists each one with its name, kind and drift. Apply the declaration ([ADR 0016](./docs/adr/0016-the-package-owns-one-error-class-schemadrifterror-and-every-other-error-is-the-error-of-the-database.md)). |
-| `A statement of a declaration must start with CREATE …` | The Postgres or SQL Server constructor cannot read the kind and the name from the head of a statement.                                                                                                                                                                 |
-| `A declared object needs a schema in its name: …`       | The Postgres or SQL Server constructor found a name with no schema.                                                                                                                                                                                                    |
-| `A declaration does not use IF NOT EXISTS: …`           | A constructor found `IF NOT EXISTS`. On SQLite, the message of sqlite-drift: `An element of a declaration makes one object. …`.                                                                                                                                        |
-| `A declared schema has only its name: …`                | A `CREATE SCHEMA` has `AUTHORIZATION` or objects in it.                                                                                                                                                                                                                |
-| `A declaration names each object once: …`               | Two statements make objects of one kind and one qualified name, also two overloads of one function.                                                                                                                                                                    |
-| The errors of sqlite-drift                              | The SQLite path, as in the [sqlite-drift README](../sqlite/drift/README.md#errors).                                                                                                                                                                                    |
-| The error of the database                               | `apply` fails on a statement, a copy, a foreign key or a lock. The transaction rolls back, and the database stays as it was. The package does not wrap it.                                                                                                             |
+| Error                                                                               | When                                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SchemaDriftError`                                                                  | `check` found an object that is missing or stale. `objects` lists each one with its name, kind and drift. Apply the declaration ([ADR 0016](./docs/adr/0016-the-package-owns-one-error-class-schemadrifterror-and-every-other-error-is-the-error-of-the-database.md)). |
+| `A statement of a declaration must start with CREATE …`                             | The Postgres or SQL Server constructor cannot read the kind and the name from the head of a statement.                                                                                                                                                                 |
+| `A declared object needs a schema in its name: …`                                   | The Postgres or SQL Server constructor found a name with no schema.                                                                                                                                                                                                    |
+| `A declaration does not use IF NOT EXISTS: …`                                       | A constructor found `IF NOT EXISTS`. On SQLite, the message of sqlite-drift: `An element of a declaration makes one object. …`.                                                                                                                                        |
+| `A declared schema has only its name: …`                                            | A `CREATE SCHEMA` has `AUTHORIZATION` or objects in it.                                                                                                                                                                                                                |
+| `A declaration names each object once: …`                                           | Two statements make objects of one kind and one qualified name, also two overloads of one function.                                                                                                                                                                    |
+| `apply needs rows: 'replace' or 'keep'. …` (`TypeError`)                            | A JavaScript caller gave `apply` no `rows`. TypeScript refuses the call. Nothing changes.                                                                                                                                                                              |
+| The error of SQLite                                                                 | `new SqliteDeclaration` fails when a statement does not run in the dev database.                                                                                                                                                                                       |
+| `The dev database must be empty. …`                                                 | `new SqliteDeclaration` fails when the dev database has an object.                                                                                                                                                                                                     |
+| `no such module: …`, `no such function: …`                                          | `new SqliteDeclaration`, or SQLite `apply` on the target database, when that connection does not have a module or a function that a statement uses.                                                                                                                    |
+| `An element of a declaration holds one statement. …`                                | `new SqliteDeclaration` fails when one string holds two statements.                                                                                                                                                                                                    |
+| `An element of a declaration makes one object. …`                                   | `new SqliteDeclaration` fails when a statement makes no object, for example `CREATE TABLE IF NOT EXISTS` of a declared table, a `TEMP` table, or an `INSERT`.                                                                                                          |
+| `The virtual table … cannot keep its rows: …`                                       | SQLite `apply` with `rows: 'keep'`, and a virtual table is stale. Nothing changes.                                                                                                                                                                                     |
+| `database is locked`                                                                | SQLite `apply` with no transaction waits for the busy timeout of the connection, then fails.                                                                                                                                                                           |
+| `Keeping the rows of a table that other tables reference needs foreign keys off, …` | SQLite `apply` with `rows: 'keep'`, in a transaction of the caller, with foreign keys on, and another table refers to a stale table. Nothing changes.                                                                                                                  |
+| `The kept rows break a foreign key: …`                                              | SQLite `apply` with `rows: 'keep'`, and `PRAGMA foreign_key_check` finds a kept row that refers to no row. The database stays as it was.                                                                                                                               |
+| `The rebuild breaks the view …`                                                     | SQLite `apply` with `rows: 'keep'`, and a view compiled before the rebuild and does not compile after it. The `cause` has the error of SQLite. The database stays as it was.                                                                                           |
+| The error of the database                                                           | `apply` fails on a statement, a copy, a foreign key or a lock. The transaction rolls back, and the database stays as it was. The package does not wrap it.                                                                                                             |
 
 ## What the package does not do
 
@@ -211,30 +400,35 @@ What is in the package now, what comes later, and what never comes:
 
 ## Who uses it
 
-Nothing uses it yet. These moves follow the release, each with its backlog item.
+zukhruf's own SQLite packages use `./sqlite`. Each one still applies its declaration when it opens, with the `rows` it had in sqlite-drift; they move to check only in #6874. The other moves follow the release, each with its backlog item.
 
-| Consumer                                                                                            | How                                                                                                                                                                                                           | Record                             |
-| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| The importers of `@zukhruf/sqlite-drift`                                                            | 29 files move to `@zukhruf/schema-drift/sqlite`: zukhruf 5, elt 10, context-compiler 6, deepagents 8. `Declaration` becomes `SqliteDeclaration`, and `drift(...)` gives a report in place of a string.        | ADR 0006                           |
-| `@zukhruf/checkpoint`                                                                               | Each of its three stores exports its declaration. `SqliteCheckpointStore` and the `open` of the Postgres and SQL Server stores only check. This supersedes checkpoint ADR 0011's "Async open() creates them". | checkpoint ADR 0011, backlog #2625 |
-| elt-postgresql                                                                                      | Exports the `warehouse` declaration of its fixed tables, views, functions, sequences and schemas. The hosts apply it at start.                                                                                | #2625                              |
-| zukhruf SQLite packages (embeddings, event-detection, sqlite-notify, sqlite-queue, embedding-cache) | Export their declarations and only check when they open.                                                                                                                                                      | #6874                              |
-| `@zukhruf/mutex` database lock stores                                                               | A named error when the host has not made the objects of the store.                                                                                                                                            | #6875                              |
-| elt-sqlite, elt-sqlserver, the vectorizer keyword indexes                                           | Declare and export their fixed tables. The hosts apply.                                                                                                                                                       | #6877                              |
-| deepagents stores                                                                                   | Export their declarations and only check when they open.                                                                                                                                                      | #6878                              |
-| context-compiler hosts                                                                              | Apply the declarations of the stores that they use.                                                                                                                                                           | #6879                              |
+| Consumer                                                                                            | How                                                                                                                                                                                                                                       | Record                             |
+| --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `@zukhruf/checkpoint`, `@zukhruf/sqlite-queue`, `@zukhruf/sqlite-notify`                            | `apply(database, { rows: 'keep' })` when the store or the file opens, so a newer release keeps the checkpoints, the jobs and the notifications.                                                                                           | ADR 0006, #6874                    |
+| `@zukhruf/embeddings`, `@zukhruf/event-detection`                                                   | `apply(database, { rows: 'replace' })` when the collection or the detector opens. Each row comes again from the caller's documents or reports.                                                                                            | ADR 0006, #6874                    |
+| The other importers of `@zukhruf/sqlite-drift`                                                      | 24 files move to `@zukhruf/schema-drift/sqlite`: elt 10, context-compiler 6, deepagents 8. `Declaration` becomes `SqliteDeclaration`, `rows` moves from the constructor to `apply`, and `drift(...)` gives a report in place of a string. | ADR 0006                           |
+| `@zukhruf/checkpoint`                                                                               | Each of its three stores exports its declaration. `SqliteCheckpointStore` and the `open` of the Postgres and SQL Server stores only check. This supersedes checkpoint ADR 0011's "Async open() creates them".                             | checkpoint ADR 0011, backlog #2625 |
+| elt-postgresql                                                                                      | Exports the `warehouse` declaration of its fixed tables, views, functions, sequences and schemas. The hosts apply it at start.                                                                                                            | #2625                              |
+| zukhruf SQLite packages (embeddings, event-detection, sqlite-notify, sqlite-queue, embedding-cache) | Export their declarations and only check when they open.                                                                                                                                                                                  | #6874                              |
+| `@zukhruf/mutex` database lock stores                                                               | A named error when the host has not made the objects of the store.                                                                                                                                                                        | #6875                              |
+| elt-sqlite, elt-sqlserver, the vectorizer keyword indexes                                           | Declare and export their fixed tables. The hosts apply.                                                                                                                                                                                   | #6877                              |
+| deepagents stores                                                                                   | Export their declarations and only check when they open.                                                                                                                                                                                  | #6878                              |
+| context-compiler hosts                                                                              | Apply the declarations of the stores that they use.                                                                                                                                                                                       | #6879                              |
 
 ## The same concepts in other systems
 
-| Concept                                     | Other systems                                                                                                                                                                                                                                                                                                   |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Schema drift, declarative schema management | [Atlas](https://atlasgo.io/concepts/declarative-vs-versioned) (`schema apply`), Liquibase (drift reports), Prisma `db push`, Drizzle Kit `push`, DacFx and SqlPackage `Publish`.                                                                                                                                |
-| A checksum of each applied unit             | Liquibase `DATABASECHANGELOG.MD5SUM` for each changeset (`CheckSum.java:85-90`, `StandardChangeLogHistoryService.java:553`). Flyway's `checksum` column and `validate` ("Migration checksum mismatch", `ValidateVerbExtension.java:269`).                                                                       |
-| The host applies, the package checks        | Spring Batch `spring.batch.jdbc.initialize-schema=never`, Django `migrate`, Hangfire `PrepareSchemaIfNecessary = false`, pg-boss `migrate: false`, Temporal's check of the schema version at start. `@zukhruf/mutex`'s lock stores already run no DDL.                                                          |
-| A lock around apply only                    | Flyway `pg_try_advisory_xact_lock` (`PostgreSQLAdvisoryLockTemplate.java:101`) and `sp_getapplock` (`SQLServerApplicationLockTemplate.java:66`), EF Core 9 `sp_getapplock '__EFMigrationsLock'` (`SqlServerHistoryRepository.cs:169`), golang-migrate `pg_advisory_lock` (`database/postgres/postgres.go:241`). |
-| Rebuild a table and keep its rows           | DacFx: `CREATE TABLE tmp_ms_xx_<t>`, `SET IDENTITY_INSERT ON`, `INSERT … SELECT … ORDER BY` the key, `DROP TABLE`, `sp_rename`, in one transaction with `SET XACT_ABORT ON`. SQLite's 12 steps of "Making Other Kinds Of Table Schema Changes".                                                                 |
-| Block a change that loses data              | DacFx `BlockOnPossibleDataLoss`, Atlas lint (destructive changes), Prisma `db push --accept-data-loss`. This package does not block ([ADR 0013](./docs/adr/0013-a-column-that-the-declaration-drops-loses-its-data-as-the-declaration-states.md)).                                                              |
-| Dev database                                | Atlas's dev database, Prisma's shadow database. Only the SQLite path has one, in memory.                                                                                                                                                                                                                        |
+| Concept                                                 | Other systems                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Schema drift, declarative schema management             | [Atlas](https://atlasgo.io/concepts/declarative-vs-versioned) (`schema apply`), Liquibase (drift reports), Prisma `db push`, Drizzle Kit `push`, DacFx and SqlPackage `Publish`.                                                                                                                                |
+| A checksum of each applied unit                         | Liquibase `DATABASECHANGELOG.MD5SUM` for each changeset (`CheckSum.java:85-90`, `StandardChangeLogHistoryService.java:553`). Flyway's `checksum` column and `validate` ("Migration checksum mismatch", `ValidateVerbExtension.java:269`).                                                                       |
+| The host applies, the package checks                    | Spring Batch `spring.batch.jdbc.initialize-schema=never`, Django `migrate`, Hangfire `PrepareSchemaIfNecessary = false`, pg-boss `migrate: false`, Temporal's check of the schema version at start. `@zukhruf/mutex`'s lock stores already run no DDL.                                                          |
+| A lock around apply only                                | Flyway `pg_try_advisory_xact_lock` (`PostgreSQLAdvisoryLockTemplate.java:101`) and `sp_getapplock` (`SQLServerApplicationLockTemplate.java:66`), EF Core 9 `sp_getapplock '__EFMigrationsLock'` (`SqlServerHistoryRepository.cs:169`), golang-migrate `pg_advisory_lock` (`database/postgres/postgres.go:241`). |
+| Rebuild a table and keep its rows                       | DacFx: `CREATE TABLE tmp_ms_xx_<t>`, `SET IDENTITY_INSERT ON`, `INSERT … SELECT … ORDER BY` the key, `DROP TABLE`, `sp_rename`, in one transaction with `SET XACT_ABORT ON`. SQLite's 12 steps of "Making Other Kinds Of Table Schema Changes".                                                                 |
+| Block a change that loses data                          | DacFx `BlockOnPossibleDataLoss`, Atlas lint (destructive changes), Prisma `db push --accept-data-loss`. This package does not block ([ADR 0013](./docs/adr/0013-a-column-that-the-declaration-drops-loses-its-data-as-the-declaration-states.md)).                                                              |
+| Compare the stored text with a copy in the dev database | Röthlisberger's SQLite migrator: it makes the declaration in memory and compares `sqlite_schema`.                                                                                                                                                                                                               |
+| Rebuild with a map of renamed columns                   | sqlite-utils `table.transform()`: it rebuilds a table with the 12 steps, keeps the rows, and takes a map of renamed columns. SQLite `rows: 'keep'` has no such map ([ADR 0003](./docs/adr/0003-keep-rows-rebuilds-a-table-and-keeps-its-references.md)).                                                        |
+| Find a declaration that changed                         | Android Room (`RoomConnectionManager.kt`): Room keeps a version number, and a hash of the declaration finds a number that a person forgot to raise ([ADR 0001](./docs/adr/0001-compare-the-text-that-sqlite-stores.md)).                                                                                        |
+| Dev database                                            | Atlas's dev database, Prisma's shadow database. Only the SQLite path has one, in memory.                                                                                                                                                                                                                        |
 
 No package on npm does this work. Each candidate of the search on 2026-12-01 fails one requirement:
 
@@ -387,13 +581,13 @@ export class SqlServerDeclaration {
 
 **Decisions**
 
-ADRs 0001 to 0005 are the decisions of `@zukhruf/sqlite-drift`. They move into `docs/adr` of this package with their numbers in the build step. Until then, the links go to `packages/sqlite/drift`.
+ADRs 0001 to 0005 are the decisions of `@zukhruf/sqlite-drift`, which moved into this package with their numbers.
 
-- [ADR 0001](../sqlite/drift/docs/adr/0001-compare-the-text-that-sqlite-stores.md): compare the text that SQLite stores.
-- [ADR 0002](../sqlite/drift/docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md): a stale object replaces the whole declaration.
-- [ADR 0003](../sqlite/drift/docs/adr/0003-keep-rows-rebuilds-a-table-and-keeps-its-references.md): keep rows rebuilds a table and keeps its references.
-- [ADR 0004](../sqlite/drift/docs/adr/0004-a-statement-owns-the-objects-its-create-makes.md): a statement owns the objects its CREATE makes.
-- [ADR 0005](../sqlite/drift/docs/adr/0005-the-caller-can-give-the-dev-database.md): the caller can give the dev database.
+- [ADR 0001](./docs/adr/0001-compare-the-text-that-sqlite-stores.md): compare the text that SQLite stores.
+- [ADR 0002](./docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md): a stale object replaces the whole declaration.
+- [ADR 0003](./docs/adr/0003-keep-rows-rebuilds-a-table-and-keeps-its-references.md): keep rows rebuilds a table and keeps its references.
+- [ADR 0004](./docs/adr/0004-a-statement-owns-the-objects-its-create-makes.md): a statement owns the objects its CREATE makes.
+- [ADR 0005](./docs/adr/0005-the-caller-can-give-the-dev-database.md): the caller can give the dev database.
 - [ADR 0006](./docs/adr/0006-the-package-is-zukhruf-schema-drift-with-one-import-path-for-each-engine-and-sqlite-drift-moves-into-it.md): the package is `@zukhruf/schema-drift`, with one import path for each engine, and sqlite-drift moves into it.
 - [ADR 0007](./docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md): the package declares its objects, the host applies them, and the package only checks when it opens.
 - [ADR 0008](./docs/adr/0008-the-sqlite-path-keeps-the-design-of-sqlite-drift-and-adds-check-and-a-report-of-each-object.md): the SQLite path keeps the design of sqlite-drift, and adds check and a report of each object.
@@ -405,3 +599,24 @@ ADRs 0001 to 0005 are the decisions of `@zukhruf/sqlite-drift`. They move into `
 - [ADR 0014](./docs/adr/0014-apply-takes-a-lock-that-its-transaction-owns-and-reads-the-ledger-again-inside-it.md): apply takes a lock that its transaction owns, and reads the ledger again inside it.
 - [ADR 0015](./docs/adr/0015-the-postgres-and-sql-server-paths-take-a-driver-free-session-a-fourth-copy-of-the-session-ports.md): the Postgres and SQL Server paths take a driver-free session, a fourth copy of the session ports.
 - [ADR 0016](./docs/adr/0016-the-package-owns-one-error-class-schemadrifterror-and-every-other-error-is-the-error-of-the-database.md): the package owns one error class, `SchemaDriftError`, and every other error is the error of the database.
+
+## Development
+
+This package is part of the [zukhruf](../../README.md) workspace. Run the commands from the workspace root.
+
+```sh
+npm install
+npx nx run schema-drift:test        # builds, then runs the tests in src/
+npx nx run schema-drift:typecheck   # formats, lints, then type checks
+npx nx run schema-drift:build       # compiles src/ to dist/
+```
+
+```
+src/
+  index.ts                            the root entry point: the shared types and SchemaDriftError
+  drift.ts                            Drift, Rows, ObjectKind, DriftedObject, DriftReport
+  schema-drift-error.ts               SchemaDriftError
+  sqlite.ts                           the ./sqlite entry point
+  sqlite/sqlite-declaration.ts        SqliteDeclaration
+  sqlite/sqlite-declaration.test.ts   the tests, on real SQLite files
+```

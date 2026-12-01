@@ -125,7 +125,7 @@ A queue with `notify: true` wakes its workers when a job comes, so they do not w
 
 A new release can change the tables. A file that an earlier release made keeps its jobs and its schedules ([ADR 0004](./docs/adr/0004-the-schema-is-a-declaration-and-keeps-the-jobs.md)).
 
-- The schema is a declaration of [`@zukhruf/sqlite-drift`](../drift) with `rows: 'keep'`. `start()` compares the tables and the indexes in the file with the declaration.
+- The schema is a `SqliteDeclaration` of [`@zukhruf/schema-drift/sqlite`](../../schema-drift), applied with `rows: 'keep'`. `start()` compares the tables and the indexes in the file with the declaration.
 - `start()` makes each missing object. It rebuilds each stale table and keeps its rows, and it replaces each stale index.
 - No release writes a migration. The file records the version of the release that last applied the schema, and the version comes from the package itself: no person keeps a number ([ADR 0006](./docs/adr/0006-the-file-records-the-release-that-made-its-schema-and-an-older-release-leaves-it-alone.md)).
 - A release that starts on a file of a later release changes nothing and goes on, as pg-boss does on a newer schema.

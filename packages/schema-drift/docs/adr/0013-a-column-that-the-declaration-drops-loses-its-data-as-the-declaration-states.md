@@ -6,7 +6,7 @@ Status: Accepted 2026-12-01 (backlog #2625).
 
 Decision-makers: Ezz, with the session ab798a6e. Ezz ruled that a column that the declaration drops loses its data, as sqlite-drift's `keep` does (2026-12-01).
 
-With `rows: 'keep'`, a rebuild copies the columns that both tables have ([ADR 0012](./0012-keep-rows-rebuilds-a-stale-table-and-replace-drops-and-makes-each-stale-object.md)). A column that only the stored table has is not copied, and its values are gone when the old table is dropped. With `rows: 'replace'`, every row of a stale table is gone. sqlite-drift does the same ([its README](../../../sqlite/drift/README.md#keep-the-rows)).
+With `rows: 'keep'`, a rebuild copies the columns that both tables have ([ADR 0012](./0012-keep-rows-rebuilds-a-stale-table-and-replace-drops-and-makes-each-stale-object.md)). A column that only the stored table has is not copied, and its values are gone when the old table is dropped. With `rows: 'replace'`, every row of a stale table is gone. sqlite-drift does the same ([Keep the rows on SQLite](../../README.md#keep-the-rows-on-sqlite)).
 
 The leaders block a change that loses data by default:
 

@@ -17,7 +17,7 @@ The words before the body of a CREATE statement follow a small grammar on both e
    - SQL Server: `CREATE [OR ALTER] [UNIQUE] [CLUSTERED | NONCLUSTERED] TABLE | INDEX | VIEW | SEQUENCE | FUNCTION | PROCEDURE | PROC | SCHEMA <name>`, and for an index `… ON <schema>.<table>`.
 2. A head that this grammar does not match makes the constructor throw. For example: `CREATE TEMP TABLE`, `CREATE TRIGGER` (later), `CREATE MATERIALIZED VIEW` (later), an `INSERT`.
 3. Each name carries its schema. Postgres does not permit a schema in the name of an index, so an index takes the schema of its table. On SQL Server, the name of an index is unique only in its table, so its qualified name is `<schema>.<table>.<index>`. A name with no schema makes the constructor throw.
-4. `IF NOT EXISTS` makes the constructor throw. It hides a stale object behind its name, as [sqlite-drift ADR 0004](../../../sqlite/drift/docs/adr/0004-a-statement-owns-the-objects-its-create-makes.md) found.
+4. `IF NOT EXISTS` makes the constructor throw. It hides a stale object behind its name, as [sqlite-drift ADR 0004](./0004-a-statement-owns-the-objects-its-create-makes.md) found.
 5. A `CREATE SCHEMA` holds only its name. `AUTHORIZATION` and objects in the statement make the constructor throw. A declared schema is thus missing or it fits, and `apply` never drops a schema.
 6. Two statements of one kind and one qualified name make the constructor throw. The package does not declare overloads of a function or a procedure.
 7. `OR REPLACE` and `OR ALTER` are allowed, and change nothing: `apply` drops a stale object before it makes it.

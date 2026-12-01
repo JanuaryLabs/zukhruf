@@ -61,7 +61,7 @@ export class EventDetector {
     this.#design = options.design;
     this.#table = new EventTable(this.#database);
     this.#templates = new Templates(this.#database, this.#design.lead);
-    eventSchema.apply(this.#database);
+    eventSchema.apply(this.#database, { rows: 'replace' });
   }
 
   // Gives each new report an event, in the order of the publish dates. Equal

@@ -250,7 +250,7 @@ The 13 lines of Postgres's contract (research 19 §1), and how this package keep
 
 ## The tables
 
-The tables are a `Declaration` of [`@zukhruf/sqlite-drift`](../drift) with `rows: 'keep'`, as in `@zukhruf/sqlite-queue`. A new release changes a `CREATE` statement, and the constructor rebuilds the table and keeps its rows. No release writes a migration.
+The tables are a `SqliteDeclaration` of [`@zukhruf/schema-drift/sqlite`](../../schema-drift), applied with `rows: 'keep'`, as in `@zukhruf/sqlite-queue`. A new release changes a `CREATE` statement, and the constructor rebuilds the table and keeps its rows. No release writes a migration.
 
 - The file records the version of the release that last applied the tables, in `zukhruf_notify_version`. The version comes from the `package.json` of the package: no person keeps a number ([ADR 0009](./docs/adr/0009-the-file-records-the-release-that-made-its-tables-and-an-older-release-leaves-them-alone.md)).
 - A release that constructs on a file of a later release changes nothing. A column that a release adds must be nullable or have a default, so that an older release can write the row.

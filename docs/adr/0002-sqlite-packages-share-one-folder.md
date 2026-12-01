@@ -1,5 +1,7 @@
 # SQLite packages share one folder
 
+Superseded in part on 2026-12-01 (#2625) for SQLite drift. Schema drift has backends for Postgres and SQL Server too, so it is a concept with other backends: `@zukhruf/sqlite-drift` moved into `packages/schema-drift`, `@zukhruf/schema-drift/sqlite` ([schema-drift ADR 0006](../../packages/schema-drift/docs/adr/0006-the-package-is-zukhruf-schema-drift-with-one-import-path-for-each-engine-and-sqlite-drift-moves-into-it.md)).
+
 SQLite drift and SQLite federation were two packages in the context-compiler repository, at commit 2f70c67. Other packages of that repository imported them. Neither package has a concept of context-compiler: each one is a feature of SQLite itself. Thus both packages move to zukhruf, and context-compiler deletes its copies and uses the published packages.
 
 Nothing copied the two packages. Other modules imported them. A move of a module that other modules import is a question of cohesion, and it can occur at any time ([ADR 0001](./0001-zukhruf-is-a-layered-standard-library.md), rule 3). The Rule of Three does not apply, because there are no copies.

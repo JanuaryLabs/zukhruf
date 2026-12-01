@@ -12,7 +12,7 @@
       "path": "../../sqlite/transaction/tsconfig.lib.json"
     },
     {
-      "path": "../../sqlite/drift/tsconfig.lib.json"
+      "path": "../../schema-drift/tsconfig.lib.json"
     },
     {
       "path": "../../embeddings/tsconfig.lib.json"

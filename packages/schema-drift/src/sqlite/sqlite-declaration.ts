@@ -4,13 +4,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 
-// How a database stores the objects of a declaration: none of them, each one
-// as declared, or anything else.
-export type Drift = 'missing' | 'stale' | 'fits';
-
-// What apply does with the rows of a stale table: drop them with the whole
-// declaration, or keep them in a table made again from its declaration.
-export type Rows = 'replace' | 'keep';
+import type { DriftReport, DriftedObject, ObjectKind, Rows } from '../drift.ts';
+import { SchemaDriftError } from '../schema-drift-error.ts';
 
 type SchemaObject = {
   readonly type: string;
@@ -30,9 +25,8 @@ type Stale = { readonly object: SchemaObject; readonly found: SchemaObject };
 // other rows that a statement adds to sqlite_schema (shadow tables,
 // sqlite_sequence) are owned objects: SQLite makes and drops them with the
 // declared object (ADR 0004).
-export class Declaration {
+export class SqliteDeclaration {
   readonly #objects: readonly SchemaObject[];
-  readonly #rows: Rows;
 
   // devDatabase opens the empty database in memory. SQLite keeps modules,
   // functions and collations on the connection, so the connection that makes
@@ -40,28 +34,34 @@ export class Declaration {
   // declaration closes it.
   constructor(
     statements: readonly string[],
-    options: {
-      readonly rows: Rows;
-      readonly devDatabase?: () => DatabaseSync;
-    },
+    options?: { readonly devDatabase?: () => DatabaseSync },
   ) {
-    using blank = (options.devDatabase ?? (() => open(':memory:')))();
+    using blank = (options?.devDatabase ?? (() => open(':memory:')))();
     empty(blank);
     this.#objects = statements.map((statement) => declare(blank, statement));
-    this.#rows = options.rows;
   }
 
-  drift(database: DatabaseSync): Drift {
-    const pairs = this.#objects.map((object) => ({
-      object,
-      found: stored(database, object.name),
-    }));
-    if (pairs.every(({ found }) => found === undefined)) return 'missing';
-    return pairs.every(
-      ({ object, found }) => found !== undefined && same(object, found),
-    )
-      ? 'fits'
-      : 'stale';
+  // The drift of the declaration, and each declared object that the database
+  // does not store as declared, in the order of the declaration (ADR 0008).
+  drift(database: DatabaseSync): DriftReport {
+    const objects = this.#objects.flatMap((object): DriftedObject[] => {
+      const found = stored(database, object.name);
+      if (found === undefined)
+        return [{ name: object.name, kind: kind(object), drift: 'missing' }];
+      if (same(object, found)) return [];
+      return [{ name: object.name, kind: kind(object), drift: 'stale' }];
+    });
+    if (objects.length === 0) return { drift: 'fits', objects };
+    const none =
+      objects.length === this.#objects.length &&
+      objects.every(({ drift }) => drift === 'missing');
+    return { drift: none ? 'missing' : 'stale', objects };
+  }
+
+  // A package calls check when it opens, and runs no DDL (ADR 0007).
+  check(database: DatabaseSync): void {
+    const { drift, objects } = this.drift(database);
+    if (drift !== 'fits') throw new SchemaDriftError(objects);
   }
 
   // Creates the objects the database does not store. When any stored object
@@ -70,28 +70,26 @@ export class Declaration {
   // a table only after nothing refers to its rows. Rows 'keep' makes each stale
   // object again, and moves the rows of a stale table into the new one (ADR
   // 0003). Works inside the caller's transaction, or in a write of its own.
-  // Objects the declaration does not name stay.
-  apply(database: DatabaseSync): void {
-    if (this.drift(database) === 'fits') return;
-    if (this.#rows === 'keep')
+  // Objects the declaration does not name stay. The host gives rows each time
+  // it applies, because it knows whether its rows can be made again (ADR 0007).
+  apply(database: DatabaseSync, options: { readonly rows: Rows }): void {
+    const { rows } = options;
+    if (rows !== 'replace' && rows !== 'keep')
+      throw new TypeError(
+        `apply needs rows: 'replace' or 'keep'. It has no default. It got ${String(rows)}.`,
+      );
+    if (this.drift(database).drift === 'fits') return;
+    if (rows === 'keep')
       for (const { object, found } of this.#stale(database))
         if (virtual(object) || virtual(found))
           throw new Error(
-            `The virtual table ${object.name} cannot keep its rows: declare it in its own declaration with rows: 'replace'.`,
+            `The virtual table ${object.name} cannot keep its rows: declare it in its own declaration, and apply that one with rows: 'replace'.`,
           );
     // SQLite ignores PRAGMA foreign_keys in a transaction. With foreign keys
     // on, the rename of a referenced table changes the references to the old
     // table, and its drop then deletes the rows that refer to it.
     const unchecked =
-      this.#rows === 'keep' &&
-      Number(database.prepare('PRAGMA foreign_keys').get()?.foreign_keys) ===
-        1 &&
-      this.#stale(database).some(
-        ({ object, found }) =>
-          object.type === 'table' &&
-          found.type === 'table' &&
-          referenced(database, found.name),
-      );
+      rows === 'keep' && this.#keepNeedsForeignKeysOff(database);
     if (unchecked) {
       if (database.isTransaction)
         throw new Error(
@@ -105,7 +103,7 @@ export class Declaration {
         () => {
           const stale = this.#stale(database);
           const triggered = writable(database);
-          if (this.#rows === 'keep') {
+          if (rows === 'keep') {
             const views = compiled(database);
             const rebuilt = this.#keep(database, stale);
             this.#create(database);
@@ -126,6 +124,20 @@ export class Declaration {
     } finally {
       if (unchecked) database.exec('PRAGMA foreign_keys = ON');
     }
+  }
+
+  #keepNeedsForeignKeysOff(database: DatabaseSync): boolean {
+    const foreignKeysOn =
+      Number(database.prepare('PRAGMA foreign_keys').get()?.foreign_keys) === 1;
+    return (
+      foreignKeysOn &&
+      this.#stale(database).some(
+        ({ object, found }) =>
+          object.type === 'table' &&
+          found.type === 'table' &&
+          referenced(database, found.name),
+      )
+    );
   }
 
   #create(database: DatabaseSync): void {
@@ -333,6 +345,22 @@ function tokens(sql: string): string {
 
 function virtual(object: SchemaObject): boolean {
   return /^CREATE VIRTUAL TABLE /i.test(object.sql);
+}
+
+// The type of sqlite_schema, which names a virtual table a table.
+function kind(object: SchemaObject): ObjectKind {
+  if (virtual(object)) return 'virtual table';
+  switch (object.type) {
+    case 'table':
+    case 'index':
+    case 'view':
+    case 'trigger':
+      return object.type;
+    default:
+      throw new Error(
+        `sqlite_schema lists ${object.name} with the type ${object.type}.`,
+      );
+  }
 }
 
 // The name that reads the rowid of the table: none for a WITHOUT ROWID table,

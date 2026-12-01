@@ -6,7 +6,7 @@ Status: Accepted 2026-12-01 (backlog #2625).
 
 Decision-makers: Ezz, with the session ab798a6e. Ezz ruled that the checksum is over tokens, as sqlite-drift ADR 0001 compares (2026-12-01). The session chose SHA-256 and that a change of case is drift.
 
-sqlite-drift compared the stored text byte for byte at first. A port changed 17 comments inside the CREATE statements of sqlite-queue, and each sqlite-queue database rebuilt its tables at the next upgrade. Since #5300, sqlite-drift compares the tokens of the text, by the rules of the tokenizer of SQLite, with no comments and no spaces between tokens ([sqlite-drift ADR 0001](../../../sqlite/drift/docs/adr/0001-compare-the-text-that-sqlite-stores.md), amendment of 2026-11-22). Liquibase normalizes the line endings before its MD5 (`CheckSum.java:85-90`), so a change of line endings is not a change.
+sqlite-drift compared the stored text byte for byte at first. A port changed 17 comments inside the CREATE statements of sqlite-queue, and each sqlite-queue database rebuilt its tables at the next upgrade. Since #5300, sqlite-drift compares the tokens of the text, by the rules of the tokenizer of SQLite, with no comments and no spaces between tokens ([sqlite-drift ADR 0001](./0001-compare-the-text-that-sqlite-stores.md), amendment of 2026-11-22). Liquibase normalizes the line endings before its MD5 (`CheckSum.java:85-90`), so a change of line endings is not a change.
 
 ## Decision
 
