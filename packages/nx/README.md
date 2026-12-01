@@ -385,7 +385,7 @@ The value must be a path. Node resolves it with `path.resolve(cwd, value)`, so a
 
 The plugin does not select the Docker engine. It never sets or deletes `DOCKER_CONTEXT` or `DOCKER_HOST`, and it never calls the Docker CLI. The user, CI or the repo selects the engine. See [ADR 0005](./docs/adr/0005-docker-tests-get-the-global-setup.md).
 
-On an SSH engine too, every test file starts at once: the plugin refuses `--test-concurrency=1` in `flags` (ADR 0026).
+On an SSH engine too, the runner owns how many test files start at once (Node's default until #6828): the plugin refuses `--test-concurrency=1` in `flags` (ADR 0026).
 
 A repo that wants a default engine for its Docker tests writes it in a task `.env` file of each Docker project, for example `.env.test` with `DOCKER_CONTEXT=limerence-dokploy` (deepagents, #3388). Nx loads the file for the `test` target, and a variable that the environment already sets wins (`nx/dist/src/tasks-runner/task-env.js:35-36`, `:177`). An empty value does not win: `dotenv-expand` 12.0.3 replaces it with the value of the file (`dotenv-expand/lib/main.js:79`). Thus CI sets `DOCKER_CONTEXT=default`, not an empty value. When `DOCKER_HOST` is set, it still selects the engine, in the Docker CLI and in `@zukhruf/docker`.
 

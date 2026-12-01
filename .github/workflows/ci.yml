@@ -218,8 +218,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Every test file starts at once (#6729), so a machine holds the images
-      # and containers of all its projects at the same time. The runner's
+      # The test files of a run start together and the tests of a file run at
+      # the same time (#6729), so a machine holds many images and containers
+      # of its projects at the same time. The runner's
       # preinstalled toolchains, which no test uses, left too little disk:
       # SQL Server's image failed to extract with "no space left on device" (#6825).
       - name: Free the disk that the tests need
