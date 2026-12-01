@@ -318,11 +318,11 @@ test('each side of a leaf pair keeps its own path: an actual item that ByBestMat
       .map((pair) => [
         pair.expected?.path.steps,
         pair.actual?.path.steps,
-        pair.agrees,
+        pair.category,
       ]),
     [
-      [['xs', 0], ['xs', 1], true],
-      [['xs', 1], ['xs', 0], true],
+      [['xs', 0], ['xs', 1], 'correct'],
+      [['xs', 1], ['xs', 0], 'correct'],
     ],
   );
   assert.deepEqual([precision.part, precision.whole], [0, 2]);

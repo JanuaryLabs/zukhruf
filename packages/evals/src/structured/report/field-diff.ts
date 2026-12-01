@@ -10,24 +10,22 @@ import {
   type Section,
   ValuePairs,
 } from '../../index.ts';
-import { BagOfWords } from '../comparison/bag-of-words.ts';
 import type { Comparison } from '../comparison/comparison.ts';
 import type {
-  BothSides,
   LeafPair,
   LeafValue,
+  PairedCategory,
 } from '../comparison/leaf-pair.ts';
 import type { Case } from '../scoring/case.ts';
 
 // The marks of a leaf with both sides by its class (structured ADR 0014):
-// correct, partial and incorrect, the words of SemEval 2013 task 9.1 as
-// nervaluate reports them. A leaf of one side is missed or spurious, and its
-// mark is that side.
+// correct, partial and incorrect, the scoring categories of MUC-5 (Chinchor
+// 1993). A leaf of one side is missed or spurious, and its mark is that side.
 const marks = {
   correct: 'agree',
   partial: 'near',
   incorrect: 'disagree',
-} as const satisfies Record<string, Mark>;
+} as const satisfies Record<PairedCategory, Mark>;
 
 // An answer compared with its case: its pairs, one for each leaf in the order
 // of the walk, and its errors, the pairs not marked agree.
@@ -229,22 +227,10 @@ export class FieldDiff<C extends Case> implements Section {
       };
     return {
       path: pair.expected.path.toString(),
-      mark: marks[FieldDiff.#leafClass(pair)],
+      mark: marks[pair.category],
       expected: FieldDiff.#text(pair.expected.value),
       actual: FieldDiff.#text(pair.actual.value),
     };
-  }
-
-  // Correct when the comparator of the field agrees; partial when the two
-  // sides disagree and share a word as TokenF1 reads words (BagOfWords, SQuAD's
-  // normalize_answer); incorrect when they share none. A copy of
-  // FieldErrors.#leafClass for a leaf with both sides (docs/copied-code.md).
-  static #leafClass(pair: BothSides): keyof typeof marks {
-    if (pair.agrees) return 'correct';
-    const shared = BagOfWords.of(pair.expected.value).shared(
-      BagOfWords.of(pair.actual.value),
-    );
-    return shared.hits > 0 ? 'partial' : 'incorrect';
   }
 
   // A string as it is; any other value as its JSON text. An int is a bigint

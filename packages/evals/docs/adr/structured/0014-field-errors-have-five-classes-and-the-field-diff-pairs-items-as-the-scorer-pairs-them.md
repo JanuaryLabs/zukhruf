@@ -1,5 +1,7 @@
 # Field errors have five classes, and the field diff pairs items as the scorer pairs them
 
+Superseded in part on 2026-12-01 (#6277) for the origin of the five classes, the rule of partial, and the consequence that partial does not change a score. The five classes are the scoring categories of MUC-5 (Chinchor 1993, ACL M93-1007: correct, partial, incorrect, missing, spurious), not the words of SemEval 2013. The walk gives each leaf pair its category, so `FieldErrors` and `FieldDiff` read `LeafPair.category` and hold no rule of their own. Partial is the nearness of the field in the `ComparisonSpec` (`near`, `nearFields`); the default, `SharesAWord`, is the rule of point 2. A partial leaf scores half a hit through `PartialCreditMatches`, MUC-5's recall and precision; `ValueMatches` still gives it none ([ADR 0017](0017-the-walk-gives-each-leaf-pair-its-muc-5-scoring-category-and-nearness-is-a-comparator-of-each-field.md)).
+
 Status: accepted in part (Ezz, 2026-11-27, #6108: "Add partial now"). The test of a partial leaf waits for review with the code.
 
 Amended by [ADR 0015](0015-the-null-rule-is-a-setting-of-the-comparison-so-the-alignment-and-every-scorer-read-null-alike.md) (accepted 2026-11-29): the two blocks take the comparer alone, and its spec holds the null rule, so they have no leaf options of their own.

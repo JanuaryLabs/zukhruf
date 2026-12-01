@@ -59,6 +59,8 @@ export const offerSpec = new ComparisonSpec({
 - `arrays`: the alignment of each array (a Strategy). `new ByPosition()` pairs item 0 with item 0, item 1 with item 1, and so on. `new ByBestMatch(match?)` pairs the items in any order: of all pairings, it takes the one with the most agreeing leaves (the Hungarian algorithm). A `Match` can forbid a pair. An array that the spec does not name pairs by position.
 - `comparator`: the comparator of all leaves (a Strategy). The default is `new JsonEquality()`: two values agree when JSON Schema calls them equal, so `1` agrees with `1.0`, and `true` does not agree with `1`. `new PythonEquality()` agrees as Python's `==` does, so `true` agrees with `1`.
 - `fields`: the comparator of one field, in place of `comparator`. The package has `new NumberWithin(tolerance)`, `new NormalizedText()` and `new TokenOverlapAtLeast(threshold, { form })`, whose `form` is the arithmetic of its F1 (`CountsForm` when you give none). Your own comparator implements `Comparator`.
+- `near`: the nearness of all leaves (a `Comparator`). A leaf pair whose comparator disagrees is partial when its nearness agrees, else incorrect, MUC-5's near match ([ADR 0017](adr/structured/0017-the-walk-gives-each-leaf-pair-its-muc-5-scoring-category-and-nearness-is-a-comparator-of-each-field.md)). The default is `new SharesAWord()`: the two values share a word, read as `TokenF1` reads words, over the text of any value. So `"Acme Corp"` is near `"ACME, Inc."`, and 5000 is not near 5100.
+- `nearFields`: the nearness of one field, in place of `near`, such as `{ '$.offers[*].value.amount': new NumberWithin(200) }`.
 - `exclude`: the fields that the walk does not compare.
 - `nullIsMissing`: with `true`, a null is no value, as an absent key is none. The walk gives it no leaf, and a null item of an array is no item, so the alignment of each array, every scorer and every report read null alike ([ADR 0015](adr/structured/0015-the-null-rule-is-a-setting-of-the-comparison-so-the-alignment-and-every-scorer-read-null-alike.md)). Without it, a null is a value, as JSON reads it and SOB's evaluate.py compares `None == None`.
 
@@ -82,7 +84,7 @@ import { ConfigCase, TreeWalk } from '@zukhruf/evals/structured';
 const walk = new TreeWalk(offerSpec);
 const comparison = walk.compare(actual, new ConfigCase().from({ expected }));
 comparison.parsed; // true: the actual value is an object or an array
-comparison.leaves(); // the leaf pairs: each side with its own path and value
+comparison.leaves(); // the leaf pairs: each side with its own path and value, and its scoring category
 comparison.arrays(); // the item pairs of each array
 ```
 
@@ -94,6 +96,8 @@ offers.unpairedActual; // [{ path: $.offers[2], value: the actual offer }]: an a
 ```
 
 An actual value that is not an object or an array is unparsed. It has no actual leaves. null is a leaf.
+
+Each leaf pair has the scoring category of MUC-5 in `category`: `correct` when the comparator of its field agrees, `partial` when it disagrees and the nearness of its field agrees, `incorrect` when neither agrees, `missed` when only the expected side has the leaf, and `spurious` when only the actual side has it.
 
 `compare` reads the actual value itself:
 
@@ -109,11 +113,12 @@ A scorer gives a `Ratio` for one comparison. A scorer keeps no result, so one sc
 
 `Precision`, `Recall` and `F1` read the counts of a `Matches`: the hits, the actual and the expected.
 
-| Matches        | Hits                                      | Actual            | Expected            |
-| -------------- | ----------------------------------------- | ----------------- | ------------------- |
-| `PathMatches`  | the leaf pairs with a value on both sides | the actual leaves | the expected leaves |
-| `ValueMatches` | the leaf pairs whose two values agree     | the actual leaves | the expected leaves |
-| `ItemMatches`  | the item pairs                            | the actual items  | the expected items  |
+| Matches                | Hits                                                 | Actual            | Expected            |
+| ---------------------- | ---------------------------------------------------- | ----------------- | ------------------- |
+| `PathMatches`          | the leaf pairs with a value on both sides            | the actual leaves | the expected leaves |
+| `ValueMatches`         | the leaf pairs whose two values agree                | the actual leaves | the expected leaves |
+| `PartialCreditMatches` | each correct leaf pair, and half of each partial one | the actual leaves | the expected leaves |
+| `ItemMatches`          | the item pairs                                       | the actual items  | the expected items  |
 
 ```ts
 import { F1, Precision, Recall } from '@zukhruf/evals';
@@ -124,7 +129,7 @@ new Precision(new PathMatches()).score(comparison); // Ratio { part: 3, whole: 4
 new F1(new ValueMatches()).score(comparison); // a ratio { part: 4, whole: 7 }, with the value 4 / 7
 ```
 
-`PathMatches` and `ValueMatches` read the same leaf pairs, and each one says only what a hit is (Template Method). `Precision`, `Recall` and `F1` take any `Matches`.
+`PathMatches`, `ValueMatches` and `PartialCreditMatches` read the same leaf pairs, and each one says only what credit a pair with both sides gets (Template Method). `new Recall(new PartialCreditMatches())` and `new Precision(new PartialCreditMatches())` are MUC-5's recall and precision, (COR + 0.5 PAR) / POS and (COR + 0.5 PAR) / ACT, and `ValueMatches` gives a partial pair no credit. `Precision`, `Recall` and `F1` take any `Matches`.
 
 A leaf has no value when its key is absent. A spec with `nullIsMissing: true` also reads a null as no value, on both sides, for `ValueMatches`, `PathMatches`, `TokenF1`, `TypePrecision`, the gate `AllMatched` and the alignment that pairs the items:
 
@@ -626,9 +631,10 @@ bootstrap.interval(run, 'truth'); // { low, high, resamples, nResamples }, or un
 - [ADR 0011: one comparison core: the alignment of each array is a Strategy, and SOB is a configuration in its caller](adr/structured/0011-one-comparison-core-alignment-per-array-and-sob-is-a-configuration.md)
 - [ADR 0012: a penalty multiplies the part of a ratio, and the caller scores each subset with its own scorers](adr/structured/0012-a-penalty-multiplies-the-part-of-a-ratio-and-the-caller-scores-each-subset-with-its-own-scorers.md)
 - [ADR 0013: a scorer assertion reaches promptfoo as a file reference to a function of its assertion module](adr/structured/0013-a-scorer-assertion-reaches-promptfoo-as-a-file-reference-to-a-function-of-its-assertion-module.md)
-- [ADR 0014: field errors have five classes, and the field diff pairs items as the scorer pairs them](adr/structured/0014-field-errors-have-five-classes-and-the-field-diff-pairs-items-as-the-scorer-pairs-them.md)
+- [ADR 0014: field errors have five classes, and the field diff pairs items as the scorer pairs them](adr/structured/0014-field-errors-have-five-classes-and-the-field-diff-pairs-items-as-the-scorer-pairs-them.md) (superseded in part by ADR 0017)
 - [ADR 0015: the null rule is a setting of the comparison, so the alignment and every scorer read null alike](adr/structured/0015-the-null-rule-is-a-setting-of-the-comparison-so-the-alignment-and-every-scorer-read-null-alike.md)
 - [ADR 0016: the two sides of a comparison are actual and expected](adr/structured/0016-the-two-sides-of-a-comparison-are-actual-and-expected.md)
+- [ADR 0017: the walk gives each leaf pair its MUC-5 scoring category, and nearness is a comparator of each field](adr/structured/0017-the-walk-gives-each-leaf-pair-its-muc-5-scoring-category-and-nearness-is-a-comparator-of-each-field.md)
 
 ## Development
 

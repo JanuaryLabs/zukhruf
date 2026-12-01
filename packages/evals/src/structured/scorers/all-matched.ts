@@ -29,7 +29,7 @@ export class AllMatched extends Gate<Comparison> {
         ),
       ...comparison
         .leaves()
-        .filter((pair) => pair.agrees !== true)
+        .filter((pair) => pair.category !== 'correct')
         .map(
           (pair) =>
             `${(pair.expected ?? pair.actual).path}: expected ${AllMatched.#shown(pair.expected)}, actual ${AllMatched.#shown(pair.actual)}`,

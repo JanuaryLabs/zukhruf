@@ -130,7 +130,7 @@ test('a quoted name is one step, also when it holds ".", "[" or "]" or is empty;
     )
       .compare(actual, new ConfigCase().from({ expected }))
       .leaves()
-      .filter((pair) => pair.agrees)
+      .filter((pair) => pair.category === 'correct')
       .map((pair) => pair.expected?.path.steps);
 
   const fields = [
@@ -204,12 +204,12 @@ test("exclude and arrays read the same keys: an excluded quoted name keeps the p
       .map((pair) => [
         pair.expected?.path.steps,
         pair.actual?.path.steps,
-        pair.agrees,
+        pair.category,
       ]),
     [
-      [['a', 'b'], ['a', 'b'], true],
-      [['xs', 0, 'k'], ['xs', 1, 'k'], true],
-      [['xs', 1, 'k'], ['xs', 0, 'k'], true],
+      [['a', 'b'], ['a', 'b'], 'correct'],
+      [['xs', 0, 'k'], ['xs', 1, 'k'], 'correct'],
+      [['xs', 1, 'k'], ['xs', 0, 'k'], 'correct'],
     ],
   );
 });
@@ -234,7 +234,7 @@ test('a quoted name reads the escapes of RFC 9535: \\\' \\" \\\\ \\/ \\b \\f \\n
     )
       .compare(actual, new ConfigCase().from({ expected }))
       .leaves()
-      .filter((pair) => pair.agrees)
+      .filter((pair) => pair.category === 'correct')
       .map((pair) => pair.expected?.path.steps);
 
   const fields = [
@@ -314,7 +314,7 @@ test('a label writes each field as JSONPath, with the bracket form of a Normaliz
     )
       .compare(new JsonValue(actual), testCase)
       .leaves()
-      .filter((pair) => pair.agrees)
+      .filter((pair) => pair.category === 'correct')
       .map((pair) => String(pair.expected?.path.field)),
   );
 

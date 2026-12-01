@@ -8,11 +8,16 @@ import { Comparison } from './comparison.ts';
 import { Field, type FieldStep } from './field.ts';
 import { type Item, ItemPairs, type Pair } from './item-pairs.ts';
 import { actualData } from './json-value.ts';
-import type { Leaf, LeafPair } from './leaf-pair.ts';
+import type { Leaf, LeafPair, PairedCategory } from './leaf-pair.ts';
 import { Path, type Step } from './path.ts';
 
 // What the walk of one actual value and one expected value finds.
 type Found = {
+  readonly category: (
+    actual: Leaf,
+    expected: Leaf,
+    field: Field,
+  ) => PairedCategory;
   readonly leaves: LeafPair[];
   readonly actualPaths: Path[];
   readonly arrays: ItemPairs[];
@@ -21,8 +26,8 @@ type Found = {
 // Walks an actual value and the expected value of its case side by side, as
 // the spec says, and gives their Comparison. Objects line up by key, and the
 // items of an array pair by the alignment of its field. Every other value is
-// a leaf, null too unless the spec reads null as missing; the comparator of
-// its field says if the two sides agree.
+// a leaf, null too unless the spec reads null as missing; the comparator and
+// the nearness of its field give the pair its MUC-5 scoring category.
 // A value at the root is no leaf, so an actual value that is not an object or
 // an array has no leaves. Where the two sides differ in kind, each side is
 // walked alone. An excluded field adds no leaf pair and no item pairs, but its
@@ -37,7 +42,7 @@ export class TreeWalk implements Comparer<Case, Comparison> {
 
   compare(actual: unknown, testCase: Case): Comparison {
     const data = actualData(actual);
-    const found = TreeWalk.#nothingFound();
+    const found = TreeWalk.#nothingFound(this.#category);
     this.#walk(
       data,
       testCase.expected,
@@ -81,17 +86,41 @@ export class TreeWalk implements Comparer<Case, Comparison> {
     const actualLeaf = this.#leaf(actual, actualPath);
     if (expectedLeaf !== undefined && actualLeaf !== undefined)
       found.leaves.push({
+        category: found.category(actualLeaf, expectedLeaf, field),
         expected: expectedLeaf,
         actual: actualLeaf,
-        agrees: this.#spec
-          .comparatorOf(field)
-          .agrees(actualLeaf.value, expectedLeaf.value),
       });
     else if (expectedLeaf !== undefined)
-      found.leaves.push({ expected: expectedLeaf });
+      found.leaves.push({ category: 'missed', expected: expectedLeaf });
     else if (actualLeaf !== undefined)
-      found.leaves.push({ actual: actualLeaf });
+      found.leaves.push({ category: 'spurious', actual: actualLeaf });
   }
+
+  // Correct when the comparator of the field agrees; else partial when the
+  // nearness of the field agrees, MUC-5's near match; else incorrect.
+  readonly #category = (
+    actual: Leaf,
+    expected: Leaf,
+    field: Field,
+  ): PairedCategory => {
+    if (this.#agreement(actual, expected, field) === 'correct')
+      return 'correct';
+    return this.#spec.nearOf(field).agrees(actual.value, expected.value)
+      ? 'partial'
+      : 'incorrect';
+  };
+
+  // The alignment scores a candidate pair of items by its correct leaves only,
+  // so its walk does not ask the nearness: a partial leaf counts as incorrect
+  // there, and those pairs never leave #agreeingLeaves.
+  readonly #agreement = (
+    actual: Leaf,
+    expected: Leaf,
+    field: Field,
+  ): PairedCategory =>
+    this.#spec.comparatorOf(field).agrees(actual.value, expected.value)
+      ? 'correct'
+      : 'incorrect';
 
   #object(
     actual: Map<string, JsonData>,
@@ -236,9 +265,9 @@ export class TreeWalk implements Comparer<Case, Comparison> {
   // The leaf pairs of an actual item and an expected item that agree, by the
   // rules of the spec under the field of the items.
   #agreeingLeaves(actual: JsonData, expected: JsonData, item: Field): number {
-    const found = TreeWalk.#nothingFound();
+    const found = TreeWalk.#nothingFound(this.#agreement);
     this.#walk(actual, expected, new Path([]), new Path([]), item, found);
-    return found.leaves.filter((pair) => pair.agrees === true).length;
+    return found.leaves.filter((pair) => pair.category === 'correct').length;
   }
 
   // The paths of an actual value and of each value under it.
@@ -292,7 +321,7 @@ export class TreeWalk implements Comparer<Case, Comparison> {
     return { path, value };
   }
 
-  static #nothingFound(): Found {
-    return { leaves: [], actualPaths: [], arrays: [] };
+  static #nothingFound(category: Found['category']): Found {
+    return { category, leaves: [], actualPaths: [], arrays: [] };
   }
 }

@@ -280,7 +280,13 @@ How a comparison reads null. Without it, a null is a value, as JSON reads it and
 The result of the walk for one actual value and its case: the leaf pairs, the item pairs, and if the actual value is parsed.
 
 **Leaf pair**:
-One expected leaf and one actual leaf at the same field, or one leaf with no other side. Each side keeps its own path.
+One expected leaf and one actual leaf at the same field, or one leaf with no other side. Each side keeps its own path, and the pair has its scoring category.
+
+**Scoring category**:
+The class that the walk gives a leaf pair, as MUC-5 names them (Chinchor 1993): correct, partial, incorrect, missed or spurious (structured ADR 0017).
+
+**Nearness**:
+The comparator that makes a leaf pair partial when the comparator of its field disagrees: MUC-5's near match. The spec sets it for all fields and for one field; by default the two sides share a word.
 
 **Alignment**:
 The rule that pairs the items of one array: by position or by best match.
@@ -397,7 +403,7 @@ How far the value of a score moves when one test is left out of the run: the val
 _Avoid_: weight (the weight of a case), heaviest test (a share, which ranks the tests in another order)
 
 **Field error**:
-The class of one leaf or one item of an answer against its case: correct, partial, incorrect, missed or spurious, the words of SemEval 2013 task 9.1 as nervaluate gives them (structured ADR 0014). A partial leaf disagrees with its case but shares a word with it; it is still wrong for every score.
+The scoring category of one leaf, or the class of one item, of an answer against its case: correct, partial, incorrect, missed or spurious, the scoring categories of MUC-5 (structured ADR 0014, ADR 0017). A partial leaf disagrees with its case but is near it; `PartialCreditMatches` credits it half, and every other score counts it wrong.
 
 **Field diff**:
 An answer beside its case, with the items paired as the scorer pairs them and each leaf marked by its field error.
