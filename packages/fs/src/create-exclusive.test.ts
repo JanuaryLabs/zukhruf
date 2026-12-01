@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-// The default export is the module object itself, which mock.method can patch;
-// syncBuiltinESMExports then copies the patch to the named exports.
+import { AsyncLocalStorage } from 'node:async_hooks';
+// The default export is the module object itself; syncBuiltinESMExports copies
+// a function replaced on it to the named exports that createExclusive imports.
 import fsPromises, { readFile, readdir, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
-import { type TestContext, describe } from 'node:test';
+import { describe } from 'node:test';
 
 import { test } from '@zukhruf/parameterized-test';
 
@@ -12,81 +13,96 @@ import { createExclusive } from './create-exclusive.ts';
 import { CreateExclusiveWarning } from './index.ts';
 import { TemporaryFiles } from './temporary-files.ts';
 
+const real = {
+  writeFile: fsPromises.writeFile,
+  link: fsPromises.link,
+  unlink: fsPromises.unlink,
+};
+
+type Disk = Partial<typeof real>;
+
+// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so a
+// function of node:fs/promises is replaced once, for the whole process, by one
+// that calls the fake of the onDisk scope it runs in, or the real function
+// outside any. A fake that writes to the disk calls `real`, since the named
+// exports lead back to the fake.
+const disks = new AsyncLocalStorage<Disk>();
+Object.assign(fsPromises, {
+  writeFile: (...args: Parameters<typeof real.writeFile>) =>
+    (disks.getStore()?.writeFile ?? real.writeFile)(...args),
+  link: (...args: Parameters<typeof real.link>) =>
+    (disks.getStore()?.link ?? real.link)(...args),
+  unlink: (...args: Parameters<typeof real.unlink>) =>
+    (disks.getStore()?.unlink ?? real.unlink)(...args),
+});
+syncBuiltinESMExports();
+
+/** Runs `scope` on `disk`: its fakes answer the calls of `scope`, and of each callback and promise started in it. */
+function onDisk<T>(disk: Disk, scope: () => T): T {
+  return disks.run(disk, scope);
+}
+
 /** Records each `link` with the content its source holds at that moment; every link still reaches the disk. */
-function recordLinks(t: TestContext) {
+function recordLinks() {
   const links: { from: string; to: string; content: string }[] = [];
-  const link = fsPromises.link;
-  t.mock.method(fsPromises, 'link', async (from: string, to: string) => {
-    links.push({ from, to, content: await readFile(from, 'utf8') });
-    return link(from, to);
-  });
-  syncBuiltinESMExports();
   return {
     links,
-    [Symbol.dispose]() {
-      t.mock.restoreAll();
-      syncBuiltinESMExports();
+    async link(...[from, to]: Parameters<typeof real.link>) {
+      links.push({
+        from: String(from),
+        to: String(to),
+        content: await readFile(from, 'utf8'),
+      });
+      return real.link(from, to);
     },
   };
 }
 
 /** Makes every `link` fail with `code`, as a full or broken disk would. */
-function failLink(t: TestContext, code: string) {
-  t.mock.method(fsPromises, 'link', async () => {
-    throw Object.assign(new Error(`${code}: link failed`), {
-      code,
-      syscall: 'link',
-    });
-  });
-  syncBuiltinESMExports();
+function failLink(code: string) {
   return {
-    [Symbol.dispose]() {
-      t.mock.restoreAll();
-      syncBuiltinESMExports();
+    async link() {
+      throw Object.assign(new Error(`${code}: link failed`), {
+        code,
+        syscall: 'link',
+      });
     },
   };
 }
 
 /** Makes every `writeFile` put half of its content on the disk and then fail with `code`, as a disk that fills up halfway would. */
-function failWriteHalfway(t: TestContext, code: string) {
+function failWriteHalfway(code: string) {
   const failure = Object.assign(new Error(`${code}: write failed`), {
     code,
     syscall: 'write',
   });
-  const write = fsPromises.writeFile;
-  t.mock.method(
-    fsPromises,
-    'writeFile',
-    async (path: string, content: string) => {
-      await write(path, content.slice(0, content.length / 2));
-      throw failure;
-    },
-  );
-  syncBuiltinESMExports();
   return {
     failure,
-    [Symbol.dispose]() {
-      t.mock.restoreAll();
-      syncBuiltinESMExports();
+    async writeFile(...[path, content]: Parameters<typeof real.writeFile>) {
+      const text = String(content);
+      await real.writeFile(path, text.slice(0, text.length / 2));
+      throw failure;
     },
   };
 }
 
 describe('createExclusive', () => {
   void test.each([undefined, 'pid 1'], (before) =>
-    test(`a write of the draft that fails halfway rejects with that error, leaves no draft and ${before === undefined ? 'creates no file' : 'keeps the file that is there'}`, async (t) => {
+    test(`a write of the draft that fails halfway rejects with that error, leaves no draft and ${before === undefined ? 'creates no file' : 'keeps the file that is there'}`, async () => {
       // Arrange
       await using directory = await new TemporaryFiles().directory(
         'zukhruf-fs-',
       );
       const path = join(directory.path, 'job.lock');
       if (before !== undefined) await writeFile(path, before);
-      using disk = failWriteHalfway(t, 'ENOSPC');
+      const disk = failWriteHalfway('ENOSPC');
 
       // Act
-      const creating = createExclusive(path, 'pid 4242\n'.repeat(1_000), {
-        clock: globalThis,
-      });
+      const creating = onDisk(disk, () =>
+        createExclusive(path, 'pid 4242\n'.repeat(1_000), {
+          clock: globalThis,
+        }),
+      );
 
       // Assert
       await assert.rejects(creating, (error) => error === disk.failure);
@@ -101,24 +117,29 @@ describe('createExclusive', () => {
     }),
   );
 
-  test('a write of the draft that fails halfway, when the draft cannot be removed either, rejects with a SuppressedError of the failed removal over the failed write', async (t) => {
+  test('a write of the draft that fails halfway, when the draft cannot be removed either, rejects with a SuppressedError of the failed removal over the failed write', async () => {
     // Arrange: a broken disk refuses the removal of the draft too.
     await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
     const path = join(directory.path, 'job.lock');
-    using disk = failWriteHalfway(t, 'EIO');
+    const disk = failWriteHalfway('EIO');
     const removal = Object.assign(new Error('EIO: unlink failed'), {
       code: 'EIO',
       syscall: 'unlink',
     });
-    t.mock.method(fsPromises, 'unlink', async () => {
-      throw removal;
-    });
-    syncBuiltinESMExports();
 
     // Act
-    const creating = createExclusive(path, 'pid 4242\n'.repeat(1_000), {
-      clock: globalThis,
-    });
+    const creating = onDisk(
+      {
+        ...disk,
+        async unlink() {
+          throw removal;
+        },
+      },
+      () =>
+        createExclusive(path, 'pid 4242\n'.repeat(1_000), {
+          clock: globalThis,
+        }),
+    );
 
     // Assert
     await assert.rejects(creating, (error) => {
@@ -129,7 +150,7 @@ describe('createExclusive', () => {
     });
   });
 
-  test('a create whose draft cannot be removed afterwards still resolves true, and the failed removal is a CreateExclusiveWarning with its code, the draft and the failure as its cause', async (t) => {
+  test('a create whose draft cannot be removed afterwards still resolves true, and the failed removal is a CreateExclusiveWarning with its code, the draft and the failure as its cause', async () => {
     // Arrange: the disk refuses the removal of the draft after the link.
     await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
     const path = join(directory.path, 'job.lock');
@@ -137,20 +158,29 @@ describe('createExclusive', () => {
       code: 'EIO',
       syscall: 'unlink',
     });
+    const disk = {
+      async unlink() {
+        throw removal;
+      },
+    };
+    // The process's warnings also hold those of the tests beside it.
+    // process.emitWarning delivers on a nextTick armed in the context of its
+    // caller, so a warning of this create is heard in this test's disk scope.
     const warned = Promise.withResolvers<Error>();
     const onWarning = (warning: Error) => {
-      if (warning.name === 'CreateExclusiveWarning') warned.resolve(warning);
+      if (
+        disks.getStore() === disk &&
+        warning.name === 'CreateExclusiveWarning'
+      ) {
+        warned.resolve(warning);
+      }
     };
     process.on('warning', onWarning);
-    t.mock.method(fsPromises, 'unlink', async () => {
-      throw removal;
-    });
-    syncBuiltinESMExports();
     try {
       // Act
-      const created = await createExclusive(path, 'pid 4242', {
-        clock: globalThis,
-      });
+      const created = await onDisk(disk, () =>
+        createExclusive(path, 'pid 4242', { clock: globalThis }),
+      );
 
       // Assert
       assert.equal(created, true);
@@ -173,19 +203,19 @@ describe('createExclusive', () => {
       assert.equal(warning.cause, removal);
     } finally {
       process.off('warning', onWarning);
-      t.mock.restoreAll();
-      syncBuiltinESMExports();
     }
   });
 
-  test('a link that fails for a reason other than an existing file rejects with that error and leaves no draft', async (t) => {
+  test('a link that fails for a reason other than an existing file rejects with that error and leaves no draft', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
     const path = join(directory.path, 'job.lock');
-    using _failing = failLink(t, 'EIO');
+    const disk = failLink('EIO');
 
     // Act
-    const creating = createExclusive(path, 'pid 4242', { clock: globalThis });
+    const creating = onDisk(disk, () =>
+      createExclusive(path, 'pid 4242', { clock: globalThis }),
+    );
 
     // Assert
     await assert.rejects(creating, { code: 'EIO' });
@@ -268,15 +298,17 @@ describe('createExclusive', () => {
     assert.deepEqual(await readdir(directory.path), ['job.lock']);
   });
 
-  test('the file appears by a link of a draft that already holds all of the content, so a reader never sees it empty', async (t) => {
+  test('the file appears by a link of a draft that already holds all of the content, so a reader never sees it empty', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
     const path = join(directory.path, 'job.lock');
     const content = 'pid 4242\n'.repeat(1_000);
-    using disk = recordLinks(t);
+    const disk = recordLinks();
 
     // Act
-    await createExclusive(path, content, { clock: globalThis });
+    await onDisk(disk, () =>
+      createExclusive(path, content, { clock: globalThis }),
+    );
 
     // Assert
     assert.equal(disk.links.length, 1, 'The file must appear in one step');
