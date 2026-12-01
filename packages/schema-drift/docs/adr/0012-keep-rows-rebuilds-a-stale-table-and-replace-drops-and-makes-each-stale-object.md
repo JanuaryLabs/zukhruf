@@ -1,8 +1,8 @@
 # Keep rows rebuilds a stale table, and replace drops and makes each stale object
 
-> **Design for review.**
+> **Design accepted 2026-12-01: no code yet.**
 
-Status: Proposed 2026-12-01 (backlog #2625).
+Status: Accepted 2026-12-01 (backlog #2625).
 
 Decision-makers: Ezz, with the session ab798a6e. Ezz ruled the steps of `replace` and `keep`, one transaction, and no `ALTER` for each difference (2026-12-01). The session chose to rename the old table away first, to replace the declared tables that refer to a replaced table, and to make undeclared indexes and triggers again.
 

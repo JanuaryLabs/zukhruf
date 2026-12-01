@@ -1,8 +1,8 @@
 # The Postgres and SQL Server paths take a driver-free session, a fourth copy of the session ports
 
-> **Design for review.**
+> **Design accepted 2026-12-01: no code yet.**
 
-Status: Proposed 2026-12-01 (backlog #2625, #6882).
+Status: Accepted 2026-12-01 (backlog #2625, #6882).
 
 Decision-makers: Ezz, with the session ab798a6e. Ezz chose to copy the session ports a fourth time, with a copy ledger and a backlog item for the extraction (2026-12-01).
 

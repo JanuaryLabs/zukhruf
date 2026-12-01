@@ -1,10 +1,10 @@
 # The package declares its objects, the host applies them, and the package only checks when it opens
 
-> **Design for review.**
+> **Design accepted 2026-12-01: no code yet.**
 
-Status: Proposed 2026-12-01 (backlog #2625).
+Status: Accepted 2026-12-01 (backlog #2625).
 
-Decision-makers: Ezz, with the session ab798a6e. Ezz ruled on 2026-12-01: the package declares and exports its declaration, the host applies it, and the open of the package only checks and throws a named error.
+Decision-makers: Ezz, with the session ab798a6e. Ezz ruled on 2026-12-01: the package declares and exports its declaration, the host applies it, and the open of the package only checks and throws a named error. On review of the paper the same day he also ruled that `rows` is an option of `apply` and not of the constructor, because the host decides whether its rows can be made again (sqlite-drift had it in the constructor).
 
 A package that keeps tables makes them today when it opens. `@zukhruf/checkpoint`'s Postgres and SQL Server stores create their tables in `open` (its ADR 0011, "Async open() creates them", 2026-11-27). elt-postgresql creates its fixed tables at run time with `IF NOT EXISTS`. This has three costs:
 

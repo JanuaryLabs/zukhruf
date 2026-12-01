@@ -1,6 +1,6 @@
 # @zukhruf/schema-drift
 
-> **Design for review: no code yet.** The README, the glossary and the ADRs are the API on paper. Nothing is built before the maintainer approves them (backlog #2625).
+> **Design accepted 2026-12-01: no code yet.** The README, the glossary and the ADRs are the API on paper, which the maintainer approved (backlog #2625).
 
 A package keeps tables, indexes, views and other objects in a database. A later version of the package can declare them otherwise, for example with one more column. The database still stores the objects as the earlier version made them, and the new code fails on them, for example with `column "reloading" does not exist` (elt #2625). This package compares the objects of a database with their **declaration**, and makes the database store them as declared. No person keeps a version number. The industry calls this declarative schema management, and the difference that it finds schema drift (Atlas, Liquibase).
 
@@ -31,7 +31,7 @@ export const warehouse = new PostgresDeclaration(
      )`,
     'CREATE INDEX extraction_coverage_target ON _warehouse.extraction_coverage (target_schema)',
   ],
-  { rows: 'keep', ledgerSchema: '_warehouse' },
+  { ledgerSchema: '_warehouse' },
 );
 ```
 
@@ -40,7 +40,7 @@ The host applies it, once, when it chooses:
 ```ts
 import { warehouse } from 'elt-postgresql';
 
-await warehouse.apply(session);
+await warehouse.apply(session, { rows: 'keep' }); // the host chooses keep or replace
 ```
 
 The package checks it when it opens, and runs no DDL:
@@ -56,7 +56,7 @@ A warehouse that an older elt made with `CREATE TABLE IF NOT EXISTS` has the tab
 ## Declare the objects of a package
 
 - `new <Engine>Declaration(statements, options)` takes one CREATE statement for each declared object, in the order to make them. List a schema before its objects, and a table before the tables and views that refer to it.
-- `rows` is `'replace'` or `'keep'`. It tells `apply` what to do with the rows of a stale table. It has no default, so no caller loses rows because it forgot an option.
+- `rows` is `'replace'` or `'keep'`, an option of `apply`. It tells `apply` what to do with the rows of a stale table. The host gives it, because the host knows whether its rows can be made again; `drift` and `check` do not use it. It has no default, so no caller loses rows because it forgot an option.
 - On Postgres and SQL Server, the constructor reads the kind and the qualified name of each statement from its head, and refuses a statement that it cannot read ([ADR 0011](./docs/adr/0011-the-constructor-reads-the-kind-and-the-qualified-name-of-each-statement-from-its-head-and-refuses-one-it-cannot-read.md)). Each name carries its schema: `_warehouse.extraction_coverage`, not `extraction_coverage`. An index takes the schema of its table.
 - The constructor refuses `IF NOT EXISTS`, as [sqlite-drift ADR 0004](../sqlite/drift/docs/adr/0004-a-statement-owns-the-objects-its-create-makes.md) does: it hides a stale object behind its name.
 - The constructor refuses a `CREATE SCHEMA` with `AUTHORIZATION` or with objects in it. The owner and the grants of a schema belong to the host.
@@ -297,15 +297,13 @@ export class SqliteDeclaration {
   /** devDatabase opens the empty database in memory. The declaration closes it. */
   constructor(
     statements: readonly string[],
-    options: {
-      readonly rows: Rows;
-      readonly devDatabase?: () => DatabaseSync;
-    },
+    options?: { readonly devDatabase?: () => DatabaseSync },
   );
   drift(database: DatabaseSync): DriftReport;
   /** Throws SchemaDriftError when the drift is not 'fits'. */
   check(database: DatabaseSync): void;
-  apply(database: DatabaseSync): void;
+  /** The host chooses rows when it applies. It has no default. */
+  apply(database: DatabaseSync, options: { readonly rows: Rows }): void;
 }
 ```
 
@@ -333,12 +331,16 @@ export class PostgresDeclaration {
   /** ledgerSchema is the schema of the ledger table. Default: 'public'. */
   constructor(
     statements: readonly string[],
-    options: { readonly rows: Rows; readonly ledgerSchema?: string },
+    options?: { readonly ledgerSchema?: string },
   );
   drift(session: PostgresSession): Promise<DriftReport>;
   /** Throws SchemaDriftError when the drift is not 'fits'. */
   check(session: PostgresSession): Promise<void>;
-  apply(session: PostgresSession): Promise<void>;
+  /** The host chooses rows when it applies. It has no default. */
+  apply(
+    session: PostgresSession,
+    options: { readonly rows: Rows },
+  ): Promise<void>;
 }
 ```
 
@@ -368,12 +370,16 @@ export class SqlServerDeclaration {
   /** ledgerSchema is the schema of the ledger table. Default: 'dbo'. */
   constructor(
     statements: readonly string[],
-    options: { readonly rows: Rows; readonly ledgerSchema?: string },
+    options?: { readonly ledgerSchema?: string },
   );
   drift(session: SqlServerSession): Promise<DriftReport>;
   /** Throws SchemaDriftError when the drift is not 'fits'. */
   check(session: SqlServerSession): Promise<void>;
-  apply(session: SqlServerSession): Promise<void>;
+  /** The host chooses rows when it applies. It has no default. */
+  apply(
+    session: SqlServerSession,
+    options: { readonly rows: Rows },
+  ): Promise<void>;
 }
 ```
 

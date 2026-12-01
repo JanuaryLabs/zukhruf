@@ -1,8 +1,8 @@
 # The constructor reads the kind and the qualified name of each statement from its head, and refuses one it cannot read
 
-> **Design for review.**
+> **Design accepted 2026-12-01: no code yet.**
 
-Status: Proposed 2026-12-01 (backlog #2625).
+Status: Accepted 2026-12-01 (backlog #2625).
 
 Decision-makers: Ezz, with the session ab798a6e. Ezz ruled that the constructor reads the kind and the name from the head, refuses a head it cannot read, and refuses `IF NOT EXISTS` (2026-12-01). The session chose to require a schema in each name, to refuse `AUTHORIZATION` in a declared schema, and to refuse overloads.
 

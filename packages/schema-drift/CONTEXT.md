@@ -99,7 +99,7 @@ To make the database store each object of a declaration as declared, and on Post
 _Avoid_: Migrate (apply converts no values), sync, install, push
 
 **Rows**:
-The option of a declaration that tells `apply` what to do with the rows of a stale table: `replace` or `keep`. It has no default.
+The option of `apply` that tells it what to do with the rows of a stale table: `replace` or `keep`. The host gives it each time it applies. It has no default.
 _Avoid_: Mode, strategy, policy
 
 **Replace**:

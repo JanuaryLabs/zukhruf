@@ -1,8 +1,8 @@
 # A checksum covers the tokens of a statement, and comments and the spaces between tokens are not drift
 
-> **Design for review.**
+> **Design accepted 2026-12-01: no code yet.**
 
-Status: Proposed 2026-12-01 (backlog #2625).
+Status: Accepted 2026-12-01 (backlog #2625).
 
 Decision-makers: Ezz, with the session ab798a6e. Ezz ruled that the checksum is over tokens, as sqlite-drift ADR 0001 compares (2026-12-01). The session chose SHA-256 and that a change of case is drift.
 

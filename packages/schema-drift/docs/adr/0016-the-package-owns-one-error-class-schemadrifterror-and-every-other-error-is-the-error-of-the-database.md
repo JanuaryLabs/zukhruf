@@ -1,8 +1,8 @@
 # The package owns one error class, SchemaDriftError, and every other error is the error of the database
 
-> **Design for review.**
+> **Design accepted 2026-12-01: no code yet.**
 
-Status: Proposed 2026-12-01 (backlog #2625).
+Status: Accepted 2026-12-01 (backlog #2625).
 
 Decision-makers: Ezz, with the session ab798a6e. Ezz ruled one error class for drift and the database's own errors for all else (2026-12-01).
 

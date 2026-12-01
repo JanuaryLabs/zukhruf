@@ -1,8 +1,8 @@
 # The SQLite path keeps the design of sqlite-drift, and adds check and a report of each object
 
-> **Design for review.**
+> **Design accepted 2026-12-01: no code yet.**
 
-Status: Proposed 2026-12-01 (backlog #2625).
+Status: Accepted 2026-12-01 (backlog #2625).
 
 Decision-makers: Ezz, with the session ab798a6e. Ezz ruled that SQLite keeps sqlite-drift's compare of the stored text (2026-12-01). The session chose the shape of the report.
 
