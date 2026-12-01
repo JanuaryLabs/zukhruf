@@ -31,6 +31,8 @@ export const SCRIPTS = ['**/scripts/**'];
 export const CONFIG_FILES = ['**/*.config.{js,cjs,mjs,ts,mts,cts}'];
 export const PACKAGE_JSON = ['**/package.json'];
 export const PROJECT_JSON = ['**/project.json'];
+/** The workspace configuration of Nx, with the target defaults of every project. */
+export const NX_JSON = ['**/nx.json'];
 export const TSCONFIG = ['**/tsconfig*.json'];
 /** The workflows and the actions of a repo, which GitHub reads from `.github`. */
 export const GITHUB_ACTIONS = ['**/.github/**/*.{yml,yaml}'];

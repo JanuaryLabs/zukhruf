@@ -22,10 +22,10 @@ concurrency:
   group: release
   cancel-in-progress: false
 
-# nx.json runs 6 tasks at once for the 14-core Mac that the sessions push from;
-# the runner keeps Nx's default of 3, as NX_PARALLEL wins over nx.json.
+# Nx runs as many tasks at once as the runner has processors (#6729):
+# NX_PARALLEL wins over nx.json.
 env:
-  NX_PARALLEL: 3
+  NX_PARALLEL: 100%
 
 jobs:
   release:

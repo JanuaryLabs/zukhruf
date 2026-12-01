@@ -5,9 +5,6 @@
   "projectType": "library",
   "tags": ["layer:island", "std:tool", "test:docker"],
   "targets": {
-    "test": {
-      "parallelism": false
-    },
     "build": {
       "command": "tsc --build tsconfig.lib.json && node --eval \"require('node:fs').copyFileSync('src/databases/sqlserver-full-text-search.Dockerfile', 'dist/databases/sqlserver-full-text-search.Dockerfile')\"",
       "options": {
