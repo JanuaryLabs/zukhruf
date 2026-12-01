@@ -318,15 +318,14 @@ Thus a file outside these globs does not run, for example a build output or a `t
 
 ### Every test runs at the same time
 
-`run.js` starts every test file of the run at once, and the tests of each file run at the same time. A test file needs no `{ concurrency: true }`, and it cannot ask for less:
+The tests of each file run at the same time. A test file needs no `{ concurrency: true }`, and it cannot ask for less. The files of a run start as Node's default allows, `os.availableParallelism() - 1` at once, not all at once: on 2026-12-01 every file at once crashed a 14-core Mac (a watchdog reset) and starved CI's 4-CPU runners, because each run limits only itself while Nx runs several runs. That default stays until a limit shared by every run of the machine replaces it (#6828). `run.js` passes:
 
-- `--test-concurrency=<n>`, where `<n>` is the number of test files that the run selects. Node runs `os.availableParallelism() - 1` files at once by default.
 - `--import=<concurrent-tests.js>`. Node passes the preload on to the process of each test file. It gives each importer of `node:test`, ES module or `require()`, a `node:test` that declares the top-level tests of each synchronous batch inside one suite with `concurrency: true`. The tests and suites inside a `describe` inherit it. Node's root test of a file takes no concurrency option, and no CLI flag reaches it.
 
 The plugin refuses `--test-concurrency` and `--test-isolation=none` in `flags`, so the project graph fails:
 
 ```text
-The flags option of @zukhruf/nx/test holds --test-concurrency=1: every test file starts at once and the tests of a file run at the same time (ADR 0026, #6729), so a flag that limits the files or shares one process between them is refused. Fix the shared state that needs it instead.
+The flags option of @zukhruf/nx/test holds --test-concurrency=1: the runner owns how many test files start at once (Node's default until a limit shared by every run of the machine replaces it, #6828), and the tests of a file run at the same time (ADR 0026, #6729), so a flag that limits the files or shares one process between them is refused. Fix the shared state that needs it instead.
 ```
 
 A test that fails only beside its siblings shares state with them: give each test its own state (#6308).
@@ -344,7 +343,7 @@ See [ADR 0026](./docs/adr/0026-the-test-runner-starts-every-file-at-once-and-run
 
 ### Run one file or one test
 
-`<run.js>` is `dist/test/run.js` of this package, written relative to the project root. It starts `node` with `--import` and `--test-concurrency` (see [Every test runs at the same time](#every-test-runs-at-the-same-time)), then the words of the command, the files last. Each `--selection="<glob>"` is a glob of the test selection (see above).
+`<run.js>` is `dist/test/run.js` of this package, written relative to the project root. It starts `node` with `--import` (see [Every test runs at the same time](#every-test-runs-at-the-same-time)), then the words of the command, the files last. Each `--selection="<glob>"` is a glob of the test selection (see above).
 
 Put the test files after `--` to run only them, as with `@nx/jest` and `@nx/vite`. A word that does not start with `-` and ends with `.test.{ts,mts,cts,js,mjs}` names test files, and a glob does too. Then the selection goes:
 

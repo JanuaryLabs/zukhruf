@@ -6,9 +6,12 @@
 // after every other word, because Node reads a flag after a file as a file
 // pattern and drops it with exit code 0 when another pattern matches (ADR
 // 0004). The other words keep their order, so a value stays after its flag.
-// Every file starts at once, and the tests of a file run at the same time
-// (ADR 0026).
-import { glob } from 'node:fs/promises';
+// The tests of a file run at the same time (ADR 0026). The files of a run
+// start as Node's default allows, os.availableParallelism() - 1 at once, and
+// not all at once: on 2026-12-01 every file at once crashed a 14-core Mac (a
+// watchdog reset) and starved CI's 4-CPU runners, because each run limits
+// only itself while Nx runs several runs. This default stays until a limit
+// shared by every run of the machine replaces it (#6828).
 import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -32,20 +35,13 @@ const namesTestFile = (word: string) =>
 const named = forwarded.filter(namesTestFile);
 const others = forwarded.filter((word) => !namesTestFile(word));
 const files = named.length > 0 ? named : selection;
-const fileCount = (await Array.fromAsync(glob(files))).length;
 
 // node --test reads no stdin. The test process starts in its own session
 // (process ADR 0004), so the Ctrl-C of a terminal reaches only this process,
 // which passes it on, as it passes on SIGTERM and SIGHUP (process ADR 0011).
 const node = await new Command(
   process.execPath,
-  [
-    `--import=${concurrentTests}`,
-    // Node takes only a number here: it ignores `Infinity` and `true`.
-    `--test-concurrency=${Math.max(1, fileCount)}`,
-    ...others,
-    ...files,
-  ],
+  [`--import=${concurrentTests}`, ...others, ...files],
   { env: process.env, clock: globalThis },
 ).start({ stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' });
 const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
