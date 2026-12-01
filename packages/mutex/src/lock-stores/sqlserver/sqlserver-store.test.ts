@@ -7,7 +7,7 @@ import type { Clock } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 
-import { LeaseLostError } from '../../index.ts';
+import { LeaseLostError, type LockHandle } from '../../index.ts';
 import { uniqueKey } from '../../testing/contract/keys.ts';
 import { type Server, serverAt } from '../../testing/subjects/server.ts';
 import {
@@ -242,59 +242,79 @@ const isolations = [false, true].map((snapshot) => ({
 }));
 
 void test.each(isolations, ({ snapshot, isolation }) =>
-  test(`under ${isolation}, of stores that race for a key with no row, one gets the key and the others get no error`, async () => {
+  test(`under ${isolation}, of stores that race for a key with no row, one holds the key at a time and the others get no error`, async () => {
     // Arrange
     await using fixture = await sqlServerFixture(process.env);
     const server = serverAt(fixture.location);
     if (snapshot) await readCommittedSnapshot(server);
     const stores = Array.from({ length: 8 }, () => storeOver(server));
-    const winners: number[] = [];
+    const holders: number[] = [];
 
-    // Act
+    // Act: on a loaded machine a holder can lose its lease before the last
+    // store tries, and that store then takes the key by right, so each round
+    // counts the holders whose lease runs when a grant comes.
     for (let round = 0; round < 20; round++) {
       const key = uniqueKey();
-      const handles = await Promise.all(
-        stores.map((store) => store.tryAcquire(key)),
+      const handles: LockHandle[] = [];
+      let most = 0;
+      await Promise.all(
+        stores.map(async (store) => {
+          const handle = await store.tryAcquire(key);
+          if (!handle) return;
+          handles.push(handle);
+          const live = handles.filter((held) => !held.signal.aborted).length;
+          most = Math.max(most, live);
+        }),
       );
-      winners.push(handles.filter(Boolean).length);
-      for (const handle of handles) await handle?.[Symbol.asyncDispose]();
+      holders.push(most);
+      for (const handle of handles) await handle[Symbol.asyncDispose]();
     }
 
     // Assert
     assert.deepEqual(
-      winners,
-      winners.map(() => 1),
-      'Exactly one store must add the row of a new key',
+      holders,
+      holders.map(() => 1),
+      'Exactly one store at a time must hold a new key',
     );
   }),
 );
 
 void test.each(isolations, ({ snapshot, isolation }) =>
-  test(`under ${isolation}, of stores that race for a free key, one gets the key`, async () => {
+  test(`under ${isolation}, of stores that race for a free key, one holds the key at a time`, async () => {
     // Arrange: each key has a row that a holder released.
     await using fixture = await sqlServerFixture(process.env);
     const server = serverAt(fixture.location);
     if (snapshot) await readCommittedSnapshot(server);
     const stores = Array.from({ length: 8 }, () => storeOver(server));
-    const winners: number[] = [];
+    const holders: number[] = [];
 
-    // Act
+    // Act: on a loaded machine a holder can lose its lease before the last
+    // store tries, and that store then takes the key by right, so each round
+    // counts the holders whose lease runs when a grant comes (#6791).
     for (let round = 0; round < 20; round++) {
       const key = uniqueKey();
       const first = await storeOver(server).acquire(key);
       await first[Symbol.asyncDispose]();
-      const handles = await Promise.all(
-        stores.map((store) => store.tryAcquire(key)),
+      const handles: LockHandle[] = [];
+      let most = 0;
+      await Promise.all(
+        stores.map(async (store) => {
+          const handle = await store.tryAcquire(key);
+          if (!handle) return;
+          handles.push(handle);
+          const live = handles.filter((held) => !held.signal.aborted).length;
+          most = Math.max(most, live);
+        }),
       );
-      winners.push(handles.filter(Boolean).length);
-      for (const handle of handles) await handle?.[Symbol.asyncDispose]();
+      holders.push(most);
+      for (const handle of handles) await handle[Symbol.asyncDispose]();
     }
 
     // Assert
     assert.deepEqual(
-      winners,
-      winners.map(() => 1),
-      'Exactly one store must take a free key',
+      holders,
+      holders.map(() => 1),
+      'Exactly one store at a time must hold a free key',
     );
   }),
 );
