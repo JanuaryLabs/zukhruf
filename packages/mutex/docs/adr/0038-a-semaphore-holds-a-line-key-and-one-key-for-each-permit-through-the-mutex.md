@@ -1,6 +1,8 @@
 # A semaphore holds a line key and one key for each permit, through the mutex
 
-Status: Proposed 2026-12-01 (backlog #6848). Design for review: no code exists yet.
+Status: Accepted 2026-12-01 (backlog #6848), with no code yet. Ezz left the choice between the two constructions to the session's judgement on design alone ("I don't care about blast radius of changes. what I care about properly designed software. on this should be your judgement"); the session chose the recipe over the mutex for the reasons under Considered Options, not for the size of the change. A weighted acquire is in the first release ([ADR 0040](./0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md)).
+
+Status 2026-12-01, first: Proposed.
 
 Decision-makers: Ezz decided the home ("keep mutex package"), the convergence of `@zukhruf/async`'s `Lock` and `Semaphore` into this package after a speed probe, and that the semaphore follows the leading systems. The zukhruf session 550d4ce3 proposes the construction below; Ezz rules on it on paper.
 
@@ -51,8 +53,8 @@ Every user of one semaphore name must give the same `permits`. The keys do not r
 
 ## Considered Options
 
-- **A line key and one key for each permit, through the mutex (chosen).** It needs no change to `LockStore`, so every lock store of the package gives a semaphore at once, with the reach, the order and the release after death that its keys already have. Its cost: P + 1 keys for each semaphore, and P waits at once for the head of the line only.
-- **A count of holders in each lock store (Redisson's counter, Curator's count of lease nodes).** Each of the twelve lock stores would need a new operation that holds N holders on one key, with its own release after death and its own contract tests. It breaks ADR 0006's two store operations, and a store whose resource has no count (a lock file, a named container) needs a design of its own. Rejected: the same bound, twelve times the code.
+- **A line key and one key for each permit, through the mutex (chosen).** The lock store keeps one primitive: an exclusive key with a line, freed when its holder dies. `Mutex`, `MutexElection` and `Semaphore` are recipes over it, as Curator's mutex, semaphore and leader election are recipes over ZooKeeper's nodes. The rules of a semaphore (the line, the count, the weight) live in one class, and each lock store's reach, order and release after death hold for the semaphore by construction. Its runtime cost: P + 1 keys for each semaphore, and P waits at once for the head of the line only.
+- **A count of holders in each lock store (Redisson's counter).** Redisson can count in the store because Redis has a general primitive, atomic scripts, on which any count is one call. The lock stores of this package have no such primitive: a lock file, a named container, a MySQL `GET_LOCK` name and a Postgres advisory lock each hold one holder, so those stores would count with one resource for each permit inside the store. The rules of a semaphore would then live in each lock store, once for each store, and each copy could differ in its line, its count and its weight. Rejected: the knowledge of a semaphore belongs to one class, not to every store.
 - **One key for each permit, with no line key.** Each caller waits on all P keys. Every waiter then has P places in P lines, and two waiters can each take a different free key in an order that no line decides. Rejected: P times the waits, and no order.
 - **A named kernel semaphore (POSIX `sem_open`).** Node has no binding. A dead holder's permit never comes back. Rejected.
 

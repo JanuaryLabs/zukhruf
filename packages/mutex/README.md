@@ -112,7 +112,7 @@ A caller that skips if busy is never refused because of a holder check. The hold
 
 ## Let a number of holders work at once (proposed)
 
-This section is on paper for review (#6848, [ADR 0038](./docs/adr/0038-a-semaphore-holds-a-line-key-and-one-key-for-each-permit-through-the-mutex.md), [ADR 0039](./docs/adr/0039-a-permit-is-a-handle-that-its-holder-gives-back.md)). No code exists yet.
+This section is the accepted design of #6848, with no code yet ([ADR 0038](./docs/adr/0038-a-semaphore-holds-a-line-key-and-one-key-for-each-permit-through-the-mutex.md), [ADR 0039](./docs/adr/0039-a-permit-is-a-handle-that-its-holder-gives-back.md), [ADR 0040](./docs/adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md)).
 
 Some work may run in parallel, but too much of it at once harms the machine or a server: test processes on one host, connections to one database. A `Semaphore` lets at most `permits` holders work at once. It runs over a `Mutex`, so its reach is the reach of the mutex's lock store, and a permit comes back when its holder dies, as a key does.
 
@@ -128,21 +128,23 @@ const tests = new Semaphore({
 
 await using permit = await tests.acquire({ signal }); // the 15th holder of the host waits here
 await runTest(permit.signal);
+
+await using heavy = await tests.acquire({ signal, weight: 4 }); // takes 4 of the 14
 ```
 
-| Call                                  | What happens underneath                                                                                                                                                       |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `acquire({ signal })`                 | Waits in the line of the key `tests/line`. At the head of the line, holds the first free key of `tests/permit/0` to `tests/permit/13`, or waits for the first one that frees. |
-| `tryAcquire()`                        | Holds the line key only if nobody waits in it, then the first free permit key; else `undefined`. It never passes a caller that waits.                                         |
-| `await permit[Symbol.asyncDispose]()` | Releases the permit key; the head of the line gets it. A second dispose does nothing.                                                                                         |
-| `holders()`                           | Counts the permit keys that have a holder now, with `isHeld`. It never acquires a key.                                                                                        |
+| Call                                  | What happens underneath                                                                                                                                                                                                                                        |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `acquire({ signal, weight })`         | Waits in the line of the key `tests/line`. At the head of the line, holds free keys of `tests/permit/0` to `tests/permit/13` until it holds `weight` of them (1 by default), and waits for the rest while it keeps the line, so no caller behind it passes it. |
+| `tryAcquire({ weight })`              | Holds the line key only if nobody waits in it, then `weight` free permit keys, or none of them and `undefined`. It never passes a caller that waits.                                                                                                           |
+| `await permit[Symbol.asyncDispose]()` | Releases every permit key of the permit; the head of the line gets them. A second dispose does nothing.                                                                                                                                                        |
+| `holders()`                           | Counts the permit keys that have a holder now, with `isHeld`. It never acquires a key.                                                                                                                                                                         |
 
-Every user of one semaphore name must give the same `permits`.
+Every user of one semaphore name must give the same `permits`. A `weight` that is not a positive integer, or that is larger than `permits`, throws a `RangeError` at once.
 
-| Now                                                                             | Later                                                                                                                                     | Never                                                                                                                         |
-| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `Semaphore` over any `Mutex`; `acquire`, `tryAcquire`, `holders`; `Permit`      | A weight: one caller takes n permits (Go `Acquire(ctx, n)`, Curator `acquire(qty)`, nextest `threads-required`), when a consumer needs it | A release that is not tied to a holder (.NET `Release(n)`, POSIX `sem_post`): a permit of a dead holder would never come back |
-| `@zukhruf/async`'s `Lock` and `Semaphore` move here after a speed probe (#6848) | A count of permits that changes while the semaphore is in use (Curator `SharedCountReader`)                                               |                                                                                                                               |
+| Now                                                                                           | Later                                                                                       | Never                                                                                                                         |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `Semaphore` over any `Mutex`; `acquire` and `tryAcquire` with a `weight`; `holders`; `Permit` | A count of permits that changes while the semaphore is in use (Curator `SharedCountReader`) | A release that is not tied to a holder (.NET `Release(n)`, POSIX `sem_post`): a permit of a dead holder would never come back |
+| `@zukhruf/async`'s `Lock` and `Semaphore` move here after a speed probe (#6848)               |                                                                                             | A permit given back in part (Go `Release(n)` of a part): a permit goes back whole                                             |
 
 ## Refuse the writes of a stale holder
 
@@ -460,8 +462,9 @@ class LockServerWarning extends Error {
 - [ADR 0034](./docs/adr/0034-a-leader-selector-of-the-mutex-runs-a-task-each-time-it-leads-and-requeues-as-apache-curator-does.md): a leader selector of the mutex runs a task each time it leads, and requeues as Apache Curator does (superseded by `@zukhruf/election` ADR 0011).
 - [ADR 0035](./docs/adr/0035-a-sql-server-key-is-a-lease-that-ends-unless-its-holder-renews-it.md): a SQL Server key is a lease that ends unless its holder renews it.
 - [ADR 0036](./docs/adr/0036-a-key-is-a-backend-of-leader-election.md): a key is a backend of leader election.
-- [ADR 0038](./docs/adr/0038-a-semaphore-holds-a-line-key-and-one-key-for-each-permit-through-the-mutex.md) (proposed): a semaphore holds a line key and one key for each permit, through the mutex.
+- [ADR 0038](./docs/adr/0038-a-semaphore-holds-a-line-key-and-one-key-for-each-permit-through-the-mutex.md): a semaphore holds a line key and one key for each permit, through the mutex.
 - [ADR 0039](./docs/adr/0039-a-permit-is-a-handle-that-its-holder-gives-back.md): a permit is a handle that its holder gives back.
+- [ADR 0040](./docs/adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md): a weighted acquire takes its permits at the head of the line.
 
 **Copied code**: [Code that is in two places](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 
