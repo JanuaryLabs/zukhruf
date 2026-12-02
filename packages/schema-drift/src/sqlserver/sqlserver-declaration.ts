@@ -116,7 +116,7 @@ export class SqlServerDeclaration {
 
   /** The drift of the declaration, and each declared object that is missing or stale, in the order of the declaration. */
   async drift(
-    session: SqlServerSession,
+    session: Pick<SqlServerSession, 'query'>,
     options: SignalOption = {},
   ): Promise<DriftReport> {
     return this.#report(
@@ -126,7 +126,7 @@ export class SqlServerDeclaration {
 
   /** Throws SchemaDriftError when the drift is not 'fits'. A package calls it when it opens (ADR 0007). */
   async check(
-    session: SqlServerSession,
+    session: Pick<SqlServerSession, 'query'>,
     options: SignalOption = {},
   ): Promise<void> {
     const { drift, objects } = await this.drift(session, options);
@@ -193,7 +193,7 @@ WHEN NOT MATCHED THEN INSERT (name, kind, checksum) VALUES (d.name, d.kind, d.ch
   // the checksum of its ledger row. When the ledger table does not exist
   // (error 208), one query of the catalog alone (ADR 0009).
   async #read(
-    session: SqlServerSession,
+    session: Pick<SqlServerSession, 'query'>,
     options: SignalOption,
     prefix = '',
   ): Promise<{

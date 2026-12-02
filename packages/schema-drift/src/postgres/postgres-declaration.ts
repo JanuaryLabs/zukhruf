@@ -149,7 +149,7 @@ export class PostgresDeclaration {
 
   /** The drift of the declaration, and each declared object that is missing or stale, in the order of the declaration. */
   async drift(
-    session: PostgresSession,
+    session: Pick<PostgresSession, 'query'>,
     options: SignalOption = {},
   ): Promise<DriftReport> {
     let rows: readonly Record<string, unknown>[];
@@ -164,7 +164,7 @@ export class PostgresDeclaration {
 
   /** Throws SchemaDriftError when the drift is not 'fits'. A package calls it when it opens (ADR 0007). */
   async check(
-    session: PostgresSession,
+    session: Pick<PostgresSession, 'query'>,
     options: SignalOption = {},
   ): Promise<void> {
     const { drift, objects } = await this.drift(session, options);
@@ -253,7 +253,7 @@ export class PostgresDeclaration {
   // One query: the declared objects, whether the catalog lists each one, and
   // the checksum of its ledger row when the ledger is read.
   async #read(
-    session: PostgresSession,
+    session: Pick<PostgresSession, 'query'>,
     ledger: boolean,
     options: SignalOption,
   ): Promise<readonly Record<string, unknown>[]> {

@@ -1343,3 +1343,16 @@ test('a declared view that reads a stale function is made from its statement, wi
     { object: 'view versions', description: 'The version.' },
   ]);
 });
+
+test('drift and check need only the query of the session: a session with no transaction checks the tables that apply made', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const table = new PostgresDeclaration([
+    'CREATE TABLE public.notes (id integer PRIMARY KEY)',
+  ]);
+  await table.apply(session(pool), { rows: 'keep' });
+  const reader: Pick<PostgresSession, 'query'> = { query: session(pool).query };
+
+  await table.check(reader);
+  assert.equal((await table.drift(reader)).drift, 'fits');
+});

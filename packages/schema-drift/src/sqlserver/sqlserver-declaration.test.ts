@@ -1057,3 +1057,18 @@ test('a stale function that a schema-bound view calls is replaced, and the views
     [{ versions: 'new', loud: 'NEW' }],
   );
 });
+
+test('drift and check need only the query of the session: a session with no transaction checks the tables that apply made', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  const table = new SqlServerDeclaration([
+    'CREATE TABLE dbo.notes (id int PRIMARY KEY)',
+  ]);
+  await table.apply(session(pool), { rows: 'keep' });
+  const reader: Pick<SqlServerSession, 'query'> = {
+    query: session(pool).query,
+  };
+
+  await table.check(reader);
+  assert.equal((await table.drift(reader)).drift, 'fits');
+});
