@@ -1,6 +1,6 @@
 import { type EmbeddingModel, embed, embedMany } from 'ai';
 
-import { ErrGroup, untilAborted } from '@zukhruf/async';
+import { ErrGroup } from '@zukhruf/async';
 import { Vector, cosineSimilarity } from '@zukhruf/vectors';
 
 import { positiveInteger } from './count.ts';
@@ -13,6 +13,7 @@ import type { RetrieveOptions } from './retrieve-options.ts';
 import type { Retriever } from './retriever.ts';
 import { ScoreThreshold } from './score-threshold.ts';
 import type { Rescored } from './scored-passage.ts';
+import { untilSettled } from './until-settled.ts';
 
 /**
  * Reranks the passages of its retriever by meaning with an embedding model
@@ -44,10 +45,10 @@ import type { Rescored } from './scored-passage.ts';
  * query or the passage. An empty list makes no model call. The failures of the
  * retriever pass up unchanged (ADR 0014). The retriever and the model get
  * the signal of the call. When it aborts while the retriever runs, the call
- * rejects at once with its reason, whatever the retriever does (ADR 0017).
- * When a call of the model fails, or the signal aborts while the model runs,
- * the other call's signal aborts, and the call rejects with the failure or
- * the reason once both calls have settled (ADR 0029).
+ * rejects with its reason once the retriever has settled, and the model is
+ * not called. When a call of the model fails, or the signal aborts while the
+ * model runs, the other call's signal aborts, and the call rejects with the
+ * failure or the reason once both calls have settled (ADR 0029).
  */
 export class EmbeddingRerankRetriever<
   in Q extends QueryType = QueryType,
@@ -104,12 +105,15 @@ export class EmbeddingRerankRetriever<
     // It embeds the passages with its own model, so it never asks its
     // retriever for vectors; filter and signal pass down unchanged.
     const { includeVectors = false, ...asked } = options;
-    return await this.#rerank(
-      query,
-      need,
-      { ...asked, topK: call.window },
-      call.topK,
-      includeVectors,
+    return untilSettled(
+      this.#rerank(
+        query,
+        need,
+        { ...asked, topK: call.window },
+        call.topK,
+        includeVectors,
+      ),
+      signal,
     );
   }
 
@@ -120,15 +124,12 @@ export class EmbeddingRerankRetriever<
     topK: number,
     includeVectors: boolean,
   ): Promise<RetrievalResult<P, Rescored<I>>> {
-    // The retriever may ignore its signal: the caller's abort rejects at
-    // once. The model calls run in an ErrGroup.
-    const { passages, failures } = await untilAborted(
-      this.#retriever.retrieve(query, options),
-      options.signal,
+    const { passages, failures } = await this.#retriever.retrieve(
+      query,
+      options,
     );
     if (passages.length === 0) return { passages: [], failures };
-    // The call rejected already; a retriever that ignored the signal must
-    // not start the model calls.
+    // A retriever that ignored the signal must not start the model calls.
     options.signal?.throwIfAborted();
     // A failing call aborts the other, so no model call goes on after the
     // call failed (ADR 0014). One list: the vector of the query, then the

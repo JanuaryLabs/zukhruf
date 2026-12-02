@@ -12,8 +12,10 @@ import { install, toSql } from '@zukhruf/vectors/sqlite';
 import {
   FusionRetriever,
   HydeRetriever,
+  type Passage,
   type QueryBundle,
   RerankRetriever,
+  type RetrieveOptions,
   RetrieverUnavailableError,
 } from './index.ts';
 import { SqliteEmbeddingRetriever, SqlitePassageStore } from './sqlite.ts';
@@ -24,6 +26,7 @@ import {
   RecordingRetriever,
 } from './testing/recording-retriever.ts';
 import { settledThisTurn } from './testing/settled-this-turn.ts';
+import { stopsWhenReleased } from './testing/stops-when-released.ts';
 import { refusesUntypedQuery } from './testing/untyped-query.ts';
 
 // The passages and their vectors as elt's Vectorizer writes them.
@@ -299,16 +302,22 @@ test('the failures of the retriever pass up unchanged, and its list of order onl
   assert.equal(result.failures.get('news'), unavailable);
 });
 
-test("the caller's abort rejects the call at once with the signal's reason, while the model ignores its signal and never answers", async () => {
-  // Arrange
+test("the caller's abort while the model writes aborts the model's signal with the reason, and the call waits until the model has stopped, then rejects with the reason (#6968)", async () => {
+  // Arrange: the model honours its signal, but stops only when released.
   using database = contract();
+  const events: string[] = [];
+  const release = Promise.withResolvers<void>();
+  const signals: (AbortSignal | undefined)[] = [];
   const writing = Promise.withResolvers<void>();
   const retriever = new HydeRetriever({
     retriever: meaning(database),
     model: new MockLanguageModelV4({
-      doGenerate: () => {
+      doGenerate: async ({ abortSignal }) => {
+        signals.push(abortSignal);
         writing.resolve();
-        return new Promise(() => {});
+        return await stopsWhenReleased(abortSignal, release.promise, () =>
+          events.push('model stopped'),
+        );
       },
     }),
   });
@@ -316,15 +325,27 @@ test("the caller's abort rejects the call at once with the signal's reason, whil
   const reason = new Error('the caller left');
 
   // Act
-  const call = retriever.retrieve('rotate a key', {
-    signal: controller.signal,
-  });
+  const call = retriever
+    .retrieve('rotate a key', { signal: controller.signal })
+    .then(
+      () => events.push('call answered'),
+      (error: unknown) => {
+        events.push('call rejected');
+        return error;
+      },
+    );
   await writing.promise;
   controller.abort(reason);
-  const outcome = await settledThisTurn(call);
+  await nextTurn();
+  events.push('released');
+  release.resolve();
+  const outcome = await call;
 
   // Assert
   assert.equal(outcome, reason);
+  assert.deepEqual(events, ['released', 'model stopped', 'call rejected']);
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0]?.reason, reason);
 });
 
 test('an aborted signal rejects the call with its reason and calls neither the model nor the retriever', async () => {
@@ -358,14 +379,23 @@ test('an aborted signal rejects the call with its reason and calls neither the m
   assert.deepEqual(searched, []);
 });
 
-test("the caller's abort rejects the call at once with the signal's reason, while the retriever ignores its signal and never settles", async () => {
-  // Arrange
+test("the caller's abort while the retriever searches aborts its signal with the reason, and the call waits until it has stopped, then rejects with the reason (#6968)", async () => {
+  // Arrange: the retriever honours its signal, but stops only when released.
+  const events: string[] = [];
+  const release = Promise.withResolvers<void>();
+  const signals: (AbortSignal | undefined)[] = [];
   const searching = Promise.withResolvers<void>();
   const retriever = new HydeRetriever({
     retriever: {
-      retrieve: () => {
+      retrieve: async (
+        _query: QueryBundle,
+        options: RetrieveOptions<Passage> = {},
+      ): Promise<never> => {
+        signals.push(options.signal);
         searching.resolve();
-        return new Promise<never>(() => {});
+        return await stopsWhenReleased(options.signal, release.promise, () =>
+          events.push('retriever stopped'),
+        );
       },
     },
     model: languageModel(),
@@ -374,15 +404,27 @@ test("the caller's abort rejects the call at once with the signal's reason, whil
   const reason = new Error('the caller left');
 
   // Act
-  const call = retriever.retrieve('rotate a key', {
-    signal: controller.signal,
-  });
+  const call = retriever
+    .retrieve('rotate a key', { signal: controller.signal })
+    .then(
+      () => events.push('call answered'),
+      (error: unknown) => {
+        events.push('call rejected');
+        return error;
+      },
+    );
   await searching.promise;
   controller.abort(reason);
-  const outcome = await settledThisTurn(call);
+  await nextTurn();
+  events.push('released');
+  release.resolve();
+  const outcome = await call;
 
   // Assert
   assert.equal(outcome, reason);
+  assert.deepEqual(events, ['released', 'retriever stopped', 'call rejected']);
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0]?.reason, reason);
 });
 
 void test.each([-1, 2.5, Number.NaN, Number.POSITIVE_INFINITY], (topK) =>

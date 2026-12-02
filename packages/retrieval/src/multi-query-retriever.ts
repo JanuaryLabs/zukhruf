@@ -1,6 +1,6 @@
 import { type LanguageModel, Output, generateText, jsonSchema } from 'ai';
 
-import { ErrGroup, untilAborted } from '@zukhruf/async';
+import { ErrGroup } from '@zukhruf/async';
 
 import { asksForNoPassages, callTopK, positiveInteger } from './count.ts';
 import { fusePassages } from './fuse-passages.ts';
@@ -14,6 +14,7 @@ import type { RetrieveOptions } from './retrieve-options.ts';
 import type { RetrieverUnavailableError } from './retriever-unavailable-error.ts';
 import type { Retriever } from './retriever.ts';
 import type { ScoredPassage } from './scored-passage.ts';
+import { untilSettled } from './until-settled.ts';
 
 /**
  * Asks the language model for `queryCount` other versions of the query,
@@ -39,10 +40,11 @@ import type { ScoredPassage } from './scored-passage.ts';
  * the reason, and the call rejects with it once every search has settled; a
  * caller that aborted before the fan-out starts no search; when the caller
  * aborts during the searches, the call rejects with the signal's reason once
- * every search has settled (ADR 0029), and while the model writes the
- * versions, at once (ADR 0017). It catches nothing, a
- * `RetrieverUnavailableError` too: every search reads one retriever, so an
- * unavailable retriever leaves nothing to answer (ADR 0014). An information
+ * every search has settled, and while the model writes the versions, once
+ * the model call has settled, and then starts no search (ADR 0029). It
+ * catches nothing, a `RetrieverUnavailableError` too: every search reads
+ * one retriever, so an unavailable retriever leaves nothing to answer
+ * (ADR 0014). An information
  * need that is empty or white space only is a `RangeError`, and a `topK` of
  * 0 gives no passages, both before the model or the retriever is called
  * (ADR 0023).
@@ -86,8 +88,7 @@ export class MultiQueryRetriever<
     // A topK of 0 gives no passages, so the model call and the searches would
     // reach no caller (ADR 0023).
     if (asksForNoPassages(topK)) return { passages: [], failures: new Map() };
-    // The model may ignore its signal: the caller's abort rejects at once.
-    const { output } = await untilAborted(
+    const { output } = await untilSettled(
       generateText({
         model: this.#model,
         prompt: expansionPrompt(need.trim(), this.#queryCount),

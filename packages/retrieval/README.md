@@ -1170,7 +1170,7 @@ On Postgres, pgvector filters after the approximate index scan, so a filtered ca
 
 ## Cancel a search
 
-Every async call of the package takes an optional `signal`, the name of `fetch` and Node ([ADR 0017](./docs/adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md)): `retrieve`, `retrieveMany`, `postprocess`, the store's `get` and `neighbours`, and the session's `query`. Each built-in passes the signal to every async call it makes: an engine retriever and a store to the session, `ContextWindow` to the store, and each composite to its retrievers, postprocessors and model. The AI SDK names it `abortSignal`, and the package maps `signal` onto it at its own model calls. An aborted call rejects with the signal's reason. A composite that runs its parts at once (`FusionRetriever`, the searches of `MultiQueryRetriever`, the two embedding calls of `EmbeddingRerankRetriever`) rejects when every part has settled ([ADR 0029](./docs/adr/0029-a-fan-out-rejects-only-when-every-search-has-settled.md)). `RerankRetriever`, `PostprocessingRetriever`, `HydeRetriever`, the model call of `MultiQueryRetriever` and the retriever call of `EmbeddingRerankRetriever` reject at once when the signal aborts, even while a part ignores its signal. A [recipe](./docs/recipes/make-your-own-retriever-store-or-session-stop-when-the-signal-aborts.md) makes a retriever, store or session of your own stop on the signal. An abort is never a failure in `failures`.
+Every async call of the package takes an optional `signal`, the name of `fetch` and Node ([ADR 0017](./docs/adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md)): `retrieve`, `retrieveMany`, `postprocess`, the store's `get` and `neighbours`, and the session's `query`. Each built-in passes the signal to every async call it makes: an engine retriever and a store to the session, `ContextWindow` to the store, and each composite to its retrievers, postprocessors and model. The AI SDK names it `abortSignal`, and the package maps `signal` onto it at its own model calls. An aborted call rejects with the signal's reason. A composite rejects only when the work it started has settled: a composite that runs its parts at once (`FusionRetriever`, the searches of `MultiQueryRetriever`, the two embedding calls of `EmbeddingRerankRetriever`) when every part has settled ([ADR 0029](./docs/adr/0029-a-fan-out-rejects-only-when-every-search-has-settled.md)), and `RerankRetriever`, `PostprocessingRetriever`, `HydeRetriever`, the model call of `MultiQueryRetriever` and the retriever call of `EmbeddingRerankRetriever` when their one part has settled ([ADR 0030](./docs/adr/0030-a-call-settles-only-after-the-work-it-started-has-settled.md)). So a part that ignores its signal keeps the call pending until it ends; a caller that must not wait wraps its own call in `untilAborted` of `@zukhruf/async`. A [recipe](./docs/recipes/make-your-own-retriever-store-or-session-stop-when-the-signal-aborts.md) makes a retriever, store or session of your own stop on the signal. An abort is never a failure in `failures`.
 
 A session cancels its query on the server. node-postgres takes no signal, so this session cancels with `pg_cancel_backend`:
 
@@ -1481,7 +1481,7 @@ class FusionRetriever<
     >; // at least one; no name holds ':'; the lists fuse in the order of the names
     readonly fusion?: Fusion<RankedDoc & F>; // new RankFusion()
     readonly rankWindowSize?: number; // the topK of the call; a positive integer, at least that topK
-  }); // each fused item is the item of the first retriever that gives its id, with every field but its score and the first vector a retriever gives; an unavailable retriever is named in failures, 'outer:inner' when nested; none answered: NoRetrieverAnsweredError; a bug aborts the others and rejects; the caller's abort rejects at once
+  }); // each fused item is the item of the first retriever that gives its id, with every field but its score and the first vector a retriever gives; an unavailable retriever is named in failures, 'outer:inner' when nested; none answered: NoRetrieverAnsweredError; a bug aborts the others and rejects once every retriever has settled; the caller's abort rejects with its reason once every retriever has settled
 }
 class MultiQueryRetriever<
   in out P extends Passage = Passage,
@@ -1492,7 +1492,7 @@ class MultiQueryRetriever<
     readonly model: LanguageModel;
     readonly queryCount?: number; // 4 versions, besides the query
     readonly fusion?: Fusion<RankedDoc & F>; // new RankFusion(); inputs 'query', 'version 1' … with weight 1
-  }); // the failures of the searches merge by name, the first kept; an error of a search aborts the others and rejects; the caller's abort rejects at once
+  }); // the failures of the searches merge by name, the first kept; an error of a search aborts the others and rejects once every search has settled; the caller's abort rejects with its reason once the model call or every search has settled
 }
 class HydeRetriever<
   in out P extends Passage = Passage,
@@ -1971,7 +1971,7 @@ class SqlServerKeywordRetriever<
 - [ADR 0014](./docs/adr/0014-a-retrieve-call-answers-with-the-retrievers-that-answered-and-names-those-that-were-unavailable.md): a retrieve call answers with the retrievers that answered and names those that were unavailable (superseded in part by ADR 0020 and ADR 0029).
 - [ADR 0015](./docs/adr/0015-a-passage-is-typed-by-its-metadata-and-only-a-stored-passage-has-source-seq-start-and-end.md): a passage is typed by its metadata, and only a stored passage has source, seq, start and end (superseded in part by ADR 0020 and ADR 0021).
 - [ADR 0016](./docs/adr/0016-a-scored-passage-may-have-no-score-and-a-list-is-in-the-retrievers-order.md): a scored passage may have no score, and a list is in the retriever's order (superseded by ADR 0021).
-- [ADR 0017](./docs/adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md): every async port takes an optional abort signal, and a composite rejects at once when it aborts (superseded in part by ADR 0021 and ADR 0029).
+- [ADR 0017](./docs/adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md): every async port takes an optional abort signal, and a composite rejects at once when it aborts (superseded in part by ADR 0021, ADR 0029 and ADR 0030).
 - [ADR 0018](./docs/adr/0018-each-keyword-retriever-matches-in-the-strongest-form-of-its-engine.md): each keyword retriever matches in the strongest form of its engine (superseded in part by ADR 0027).
 - [ADR 0019](./docs/adr/0019-a-score-threshold-belongs-to-the-embedding-retriever-or-to-rerank-where-the-scale-of-the-score-is-known.md): a score threshold belongs to the embedding retriever or to Rerank, where the scale of the score is known (superseded in part by ADR 0021 and ADR 0022).
 - [ADR 0020](./docs/adr/0020-a-fusion-is-a-rank-fusion-or-a-score-fusion-over-ids-with-a-normalizer-for-each-list-and-a-combination.md): a fusion is a rank fusion or a score fusion over ids, with a normalizer for each list and a combination.
@@ -1983,7 +1983,8 @@ class SqlServerKeywordRetriever<
 - [ADR 0026](./docs/adr/0026-the-sql-server-embedding-retriever-holds-a-vector-search-exact-or-approximate.md): the SQL Server embedding retriever holds a vector search, exact or approximate.
 - [ADR 0027](./docs/adr/0027-a-keyword-retriever-holds-a-match-of-its-engine-over-its-keyword-index.md): a keyword retriever holds a match of its engine over its keyword index.
 - [ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md): field collapsing runs in the SQL of the engine, and topK counts groups.
-- [ADR 0029](./docs/adr/0029-a-fan-out-rejects-only-when-every-search-has-settled.md): a fan-out rejects only when every search has settled.
+- [ADR 0029](./docs/adr/0029-a-fan-out-rejects-only-when-every-search-has-settled.md): a fan-out rejects only when every search has settled (superseded in part by ADR 0030).
+- [ADR 0030](./docs/adr/0030-a-call-settles-only-after-the-work-it-started-has-settled.md): a call settles only after the work it started has settled.
 
 ## Development
 

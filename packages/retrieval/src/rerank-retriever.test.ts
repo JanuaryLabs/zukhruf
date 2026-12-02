@@ -20,6 +20,7 @@ import {
   RecordingRetriever,
 } from './testing/recording-retriever.ts';
 import { settledThisTurn } from './testing/settled-this-turn.ts';
+import { stopsWhenReleased } from './testing/stops-when-released.ts';
 import { refusesUntypedQuery } from './testing/untyped-query.ts';
 
 type Call = {
@@ -107,14 +108,23 @@ test('an aborted signal rejects with its reason, and starts no search and no cal
   assert.deepEqual(calls, []);
 });
 
-test("the caller's abort rejects the call at once with the signal's reason, while its retriever ignores its signal and never settles", async () => {
-  // Arrange
+test("the caller's abort while its retriever searches aborts the retriever's signal with the reason, and the call waits until it has stopped, then rejects with the reason (#6968)", async () => {
+  // Arrange: the retriever honours its signal, but stops only when released.
+  const events: string[] = [];
+  const release = Promise.withResolvers<void>();
+  const signals: (AbortSignal | undefined)[] = [];
   const started = Promise.withResolvers<void>();
   const rerank = new RerankRetriever({
     retriever: {
-      retrieve: () => {
+      retrieve: async (
+        _query: string,
+        options: RetrieveOptions<StoredPassage> = {},
+      ): Promise<never> => {
+        signals.push(options.signal);
         started.resolve();
-        return new Promise<never>(() => {});
+        return await stopsWhenReleased(options.signal, release.promise, () =>
+          events.push('retriever stopped'),
+        );
       },
     },
     model: reranker(relevance),
@@ -123,13 +133,27 @@ test("the caller's abort rejects the call at once with the signal's reason, whil
   const reason = new Error('the caller left');
 
   // Act
-  const call = rerank.retrieve('rotate a key', { signal: controller.signal });
+  const call = rerank
+    .retrieve('rotate a key', { signal: controller.signal })
+    .then(
+      () => events.push('call answered'),
+      (error: unknown) => {
+        events.push('call rejected');
+        return error;
+      },
+    );
   await started.promise;
   controller.abort(reason);
-  const outcome = await settledThisTurn(call);
+  await nextTurn();
+  events.push('released');
+  release.resolve();
+  const outcome = await call;
 
   // Assert
   assert.equal(outcome, reason);
+  assert.deepEqual(events, ['released', 'retriever stopped', 'call rejected']);
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0]?.reason, reason);
 });
 
 test('an abort while its retriever runs makes no call to the reranking model, even when the retriever ignores its signal and answers', async () => {
