@@ -599,8 +599,7 @@ ORDER BY a.attnum`,
   }
 
   // A stale function is dropped with the views that read it, made from its
-  // statement, and the views that read it are made again (ADR 0012,
-  // amendment of 2026-12-02).
+  // statement, and the views that read it are made again (ADR 0018).
   async #function(routine: DeclaredObject): Promise<void> {
     const views = await this.#catalog(() =>
       this.#dependents(routine.object, 'function'),
