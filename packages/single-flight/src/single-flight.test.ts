@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import fsPromises from 'node:fs/promises';
@@ -22,6 +23,30 @@ import {
   NetworkDirectoryError,
   SingleFlight,
 } from './index.ts';
+
+const realStatfs = fsPromises.statfs;
+
+type Statfs = (
+  ...args: Parameters<typeof realStatfs>
+) => ReturnType<typeof realStatfs>;
+
+// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so
+// statfs of node:fs/promises is replaced once, for the whole process, by one
+// that calls the fake of the onStatfs scope it runs in, or the real statfs
+// outside any; syncBuiltinESMExports copies it to the named export that
+// @zukhruf/fs imports. A fake that reaches the file system calls
+// `realStatfs`, since the named export leads back to the replacement.
+const mounts = new AsyncLocalStorage<Statfs>();
+Object.assign(fsPromises, {
+  statfs: (...args: Parameters<typeof realStatfs>) =>
+    (mounts.getStore() ?? realStatfs)(...args),
+});
+syncBuiltinESMExports();
+
+/** Runs `scope` with `statfs`: it answers the statfs calls of `scope`, and of each callback and promise started in it. */
+function onStatfs<T>(statfs: Statfs, scope: () => T): T {
+  return mounts.run(statfs, scope);
+}
 
 /** Values that are text already. */
 const asText: Codec<string> = {
@@ -791,41 +816,36 @@ describe('A single flight in its directory', () => {
           ? false
           : 'Only Linux statfs reports a stable file system type',
     },
-    async (t) => {
+    async () => {
       // Arrange: statfs reports NFS for the directory, as the kernel does for a mount.
       await using directory = await new TemporaryFiles().directory('flights-');
-      const realStatfs = fsPromises.statfs;
-      t.mock.method(
-        fsPromises,
-        'statfs',
-        async (path: string, options: { bigint: true }) => {
-          const stats = await realStatfs(path, options);
-          return path.startsWith(directory.path)
-            ? { ...stats, type: 0x6969n }
-            : stats;
-        },
+      const nfs: Statfs = async (...args) => {
+        const stats = await realStatfs(...args);
+        return String(args[0]).startsWith(directory.path)
+          ? Object.assign(stats, { type: 0x6969n })
+          : stats;
+      };
+      await using flights = onStatfs(
+        nfs,
+        () =>
+          new SingleFlight({
+            clock: globalThis,
+            directory: directory.path,
+            codec: asText,
+          }),
       );
-      syncBuiltinESMExports();
-      try {
-        await using flights = new SingleFlight({
-          clock: globalThis,
-          directory: directory.path,
-          codec: asText,
-        });
 
-        // Act
-        const result = await settle(flights.run('sync', async () => 'never'));
+      // Act
+      const result = await onStatfs(nfs, () =>
+        settle(flights.run('sync', async () => 'never')),
+      );
 
-        // Assert
-        assert.ok(
-          'error' in result && result.error instanceof NetworkDirectoryError,
-          String(result),
-        );
-        assert.equal(result.error.fileSystem, 'NFS');
-      } finally {
-        t.mock.restoreAll();
-        syncBuiltinESMExports();
-      }
+      // Assert
+      assert.ok(
+        'error' in result && result.error instanceof NetworkDirectoryError,
+        String(result),
+      );
+      assert.equal(result.error.fileSystem, 'NFS');
     },
   );
 });

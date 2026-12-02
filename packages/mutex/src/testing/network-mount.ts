@@ -1,9 +1,10 @@
-// The default export is the module object itself, which mock.method can patch;
-// syncBuiltinESMExports then copies the patch to the named exports.
+// The default export is the module object itself; a function replaced on it
+// reaches the named export that @zukhruf/fs imports once
+// syncBuiltinESMExports copies it there.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fsPromises from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { sep } from 'node:path';
-import type { TestContext } from 'node:test';
 
 /** The `f_type` that Linux's statfs reports for each network file system, from the kernel's and Lustre's headers. */
 export const networkFileSystems = [
@@ -22,34 +23,46 @@ export const networkFileSystems = [
   ['9p', 0x01021997n],
 ] as const;
 
+const realStatfs = fsPromises.statfs;
+
+export type Statfs = (
+  ...args: Parameters<typeof realStatfs>
+) => ReturnType<typeof realStatfs>;
+
+// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so
+// statfs is replaced once, for the whole process, when a test file first
+// imports this module, by one that calls the fake of the onStatfs scope it
+// runs in, or the real statfs outside any. A fake that reaches the file
+// system calls `realStatfs`, since the named export leads back to the
+// replacement.
+const mounts = new AsyncLocalStorage<Statfs>();
+Object.assign(fsPromises, {
+  statfs: (...args: Parameters<typeof realStatfs>) =>
+    (mounts.getStore() ?? realStatfs)(...args),
+});
+syncBuiltinESMExports();
+
+/** Runs `scope` with `statfs`: it answers the statfs calls of `scope`, and of each callback and promise started in it. */
+export function onStatfs<T>(statfs: Statfs, scope: () => T): T {
+  return mounts.run(statfs, scope);
+}
+
 /** Whether `path` is `directory` itself or lies inside it. */
 export const within = (directory: string, path: string) =>
   path === directory || path.startsWith(directory + sep);
 
 /**
- * Makes statfs report `type` for `directory` and everything inside it, as a
+ * A statfs that reports `type` for `directory` and everything inside it, as a
  * mount of that file system would. Every other path gets the real answer.
  */
-export function mountAs(t: TestContext, directory: string, type: bigint) {
-  const statfs = fsPromises.statfs;
-  t.mock.method(
-    fsPromises,
-    'statfs',
-    async (...args: Parameters<typeof fsPromises.statfs>) => {
-      const stats = await statfs(...args);
-      return within(directory, String(args[0]))
-        ? Object.assign(stats, { type })
-        : stats;
-    },
-  );
-  syncBuiltinESMExports();
-  return {
-    [Symbol.dispose]() {
-      t.mock.restoreAll();
-      syncBuiltinESMExports();
-    },
+export const mountAs =
+  (directory: string, type: bigint): Statfs =>
+  async (...args) => {
+    const stats = await realStatfs(...args);
+    return within(directory, String(args[0]))
+      ? Object.assign(stats, { type })
+      : stats;
   };
-}
 
 export const onLinux = {
   skip:
