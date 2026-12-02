@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createConnection, createServer } from 'node:net';
+import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -18,7 +21,13 @@ import {
 } from './index.ts';
 import { IMAGE, TEST_LABEL, connect, removeLabeled } from './testing/engine.ts';
 import { fakeEngine } from './testing/fake-engine.ts';
+import {
+  localEngineSocket,
+  skipWithoutLocalEngine,
+} from './testing/local-engine.ts';
 import { ENTRY, lastJson, runScenario } from './testing/scenario.ts';
+
+const engineSocket = await localEngineSocket(process.env);
 
 /** A body of alpine:3 with the label of this test run, that sleeps when it starts. */
 function sleeper(run: string) {
@@ -376,6 +385,77 @@ describe('a create that the engine refuses', () => {
       await removeLabeled(docker, run);
     }
   });
+});
+
+describe('a create whose image another caller pulls at the same time', () => {
+  test(
+    'two creates that get 404 while the pull of another caller lands both give a container',
+    { skip: skipWithoutLocalEngine(engineSocket) },
+    async (t) => {
+      // Arrange
+      await using scratch = await new TemporaryFiles().directory('docker-');
+      await using direct = await connect(IMAGE, t.signal);
+      const run = randomUUID();
+      const image = `zukhruf-pulled-${run}:1`;
+      // A proxy in front of the engine holds each 404 of a create until the
+      // other caller's image lands, here as a tag of an image the engine has.
+      let landed: Promise<void> | undefined;
+      let held = 0;
+      const proxy = createServer((client) => {
+        const engine = createConnection(String(engineSocket));
+        let creating = false;
+        client.on('data', (chunk: Buffer) => {
+          const line = /^[A-Z]+ (\S+) HTTP/.exec(chunk.toString('latin1'));
+          if (line) creating = line[1]?.includes('/containers/create') ?? false;
+          engine.write(chunk);
+        });
+        engine.on('data', (chunk: Buffer) => {
+          if (!(
+            creating && chunk.toString('latin1').startsWith('HTTP/1.1 404')
+          )) {
+            client.write(chunk);
+            return;
+          }
+          engine.pause();
+          held += 1;
+          landed ??= direct.images.tag(IMAGE, image);
+          void landed.then(() => {
+            client.write(chunk);
+            engine.resume();
+          });
+        });
+        client.on('close', () => engine.destroy());
+        engine.on('close', () => client.destroy());
+        client.on('error', () => undefined);
+        engine.on('error', () => undefined);
+      });
+      const socketPath = join(scratch.path, 'proxy.sock');
+      proxy.listen(socketPath);
+      await once(proxy, 'listening');
+      try {
+        await using docker = await Docker.connect({
+          clock: globalThis,
+          host: `unix://${socketPath}`,
+        });
+
+        // Act
+        const created = await Promise.all([
+          docker.containers.create({ ...sleeper(run), Image: image }),
+          docker.containers.create({ ...sleeper(run), Image: image }),
+        ]);
+
+        // Assert
+        assert.ok(held > 0);
+        for (const container of created) {
+          assert.equal((await container.inspect()).Config?.Image, image);
+        }
+      } finally {
+        proxy.close();
+        await removeLabeled(direct, run);
+        await direct.images.remove(image);
+      }
+    },
+  );
 });
 
 describe('containers.run()', () => {

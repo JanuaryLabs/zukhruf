@@ -1036,31 +1036,38 @@ export class Containers {
     const { signal } = cancel;
     const method = 'POST';
     const path = '/containers/create';
-    const response = await this.#client.exchange(method, path, {
-      query: { name, platform },
-      body,
-      signal,
-    });
-    if (isSuccess(response)) {
-      const { Id } = parseBody<EngineApi.ContainerCreateResponse>(response);
-      return new OwnedContainer(this.#client, Id, this.#clock);
-    }
-    const error = this.#client.error(response, method, path);
-    const answer = { status: response.status, request: { method, path } };
-    if (response.status === 409 && name !== undefined) {
-      throw new NameConflictError(error.message, answer, 'container', name, {
-        cause: error,
+    for (let first = true; ; first = false) {
+      const response = await this.#client.exchange(method, path, {
+        query: { name, platform },
+        body,
+        signal,
       });
-    }
-    if (response.status === 404 && body.Image !== undefined) {
-      const image = await this.#images.inspect(body.Image, cancel);
-      if (image === undefined) {
-        throw new ImageNotFoundError(error.message, answer, body.Image, {
+      if (isSuccess(response)) {
+        const { Id } = parseBody<EngineApi.ContainerCreateResponse>(response);
+        return new OwnedContainer(this.#client, Id, this.#clock);
+      }
+      const error = this.#client.error(response, method, path);
+      const answer = { status: response.status, request: { method, path } };
+      if (response.status === 409 && name !== undefined) {
+        throw new NameConflictError(error.message, answer, 'container', name, {
           cause: error,
         });
       }
+      if (response.status === 404 && body.Image !== undefined) {
+        const image = await this.#images.inspect(body.Image, cancel);
+        if (image === undefined) {
+          throw new ImageNotFoundError(error.message, answer, body.Image, {
+            cause: error,
+          });
+        }
+        // The image came between the create and the inspect, as a pull of
+        // another caller lands: create once more, as docker/cli creates once
+        // more after its own pull
+        // (https://github.com/docker/cli/blob/v29.0.0/cli/command/container/create.go#L342-L363).
+        if (first) continue;
+      }
+      throw bindSourceOr(error);
     }
-    throw bindSourceOr(error);
   }
 
   /**
