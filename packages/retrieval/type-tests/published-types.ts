@@ -745,16 +745,14 @@ export const sqlServerGivenSqlite = new FreeText(labelsIndex); // TS2345
 export const sqliteGivenPostgresMatch = new SqliteBM25Retriever({
   matching: new AllWords(articlesIndex), // TS2322
 });
-// A match names the keyword index it searches, and an index of another engine
-// is another class, so the SQLite and Postgres matches, alike in their
-// method, still refuse each other's retriever. A SQL Server match gives
-// retrieve(...), not hits(...), so it and a Postgres match refuse each
-// other's retriever by the method.
+// Each engine's match names its own keyword index class, so the retrievers
+// refuse each other's matches by the index, though every match gives
+// hits(...).
 export const postgresGivenSqlServerMatch = new PgvectorKeywordRetriever({
-  matching: new FreeText(documentsIndex), // TS2741
+  matching: new FreeText(documentsIndex), // TS2322
 });
 export const sqlServerGivenPostgresMatch = new SqlServerKeywordRetriever({
-  matching: new AllWords(articlesIndex), // TS2741
+  matching: new AllWords(articlesIndex), // TS2322
 });
 
 // A score threshold is an option of the object that knows the scale of its

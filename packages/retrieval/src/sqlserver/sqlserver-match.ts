@@ -1,13 +1,6 @@
-import type { CheckedRetrieveOptions } from '../count.ts';
-import type { Metadata, StoredPassage } from '../passage.ts';
+import type { Metadata } from '../passage.ts';
 import type { KeywordQuery } from '../query-bundle.ts';
-import type { RetrievalResult } from '../retrieval-result.ts';
-import type { ScoredPassage } from '../scored-passage.ts';
-import { where } from '../sql/where.ts';
-import { binary } from './binary.ts';
 import { bind } from './bind.ts';
-import { dialect } from './dialect.ts';
-import { passage, passageJson } from './passage-row.ts';
 import {
   type FullTextIndex,
   type SqlServerKeywordIndex,
@@ -15,23 +8,47 @@ import {
 } from './sqlserver-keyword-index.ts';
 
 /**
+ * The hits of a match (Lucene: the documents that the Scorer of a Query
+ * gives), as one SQL Server relation with two columns: `[id]`, the full-text
+ * key of the passage, which is its id (ADR 0004), and `[score]`, the `RANK`
+ * of the table function, higher is better (ADR 0005). The rows are not
+ * ordered and not cut to the call's `topK`, and the filter is not applied:
+ * the retriever does each and joins the passages on the id (ADR 0028). The
+ * named placeholders of `sql` take `parameters`, `@p0` first, so the
+ * retriever names its own after them. `'none'` when no row can match, so no
+ * statement runs.
+ */
+export type SqlServerHits =
+  | {
+      readonly sql: string;
+      readonly parameters: Readonly<Record<string, unknown>>;
+    }
+  | 'none';
+
+/**
  * Strategy (GoF): one way to match a keyword query in SQL Server full-text
- * search and rank the passages it finds; `SqlServerKeywordRetriever` holds
- * one and runs the steps around it (ADR 0027). Each follows Microsoft's
- * T-SQL: `FreeText` is the natural-language `FREETEXTTABLE`, and
- * `ContainsAll` and `ContainsAny` are the `CONTAINS` predicate with its
- * Boolean `AND` and `OR` (ADR 0018).
+ * search and score the passages it finds; `SqlServerKeywordRetriever` holds
+ * one, and filters, orders and cuts its hits (ADR 0027, ADR 0028). Each
+ * follows Microsoft's T-SQL: `FreeText` is the natural-language
+ * `FREETEXTTABLE`, and `ContainsAll` and `ContainsAny` are the `CONTAINS`
+ * predicate with its Boolean `AND` and `OR` (ADR 0018).
  */
 export interface SqlServerMatch<M extends Metadata> {
   /** The keyword index that the match searches; a match of another engine has another index, so a retriever refuses it. */
   readonly index: SqlServerKeywordIndex<M>;
-  /** The passages that match the query and pass the filter, best first, at most `topK`. */
-  retrieve(
+  /** The passages of the index that match the query, with their scores. */
+  hits(
     query: KeywordQuery,
-    options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): Promise<
-    RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>
-  >;
+    options: {
+      /**
+       * The hits may stop at the best `topK` by score (Lucene
+       * `ScoreMode.TOP_SCORES`). The retriever gives it only when it keeps
+       * each hit that it joins to a passage, so when the call has no filter;
+       * without it the hits are every match.
+       */
+      readonly topK?: number;
+    },
+  ): Promise<SqlServerHits>;
 }
 
 /** A passage matches when it holds every phrase: they join with `AND`. */
@@ -47,13 +64,8 @@ export class ContainsAll<
     this.#index = indexOf(index);
   }
 
-  retrieve(
-    query: KeywordQuery,
-    options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): Promise<
-    RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>
-  > {
-    return containsTable(this.#index, query, 'AND', options);
+  async hits(query: KeywordQuery): Promise<SqlServerHits> {
+    return containsTable(this.#index, query, 'AND');
   }
 }
 
@@ -70,13 +82,8 @@ export class ContainsAny<
     this.#index = indexOf(index);
   }
 
-  retrieve(
-    query: KeywordQuery,
-    options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): Promise<
-    RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>
-  > {
-    return containsTable(this.#index, query, 'OR', options);
+  async hits(query: KeywordQuery): Promise<SqlServerHits> {
+    return containsTable(this.#index, query, 'OR');
   }
 }
 
@@ -86,11 +93,11 @@ export class ContainsAny<
  * and ranks with Okapi BM25, so CONTAINS syntax in it is text. FREETEXT has
  * no phrase, so each keyword is a `FORMSOF(INFLECTIONAL, "…")` phrase of an
  * `ISABOUT` in `CONTAINSTABLE`, which a passage that holds any keyword
- * matches. With no filter, when the passages are the table of the index,
- * `top_n_by_rank` is the call's `topK`, so the engine stops ranking there;
- * with a filter, or passages that are another relation such as a view, it is
- * left out, because it cuts before the join and the filter and would give
- * fewer than `topK` passages (ADR 0018).
+ * matches. When the retriever gives `topK` and the passages are the table
+ * of the index, `top_n_by_rank` is that `topK`, so the engine stops ranking
+ * there; with no `topK`, as under a filter, or passages that are another
+ * relation such as a view, it is left out, because it cuts before the join
+ * and the filter and would give fewer than `topK` passages (ADR 0018).
  */
 export class FreeText<
   M extends Metadata = Metadata,
@@ -104,101 +111,68 @@ export class FreeText<
     this.#index = indexOf(index);
   }
 
-  retrieve(
+  async hits(
     query: KeywordQuery,
-    options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): Promise<
-    RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>
-  > {
-    const cut = options.filter === undefined;
+    options: { readonly topK?: number },
+  ): Promise<SqlServerHits> {
     if (query.kind === 'text') {
       // A blank text is SQL Server's error 7645, and the session rejects
       // with its host's driver error, whose shape the package does not
       // know, so the check comes before the statement.
-      if (!/[\p{L}\p{N}]/u.test(query.text)) return nothing();
-      return ranked(this.#index, 'FREETEXTTABLE', query.text, cut, options);
+      if (!/[\p{L}\p{N}]/u.test(query.text)) return 'none';
+      return ranked(this.#index, 'FREETEXTTABLE', query.text, options.topK);
     }
     const terms = phrases(query.keywords);
-    if (terms.length === 0) return nothing();
+    if (terms.length === 0) return 'none';
     const condition = `ISABOUT(${terms
       .map((term) => `FORMSOF(INFLECTIONAL, ${term})`)
       .join(', ')})`;
-    return ranked(this.#index, 'CONTAINSTABLE', condition, cut, options);
+    return ranked(this.#index, 'CONTAINSTABLE', condition, options.topK);
   }
 }
-
-const nothing = <M extends Metadata>(): Promise<
-  RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>
-> => Promise.resolve({ passages: [], failures: new Map() });
 
 /**
  * `CONTAINSTABLE` with each term one phrase, joined by `operator`; the score
  * is its `RANK`.
  */
-function containsTable<M extends Metadata>(
-  index: FullTextIndex<M>,
+function containsTable(
+  index: FullTextIndex<Metadata>,
   query: KeywordQuery,
   operator: 'AND' | 'OR',
-  options: CheckedRetrieveOptions<StoredPassage<M>>,
-): Promise<RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>> {
+): SqlServerHits {
   const terms = phrases(termsOf(query));
-  if (terms.length === 0) return nothing();
-  return ranked(
-    index,
-    'CONTAINSTABLE',
-    terms.join(` ${operator} `),
-    false,
-    options,
-  );
+  if (terms.length === 0) return 'none';
+  return ranked(index, 'CONTAINSTABLE', terms.join(` ${operator} `), undefined);
 }
 
 /**
- * The passages of a full-text table function, best first by its `RANK`,
- * which is the score, and a tie in binary order of the id. With `cut`, the
- * function's `top_n_by_rank` is the call's `topK` when the engine finds that
+ * The rows of a full-text table function, with its `RANK` as the score. With
+ * `topK`, the function's `top_n_by_rank` is `topK` when the engine finds that
  * the passages are the table of the index: a view of fewer rows would lose
  * matches after the cut. Which tied matches survive the cut follows the
  * engine (ADR 0018).
  */
-async function ranked<M extends Metadata>(
-  index: FullTextIndex<M>,
+function ranked(
+  { passages, table }: FullTextIndex<Metadata>,
   from: 'CONTAINSTABLE' | 'FREETEXTTABLE',
   search: string,
-  cut: boolean,
-  options: CheckedRetrieveOptions<StoredPassage<M>>,
-): Promise<RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>> {
-  const { session, passages, metadata, table } = index;
+  topK: number | undefined,
+): SqlServerHits {
   const parameters: Record<string, unknown> = {};
   // A condition longer than 4,000 characters reaches the caller as SQL
   // Server's error 4110: the driver binds it as NVARCHAR(MAX), which
   // CONTAINSTABLE and FREETEXTTABLE refuse.
   const condition = bind(parameters, search);
-  const filter = where(dialect, options.filter, parameters);
-  const topK = bind(parameters, options.topK);
   const matches = (top: string) =>
-    `SELECT [KEY], [RANK] FROM ${from}(${table}, [text], ${condition}${top})`;
+    `SELECT [KEY] AS [id], [RANK] AS [score] FROM ${from}(${table}, [text], ${condition}${top})`;
+  if (topK === undefined) return { sql: matches(''), parameters };
+  const top = bind(parameters, topK);
   // `top_n_by_rank` takes a literal or a variable, never an expression, so
   // the engine picks one branch by a startup filter on its own answer.
   const same = `IIF(OBJECT_ID(${bind(parameters, passages)}) = OBJECT_ID(${bind(parameters, table)}), 1, 0)`;
-  const source = cut
-    ? `(${matches(`, ${topK}`)} WHERE ${same} = 1 UNION ALL ${matches('')} WHERE ${same} = 0)`
-    : `(${matches('')})`;
-  const rows = await session.query(
-    `
-      SELECT TOP (${topK}) k.[RANK] AS [score], ${passageJson} AS [passage]
-      FROM ${source} k
-      JOIN ${passages} p ON p.[id] = k.[KEY] ${binary}
-      WHERE ${filter}
-      ORDER BY k.[RANK] DESC, p.[id] ${binary}`,
-    parameters,
-    options.signal === undefined ? {} : { signal: options.signal },
-  );
   return {
-    passages: rows.map((cells) => ({
-      passage: passage(cells['passage'], metadata),
-      score: Number(cells['score']),
-    })),
-    failures: new Map(),
+    sql: `${matches(`, ${top}`)} WHERE ${same} = 1 UNION ALL ${matches('')} WHERE ${same} = 0`,
+    parameters,
   };
 }
 
