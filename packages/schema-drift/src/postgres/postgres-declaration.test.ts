@@ -252,7 +252,10 @@ test('the checksum of a statement: a space inside a number is drift, since a num
 });
 
 const UNREADABLE =
-  'A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE or SCHEMA) and its name: ';
+  'A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE or SCHEMA) and its name, or with COMMENT ON: ';
+
+const UNREADABLE_COMMENT =
+  'A comment of a declaration must be COMMENT ON, a kind (TABLE, VIEW, COLUMN, INDEX, SEQUENCE, FUNCTION, PROCEDURE or SCHEMA), its name with its schema, IS and a text: ';
 
 const notes = [
   'CREATE SCHEMA app',
@@ -392,6 +395,26 @@ void test.each(
     {
       statement: 'CREATE TABLE app.a (x int); CREATE TABLE app.b (x int)',
       message: 'An element of a declaration holds one statement: ',
+    },
+    {
+      statement: "COMMENT ON TRIGGER t ON app.runs IS 'x'",
+      message: UNREADABLE_COMMENT,
+    },
+    {
+      statement: "COMMENT ON TABLE app.runs IS 'x' 'y'",
+      message: UNREADABLE_COMMENT,
+    },
+    {
+      statement: 'COMMENT ON TABLE app.runs IS NULL',
+      message: 'A declared comment has a text: ',
+    },
+    {
+      statement: "COMMENT ON TABLE runs IS 'x'",
+      message: 'A declared object needs a schema in its name: ',
+    },
+    {
+      statement: "COMMENT ON COLUMN runs.id IS 'x'",
+      message: 'A declared object needs a schema in its name: ',
     },
   ] as const,
   ({ statement, message }) =>
@@ -974,4 +997,349 @@ test('a declaration that composes two declarations of one object is refused by t
       ]),
     { message: 'A declaration names each object once: table app.checkpoints' },
   );
+});
+
+// Each comment of the database, by the words of pg_describe_object, which
+// leaves out the schema public of the search path.
+async function descriptions(pool: Pool): Promise<unknown[]> {
+  return rows(
+    pool,
+    `SELECT pg_describe_object(classoid, objoid, objsubid) AS object, description FROM pg_description
+     WHERE objoid >= 16384 ORDER BY 1`,
+  );
+}
+
+const commented = [
+  'CREATE SCHEMA app',
+  "COMMENT ON SCHEMA app IS 'The objects of the app.'",
+  'CREATE TABLE app.runs (id int PRIMARY KEY, name text NOT NULL)',
+  "COMMENT ON TABLE app.runs IS 'One row for each run.'",
+  "COMMENT ON COLUMN app.runs.name IS 'The name the host gave.'",
+  'CREATE INDEX runs_by_name ON app.runs (name)',
+  'COMMENT ON INDEX app.runs_by_name IS $$Finds a run by its name.$$',
+  'CREATE VIEW app.run_names AS SELECT name FROM app.runs',
+  "COMMENT ON VIEW app.run_names IS 'The names of the runs.'",
+  "COMMENT ON COLUMN app.run_names.name IS 'A name of a run.'",
+  'CREATE SEQUENCE app.numbers',
+  "COMMENT ON SEQUENCE app.numbers IS 'Numbers the runs.'",
+  'CREATE FUNCTION app.twice(a int) RETURNS int LANGUAGE sql AS $$ SELECT a * 2 $$',
+  "COMMENT ON FUNCTION app.twice(int) IS 'Doubles a number.'",
+  'CREATE PROCEDURE app.forget() LANGUAGE sql AS $$ DELETE FROM app.runs $$',
+  "COMMENT ON PROCEDURE app.forget IS 'Forgets each run.'",
+] as const;
+
+const commentedDescriptions = [
+  {
+    object: 'column name of table app.runs',
+    description: 'The name the host gave.',
+  },
+  {
+    object: 'column name of view app.run_names',
+    description: 'A name of a run.',
+  },
+  // pg_describe_object says function for a procedure too.
+  { object: 'function app.forget()', description: 'Forgets each run.' },
+  { object: 'function app.twice(integer)', description: 'Doubles a number.' },
+  { object: 'index app.runs_by_name', description: 'Finds a run by its name.' },
+
+  { object: 'schema app', description: 'The objects of the app.' },
+  { object: 'sequence app.numbers', description: 'Numbers the runs.' },
+  { object: 'table app.runs', description: 'One row for each run.' },
+  { object: 'view app.run_names', description: 'The names of the runs.' },
+];
+
+test('a new database has none of the comments of a declaration, and apply writes each comment of a schema, a table, a column, an index, a view, a sequence, a function and a procedure', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const declaration = new PostgresDeclaration(commented, {
+    ledgerSchema: 'app',
+  });
+
+  const before = await declaration.drift(session(pool));
+  await declaration.apply(session(pool), { rows: 'replace' });
+
+  assert.deepEqual(
+    before.objects.filter(({ kind }) => kind === 'comment'),
+    [
+      { name: 'schema app', kind: 'comment', drift: 'missing' },
+      { name: 'table app.runs', kind: 'comment', drift: 'missing' },
+      { name: 'column app.runs.name', kind: 'comment', drift: 'missing' },
+      { name: 'index app.runs_by_name', kind: 'comment', drift: 'missing' },
+      { name: 'view app.run_names', kind: 'comment', drift: 'missing' },
+      { name: 'column app.run_names.name', kind: 'comment', drift: 'missing' },
+      { name: 'sequence app.numbers', kind: 'comment', drift: 'missing' },
+      { name: 'function app.twice', kind: 'comment', drift: 'missing' },
+      { name: 'procedure app.forget', kind: 'comment', drift: 'missing' },
+    ],
+  );
+  assert.equal(before.drift, 'missing');
+  assert.deepEqual(await declaration.drift(session(pool)), {
+    drift: 'fits',
+    objects: [],
+  });
+  assert.deepEqual(await descriptions(pool), commentedDescriptions);
+});
+
+test('a changed comment makes only the comment stale, and apply with rows keep writes the new text without a rebuild of its table', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY)',
+    "COMMENT ON TABLE public.runs IS 'Runs.'",
+  ]).apply(session(pool), { rows: 'replace' });
+  await pool.query('INSERT INTO public.runs VALUES (1), (2)');
+  // A rebuild makes the table again, under a new oid.
+  const tableOid = "SELECT 'public.runs'::regclass::oid::text AS oid";
+  const oidBefore = await rows(pool, tableOid);
+  const declaration = new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY)',
+    "COMMENT ON TABLE public.runs IS 'One row for each run.'",
+  ]);
+
+  const before = await declaration.drift(session(pool));
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(before, {
+    drift: 'stale',
+    objects: [{ name: 'table public.runs', kind: 'comment', drift: 'stale' }],
+  });
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.deepEqual(await rows(pool, tableOid), oidBefore);
+  assert.deepEqual(await rows(pool, 'SELECT id FROM public.runs ORDER BY id'), [
+    { id: 1 },
+    { id: 2 },
+  ]);
+  assert.deepEqual(await descriptions(pool), [
+    { object: 'table runs', description: 'One row for each run.' },
+  ]);
+});
+
+void test.each(['keep', 'replace'] as const, (rowsOption) =>
+  test(`a stale table that apply with rows ${rowsOption} makes again gets the declared comments of the table, its columns and its index again, though their ledger rows fit`, async () => {
+    await using db = await database();
+    const pool = db.pool();
+    const comments = [
+      "COMMENT ON TABLE public.runs IS 'One row for each run.'",
+      "COMMENT ON COLUMN public.runs.name IS 'The name the host gave.'",
+      'CREATE INDEX runs_by_name ON public.runs (name)',
+      "COMMENT ON INDEX public.runs_by_name IS 'Finds a run by its name.'",
+    ];
+    await new PostgresDeclaration([
+      'CREATE TABLE public.runs (id int PRIMARY KEY, name text)',
+      ...comments,
+    ]).apply(session(pool), { rows: 'replace' });
+    const declaration = new PostgresDeclaration([
+      'CREATE TABLE public.runs (id int PRIMARY KEY, name text, status text)',
+      ...comments,
+    ]);
+
+    await declaration.apply(session(pool), { rows: rowsOption });
+
+    assert.deepEqual(await declaration.drift(session(pool)), {
+      drift: 'fits',
+      objects: [],
+    });
+    assert.deepEqual(await descriptions(pool), [
+      {
+        object: 'column name of table runs',
+        description: 'The name the host gave.',
+      },
+      {
+        object: 'index runs_by_name',
+        description: 'Finds a run by its name.',
+      },
+      { object: 'table runs', description: 'One row for each run.' },
+    ]);
+  }),
+);
+
+test('a comment that a person removes by hand is missing, and apply writes it again', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const declaration = new PostgresDeclaration([
+    'CREATE TABLE public.runs (id int PRIMARY KEY)',
+    "COMMENT ON TABLE public.runs IS 'One row for each run.'",
+    "COMMENT ON COLUMN public.runs.id IS 'The number of the run.'",
+  ]);
+  await declaration.apply(session(pool), { rows: 'replace' });
+  await pool.query('COMMENT ON COLUMN public.runs.id IS NULL');
+
+  const before = await declaration.drift(session(pool));
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(before, {
+    drift: 'stale',
+    objects: [
+      { name: 'column public.runs.id', kind: 'comment', drift: 'missing' },
+    ],
+  });
+  assert.deepEqual(await descriptions(pool), [
+    {
+      object: 'column id of table runs',
+      description: 'The number of the run.',
+    },
+    { object: 'table runs', description: 'One row for each run.' },
+  ]);
+});
+
+test('a stale view and a stale function get their declared comments again when apply replaces them', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await new PostgresDeclaration([
+    'CREATE VIEW public.answer AS SELECT 1 AS value',
+    "COMMENT ON VIEW public.answer IS 'The answer.'",
+    'CREATE FUNCTION public.twice(a int) RETURNS int LANGUAGE sql AS $$ SELECT a * 2 $$',
+    "COMMENT ON FUNCTION public.twice IS 'Doubles a number.'",
+  ]).apply(session(pool), { rows: 'replace' });
+  const declaration = new PostgresDeclaration([
+    'CREATE VIEW public.answer AS SELECT 42 AS value',
+    "COMMENT ON VIEW public.answer IS 'The answer.'",
+    'CREATE FUNCTION public.twice(a int) RETURNS int LANGUAGE sql AS $$ SELECT a + a $$',
+    "COMMENT ON FUNCTION public.twice IS 'Doubles a number.'",
+  ]);
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.deepEqual(await descriptions(pool), [
+    {
+      object: 'function twice(integer)',
+      description: 'Doubles a number.',
+    },
+    { object: 'view answer', description: 'The answer.' },
+  ]);
+});
+
+void test.each(
+  [
+    {
+      refused: 'a comment on a table that the declaration does not declare',
+      statements: [
+        'CREATE TABLE app.runs (id int)',
+        "COMMENT ON TABLE app.other IS 'x'",
+      ],
+    },
+    {
+      refused:
+        'a comment on a column of a table that the declaration does not declare',
+      statements: [
+        'CREATE TABLE app.runs (id int)',
+        "COMMENT ON COLUMN app.other.id IS 'x'",
+      ],
+    },
+    {
+      refused: 'a comment before the statement of its table',
+      statements: [
+        "COMMENT ON TABLE app.runs IS 'x'",
+        'CREATE TABLE app.runs (id int)',
+      ],
+    },
+    {
+      refused: 'a comment on a view that names a declared table',
+      statements: [
+        'CREATE TABLE app.runs (id int)',
+        "COMMENT ON VIEW app.runs IS 'x'",
+      ],
+    },
+    {
+      refused: 'a comment on an undeclared index',
+      statements: [
+        'CREATE TABLE app.runs (id int)',
+        "COMMENT ON INDEX app.runs_pkey IS 'x'",
+      ],
+    },
+    {
+      refused: 'a comment on an undeclared function',
+      statements: [
+        'CREATE TABLE app.runs (id int)',
+        "COMMENT ON FUNCTION app.count_runs() IS 'x'",
+      ],
+    },
+    {
+      refused: 'a comment on an undeclared schema',
+      statements: [
+        'CREATE TABLE app.runs (id int)',
+        "COMMENT ON SCHEMA app IS 'x'",
+      ],
+    },
+  ] as const,
+  ({ refused, statements }) =>
+    test(`the constructor refuses ${refused}, and names the comment`, () => {
+      const comment = statements.find((statement) =>
+        statement.startsWith('COMMENT'),
+      );
+
+      assert.throws(() => new PostgresDeclaration(statements), {
+        message: `A comment of a declaration describes an object that an earlier statement makes: ${comment}`,
+      });
+    }),
+);
+
+test('the constructor refuses two comments on one object', () => {
+  assert.throws(
+    () =>
+      new PostgresDeclaration([
+        'CREATE TABLE app.runs (id int)',
+        "COMMENT ON TABLE app.runs IS 'Runs.'",
+        "COMMENT ON TABLE app.runs IS 'One row for each run.'",
+      ]),
+    { message: 'A declaration names each object once: comment table app.runs' },
+  );
+});
+
+test('a stale function that views read is replaced, and the views read the new function: an old database with no ledger', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  // An older elt made these with its own SQL; no operation of the package
+  // makes a database with no ledger.
+  await pool.query(`CREATE SCHEMA _warehouse;
+    CREATE SCHEMA marts;
+    CREATE FUNCTION _warehouse._elt_unversioned() RETURNS text LANGUAGE sql AS $$ SELECT 'old' $$;
+    CREATE VIEW marts.versions AS SELECT _warehouse._elt_unversioned() AS version;
+    CREATE VIEW marts.loud_versions AS SELECT upper(version) AS version FROM marts.versions`);
+  const warehouse = new PostgresDeclaration([
+    'CREATE SCHEMA _warehouse',
+    "CREATE FUNCTION _warehouse._elt_unversioned() RETURNS text LANGUAGE sql AS $$ SELECT 'new' $$",
+  ]);
+
+  await warehouse.apply(session(pool), { rows: 'keep' });
+
+  assert.equal((await warehouse.drift(session(pool))).drift, 'fits');
+  assert.deepEqual(
+    await rows(
+      pool,
+      'SELECT (SELECT version FROM marts.versions) AS versions, (SELECT version FROM marts.loud_versions) AS loud',
+    ),
+    [{ versions: 'new', loud: 'NEW' }],
+  );
+});
+
+test('a declared view that reads a stale function is made from its statement, with its declared comment, and the declaration fits', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const view = [
+    'CREATE VIEW public.versions AS SELECT public.version() AS version',
+    "COMMENT ON VIEW public.versions IS 'The version.'",
+  ];
+  await new PostgresDeclaration([
+    "CREATE FUNCTION public.version() RETURNS text LANGUAGE sql AS $$ SELECT 'old' $$",
+    ...view,
+  ]).apply(session(pool), { rows: 'replace' });
+  const declaration = new PostgresDeclaration([
+    "CREATE FUNCTION public.version() RETURNS text LANGUAGE sql AS $$ SELECT 'new' $$",
+    ...view,
+  ]);
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(await declaration.drift(session(pool)), {
+    drift: 'fits',
+    objects: [],
+  });
+  assert.deepEqual(await rows(pool, 'SELECT version FROM public.versions'), [
+    { version: 'new' },
+  ]);
+  assert.deepEqual(await descriptions(pool), [
+    { object: 'view versions', description: 'The version.' },
+  ]);
 });

@@ -1,5 +1,7 @@
 # The constructor reads the kind and the qualified name of each statement from its head, and refuses one it cannot read
 
+Superseded in part on 2026-12-02 (#2625) for the heads of Postgres. A Postgres element can also be `COMMENT ON <kind> <name> IS <text>`, which describes an object that an earlier statement makes ([ADR 0017](./0017-a-postgres-declaration-describes-its-objects-with-comment-statements-each-with-a-ledger-row-of-its-own.md)).
+
 > **Design accepted 2026-12-01.** Built on Postgres and SQL Server.
 
 Status: Accepted 2026-12-01 (backlog #2625).

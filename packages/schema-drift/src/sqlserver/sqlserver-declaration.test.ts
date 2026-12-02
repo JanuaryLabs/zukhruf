@@ -1026,3 +1026,34 @@ test('a declaration that composes two declarations of one object is refused by t
     { message: 'A declaration names each object once: table app.checkpoints' },
   );
 });
+
+test('a stale function that a schema-bound view calls is replaced, and the views read the new function: an old database with no ledger', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  await rows(
+    pool,
+    "CREATE FUNCTION dbo.version() RETURNS nvarchar(10) WITH SCHEMABINDING AS BEGIN RETURN N'old'; END",
+  );
+  await rows(
+    pool,
+    'CREATE VIEW dbo.versions WITH SCHEMABINDING AS SELECT dbo.version() AS version',
+  );
+  await rows(
+    pool,
+    'CREATE VIEW dbo.loud_versions AS SELECT UPPER(version) AS version FROM dbo.versions',
+  );
+  const declaration = new SqlServerDeclaration([
+    "CREATE FUNCTION dbo.version() RETURNS nvarchar(10) WITH SCHEMABINDING AS BEGIN RETURN N'new'; END",
+  ]);
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.deepEqual(
+    await rows(
+      pool,
+      'SELECT (SELECT version FROM dbo.versions) AS versions, (SELECT version FROM dbo.loud_versions) AS loud',
+    ),
+    [{ versions: 'new', loud: 'NEW' }],
+  );
+});
