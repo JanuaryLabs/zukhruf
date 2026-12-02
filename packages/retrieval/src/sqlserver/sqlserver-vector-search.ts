@@ -10,8 +10,9 @@ import type { SqlServerPassageVectors } from './sqlserver-passage-vectors.ts';
  * are nearest to the query vectors; `SqlServerEmbeddingRetriever` holds one
  * and runs the steps around it (ADR 0010). `ExactSearch` compares every
  * vector, so it groups every hit; `ApproximateSearch` walks a DiskANN index
- * of version 3, and takes no grouping (ADR 0028). `G` is the groupings that
- * the search runs: `never` for none.
+ * of version 3, and groups by Qdrant's best-effort walk, one `FieldCollapse`
+ * of `MaxScore` only (ADR 0028). `G` is the groupings that the search runs:
+ * `never` for none.
  */
 export interface SqlServerVectorSearch<M extends Metadata, in G = never> {
   /** The passage vectors that the search reads; a search of another engine reads another class, so the retriever refuses it. */

@@ -35,7 +35,8 @@ export class PgvectorEmbeddingRetriever<
     /**
      * How the passages nearest to the query are found, such as
      * `new PgvectorExactSearch(vectors)`; under a grouping, a search that
-     * runs it: `PgvectorExactSearch`, not `HnswSearch`.
+     * runs it: `PgvectorExactSearch` groups every hit, `HnswSearch` one
+     * `FieldCollapse` of `MaxScore`, best effort (ADR 0028).
      */
     readonly search: PostgresVectorSearch<M, NoInfer<NonNullable<G>>>;
     /** The least score, a cosine similarity from -1 to 1, that a passage keeps: every passage when absent (ADR 0019). */

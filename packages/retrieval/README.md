@@ -847,7 +847,37 @@ library-hours-0 1.209 [] 0
 - **`size: 0`** gives `{ total }` only, as Solr's `expand.rows=0`, and a head of it has no `hits`, by type.
 - **The cost.** The retriever cuts the heads to `topK`, then reads the members of those heads only, in the same statement, as Elasticsearch runs inner hits after the collapse. An `InnerHits` is the outermost grouping: a `FieldCollapse` or an `InnerHits` over it does not compile, since its level would drop the members. Against the same grouping without members, on the survey's corpus of 52,000 passages: on SQLite the keyword search took 1.7 times as long grouped by source and 2.4 times on a multi-valued field, and the exact vector search 1.3 and 1.8 times; on Postgres, with JIT off, the keyword search took 1.1 and 2.0 times and the exact vector search 1.9 and 2.1 times. With JIT on, the multi-valued keyword statement passes Postgres's JIT cost threshold and spends about 0.5 s compiling. SQL Server computes a CTE each time the statement reads it, so over 20,000 passages the keyword search took 2.7 times grouped by source and 4.4 times on a `json` array, and the exact vector search 2.7 and 3.6 times. `size: 0` costs no more than members.
 
-`SqliteBM25Retriever`, `SqliteEmbeddingRetriever`, `PgvectorKeywordRetriever`, a `PgvectorEmbeddingRetriever` over `PgvectorExactSearch`, `SqlServerKeywordRetriever` and a `SqlServerEmbeddingRetriever` over `ExactSearch` take a grouping today. Over `HnswSearch` or `ApproximateSearch` a grouping does not compile: the walk of the index gives the nearest vectors, not every match. Under a grouping `FreeText` gets no `top_n_by_rank`, which would cut passages before they are grouped. A SQL Server group value keeps the JSON type that the passage gives the host, so a number and its text are two groups; text compares in binary and groups by its first 4,000 characters. The grouping names its columns in double quotes, so the SQL Server session runs with `QUOTED_IDENTIFIER ON`, as mssql does. The grouping reads every match, so its statement costs more than one that keeps the best passages only: on the survey's corpus of 52,000 passages, a SQLite keyword search for a term in 11,836 of them took 33 ms grouped by source against 7 ms, and 55 ms on a multi-valued field. On Postgres a keyword search for a term in 12,049 of them took about 1.0 to 1.4 times the ungrouped search grouped by source and 1.3 to 2.4 times on a multi-valued field; the exact vector search took 2 times on a multi-valued field. An array or a `jsonb` array costs the same. On SQL Server, over 20,000 passages, a keyword search for a term in 17,131 of them took 1.7 times the ungrouped search grouped by source and 3 times on a `json` array; the exact vector search took 1.0 times grouped by source and 1.4 times on a `json` array.
+`SqliteBM25Retriever`, `SqliteEmbeddingRetriever`, `PgvectorKeywordRetriever`, a `PgvectorEmbeddingRetriever` over `PgvectorExactSearch`, `SqlServerKeywordRetriever` and a `SqlServerEmbeddingRetriever` over `ExactSearch` take a grouping today. `HnswSearch` and `ApproximateSearch` take one `FieldCollapse` scored by `MaxScore`, and their grouping is best effort, as Qdrant's group search is: see [An approximate grouped search](#an-approximate-grouped-search). Under a grouping `FreeText` gets no `top_n_by_rank`, which would cut passages before they are grouped. A SQL Server group value keeps the JSON type that the passage gives the host, so a number and its text are two groups; text compares in binary and groups by its first 4,000 characters. The grouping names its columns in double quotes, so the SQL Server session runs with `QUOTED_IDENTIFIER ON`, as mssql does. The grouping reads every match, so its statement costs more than one that keeps the best passages only: on the survey's corpus of 52,000 passages, a SQLite keyword search for a term in 11,836 of them took 33 ms grouped by source against 7 ms, and 55 ms on a multi-valued field. On Postgres a keyword search for a term in 12,049 of them took about 1.0 to 1.4 times the ungrouped search grouped by source and 1.3 to 2.4 times on a multi-valued field; the exact vector search took 2 times on a multi-valued field. An array or a `jsonb` array costs the same. On SQL Server, over 20,000 passages, a keyword search for a term in 17,131 of them took 1.7 times the ungrouped search grouped by source and 3 times on a `json` array; the exact vector search took 1.0 times grouped by source and 1.4 times on a `json` array.
+
+### An approximate grouped search
+
+`HnswSearch` and `ApproximateSearch` group by the walk of Qdrant's group search ("best effort"). The walk asks the index for the `topK` nearest passages that it has not found and that have a group value no found passage has. It repeats while it has fewer than `topK` heads, for at most 5 searches, as Qdrant's `MAX_GET_GROUPS_REQUESTS`. Then it groups the passages it found as the exact search groups every match. It reads a few passages of each group instead of every match, so it is fast. It can miss a group of the exact search, or give fewer than `topK` heads, with no error:
+
+- **The index misses a passage.** The walk gives the heads among the passages that the index finds. Its recall is the recall of the index for the nearest passages, so pgvector's `hnsw.ef_search` raises both.
+- **The 5 searches run out.** When the nearest passages of each group come before the next group, each search finds one group, and the walk stops at 5 heads.
+
+```ts
+const retriever = new PgvectorEmbeddingRetriever({
+  search: new HnswSearch(pgVectors),
+  model,
+  grouping: new FieldCollapse({ field: 'source' }),
+});
+```
+
+Measured with `topK` 10 against the exact grouped search, at a load average of 30 to 130 on 14 cores (backlog #5789, S6; ADR 0028):
+
+| Engine and corpus                                         | Key                              | Exact grouped, median | Walk, median | Heads of the exact search the walk gives | Nearest 10 passages the index gives |
+| --------------------------------------------------------- | -------------------------------- | --------------------- | ------------ | ---------------------------------------- | ----------------------------------- |
+| Postgres, 52,000 passages of 64 dimensions, 20 queries    | `source`                         | 103 ms                | 5.4 ms       | 0.56                                     | 0.57                                |
+|                                                           | `metadata.forms`, a `text[]`     | 604 ms                | 5.2 ms       | 0.55                                     |                                     |
+| Postgres, 1,000,000 passages                              | `source`                         | 5,838 ms              | 52 ms        | 0.20                                     | 0.19                                |
+|                                                           | `metadata.forms`                 | 13,012 ms             | 122 ms       | 0.21                                     |                                     |
+| Azure SQL Database, 20,000 passages of 16 dimensions      | `source`                         | 1,064 ms              | 925 ms       | 1.00                                     | 1.00                                |
+|                                                           | `metadata.forms`, a `json` array | 3,153 ms              | 1,029 ms     | 1.00                                     |                                     |
+| Azure SQL, 20,000 passages in sources of 10 near passages | `source`                         | 1,077 ms              | 5,161 ms     | 0.98, one call 9 heads                   | 0.78                                |
+|                                                           | `metadata.forms`                 | 3,136 ms              | 685 ms       | 0.78                                     |                                     |
+
+The walk loses no group that the index finds: on each corpus its share of the exact heads equals the share of the nearest passages that the index gives. On Azure SQL the optimizer may scan for a step instead of walking the index, as it did for `source` on the corpus of near sources, where 4 searches ran: there the exact search was faster. Pick the exact search when every group counts, and the walk when the index is large and the nearest groups are enough. Only one `FieldCollapse` scored by `MaxScore` runs on the walk: a chain, an `InnerHits` or a host grouping or group score does not compile there.
 
 ## Collapse by a field that only some passages have
 
@@ -1665,7 +1695,7 @@ type ScoreScale = 'additive' | 'similarity'; // keyword scores add up; similarit
 interface GroupScore<in S extends ScoreScale> {
   readonly aggregate: (score: ScoreColumn<S>, sql: GroupingSqlOf<never>) => Fragment; // an SQL aggregate
 }
-class MaxScore implements GroupScore<ScoreScale> {} // the best passage; the default
+class MaxScore implements GroupScore<ScoreScale> {} // the best passage; the default, and the one score of an approximate search
 class SumScore implements GroupScore<'additive'> {} // the sum; keyword retrievers only
 type MembersShape = 'hits' | 'total'; // what a head carries of its members
 type GroupKeys = { readonly field: string; readonly over?: GroupKeys; readonly innerHits?: MembersShape }; // what a head carries, outermost first
@@ -1703,16 +1733,19 @@ class FieldCollapse<
   S extends ScoreScale = ScoreScale, // the scale it takes
   Over extends LevelKeys | undefined = undefined, // the fields the heads below carry
   B extends string = never, // the fields the grouping below reads
+  Score extends GroupScore<S> = MaxScore, // its group score, which an approximate search reads
 > {
   constructor(
     options: {
       readonly field: F; // a field of the passages, checked by the retriever; an array-typed field is multi-valued
       readonly nullPolicy?: 'collapse' | 'expand'; // 'collapse'
     } & (
-      | { readonly groupScore?: GroupScore<S> } // MaxScore when absent
+      | { readonly groupScore?: Score & GroupScore<S> } // MaxScore when absent
       | { readonly over: Grouping } // collapses the heads of another grouping; no group score
     ),
   );
+  readonly field: F;
+  readonly nullPolicy: 'collapse' | 'expand';
   readonly heads: (hits: Fragment, sql: GroupingSqlOf<F | B, S>) => Fragment; // reads its field and those below
   readonly members: (hits: Fragment, sql: GroupingSqlOf<F | B, S>) => Fragment;
 }
@@ -1900,7 +1933,7 @@ class PgvectorEmbeddingRetriever<
     readonly model: EmbeddingModel;
     readonly search: PostgresVectorSearch<M, NoInfer<NonNullable<G>>>; // such as new PgvectorExactSearch(vectors); one that runs G
     readonly scoreThreshold?: number; // keeps a score >= it, from -1 to 1; not finite is a RangeError
-    readonly grouping?: G; // topK counts heads; no SumScore, and no HnswSearch
+    readonly grouping?: G; // topK counts heads; no SumScore; HnswSearch takes one FieldCollapse of MaxScore
   });
 }
 class PostgresPassageVectors<M extends Metadata = Metadata> {
@@ -1927,8 +1960,8 @@ class PgvectorExactSearch<
 }
 class HnswSearch<
   M extends Metadata = Metadata,
-> implements PostgresVectorSearch<M> {
-  constructor(vectors: PostgresPassageVectors<M>); // ORDER BY <=> LIMIT, which an HNSW index serves; iterative scan in strict order; no grouping
+> implements PostgresVectorSearch<M, FieldCollapse<FieldOf<StoredPassage<M>>, 'similarity', undefined, never, MaxScore>> {
+  constructor(vectors: PostgresPassageVectors<M>); // ORDER BY <=> LIMIT, which an HNSW index serves; iterative scan in strict order; groups by the exclude-seen walk, best effort
 }
 class PostgresKeywordIndex<M extends Metadata = Metadata> {
   constructor(options: {
@@ -1999,7 +2032,7 @@ class SqlServerEmbeddingRetriever<
     readonly model: EmbeddingModel;
     readonly search: SqlServerVectorSearch<M, NoInfer<NonNullable<G>>>; // such as new ExactSearch(vectors); one that runs G
     readonly scoreThreshold?: number; // keeps a score >= it, from -1 to 1; not finite is a RangeError
-    readonly grouping?: G; // topK counts heads; no SumScore, and no ApproximateSearch
+    readonly grouping?: G; // topK counts heads; no SumScore; ApproximateSearch takes one FieldCollapse of MaxScore
   });
 }
 class SqlServerPassageVectors<M extends Metadata = Metadata> {
@@ -2026,8 +2059,8 @@ class ExactSearch<
 }
 class ApproximateSearch<
   M extends Metadata = Metadata,
-> implements SqlServerVectorSearch<M> {
-  constructor(vectors: SqlServerPassageVectors<M>); // VECTOR_SEARCH over a DiskANN index of version 3; no grouping
+> implements SqlServerVectorSearch<M, FieldCollapse<FieldOf<StoredPassage<M>>, 'similarity', undefined, never, MaxScore>> {
+  constructor(vectors: SqlServerPassageVectors<M>); // VECTOR_SEARCH over a DiskANN index of version 3; groups by the exclude-seen walk, best effort
 }
 class SqlServerKeywordIndex<M extends Metadata = Metadata> {
   constructor(options: {

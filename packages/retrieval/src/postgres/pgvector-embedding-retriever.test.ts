@@ -2191,3 +2191,218 @@ test('under PgvectorExactSearch, an InnerHits of size 0 gives each head the tota
     [['a1', { total: 2 }]],
   );
 });
+
+test('under HnswSearch, a FieldCollapse walks the index for the passages of sources it has not headed, so topK counts heads of distinct sources when the nearest passages are of one source, and they are the heads of PgvectorExactSearch', async () => {
+  // Arrange: the 16 nearest passages are of source big, more than 5
+  // searches of 3 passages read, so a walk that did not pass by a source it
+  // has headed would head big alone.
+  await using database = await server().database();
+  const pool = database.pool();
+  await contract(pool, [
+    ...Array.from({ length: 16 }, (_, i) => ({
+      id: `big${String(i + 1).padStart(2, '0')}`,
+      source: 'big',
+      seq: i,
+      vector: [10, i + 1, 0, 0],
+    })),
+    { id: 'a1', source: 'A', vector: [10, 17, 0, 0] },
+    { id: 'a2', source: 'A', seq: 1, vector: [10, 18, 0, 0] },
+    { id: 'b1', source: 'B', vector: [10, 19, 0, 0] },
+    { id: 'c1', source: 'C', vector: [-1, 1, 0, 0] },
+  ]);
+  const vectors = new PostgresPassageVectors({
+    store: new PostgresPassageStore({
+      session: session(pool),
+      passages: 'docs_passages',
+      metadata: (columns) => columns,
+    }),
+    table: 'docs_passage_vectors',
+  });
+  const model = embeddingModel({ 'rotate a key': [1, 0, 0, 0] });
+  const grouping = new FieldCollapse({ field: 'source' });
+  const walk = new PgvectorEmbeddingRetriever({
+    search: new HnswSearch(vectors),
+    model,
+    grouping,
+  });
+  const exact = new PgvectorEmbeddingRetriever({
+    search: new PgvectorExactSearch(vectors),
+    model,
+    grouping,
+  });
+
+  // Act
+  const heads = (await walk.retrieve('rotate a key', { topK: 3 })).passages;
+  const expected = (await exact.retrieve('rotate a key', { topK: 3 })).passages;
+
+  // Assert
+  assert.deepEqual(
+    heads.map(({ passage, collapse }) => [passage.id, collapse.values]),
+    [
+      ['big01', ['big']],
+      ['a1', ['A']],
+      ['b1', ['B']],
+    ],
+  );
+  assert.deepEqual(
+    heads.map(({ passage, score, collapse }) => [passage.id, score, collapse]),
+    expected.map(({ passage, score, collapse }) => [
+      passage.id,
+      score,
+      collapse,
+    ]),
+  );
+});
+
+test('under HnswSearch, a FieldCollapse on an array-typed field walks on to a passage while one of its values is not headed, and a passage that heads several values is one head', async () => {
+  // Arrange: x, z and z2 are in a, and the first search of 3 passages finds
+  // them; y is in a behind them and heads b; w is in b behind y; v heads c
+  // and d. The second search reads y only while a passage with one value
+  // not headed stays in the walk.
+  await using database = await server().database();
+  const pool = database.pool();
+  const vectors = await tagged(pool, 'text[]', [
+    { id: 'x', vector: [1, 0, 0, 0], tags: `'{a}'` },
+    { id: 'z', vector: [10, 1, 0, 0], tags: `'{a}'` },
+    { id: 'z2', vector: [10, 1.5, 0, 0], tags: `'{a}'` },
+    { id: 'y', vector: [10, 2, 0, 0], tags: `'{a,b}'` },
+    { id: 'w', vector: [10, 3, 0, 0], tags: `'{b}'` },
+    { id: 'v', vector: [0, 1, 0, 0], tags: `'{c,d}'` },
+  ]);
+  const model = embeddingModel({ 'rotate a key': [1, 0, 0, 0] });
+  const grouping = new FieldCollapse({ field: 'metadata.tags' });
+  const walk = new PgvectorEmbeddingRetriever({
+    search: new HnswSearch(vectors),
+    model,
+    grouping,
+  });
+  const exact = new PgvectorEmbeddingRetriever({
+    search: new PgvectorExactSearch(vectors),
+    model,
+    grouping,
+  });
+
+  // Act
+  const heads = (await walk.retrieve('rotate a key', { topK: 3 })).passages;
+  const expected = (await exact.retrieve('rotate a key', { topK: 3 })).passages;
+
+  // Assert
+  assert.deepEqual(
+    heads.map(({ passage, collapse }) => [passage.id, collapse.values]),
+    [
+      ['x', ['a']],
+      ['y', ['b']],
+      ['v', ['c', 'd']],
+    ],
+  );
+  assert.deepEqual(
+    heads.map(({ passage, score, collapse }) => [passage.id, score, collapse]),
+    expected.map(({ passage, score, collapse }) => [
+      passage.id,
+      score,
+      collapse,
+    ]),
+  );
+});
+
+test('under HnswSearch, the walk ends after 5 searches of the index, as Qdrant ends its group search, so a FieldCollapse gives fewer heads than exist, with no error, where each search finds one source', async () => {
+  // Arrange: 6 sources of 6 passages, each source nearer than the next, so
+  // each search of topK 6 passages finds the passages of one source.
+  await using database = await server().database();
+  const pool = database.pool();
+  await contract(
+    pool,
+    Array.from({ length: 36 }, (_, i) => ({
+      id: `p${String(i).padStart(2, '0')}`,
+      source: `s${Math.floor(i / 6)}`,
+      seq: i % 6,
+      vector: [100, i + 1, 0, 0],
+    })),
+  );
+  const vectors = new PostgresPassageVectors({
+    store: new PostgresPassageStore({
+      session: session(pool),
+      passages: 'docs_passages',
+      metadata: (columns) => columns,
+    }),
+    table: 'docs_passage_vectors',
+  });
+  const model = embeddingModel({ 'rotate a key': [1, 0, 0, 0] });
+  const grouping = new FieldCollapse({ field: 'source' });
+
+  // Act
+  const heads = (
+    await new PgvectorEmbeddingRetriever({
+      search: new HnswSearch(vectors),
+      model,
+      grouping,
+    }).retrieve('rotate a key', { topK: 6 })
+  ).passages;
+  const exact = (
+    await new PgvectorEmbeddingRetriever({
+      search: new PgvectorExactSearch(vectors),
+      model,
+      grouping,
+    }).retrieve('rotate a key', { topK: 6 })
+  ).passages;
+
+  // Assert
+  assert.deepEqual(ids(heads), ['p00', 'p06', 'p12', 'p18', 'p24']);
+  assert.deepEqual(ids(exact), ['p00', 'p06', 'p12', 'p18', 'p24', 'p30']);
+});
+
+void test.each(
+  [
+    {
+      nullPolicy: 'collapse' as const,
+      expected: [
+        ['x1', ['x']],
+        ['n01', [null]],
+        ['t', ['t']],
+      ],
+    },
+    {
+      nullPolicy: 'expand' as const,
+      expected: [
+        ['x1', ['x']],
+        ['n01', [null]],
+        ['n02', [null]],
+      ],
+    },
+  ],
+  ({ nullPolicy, expected }) =>
+    test(`under HnswSearch, the passages without a value are one group under the null policy 'collapse', which the walk heads once and passes by, and each their own group under 'expand', which the walk reads on (ADR 0025): here ${nullPolicy}`, async () => {
+      // Arrange: x1 and x2 are in x; 13 passages without a tag come behind
+      // them and before t. The first search of 3 finds x1, x2 and n01; under
+      // 'collapse' a walk that read the null group again would spend its
+      // other 4 searches of 3 on n02 to n13, and under 'expand' a walk that
+      // passed the nulls by would reach t.
+      await using database = await server().database();
+      const pool = database.pool();
+      const vectors = await tagged(pool, 'text[]', [
+        { id: 'x1', vector: [100, 1, 0, 0], tags: `'{x}'` },
+        { id: 'x2', vector: [100, 2, 0, 0], tags: `'{x}'` },
+        ...Array.from({ length: 13 }, (_, i) => ({
+          id: `n${String(i + 1).padStart(2, '0')}`,
+          vector: [100, i + 3, 0, 0],
+          tags: i % 2 === 0 ? 'NULL' : `'{}'`,
+        })),
+        { id: 't', vector: [100, 16, 0, 0], tags: `'{t}'` },
+      ]);
+
+      // Act
+      const heads = (
+        await new PgvectorEmbeddingRetriever({
+          search: new HnswSearch(vectors),
+          model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+          grouping: new FieldCollapse({ field: 'metadata.tags', nullPolicy }),
+        }).retrieve('rotate a key', { topK: 3 })
+      ).passages;
+
+      // Assert
+      assert.deepEqual(
+        heads.map(({ passage, collapse }) => [passage.id, collapse.values]),
+        expected,
+      );
+    }),
+);

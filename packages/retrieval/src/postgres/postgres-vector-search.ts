@@ -10,8 +10,9 @@ import type { PostgresPassageVectors } from './postgres-passage-vectors.ts';
  * whose vectors are nearest to the query vectors; `PgvectorEmbeddingRetriever`
  * holds one and runs the steps around it (ADR 0010). `PgvectorExactSearch`
  * compares every vector, so it groups every hit; `HnswSearch` lets the
- * planner walk an HNSW index, and takes no grouping (ADR 0028). `G` is the
- * groupings that the search runs: `never` for none.
+ * planner walk an HNSW index, and groups by Qdrant's best-effort walk, one
+ * `FieldCollapse` of `MaxScore` only (ADR 0028). `G` is the groupings that
+ * the search runs: `never` for none.
  */
 export interface PostgresVectorSearch<M extends Metadata, in G = never> {
   /** The passage vectors that the search reads; a search of another engine reads another class, so the retriever refuses it. */

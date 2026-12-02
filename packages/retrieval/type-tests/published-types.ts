@@ -15,8 +15,10 @@ import {
   FusionRetriever,
   type Grouping,
   type GroupingSql,
+  type GroupingSqlOf,
   InnerHits,
   LongContextReorder,
+  MaxScore,
   type Metadata,
   MultiQueryRetriever,
   type Passage,
@@ -32,7 +34,9 @@ import {
   type Rescored,
   type RetrievalResult,
   type Retriever,
+  type ScoreColumn,
   ScoreFusion,
+  type ScoreScale,
   type ScoredPassage,
   type StoredPassage,
   SumScore,
@@ -1018,8 +1022,9 @@ export const heads = async () => {
   return { tags, sources, lang, numbers };
 };
 // Postgres: a keyword retriever takes a sum; an exact search groups
-// similarities, so no sum; HnswSearch walks an index and takes no grouping
-// until its walk can run one (ADR 0028).
+// similarities, so no sum; HnswSearch walks an index for unheaded groups, so
+// it takes one FieldCollapse of MaxScore and no chain, InnerHits, host
+// grouping or host group score; a sum is refused by the scale (ADR 0028).
 const taggedArticles = new PostgresPassageStore({
   session,
   passages: 'tagged_articles',
@@ -1045,8 +1050,24 @@ export const bestPostgresMeaning = new PgvectorEmbeddingRetriever({
 });
 // prettier-ignore
 export const summedPostgresMeaning = new PgvectorEmbeddingRetriever({ search: new PgvectorExactSearch(taggedVectors), model: embeddings, grouping: summed }); // TS2375
+export const groupedHnsw = new PgvectorEmbeddingRetriever({
+  search: new HnswSearch(taggedVectors),
+  model: embeddings,
+  grouping: oneOfSource,
+});
+export const nearestTags = new PgvectorEmbeddingRetriever({
+  search: new HnswSearch(taggedVectors),
+  model: embeddings,
+  grouping: new FieldCollapse({
+    field: 'metadata.tags',
+    nullPolicy: 'expand',
+    groupScore: new MaxScore(),
+  }),
+});
 // prettier-ignore
-export const groupedHnsw = new PgvectorEmbeddingRetriever({ search: new HnswSearch(taggedVectors), model: embeddings, grouping: oneOfSource }); // TS2375
+export const chainedHnsw = new PgvectorEmbeddingRetriever({ search: new HnswSearch(taggedVectors), model: embeddings, grouping: new FieldCollapse({ field: 'metadata.lang', over: oneOfSource }) }); // TS2375
+// prettier-ignore
+export const hostScoredHnsw = new PgvectorEmbeddingRetriever({ search: new HnswSearch(taggedVectors), model: embeddings, grouping: new FieldCollapse({ field: 'source', groupScore: { aggregate: (score: ScoreColumn<ScoreScale>, sql: GroupingSqlOf<never>) => sql.sql`min(${score})` } }) }); // TS2375
 export const plainHnsw = new PgvectorEmbeddingRetriever({
   search: new HnswSearch(taggedVectors),
   model: embeddings,
@@ -1066,8 +1087,9 @@ export const postgresHeads = async () => {
   return { tags, sources };
 };
 // SQL Server: a keyword retriever takes a sum; an exact search groups
-// similarities, so no sum; ApproximateSearch walks a DiskANN index and takes
-// no grouping until its walk can run one (ADR 0028).
+// similarities, so no sum; ApproximateSearch walks a DiskANN index for
+// unheaded groups, so it takes one FieldCollapse of MaxScore and no chain,
+// InnerHits or host grouping; a sum is refused by the scale (ADR 0028).
 const taggedDocuments = new SqlServerPassageStore({
   session: sqlServerSession,
   passages: 'tagged_documents',
@@ -1096,8 +1118,13 @@ export const bestSqlServerMeaning = new SqlServerEmbeddingRetriever({
 });
 // prettier-ignore
 export const summedSqlServerMeaning = new SqlServerEmbeddingRetriever({ search: new ExactSearch(taggedDocumentVectors), model: embeddings, grouping: summed }); // TS2375
+export const groupedApproximate = new SqlServerEmbeddingRetriever({
+  search: new ApproximateSearch(taggedDocumentVectors),
+  model: embeddings,
+  grouping: oneOfSource,
+});
 // prettier-ignore
-export const groupedApproximate = new SqlServerEmbeddingRetriever({ search: new ApproximateSearch(taggedDocumentVectors), model: embeddings, grouping: oneOfSource }); // TS2375
+export const chainedApproximate = new SqlServerEmbeddingRetriever({ search: new ApproximateSearch(taggedDocumentVectors), model: embeddings, grouping: new FieldCollapse({ field: 'metadata.lang', over: oneOfSource }) }); // TS2375
 export const plainApproximate = new SqlServerEmbeddingRetriever({
   search: new ApproximateSearch(taggedDocumentVectors),
   model: embeddings,
@@ -1128,6 +1155,10 @@ export const hostGrouping: Grouping<
   },
   members: (hits: Fragment) => hits,
 };
+// prettier-ignore
+export const hostGroupedHnsw = new PgvectorEmbeddingRetriever({ search: new HnswSearch(taggedVectors), model: embeddings, grouping: hostGrouping }); // TS2375
+// prettier-ignore
+export const hostGroupedApproximate = new SqlServerEmbeddingRetriever({ search: new ApproximateSearch(taggedDocumentVectors), model: embeddings, grouping: hostGrouping }); // TS2375
 // Inner hits (ADR 0028): a head carries its members only under an
 // InnerHits, as a list and a total, or a total only for size 0; an
 // InnerHits is the outermost grouping, its collapse names a field of the
