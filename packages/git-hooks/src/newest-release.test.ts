@@ -262,7 +262,7 @@ test('a push of the checked-out branch whose lockfiles install an older release 
   // Assert
   assert.notEqual(stopped.code, 0, stopped.stderr);
   const sha =
-    /^release\s+@zukhruf packages moved to 1\.1\.0 in 2 lockfiles as ([0-9a-f]{7}); push again$/m.exec(
+    /^bump\s+@zukhruf packages moved to 1\.1\.0 in 2 lockfiles as ([0-9a-f]{7}); push again$/m.exec(
       stopped.stderr,
     )?.[1];
   assert.ok(sha, stopped.stderr);
@@ -292,7 +292,7 @@ test('a push of the checked-out branch whose lockfiles install an older release 
   assert.equal(await repo.installed('.'), '1.1.0');
   assert.equal(await repo.installed('tool'), '1.1.0');
   assert.equal(again.code, 0, again.stderr);
-  assert.match(again.stderr, /^release\s+@zukhruf packages are at 1\.1\.0$/m);
+  assert.match(again.stderr, /^bump\s+@zukhruf packages are at 1\.1\.0$/m);
   assert.equal(await repo.remoteHead(), bump);
 });
 
@@ -307,7 +307,7 @@ test('a push whose lockfiles install the newest release passes and commits nothi
 
   // Assert
   assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stderr, /^release\s+@zukhruf packages are at 1\.0\.0$/m);
+  assert.match(result.stderr, /^bump\s+@zukhruf packages are at 1\.0\.0$/m);
   assert.equal(await repo.head(), repo.local);
   assert.equal(await repo.remoteHead(), repo.local);
 });
@@ -337,7 +337,7 @@ test('a package.json that the move writes, with an edit that is not committed, s
   assert.equal(result.code, 0, result.stderr);
   assert.match(
     result.stderr,
-    /^release\s+skipped: @zukhruf packages are behind 1\.1\.0, but these files have changes that are not committed:\n\s+tool\/package\.json$/m,
+    /^bump\s+skipped: @zukhruf packages are behind 1\.1\.0, but these files have changes that are not committed:\n\s+tool\/package\.json$/m,
   );
   assert.equal(await repo.head(), repo.local);
   assert.equal(
@@ -368,7 +368,7 @@ test('a registry that does not answer, with nothing in the npm cache, skips the 
   assert.equal(result.code, 0, result.stderr);
   assert.match(
     result.stderr,
-    /^release\s+skipped: npm view @zukhruf\/x dist-tags.latest failed: .+; the push goes on$/m,
+    /^bump\s+skipped: npm view @zukhruf\/x dist-tags.latest failed: .+; the push goes on$/m,
   );
   assert.equal(await repo.head(), repo.local);
   assert.equal(await repo.remoteHead(), repo.local);
@@ -389,7 +389,7 @@ test('a push that does not send the checked-out branch skips the step and commit
   assert.equal(result.code, 0, result.stderr);
   assert.match(
     result.stderr,
-    /^release\s+skipped: the push does not send main at HEAD \([0-9a-f]{7}\)$/m,
+    /^bump\s+skipped: the push does not send main at HEAD \([0-9a-f]{7}\)$/m,
   );
   assert.equal(await repo.head(), repo.local);
   assert.equal((await repo.git('rev-parse', 'feature')).trim(), repo.local);
@@ -420,7 +420,7 @@ test('a commit of another session on the branch while npm updates the lockfiles 
   assert.equal(result.code, 0, result.stderr);
   assert.match(
     result.stderr,
-    /^release\s+skipped: main moved while the step ran, so nothing is committed: .+$/m,
+    /^bump\s+skipped: main moved while the step ran, so nothing is committed: .+$/m,
   );
   assert.notEqual(peer, '');
   assert.equal(await repo.head(), peer);
@@ -447,7 +447,7 @@ test('a release whose dependency npm does not serve yet skips the step, commits 
   assert.equal(result.code, 0, result.stderr);
   assert.match(
     result.stderr,
-    /^release\s+skipped: @zukhruf 1\.1\.0 is still reaching npm; the next push takes it$/m,
+    /^bump\s+skipped: @zukhruf 1\.1\.0 is still reaching npm; the next push takes it$/m,
   );
   assert.equal(await repo.head(), repo.local);
   assert.equal(await repo.remoteHead(), repo.local);
@@ -469,7 +469,7 @@ test('a package of the scope that a third party brings in moves to the newest ve
   assert.notEqual(result.code, 0, result.stderr);
   assert.match(
     result.stderr,
-    /^release\s+@zukhruf packages moved to 1\.1\.0 in 1 lockfile as [0-9a-f]{7}; push again$/m,
+    /^bump\s+@zukhruf packages moved to 1\.1\.0 in 1 lockfile as [0-9a-f]{7}; push again$/m,
   );
   const bump = await repo.head();
   assert.equal((await repo.git('rev-parse', `${bump}^`)).trim(), repo.local);

@@ -490,13 +490,13 @@ await prePush([new NewestRelease({ scope: '@zukhruf' }), new Build()]);
 The step acts only on the ref update that sends the branch that HEAD is on, at the commit of HEAD. It reads the root `package-lock.json` of that commit, and the lockfile of each project with a lockfile of its own (see [Where a step runs its tools](#where-a-step-runs-its-tools)). For each package of the scope that a lockfile installs from the registry, it runs `npm view <name> dist-tags.latest` in the snapshot of the commit, so the `.npmrc` of the repo names the registry. When each lockfile installs these versions, the step passes:
 
 ```text
-release   @zukhruf packages are at 0.8.314
+bump      @zukhruf packages are at 0.8.314
 ```
 
 Else the step moves each exact, `^` or `~` pin of the scope in `dependencies`, `devDependencies` and `optionalDependencies` to the newest version, in its own style: `0.8.300` becomes `0.8.314`, and `^0.8.300` becomes `^0.8.314`. A peer range, and a spec that is not a version, such as `file:`, stay. It does this in each `package.json` of a project that is behind, and of its workspaces. Then it runs `npm install --package-lock-only --ignore-scripts` in each such project, and `npm update` with the packages of the scope that its lockfile installs, so a package of the scope that a third party brings in moves too, to the newest version that its range allows. A range that excludes the newest version keeps its version; when no pin and no lockfile moves, the step skips. All of this happens in a private snapshot, never in the working tree. The step commits the changed files on top of the commit of HEAD, with the subject `chore(deps): @zukhruf packages move to 0.8.314`, and moves the branch to that commit only when the branch still names the old one. The index and the working-tree copy of each changed file get the new content, and `npm ci --include=dev` runs in each project whose lockfile changed, so the commands of the repo load the new versions. Then the push stops:
 
 ```text
-release   @zukhruf packages moved to 0.8.314 in 2 lockfiles as a1b2c3d; push again
+bump      @zukhruf packages moved to 0.8.314 in 2 lockfiles as a1b2c3d; push again
 ✖ push stopped by the pre-push hook
 ```
 
@@ -507,26 +507,26 @@ The step never stops a push for a reason outside the push. It skips, writes noth
 - When a file that the move writes has changes that are not committed, in the index or in the working tree. Another session is changing it:
 
   ```text
-  release   skipped: @zukhruf packages are behind 0.8.314, but these files have changes that are not committed:
+  bump      skipped: @zukhruf packages are behind 0.8.314, but these files have changes that are not committed:
               tools/scripts/package.json
   ```
 
 - When npm cannot answer. When the registry does not answer, npm answers from its cache, as it does for an install:
 
   ```text
-  release   skipped: npm view @zukhruf/async dist-tags.latest failed: npm error code ECONNREFUSED; the push goes on
+  bump      skipped: npm view @zukhruf/async dist-tags.latest failed: npm error code ECONNREFUSED; the push goes on
   ```
 
 - When the registry serves the new version of a package before a package that it depends on, minutes after a release. npm stops with `ETARGET` or `ENOVERSIONS`:
 
   ```text
-  release   skipped: @zukhruf 0.8.314 is still reaching npm; the next push takes it
+  bump      skipped: @zukhruf 0.8.314 is still reaching npm; the next push takes it
   ```
 
 - When another session commits on the branch while the step runs. The branch keeps that commit:
 
   ```text
-  release   skipped: main moved while the step ran, so nothing is committed: fatal: …
+  bump      skipped: main moved while the step ran, so nothing is committed: fatal: …
   ```
 
 - When the push does not send the branch that HEAD is on, at HEAD, or when HEAD is on no branch.
@@ -825,7 +825,7 @@ class WorkflowChecks extends Step<Commit> {} // name: 'workflows'
 // Pre-push steps.
 class NewestRelease extends Step<Push> {
   constructor(options: { readonly scope: string }); // such as '@zukhruf'
-} // name: 'release'
+} // name: 'bump'
 class Build extends Step<Push> {
   constructor(options?: {
     readonly targets?: readonly string[]; // default: ['build']
