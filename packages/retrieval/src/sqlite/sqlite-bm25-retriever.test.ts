@@ -4,7 +4,7 @@ import { type DatabaseSync, constants } from 'node:sqlite';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
-import { FieldCollapse, type Metadata, SumScore } from '../index.ts';
+import { FieldCollapse, InnerHits, type Metadata, SumScore } from '../index.ts';
 import {
   AndMatch,
   CommonTermsMatch,
@@ -1164,4 +1164,51 @@ test('a passage that heads several groups of a multi-valued field carries their 
         ((scores.get('h1') ?? 0) + (scores.get('z2') ?? 0)),
     ) < 1e-9,
   );
+});
+
+test('under InnerHits a keyword retriever gives each head it gives the other passages of its group, best first, at most size of them, and the total of them all', async () => {
+  // Arrange: a1..a4 of source A outrank b1 and c1.
+  using database = sources([
+    { id: 'a1', source: 'A', text: 'rotate rotate rotate rotate' },
+    { id: 'a2', source: 'A', text: 'rotate rotate rotate' },
+    { id: 'a3', source: 'A', text: 'rotate rotate rotate the' },
+    { id: 'a4', source: 'A', text: 'rotate rotate the key' },
+    { id: 'b1', source: 'B', text: 'rotate the signing key' },
+    { id: 'c1', source: 'C', text: 'rotate the signing key now' },
+    ...filler,
+  ]);
+  const retriever = new SqliteBM25Retriever({
+    matching: new OrMatch(indexOf(database)),
+    grouping: new InnerHits({
+      over: new FieldCollapse({ field: 'source' }),
+      size: 2,
+    }),
+  });
+
+  // Act
+  const heads = (await retriever.retrieve('rotate', { topK: 2 })).passages;
+
+  // Assert
+  const scores = new Map(engineBm25(database, 'rotate'));
+  assert.deepEqual(
+    heads.map(({ passage, score, innerHits }) => [
+      passage.id,
+      score,
+      innerHits.hits.map((member) => [member.passage.id, member.score]),
+      innerHits.total,
+    ]),
+    [
+      [
+        'a1',
+        scores.get('a1'),
+        [
+          ['a2', scores.get('a2')],
+          ['a3', scores.get('a3')],
+        ],
+        3,
+      ],
+      ['b1', scores.get('b1'), [], 0],
+    ],
+  );
+  assert.ok((scores.get('a3') ?? 0) > (scores.get('a4') ?? 0));
 });

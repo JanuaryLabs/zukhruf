@@ -43,6 +43,7 @@ export function sqliteGroupingSql<M extends Metadata, S extends ScoreScale>(
     id: (row) => column(row, 'id'),
     score: (row): ScoreColumn<S> => column(row, 'score'),
     collapseOf: (row) => column(row, 'collapse'),
+    head: (row) => column(row, 'head'),
     field: (row, name: FieldOf<StoredPassage<M>>) => field(row, name),
     values: (row, name: FieldOf<StoredPassage<M>>) => {
       if (storedFields.has(name)) {
@@ -65,6 +66,10 @@ export function sqliteGroupingSql<M extends Metadata, S extends ScoreScale>(
       over === undefined
         ? sql`json_object('field', ${bind(name)}, 'values', json(${values}))`
         : sql`json_object('field', ${bind(name)}, 'values', json(${values}), 'over', json(${over}))`,
+    innerHits: ({ total, hits }) =>
+      hits === undefined
+        ? sql`json_object('total', ${total})`
+        : sql`json_object('total', ${total}, 'hits', json(coalesce(${hits}, '[]')))`,
   };
 }
 

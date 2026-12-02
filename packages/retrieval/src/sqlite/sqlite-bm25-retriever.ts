@@ -8,6 +8,7 @@ import type {
   Head,
   ItemOf,
 } from '../grouping.ts';
+import { headsWithInnerHits } from '../grouping.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
 import { type QueryType, keywordQueryOf } from '../query-bundle.ts';
 import type { RetrievalResult } from '../retrieval-result.ts';
@@ -136,12 +137,44 @@ export class SqliteBM25Retriever<
     const filterParameters: SQLInputValue[] = [];
     const filter = where(dialect, options.filter, filterParameters);
     const filtered = sql.alias();
-    const { text, parameters } = render(sql.sql`
-      WITH ${filtered} AS MATERIALIZED (
+    const hitsOf = sql.sql`
         SELECT 0 AS "query", p."id" AS "id", h."score" AS "score"
         FROM (${native(hits.sql, hits.parameters)}) h JOIN ${native(passages)} p ON p.rowid = h."rowid"
         WHERE ${native(filter, filterParameters)}
+      `;
+    if (grouping.innerHits !== undefined) {
+      const top = sql.alias();
+      const { text, parameters } = render(sql.sql`
+      WITH ${filtered} AS MATERIALIZED (${hitsOf}),
+      ${top} AS MATERIALIZED (
+        SELECT r.* FROM (${grouping.heads(sql.sql`SELECT * FROM ${filtered}`, sql)}) r
+        ORDER BY r."score" DESC, r."id"
+        LIMIT ${sql.bind(topK)}
       )
+      SELECT x."query", x."score", x."collapse", x."innerHits", p.*
+      FROM (${grouping.innerHits(sql.sql`SELECT * FROM ${filtered}`, sql.sql`SELECT * FROM ${top}`, sql)}) x JOIN ${native(passages)} p ON p."id" = x."id"
+      ORDER BY x."score" DESC, p."id"`);
+      const rows = passageRows(database.prepare(text), 4, parameters, metadata);
+      return {
+        passages:
+          headsWithInnerHits(
+            1,
+            rows.map(
+              ({ cells: [query, score, collapse, innerHits], passage }) => ({
+                query: Number(query),
+                passage,
+                score: Number(score),
+                collapse: JSON.parse(String(collapse)),
+                innerHits,
+                extra: {},
+              }),
+            ),
+          )[0] ?? [],
+        failures: new Map(),
+      };
+    }
+    const { text, parameters } = render(sql.sql`
+      WITH ${filtered} AS MATERIALIZED (${hitsOf})
       SELECT r."score", r."collapse", p.*
       FROM (${grouping.heads(sql.sql`SELECT * FROM ${filtered}`, sql)}) r JOIN ${native(passages)} p ON p."id" = r."id"
       ORDER BY r."score" DESC, p."id"

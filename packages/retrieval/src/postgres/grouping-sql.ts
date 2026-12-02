@@ -48,6 +48,7 @@ export function postgresGroupingSql<M extends Metadata, S extends ScoreScale>(
     id: (row) => column(row, 'id'),
     score: (row): ScoreColumn<S> => column(row, 'score'),
     collapseOf: (row) => column(row, 'collapse'),
+    head: (row) => column(row, 'head'),
     field: (row, name: FieldOf<StoredPassage<M>>) => field(row, name),
     values: (row, name: FieldOf<StoredPassage<M>>) => {
       const passage = alias();
@@ -71,6 +72,10 @@ export function postgresGroupingSql<M extends Metadata, S extends ScoreScale>(
       over === undefined
         ? sql`jsonb_build_object('field', ${bind(name)}, 'values', ${values})::text`
         : sql`jsonb_build_object('field', ${bind(name)}, 'values', ${values}, 'over', (${over})::jsonb)::text`,
+    innerHits: ({ total, hits }) =>
+      hits === undefined
+        ? sql`jsonb_build_object('total', ${total})::text`
+        : sql`jsonb_build_object('total', ${total}, 'hits', coalesce(${hits}, '[]'::jsonb))::text`,
   };
 }
 

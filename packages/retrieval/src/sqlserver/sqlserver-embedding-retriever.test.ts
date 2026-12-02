@@ -10,6 +10,7 @@ import { DimensionMismatchError } from '@zukhruf/vectors';
 import {
   FieldCollapse,
   type Grouping,
+  InnerHits,
   type Metadata,
   ModelMismatchError,
   type QueryType,
@@ -22,8 +23,19 @@ import {
   SqlServerPassageVectors,
   type SqlServerSession,
 } from '../sqlserver.ts';
+import {
+  v00,
+  v05,
+  v06,
+  v08,
+  v10,
+  vm05,
+  vm06,
+  vm08,
+} from '../testing/cosines.ts';
 import { embeddingModel } from '../testing/embedding-model.ts';
 import { ids } from '../testing/ids.ts';
+import { members } from '../testing/members.ts';
 import { RecordingMetadata } from '../testing/recording-metadata.ts';
 import { strings } from '../testing/strings.ts';
 
@@ -2157,6 +2169,12 @@ test(
           WHERE ${first}."rank" = ${sql.bind(1)}
           GROUP BY ${first}."query", ${first}."id"`;
       },
+      members: (hits, sql) => {
+        const hit = sql.alias();
+        return sql.sql`
+          SELECT ${sql.query(hit)} AS "query", FIRST_VALUE(${sql.id(hit)}) OVER (PARTITION BY ${sql.query(hit)}, ${sql.field(hit, 'source')} ORDER BY ${sql.field(hit, 'seq')}) AS "head", ${sql.id(hit)} AS "id", ${sql.score(hit)} AS "score"
+          FROM (${hits}) ${hit}`;
+      },
     };
     const retriever = new SqlServerEmbeddingRetriever({
       search: new ExactSearch(vectorsOver(pool)),
@@ -2211,6 +2229,271 @@ test(
         ['a1', ['A']],
         ['b1', ['B']],
       ],
+    );
+  },
+);
+
+test(
+  'under ExactSearch, InnerHits gives each head the other passages of its group, best first, at most size of them, and the total of them all; a head past topK gives none',
+  { skip: emulation },
+  async () => {
+    // Arrange: A holds a1 and 3 more; B holds b1 and b2.
+    await using database = await server().database();
+    const pool = await database.pool();
+    const vectors = await tagged(pool, [
+      { id: 'a1', source: 'A', vector: v10, tags: null },
+      { id: 'a2', source: 'A', vector: v08, tags: null },
+      { id: 'a3', source: 'A', vector: v06, tags: null },
+      { id: 'a4', source: 'A', vector: v05, tags: null },
+      { id: 'b1', source: 'B', vector: v00, tags: null },
+      { id: 'b2', source: 'B', vector: vm05, tags: null },
+    ]);
+    const retriever = new SqlServerEmbeddingRetriever({
+      search: new ExactSearch(vectors),
+      model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+      grouping: new InnerHits({
+        over: new FieldCollapse({ field: 'source' }),
+        size: 2,
+      }),
+    });
+    const plain = new SqlServerEmbeddingRetriever({
+      search: new ExactSearch(vectors),
+      model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+    });
+
+    // Act
+    const one = (await retriever.retrieve('rotate a key', { topK: 1 }))
+      .passages;
+    const [first] = one;
+    const both = (await retriever.retrieve('rotate a key', { topK: 2 }))
+      .passages;
+
+    // Assert
+    const scores = new Map(
+      (await plain.retrieve('rotate a key', { topK: 100 })).passages.map(
+        ({ passage, score }) => [passage.id, score],
+      ),
+    );
+    const score = (id: string): [string, number | undefined] => [
+      id,
+      scores.get(id),
+    ];
+    assert.deepEqual([first?.passage.id, first?.innerHits.total], ['a1', 3]);
+    assert.deepEqual(members(first), [score('a2'), score('a3')]);
+    assert.deepEqual(first?.innerHits.hits[0]?.passage, {
+      id: 'a2',
+      source: 'A',
+      seq: 0,
+      start: 0,
+      end: 10,
+      text: 'text of a2',
+      metadata: { tags: null },
+    });
+    assert.deepEqual(ids(one), ['a1']);
+    assert.deepEqual(
+      both.map((head) => [
+        head.passage.id,
+        members(head),
+        head.innerHits.total,
+      ]),
+      [
+        ['a1', [score('a2'), score('a3')], 3],
+        ['b1', [score('b2')], 1],
+      ],
+    );
+  },
+);
+
+test(
+  'under ExactSearch, a head that heads several groups of a multi-valued field gets the members of each of them, and none of a group that another passage heads; each query of a batch has its own',
+  { skip: emulation },
+  async () => {
+    // Arrange: for the first query m heads x and y, o heads z; for the second
+    // n heads x, o heads y and z, so m is a member of n and of o.
+    await using database = await server().database();
+    const pool = await database.pool();
+    const vectors = await tagged(pool, [
+      { id: 'm', vector: v10, tags: '["x","y"]' },
+      { id: 'n', vector: v08, tags: '["x"]' },
+      { id: 'o', vector: v06, tags: '["y","z"]' },
+      { id: 'p', vector: v05, tags: '["z"]' },
+      { id: 'q', vector: v00, tags: '["w"]' },
+    ]);
+    const retriever = new SqlServerEmbeddingRetriever({
+      search: new ExactSearch(vectors),
+      model: embeddingModel({ first: [1, 0, 0, 0], second: [0, 1, 0, 0] }),
+      grouping: new InnerHits({
+        over: new FieldCollapse({ field: 'metadata.tags' }),
+      }),
+    });
+
+    // Act
+    const [first, second] = await retriever.retrieveMany(['first', 'second'], {
+      includeVectors: true,
+    });
+
+    // Assert
+    const shape = (
+      heads: typeof first extends { readonly passages: infer H } | undefined
+        ? H
+        : never,
+    ) =>
+      heads.map((head) => [
+        head.passage.id,
+        head.collapse.values,
+        head.innerHits.hits.map(({ passage }) => passage.id),
+        head.innerHits.total,
+      ]);
+    assert.deepEqual(shape(first?.passages ?? []), [
+      ['m', ['x', 'y'], ['n', 'o'], 2],
+      ['o', ['z'], ['p'], 1],
+      ['q', ['w'], [], 0],
+    ]);
+    assert.deepEqual(shape(second?.passages ?? []), [
+      ['q', ['w'], [], 0],
+      ['o', ['y', 'z'], ['p', 'm'], 2],
+      ['n', ['x'], ['m'], 1],
+    ]);
+    assert.deepEqual(first?.passages[0]?.innerHits.hits[0]?.vector, v08);
+  },
+);
+
+test(
+  'under ExactSearch, under a chain, the members of a head come from every level: the passages of each head below that it collapsed, not the passages that share its value',
+  { skip: emulation },
+  async () => {
+    // Arrange: S1 and S2 are of p, so s1a heads S2 too; s2b of S2 is of q,
+    // so it falls under s1a, not under s3a, the head of q.
+    await using database = await server().database();
+    const pool = await database.pool();
+    const vectors = await tagged(pool, [
+      { id: 's1a', source: 'S1', vector: v10, tags: '["p"]' },
+      { id: 's1b', source: 'S1', vector: v06, tags: '["p"]' },
+      { id: 's2a', source: 'S2', vector: v08, tags: '["p"]' },
+      { id: 's2b', source: 'S2', vector: vm05, tags: '["q"]' },
+      { id: 's3a', source: 'S3', vector: v00, tags: '["q"]' },
+    ]);
+    const retriever = new SqlServerEmbeddingRetriever({
+      search: new ExactSearch(vectors),
+      model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+      grouping: new InnerHits({
+        over: new FieldCollapse({
+          field: 'metadata.tags',
+          over: new FieldCollapse({ field: 'source' }),
+        }),
+      }),
+    });
+    const plain = new SqlServerEmbeddingRetriever({
+      search: new ExactSearch(vectors),
+      model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+    });
+
+    // Act
+    const heads = (await retriever.retrieve('rotate a key')).passages;
+
+    // Assert
+    const scores = new Map(
+      (await plain.retrieve('rotate a key', { topK: 100 })).passages.map(
+        ({ passage, score }) => [passage.id, score],
+      ),
+    );
+    const score = (id: string): [string, number | undefined] => [
+      id,
+      scores.get(id),
+    ];
+    assert.deepEqual(
+      heads.map((head) => [
+        head.passage.id,
+        members(head),
+        head.innerHits.total,
+      ]),
+      [
+        ['s1a', [score('s2a'), score('s1b'), score('s2b')], 3],
+        ['s3a', [], 0],
+      ],
+    );
+  },
+);
+
+test(
+  "under ExactSearch, a collapse of the members keeps the best member of each value of its field, none of a value of the head's, and one of the passages without a value; 3 of them are given when the size is absent, and the total counts every member before that collapse, as Elasticsearch and Solr count the group",
+  { skip: emulation },
+  async () => {
+    // Arrange: every passage is of A; a1 heads it with p.
+    await using database = await server().database();
+    const pool = await database.pool();
+    const vectors = await tagged(pool, [
+      { id: 'a1', source: 'A', vector: v10, tags: '["p"]' },
+      { id: 'a2', source: 'A', vector: v08, tags: '["p"]' },
+      { id: 'a3', source: 'A', vector: v06, tags: '["q"]' },
+      { id: 'a4', source: 'A', vector: v05, tags: '["q"]' },
+      { id: 'a5', source: 'A', vector: v00, tags: '["r"]' },
+      { id: 'a6', source: 'A', vector: vm05, tags: null },
+      { id: 'a7', source: 'A', vector: vm06, tags: null },
+      { id: 'a8', source: 'A', vector: vm08, tags: '["s"]' },
+    ]);
+    const retriever = new SqlServerEmbeddingRetriever({
+      search: new ExactSearch(vectors),
+      model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+      grouping: new InnerHits({
+        over: new FieldCollapse({ field: 'source' }),
+        collapse: { field: 'metadata.tags' },
+      }),
+    });
+    const plain = new SqlServerEmbeddingRetriever({
+      search: new ExactSearch(vectors),
+      model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+    });
+
+    // Act
+    const [head] = (await retriever.retrieve('rotate a key')).passages;
+
+    // Assert
+    const scores = new Map(
+      (await plain.retrieve('rotate a key', { topK: 100 })).passages.map(
+        ({ passage, score }) => [passage.id, score],
+      ),
+    );
+    const score = (id: string): [string, number | undefined] => [
+      id,
+      scores.get(id),
+    ];
+    assert.deepEqual(
+      [head?.passage.id, members(head), head?.innerHits.total],
+      ['a1', [score('a3'), score('a5'), score('a6')], 7],
+    );
+  },
+);
+
+test(
+  'under ExactSearch, an InnerHits of size 0 gives each head the total of its members only, with no list of hits, counted before the collapse of the members',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await server().database();
+    const pool = await database.pool();
+    const vectors = await tagged(pool, [
+      { id: 'a1', source: 'A', vector: v10, tags: null },
+      { id: 'a2', source: 'A', vector: v08, tags: '["q"]' },
+      { id: 'a3', source: 'A', vector: v06, tags: '["q"]' },
+    ]);
+    const retriever = new SqlServerEmbeddingRetriever({
+      search: new ExactSearch(vectors),
+      model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+      grouping: new InnerHits({
+        over: new FieldCollapse({ field: 'source' }),
+        size: 0,
+        collapse: { field: 'metadata.tags' },
+      }),
+    });
+
+    // Act
+    const heads = (await retriever.retrieve('rotate a key')).passages;
+
+    // Assert
+    assert.deepEqual(
+      heads.map(({ passage, innerHits }) => [passage.id, innerHits]),
+      [['a1', { total: 2 }]],
     );
   },
 );

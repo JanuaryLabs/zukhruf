@@ -1,5 +1,11 @@
 import { callTopK } from '../count.ts';
-import type { GroupKeys, Grouping, Head, ItemOf } from '../grouping.ts';
+import {
+  type GroupKeys,
+  type Grouping,
+  type Head,
+  type ItemOf,
+  headsWithInnerHits,
+} from '../grouping.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
 import { type QueryType, keywordQueryOf } from '../query-bundle.ts';
 import type { RetrievalResult } from '../retrieval-result.ts';
@@ -149,13 +155,51 @@ export class PgvectorKeywordRetriever<
     const filter = where(dialect, options.filter, parameters);
     const sql = postgresGroupingSql<M, 'additive'>(passages);
     const filtered = sql.alias();
-    const text = render(
-      sql.sql`
-      WITH ${filtered} AS MATERIALIZED (
+    const hitsOf = sql.sql`
         SELECT 0 AS "query", p."id" AS "id", h."score" AS "score"
         FROM (${native(hits.sql)}) h JOIN ${native(passages)} p ON p."id" = h."id"
         WHERE ${native(filter)}
+      `;
+    if (grouping.innerHits !== undefined) {
+      const top = sql.alias();
+      const text = render(
+        sql.sql`
+      WITH ${filtered} AS MATERIALIZED (${hitsOf}),
+      ${top} AS MATERIALIZED (
+        SELECT r.* FROM (${grouping.heads(sql.sql`SELECT * FROM ${filtered}`, sql)}) r
+        ORDER BY r."score" DESC, r."id"::text COLLATE "C"
+        LIMIT ${sql.bind(topK)}
       )
+      SELECT x."query", x."score", x."collapse", x."innerHits", ${native(row)} AS "passage"
+      FROM (${grouping.innerHits(sql.sql`SELECT * FROM ${filtered}`, sql.sql`SELECT * FROM ${top}`, sql)}) x JOIN ${native(passages)} p ON p."id" = x."id"
+      ORDER BY x."score" DESC, p."id"::text COLLATE "C"`,
+        parameters,
+      );
+      options.signal?.throwIfAborted();
+      const rows = await session.query(
+        text,
+        parameters,
+        options.signal === undefined ? {} : { signal: options.signal },
+      );
+      return {
+        passages:
+          headsWithInnerHits(
+            1,
+            rows.map((cells) => ({
+              query: Number(cells['query']),
+              passage: passage(cells['passage'], metadata),
+              score: Number(cells['score']),
+              collapse: JSON.parse(String(cells['collapse'])),
+              innerHits: cells['innerHits'],
+              extra: {},
+            })),
+          )[0] ?? [],
+        failures: new Map(),
+      };
+    }
+    const text = render(
+      sql.sql`
+      WITH ${filtered} AS MATERIALIZED (${hitsOf})
       SELECT r."score", r."collapse", ${native(row)} AS "passage"
       FROM (${grouping.heads(sql.sql`SELECT * FROM ${filtered}`, sql)}) r JOIN ${native(passages)} p ON p."id" = r."id"
       ORDER BY r."score" DESC, p."id"::text COLLATE "C"

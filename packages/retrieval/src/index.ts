@@ -7,7 +7,7 @@ export type { Combination } from './combinations.ts';
 export { ContextWindow } from './context-window.ts';
 export { EmbeddingRerankRetriever } from './embedding-rerank-retriever.ts';
 export type { Filter, FilterFields } from './filter.ts';
-export { FieldCollapse, MaxScore, SumScore } from './grouping.ts';
+export { FieldCollapse, InnerHits, MaxScore, SumScore } from './grouping.ts';
 export type {
   Collapsed,
   FieldCollapseOptions,
@@ -20,7 +20,11 @@ export type {
   GroupingSql,
   GroupingSqlOf,
   Head,
+  InnerHitsOf,
+  InnerHitsOptions,
   ItemOf,
+  LevelKeys,
+  MembersShape,
   ScoreColumn,
   ScoreScale,
 } from './grouping.ts';

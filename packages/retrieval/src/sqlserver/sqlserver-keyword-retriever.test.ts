@@ -6,7 +6,7 @@ import { test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
-import { FieldCollapse, SumScore } from '../index.ts';
+import { FieldCollapse, InnerHits, SumScore } from '../index.ts';
 import {
   ContainsAll,
   ContainsAny,
@@ -2097,5 +2097,59 @@ test(
     assert.deepEqual(none.passages, []);
     assert.deepEqual(ids(one.passages), ['k']);
     assert.equal(ranForNoWords, 0);
+  },
+);
+
+test(
+  'under FreeText and InnerHits a keyword retriever gives each head it gives the other passages of its group, best first, at most size of them, and the total of them all',
+  { skip: emulation },
+  async (t) => {
+    // Arrange: a1..a4 of source A outrank b1 and c1.
+    await using database = await server().database();
+    const pool = await database.pool();
+    await contract(
+      pool,
+      [
+        { id: 'a1', source: 'A', text: 'rotate rotate rotate rotate rotate' },
+        { id: 'a2', source: 'A', text: 'rotate rotate rotate rotate' },
+        { id: 'a3', source: 'A', text: 'rotate rotate rotate' },
+        { id: 'a4', source: 'A', text: 'rotate rotate the key' },
+        { id: 'b1', source: 'B', text: 'rotate the signing key' },
+        { id: 'c1', source: 'C', text: 'rotate the signing key now' },
+      ],
+      t.signal,
+    );
+    const retriever = new SqlServerKeywordRetriever({
+      matching: new FreeText(indexOver(pool)),
+      grouping: new InnerHits({
+        over: new FieldCollapse({ field: 'source' }),
+        size: 2,
+      }),
+    });
+
+    // Act
+    const heads = (await retriever.retrieve('rotate', { topK: 2 })).passages;
+
+    // Assert
+    const ranks = await engineRanks(pool, 'FREETEXTTABLE', 'rotate');
+    assert.ok((ranks.get('a3') ?? 0) > (ranks.get('a4') ?? 0));
+    assert.deepEqual(
+      heads.map(({ passage, innerHits }) => [
+        passage.id,
+        innerHits.hits.map((member) => [member.passage.id, member.score]),
+        innerHits.total,
+      ]),
+      [
+        [
+          'a1',
+          [
+            ['a2', ranks.get('a2')],
+            ['a3', ranks.get('a3')],
+          ],
+          3,
+        ],
+        ['b1', [], 0],
+      ],
+    );
   },
 );
