@@ -1016,6 +1016,54 @@ export const heads = async () => {
   const numbers: readonly number[] | undefined = head?.collapse.values; // TS2322
   return { tags, sources, lang, numbers };
 };
+// Postgres: a keyword retriever takes a sum; an exact search groups
+// similarities, so no sum; HnswSearch walks an index and takes no grouping
+// until its walk can run one (ADR 0028).
+const taggedArticles = new PostgresPassageStore({
+  session,
+  passages: 'tagged_articles',
+  metadata: (columns): Tagged => ({
+    tags: [],
+    lang: typeof columns['lang'] === 'string' ? columns['lang'] : null,
+  }),
+});
+const taggedVectors = new PostgresPassageVectors({
+  store: taggedArticles,
+  table: 'tagged_article_vectors',
+});
+export const summedPostgresWords = new PgvectorKeywordRetriever({
+  matching: new AllWords(
+    new PostgresKeywordIndex({ store: taggedArticles, column: 'search' }),
+  ),
+  grouping: summed,
+});
+export const bestPostgresMeaning = new PgvectorEmbeddingRetriever({
+  search: new PgvectorExactSearch(taggedVectors),
+  model: embeddings,
+  grouping: oneOfSource,
+});
+// prettier-ignore
+export const summedPostgresMeaning = new PgvectorEmbeddingRetriever({ search: new PgvectorExactSearch(taggedVectors), model: embeddings, grouping: summed }); // TS2375
+// prettier-ignore
+export const groupedHnsw = new PgvectorEmbeddingRetriever({ search: new HnswSearch(taggedVectors), model: embeddings, grouping: oneOfSource }); // TS2375
+export const plainHnsw = new PgvectorEmbeddingRetriever({
+  search: new HnswSearch(taggedVectors),
+  model: embeddings,
+});
+export const postgresHeads = async () => {
+  const tags: readonly (string | null)[] | undefined = (
+    await new PgvectorEmbeddingRetriever({
+      search: new PgvectorExactSearch(taggedVectors),
+      model: embeddings,
+      grouping: new FieldCollapse({ field: 'metadata.tags' }),
+    }).retrieve('q')
+  ).passages[0]?.collapse.values;
+  const sources: readonly string[] | undefined = (
+    await summedPostgresWords.retrieve('q')
+  ).passages[0]?.collapse.values;
+  void (await plainHnsw.retrieve('q')).passages[0]?.collapse; // TS2339
+  return { tags, sources };
+};
 export const hostGrouping: Grouping<
   StoredPassage<Tagged>,
   'similarity',

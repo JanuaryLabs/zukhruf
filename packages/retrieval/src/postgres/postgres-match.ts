@@ -1,9 +1,7 @@
 import type { Metadata, StoredPassage } from '../passage.ts';
 import type { KeywordQuery } from '../query-bundle.ts';
 import type { RetrieveOptions } from '../retrieve-options.ts';
-import { where } from '../sql/where.ts';
 import { bind } from './bind.ts';
-import { dialect } from './dialect.ts';
 import {
   type PostgresKeywordIndex,
   type TsvectorIndex,
@@ -27,6 +25,16 @@ export type PostgresHits =
   | 'none';
 
 /**
+ * The trials a match may run before it gives its hits, in the unit that the
+ * retriever's `topK` counts: passages, or the heads of its grouping (ADR
+ * 0028), so a threshold means the same with and without a grouping.
+ */
+export interface PostgresCounts {
+  /** How many units, among the passages that the call's filter selects, hold the tsquery `query`, counted up to `atMost`. */
+  holding(query: string, atMost: number): Promise<number>;
+}
+
+/**
  * Strategy (GoF): one way to match a keyword query in Postgres full-text
  * search and score the passages it finds; `PgvectorKeywordRetriever` holds
  * one, and filters, orders and cuts its hits (ADR 0027, ADR 0028).
@@ -39,10 +47,11 @@ export type PostgresHits =
 export interface PostgresMatch<M extends Metadata> {
   /** The keyword index that the match searches; a match of another engine has another index, so a retriever refuses it. */
   readonly index: PostgresKeywordIndex<M>;
-  /** The passages of the index that match the query, with their scores. A trial that the match needs, such as the counts of `DropMostFrequent` under the call's filter, runs first. */
+  /** The passages of the index that match the query, with their scores. A trial that the match needs, such as the counts of `DropMostFrequent` under the call's filter, runs first, through `counts`. */
   hits(
     query: KeywordQuery,
     options: Omit<RetrieveOptions<StoredPassage<M>>, 'topK'>,
+    counts: PostgresCounts,
   ): Promise<PostgresHits>;
 }
 
@@ -76,7 +85,11 @@ export class AllWords<
  * frequency for the others, which are rarer than every listed one. A term
  * that no passage holds is left out. The score is the number of the terms a
  * passage holds plus `ts_rank(column, OR of the terms, 1 | 32)`, which is in
- * [0, 1), so the terms held order first.
+ * [0, 1), so the terms held order first. Under a grouping the threshold
+ * counts heads, the unit that `topK` counts (ADR 0028): the most frequent
+ * term is dropped while fewer than the threshold of groups match, and such a
+ * count reads every passage that holds the terms, since a group is known only
+ * once all of them are read.
  */
 export class DropMostFrequent<
   M extends Metadata = Metadata,
@@ -88,7 +101,7 @@ export class DropMostFrequent<
   constructor(
     index: PostgresKeywordIndex<M>,
     options: {
-      /** Drop the most frequent term while fewer than this many passages match: 10 when absent. */
+      /** Drop the most frequent term while fewer than this many passages match, or groups under a grouping: 10 when absent. */
       readonly dropTokensThreshold?: number;
     } = {},
   ) {
@@ -100,12 +113,15 @@ export class DropMostFrequent<
   async hits(
     query: KeywordQuery,
     options: Omit<RetrieveOptions<StoredPassage<M>>, 'topK'>,
+    counts: PostgresCounts,
   ): Promise<PostgresHits> {
     const terms = await this.#rarestFirst(query, options.signal);
+    const threshold = Math.ceil(this.#threshold);
     let kept = terms.length;
     while (
       kept > 1 &&
-      (await this.#matched(terms.slice(0, kept), options)) < this.#threshold
+      (await counts.holding(allOf(terms.slice(0, kept)), threshold)) <
+        this.#threshold
     ) {
       kept -= 1;
     }
@@ -237,35 +253,6 @@ export class DropMostFrequent<
       signal === undefined ? {} : { signal },
     );
     return new Map(lexemes.map((lexeme, i) => [lexeme, Number(row?.[i])]));
-  }
-
-  /**
-   * How many passages that the call's filter selects hold every term, counted
-   * to the threshold. The passages are a materialized CTE, which Postgres
-   * plans to read in full, so it never trades the GIN index for a sequential
-   * scan that it expects to stop early: on an AND of lexemes that it judges
-   * common, or that it does not track, such a scan can read the whole table.
-   * The `LIMIT` above the CTE stops the read at the threshold.
-   */
-  async #matched(
-    terms: readonly string[],
-    options: Omit<RetrieveOptions<StoredPassage<M>>, 'topK'>,
-  ): Promise<number> {
-    const { session, passages, column } = this.#index;
-    const parameters: unknown[] = [];
-    const tsquery = bind(parameters, allOf(terms));
-    const filter = where(dialect, options.filter, parameters);
-    const threshold = bind(parameters, Math.ceil(this.#threshold));
-    options.signal?.throwIfAborted();
-    const [row] = await session.query(
-      `
-      WITH "matched" AS MATERIALIZED (
-        SELECT 1 FROM ${passages} p WHERE p.${column} @@ ${tsquery}::tsquery AND ${filter})
-      SELECT count(*)::int AS "matched" FROM (SELECT 1 FROM "matched" LIMIT ${threshold}::int8) s`,
-      parameters,
-      options.signal === undefined ? {} : { signal: options.signal },
-    );
-    return Number(row?.['matched']);
   }
 
   /** The passages that hold every kept term, scored by the terms they hold, then `ts_rank` against the OR of every term. */

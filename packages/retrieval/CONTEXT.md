@@ -195,5 +195,5 @@ How the score of a group comes from the scores of its passages, as an SQL aggreg
 _Avoid_: Score mode, ranking function
 
 **Grouping**:
-The port that turns the hits of a search into heads, as Lucene's Collector keeps the top groups that its Query scored: `Grouping<P, S, K>`, whose `heads` writes SQL only through `GroupingSql`, the typed SQL of one engine, so a value is always a parameter. The package ships `FieldCollapse`; a host writes another. Under a grouping `CommonTermsMatch` counts groups, not passages ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
+The port that turns the hits of a search into heads, as Lucene's Collector keeps the top groups that its Query scored: `Grouping<P, S, K>`, whose `heads` writes SQL only through `GroupingSql`, the typed SQL of one engine, so a value is always a parameter. The package ships `FieldCollapse`; a host writes another. Under a grouping `CommonTermsMatch` and `DropMostFrequent` count groups, not passages ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
 _Avoid_: Collector (Lucene's class), group selector, aggregation
