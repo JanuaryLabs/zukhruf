@@ -1,13 +1,7 @@
 import type { SQLInputValue } from 'node:sqlite';
 
-import type { CheckedRetrieveOptions } from '../count.ts';
-import type { Metadata, StoredPassage } from '../passage.ts';
+import type { Metadata } from '../passage.ts';
 import type { KeywordQuery } from '../query-bundle.ts';
-import type { RetrievalResult } from '../retrieval-result.ts';
-import type { ScoredPassage } from '../scored-passage.ts';
-import { where } from '../sql/where.ts';
-import { dialect } from './dialect.ts';
-import { passageRows } from './passage-rows.ts';
 import {
   type Fts5Index,
   type SqliteKeywordIndex,
@@ -15,20 +9,33 @@ import {
 } from './sqlite-keyword-index.ts';
 
 /**
- * Strategy (GoF): one way to match a keyword query in FTS5 and rank the
- * passages it finds; `SqliteBM25Retriever` holds one and runs the steps
- * around it (ADR 0027). Each follows Elasticsearch's `match` query:
- * `AndMatch` is its `operator: 'and'`, `OrMatch` its `operator: 'or'`, and
- * `CommonTermsMatch` its `cutoff_frequency` (ADR 0018).
+ * The hits of a match (Lucene: the documents that the Scorer of a Query
+ * gives), as one SQLite relation with two columns: `"rowid"`, the key of the
+ * passage that the keyword index joins on (ADR 0004), and `"score"`, higher
+ * is better (ADR 0005). The rows are not ordered and not cut, and the filter
+ * is not applied: the retriever does each (ADR 0028). The `?` placeholders
+ * of `sql` take `parameters` in order. `'none'` when no row can match, so no
+ * statement runs.
+ */
+export type SqliteHits =
+  | {
+      readonly sql: string;
+      readonly parameters: readonly SQLInputValue[];
+    }
+  | 'none';
+
+/**
+ * Strategy (GoF): one way to match a keyword query in FTS5 and score the
+ * passages it finds; `SqliteBM25Retriever` holds one, and filters, orders
+ * and cuts its hits (ADR 0027, ADR 0028). Each follows Elasticsearch's
+ * `match` query: `AndMatch` is its `operator: 'and'`, `OrMatch` its
+ * `operator: 'or'`, and `CommonTermsMatch` its `cutoff_frequency` (ADR 0018).
  */
 export interface SqliteMatch<M extends Metadata> {
   /** The keyword index that the match searches; a match of another engine has another index, so a retriever refuses it. */
   readonly index: SqliteKeywordIndex<M>;
-  /** The passages that match the query and pass the filter, best first, at most `topK`. */
-  retrieve(
-    query: KeywordQuery,
-    options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>;
+  /** The passages of the index that match the query, with their scores. A trial that the match needs, such as the counts of `CommonTermsMatch`, runs first. */
+  hits(query: KeywordQuery): SqliteHits;
 }
 
 /** A passage matches when it holds every term: the implicit operator of FTS5. */
@@ -42,11 +49,8 @@ export class AndMatch<M extends Metadata = Metadata> implements SqliteMatch<M> {
     this.#index = indexOf(index);
   }
 
-  retrieve(
-    query: KeywordQuery,
-    options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>> {
-    return bm25(this.#index, ftsPhrases(termsOf(query)).join(' AND '), options);
+  hits(query: KeywordQuery): SqliteHits {
+    return bm25(this.#index, ftsPhrases(termsOf(query)).join(' AND '));
   }
 }
 
@@ -61,11 +65,8 @@ export class OrMatch<M extends Metadata = Metadata> implements SqliteMatch<M> {
     this.#index = indexOf(index);
   }
 
-  retrieve(
-    query: KeywordQuery,
-    options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>> {
-    return bm25(this.#index, ftsPhrases(termsOf(query)).join(' OR '), options);
+  hits(query: KeywordQuery): SqliteHits {
+    return bm25(this.#index, ftsPhrases(termsOf(query)).join(' OR '));
   }
 }
 
@@ -102,10 +103,7 @@ export class CommonTermsMatch<
     this.#cutoff = cutoffOf(options.cutoffFrequency);
   }
 
-  retrieve(
-    query: KeywordQuery,
-    options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>> {
+  hits(query: KeywordQuery): SqliteHits {
     const { database, index } = this.#index;
     const cutoff =
       this.#cutoff >= 1
@@ -130,16 +128,16 @@ export class CommonTermsMatch<
     const held = ftsPhrases(termsOf(query)).filter(
       (phrase) => countOf(phrase) > 0,
     );
-    if (held.length === 0) return { passages: [], failures: new Map() };
+    if (held.length === 0) return 'none';
     const rare = held.filter((phrase) => countOf(phrase) <= cutoff);
     if (rare.length === 0) {
-      return bm25(this.#index, held.join(' AND '), options);
+      return bm25(this.#index, held.join(' AND '));
     }
     if (rare.length === held.length) {
-      return bm25(this.#index, held.join(' OR '), options);
+      return bm25(this.#index, held.join(' OR '));
     }
     const match = `(${rare.join(' OR ')}) AND (${held.join(' OR ')})`;
-    return bm25(this.#index, match, options);
+    return bm25(this.#index, match);
   }
 }
 
@@ -161,30 +159,12 @@ function cutoffOf(cutoffFrequency: number): number {
 const passageCount = ({ database, index }: Fts5Index<Metadata>): number =>
   Number(database.prepare(`SELECT count(*) AS "n" FROM ${index}`).get()?.['n']);
 
-/** The passages that the FTS5 query `match` finds, best `-bm25()` first. */
-function bm25<M extends Metadata>(
-  { database, passages, index, metadata }: Fts5Index<M>,
-  match: string,
-  options: CheckedRetrieveOptions<StoredPassage<M>>,
-): RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>> {
-  if (match === '') return { passages: [], failures: new Map() };
-  const parameters: SQLInputValue[] = [match];
-  const filter = where(dialect, options.filter, parameters);
-  parameters.push(options.topK);
-  const statement = database.prepare(`
-      SELECT -bm25(${index}) AS "score", p.*
-      FROM ${index} JOIN ${passages} p ON p.rowid = ${index}.rowid
-      WHERE ${index} MATCH ? AND ${filter}
-      ORDER BY bm25(${index}), p."id"
-      LIMIT ?`);
+/** The passages that the FTS5 query `match` finds, with `-bm25()` as their score. */
+function bm25({ index }: Fts5Index<Metadata>, match: string): SqliteHits {
+  if (match === '') return 'none';
   return {
-    passages: passageRows(statement, 1, parameters, metadata).map(
-      ({ cells: [score], passage }) => ({
-        passage,
-        score: Number(score),
-      }),
-    ),
-    failures: new Map(),
+    sql: `SELECT ${index}.rowid AS "rowid", -bm25(${index}) AS "score" FROM ${index} WHERE ${index} MATCH ?`,
+    parameters: [match],
   };
 }
 
