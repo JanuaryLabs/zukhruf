@@ -33,8 +33,8 @@ _Avoid_: Deferred, TaskCompletionSource (the name in .NET), CompletableDeferred 
 _Avoid_: Mutex (the `@zukhruf/mutex` package; its keys can cross processes), critical section, queue
 
 **Semaphore**:
-`Semaphore`. It has a count of permits, and lets at most that many holders hold one at the same time. A caller that finds no free permit waits in the line.
-_Avoid_: Limiter, pool (`@zukhruf/pool` lends workers), throttle (a throttle limits calls in a time)
+`SemaphoreSlim`, a semaphore of one process, as .NET names its light one. It has a count of permits, and lets at most that many holders hold one at the same time. A caller that finds no free permit waits in the line.
+_Avoid_: Limiter, pool (`@zukhruf/pool` lends workers), throttle (a throttle limits calls in a time). A semaphore whose permits cross processes is the `Semaphore` of `@zukhruf/mutex`.
 
 **Permit**:
 The right to go on that a caller holds while it does its work. A dispose of the permit gives it back, and a second dispose gives back nothing. For a lock, the permit is the handle that `acquire` gives.

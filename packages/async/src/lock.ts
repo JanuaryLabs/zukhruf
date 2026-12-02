@@ -1,11 +1,11 @@
-import { type AcquireOptions, Semaphore } from './semaphore.ts';
+import { type AcquireOptions, SemaphoreSlim } from './semaphore-slim.ts';
 
 /**
  * Lets one caller at a time hold it: a semaphore of one permit. Callers that
  * wait get the lock in the order in which they came.
  */
 export class Lock {
-  readonly #semaphore = new Semaphore(1);
+  readonly #semaphore = new SemaphoreSlim(1);
 
   /** Waits in the line for the lock. Dispose the handle to free it: `using held = await lock.acquire(…)`. */
   acquire(options: AcquireOptions): Promise<Disposable> {

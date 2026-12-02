@@ -7,7 +7,7 @@ export { Future } from './future.ts';
 export { Latch } from './latch.ts';
 export { Lock } from './lock.ts';
 export { poll, type PollOptions } from './poll.ts';
-export { type AcquireOptions, Semaphore } from './semaphore.ts';
+export { type AcquireOptions, SemaphoreSlim } from './semaphore-slim.ts';
 export { timeout, type Timeout, type TimeoutOptions } from './timeout.ts';
 export { untilAborted } from './until-aborted.ts';
 export { type Referable, RefCount } from './ref-count.ts';

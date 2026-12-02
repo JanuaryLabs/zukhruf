@@ -4,6 +4,8 @@ Status: Accepted 2026-12-01 by Ezz (backlog #6848), with no code yet. Ezz ruled 
 
 Status 2026-12-01, built: in `src/semaphore/semaphore.ts` (#6848).
 
+Status 2026-12-02: `@zukhruf/async`'s semaphore stays in `@zukhruf/async`, renamed `SemaphoreSlim` (ADR 0038 status), so the consequence below about its users does not happen.
+
 Status 2026-12-01, first: Proposed.
 
 Status 2026-12-01, second: its first main reason was gone. Ezz rejected the consumer below: "test hooks are banned" (his CLAUDE.md, and `zukhruf/no-test-lifecycle-hooks` of `@zukhruf/eslint`, which no test file of this workspace breaks). A runner that adds a `beforeEach` and an `afterEach` around every test is the same hidden lifecycle. So #6828 does not take a permit in hooks, and this decision must be argued again from the leading systems alone before Ezz rules on it.
