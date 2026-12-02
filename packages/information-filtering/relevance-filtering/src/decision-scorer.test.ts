@@ -327,12 +327,13 @@ describe('DecisionScorer', () => {
     assert.deepEqual(scores.ranked(), ['gpu', 'arizona', 'tsmc', 'paint']);
   });
 
-  test('a model that fails stops the other calls: they abort, and the model is asked about no later article', async () => {
+  test('a model that fails stops the other calls: the score fails only once they have aborted, and the model is asked about no later article', async () => {
     const failure = new Error('The decision server is down.');
     const asked: string[] = [];
     const aborted: string[] = [];
     // Fails the first article from a timer, and holds every other call until
-    // its signal aborts, as fetch rejects a pending request.
+    // a while after its signal aborts, as a request settles only once its
+    // abort has reached the socket.
     const failing: Experimental_DecisionModel = {
       specificationVersion: 'v4',
       provider: 'test',
@@ -351,10 +352,11 @@ describe('DecisionScorer', () => {
         return new Promise((_, reject) =>
           abortSignal.addEventListener(
             'abort',
-            () => {
-              aborted.push(text);
-              reject(abortSignal.reason);
-            },
+            () =>
+              setTimeout(() => {
+                aborted.push(text);
+                reject(abortSignal.reason);
+              }, 5),
             { once: true },
           ),
         );
@@ -372,25 +374,28 @@ describe('DecisionScorer', () => {
       ),
       (error) => error === failure,
     );
+    assert.deepEqual(
+      aborted,
+      Array.from({ length: 7 }, (_, n) => `Article ${n + 1}`),
+    );
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     assert.deepEqual(
       asked,
       Array.from({ length: 8 }, (_, n) => `Article ${n}`),
     );
-    assert.deepEqual(aborted, asked.slice(1));
   });
 
   // The stand-in holds each call until its signal aborts, so a scorer that
   // does not pass the stop would wait for ever: the timeout fails it fast.
-  test('a stop while the model answers ends the score with the reason of the signal, aborts the calls that run, and no question starts after the stop', async () => {
+  test('a stop while the model answers ends the score with the reason of the signal only once the calls that run have aborted, and no question starts after the stop', async () => {
     const stop = new AbortController();
     const reason = new Error('The reader stops.');
     const asked: string[] = [];
     const aborted: string[] = [];
-    // Holds each call until its signal aborts, and rejects it then, as fetch
-    // rejects a pending request. The stop comes from a timer while the first
-    // 8 calls run.
+    // Holds each call until a while after its signal aborts, as a request
+    // settles only once its abort has reached the socket. The stop comes from
+    // a timer while the first 8 calls run.
     const stopping: Experimental_DecisionModel = {
       specificationVersion: 'v4',
       provider: 'test',
@@ -405,10 +410,11 @@ describe('DecisionScorer', () => {
         return new Promise((_, reject) =>
           abortSignal.addEventListener(
             'abort',
-            () => {
-              aborted.push(text);
-              reject(abortSignal.reason);
-            },
+            () =>
+              setTimeout(() => {
+                aborted.push(text);
+                reject(abortSignal.reason);
+              }, 5),
             { once: true },
           ),
         );
@@ -427,12 +433,15 @@ describe('DecisionScorer', () => {
       ),
       (error) => error === reason,
     );
+    assert.deepEqual(
+      aborted,
+      Array.from({ length: 8 }, (_, n) => `Article ${n}`),
+    );
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     assert.deepEqual(
       asked,
       Array.from({ length: 8 }, (_, n) => `Article ${n}`),
     );
-    assert.deepEqual(aborted, asked);
   });
 });
