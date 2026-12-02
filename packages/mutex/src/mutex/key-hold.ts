@@ -1,11 +1,8 @@
-import { Latch } from '@zukhruf/async';
+import { Future, Latch } from '@zukhruf/async';
 import type { FencedLease } from '@zukhruf/fencing';
 
 import type { AcquireMode, Outcome } from './acquire-mode.ts';
 import type { Key } from './key.ts';
-
-/** How the run of a hold ended: its task returned and the mutex released the key, or the run failed. */
-type RunEnd = { failed: false } | { failed: true; error: unknown };
 
 /**
  * One grant of a key, held open in the task of `Key.run`. Only the mutex
@@ -14,9 +11,13 @@ type RunEnd = { failed: false } | { failed: true; error: unknown };
 export class KeyHold {
   readonly lease: FencedLease;
   readonly #released: Latch;
-  readonly #ran: Latch<RunEnd>;
+  readonly #ran: Future<unknown>;
 
-  private constructor(lease: FencedLease, released: Latch, ran: Latch<RunEnd>) {
+  private constructor(
+    lease: FencedLease,
+    released: Latch,
+    ran: Future<unknown>,
+  ) {
     this.lease = lease;
     this.#released = released;
     this.#ran = ran;
@@ -44,22 +45,19 @@ export class KeyHold {
   ): Promise<KeyHold | undefined> {
     const granted = new Latch<FencedLease>();
     const released = new Latch();
-    const ran = new Latch<RunEnd>();
-    const run = key.run(
-      async (lease) => {
-        granted.open(lease);
-        await released.wait();
-      },
-      { mode, signal },
-    );
-    run.then(
-      () => ran.open({ failed: false }),
-      (error: unknown) => ran.open({ failed: true, error }),
+    const ran = Future.run(() =>
+      key.run(
+        async (lease) => {
+          granted.open(lease);
+          await released.wait();
+        },
+        { mode, signal },
+      ),
     );
     // The task waits for `released`, so the run ends first only when the mode gave up or the acquire failed.
     const lease = await Promise.race([
       granted.wait(),
-      run.then(() => undefined),
+      ran.wait().then(() => undefined),
     ]);
     return lease === undefined ? undefined : new KeyHold(lease, released, ran);
   }
@@ -82,7 +80,10 @@ export class KeyHold {
    */
   async end(): Promise<void> {
     this.#released.open();
-    const end = await this.#ran.wait();
-    if (end.failed && end.error !== this.lease.signal.reason) throw end.error;
+    try {
+      await this.#ran.wait();
+    } catch (error) {
+      if (error !== this.lease.signal.reason) throw error;
+    }
   }
 }
