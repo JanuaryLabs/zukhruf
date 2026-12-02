@@ -1587,12 +1587,12 @@ class SqliteKeywordIndex<M extends Metadata = Metadata> {
     readonly table: string; // the FTS5 table, in the database of the store
   });
 }
+type SqliteHits =
+  | { readonly sql: string; readonly parameters: readonly SQLInputValue[] } // columns "rowid" and "score"; not ordered, cut or filtered
+  | 'none'; // no row can match, so no statement runs
 interface SqliteMatch<M extends Metadata> {
   readonly index: SqliteKeywordIndex<M>; // the index it searches; a match of another engine does not fit
-  retrieve(
-    query: KeywordQuery,
-    options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>; // best first
+  hits(query: KeywordQuery): SqliteHits; // the retriever filters, orders and cuts them
 }
 class AndMatch<M extends Metadata = Metadata> implements SqliteMatch<M> {
   constructor(index: SqliteKeywordIndex<M>); // every term

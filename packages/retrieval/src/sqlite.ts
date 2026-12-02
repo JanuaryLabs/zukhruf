@@ -5,6 +5,7 @@ export {
   AndMatch,
   CommonTermsMatch,
   OrMatch,
+  type SqliteHits,
   type SqliteMatch,
 } from './sqlite/sqlite-match.ts';
 export { SqlitePassageStore } from './sqlite/sqlite-passage-store.ts';

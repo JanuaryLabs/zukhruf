@@ -743,7 +743,7 @@ export const sqliteGivenPostgres = new AndMatch(articlesIndex); // TS2345
 export const postgresGivenSqlServer = new AllWords(documentsIndex); // TS2345
 export const sqlServerGivenSqlite = new FreeText(labelsIndex); // TS2345
 export const sqliteGivenPostgresMatch = new SqliteBM25Retriever({
-  matching: new AllWords(articlesIndex), // TS2322
+  matching: new AllWords(articlesIndex), // TS2741
 });
 // A match names the keyword index it searches, and an index of another engine
 // is another class, so the Postgres and SQL Server matches, alike in their
