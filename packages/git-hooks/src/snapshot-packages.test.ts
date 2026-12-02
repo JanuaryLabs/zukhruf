@@ -115,20 +115,23 @@ async function npmRepository(top: string) {
   return { ...repo, tarball, install, npm };
 }
 
-// A project in `tool`, outside the workspaces of the root, with its own
-// package.json and package-lock.json that install probe-dep 2.0.0, installed
-// in the repo as its own install target does it.
-async function nestedProject(repo: Awaited<ReturnType<typeof npmRepository>>) {
-  await mkdir(join(repo.root, 'tool'));
+// A project in `project` (`tool` by default), outside the workspaces of the
+// root, with its own package.json and package-lock.json that install
+// probe-dep 2.0.0, installed in the repo as its own install target does it.
+async function nestedProject(
+  repo: Awaited<ReturnType<typeof npmRepository>>,
+  project = 'tool',
+) {
+  await mkdir(join(repo.root, project));
   await repo.write(
-    'tool/package.json',
+    `${project}/package.json`,
     `${JSON.stringify({
-      name: 'tool',
+      name: project,
       private: true,
       dependencies: { 'probe-dep': repo.tarball.probe2 },
     })}\n`,
   );
-  await repo.npm(join(repo.root, 'tool'), 'install', '--ignore-scripts');
+  await repo.npm(join(repo.root, project), 'install', '--ignore-scripts');
 }
 
 test('a project with its own lockfile outside the workspaces, whose installed packages match it, resolves the packages of its own install in the snapshot, and the root resolves its own', async () => {
@@ -182,6 +185,55 @@ test('a project with its own lockfile outside the workspaces, with no installed 
   );
   assert.doesNotMatch(result.stderr, installing);
   assert.deepEqual(shown(result.stderr).from, { '.': '1.0.0', tool: '2.0.0' });
+});
+
+test('a commit whose root lockfile and two nested lockfiles all have no installed packages installs all three, and the next commit, with the same lockfiles, uses the three installs again (#7018)', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await npmRepository(folder.path);
+  await repo.install({ 'probe-dep': repo.tarball.probe1 });
+  await nestedProject(repo, 'tool');
+  await nestedProject(repo, 'tool2');
+  await repo.git(
+    'add',
+    '.gitignore',
+    'package.json',
+    'package-lock.json',
+    'tool/package.json',
+    'tool/package-lock.json',
+    'tool2/package.json',
+    'tool2/package-lock.json',
+  );
+  for (const project of ['.', 'tool', 'tool2'])
+    await rm(join(repo.root, project, 'node_modules'), { recursive: true });
+  const first = await repo.commit('three lockfiles');
+  assert.equal(first.code, 0, first.stderr);
+  await repo.write('notes.txt', 'notes\n');
+  await repo.git('add', 'notes.txt');
+
+  // Act
+  const second = await repo.commit('notes');
+
+  // Assert
+  assert.match(first.stderr, installing);
+  for (const project of ['tool', 'tool2'])
+    assert.match(
+      first.stderr,
+      new RegExp(
+        `^packages\\s+the staged commit: the installed packages differ from ${project}/package-lock\\.json; installing it`,
+        'm',
+      ),
+    );
+  assert.equal(second.code, 0, second.stderr);
+  assert.doesNotMatch(
+    second.stderr,
+    /installing/,
+    'Each lockfile keeps its install',
+  );
+  assert.deepEqual(shown(second.stderr).from, {
+    '.': '1.0.0',
+    tool: '2.0.0',
+  });
 });
 
 test('a workspace of the root with a lockfile of its own gets no install of that lockfile: it resolves the packages of the root install', async () => {

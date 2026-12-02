@@ -275,6 +275,7 @@ export class Snapshots implements AsyncDisposable {
       );
       installed = await installFor(
         state,
+        project,
         snapshot,
         this.toolEnvironment,
         () =>

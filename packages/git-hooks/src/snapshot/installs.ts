@@ -19,7 +19,8 @@ import { Command, ExitError } from '@zukhruf/process';
 import { Lockfile } from '../npm/lockfile.ts';
 import { workspaceFolders } from './workspaces.ts';
 
-// The installs that the hook keeps: the ones that it used last.
+// The installs that the hook keeps of each lockfile: the ones that it used
+// last.
 const kept = 2;
 // Written last, so a folder without it is an install that did not end.
 const marker = 'installed';
@@ -38,20 +39,29 @@ export function leaseInstall(folder: string, clock: Clock): AsyncDisposable {
   return { [Symbol.asyncDispose]: () => presence.remove({ clock }) };
 }
 
-// An install of the lockfile of the snapshot in a folder of the state folder,
-// named by the hash of the lockfile and the .npmrc. A second snapshot with the
-// same two files uses the same install, with the linked folders of the
-// snapshot. `installing` runs before a new install, because a full install
+// An install of the lockfile of `snapshot`, the folder of `project` in the
+// clone, in a folder of the state folder named by the hash of the lockfile and
+// the .npmrc. The folder of a nested project's install starts with a hash of
+// its path and a `-`, so the prune keeps the newest installs of each lockfile:
+// a commit whose root and nested lockfiles all drift does not delete the
+// installs of the others. The root's install has no prefix. A second snapshot
+// with the same two files uses the same install, with the linked folders of
+// the snapshot. `installing` runs before a new install, because a full install
 // takes some time. npm gets `environment`: the tool environment.
 export async function installFor(
   state: string,
+  project: string,
   snapshot: string,
   environment: NodeJS.ProcessEnv,
   installing: () => void,
   clock: { readonly Date: { now(): number } },
 ): Promise<string> {
   const installs = join(state, 'installs');
-  const folder = join(installs, (await installKey(snapshot)).slice(0, 16));
+  const name = (await installKey(snapshot)).slice(0, 16);
+  const folder = join(
+    installs,
+    project === '' ? name : `${hash('sha256', project).slice(0, 8)}-${name}`,
+  );
   if (existsSync(join(folder, marker))) {
     const now = new Date(clock.Date.now());
     await utimes(join(folder, marker), now, now);
@@ -175,6 +185,9 @@ async function npm(
     });
 }
 
+// Keeps the `kept` installs of each lockfile that the hook used last, and the
+// leased ones. The part of a name before `-` names the lockfile, and a name
+// without `-` is the root's.
 async function prune(installs: string): Promise<void> {
   const used = await Promise.all(
     // Only folders are installs: a stray file such as the .DS_Store of
@@ -193,9 +206,13 @@ async function prune(installs: string): Promise<void> {
       })),
   );
   used.sort((left, right) => right.at - left.at);
-  for (const [index, { name, at }] of used.entries())
-    if ((index >= kept || at < 0) && !(await isLeased(join(installs, name))))
-      await rm(join(installs, name), { recursive: true, force: true });
+  const lockfiles = Map.groupBy(used, ({ name }) =>
+    name.includes('-') ? name.slice(0, name.indexOf('-')) : '',
+  );
+  for (const group of lockfiles.values())
+    for (const [index, { name, at }] of group.entries())
+      if ((index >= kept || at < 0) && !(await isLeased(join(installs, name))))
+        await rm(join(installs, name), { recursive: true, force: true });
 }
 
 // Whether a live snapshot links to the install. A check of a lease that this

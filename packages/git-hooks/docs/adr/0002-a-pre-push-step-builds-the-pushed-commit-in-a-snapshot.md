@@ -56,3 +56,5 @@ A probe on deepagents (nx 23.2.1, npm workspaces) on 2026-10-26 proved the mecha
 - An extra package that a peer installed but did not commit causes a full install at the next push.
 - `Step` has a type parameter. Each pre-commit step is a `Step<Commit>`.
 - On Windows, the snapshot uses junctions for links to folders and copies files, so it needs no administrator rights. The proof on Windows is not done yet. zukhruf #2753 tracks it, as for the other packages.
+
+Amended 2026-12-02 (#7013, #7018): a snapshot with packages also links or installs the lockfile of each project outside the workspaces that has its own tracked package-lock.json, by the same drift rule. The hook now keeps the two installs that it used last for each lockfile, not two in total: a root install keeps its hash as its folder name, and a project install is named by a short hash of the project path, a dash, and the lockfile hash.
