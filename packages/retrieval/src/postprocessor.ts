@@ -18,15 +18,6 @@ export interface Postprocessor<
   in out P extends Passage = Passage,
   in out I extends RankedPassage<P> = RankedPassage<P>,
 > {
-  /**
-   * The most items it gives, a cap it declares, as Elasticsearch's
-   * `diversify` retriever has a `size` beside its `rank_window_size`:
-   * `MaximalMarginalRelevance` declares its `topK`. A postprocessor that
-   * drops by its data, such as `Collapse`, declares none. A
-   * `PostprocessingRetriever` expects at least the smaller of the call's
-   * `topK` and every declared one from a full window (ADR 0028).
-   */
-  readonly topK?: number;
   readonly postprocess: (
     passages: readonly I[],
     query: string,

@@ -49,10 +49,12 @@ type Arguments<P extends Passage, F extends string> = [P] extends [
  * from sources where only some passages carry the field keeps every
  * passage without it (ADR 0025).
  *
- * It drops by its data, so it declares no `topK`: in a
- * `PostprocessingRetriever` whose retriever filled the rank window, a
- * Collapse that leaves fewer passages than the call's `topK` rejects the call
- * with a `RankWindowTooSmallError` (ADR 0028).
+ * In a `PostprocessingRetriever` it runs on the rank window, so a window
+ * that one value fills leaves fewer passages than the call's `topK`, and the
+ * call gives that short list, as OpenSearch's collapse processor gives fewer
+ * than `size` hits. A wider `rankWindowSize` reads past them, as OpenSearch's
+ * `oversample` does; for N groups of stored passages, collapse in the engine
+ * retriever, which counts groups in its SQL (ADR 0028).
  *
  * A Collapse is a `Postprocessor<P>` for every passage type that has its
  * field, but it declares no `implements`: TypeScript defers the check of `F`

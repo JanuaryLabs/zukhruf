@@ -31,7 +31,6 @@ export { PostprocessingRetriever } from './postprocessing-retriever.ts';
 export type { Postprocessor } from './postprocessor.ts';
 export type { KeywordQuery, QueryBundle, QueryType } from './query-bundle.ts';
 export { RankFusion } from './rank-fusion.ts';
-export { RankWindowTooSmallError } from './rank-window-too-small-error.ts';
 export type { RankedPassage } from './ranked-passage.ts';
 export { RerankRetriever } from './rerank-retriever.ts';
 export type { RetrievalResult } from './retrieval-result.ts';

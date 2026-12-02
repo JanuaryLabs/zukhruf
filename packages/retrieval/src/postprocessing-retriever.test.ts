@@ -22,7 +22,6 @@ import {
   type ScoredPassage,
   type StoredPassage,
 } from './index.ts';
-import { RankWindowTooSmallError } from './rank-window-too-small-error.ts';
 import { SqliteEmbeddingRetriever, SqlitePassageStore } from './sqlite.ts';
 import { embeddingModel } from './testing/embedding-model.ts';
 import { LiveRetriever } from './testing/live-retriever.ts';
@@ -475,8 +474,8 @@ test('an abort while a postprocessor runs stops the list there: the postprocesso
   assert.deepEqual(later, []);
 });
 
-// A host's search over an index that ranks these passages, best first, with
-// the vector [1, 0] each: it gives the first topK, as an engine does.
+// A host's search over an index that ranks these passages, best first: it
+// gives the first topK, as an engine does.
 const ranked = (
   passages: readonly (readonly [id: string, source: string])[],
 ): Retriever<string, StoredPassage, ScoredPassage<StoredPassage>> => ({
@@ -497,141 +496,48 @@ const ranked = (
           metadata: {},
         },
         score: 1 / (index + 1),
-        ...(options.includeVectors === true ? { vector: [1, 0] } : {}),
       })),
     failures: new Map<string, RetrieverUnavailableError>(),
   }),
 });
 
-// Source A owns the four best passages; B and C one each.
-const skewed = [
-  ['a1', 'A'],
-  ['a2', 'A'],
-  ['a3', 'A'],
-  ['a4', 'A'],
-  ['b1', 'B'],
-  ['c1', 'C'],
-] as const;
-
-void test.each(
-  [
-    ['a rankWindowSize of 3', 3],
-    ['no rankWindowSize, so the window is the topK of the call', undefined],
-  ] as const,
-  ([name, rankWindowSize]) =>
-    test(`with ${name}, a Collapse that leaves fewer than the topK of a window the retriever filled rejects with RankWindowTooSmallError, since more sources can lie past the window (#6863)`, async () => {
-      // Arrange
-      const retriever = ranked(skewed);
-      const collapsed = new PostprocessingRetriever(
-        rankWindowSize === undefined
-          ? { retriever, postprocessors: [new Collapse()] }
-          : { retriever, postprocessors: [new Collapse()], rankWindowSize },
-      );
-
-      // Act
-      const call = collapsed.retrieve('rotate a key', { topK: 3 });
-
-      // Assert: the window holds a1, a2, a3, one source; b1 and c1 lie past it.
-      await assert.rejects(call, (error) => {
-        assert.ok(error instanceof RankWindowTooSmallError);
-        assert.deepEqual(
-          {
-            topK: error.topK,
-            rankWindowSize: error.rankWindowSize,
-            kept: error.kept,
-          },
-          { topK: 3, rankWindowSize: 3, kept: 1 },
-        );
-        assert.match(error.message, /give a larger rankWindowSize/);
-        return true;
-      });
-    }),
-);
-
-test('a Collapse over a rank window that reaches past the skew gives the topK of the call, one passage of each source', async () => {
-  // Arrange
-  const collapsed = new PostprocessingRetriever({
-    retriever: ranked(skewed),
-    postprocessors: [new Collapse()],
-    rankWindowSize: 6,
-  });
-
-  // Act
-  const results = (await collapsed.retrieve('rotate a key', { topK: 3 }))
-    .passages;
-
-  // Assert
-  assert.deepEqual(
-    results.map(({ passage }) => [passage.id, passage.source]),
-    [
-      ['a1', 'A'],
-      ['b1', 'B'],
-      ['c1', 'C'],
-    ],
-  );
-});
-
-test('when the retriever gives fewer passages than the window, the index holds no more, so a Collapse that leaves fewer than the topK gives that short list with no error', async () => {
-  // Arrange: the index holds four passages, for a window of 6.
-  const collapsed = new PostprocessingRetriever({
-    retriever: ranked([
-      ['a1', 'A'],
-      ['a2', 'A'],
-      ['a3', 'A'],
-      ['b1', 'B'],
-    ]),
-    postprocessors: [new Collapse()],
-    rankWindowSize: 6,
-  });
-
-  // Act
-  const results = (await collapsed.retrieve('rotate a key', { topK: 3 }))
-    .passages;
-
-  // Assert
-  assert.deepEqual(
-    results.map(({ passage }) => passage.id),
-    ['a1', 'b1'],
-  );
-});
-
 void test.each(
   [
     [
-      'MaximalMarginalRelevance',
-      (): Postprocessor<StoredPassage, ScoredPassage<StoredPassage>> =>
-        new MaximalMarginalRelevance({
-          model: embeddingModel({ 'rotate a key': [1, 0] }),
-          topK: 2,
-        }),
+      '3, which holds a1, a2 and a3 of source A only, gives a1 alone',
+      3,
+      ['a1'],
     ],
     [
-      'a host postprocessor',
-      (): Postprocessor<StoredPassage, ScoredPassage<StoredPassage>> => ({
-        topK: 2,
-        postprocess: async (passages) => passages.slice(0, 2),
-      }),
+      '6, which reaches past the skew to b1 and c1, gives the topK',
+      6,
+      ['a1', 'b1', 'c1'],
     ],
   ] as const,
-  ([name, cap]) =>
-    test(`${name} that declares a topK of 2 caps the call: a topK of 5 over a full window gives its 2 passages with no error`, async () => {
-      // Arrange: no rankWindowSize, so the window is the topK 5, and the
-      // index of 6 fills it.
-      const capped = new PostprocessingRetriever({
-        retriever: ranked(skewed),
-        postprocessors: [cap()],
+  ([name, rankWindowSize, expected]) =>
+    test(`a Collapse over a window the retriever filled gives what the window holds, with no error: a rankWindowSize of ${name} (#6863)`, async () => {
+      // Arrange: source A owns the four best passages; B and C one each.
+      const collapsed = new PostprocessingRetriever({
+        retriever: ranked([
+          ['a1', 'A'],
+          ['a2', 'A'],
+          ['a3', 'A'],
+          ['a4', 'A'],
+          ['b1', 'B'],
+          ['c1', 'C'],
+        ]),
+        postprocessors: [new Collapse()],
+        rankWindowSize,
       });
 
       // Act
-      const results = (
-        await capped.retrieve('rotate a key', { topK: 5, includeVectors: true })
-      ).passages;
+      const results = (await collapsed.retrieve('rotate a key', { topK: 3 }))
+        .passages;
 
-      // Assert: every vector is the query's, so each pick after the first
-      // ties and goes to the first left in the list.
+      // Assert
       assert.deepEqual(
         results.map(({ passage }) => passage.id),
-        ['a1', 'a2'],
+        expected,
       );
     }),
 );
