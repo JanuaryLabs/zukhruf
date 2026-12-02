@@ -302,7 +302,7 @@ The workspace root is the nearest folder with an `nx.json`, a `pnpm-workspace.ya
 - a package that npm nests under one workspace package instead of hoisting it;
 - an `npm:` alias, whose version in the graph is the alias.
 
-The fix writes the installed version. The rule does not check a range that is not a semver range (`file:`, `workspace:`, `catalog:`, an `npm:` alias, a dist-tag), a package that is not installed, or a package in `ignoredDependencies`. `checkVersionMismatches: false` turns the check off.
+The fix writes the installed version. An alias spec `npm:<name>@<range>` is checked by its range, and its fix keeps the alias (`npm:left-pad@1.3.0`). The rule does not check a spec that names no semver range (`file:`, `workspace:`, `catalog:`, a dist-tag, an alias with no range), a package that is not installed, or a package in `ignoredDependencies`. `checkVersionMismatches: false` turns the check off.
 
 ## React
 

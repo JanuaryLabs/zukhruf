@@ -33,3 +33,5 @@ So the project had to keep stale ranges to pass. `withInstalledAliasVersions` al
 - A lint before `npm install` checks no versions, because Node finds no package.
 
 Amended 2026-12-02 (#7013): the last consequence holds only when no `node_modules` above the project has the package. Before a project with its own lockfile runs its own install, Node walks up to the root `node_modules` and checks the range against the root's copy. So a lint of such a project runs after its install: agent-plugin's `automations:lint` depends on its `install` target, and `@zukhruf/git-hooks` installs each lockfile of the commit in the snapshot where its `dependencies` step lints.
+
+Amended 2026-12-02 (#3757, Ezz gave the go): an alias spec `npm:<name>@<range>` is no longer skipped. The rule checks its range against the installed version, and the fix keeps the alias (`npm:left-pad@1.3.0`). An alias with no range is still not checked. Before, a stale alias range such as `npm:typescript@7.1.0-beta` with 7.2.0 installed passed.

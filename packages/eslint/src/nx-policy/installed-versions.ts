@@ -22,9 +22,11 @@ const DEPENDENCY =
  * (whose graph version is the alias) all install another version, so Nx
  * reported correct ranges and passed stale ones. Here each declared
  * dependency's range must hold the version of the package.json that Node
- * resolves from the linted manifest, and the fix writes that version. A range
- * that is not a semver range (`file:`, `workspace:`, `catalog:`, an alias, a
- * dist-tag) and a package that is not installed are not checked.
+ * resolves from the linted manifest, and the fix writes that version. An
+ * `npm:<name>@<range>` alias is checked by its range, and its fix keeps the
+ * alias. A spec that names no semver range (`file:`, `workspace:`, `catalog:`,
+ * a dist-tag, an alias with no range) and a package that is not installed are
+ * not checked.
  */
 export function withInstalledVersions(rule: Rule.RuleModule): Rule.RuleModule {
   return {
@@ -74,21 +76,45 @@ function checkInstalledVersion(
   const { key, value } = node;
   if (!isType(key, 'JSONLiteral') || !isType(value, 'JSONLiteral')) return;
   const packageName = key['value'];
-  const range = value['value'];
-  if (typeof packageName !== 'string' || typeof range !== 'string') return;
-  if (ignored.has(packageName) || validRange(range) === null) return;
+  const spec = value['value'];
+  if (typeof packageName !== 'string' || typeof spec !== 'string') return;
+  const asked = askedRange(spec);
+  if (ignored.has(packageName) || asked === undefined) return;
   const installed = installedVersion(packageName, context.physicalFilename);
   if (
     installed === undefined ||
-    satisfies(installed, range, { includePrerelease: true })
+    satisfies(installed, asked.range, { includePrerelease: true })
   )
     return;
   context.report({
     node,
     messageId: 'versionMismatch',
     data: { packageName, version: installed },
-    fix: (fixer) => fixer.replaceText(node, `"${packageName}": "${installed}"`),
+    fix: (fixer) =>
+      fixer.replaceText(node, `"${packageName}": "${asked.spec(installed)}"`),
   });
+}
+
+const ALIAS = /^npm:((?:@[^/@]+\/)?[^@]+)@(.+)$/;
+
+/**
+ * The semver range that a declared spec asks for, and the spec that asks for
+ * exactly `version` in the same form: `npm:<name>@<range>` keeps its alias.
+ * None for a spec that names no semver range (`file:`, `workspace:`,
+ * `catalog:`, a dist-tag, an alias with no range).
+ */
+function askedRange(
+  spec: string,
+): { range: string; spec: (version: string) => string } | undefined {
+  const alias = ALIAS.exec(spec);
+  const name = alias?.[1];
+  const range = alias?.[2] ?? spec;
+  if (validRange(range) === null) return undefined;
+  return {
+    range,
+    spec: (version) =>
+      name === undefined ? version : `npm:${name}@${version}`,
+  };
 }
 
 /** The version Node loads for `packageName` from `manifest`; none when it is not installed. */
