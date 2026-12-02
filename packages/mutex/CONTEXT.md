@@ -121,7 +121,7 @@ The row of a key in the table of `SqlServerStore`: the holder ID of the grant, t
 _Avoid_: Lock row, application lock
 
 **Lease duration**:
-The longest silence that the others accept from a holder or a process before it loses what it holds. For `SqlServerStore`, the time since the last renewal of a lease row, on the server's clock; it is longer than two heartbeat intervals, so the holder stops first. For `SocketStore`, the silence after which a follower ends a leader, or a new leader ends the recovery of a session (ADR 0033).
+The longest silence that the others accept from a holder or a process before it loses what it holds. For `SqlServerStore`, the time since the last renewal of a lease row, on the server's clock; the holder counts it from the send of that renewal, which is earlier, so the holder stops first. For `SocketStore`, the silence after which a follower ends a leader, or a new leader ends the recovery of a session (ADR 0033).
 _Avoid_: TTL, timeout
 
 **Claim**:

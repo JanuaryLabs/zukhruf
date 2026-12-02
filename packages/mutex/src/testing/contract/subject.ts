@@ -96,6 +96,13 @@ export interface Partitioned extends AsyncDisposable {
 export interface Partitionable {
   /** The heartbeat interval of each store that `partitionable` opens. */
   readonly heartbeatInterval: number;
+  /**
+   * Milliseconds after the grant at which a holder that hears nothing more
+   * from its server loses its lease: two heartbeat intervals for a store
+   * whose lock lives on its session or its claim, the lease duration for a
+   * store whose lease ends on the server's clock.
+   */
+  readonly lostAfter: number;
   /** A store over `location` that reaches its server through a proxy and beats on `clock`. */
   partitionable(location: string, clock: Clock): Promise<Partitioned>;
 }

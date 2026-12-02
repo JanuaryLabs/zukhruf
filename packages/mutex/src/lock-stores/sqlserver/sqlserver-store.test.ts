@@ -140,7 +140,7 @@ test('the store refuses a lease duration that is not larger than two heartbeat i
   const aboveTwo = () =>
     new SqlServerStore({ ...options, leaseDuration: 1_001 });
 
-  // Assert: a holder must stop before another store can take its key.
+  // Assert: a renewal must have more than one interval to answer.
   assert.throws(atTwo, RangeError);
   assert.doesNotThrow(aboveTwo);
 });
@@ -354,4 +354,74 @@ test('a holder whose first session comes later than two heartbeat intervals keep
   } finally {
     session.close();
   }
+});
+
+test('a holder whose renewals take longer than one heartbeat interval keeps its lease, as a renewal may take until the lease ends (#5973)', async (t) => {
+  // Arrange: one warm session that close() gives back, as a pool's; each
+  // connect after the grant's waits one and a half intervals, as a renewal
+  // over a slow link.
+  await using fixture = await sqlServerFixture(process.env);
+  const session = await sqlServerSession(serverAt(fixture.location));
+  try {
+    const pooled: SqlServerSession = {
+      query: (text, parameters) => session.query(text, parameters),
+      on: () => undefined,
+      close: () => {},
+    };
+    const interval = 500;
+    let connects = 0;
+    const store = sqlServerStoreOn(
+      async () => {
+        if (connects++ > 0) await delay(1.5 * interval);
+        return pooled;
+      },
+      {
+        heartbeatInterval: interval,
+        leaseDuration: 4 * interval,
+        clock: globalThis,
+      },
+    );
+
+    // Act: the holder renews twice.
+    await using held = await store.acquire(uniqueKey(), { signal: t.signal });
+    await delay(5 * interval);
+
+    // Assert
+    assert.equal(held.signal.aborted, false, String(held.signal.reason));
+  } finally {
+    session.close();
+  }
+});
+
+test('a holder whose heartbeat wakes after its lease ended sends no renewal, and loses its lease', async (t) => {
+  // Arrange: the heartbeat runs on a clock that the test moves past the
+  // whole lease at once, as an event loop that woke late.
+  await using fixture = await sqlServerFixture(process.env);
+  const server = serverAt(fixture.location);
+  const clock = createClock();
+  let connects = 0;
+  const store = sqlServerStoreOn(
+    () => {
+      connects += 1;
+      return sqlServerSession(server);
+    },
+    { heartbeatInterval, leaseDuration, clock },
+  );
+  await using held = await store.acquire(uniqueKey());
+  const beforeTheWake = connects;
+
+  // Act
+  clock.jump(leaseDuration + heartbeatInterval);
+
+  // Assert: the heartbeat either sends a renewal or gives up.
+  await waitFor(
+    () => assert.ok(held.signal.aborted || connects !== beforeTheWake),
+    { signal: t.signal },
+  );
+  assert.ok(held.signal.reason instanceof LeaseLostError);
+  assert.equal(
+    connects,
+    beforeTheWake,
+    'A renewal after the lease ended must not go to the server, where it would renew a lease that its holder gave up',
+  );
 });

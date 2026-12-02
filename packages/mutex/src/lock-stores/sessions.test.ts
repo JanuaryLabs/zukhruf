@@ -38,13 +38,13 @@ function holderQueryFailed(error: unknown) {
   return `the holder query failed: ${Error.isError(error) ? error.message : String(error)}`;
 }
 
-/** A store that beats a heartbeat: a held key survives one silent interval and is lost at two. */
+/** A store that beats a heartbeat: a held key survives a silent server until the store's limit, and is lost at it. */
 function leaseLoss<H extends Host>(
   store: Subject<H>,
   partitionable: Partitionable,
 ): void {
   describe(`Lease loss with ${store.name}`, () => {
-    test('a held key is still held one heartbeat interval after the server stops answering, and lost at two, on the clock of the store', async (t) => {
+    test('a held key is still held while the server stops answering until just before the limit of the store, and lost at the limit, on the clock of the store', async (t) => {
       // Arrange: the store reaches the server through a proxy, and holds a key.
       await using fixture = await store.fixture(process.env);
       const clock = createClock();
@@ -73,19 +73,22 @@ function leaseLoss<H extends Host>(
       await waitFor(() => assert.equal(clock.countTimers(), 1), {
         signal: t.signal,
       });
-      const heldAfterOne = !lease.aborted;
-      await clock.tickAsync(partitionable.heartbeatInterval);
+      await clock.tickAsync(
+        partitionable.lostAfter - partitionable.heartbeatInterval - 1,
+      );
+      const heldBeforeTheLimit = !lease.aborted;
+      await clock.tickAsync(1);
 
       // Assert
       assert.equal(
-        heldAfterOne,
+        heldBeforeTheLimit,
         true,
-        'The heartbeat must wait for its answer',
+        'The heartbeat must wait for its answer until the limit',
       );
       assert.equal(
         lease.aborted,
         true,
-        'The holder must learn that its session may be gone',
+        'The holder must learn that its lease may be gone',
       );
       await lost;
     });
