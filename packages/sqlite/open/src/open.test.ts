@@ -1010,3 +1010,28 @@ test('a page size does not change an existing write-ahead log, which keeps its o
 
   assert.equal(owner.prepare('PRAGMA page_size').get()?.page_size, 4096);
 });
+
+void test.each(
+  [':memory:', '', 'file::memory:', 'file:notes?mode=memory'],
+  (name) =>
+    test(`the owner opens the database in memory ${JSON.stringify(name)} under the permission model of Node, which refuses extension loading`, () => {
+      const index = new URL('./index.ts', import.meta.url).href;
+      const child = spawnSync(
+        process.execPath,
+        [
+          '--permission',
+          '--allow-fs-read=*',
+          '--input-type=module',
+          '--eval',
+          `import { open } from ${JSON.stringify(index)};
+          using database = open(${JSON.stringify(name)});
+          database.exec('CREATE TABLE notes (title TEXT)');
+          process.stdout.write(String(database.prepare('SELECT count(*) AS n FROM notes').get().n));`,
+        ],
+        { encoding: 'utf8' },
+      );
+
+      assert.equal(child.stderr, '');
+      assert.equal(child.stdout, '0');
+    }),
+);

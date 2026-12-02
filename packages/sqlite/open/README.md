@@ -66,7 +66,7 @@ true
 - Without `readOnly`, `open` opens the connection of an owner, and the `journal` option sets the journal. The default is `WriteAheadLog`. A reader cannot have a `journal` option. TypeScript refuses it.
 - A database in memory (`:memory:`, `''`, or a `file::memory:` URI) has no file, so it gets no journal.
 - The busy timeout is 5000 milliseconds, unless the caller gives `timeout`. With `timeout: 0`, a lock of another connection fails at once with `SQLITE_BUSY` (5). The WAL step of a new file waits for the busy timeout too, where SQLite itself gives `SQLITE_BUSY` at once ([ADR 0009](./docs/adr/0009-the-wal-step-tries-again-on-sqlite-busy-until-the-busy-timeout.md)).
-- The owner opens with extension loading on, so that a journal can load the native library. After the journal step, extension loading is as the caller asked with `allowExtension`. The default is off.
+- The owner of a file opens with extension loading on, so that a journal can load the native library. After the journal step, extension loading is as the caller asked with `allowExtension`. The default is off. A database in memory (`:memory:`, `''`, a `file::memory:` or `mode=memory` URI) has no journal, so it opens with extension loading only when the caller asks. It therefore opens under the permission model of Node (`--permission`), which refuses extension loading.
 - When the open or the journal step fails, `open` closes the connection and throws. An unavailable file throws `UnavailableError`: a `MissingError` when the file or a folder on its path is not there, a `DeniedError` when the system denies access. All other failures throw the error of SQLite.
 - The package throws its own `UnavailableError`. A host that needs its own error translates the error of the package at its boundary, and keeps the error of the package as `cause`.
 
@@ -74,7 +74,7 @@ true
 
 - It has no `open` option. `open` always opens the connection, because the journal step needs an open file.
 - The busy timeout is 5000 milliseconds when the caller gives no `timeout`. `node:sqlite` uses 0.
-- An owner opens with extension loading on for the journal step. After that step, extension loading is as the caller asked.
+- An owner of a file opens with extension loading on for the journal step. After that step, extension loading is as the caller asked. An owner of a database in memory has no journal step.
 
 ## Journals
 
