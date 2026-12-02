@@ -85,7 +85,7 @@ The hook environment without each variable that `git rev-parse --local-env-vars`
 _Avoid_: Clean environment, isolated environment
 
 **Install**:
-A folder of the state folder that holds an `npm ci` of a commit: a copy of the full tree of the commit, without `.git` and `node_modules`, with the packages that its lockfile names. Its name is the sha256 of the lockfile and the `.npmrc` together, so two commits with the same lockfile and the same `.npmrc` use one install. The hook keeps the two installs that it used last.
+A folder of the state folder that holds an `npm ci` of a commit: a copy of the full tree of the commit, without `.git` and `node_modules`, with the packages that its lockfile names. Its name is the sha256 of the lockfile and the `.npmrc` together, so two commits with the same lockfile and the same `.npmrc` use one install; the install of a project with its own lockfile has a short hash of the project path and a dash in front. The hook keeps the two installs that it used last for each lockfile.
 _Avoid_: Cache, node_modules
 
 **Install drift**:
