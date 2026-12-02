@@ -17,6 +17,8 @@ A node-app and a db package each type-check a config file outside `src` with a `
 **`src/migrations/update-0-8-60/add-generated-source-defaults.ts` (`initPlugins`) → `src/migrations/update-0-8-252/add-max-cache-size.ts` (`initPlugins`).**
 A migration that brings a change of `init` to `nx.json` runs only in a repo whose `nx.json` lists the three plugins of `init`: `@zukhruf/nx/lint`, `@zukhruf/nx/format` and `@zukhruf/nx/test`. The two copies are the same. A third migration that needs the check extracts it into `src/migrations/workspace.ts` (#6698).
 
+**The move of a pin to a new version, in its own style.** `PIN` and the pin loop of `src/migrations/update-0-8-117/move-zukhruf-pins-in-project-manifests.ts` are copied in `packages/git-hooks/src/newest-release.ts` (`movedPins`; its ledger, `packages/git-hooks/docs/copied-from-nx.md`, has the entry): an exact, `^` or `~` pin moves to the new version in its own style, and another spec and a peer range stay. Until a third place needs it (#7026), a fix in one copy goes into the other.
+
 **The PATH of a hermetic test environment (test helper).** `toolFolders` and the `PATH` of `workspace` in `src/testing/workspace.ts` are copied in `packages/git-hooks/src/testing/hooked-repository.ts` (its ledger has the entry): the folder of each named program, found with `command -v`, after node's and before /usr/bin and /bin. Until a third place needs it, a fix in one copy goes into the other.
 
 ## Test helpers of one name that build other workspaces

@@ -1,7 +1,21 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { Command, ExitError } from '@zukhruf/process';
+
+import {
+  type Branch,
+  type BranchCommit,
+  commitToBranch,
+} from './branch-commit.ts';
 import { type Git, gitIn } from './git.ts';
 import { type RefUpdate, readRefUpdates } from './ref-update.ts';
-import { PackagedSnapshot, Snapshot } from './snapshot/snapshot.ts';
-import type { Snapshots } from './snapshot/snapshots.ts';
+import {
+  PackagedSnapshot,
+  type ProcessResult,
+  Snapshot,
+} from './snapshot/snapshot.ts';
+import { type Snapshots, nestedProjects } from './snapshot/snapshots.ts';
 import { type DiffEntry, Tree, changesBetween } from './tree.ts';
 
 interface PushOptions {
@@ -23,16 +37,20 @@ interface PushOptions {
 export class Push {
   readonly remote: { readonly name: string; readonly url: string };
   readonly updates: readonly RefUpdate[];
+  readonly #root: string;
+  readonly #environment: NodeJS.ProcessEnv;
   readonly #git: Git;
   readonly #snapshots: Snapshots;
 
   private constructor(
-    { snapshots, remote }: PushOptions,
+    { root, environment, snapshots, remote }: PushOptions,
     git: Git,
     updates: readonly RefUpdate[],
   ) {
     this.remote = remote;
     this.updates = updates;
+    this.#root = root;
+    this.#environment = environment;
     this.#git = git;
     this.#snapshots = snapshots;
   }
@@ -80,5 +98,80 @@ export class Push {
   ): Promise<Snapshot> {
     const clone = await this.#snapshots.open(sha, sha.slice(0, 7), packages);
     return packages ? new PackagedSnapshot(clone) : new Snapshot(clone);
+  }
+
+  // The branch that HEAD is on, and its commit, or undefined when HEAD names
+  // no branch (a detached HEAD) or no commit.
+  async checkedOut(): Promise<Branch | undefined> {
+    try {
+      return {
+        ref: (await this.#git('symbolic-ref', '--quiet', 'HEAD')).trim(),
+        sha: (
+          await this.#git('rev-parse', '--verify', '--quiet', 'HEAD')
+        ).trim(),
+      };
+    } catch (error) {
+      // With --quiet, both exit with 1 and say nothing.
+      if (error instanceof ExitError && error.end.exitCode === 1)
+        return undefined;
+      throw error;
+    }
+  }
+
+  // The folders of one commit that hold a package-lock.json that npm installs
+  // on its own: `.` for the root, then each project with a lockfile of its
+  // own, as the snapshot with packages installs them.
+  async lockfileFolders(sha: string): Promise<readonly string[]> {
+    const clone = await this.#snapshots.open(sha, sha.slice(0, 7), false);
+    return [
+      ...(existsSync(join(clone.folder, 'package-lock.json')) ? ['.'] : []),
+      ...(await nestedProjects(clone)),
+    ];
+  }
+
+  // Runs `work` in a private snapshot of the commit of `branch`, and commits
+  // the paths that it changed there as a commit of their own on the branch,
+  // without the index or the working tree. See `commitToBranch`.
+  commitToBranch(
+    branch: Branch,
+    options: {
+      readonly paths: readonly string[];
+      readonly message: string;
+      readonly work: (snapshot: PackagedSnapshot) => Promise<void>;
+    },
+  ): Promise<BranchCommit> {
+    return commitToBranch({
+      root: this.#root,
+      environment: this.#environment,
+      snapshots: this.#snapshots,
+      branch,
+      ...options,
+    });
+  }
+
+  // Runs `npm ci --include=dev` in each folder of the working tree, with the
+  // tool environment, so the commands of the repo load the packages of its
+  // lockfile.
+  async installWorkingTree(
+    folders: readonly string[],
+  ): Promise<readonly ProcessResult[]> {
+    const results: ProcessResult[] = [];
+    for (const folder of folders) {
+      const run = await new Command(
+        'npm',
+        ['ci', '--include=dev', '--no-audit', '--no-fund'],
+        {
+          env: this.#snapshots.toolEnvironment,
+          clock: globalThis,
+          cwd: join(this.#root, folder),
+        },
+      ).run();
+      results.push({
+        status: run.signal === undefined ? run.exitCode : null,
+        stdout: run.stdout,
+        stderr: run.stderr,
+      });
+    }
+    return results;
   }
 }

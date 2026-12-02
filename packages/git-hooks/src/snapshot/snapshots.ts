@@ -294,7 +294,7 @@ export class Snapshots implements AsyncDisposable {
 // the commit, other than the root, whose package-lock.json git tracks, that
 // has a package.json, and that is neither a workspace of the root nor in
 // node_modules. Paths are relative to the clone, with `/`, as git gives them.
-async function nestedProjects(clone: Clone): Promise<string[]> {
+export async function nestedProjects(clone: Clone): Promise<string[]> {
   const workspaces = new Set(
     (await workspaceFolders(clone.folder)).map(normalize),
   );

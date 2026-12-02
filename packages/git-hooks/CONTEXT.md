@@ -68,6 +68,10 @@ _Avoid_: Upload, publish
 One line that git gives to the pre-push hook: the local ref, the local sha, the remote ref and the remote sha. Its kind is create (the remote sha is all zeros), update, or delete (the local sha is all zeros). A create or an update has a head, the local sha, and a base, the newest commit that the remote has. For an update, the base is the remote sha. For a create, and for an update whose remote sha is not in the local repo, the base is the parent of the first commit that no ref of the remote has. When the remote has the head already, the base is the head, and the range is empty. When the remote has no commit of that history, there is no base.
 _Avoid_: Branch (a ref can also be a tag), change
 
+**Newest release**:
+The version of npm's `latest` dist-tag of a package, as `npm view <name> dist-tags.latest` gives it in a snapshot. `NewestRelease` moves the pins and the lockfiles of the packages of one scope to it, in a commit of its own on the branch that the push sends, and stops the push one time. It is the one step that writes the working tree outside a generated file, and only a file that is still the copy of the commit ([ADR 0007](./docs/adr/0007-a-pre-push-step-brings-the-repo-to-the-newest-release-of-a-scope.md)).
+_Avoid_: Latest version (a range can name one), upgrade
+
 **Pushed commit**:
 The commit that a ref update sends: its local sha. A pre-push step judges the pushed commits. A push that only deletes refs has no pushed commit. `Build` builds a pushed commit only when the remote does not have it.
 _Avoid_: HEAD (the branch that is checked out, which a push can leave out), local commit
