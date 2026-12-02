@@ -1,6 +1,6 @@
 # A weighted acquire takes its permits at the head of the line
 
-Status: Accepted 2026-12-01 (backlog #6848), with no code yet. Ezz put it in the first release: "weighted acquire for now".
+Status: Accepted 2026-12-01 (backlog #6848). Built 2026-12-01 in `src/semaphore/semaphore.ts` (ef47e5ad). Ezz put it in the first release: "weighted acquire for now".
 
 Decision-makers: Ezz decided that it ships now; the zukhruf session 550d4ce3 chose the rules below from the leading systems.
 
