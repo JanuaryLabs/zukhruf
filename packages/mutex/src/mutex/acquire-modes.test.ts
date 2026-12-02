@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -15,6 +16,32 @@ import { settle } from '../testing/timing.ts';
 import type { AcquireMode } from './acquire-mode.ts';
 import { Modes } from './acquire-modes/modes.ts';
 import { Mutex } from './mutex.ts';
+
+const hearers = new AsyncLocalStorage<object>();
+
+// The process 'warning' events whose process.emitWarning ran in the scope,
+// or in a callback or promise started in it. The tests of a file run at the
+// same time (ADR 0026 of @zukhruf/nx), so the process's warnings also hold
+// those of the tests beside it, and a replaced process.emitWarning would take
+// theirs; process.emitWarning delivers on a nextTick armed in the context of
+// its caller, so the context names the emitter. A copy: docs/copied-code.md.
+const WarningsHeardHere = {
+  async run<T>(
+    listener: (warning: Error) => void,
+    scope: () => Promise<T>,
+  ): Promise<T> {
+    const here = {};
+    const heard = (warning: Error) => {
+      if (hearers.getStore() === here) listener(warning);
+    };
+    process.on('warning', heard);
+    try {
+      return await hearers.run(here, scope);
+    } finally {
+      process.off('warning', heard);
+    }
+  },
+};
 
 describe('The time limit of skip if busy', () => {
   test('the limit starts when the lock store answers, so a free key that it answers late is still acquired', async (t) => {
@@ -195,8 +222,7 @@ describe('Cancelling a wait', () => {
     const onWarning = (warning: Error) => {
       if (warning.name === 'MutexWarning') warnings.push(warning);
     };
-    process.on('warning', onWarning);
-    try {
+    await WarningsHeardHere.run(onWarning, async () => {
       const inner = new MemoryStore();
       const gate = Promise.withResolvers<void>();
       const failure = new Error('The lock store is gone');
@@ -250,79 +276,85 @@ describe('Cancelling a wait', () => {
       );
       assert.equal(warning.cause, failure);
       assert.equal(await inner.isHeld('report:daily'), false);
-    } finally {
-      process.off('warning', onWarning);
-    }
+    });
   });
 
   test('an acquire that fails after its caller cancelled, with an error other than the reason, is a process warning', async (t) => {
     // Arrange: a mode that ignores the signal and then fails on its own.
-    const emitWarning = t.mock.method(process, 'emitWarning', () => {});
-    const mutex = new Mutex(new MemoryStore());
-    const gate = Promise.withResolvers<void>();
-    const failure = new Error('The lock store refused the key');
-    const failing: AcquireMode<'always'> = {
-      outcome: 'always',
-      acquire: async () => {
-        await gate.promise;
-        throw failure;
+    const warnings: Error[] = [];
+    await WarningsHeardHere.run(
+      (warning) => warnings.push(warning),
+      async () => {
+        const mutex = new Mutex(new MemoryStore());
+        const gate = Promise.withResolvers<void>();
+        const failure = new Error('The lock store refused the key');
+        const failing: AcquireMode<'always'> = {
+          outcome: 'always',
+          acquire: async () => {
+            await gate.promise;
+            throw failure;
+          },
+        };
+        const cancel = new AbortController();
+        const reason = new Error('cancelled');
+        const cancelled = mutex.acquire('report:daily', async () => {}, {
+          mode: failing,
+          signal: cancel.signal,
+        });
+
+        // Act
+        cancel.abort(reason);
+        await assert.rejects(cancelled, (error) => error === reason);
+        gate.resolve();
+
+        // Assert
+        await waitFor(() => assert.equal(warnings.length, 1), {
+          signal: t.signal,
+        });
+        assert.deepEqual(
+          warnings.map((warning) => ({ ...warning, cause: warning.cause })),
+          [
+            {
+              name: 'MutexWarning',
+              code: 'ZUKHRUF_MUTEX_GIVE_BACK_FAILED',
+              detail: 'key: report:daily',
+              cause: failure,
+            },
+          ],
+        );
       },
-    };
-    const cancel = new AbortController();
-    const reason = new Error('cancelled');
-    const cancelled = mutex.acquire('report:daily', async () => {}, {
-      mode: failing,
-      signal: cancel.signal,
-    });
-
-    // Act
-    cancel.abort(reason);
-    await assert.rejects(cancelled, (error) => error === reason);
-    gate.resolve();
-
-    // Assert
-    await waitFor(() => assert.equal(emitWarning.mock.callCount(), 1), {
-      signal: t.signal,
-    });
-    assert.deepEqual(
-      emitWarning.mock.calls.map(({ arguments: [warning] }) =>
-        Error.isError(warning) ? { ...warning, cause: warning.cause } : warning,
-      ),
-      [
-        {
-          name: 'MutexWarning',
-          code: 'ZUKHRUF_MUTEX_GIVE_BACK_FAILED',
-          detail: 'key: report:daily',
-          cause: failure,
-        },
-      ],
     );
   });
 
-  test('an acquire that stops with the caller’s own reason has nothing to give back, and warns of nothing', async (t) => {
+  test('an acquire that stops with the caller’s own reason has nothing to give back, and warns of nothing', async () => {
     // Arrange: the built-in wait passes the signal on, so the lock store
     // rejects with the caller's reason.
-    const emitWarning = t.mock.method(process, 'emitWarning', () => {});
-    const mutex = new Mutex(new MemoryStore());
-    const holder = await hold(mutex, 'report:daily');
-    const cancel = new AbortController();
-    const reason = new Error('cancelled');
-    const cancelled = mutex.acquire('report:daily', async () => {}, {
-      mode: Modes.wait(),
-      signal: cancel.signal,
-    });
+    const warnings: Error[] = [];
+    await WarningsHeardHere.run(
+      (warning) => warnings.push(warning),
+      async () => {
+        const mutex = new Mutex(new MemoryStore());
+        const holder = await hold(mutex, 'report:daily');
+        const cancel = new AbortController();
+        const reason = new Error('cancelled');
+        const cancelled = mutex.acquire('report:daily', async () => {}, {
+          mode: Modes.wait(),
+          signal: cancel.signal,
+        });
 
-    try {
-      // Act
-      cancel.abort(reason);
-      await assert.rejects(cancelled, (error) => error === reason);
-      await delay(settle);
+        try {
+          // Act
+          cancel.abort(reason);
+          await assert.rejects(cancelled, (error) => error === reason);
+          await delay(settle);
 
-      // Assert
-      assert.deepEqual(emitWarning.mock.calls, []);
-    } finally {
-      await holder.release();
-    }
+          // Assert
+          assert.deepEqual(warnings, []);
+        } finally {
+          await holder.release();
+        }
+      },
+    );
   });
 
   test('a caller that cancels after its task started gets the task value, and holds the key until the task ends', async () => {

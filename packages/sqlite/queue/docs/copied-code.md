@@ -62,6 +62,6 @@ The thread form of `@zukhruf/sqlite-notify` copies parts of this package's threa
 
 **`WarningsHeardHere` and `hearers`, which give a test only the warnings of its own async context.**
 
-- Places: `src/testing/warnings-heard-here.ts` (the source, a3df9bd7), and file-level copies in `packages/election/src/leader-election.test.ts` and `packages/election/src/leader-selector.test.ts` (#6308).
+- Places: `src/testing/warnings-heard-here.ts` (the source, a3df9bd7), and file-level copies in `packages/election/src/leader-election.test.ts` and `packages/election/src/leader-selector.test.ts` (#6308), and in `packages/mutex/src/mutex/acquire-modes.test.ts` (#7033).
 - Same: the body, byte for byte. Differs: the copies are a `const` of their file, not an export, because a package exports no test support.
-- Why a copy: Ezz ruled on 2026-12-02 that no shared test API goes into `@zukhruf/testing` for these tests, and the election ledger (`packages/election/docs/copied-code.md`, backlog #6918) counts its two places. A fix here goes into both election files, and the commit names all three.
+- Why a copy: Ezz ruled on 2026-12-02 that no shared test API goes into `@zukhruf/testing` for these tests, the election ledger (`packages/election/docs/copied-code.md`, backlog #6918) counts its two places, and the mutex ledger (`packages/mutex/docs/copied-code.md`) its one. A fix here goes into the election files and the mutex file, and the commit names all four.
