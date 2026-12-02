@@ -192,6 +192,14 @@ function workspaceFiles({
       },
     }),
     'package-lock.json': JSON.stringify(lock),
+    'node_modules/left-pad/package.json': JSON.stringify({
+      name: 'left-pad',
+      version: '1.3.0',
+    }),
+    'node_modules/right-pad/package.json': JSON.stringify({
+      name: 'right-pad',
+      version: '1.0.1',
+    }),
     ...Object.fromEntries(
       Object.entries(aliases).map(([alias, { name, version }]) => [
         `node_modules/${alias}/package.json`,
@@ -245,6 +253,48 @@ function workspaceFiles({
         source,
       ]),
     ),
+  };
+}
+
+/**
+ * The files of `tools/runner`, a project outside the root workspaces, as a
+ * plugin's script folder is: its own package.json asks for left-pad `range`,
+ * and its own lockfile and node_modules install left-pad 1.4.0.
+ */
+function ownLockfileProject(range: string): Record<string, string> {
+  return {
+    'tools/runner/package.json': JSON.stringify({
+      name: '@fx/runner',
+      version: '0.0.0',
+      repository: repository('tools/runner'),
+      exports: { '.': './src/index.ts' },
+      dependencies: { 'left-pad': range },
+    }),
+    'tools/runner/package-lock.json': JSON.stringify({
+      name: '@fx/runner',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { name: '@fx/runner', dependencies: { 'left-pad': range } },
+        'node_modules/left-pad': {
+          version: '1.4.0',
+          resolved: 'https://registry.npmjs.org/left-pad/-/left-pad-1.4.0.tgz',
+          integrity: LEFT_PAD,
+        },
+      },
+    }),
+    'tools/runner/node_modules/left-pad/package.json': JSON.stringify({
+      name: 'left-pad',
+      version: '1.4.0',
+    }),
+    'tools/runner/project.json': JSON.stringify({
+      name: 'runner',
+      projectType: 'library',
+      targets: {
+        build: { executor: 'nx:run-commands', options: { command: 'true' } },
+      },
+    }),
+    'tools/runner/src/index.ts': `import leftPad from 'left-pad';\nexport const run = () => leftPad('hi', 5);\n`,
   };
 }
 
@@ -797,6 +847,234 @@ describe('dependency checks', () => {
     assert.match(findings[0]?.message ?? '', /1\.3\.0/);
     assert.doesNotMatch(findings[0]?.message ?? '', /npm:/);
     assert.equal(JSON.parse(manifest).dependencies.pad, '1.3.0');
+  });
+
+  test('a range that holds the version a project installs from its own lockfile is not reported, though the root lockfile holds an older one', async () => {
+    // Arrange: runner is outside the root workspaces and installs left-pad 1.4.0 from its own lockfile; the root installs 1.3.0.
+    await using workspace = await fixtureWorkspace({
+      ...workspaceFiles({ apps: { web: { build: VITE_BUILD } } }),
+      ...ownLockfileProject('^1.4.0'),
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['tools/runner/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
+  test('a range that holds only the root lockfile version of a package a project installs from its own lockfile is reported with its own version, and the fix writes it', async () => {
+    // Arrange: runner asks for exactly 1.3.0, the root's version, but loads its own 1.4.0.
+    await using workspace = await fixtureWorkspace({
+      ...workspaceFiles({ apps: { web: { build: VITE_BUILD } } }),
+      ...ownLockfileProject('1.3.0'),
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['tools/runner/package.json']);
+    const manifest = await fixed(workspace.root, 'tools/runner/package.json');
+
+    // Assert
+    assert.deepEqual(
+      findings.map(({ ruleId, message }) => ({ ruleId, message })),
+      [
+        {
+          ruleId: 'manifest/dependency-checks',
+          message:
+            'The version specifier does not contain the installed version of "left-pad" package: 1.4.0.',
+        },
+      ],
+    );
+    assert.equal(JSON.parse(manifest).dependencies['left-pad'], '1.4.0');
+  });
+
+  void test.each(
+    [
+      { tags: [], ruleId: 'manifest/dependency-checks' },
+      { tags: ['layer:island'], ruleId: 'island/dependency-checks' },
+    ],
+    ({ tags, ruleId }) =>
+      test(`${ruleId} reports a workspace range that misses the version the root installs once, and the fix writes that version`, async () => {
+        // Arrange: the root installs left-pad 1.3.0, and greet asks for ^2.0.0.
+        await using workspace = await fixtureWorkspace(
+          workspaceFiles({
+            apps: { web: { build: VITE_BUILD } },
+            greetTags: tags,
+            greetDependencies: { 'left-pad': '^2.0.0' },
+          }),
+        );
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, [
+          'libs/greet/package.json',
+        ]);
+        const manifest = await fixed(workspace.root, 'libs/greet/package.json');
+
+        // Assert
+        assert.deepEqual(
+          findings.map((finding) => ({
+            ruleId: finding.ruleId,
+            message: finding.message,
+          })),
+          [
+            {
+              ruleId,
+              message:
+                'The version specifier does not contain the installed version of "left-pad" package: 1.3.0.',
+            },
+          ],
+        );
+        assert.equal(JSON.parse(manifest).dependencies['left-pad'], '1.3.0');
+      }),
+  );
+
+  test('a declared dependency that the code does not import is reported when its range misses the installed version', async () => {
+    // Arrange: greet imports only left-pad, and declares right-pad ^2.0.0 while the root installs 1.0.1.
+    await using workspace = await fixtureWorkspace(
+      workspaceFiles({
+        apps: { web: { build: VITE_BUILD } },
+        greetDependencies: { 'left-pad': '1.3.0', 'right-pad': '^2.0.0' },
+      }),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.deepEqual(
+      findings.map(({ ruleId, message }) => ({ ruleId, message })),
+      [
+        {
+          ruleId: 'manifest/dependency-checks',
+          message:
+            'The version specifier does not contain the installed version of "right-pad" package: 1.0.1.',
+        },
+      ],
+    );
+  });
+
+  test('a peer dependency range that misses the installed version is reported', async () => {
+    // Arrange: greet asks for right-pad ^2.0.0 as a peer, and the root installs 1.0.1.
+    await using workspace = await fixtureWorkspace(
+      workspaceFiles({
+        apps: { web: { build: VITE_BUILD } },
+        greetManifest: { peerDependencies: { 'right-pad': '^2.0.0' } },
+      }),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.deepEqual(
+      findings.map(({ ruleId, message }) => ({ ruleId, message })),
+      [
+        {
+          ruleId: 'manifest/dependency-checks',
+          message:
+            'The version specifier does not contain the installed version of "right-pad" package: 1.0.1.',
+        },
+      ],
+    );
+  });
+
+  void test.each(
+    [
+      {
+        option: 'checkVersionMismatches: false',
+        checkVersionMismatches: false,
+      },
+      {
+        option: "ignoredDependencies: ['left-pad']",
+        ignoredDependencies: ['left-pad'],
+      },
+    ],
+    ({ option, ...options }) =>
+      test(`a repo that sets ${option} gets no report for a range that misses the installed version`, async () => {
+        // Arrange: greet asks for left-pad ^2.0.0, and the root installs 1.3.0.
+        await using workspace = await fixtureWorkspace({
+          ...workspaceFiles({
+            apps: { web: { build: VITE_BUILD } },
+            greetDependencies: { 'left-pad': '^2.0.0' },
+          }),
+          'eslint.config.mjs': fixtureConfig(`{
+            plugins: { island, manifest },
+            extends: ['island/recommended', 'manifest/recommended'],
+            rules: { 'manifest/dependency-checks': ['error', ${JSON.stringify(options)}] },
+          }`),
+        });
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, [
+          'libs/greet/package.json',
+        ]);
+
+        // Assert
+        assert.deepEqual(findings, []);
+      }),
+  );
+
+  void test.each(
+    [
+      {
+        case: 'a package that is not installed',
+        dependencies: { 'left-pad': '1.3.0', 'absent-pad': '^1.0.0' },
+      },
+      {
+        case: 'a file: range',
+        dependencies: { 'left-pad': 'file:../vendor/left-pad' },
+      },
+      {
+        case: 'a dist-tag range',
+        dependencies: { 'left-pad': 'latest' },
+      },
+    ],
+    ({ case: name, dependencies }) =>
+      test(`${name} is not reported and does not stop ESLint`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace(
+          workspaceFiles({
+            apps: { web: { build: VITE_BUILD } },
+            greetDependencies: dependencies,
+          }),
+        );
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, [
+          'libs/greet/package.json',
+        ]);
+
+        // Assert
+        assert.deepEqual(findings, []);
+      }),
+  );
+
+  test('a range that holds the version npm nests under a workspace package, not the hoisted one, is not reported', async () => {
+    // Arrange: the root hoists left-pad 1.3.0, and npm nests 2.0.0 under greet, which asks for ^2.0.0.
+    await using workspace = await fixtureWorkspace({
+      ...workspaceFiles({
+        apps: { web: { build: VITE_BUILD } },
+        greetDependencies: { 'left-pad': '^2.0.0' },
+      }),
+      'libs/greet/node_modules/left-pad/package.json': JSON.stringify({
+        name: 'left-pad',
+        version: '2.0.0',
+      }),
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
   });
 
   void test.each(
