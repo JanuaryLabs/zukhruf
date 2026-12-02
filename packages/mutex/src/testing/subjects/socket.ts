@@ -1,5 +1,5 @@
 import { SocketStore } from '../../lock-stores/socket/socket-store.ts';
-import type { Fixture, Subject } from '../contract/subject.ts';
+import type { Fixture, Host, Subject } from '../contract/subject.ts';
 import { succeedLastLeader } from '../succeed-last-leader.ts';
 import { directoryFixture, sharedByDirectory } from './directory.ts';
 
@@ -28,7 +28,7 @@ async function succeededFixture(): Promise<Fixture> {
   };
 }
 
-export const subject: Subject = {
+export const subject: Subject<Host<SocketStore>> = {
   ...shared.subject,
   fixture: succeededFixture,
 };

@@ -1,14 +1,20 @@
+import type { Lease } from '@zukhruf/lease';
+
 import type { Outcome } from '../mutex/acquire-mode.ts';
 import { SkipIfBusyMode } from '../mutex/acquire-modes/skip-if-busy-mode.ts';
 import { WaitMode } from '../mutex/acquire-modes/wait-mode.ts';
 import { KeyHold } from '../mutex/key-hold.ts';
 import type { Key } from '../mutex/key.ts';
-import type { AcquireOptions } from '../mutex/lock-store.ts';
+import type { FifoLockStore } from '../mutex/lock-store.ts';
 import type { Mutex } from '../mutex/mutex.ts';
 
 export interface SemaphoreOptions {
-  /** Holds the keys of the semaphore, so the semaphore has the reach of its lock store. */
-  mutex: Mutex;
+  /**
+   * Holds the keys of the semaphore, so the semaphore has the reach of its
+   * lock store. The store gives a busy key in first-come order across its
+   * reach, so callers get permits in the order in which they called (ADR 0041).
+   */
+  mutex: Mutex<FifoLockStore>;
   /** The semaphore owns the keys `<name>/line` and `<name>/permit/<i>`. */
   name: string;
   /** How many holders may work at once. Every user of one name gives the same number. */
@@ -20,26 +26,32 @@ export interface SemaphoreTryAcquireOptions {
   weight?: number | undefined;
 }
 
-export interface SemaphoreAcquireOptions
-  extends AcquireOptions, SemaphoreTryAcquireOptions {}
+export interface SemaphoreAcquireOptions extends SemaphoreTryAcquireOptions {
+  /**
+   * Stops waiting when it aborts; the call then rejects with `signal.reason`
+   * and holds nothing. Every call says it: `undefined` waits until the
+   * permits free.
+   */
+  signal: AbortSignal | undefined;
+}
 
 /**
- * A share of a semaphore. Dispose it to give every permit of it back:
- * `await using permit = await semaphore.acquire({ signal })`. A second dispose
- * does nothing.
+ * A share of a semaphore, held as a lease (ADR 0039): its `signal` aborts
+ * with `LeaseLostError` when the lock store may grant one of its keys to
+ * another holder. Dispose it to give every permit of it back:
+ * `await using permit = await semaphore.acquire({ signal })`. A second
+ * dispose does nothing.
  */
-export interface Permit extends AsyncDisposable {
-  /** Aborts when the lock store may grant one of the permit's keys to another holder. */
-  readonly signal: AbortSignal;
-}
+export interface Permit extends Lease, AsyncDisposable {}
 
 const wait = new WaitMode();
 const tryOnce = new SkipIfBusyMode();
 
 /**
  * Lets at most `permits` holders work at once, over the keys of a mutex
- * (ADR 0038). Only the holder of the line key takes permit keys, so callers
- * get permits in the order in which the lock store gives the line key.
+ * (ADR 0038). Only the holder of the line key takes permit keys, and the
+ * lock store gives the line key in first-come order (ADR 0041), so callers
+ * get permits in the order in which they called.
  */
 export class Semaphore {
   readonly #line: Key<Outcome>;

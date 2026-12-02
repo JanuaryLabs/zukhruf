@@ -1,5 +1,6 @@
 import { ConnectionSupervisor, ProcessChannelConnection } from '@zukhruf/rpc';
 
+import type { FifoLockStore } from '../../mutex/lock-store.ts';
 import { DelegatingLockStore } from '../remote/delegating-lock-store.ts';
 import {
   type ClientConnection,
@@ -29,7 +30,9 @@ class ProcessChannelConnector implements ClientConnector {
  * `CoordinatorUnavailableError`; held keys stay exclusive, because no
  * coordinator is left to grant them to anyone else.
  */
-export class IpcStore extends DelegatingLockStore {
+export class IpcStore extends DelegatingLockStore implements FifoLockStore {
+  /** The coordinator puts each acquire in the line of its key as it arrives, so waiters are served first come (ADR 0041). */
+  readonly order = 'first-come';
   constructor() {
     if (!process.send) {
       throw new Error(

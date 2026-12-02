@@ -47,6 +47,7 @@ The host lock stores share a lock only between processes on one machine. When yo
 - All callers are on one host. A [host lock store](../concepts/reach.md) needs no server and no round trip.
 - Your sessions go through PgBouncer in transaction pooling or statement pooling. See [Failure modes](#failure-modes).
 - You cannot let the store hold one session for each key that is held or waited for. See [Sessions and the pool](#sessions-and-the-pool).
+- You want a `Semaphore`. Only the first waiter of each process waits in Postgres' lock queue; the waiters behind it wait in memory. Thus a waiter of another process that asks later can pass the second waiter of a process, and a semaphore does not take this store ([ADR 0041](../adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md), #6941).
 
 ## How it works
 
@@ -162,3 +163,4 @@ These facts come from probes before the design. Each probe used `pg` (node-postg
 - **A closed waiter becomes a phantom waiter, and the key still goes to the next waiter** (`postgres:18-alpine` in Docker). A waiter in `pg_advisory_lock(33)` was destroyed with `release(true)`. Its query rejected at once with `Connection terminated`. While the holder held the key, `pg_stat_activity` still showed the waiter's process as `active`, with `wait_event_type` equal to `Lock`. When the holder released the key, the next waiter got it 2 ms later, and the phantom process was gone.
 - **An ended session releases its locks and emits its events.** After `pg_terminate_backend`, the client emitted `error` two times and then `end`. Its lock was gone at once.
 - **A role without `CREATE` fails `CREATE SEQUENCE IF NOT EXISTS`, also when the sequence exists** (`postgres:18-alpine` in Docker). The owner created `app_lock_tokens` and gave a new login role `USAGE` on it. That role ran `CREATE SEQUENCE IF NOT EXISTS app_lock_tokens` and got `42501 permission denied for schema public`. Its `nextval('app_lock_tokens')` returned 1. Thus the store runs no DDL.
+- The test `Semaphore order across processes` of `src/lock-stores/semaphore.test.ts`, run with a `PostgresStore` row on Postgres over Docker on 2026-12-02 (#6940), gave the permits in the order first, third, second, fourth: the child's waiter, third, passed the second waiter of this process, which waited in memory behind the first. So `PostgresStore` is not a `FifoLockStore` (ADR 0041).

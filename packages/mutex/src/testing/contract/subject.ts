@@ -13,8 +13,8 @@ export interface Fixture extends AsyncDisposable {
 }
 
 /** A lock store open in this thread. */
-export interface Host extends AsyncDisposable {
-  readonly store: LockStore;
+export interface Host<S extends LockStore = LockStore> extends AsyncDisposable {
+  readonly store: S;
 }
 
 /** A module that a new process or thread imports to build its store. */

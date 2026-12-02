@@ -30,6 +30,7 @@ The task gets a `FencedLease` of [`@zukhruf/fencing`](../../../fencing/README.md
 6. **Make the fencing token while the key is held.** Use `leaseFor(key, held, tokens)`. It calls the token source, it gives a signal that never aborts, and it releases the key if the token source fails.
 7. **Let the user give a token source.** Use an option `tokens`, as the other lock stores do.
 8. **Answer `isHeld` without a grant.** A [holder check](../../CONTEXT.md) reads what shows a holder. It never takes the lock that callers of `acquire` and `tryAcquire` need, and it makes no fencing token. Otherwise a holder check can make a free key busy, and a caller that skips if busy gives up. See [ADR 0015](../adr/0015-a-holder-check-never-acquires-the-key.md).
+9. **Declare `order: 'first-come'` only when no waiter can pass one that asked before it**, in any process or thread of the store's reach. The store is then a `FifoLockStore`, and a `Semaphore` takes a mutex over it. A queue in memory in front of a server's queue does not count: a waiter of another process can pass the second waiter of a process. See [ADR 0041](../adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md).
 
 ## Example 1: wrap a lock store
 

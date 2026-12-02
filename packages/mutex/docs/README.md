@@ -33,6 +33,7 @@ Start with the [project README](../README.md). The glossary is in [CONTEXT.md](.
 9. [Skip a job that is already running](./recipes/skip-a-job-that-is-already-running.md)
 10. [Compute a value once and share it](./recipes/compute-once-and-share-it.md)
 11. [Hold several keys for one run, or skip the run](./recipes/hold-several-keys-or-none.md)
+12. [Let a number of processes work at once](./recipes/let-a-number-of-processes-work-at-once.md)
 
 ## Architecture decision records
 
@@ -72,6 +73,11 @@ Start with the [project README](../README.md). The glossary is in [CONTEXT.md](.
 34. [A leader selector of the mutex runs a task each time it leads, and requeues as Apache Curator does](./adr/0034-a-leader-selector-of-the-mutex-runs-a-task-each-time-it-leads-and-requeues-as-apache-curator-does.md) (superseded by `@zukhruf/election` ADR 0011)
 35. [A SQL Server key is a lease that ends unless its holder renews it](./adr/0035-a-sql-server-key-is-a-lease-that-ends-unless-its-holder-renews-it.md)
 36. [A key is a backend of leader election](./adr/0036-a-key-is-a-backend-of-leader-election.md)
+37. [The lock-store contract is a test file for each group of claims, whose rows are the stores that keep it](./adr/0037-the-lock-store-contract-is-a-test-file-for-each-group-of-claims-whose-rows-are-the-stores-that-keep-it.md)
+38. [A semaphore holds a line key and one key for each permit, through the mutex](./adr/0038-a-semaphore-holds-a-line-key-and-one-key-for-each-permit-through-the-mutex.md)
+39. [A permit is a handle that its holder gives back](./adr/0039-a-permit-is-a-handle-that-its-holder-gives-back.md)
+40. [A weighted acquire takes its permits at the head of the line](./adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md)
+41. [A semaphore takes only a mutex over a lock store that grants in first-come order](./adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md)
 
 ## Copied code
 

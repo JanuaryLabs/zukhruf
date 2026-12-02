@@ -32,6 +32,7 @@ The leader is a normal app process. You do not start or watch a separate server.
 - More than one process on one host writes to the resource.
 - You want the next waiter to get the key soon after a release.
 - You want fast recovery when a holder stops.
+- You want a `Semaphore` for every process of one host. `SocketStore` is a `FifoLockStore`: the leader's coordinator puts each acquire in the line of its key as it arrives, so a semaphore takes a mutex over it. After a failover, the waiters ask the next leader again, so their order there is the order in which their requests reach it ([ADR 0041](../adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md)).
 
 ## When not
 
@@ -149,3 +150,5 @@ The `'role'` event tells you each time this process starts to lead, or starts to
   - A process whose leader speaks another protocol version fails its acquire, and the error gives both protocol versions.
   - A holder whose `hello` gets to a leader that stops keeps its key from a new leader that already leads.
   - A leader refuses a process that opens with a `hello` of another protocol version, a `hello` with no protocol version, a line that is not JSON, or a request, and its followers keep working.
+- `src/lock-stores/semaphore.test.ts`, `Semaphore order across processes with SocketStore`: two waiters of this process, then one of a child, then one of this process get permits in the order of their calls (SocketStore is a `FifoLockStore`, ADR 0041).
+- `src/lock-stores/semaphore.test.ts`, `Semaphore lease loss with SocketStore`: a holder frozen past its lease duration while the leader fails over has its reassert refused, and its permit's signal aborts with `LeaseLostError`.

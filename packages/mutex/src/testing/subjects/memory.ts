@@ -4,7 +4,7 @@ import { type Host, type Subject, inMemory } from '../contract/subject.ts';
 /** The store of an app in a child process of its own; it shares nothing with the host. */
 export const openInProcess = () => new MemoryStore();
 
-export const subject: Subject<Host> = {
+export const subject: Subject<Host<MemoryStore>> = {
   name: 'MemoryStore',
   fixture: inMemory,
   open: () => ({

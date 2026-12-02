@@ -251,9 +251,9 @@ function passiveLooks<H extends Host>(
 // opens its own directory, so the stores run at the same time.
 describe('On disk', { concurrency: true }, () => {
   for (const store of [lockFile, ticketQueueFile, socket, sqlite])
-    onDisk(store.subject, store.disk);
+    onDisk<Host>(store.subject, store.disk);
   // Not SocketStore: a look that finds no leader campaigns to lead, and a
   // campaign makes the directory and writes the term.
   for (const store of [lockFile, ticketQueueFile, sqlite])
-    passiveLooks(store.subject, store.disk, store.sharing);
+    passiveLooks<Host>(store.subject, store.disk, store.sharing);
 });

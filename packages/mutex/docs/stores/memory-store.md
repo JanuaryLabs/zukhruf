@@ -29,6 +29,7 @@ Most race conditions occur inside one process. For example, two HTTP requests re
 - One process does all the writes to the resource.
 - You want the fastest lock store.
 - You want a first-come, first-served order.
+- You want a `Semaphore` in one process. `MemoryStore` is a `FifoLockStore`, so a semaphore takes a mutex over it ([ADR 0041](../adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md)).
 
 ## When not
 
@@ -77,3 +78,4 @@ The token sources come from `@zukhruf/fencing`, for example `import { FileTokenS
 - A key whose only waiter cancelled is free in the same turn that its holder releases it.
 - The release gives the key to the waiter behind the cancelled one, not to a newcomer.
 - The waiters get the key in the order in which they came.
+- `src/lock-stores/semaphore.test.ts`, `Semaphore order with MemoryStore`: three waiters of one process get permits in the order of their calls (MemoryStore is a `FifoLockStore`, ADR 0041).

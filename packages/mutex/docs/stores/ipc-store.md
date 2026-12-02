@@ -45,6 +45,7 @@ The IPC channel exists already when you start a child with `fork()`. It needs no
 
 - Your app starts its own workers with `fork()` or `cluster`.
 - You want fast recovery when a worker stops.
+- You want a `Semaphore` for a process tree. `IpcLockCoordinator` and `IpcStore` are `FifoLockStore`s: the coordinator puts each acquire in the line of its key as it arrives, so a semaphore takes a mutex over either ([ADR 0041](../adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md)).
 
 ## When not
 
@@ -96,3 +97,4 @@ The token sources come from `@zukhruf/fencing`, for example `import { CounterTok
 - `src/lock-stores/ipc/ipc-store.test.ts`, `Process-tree mutex with IpcStore`: a child that waits gets `CoordinatorUnavailableError` when its parent stops.
 - `A worker or child whose token cannot be minted`: a child gets `GrantFailedError` for a failed token, takes another key, and that key is free after the child exits.
 - A child that uses `IpcStore` stops by itself after its work, with exit code 0.
+- `src/lock-stores/semaphore.test.ts`, `Semaphore order across processes with IpcStore`: two waiters of this process, then one of a child, then one of this process get permits in the order of their calls (IpcStore is a `FifoLockStore`, ADR 0041).

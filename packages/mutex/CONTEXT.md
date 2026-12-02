@@ -23,8 +23,8 @@ The object that lets at most a number of holders work at once on one resource. I
 _Avoid_: Pool, limiter, jobserver
 
 **Permit** (ADR 0039):
-The share of a semaphore that one holder has. The holder disposes it to give it back; the lock store frees it when its holder dies.
-_Avoid_: Token (a fencing token is another thing), slot, lease (the lease is of the permit's key)
+The share of a semaphore that one holder has. It is a lease of `@zukhruf/lease`: its signal aborts with `LeaseLostError` when the lock store may grant one of its keys to another holder. The holder disposes it to give it back; the lock store frees it when its holder dies.
+_Avoid_: Token (a fencing token is another thing), slot, fenced lease (a permit has no fencing token)
 
 **Weight** (ADR 0040):
 The number of permits that one permit holds. A heavy holder takes more than 1, so the bound counts the cost of the work, not the number of holders.
@@ -87,6 +87,10 @@ _Avoid_: Backend, driver, adapter
 **Reach**:
 The set of callers that can share a lock. The reach is one of: instance, process, process tree, host, network.
 _Avoid_: Scope, visibility
+
+**First-come order** (ADR 0041):
+A lock store gives a busy key to its waiters in the order in which they asked, across its whole reach: no waiter passes a waiter that asked before it, in any process or thread. A `FifoLockStore` declares it with `order: 'first-come'`. A semaphore takes only a mutex over such a store. The industry term is FIFO, or a fair lock (Java `ReentrantLock(true)`, Redisson `RFairLock`).
+_Avoid_: Fair (alone: Java's fair `Semaphore` still lets `tryAcquire` pass waiters), mostly fair, the server's lock queue (a queue of the server can hold only one waiter of each process)
 
 **Instance**:
 A reach that includes only the callers of one lock store object.
