@@ -1,6 +1,6 @@
 # The SQL Server embedding retriever holds a vector search, exact or approximate
 
-Superseded in part on 2026-12-01 (#5789) for Postgres. `PgvectorEmbeddingRetriever` will hold a vector search too, `PgvectorExactSearch` or `HnswSearch`, because a grouped search is different SQL on each: an exact search groups every match with a window function, and an HNSW search walks the index and leaves out each group it found ([ADR 0028](./0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)). The rest of the decision below stays true.
+Superseded in part on 2026-12-01 (#5789) for Postgres. `PgvectorEmbeddingRetriever` holds a vector search too, `PgvectorExactSearch` or `HnswSearch` over `PostgresPassageVectors`, because a grouped search is different SQL on each: an exact search groups every match with a window function, and an HNSW search walks the index and leaves out each group it found ([ADR 0028](./0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)). The rest of the decision below stays true.
 
 Status: Accepted 2026-12-01 (backlog #5475).
 
