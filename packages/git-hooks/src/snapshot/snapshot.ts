@@ -51,8 +51,9 @@ export class Snapshot {
   }
 }
 
-// A snapshot with a node_modules: the packages of the commit's own lockfile,
-// and each workspace package from its folder in the snapshot.
+// A snapshot with a node_modules: the packages of each lockfile of the
+// commit, the root's and those of the projects outside the workspaces, and
+// each workspace package from its folder in the snapshot.
 export class PackagedSnapshot extends Snapshot {
   // The nx cache of the state folder, where nx writes the summary of its run.
   readonly nxCacheDirectory: string;
