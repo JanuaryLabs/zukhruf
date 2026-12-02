@@ -31,3 +31,5 @@ So the project had to keep stale ranges to pass. `withInstalledAliasVersions` al
 - A range is now checked even when the code does not import the package, because the check reads the manifest, not the imports.
 - In a workspace that hoists every package, Node resolves the root `node_modules`, so the results are the same as before. In zukhruf, `npx nx run-many -t lint --skip-nx-cache` stayed green after the change.
 - A lint before `npm install` checks no versions, because Node finds no package.
+
+Amended 2026-12-02 (#7013): the last consequence holds only when no `node_modules` above the project has the package. Before a project with its own lockfile runs its own install, Node walks up to the root `node_modules` and checks the range against the root's copy. So a lint of such a project runs after its install: agent-plugin's `automations:lint` depends on its `install` target, and `@zukhruf/git-hooks` installs each lockfile of the commit in the snapshot where its `dependencies` step lints.
