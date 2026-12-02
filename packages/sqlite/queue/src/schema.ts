@@ -1,8 +1,9 @@
 import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 
-// The queue's tables and indexes. start() makes a file store them as declared
-// and keeps the rows of each table it rebuilds, so the jobs and schedules of a
-// file an earlier release made survive (docs/adr/0004).
+// The queue's tables and indexes. SqliteJobQueue.install makes a file store
+// them as declared, with the host's rows, and start() only checks them
+// (docs/adr/0010); with rows 'keep' the jobs and schedules of a file an
+// earlier release made survive (docs/adr/0004).
 export const queueSchema = new SqliteDeclaration([
   `CREATE TABLE pgboss_queue (
     name TEXT PRIMARY KEY,
