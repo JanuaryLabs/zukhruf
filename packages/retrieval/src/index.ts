@@ -18,6 +18,7 @@ export type {
   GroupValue,
   Grouping,
   GroupingSql,
+  GroupingSqlOf,
   Head,
   ItemOf,
   ScoreColumn,

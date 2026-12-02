@@ -8,6 +8,9 @@ export type FieldOf<P extends StoredPassage> = keyof FilterFields<P> & string;
 /** A value that a fragment binds as a parameter. */
 type SqlValue = string | number | null;
 
+/** A value that a driver binds: node:sqlite's `SQLInputValue`, which pg and mssql take too. */
+type DriverValue = string | number | bigint | null | NodeJS.ArrayBufferView;
+
 /**
  * A part of a fragment: text, a value it binds, or SQL that the package
  * wrote for one engine with that engine's placeholders and their values in
@@ -16,7 +19,7 @@ type SqlValue = string | number | null;
 export type Part =
   | string
   | { readonly value: SqlValue }
-  | { readonly native: string; readonly parameters: readonly unknown[] };
+  | { readonly native: string; readonly parameters: readonly DriverValue[] };
 
 const bridge: {
   fragment: (parts: readonly Part[]) => Fragment;
@@ -72,15 +75,20 @@ export type ScoreColumn<S extends ScoreScale> = Fragment & {
 };
 
 /**
- * The SQL of one engine for a grouping (ADR 0028), over a **hits** relation
- * with the columns `"query"` (the index of the query in a batch), `"id"`
- * (the passage) and `"score"` (higher is better, ADR 0005), or a **heads**
- * relation, which adds `"collapse"`, the groups each head stands for. A
- * relation is a whole `SELECT`: a grouping reads it as `(${relation}) ${row}`.
- * A grouping writes its SQL only through it, so a value is always a
- * parameter and a string in a hole does not compile. Each engine gives one.
+ * The SQL of one engine for a grouping (ADR 0028), typed by the fields `F`
+ * it reads and the scale `S` of its scores, over a **hits** relation with the
+ * columns `"query"` (the index of the query in a batch), `"id"` (the passage)
+ * and `"score"` (higher is better, ADR 0005), or a **heads** relation, which
+ * adds `"collapse"`, the groups each head stands for. A relation is a whole
+ * `SELECT`: a grouping reads it as `(${relation}) ${row}`. A grouping writes
+ * its SQL only through it, so a value is always a parameter and a string in a
+ * hole does not compile. One that reads more fields goes where fewer are
+ * read, so a grouping states only the fields it reads.
  */
-export interface GroupingSql<in out P extends StoredPassage> {
+export interface GroupingSqlOf<
+  in F extends string,
+  out S extends ScoreScale = ScoreScale,
+> {
   /** SQL text whose holes take fragments only. */
   sql(text: TemplateStringsArray, ...holes: readonly Fragment[]): Fragment;
   /** A value as a parameter of the statement. */
@@ -92,11 +100,11 @@ export interface GroupingSql<in out P extends StoredPassage> {
   /** The `"id"` of the passage of the row `row`. */
   id(row: Fragment): Fragment;
   /** The `"score"` of the row `row`. */
-  score<S extends ScoreScale>(row: Fragment): ScoreColumn<S>;
+  score(row: Fragment): ScoreColumn<S>;
   /** The `"collapse"` of the row `row` of a heads relation. */
   collapseOf(row: Fragment): Fragment;
   /** A stored field of the passage of the row `row`. */
-  field(row: Fragment, field: FieldOf<P>): Fragment;
+  field(row: Fragment, field: F): Fragment;
   /**
    * The group values of a field of the passage of the row `row`: each
    * element of an array (SQLite: a JSON array), the value itself otherwise,
@@ -105,17 +113,23 @@ export interface GroupingSql<in out P extends StoredPassage> {
    */
   values(
     row: Fragment,
-    field: FieldOf<P>,
+    field: F,
   ): { readonly join: Fragment; readonly value: Fragment };
   /** The values of an expression over a group, as one cell, in the order of `order`. */
   collect(value: Fragment, order: Fragment): Fragment;
   /** The `"collapse"` cell of a head: its field, its values (a collected cell), and the collapse of the head it was at the level below. */
   collapse(options: {
-    readonly field: FieldOf<P>;
+    readonly field: F;
     readonly values: Fragment;
     readonly over?: Fragment;
   }): Fragment;
 }
+
+/** The grouping SQL of one engine over the passages `P`: it reads every field of `P`. */
+export type GroupingSql<
+  P extends StoredPassage,
+  S extends ScoreScale = ScoreScale,
+> = GroupingSqlOf<FieldOf<P>, S>;
 
 /**
  * Strategy (GoF): how the score of a group comes from the scores of its
@@ -126,7 +140,7 @@ export interface GroupingSql<in out P extends StoredPassage> {
 export interface GroupScore<in S extends ScoreScale> {
   readonly aggregate: (
     score: ScoreColumn<S>,
-    sql: GroupingSql<StoredPassage>,
+    sql: GroupingSqlOf<never>,
   ) => Fragment;
 }
 
@@ -138,7 +152,7 @@ export interface GroupScore<in S extends ScoreScale> {
 export class MaxScore implements GroupScore<ScoreScale> {
   readonly aggregate = (
     score: ScoreColumn<ScoreScale>,
-    sql: GroupingSql<StoredPassage>,
+    sql: GroupingSqlOf<never>,
   ): Fragment => sql.sql`max(${score})`;
 }
 
@@ -152,7 +166,7 @@ export class MaxScore implements GroupScore<ScoreScale> {
 export class SumScore implements GroupScore<'additive'> {
   readonly aggregate = (
     score: ScoreColumn<'additive'>,
-    sql: GroupingSql<StoredPassage>,
+    sql: GroupingSqlOf<never>,
   ): Fragment => sql.sql`sum(${score})`;
 }
 
@@ -177,27 +191,20 @@ export interface Grouping<
   in S extends ScoreScale,
   out K extends GroupKeys,
 > {
-  readonly heads: (hits: Fragment, sql: GroupingSql<P>) => Fragment;
+  readonly heads: (hits: Fragment, sql: GroupingSql<P, S>) => Fragment;
   /** A type only, never set: the scale it takes and the fields its heads carry. */
   readonly keys?: (scale: S) => K;
 }
 
-/** Any grouping, of any passage type and scale: what `over` takes. A retriever checks its fields. */
-type Nested = {
-  readonly heads: (hits: Fragment, sql: never) => Fragment;
-  readonly keys?: (scale: never) => GroupKeys;
+/** A grouping of any passage type that reads the fields `F`, takes the scale `S`, and whose heads carry `K`: what `over` takes. */
+type Below<F extends string, S extends ScoreScale, K extends GroupKeys> = {
+  readonly heads: (hits: Fragment, sql: GroupingSqlOf<F, S>) => Fragment;
+  readonly keys?: (scale: S) => K;
 };
 
-/** Every field of a grouping's keys. */
-type FieldsOf<K extends GroupKeys> =
-  | K['field']
-  | (K extends { readonly over: infer O extends GroupKeys }
-      ? FieldsOf<O>
-      : never);
-
-type Level = {
+type Level<F extends string> = {
   /** The key: a passage field or `metadata.<key>`, as in a filter. An array-typed field (`readonly string[]`) puts a passage in the group of each of its values. */
-  readonly field: string;
+  readonly field: F;
   /**
    * The passages without a value (absent or null): `'collapse'` (when
    * absent) puts them in one group, `'expand'` makes each its own group, as
@@ -212,35 +219,32 @@ type Level = {
  * scores they have, so only the first level takes a group score, as in
  * Solr's chained collapse filters.
  */
-export type FieldCollapseOptions = Level &
+export type FieldCollapseOptions<
+  F extends string,
+  S extends ScoreScale,
+  Over extends GroupKeys | undefined,
+  B extends string,
+> = Level<F> &
   (
     | {
         /** How a group is scored: `MaxScore` when absent. */
-        readonly groupScore?: GroupScore<never>;
+        readonly groupScore?: GroupScore<S>;
         readonly over?: never;
       }
     | {
         /** The grouping whose heads this one collapses (Solr's chained collapse). */
-        readonly over: Nested;
+        readonly over: Below<B, S, NonNullable<Over>>;
         readonly groupScore?: never;
       }
   );
 
-type ScaleOf<O extends FieldCollapseOptions> = O extends {
-  readonly groupScore: GroupScore<infer S>;
-}
-  ? S
-  : O extends {
-        readonly over: { readonly keys?: (scale: infer S) => GroupKeys };
-      }
-    ? S
-    : ScoreScale;
-
-type KeysOf<O extends FieldCollapseOptions> = {
-  readonly field: O['field'];
-} & (O extends { readonly over: { readonly keys?: (scale: never) => infer K } }
-  ? { readonly over: K }
-  : unknown);
+/** The fields the heads of a FieldCollapse carry: its own, then those of the grouping it collapses. */
+type KeysOf<
+  F extends string,
+  Over extends GroupKeys | undefined,
+> = Over extends GroupKeys
+  ? { readonly field: F; readonly over: Over }
+  : { readonly field: F };
 
 /**
  * Field collapsing on one stored field (Elasticsearch `collapse`, Solr's
@@ -257,33 +261,39 @@ type KeysOf<O extends FieldCollapseOptions> = {
  *
  * It holds no passage type: an engine retriever checks the fields against
  * its passages, so a field the passages lack does not compile there, as a
- * Collapse does in `postprocess`.
+ * Collapse does in `postprocess`. `F` is its field, `S` the scale it takes,
+ * `Over` the fields the heads below carry, and `B` the fields the grouping
+ * below reads.
  */
-export class FieldCollapse<const O extends FieldCollapseOptions> {
-  readonly #field: string;
+export class FieldCollapse<
+  const F extends string,
+  S extends ScoreScale = ScoreScale,
+  Over extends GroupKeys | undefined = undefined,
+  B extends string = never,
+> {
+  readonly #field: F;
   readonly #expandNulls: boolean;
-  readonly #groupScore: GroupScore<never>;
-  readonly #over: Nested | undefined;
+  readonly #groupScore: GroupScore<S>;
+  readonly #over: Below<B, S, NonNullable<Over>> | undefined;
 
   /** A type only, never set: the scale it takes and the fields its heads carry. */
-  declare readonly keys?: (scale: ScaleOf<O>) => KeysOf<O>;
+  declare readonly keys?: (scale: S) => KeysOf<F, Over>;
 
-  constructor(options: O) {
+  constructor(options: FieldCollapseOptions<F, S, Over, B>) {
     this.#field = options.field;
     this.#expandNulls = options.nullPolicy === 'expand';
     this.#groupScore = options.groupScore ?? new MaxScore();
     this.#over = options.over;
   }
 
-  readonly heads = <P extends StoredPassage>(
-    hits: Fragment,
-    sql: GroupingSql<P> &
-      (FieldsOf<KeysOf<O>> extends FieldOf<P> ? unknown : never),
-  ): Fragment => {
-    // The retriever's type checks the fields against P, so the field is one.
-    const field = this.#field as FieldOf<P>;
-    // `heads` of a level below takes this level's GroupingSql: one statement.
-    const input = this.#over?.heads(hits, sql as never) ?? hits;
+  /**
+   * The heads of `hits`. It reads its field and those of the grouping it
+   * collapses, so an engine retriever whose passages lack one does not
+   * compile, and the level below writes its SQL into the same statement.
+   */
+  readonly heads = (hits: Fragment, sql: GroupingSqlOf<F | B, S>): Fragment => {
+    const field = this.#field;
+    const input = this.#over?.heads(hits, sql) ?? hits;
     const [row, keyed, grouped, ranked, k, g, r] = [
       sql.alias(),
       sql.alias(),
@@ -315,7 +325,7 @@ export class FieldCollapse<const O extends FieldCollapseOptions> {
         FROM (${input}) ${row} ${join}
       ),
       ${grouped} AS MATERIALIZED (
-        SELECT ${k}."query", ${k}."value", ${k}."alone", ${this.#groupScore.aggregate(sql.score(k), sql as never)} AS "score"
+        SELECT ${k}."query", ${k}."value", ${k}."alone", ${this.#groupScore.aggregate(sql.score(k), sql)} AS "score"
         FROM ${keyed} ${k}
         GROUP BY ${k}."query", ${k}."value", ${k}."alone"
       ),

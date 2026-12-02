@@ -7,7 +7,7 @@ import { fromSql, toSql } from '@zukhruf/vectors/sqlite';
 
 import type { BatchRetriever } from '../batch-retriever.ts';
 import type { CheckedRetrieveOptions } from '../count.ts';
-import type { GroupKeys, Grouping, ItemOf } from '../grouping.ts';
+import type { GroupKeys, Grouping, Head, ItemOf } from '../grouping.ts';
 import { IdentityCheckedSearch } from '../identity-checked-search.ts';
 import {
   type ModelIdentity,
@@ -46,10 +46,12 @@ export class SqliteEmbeddingRetriever<
   readonly #passages: string;
   readonly #metadata: (columns: Metadata) => M;
   readonly #vectors: string;
-  readonly #grouping: G;
+  readonly #grouping:
+    Grouping<StoredPassage<M>, 'similarity', GroupKeys> | undefined;
   readonly #retrieval: IdentityCheckedSearch<
     StoredPassage<M>,
-    ItemOf<StoredPassage<M>, G>
+    | ScoredPassage<StoredPassage<M>>
+    | Head<ScoredPassage<StoredPassage<M>>, GroupKeys>
   >;
 
   constructor(options: {
@@ -73,39 +75,57 @@ export class SqliteEmbeddingRetriever<
     this.#passages = passages;
     this.#metadata = metadata;
     this.#vectors = identifier(options.vectors);
-    // `grouping` is absent exactly when G is undefined.
-    this.#grouping = options.grouping as G;
+    this.#grouping = options.grouping;
     this.#retrieval = new IdentityCheckedSearch({
       model: options.model,
       storedIdentities: () => this.#storedIdentities(),
       search: (vectors, identity, retrieveOptions) => {
         const grouping = this.#grouping;
         return grouping === undefined
-          ? // Without a grouping the item is a scored passage.
-            (this.#search(vectors, identity, retrieveOptions) as ItemOf<
-              StoredPassage<M>,
-              G
-            >[][])
+          ? this.#search(vectors, identity, retrieveOptions)
           : this.#heads(vectors, identity, retrieveOptions, grouping);
       },
       scoreThreshold: options.scoreThreshold,
     });
   }
 
+  retrieve(
+    query: QueryType,
+    options?: RetrieveOptions<StoredPassage<M>>,
+  ): Promise<RetrievalResult<StoredPassage<M>, ItemOf<StoredPassage<M>, G>>>;
+  // The signatures of retrieve and retrieveMany give the item of G:
+  // TypeScript cannot narrow a conditional type on a generic, so the
+  // implementations give either item.
   async retrieve(
     query: QueryType,
     options: RetrieveOptions<StoredPassage<M>> = {},
-  ): Promise<RetrievalResult<StoredPassage<M>, ItemOf<StoredPassage<M>, G>>> {
+  ): Promise<
+    RetrievalResult<
+      StoredPassage<M>,
+      | ScoredPassage<StoredPassage<M>>
+      | Head<ScoredPassage<StoredPassage<M>>, GroupKeys>
+    >
+  > {
     return {
       passages: await this.#retrieval.retrieve(query, options),
       failures: new Map(),
     };
   }
 
+  retrieveMany(
+    queries: readonly QueryType[],
+    options?: RetrieveOptions<StoredPassage<M>>,
+  ): Promise<RetrievalResult<StoredPassage<M>, ItemOf<StoredPassage<M>, G>>[]>;
   async retrieveMany(
     queries: readonly QueryType[],
     options: RetrieveOptions<StoredPassage<M>> = {},
-  ): Promise<RetrievalResult<StoredPassage<M>, ItemOf<StoredPassage<M>, G>>[]> {
+  ): Promise<
+    RetrievalResult<
+      StoredPassage<M>,
+      | ScoredPassage<StoredPassage<M>>
+      | Head<ScoredPassage<StoredPassage<M>>, GroupKeys>
+    >[]
+  > {
     const lists = await this.#retrieval.retrieveMany(queries, options);
     return lists.map((passages) => ({ passages, failures: new Map() }));
   }
@@ -179,8 +199,8 @@ export class SqliteEmbeddingRetriever<
     identity: ModelIdentity,
     options: CheckedRetrieveOptions<StoredPassage<M>>,
     grouping: Grouping<StoredPassage<M>, 'similarity', GroupKeys>,
-  ): ItemOf<StoredPassage<M>, G>[][] {
-    const sql = sqliteGroupingSql<M>(this.#passages);
+  ): Head<ScoredPassage<StoredPassage<M>>, GroupKeys>[][] {
+    const sql = sqliteGroupingSql<M, 'similarity'>(this.#passages);
     const queries: SQLInputValue[] = vectors.flatMap((vector, index) => [
       index,
       toSql(Vector.from(vector)),
@@ -212,7 +232,9 @@ export class SqliteEmbeddingRetriever<
       parameters,
       this.#metadata,
     );
-    const lists = vectors.map((): ItemOf<StoredPassage<M>, G>[] => []);
+    const lists = vectors.map(
+      (): Head<ScoredPassage<StoredPassage<M>>, GroupKeys>[] => [],
+    );
     for (const {
       cells: [query, score, collapse, vector],
       passage,
@@ -221,13 +243,12 @@ export class SqliteEmbeddingRetriever<
         options.includeVectors === true
           ? { vector: Array.from(fromSql(Vector, blob(vector)).values) }
           : {};
-      // The grouping's heads carry the collapse of its keys (ADR 0028).
       lists[Number(query)]?.push({
         passage,
         score: Number(score),
         collapse: JSON.parse(String(collapse)),
         ...asked,
-      } as ItemOf<StoredPassage<M>, G>);
+      });
     }
     return lists;
   }

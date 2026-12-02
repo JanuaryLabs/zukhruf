@@ -1,12 +1,19 @@
 import type { SQLInputValue, StatementSync } from 'node:sqlite';
 
 import { callTopK } from '../count.ts';
-import type { Fragment, GroupKeys, Grouping, ItemOf } from '../grouping.ts';
+import type {
+  Fragment,
+  GroupKeys,
+  Grouping,
+  Head,
+  ItemOf,
+} from '../grouping.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
 import { type QueryType, keywordQueryOf } from '../query-bundle.ts';
 import type { RetrievalResult } from '../retrieval-result.ts';
 import type { RetrieveOptions } from '../retrieve-options.ts';
 import type { Retriever } from '../retriever.ts';
+import type { ScoredPassage } from '../scored-passage.ts';
 import { where } from '../sql/where.ts';
 import { dialect } from './dialect.ts';
 import { native, render, sqliteGroupingSql } from './grouping-sql.ts';
@@ -40,7 +47,8 @@ export class SqliteBM25Retriever<
 > {
   readonly #match: SqliteMatch<M>;
   readonly #index: Fts5Index<M>;
-  readonly #grouping: G;
+  readonly #grouping:
+    Grouping<StoredPassage<M>, 'additive', GroupKeys> | undefined;
 
   constructor(options: {
     /**
@@ -57,14 +65,25 @@ export class SqliteBM25Retriever<
   }) {
     this.#match = options.matching;
     this.#index = indexOf(options.matching.index);
-    // `grouping` is absent exactly when G is undefined.
-    this.#grouping = options.grouping as G;
+    this.#grouping = options.grouping;
   }
 
+  retrieve(
+    query: QueryType,
+    options?: RetrieveOptions<StoredPassage<M>>,
+  ): Promise<RetrievalResult<StoredPassage<M>, ItemOf<StoredPassage<M>, G>>>;
+  // The signature above gives the item of G: TypeScript cannot narrow a
+  // conditional type on a generic, so the implementation gives either item.
   async retrieve(
     query: QueryType,
     options: RetrieveOptions<StoredPassage<M>> = {},
-  ): Promise<RetrievalResult<StoredPassage<M>, ItemOf<StoredPassage<M>, G>>> {
+  ): Promise<
+    RetrievalResult<
+      StoredPassage<M>,
+      | ScoredPassage<StoredPassage<M>>
+      | Head<ScoredPassage<StoredPassage<M>>, GroupKeys>
+    >
+  > {
     const topK = callTopK(options.topK);
     options.signal?.throwIfAborted();
     const grouping = this.#grouping;
@@ -77,7 +96,7 @@ export class SqliteBM25Retriever<
     query: QueryType,
     options: RetrieveOptions<StoredPassage<M>>,
     topK: number,
-  ): RetrievalResult<StoredPassage<M>, ItemOf<StoredPassage<M>, G>> {
+  ): RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>> {
     const hits = this.#match.hits(keywordQueryOf(query), this.#passageCounts());
     if (hits === 'none') return { passages: [], failures: new Map() };
     const { database, passages, metadata } = this.#index;
@@ -92,9 +111,7 @@ export class SqliteBM25Retriever<
       LIMIT ?`);
     return {
       passages: passageRows(statement, 1, parameters, metadata).map(
-        ({ cells: [score], passage }) =>
-          // Without a grouping the item is a scored passage.
-          ({ passage, score: Number(score) }) as ItemOf<StoredPassage<M>, G>,
+        ({ cells: [score], passage }) => ({ passage, score: Number(score) }),
       ),
       failures: new Map(),
     };
@@ -105,14 +122,17 @@ export class SqliteBM25Retriever<
     options: RetrieveOptions<StoredPassage<M>>,
     topK: number,
     grouping: Grouping<StoredPassage<M>, 'additive', GroupKeys>,
-  ): RetrievalResult<StoredPassage<M>, ItemOf<StoredPassage<M>, G>> {
+  ): RetrievalResult<
+    StoredPassage<M>,
+    Head<ScoredPassage<StoredPassage<M>>, GroupKeys>
+  > {
     const hits = this.#match.hits(
       keywordQueryOf(query),
       this.#headCounts(grouping),
     );
     if (hits === 'none') return { passages: [], failures: new Map() };
     const { database, passages, metadata } = this.#index;
-    const sql = sqliteGroupingSql<M>(passages);
+    const sql = sqliteGroupingSql<M, 'additive'>(passages);
     const filterParameters: SQLInputValue[] = [];
     const filter = where(dialect, options.filter, filterParameters);
     const filtered = sql.alias();
@@ -132,15 +152,11 @@ export class SqliteBM25Retriever<
         2,
         parameters,
         metadata,
-      ).map(
-        ({ cells: [score, collapse], passage }) =>
-          // The grouping's heads carry the collapse of its keys (ADR 0028).
-          ({
-            passage,
-            score: Number(score),
-            collapse: JSON.parse(String(collapse)),
-          }) as ItemOf<StoredPassage<M>, G>,
-      ),
+      ).map(({ cells: [score, collapse], passage }) => ({
+        passage,
+        score: Number(score),
+        collapse: JSON.parse(String(collapse)),
+      })),
       failures: new Map(),
     };
   }
@@ -173,7 +189,7 @@ export class SqliteBM25Retriever<
   ): SqliteCounts {
     const { database, index, passages } = this.#index;
     const count = (hits: Fragment, atMost: Fragment | undefined): number => {
-      const sql = sqliteGroupingSql<M>(passages);
+      const sql = sqliteGroupingSql<M, 'additive'>(passages);
       const all = sql.alias();
       const { text, parameters } = render(sql.sql`
         WITH ${all} AS MATERIALIZED (${hits})
