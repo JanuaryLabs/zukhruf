@@ -55,17 +55,19 @@ test('a waiter gets the key of a holder that vanished with no close, though the 
       clock: globalThis,
     });
   const key = uniqueKey();
-  const held = await storeOver({
-    host: hop.address.address,
-    port: hop.address.port,
-  }).acquire(key);
+  const held = await (
+    await storeOver({
+      host: hop.address.address,
+      port: hop.address.port,
+    })
+  ).acquire(key);
   /** The holder of the key's row and the age of its last renewal on the server's clock, read from another session. */
   const holderOnTheServer = async () => {
     const session = await sqlServerSession(server);
     try {
       const [row] = await session.query(
         `SELECT CAST(holder AS nvarchar(36)) AS holder, DATEDIFF(millisecond, renewed, SYSUTCDATETIME()) AS age
-         FROM dbo.mutex_leases WHERE name = CONVERT(binary(16), @name, 2)`,
+         FROM dbo.zukhruf_mutex_leases WHERE name = CONVERT(binary(16), @name, 2)`,
         { name: leaseName(key) },
       );
       return row === undefined
@@ -84,7 +86,7 @@ test('a waiter gets the key of a holder that vanished with no close, though the 
   // Act: the holder's machine vanishes, and another process asks for the key.
   proxy.add(new Vanish({ stream: 'upstream' }));
   proxy.add(new Vanish({ stream: 'downstream' }));
-  const waiting = storeOver(server)
+  const waiting = (await storeOver(server))
     .acquire(key, { signal: AbortSignal.any([t.signal, cancel.signal]) })
     .then(
       async (lease) => {

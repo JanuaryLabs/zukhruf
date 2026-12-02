@@ -37,7 +37,7 @@ async function incrementFromFourThreads<H extends Host>(
   sharing: SharedByThreads<H>,
   location: string,
 ) {
-  await using host = store.open(location);
+  await using host = await store.open(location);
   const mutex = new Mutex(host.store);
   const rounds = roundsFor(store, 20);
   // [counter, holders inside the critical section, overlaps seen, threads ready, go]
@@ -108,7 +108,7 @@ function threads<H extends Host>(
     test('looks from another thread never make a caller that skips if busy give up on a free key', async () => {
       // Arrange: a worker thread starts one look each time it is asked, and tells when the look is in flight and when it is done.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       // [stop, looks done, looks asked for, looks started]
       const shared = new Int32Array(new SharedArrayBuffer(16));
@@ -202,7 +202,7 @@ function threads<H extends Host>(
       // Arrange: this thread asks first, so a SocketStore leads from here and
       // terminating the holder never ends the leader's term.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       await mutex.acquire('warm-up', async () => {});
       const thread = startThread(

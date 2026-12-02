@@ -58,7 +58,7 @@ Start with the [project README](../README.md). The glossary is in [CONTEXT.md](.
 19. [A failed token mint answers the request, and an exhausted epoch ends the term](./adr/0019-a-failed-token-mint-answers-the-request-and-an-exhausted-epoch-ends-the-term.md)
 20. [Each family of lock stores has its own import path](./adr/0020-each-store-family-has-its-own-import-path.md)
 21. [A lock store can reach every machine that reaches one server](./adr/0021-a-lock-store-can-reach-every-machine-that-reaches-one-server.md)
-22. [A database lock store takes its session from the caller](./adr/0022-a-database-lock-store-takes-its-session-from-the-caller.md)
+22. [A database lock store takes its session from the caller](./adr/0022-a-database-lock-store-takes-its-session-from-the-caller.md) (superseded in part by ADR 0043)
 23. [A Postgres waiter is cancelled by closing its session](./adr/0023-a-postgres-waiter-is-cancelled-by-closing-its-session.md)
 24. [A SQL Server holder check reads the lock view](./adr/0024-a-sql-server-holder-check-reads-the-lock-view.md) (superseded by ADR 0035)
 25. [A MySQL-family lock belongs to one database](./adr/0025-a-mysql-family-lock-belongs-to-one-database.md)
@@ -71,7 +71,7 @@ Start with the [project README](../README.md). The glossary is in [CONTEXT.md](.
 32. [A cancelled waiter of the memory store leaves the line](./adr/0032-a-cancelled-waiter-of-the-memory-store-leaves-the-line.md)
 33. [A new leader grants nothing until each recorded session reasserted its keys, stopped, or missed its lease](./adr/0033-a-new-leader-grants-nothing-until-each-recorded-session-reasserted-its-keys-stopped-or-missed-its-lease.md)
 34. [A leader selector of the mutex runs a task each time it leads, and requeues as Apache Curator does](./adr/0034-a-leader-selector-of-the-mutex-runs-a-task-each-time-it-leads-and-requeues-as-apache-curator-does.md) (superseded by `@zukhruf/election` ADR 0011)
-35. [A SQL Server key is a lease that ends unless its holder renews it](./adr/0035-a-sql-server-key-is-a-lease-that-ends-unless-its-holder-renews-it.md) (superseded in part by ADR 0042)
+35. [A SQL Server key is a lease that ends unless its holder renews it](./adr/0035-a-sql-server-key-is-a-lease-that-ends-unless-its-holder-renews-it.md) (superseded in part by ADR 0042 and ADR 0043)
 36. [A key is a backend of leader election](./adr/0036-a-key-is-a-backend-of-leader-election.md)
 37. [The lock-store contract is a test file for each group of claims, whose rows are the stores that keep it](./adr/0037-the-lock-store-contract-is-a-test-file-for-each-group-of-claims-whose-rows-are-the-stores-that-keep-it.md)
 38. [A semaphore holds a line key and one key for each permit, through the mutex](./adr/0038-a-semaphore-holds-a-line-key-and-one-key-for-each-permit-through-the-mutex.md)
@@ -79,6 +79,7 @@ Start with the [project README](../README.md). The glossary is in [CONTEXT.md](.
 40. [A weighted acquire takes its permits at the head of the line](./adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md)
 41. [A semaphore takes only a mutex over a lock store that grants in first-come order](./adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md)
 42. [A SQL Server holder stops when its lease can end, not two heartbeat intervals after its last renewal](./adr/0042-a-sql-server-holder-stops-when-its-lease-can-end-not-two-heartbeat-intervals-after-its-last-renewal.md)
+43. [A database lock store checks its objects when it opens, and the host installs them](./adr/0043-a-database-lock-store-checks-its-objects-when-it-opens-and-the-host-installs-them.md)
 
 ## Copied code
 

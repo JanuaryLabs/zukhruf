@@ -17,7 +17,7 @@ export const openInProcess = () => new IpcStore();
 export const subject: Subject<IpcHost> = {
   name: 'IpcStore',
   fixture: inMemory,
-  open: () => ({
+  open: async () => ({
     store: new IpcLockCoordinator(),
     async [Symbol.asyncDispose]() {},
   }),

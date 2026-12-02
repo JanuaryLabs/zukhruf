@@ -94,7 +94,7 @@ test('a matrix child that opens the DockerEngineStore in the run of the fixture 
     ZUKHRUF_TESTING_RUN_ID: randomUUID(),
     ZUKHRUF_TESTING_RUN_DIR: records.path,
   });
-  await using host = store.open(fixture.location);
+  await using host = await store.open(fixture.location);
 
   // Act
   // The matrix child must start.

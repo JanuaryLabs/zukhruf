@@ -1,4 +1,8 @@
 import { type Clock, untilAborted } from '@zukhruf/async';
+import {
+  PostgresDeclaration,
+  type PostgresSession as SchemaDriftSession,
+} from '@zukhruf/schema-drift/postgres';
 
 import { keyDigest } from '../../shared/key-digest.ts';
 import {
@@ -25,8 +29,11 @@ export interface PostgresSession {
 export interface PostgresStoreOptions {
   /** Gives a new session. The store owns each session that it gets. */
   connect(): Promise<PostgresSession>;
-  /** The name of an existing sequence for the fencing tokens. The store runs no DDL. */
-  sequence: string;
+  /**
+   * The schema of the sequence `zukhruf_mutex_tokens` that `install` made,
+   * and of the ledger of schema-drift. Default: `'public'`.
+   */
+  schema?: string;
   /**
    * Milliseconds between two heartbeats of a holder, and the time limit of
    * each heartbeat: the longest time that a holder can work after its session
@@ -35,7 +42,32 @@ export interface PostgresStoreOptions {
   heartbeatInterval: number;
   /** The clock of the heartbeat: `globalThis` in production, a fake clock in a test. */
   clock: Clock;
+  /** Stops the check of `open`. */
+  signal?: AbortSignal;
 }
+
+const tokensIn = (schema: string) =>
+  `"${schema.replaceAll('"', '""')}".zukhruf_mutex_tokens`;
+
+/**
+ * The objects of the store in `schema`, with the ledger of schema-drift in
+ * the same schema. Not exported: `install` applies it with rows 'keep' only,
+ * since 'replace' would restart the sequence and give smaller tokens.
+ */
+const declaration = (schema: string) =>
+  new PostgresDeclaration(
+    [`CREATE SEQUENCE ${tokensIn(schema)} AS bigint CACHE 1`],
+    { ledgerSchema: schema },
+  );
+
+/** The session of the store as schema-drift's check reads through it: the rows, and a query that stops when the signal aborts. */
+const checkedThrough = (
+  session: PostgresSession,
+): Pick<SchemaDriftSession, 'query'> => ({
+  query: async (sql, parameters, options) =>
+    (await untilAborted(session.query(sql, [...parameters]), options?.signal))
+      .rows,
+});
 
 /** The granted advisory locks of a lock number in the database of the session. */
 const lockRows = `FROM pg_catalog.pg_locks
@@ -61,8 +93,43 @@ const holdsQuery = `SELECT EXISTS (SELECT 1 ${lockRows} AND pid = pg_catalog.pg_
  * callers wait, and first-come order within the process.
  */
 export class PostgresStore extends SessionLockStore<PostgresSession> {
-  constructor(options: PostgresStoreOptions) {
-    super(options, postgresDialect(options));
+  private constructor(options: PostgresStoreOptions, sequence: string) {
+    super(options, postgresDialect(sequence));
+  }
+
+  /**
+   * Makes the sequence of the store in `schema`, and its ledger row, or
+   * rebuilds a stale one and keeps its value, so a token never goes back.
+   * The host runs it before the first `open`, with a role that may create
+   * in the schema. Default schema: `'public'`.
+   */
+  static async install(
+    session: SchemaDriftSession,
+    options: { readonly schema?: string; readonly signal?: AbortSignal } = {},
+  ): Promise<void> {
+    await declaration(options.schema ?? 'public').apply(session, {
+      ...options,
+      rows: 'keep',
+    });
+  }
+
+  /**
+   * Checks on one session that `install` made the sequence of the schema, and
+   * gives the store. Throws `SchemaDriftError` of `@zukhruf/schema-drift` when
+   * the sequence is missing or stale, and runs no DDL.
+   */
+  static async open(options: PostgresStoreOptions): Promise<PostgresStore> {
+    const schema = options.schema ?? 'public';
+    const session = await options.connect();
+    try {
+      await declaration(schema).check(checkedThrough(session), options);
+    } catch (error) {
+      // A query that the signal left running ends with its session.
+      session.release(true);
+      throw error;
+    }
+    session.release(false);
+    return new PostgresStore(options, tokensIn(schema));
   }
 }
 
@@ -82,7 +149,7 @@ const rowsOf = async (
 ) => (await session.query(text, values)).rows;
 
 function postgresDialect(
-  options: PostgresStoreOptions,
+  sequence: string,
 ): SessionLockDialect<PostgresSession> {
   return {
     server: 'Postgres',
@@ -110,11 +177,11 @@ function postgresDialect(
       const [row] = await rowsOf(
         session,
         'SELECT nextval($1::regclass)::text AS token',
-        [options.sequence],
+        [sequence],
       );
       if (typeof row?.token !== 'string') {
         throw new Error(
-          `nextval of sequence ${JSON.stringify(options.sequence)} gave no number.`,
+          `nextval of sequence ${JSON.stringify(sequence)} gave no number.`,
         );
       }
       return BigInt(row.token);

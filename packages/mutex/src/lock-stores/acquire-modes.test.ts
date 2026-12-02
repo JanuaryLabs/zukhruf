@@ -33,7 +33,7 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
     test('skipIfBusy gives up while another holder has the key, and does not run the task', async () => {
       // Arrange
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const holder = await hold(mutex, 'report:daily');
       let ran = false;
@@ -60,7 +60,7 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
     test('skipIfBusy acquires a free key and gives back the task value', async () => {
       // Arrange
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
 
       // Act
@@ -75,7 +75,7 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
     test('skipIfBusy({ waitAtMost }) gives up after exactly the limit on its clock while the key stays busy', async (t) => {
       // Arrange: the limit runs on a fake clock; the lock store runs on real time.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const holder = await hold(mutex, 'report:daily');
       const clock = createClock();
@@ -105,7 +105,7 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
     test('skipIfBusy({ waitAtMost }) acquires when the key is released within the limit', async (t) => {
       // Arrange: the limit runs on a fake clock; the lock store runs on real time.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const holder = await hold(mutex, 'report:daily');
       const clock = createClock();
@@ -128,7 +128,7 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
     test('a caller that gave up does not block the callers after it', async () => {
       // Arrange: a holder, a caller that gives up, and a caller that waits behind it.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const holder = await hold(mutex, 'report:daily');
       const gaveUp = await mutex.acquire('report:daily', async () => 'report', {
@@ -151,7 +151,7 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
     test("a key's default mode applies, and one call can override it", async () => {
       // Arrange: callers of this key skip by default.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const report = mutex.key('report:daily', { mode: Modes.skipIfBusy() });
       const holder = await hold(mutex, report.name);
@@ -176,7 +176,7 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
     test('a waiting caller that cancels rejects with its reason, and the callers after it still get the key', async () => {
       // Arrange: a holder, a caller that will cancel, and a caller that waits.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const holder = await hold(mutex, 'report:daily');
       const cancel = new AbortController();
@@ -216,7 +216,7 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
     test('skipIfBusy({ waitAtMost }) rejects with the reason when its caller cancels before the limit', async () => {
       // Arrange
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const holder = await hold(mutex, 'report:daily');
       const cancel = new AbortController();
@@ -245,7 +245,7 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
     test('skipIfBusy({ waitAtMost }) still gives up after the limit when its caller has a signal that does not abort', async () => {
       // Arrange
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const holder = await hold(mutex, 'report:daily');
 
@@ -270,7 +270,7 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
     test('a caller that already cancelled rejects in every mode, and leaves a free key free', async () => {
       // Arrange
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const reason = new Error('cancelled');
       const signal = AbortSignal.abort(reason);
@@ -312,7 +312,7 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
     test('one signal shared by many calls keeps no abort listeners after they finish', async () => {
       // Arrange: a free key, a busy key, and a skip with a limit, all with one signal.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const { signal } = new AbortController();
       await mutex.acquire('report:daily', async () => 'free', { signal });

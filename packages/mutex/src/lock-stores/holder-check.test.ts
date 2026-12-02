@@ -46,7 +46,7 @@ describe('Holder check', () => {
       test('a key reads as held only while a task holds it', async () => {
         // Arrange
         await using fixture = await store.fixture(process.env);
-        await using host = store.open(fixture.location);
+        await using host = await store.open(fixture.location);
         const mutex = new Mutex(host.store);
 
         // Act
@@ -66,7 +66,7 @@ describe('Holder check', () => {
       test('a key answers for its own name, not for another key', async () => {
         // Arrange
         await using fixture = await store.fixture(process.env);
-        await using host = store.open(fixture.location);
+        await using host = await store.open(fixture.location);
         const mutex = new Mutex(host.store);
         const daily = mutex.key('report:daily');
         const weekly = mutex.key('report:weekly');
@@ -88,7 +88,7 @@ describe('Holder check', () => {
       test('looks take no fencing token', async () => {
         // Arrange
         await using fixture = await store.fixture(process.env);
-        await using host = store.open(fixture.location);
+        await using host = await store.open(fixture.location);
         const mutex = new Mutex(host.store);
         const lookTwenty = async () => {
           for (let look = 0; look < 20; look++) {

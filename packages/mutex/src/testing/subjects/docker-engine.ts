@@ -140,7 +140,7 @@ const module: StoreModule = {
 export const subject: Subject<Host> = {
   name: 'DockerEngineStore',
   fixture: dockerEngineFixture,
-  open: (location) => {
+  open: async (location) => {
     const { docker, store } = dockerEngineStore(location);
     return {
       store,

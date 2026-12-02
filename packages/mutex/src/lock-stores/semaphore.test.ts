@@ -60,7 +60,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
     test('a cancelled waiter rejects with the reason of its signal, holds nothing, and the next caller gets the freed permit', async (t) => {
       // Arrange: the one permit is held, and a waiter stands at the head of the line.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const name = uniqueKey();
       const semaphore = new Semaphore({ mutex, name, permits: 1 });
@@ -110,7 +110,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
     test('a cancelled weighted waiter gives back each permit it took and leaves the line, so the next caller gets them', async (t) => {
       // Arrange: 2 of 3 permits are held, and a waiter for 2 holds the third while it waits.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const name = uniqueKey();
       const semaphore = new Semaphore({ mutex, name, permits: 3 });
@@ -161,7 +161,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
       // the same moment while waiters cancel, at moments that vary by round.
       // Both permits free at once, so a waiter for one can be granted both.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const name = uniqueKey();
       const semaphore = new Semaphore({ mutex, name, permits: 2 });
@@ -211,7 +211,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
       test(`a weight of ${weight} out of 2 permits is refused at once with a RangeError, and takes nothing`, async (t) => {
         // Arrange: every permit is held and a waiter holds the line, so a call that reached the store would wait or be refused as busy.
         await using fixture = await store.fixture(process.env);
-        await using host = store.open(fixture.location);
+        await using host = await store.open(fixture.location);
         const mutex = new Mutex(host.store);
         const name = uniqueKey();
         const semaphore = new Semaphore({ mutex, name, permits: 2 });
@@ -257,7 +257,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
     test('a try for more permits than are free returns nothing, takes nothing, and leaves the line free', async (t) => {
       // Arrange: 2 of 3 permits are held.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const name = uniqueKey();
       const semaphore = new Semaphore({ mutex, name, permits: 3 });
@@ -299,7 +299,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
         test(`${call} with weight ${weight} takes ${held} of 3 permits`, async (t) => {
           // Arrange
           await using fixture = await store.fixture(process.env);
-          await using host = store.open(fixture.location);
+          await using host = await store.open(fixture.location);
           const mutex = new Mutex(host.store);
           const semaphore = new Semaphore({
             mutex,
@@ -324,7 +324,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
       // than the 9 permits, so whichever caller comes last finds free fewer
       // permits than its weight, but at least one.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const permits = 9;
       const semaphore = new Semaphore({ mutex, name: uniqueKey(), permits });
@@ -366,7 +366,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
     test('a waiter gets a permit when a holder gives one back', async (t) => {
       // Arrange: the one permit is held, and a caller waits for it.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const semaphore = new Semaphore({
         mutex,
@@ -395,7 +395,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
     test('a permit that its holder gives back never aborts its signal, as a lease its holder releases', async (t) => {
       // Arrange
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const semaphore = new Semaphore({
         mutex: new Mutex(host.store),
         name: uniqueKey(),
@@ -414,7 +414,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
     test('disposing a permit of weight 3 gives back all 3', async (t) => {
       // Arrange
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const semaphore = new Semaphore({
         mutex,
@@ -435,7 +435,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
     test('a try returns nothing while a caller waits, also while the head of the line holds part of its weight', async (t) => {
       // Arrange: 1 of 2 permits is held; a caller for 2 holds the line and the other permit while it waits.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const name = uniqueKey();
       const semaphore = new Semaphore({ mutex, name, permits: 2 });
@@ -462,7 +462,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
       // takes every free permit, so only this hold shows a free permit beside
       // a held line.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const name = uniqueKey();
       const semaphore = new Semaphore({ mutex, name, permits: 2 });
@@ -484,7 +484,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
     test('a head of the line that asks for 2 is served before a later caller for 1, and keeps the permit that frees first', async (t) => {
       // Arrange: both permits are held; a caller for 2 waits at the head of the line, and a later caller for 1 waits behind it.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const name = uniqueKey();
       const semaphore = new Semaphore({ mutex, name, permits: 2 });
@@ -535,7 +535,7 @@ function countedGrants<H extends FifoHost>(store: Subject<H>): void {
     test('holders counts the held permits, and a look takes no permit key', async (t) => {
       // Arrange: 1 of 3 permits is held, so two permit keys are free while holders looks.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const name = uniqueKey();
       const semaphore = new Semaphore({ mutex, name, permits: 3 });
@@ -576,7 +576,7 @@ function firstCome<H extends FifoHost>(store: Subject<H>): void {
     test('waiters get permits in the order they called', async (t) => {
       // Arrange: the one permit is held, and three callers wait, one after the other.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const semaphore = new Semaphore({
         mutex,
@@ -619,7 +619,7 @@ function firstComeAcrossProcesses<H extends FifoHost>(
       // process, each once the one before it waits. Each holder gives its
       // permit back only when the test says so, so one holds at a time.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const name = uniqueKey();
       const semaphore = new Semaphore({ mutex, name, permits: 1 });
@@ -712,7 +712,7 @@ function processes<H extends FifoHost>(
     test('callers in three processes share one bound of 2 permits', async (t) => {
       // Arrange: this process holds one permit, and a child holds the other.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const name = uniqueKey();
       const semaphore = new Semaphore({ mutex, name, permits: 2 });
@@ -771,7 +771,7 @@ function processes<H extends FifoHost>(
     test('a killed holder process gives its permit back, and a waiter in another process gets it', async (t) => {
       // Arrange: a child holds the one permit and never gives it back, and this process waits at the head of the line.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const name = uniqueKey();
       const semaphore = new Semaphore({ mutex, name, permits: 1 });
@@ -809,7 +809,7 @@ function processes<H extends FifoHost>(
     test('a killed head of the line, holding part of its weight, gives back the line and its permits, and the next caller proceeds', async (t) => {
       // Arrange: this process holds 1 of 2 permits; a child asks for 2, so it holds the line and the other permit while it waits.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const name = uniqueKey();
       const semaphore = new Semaphore({ mutex, name, permits: 2 });
@@ -1043,7 +1043,7 @@ describe('Semaphore lease loss with SocketStore', () => {
       try {
         leader.process.signal('SIGKILL');
         await leader.process.ended;
-        await using host = socket.subject.open(fixture.location);
+        await using host = await socket.subject.open(fixture.location);
         const semaphore = new Semaphore({
           mutex: new Mutex(host.store),
           name,
@@ -1121,7 +1121,7 @@ describe('Semaphore lease loss with SocketStore', () => {
         env: process.env,
         clock: globalThis,
       }).start({ ready: { message: 'leading' }, signal: t.signal });
-      await using host = socket.subject.open(fixture.location);
+      await using host = await socket.subject.open(fixture.location);
       const taken = await untilAborted(
         hold(new Mutex(host.store), `${name}/permit/1`),
         t.signal,

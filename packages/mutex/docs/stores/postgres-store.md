@@ -10,6 +10,8 @@ A network lock store that uses a Postgres advisory lock as the lock. Each proces
 
 Each held key has one session: one connection to the Postgres server. The session holds a session-level advisory lock on a number that the store makes from the key. To release the key, the session unlocks that number. The store does not import a Postgres driver. You give it a `connect` function, and the store gets each session from that function ([ADR 0022](../adr/0022-a-database-lock-store-takes-its-session-from-the-caller.md)).
 
+The store keeps one object in the database: the sequence `<schema>.zukhruf_mutex_tokens` of its fencing tokens. The host makes it once with `PostgresStore.install`, at deploy or at start, and `PostgresStore.open` only checks it ([ADR 0043](../adr/0043-a-database-lock-store-checks-its-objects-when-it-opens-and-the-host-installs-them.md)).
+
 ```ts
 import pg from 'pg';
 
@@ -22,15 +24,19 @@ const pool = new pg.Pool({
   keepAliveInitialDelayMillis: 10_000,
 });
 
+// Once, at deploy or at start, with a role that may create in the schema.
+await PostgresStore.install(session);
+
 const mutex = new Mutex(
-  new PostgresStore({
+  await PostgresStore.open({
     connect: () => pool.connect(),
-    sequence: 'app_lock_tokens',
     heartbeatInterval: 5_000,
     clock: globalThis,
   }),
 );
 ```
+
+`session` is the `PostgresSession` of [`@zukhruf/schema-drift/postgres`](../../../schema-drift/README.md#work-on-postgres) that the host writes over its driver: `query` and `transaction`. It is not the session of the store, which has no `transaction`.
 
 ## Why
 
@@ -75,14 +81,33 @@ A holder must know when its session ends. A session that ends with a reset or a 
 
 `heartbeatInterval` is the longest time that a holder can work after its session ended, before its signal aborts. Until then, only the [fencing token](../concepts/fencing-tokens.md) protects the resource.
 
-**The token.** The tokens come from one Postgres sequence that you name with `sequence`. The store runs no DDL. Create the sequence one time before the app starts, for example in a migration, and give the role of the app `USAGE` on it:
+**The token.** The tokens come from the sequence `<schema>.zukhruf_mutex_tokens`. The name is fixed; only the schema is an option, `public` by default. The store runs no DDL.
+
+### Install and open
+
+`PostgresStore.install(session, { schema, signal })` applies the declaration of the store with [`@zukhruf/schema-drift`](../../../schema-drift/README.md): it makes the sequence and its row in the ledger `<schema>.zukhruf_schema_drift`, under schema-drift's lock, in one transaction. It runs:
 
 ```sql
-CREATE SEQUENCE app_lock_tokens AS bigint CACHE 1;
-GRANT USAGE ON SEQUENCE app_lock_tokens TO app_role;
+CREATE SEQUENCE "<schema>".zukhruf_mutex_tokens AS bigint CACHE 1
 ```
 
-A `CREATE SEQUENCE IF NOT EXISTS` in the store would fail for a role without `CREATE` on the schema, also when the sequence exists (see [Evidence](#evidence)). `nextval` gives each session a different number, also when many sessions call it at the same time. A sequence with `CACHE 1` gives the numbers in the order of the calls. A sequence with a larger cache does not, so do not create the sequence with a larger cache. A sequence never gives a number again, and `pg_dump` keeps its last number. The tokens thus increase across all machines and across a restore of a dump. Gaps between tokens are normal.
+It applies with `rows: 'keep'` only. A stale sequence, such as one that a host made by hand before this release, has no ledger row; `install` makes it again and sets its last value back, so the next token is larger than each token that it gave. `rows: 'replace'` would start the sequence again at 1, and a fenced resource would then refuse every new token, or take a token that it saw before. Thus the declaration is not exported, and no host can apply it with `replace`.
+
+A host that keeps its own declaration in the same schema calls `PostgresStore.install` beside its own `apply`. A host whose tokens came from a sequence of another name sets the new sequence past the last token of the old one before the first `open`: `SELECT setval('<schema>.zukhruf_mutex_tokens', <last token>)`. A host that moves from objects of other names must not run an old build and a new build at the same time: the old build locks the old objects and the new build locks these, so for that time two holders can hold one key. Stop every old build before the first new one opens the store, as in a slot swap or a rolling deploy (found by datahub, whose staging and production slots share one warehouse).
+
+`PostgresStore.open(options)` gets one session from `connect`, runs schema-drift's `check` on it, and gives the session back. It throws `SchemaDriftError` of `@zukhruf/schema-drift` when the sequence is missing or stale; `objects` names it, for example `{ name: 'public.zukhruf_mutex_tokens', kind: 'sequence', drift: 'missing' }`. The next step is the host's: run `install`. `signal` stops the check; the session whose query the signal stopped is destroyed with `release(true)`.
+
+### The grants
+
+The role that runs `install` needs `CREATE` on the schema. The role of the app needs only:
+
+```sql
+GRANT USAGE ON SCHEMA public TO app_role;
+GRANT USAGE ON SEQUENCE public.zukhruf_mutex_tokens TO app_role;
+GRANT SELECT ON public.zukhruf_schema_drift TO app_role;
+```
+
+`USAGE` on the sequence is for `nextval`. `SELECT` on the ledger is for the check of `open`, which reads the checksum of the sequence there. A `CREATE SEQUENCE IF NOT EXISTS` in the store would fail for a role without `CREATE` on the schema, also when the sequence exists (see [Evidence](#evidence)). `nextval` gives each session a different number, also when many sessions call it at the same time. A sequence with `CACHE 1` gives the numbers in the order of the calls. A sequence with a larger cache does not, so do not create the sequence with a larger cache. A sequence never gives a number again, and `pg_dump` keeps its last number. The tokens thus increase across all machines and across a restore of a dump. Gaps between tokens are normal.
 
 ### Sessions and the pool
 
@@ -123,21 +148,24 @@ A waiter has a row with `granted` equal to `false`, so it does not count as a ho
 - **PgBouncer in transaction pooling or statement pooling:** not supported. PgBouncer gives the server connection to another client after each transaction or statement. That client then holds the lock of the holder, and Postgres grants the key to it at once. The unlock of the holder can run on another server connection. Use PgBouncer in session pooling, or connect to Postgres directly.
 - **A reset of a session:** `DISCARD ALL` releases each advisory lock of the session. `RESET ALL` does not. Do not run `DISCARD ALL` on a session that the store holds.
 - **Timeouts on the session:** do not set `query_timeout` on the pool that `connect` uses. It is a setting of node-postgres on the client, so the store cannot change it. When it fires, node-postgres rejects the query, but the server continues to wait and later grants the lock to a session that nobody uses (see [Evidence](#evidence)). The store sets `statement_timeout` and `lock_timeout` to `0` before it waits, and resets them before it gives the session back.
-- **The sequence does not exist:** the first grant fails with the error of Postgres (`relation "<sequence>" does not exist`), and the call rejects. The store releases the key when it cannot make the token. Create the sequence (see [The token](#how-it-works)).
+- **The host did not install the store:** `open` throws `SchemaDriftError` that names `<schema>.zukhruf_mutex_tokens` as missing, or as stale when the sequence has no ledger row. Run `PostgresStore.install` (see [Install and open](#install-and-open)).
+- **The role of the app has no `SELECT` on the ledger:** `open` fails with the error of Postgres, `permission denied for table zukhruf_schema_drift` (`42501`). See [The grants](#the-grants).
+- **The sequence is dropped after `open`:** the next grant fails with the error of Postgres (`relation "<schema>.zukhruf_mutex_tokens" does not exist`), and the call rejects. The store releases the key when it cannot make the token.
 - **The tokens after a promotion:** a sequence writes its numbers to the WAL in blocks ahead of use. A standby that was promoted with asynchronous replication could perhaps give a token again that the old primary gave. We did not test this. Use synchronous replication if your fenced resource must never see a token two times.
 
 See [failure modes](../concepts/failure-modes.md).
 
 ## Options
 
-| Option              | Default | Description                                                                                                                                                                                                                                                                                |
-| ------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `connect`           | —       | A function that gives a new session. `pool.connect` of `pg.Pool` fits. A session has `query(text, values)`, `on('error' \| 'end')`, `off`, and `release(destroy)`. The store owns each session that it gets.                                                                               |
-| `sequence`          | —       | The name of an existing sequence for the fencing tokens. Create it before the app starts; the store runs no DDL.                                                                                                                                                                           |
-| `heartbeatInterval` | —       | Milliseconds between two heartbeats of a holder, and the time limit of each heartbeat. It is the longest time that a holder can work after its session ended, before its signal aborts.                                                                                                    |
-| `clock`             | —       | The clock of the heartbeat: the wait between two heartbeats, and the time limit of each heartbeat. Give `globalThis` in production; a test gives a fake clock, for example `createClock()` of `@sinonjs/fake-timers` ([`@zukhruf/async`](../../../async/README.md#run-a-wait-on-a-clock)). |
+| Option              | Default  | Description                                                                                                                                                                                                                                                                                |
+| ------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `connect`           | —        | A function that gives a new session. `pool.connect` of `pg.Pool` fits. A session has `query(text, values)`, `on('error' \| 'end')`, `off`, and `release(destroy)`. The store owns each session that it gets.                                                                               |
+| `schema`            | `public` | The schema where `install` made the sequence `zukhruf_mutex_tokens` and the ledger of schema-drift.                                                                                                                                                                                        |
+| `heartbeatInterval` | —        | Milliseconds between two heartbeats of a holder, and the time limit of each heartbeat. It is the longest time that a holder can work after its session ended, before its signal aborts.                                                                                                    |
+| `clock`             | —        | The clock of the heartbeat: the wait between two heartbeats, and the time limit of each heartbeat. Give `globalThis` in production; a test gives a fake clock, for example `createClock()` of `@sinonjs/fake-timers` ([`@zukhruf/async`](../../../async/README.md#run-a-wait-on-a-clock)). |
+| `signal`            | —        | Stops the check of `open`.                                                                                                                                                                                                                                                                 |
 
-All three options are required. No option has a default.
+These are the options of `open`. `connect`, `heartbeatInterval` and `clock` are required. `install` takes `{ schema, signal }`.
 
 ## Evidence
 
@@ -149,7 +177,11 @@ Each design error that the review found has a test in [`src/lock-stores/postgres
 - **A session that reconnects silently loses its lease.** The session of the holder hides the end of its connection, and connects again. The server ended the old connection, so the key is free. The signal of the lease aborts within two intervals. Wrong design: a heartbeat that asks about the connection (`SELECT 1`), not the lock.
 - **The next acquire after a cancel gets the only session of the pool at once.** The pool of the waiter has one session. After the cancel and the release of the holder, the next acquire of the waiter's store gets the key within 300 ms. Wrong design: a cancel that gets a second session from the pool.
 - **A cancelled waiter that the server grants later gives the key to the next waiter.** After the holder releases, a caller in another pool gets the key. Wrong design: a cancel that does not close the waiting session.
-- **A role with only USAGE on the sequence can acquire.** The role has no `CREATE` on the schema. Wrong design: `CREATE SEQUENCE IF NOT EXISTS` in the store.
+- **A role with USAGE on the schema and the sequence, and SELECT on the ledger, can open and acquire.** The role has no `CREATE` on the schema. Wrong design: `CREATE SEQUENCE IF NOT EXISTS` in the store.
+- **Open on a database where the host installed nothing throws SchemaDriftError that names the sequence as missing, and makes nothing.** Wrong design: an `open` that makes the sequence, or skips the check.
+- **Install over the sequence that a host made by hand keeps its value.** The sequence gave tokens up to 41 and has no ledger row; after `install`, the next token is 42. Wrong design: `install` with `rows: 'replace'`, which starts the sequence again at 1.
+- **Install with a schema makes the sequence and the ledger in that schema, and open with that schema mints from it.** Wrong design: a declaration, a ledger or a `nextval` that names another schema.
+- **Open gives its signal to the check, and destroys the session whose query the signal stopped.** Wrong design: an `open` that drops its signal, or gives a session with a running query back to the pool.
 - **A released key leaves no lock on the session that goes back to the pool.** The next borrower of the one session of the pool holds no advisory lock. Wrong design: a plain `release()` of a session that can still hold the lock.
 
 These facts come from probes before the design. Each probe used `pg` (node-postgres) 8.23.1. The server was PostgreSQL 18.3, except where the item says `postgres:18-alpine`:

@@ -4,45 +4,167 @@ import { test } from 'node:test';
 
 import pg from 'pg';
 
+import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { Postgres, postgresPool } from '@zukhruf/testing/postgres';
 
 import { Modes, Mutex } from '../../index.ts';
 import type { Subject } from '../../testing/contract/subject.ts';
 import { hold } from '../../testing/hold.ts';
-import { subject as postgresSubject } from '../../testing/subjects/postgres.ts';
-import { PostgresStore } from './index.ts';
+import {
+  installAt,
+  subject as postgresSubject,
+} from '../../testing/subjects/postgres.ts';
+import { type PostgresSession, PostgresStore } from './index.ts';
 
 /**
  * Each test is a design error that the review of PostgresStore found. The
  * name of the test says what the wrong design broke.
  */
 
-const sequence = 'mutex_tokens';
 const heartbeatInterval = 200;
 
-/** A new database with the token sequence that the app creates before it starts. */
+/** A new database where the host installed the store. */
 async function postgresDatabase() {
   const database = await new Postgres({ environment: process.env }).database();
-  const owner = new pg.Client({ connectionString: database.connectionString });
-  await owner.connect();
-  try {
-    await owner.query(`CREATE SEQUENCE ${sequence} AS bigint CACHE 1`);
-  } finally {
-    await owner.end();
-  }
+  await installAt(database.connectionString);
   return database;
 }
 
-const storeOver = (pool: Pick<pg.Pool, 'connect'>) =>
-  new PostgresStore({
+const storeOver = (pool: Pick<pg.Pool, 'connect'>, schema?: string) =>
+  PostgresStore.open({
     connect: () => pool.connect(),
-    sequence,
+    ...(schema === undefined ? {} : { schema }),
     heartbeatInterval,
     clock: globalThis,
   });
 
-test('a role with only USAGE on the sequence can acquire', async () => {
-  // Arrange: the owner made the sequence; the role of the app may use it, and create nothing.
+/** The relations of the schemas, as `<schema>.<name>`, in name order. */
+async function relationsOf(pool: pg.Pool, schemas: readonly string[]) {
+  const { rows } = await pool.query<{ name: string }>(
+    `SELECT n.nspname || '.' || c.relname AS name
+     FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = ANY($1) ORDER BY name`,
+    [schemas],
+  );
+  return rows.map(({ name }) => name);
+}
+
+test('open on a database where the host installed nothing throws SchemaDriftError that names the sequence as missing, and makes nothing', async () => {
+  // Arrange
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const pool = database.pool();
+
+  // Act
+  const opening = storeOver(pool);
+
+  // Assert
+  await assert.rejects(opening, (error) => {
+    assert.ok(error instanceof SchemaDriftError);
+    assert.deepEqual(error.objects, [
+      {
+        name: 'public.zukhruf_mutex_tokens',
+        kind: 'sequence',
+        drift: 'missing',
+      },
+    ]);
+    return true;
+  });
+  assert.deepEqual(await relationsOf(pool, ['public']), []);
+});
+
+test('install over the sequence that a host made by hand keeps its value, so the next token is larger than every token that it gave', async () => {
+  // Arrange: the DDL that the store page told a host to run before #6875,
+  // and tokens up to 41 that the sequence gave. The sequence has no ledger
+  // row, so it is stale.
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const pool = database.pool();
+  await pool.query(
+    'CREATE SEQUENCE public.zukhruf_mutex_tokens AS bigint CACHE 1',
+  );
+  await pool.query("SELECT setval('public.zukhruf_mutex_tokens', 41)");
+  await assert.rejects(storeOver(pool), (error) => {
+    assert.ok(error instanceof SchemaDriftError);
+    assert.deepEqual(error.objects, [
+      { name: 'public.zukhruf_mutex_tokens', kind: 'sequence', drift: 'stale' },
+    ]);
+    return true;
+  });
+
+  // Act
+  await installAt(database.connectionString);
+  const token = await new Mutex(await storeOver(pool)).acquire(
+    'report:daily',
+    async (lease) => lease.token,
+  );
+
+  // Assert
+  assert.equal(token.value, 42n);
+});
+
+test('install with a schema makes the sequence and the ledger in that schema, and open with that schema mints from it', async () => {
+  // Arrange
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const pool = database.pool();
+  await pool.query('CREATE SCHEMA locks');
+
+  // Act
+  await installAt(database.connectionString, { schema: 'locks' });
+  const token = await new Mutex(await storeOver(pool, 'locks')).acquire(
+    'report:daily',
+    async (lease) => lease.token,
+  );
+
+  // Assert
+  assert.equal(token.value, 1n);
+  assert.deepEqual(await relationsOf(pool, ['public', 'locks']), [
+    'locks.zukhruf_mutex_tokens',
+    'locks.zukhruf_schema_drift',
+    'locks.zukhruf_schema_drift_pkey',
+  ]);
+  const { rows } = await pool.query(
+    'SELECT last_value::int AS last FROM locks.zukhruf_mutex_tokens',
+  );
+  assert.deepEqual(rows, [{ last: 1 }]);
+});
+
+test('open gives its signal to the check, and destroys the session whose query the signal stopped', async () => {
+  // Arrange: a session whose query answers only after the host stopped, as
+  // a slow server; the host stops while the first query runs.
+  const reason = new Error('the host stops');
+  const late = new Error('the query answered after the host stopped');
+  const cancel = new AbortController();
+  const released: boolean[] = [];
+  const session: PostgresSession = {
+    query: () => {
+      cancel.abort(reason);
+      return new Promise((_, reject) => setTimeout(() => reject(late), 500));
+    },
+    on: () => session,
+    off: () => session,
+    release: (destroy) => void released.push(destroy),
+  };
+
+  // Act
+  const opening = PostgresStore.open({
+    connect: async () => session,
+    heartbeatInterval,
+    clock: globalThis,
+    signal: cancel.signal,
+  });
+
+  // Assert
+  await assert.rejects(opening, (error) => error === reason);
+  assert.deepEqual(released, [true]);
+});
+
+test('a role with USAGE on the schema and the sequence, and SELECT on the ledger, can open and acquire', async () => {
+  // Arrange: the owner installed the store; the role of the app may use it, and create nothing.
   await using database = await postgresDatabase();
   const role = `mutex_app_${randomUUID().replaceAll('-', '')}`;
   const owner = new pg.Client({
@@ -52,7 +174,11 @@ test('a role with only USAGE on the sequence can acquire', async () => {
   try {
     await owner.query(`CREATE ROLE ${role} LOGIN PASSWORD 'app'`);
     await owner.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
-    await owner.query(`GRANT USAGE ON SEQUENCE ${sequence} TO ${role}`);
+    await owner.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
+    await owner.query(
+      `GRANT USAGE ON SEQUENCE public.zukhruf_mutex_tokens TO ${role}`,
+    );
+    await owner.query(`GRANT SELECT ON public.zukhruf_schema_drift TO ${role}`);
     const asApp = new URL(database.connectionString);
     asApp.username = role;
     asApp.password = 'app';
@@ -61,7 +187,7 @@ test('a role with only USAGE on the sequence can acquire', async () => {
     });
 
     // Act
-    const token = await new Mutex(storeOver(app.pool)).acquire(
+    const token = await new Mutex(await storeOver(app.pool)).acquire(
       'report:daily',
       async (lease) => lease.token,
     );
@@ -94,7 +220,7 @@ async function sessionsAfterTheHostIsDisposed(
   await observer.connect();
   try {
     {
-      await using host = postgresSubject.open(fixture.location);
+      await using host = await postgresSubject.open(fixture.location);
       const mutex = new Mutex(host.store);
       const holders = await Promise.all(
         [1, 2, 3, 4].map((day) => hold(mutex, `report:${day}`)),

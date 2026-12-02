@@ -1,5 +1,7 @@
 # A SQL Server key is a lease that ends unless its holder renews it
 
+Superseded in part on 2026-12-02 (#6875) for the table and the sequence that the caller creates and names, and for the `OBJECT_ID` batch. The table is `<schema>.zukhruf_mutex_leases`, with the five columns below, and the sequence is `<schema>.zukhruf_mutex_tokens`; `SqlServerStore.install` makes them, and the static `open` checks them and throws `SchemaDriftError`. Each statement names `[<schema>].zukhruf_mutex_leases` itself and runs with no `sp_executesql`, and a missing object no longer throws error 50000. The role of the app also needs `SELECT` on `<schema>.zukhruf_schema_drift` ([ADR 0043](./0043-a-database-lock-store-checks-its-objects-when-it-opens-and-the-host-installs-them.md)).
+
 Superseded in part on 2026-12-02 (#5973) for when the holder stops. A holder stops when no renewal succeeded within `leaseDuration` of the send of its last renewal that succeeded, not two heartbeat intervals, and each renewal may take until then ([ADR 0042](./0042-a-sql-server-holder-stops-when-its-lease-can-end-not-two-heartbeat-intervals-after-its-last-renewal.md)).
 
 Status: Accepted 2026-11-25 by Ezz (datahub #5617), for option (a) with the clock of the server: "just go, man, do it". His defaults answer the open questions of the draft: see [Answers to the open questions](#answers-to-the-open-questions). The reproduction is `src/lock-stores/sqlserver/sqlserver-store.vanished-holder.test.ts`. It failed with the session lock, and it passes with the lease.

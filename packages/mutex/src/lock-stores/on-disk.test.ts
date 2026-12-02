@@ -160,7 +160,7 @@ function onDisk<H extends Host>(store: Subject<H>, disk: OnDisk<H>): void {
     test('looks change no file', async () => {
       // Arrange
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const lookTwenty = async () => {
         for (let look = 0; look < 20; look++) {
@@ -221,7 +221,7 @@ function passiveLooks<H extends Host>(
     test('a look leaves the files of a killed holder as they are', async (t) => {
       // Arrange: a holder process dies while it holds the key, and leaves its files.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       // The holder process must enter its task.
       await using holder = await new NodeCommand(
         holderSource(sharing.module, fixture.location),

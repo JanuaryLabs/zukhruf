@@ -40,7 +40,7 @@ describe('Durable tokens', () => {
           await using fixture = await store.fixture(process.env);
           let before: FencingToken;
           {
-            await using previous = store.open(fixture.location);
+            await using previous = await store.open(fixture.location);
             before = await new Mutex(previous.store).acquire(
               key,
               async (lease) => lease.token,
@@ -48,7 +48,7 @@ describe('Durable tokens', () => {
           }
 
           // Act: a fresh instance over the same fixture holds the key again.
-          await using restarted = store.open(fixture.location);
+          await using restarted = await store.open(fixture.location);
           const after = await new Mutex(restarted.store).acquire(
             key,
             async (lease) => lease.token,
