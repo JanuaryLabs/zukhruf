@@ -12,14 +12,26 @@ import { install, toSql } from '@zukhruf/vectors/sqlite';
 import {
   FieldCollapse,
   type Grouping,
+  InnerHits,
   type Metadata,
   ModelMismatchError,
   type QueryType,
   type StoredPassage,
 } from '../index.ts';
 import { SqliteEmbeddingRetriever, SqlitePassageStore } from '../sqlite.ts';
+import {
+  v00,
+  v05,
+  v06,
+  v08,
+  v10,
+  vm05,
+  vm06,
+  vm08,
+} from '../testing/cosines.ts';
 import { embeddingModel } from '../testing/embedding-model.ts';
 import { ids } from '../testing/ids.ts';
+import { members } from '../testing/members.ts';
 import { RecordingMetadata } from '../testing/recording-metadata.ts';
 import { strings } from '../testing/strings.ts';
 
@@ -1543,6 +1555,12 @@ test("a grouping that a host writes through GroupingSql runs in the retriever's 
         WHERE ${first}."rank" = ${sql.bind(1)}
         GROUP BY ${first}."query", ${first}."id"`;
     },
+    members: (hits, sql) => {
+      const hit = sql.alias();
+      return sql.sql`
+        SELECT ${sql.query(hit)} AS "query", FIRST_VALUE(${sql.id(hit)}) OVER (PARTITION BY ${sql.query(hit)}, ${sql.field(hit, 'source')} ORDER BY ${sql.field(hit, 'seq')}) AS "head", ${sql.id(hit)} AS "id", ${sql.score(hit)} AS "score"
+        FROM (${hits}) ${hit}`;
+    },
   };
   const retriever = new SqliteEmbeddingRetriever({
     store: new SqlitePassageStore({
@@ -1565,5 +1583,246 @@ test("a grouping that a host writes through GroupingSql runs in the retriever's 
       ['b0', 0.5, { field: 'source', values: ['B'] }],
       ['a0', 0, { field: 'source', values: ['A'] }],
     ],
+  );
+});
+
+test('InnerHits gives each head the other passages of its group, best first, at most size of them, and the total of them all; a head past topK gives none', async () => {
+  // Arrange: A holds a1 and 3 more; B holds b1 and b2.
+  using database = contract([
+    { id: 'a1', source: 'A', vector: v10 },
+    { id: 'a2', source: 'A', vector: v08 },
+    { id: 'a3', source: 'A', vector: v06 },
+    { id: 'a4', source: 'A', vector: v05 },
+    { id: 'b1', source: 'B', vector: v00 },
+    { id: 'b2', source: 'B', vector: vm05 },
+  ]);
+  const retriever = new SqliteEmbeddingRetriever({
+    store: tagged(database),
+    vectors: 'docs_passage_vectors',
+    model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+    grouping: new InnerHits({
+      over: new FieldCollapse({ field: 'source' }),
+      size: 2,
+    }),
+  });
+
+  // Act
+  const one = (await retriever.retrieve('rotate a key', { topK: 1 })).passages;
+  const [first] = one;
+  const both = (await retriever.retrieve('rotate a key', { topK: 2 })).passages;
+
+  // Assert
+  assert.deepEqual(ids(one), ['a1']);
+  assert.deepEqual(
+    [first?.passage.id, first?.score, first?.innerHits.total],
+    ['a1', 1, 3],
+  );
+  assert.deepEqual(members(first), [
+    ['a2', 0.8],
+    ['a3', 0.6],
+  ]);
+  assert.deepEqual(first?.innerHits.hits[0]?.passage, {
+    id: 'a2',
+    source: 'A',
+    seq: 0,
+    start: 0,
+    end: 10,
+    text: 'text of a2',
+    metadata: { product: null },
+  });
+  assert.deepEqual(
+    both.map((head) => [head.passage.id, members(head), head.innerHits.total]),
+    [
+      [
+        'a1',
+        [
+          ['a2', 0.8],
+          ['a3', 0.6],
+        ],
+        3,
+      ],
+      ['b1', [['b2', -0.5]], 1],
+    ],
+  );
+});
+
+test('a head that heads several groups of a multi-valued field gets the members of each of them, and none of a group that another passage heads; each query of a batch has its own', async () => {
+  // Arrange: for the first query m heads x and y, o heads z; for the second
+  // n heads x, o heads y and z, so m is a member of n and of o.
+  using database = contract([
+    { id: 'm', vector: v10, product: '["x","y"]' },
+    { id: 'n', vector: v08, product: '["x"]' },
+    { id: 'o', vector: v06, product: '["y","z"]' },
+    { id: 'p', vector: v05, product: '["z"]' },
+    { id: 'q', vector: v00, product: '["w"]' },
+  ]);
+  const retriever = new SqliteEmbeddingRetriever({
+    store: tagged(database),
+    vectors: 'docs_passage_vectors',
+    model: embeddingModel({ first: [1, 0, 0, 0], second: [0, 1, 0, 0] }),
+    grouping: new InnerHits({
+      over: new FieldCollapse({ field: 'metadata.product' }),
+    }),
+  });
+
+  // Act
+  const [first, second] = await retriever.retrieveMany(['first', 'second'], {
+    includeVectors: true,
+  });
+
+  // Assert
+  assert.deepEqual(
+    first?.passages.map((head) => [
+      head.passage.id,
+      head.collapse.values,
+      members(head),
+      head.innerHits.total,
+    ]),
+    [
+      [
+        'm',
+        ['x', 'y'],
+        [
+          ['n', 0.8],
+          ['o', 0.6],
+        ],
+        2,
+      ],
+      ['o', ['z'], [['p', 0.5]], 1],
+      ['q', ['w'], [], 0],
+    ],
+  );
+  assert.deepEqual(
+    second?.passages.map((head) => [
+      head.passage.id,
+      head.collapse.values,
+      members(head),
+      head.innerHits.total,
+    ]),
+    [
+      ['q', ['w'], [], 0],
+      [
+        'o',
+        ['y', 'z'],
+        [
+          ['p', 0.5],
+          ['m', 0],
+        ],
+        2,
+      ],
+      ['n', ['x'], [['m', 0]], 1],
+    ],
+  );
+  assert.deepEqual(first?.passages[0]?.innerHits.hits[0]?.vector, v08);
+});
+
+test('under a chain, the members of a head come from every level: the passages of each head below that it collapsed, not the passages that share its value', async () => {
+  // Arrange: S1 and S2 are of product p, so s1a heads S2 too; s2b of S2 is
+  // of product q, so it falls under s1a, not under s3a, the head of q.
+  using database = contract([
+    { id: 's1a', source: 'S1', vector: v10, product: '["p"]' },
+    { id: 's1b', source: 'S1', vector: v06, product: '["p"]' },
+    { id: 's2a', source: 'S2', vector: v08, product: '["p"]' },
+    { id: 's2b', source: 'S2', vector: vm05, product: '["q"]' },
+    { id: 's3a', source: 'S3', vector: v00, product: '["q"]' },
+  ]);
+  const retriever = new SqliteEmbeddingRetriever({
+    store: tagged(database),
+    vectors: 'docs_passage_vectors',
+    model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+    grouping: new InnerHits({
+      over: new FieldCollapse({
+        field: 'metadata.product',
+        over: new FieldCollapse({ field: 'source' }),
+      }),
+    }),
+  });
+
+  // Act
+  const heads = (await retriever.retrieve('rotate a key')).passages;
+
+  // Assert
+  assert.deepEqual(
+    heads.map((head) => [head.passage.id, members(head), head.innerHits.total]),
+    [
+      [
+        's1a',
+        [
+          ['s2a', 0.8],
+          ['s1b', 0.6],
+          ['s2b', -0.5],
+        ],
+        3,
+      ],
+      ['s3a', [], 0],
+    ],
+  );
+});
+
+test("a collapse of the members keeps the best member of each value of its field, none of a value of the head's, and one of the passages without a value; 3 of them are given when the size is absent, and the total counts every member before that collapse, as Elasticsearch and Solr count the group", async () => {
+  // Arrange: every passage is of A; a1 heads it with p.
+  using database = contract([
+    { id: 'a1', source: 'A', vector: v10, product: '["p"]' },
+    { id: 'a2', source: 'A', vector: v08, product: '["p"]' },
+    { id: 'a3', source: 'A', vector: v06, product: '["q"]' },
+    { id: 'a4', source: 'A', vector: v05, product: '["q"]' },
+    { id: 'a5', source: 'A', vector: v00, product: '["r"]' },
+    { id: 'a6', source: 'A', vector: vm05, product: null },
+    { id: 'a7', source: 'A', vector: vm06, product: null },
+    { id: 'a8', source: 'A', vector: vm08, product: '["s"]' },
+  ]);
+  const retriever = new SqliteEmbeddingRetriever({
+    store: tagged(database),
+    vectors: 'docs_passage_vectors',
+    model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+    grouping: new InnerHits({
+      over: new FieldCollapse({ field: 'source' }),
+      collapse: { field: 'metadata.product' },
+    }),
+  });
+
+  // Act
+  const [head] = (await retriever.retrieve('rotate a key')).passages;
+
+  // Assert
+  assert.deepEqual(
+    [head?.passage.id, members(head), head?.innerHits.total],
+    [
+      'a1',
+      [
+        ['a3', 0.6],
+        ['a5', 0],
+        ['a6', -0.5],
+      ],
+      7,
+    ],
+  );
+});
+
+test('an InnerHits of size 0 gives each head the total of its members only, with no list of hits, counted before the collapse of the members', async () => {
+  // Arrange
+  using database = contract([
+    { id: 'a1', source: 'A', vector: v10 },
+    { id: 'a2', source: 'A', vector: v08, product: '["q"]' },
+    { id: 'a3', source: 'A', vector: v06, product: '["q"]' },
+  ]);
+  const retriever = new SqliteEmbeddingRetriever({
+    store: tagged(database),
+    vectors: 'docs_passage_vectors',
+    model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+    grouping: new InnerHits({
+      over: new FieldCollapse({ field: 'source' }),
+      size: 0,
+      collapse: { field: 'metadata.product' },
+    }),
+  });
+
+  // Act
+  const heads = (await retriever.retrieve('rotate a key')).passages;
+
+  // Assert
+  assert.deepEqual(
+    heads.map(({ passage, innerHits }) => [passage.id, innerHits]),
+    [['a1', { total: 2 }]],
   );
 });

@@ -2,7 +2,12 @@ import { Vector } from '@zukhruf/vectors';
 import { fromSql, sqlType, toSql } from '@zukhruf/vectors/sqlserver';
 
 import type { CheckedRetrieveOptions } from '../count.ts';
-import type { GroupKeys, Head, SimilarityGrouping } from '../grouping.ts';
+import {
+  type GroupKeys,
+  type Head,
+  type SimilarityGrouping,
+  headsWithInnerHits,
+} from '../grouping.ts';
 import {
   type ModelIdentity,
   describe,
@@ -164,16 +169,62 @@ export class ExactSearch<
       SELECT q.[query] AS "query", p.[id] AS "id", 1 - VECTOR_DISTANCE('cosine', v.[vector], q.[vector]) AS "score"
       FROM ${asked} q CROSS JOIN ${native(stored)} v JOIN ${native(passages)} p ON p.[id] = v.[id] ${native(binary)}
       WHERE v.[model] = ${native(model)} ${native(binary)} AND v.[vector] IS NOT NULL AND ${native(filter)}`;
+    const vectorOf = (
+      cell: unknown,
+    ): { readonly vector?: readonly number[] } =>
+      options.includeVectors === true
+        ? { vector: Array.from(fromSql(Vector, String(cell)).values) }
+        : {};
+    const queryVectors = sql.sql`
+        SELECT CONVERT(INT, j.[key]) AS [query], CAST(j.[value] AS ${native(type)}) AS [vector]
+        FROM OPENJSON(${native(queries)}) j`;
+    if (grouping.innerHits !== undefined) {
+      const [matched, top] = [sql.alias(), sql.alias()];
+      const text = render(
+        sql.with(
+          [
+            [asked, queryVectors],
+            [matched, hits],
+            [
+              top,
+              sql.sql`
+        SELECT r.[query], r.[id], r.[score], r.[collapse]
+        FROM (
+          SELECT h.*, ROW_NUMBER() OVER (PARTITION BY h.[query] ORDER BY h.[score] DESC, h.[id] ${native(binary)}) AS [rank]
+          FROM (${grouping.heads(sql.sql`SELECT * FROM ${matched}`, sql)}) h
+        ) r
+        WHERE r.[rank] <= ${sql.bind(options.topK)}`,
+            ],
+          ],
+          sql.sql`
+      SELECT x.[query], x.[score], x.[collapse], x.[innerHits], CAST(v.[vector] AS NVARCHAR(MAX)) AS [vector], ${native(passageJson)} AS [passage]
+      FROM (${grouping.innerHits(sql.sql`SELECT * FROM ${matched}`, sql.sql`SELECT * FROM ${top}`, sql)}) x
+      JOIN ${native(passages)} p ON p.[id] = x.[id] ${native(binary)}
+      JOIN ${native(stored)} v ON v.[id] = p.[id] ${native(binary)} AND v.[model] = ${native(model)} ${native(binary)}
+      ORDER BY x.[query], x.[score] DESC, p.[id] ${native(binary)}`,
+        ),
+        parameters,
+      );
+      const rows = await session.query(
+        text,
+        parameters,
+        options.signal === undefined ? {} : { signal: options.signal },
+      );
+      return headsWithInnerHits(
+        vectors.length,
+        rows.map((cells) => ({
+          query: Number(cells['query']),
+          passage: passage(cells['passage'], metadata),
+          score: Number(cells['score']),
+          collapse: JSON.parse(String(cells['collapse'])),
+          innerHits: cells['innerHits'],
+          extra: vectorOf(cells['vector']),
+        })),
+      );
+    }
     const text = render(
       sql.with(
-        [
-          [
-            asked,
-            sql.sql`
-        SELECT CONVERT(INT, j.[key]) AS [query], CAST(j.[value] AS ${native(type)}) AS [vector]
-        FROM OPENJSON(${native(queries)}) j`,
-          ],
-        ],
+        [[asked, queryVectors]],
         sql.sql`
       SELECT r.[query], r.[score], r.[collapse], CAST(v.[vector] AS NVARCHAR(MAX)) AS [vector], ${native(passageJson)} AS [passage]
       FROM (
@@ -196,19 +247,11 @@ export class ExactSearch<
       (): Head<ScoredPassage<StoredPassage<M>>, GroupKeys>[] => [],
     );
     for (const cells of rows) {
-      const vector: { readonly vector?: readonly number[] } =
-        options.includeVectors === true
-          ? {
-              vector: Array.from(
-                fromSql(Vector, String(cells['vector'])).values,
-              ),
-            }
-          : {};
       lists[Number(cells['query'])]?.push({
         passage: passage(cells['passage'], metadata),
         score: Number(cells['score']),
         collapse: JSON.parse(String(cells['collapse'])),
-        ...vector,
+        ...vectorOf(cells['vector']),
       });
     }
     return lists;

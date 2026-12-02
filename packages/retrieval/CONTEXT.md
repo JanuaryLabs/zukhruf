@@ -187,7 +187,7 @@ The passages of one value of the key of a collapse, among the hits of one query.
 _Avoid_: Bucket, cluster, family
 
 **Head**:
-The item that stands for a group: its best passage, with the group score as its `score` and `collapse`, the field and the values it stands for, and the same of the level below under `over`. A passage that heads several groups is one head that carries each value, because a list is unique by id. `ItemOf` types the item of an engine retriever: a scored passage without a grouping, a head with one ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
+The item that stands for a group: its best passage, with the group score as its `score` and `collapse`, the field and the values it stands for, and the same of the level below under `over`. A passage that heads several groups is one head that carries each value, because a list is unique by id. Under an `InnerHits` a head also carries `innerHits`, its members. `ItemOf` types the item of an engine retriever: a scored passage without a grouping, a head with one ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
 _Avoid_: Top hit, representative, leader
 
 **Group score**:
@@ -195,5 +195,13 @@ How the score of a group comes from the scores of its passages, as an SQL aggreg
 _Avoid_: Score mode, ranking function
 
 **Grouping**:
-The port that turns the hits of a search into heads, as Lucene's Collector keeps the top groups that its Query scored: `Grouping<P, S, K>`, whose `heads` writes SQL only through `GroupingSql`, the typed SQL of one engine, so a value is always a parameter. The package ships `FieldCollapse`; a host writes another. Under a grouping `CommonTermsMatch` and `DropMostFrequent` count groups, not passages ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
+The port that turns the hits of a search into heads, as Lucene's Collector keeps the top groups that its Query scored: `Grouping<P, S, K>`, whose `heads` and `members` write SQL only through `GroupingSql`, the typed SQL of one engine, so a value is always a parameter. `members` gives each hit with the heads whose groups it falls in, which `InnerHits` reads. The package ships `FieldCollapse` and `InnerHits`; a host writes another. Under a grouping `CommonTermsMatch` and `DropMostFrequent` count groups, not passages ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
 _Avoid_: Collector (Lucene's class), group selector, aggregation
+
+**Inner hits**:
+The members of each head, opt-in: `InnerHits`, a decorator over a grouping, as Elasticsearch's `inner_hits` runs after its collapse and Solr's expand component after its collapse filter. It gives each head of `over` its members, at most `size` (3 when absent), and their `total`; `size: 0` gives the total only, and its head has no `hits` by type. `collapse` keeps one member of each value of a field, none of a value the head has, as Elasticsearch's second-level collapse; `total` counts every member before that collapse, as Elasticsearch and Solr count the group. The retriever cuts the heads to `topK`, then reads the members of those heads, in the same statement. An `InnerHits` is the outermost grouping ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
+_Avoid_: Expand (Solr's component), children, sub-hits
+
+**Member**:
+A matched passage under a head other than the head: a passage of a group the head stands for, through every level of a chain, so under a chain the passages of each head below that the head collapsed. A member is a scored passage with its own score, best first in `innerHits.hits`.
+_Avoid_: Child, sibling, duplicate

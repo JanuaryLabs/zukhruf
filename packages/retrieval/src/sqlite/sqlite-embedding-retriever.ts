@@ -7,7 +7,13 @@ import { fromSql, toSql } from '@zukhruf/vectors/sqlite';
 
 import type { BatchRetriever } from '../batch-retriever.ts';
 import type { CheckedRetrieveOptions } from '../count.ts';
-import type { GroupKeys, Grouping, Head, ItemOf } from '../grouping.ts';
+import {
+  type GroupKeys,
+  type Grouping,
+  type Head,
+  type ItemOf,
+  headsWithInnerHits,
+} from '../grouping.ts';
 import { IdentityCheckedSearch } from '../identity-checked-search.ts';
 import {
   type ModelIdentity,
@@ -211,6 +217,54 @@ export class SqliteEmbeddingRetriever<
     const passages = native(this.#passages);
     const stored = native(this.#vectors);
     const model = sql.bind(describe(identity));
+    const vectorOf = (
+      vector: unknown,
+    ): { readonly vector?: readonly number[] } =>
+      options.includeVectors === true
+        ? { vector: Array.from(fromSql(Vector, blob(vector)).values) }
+        : {};
+    if (grouping.innerHits !== undefined) {
+      const top = sql.alias();
+      const { text, parameters } = render(sql.sql`
+      WITH "queries" ("query", "vector") AS (${native(`VALUES ${vectors.map(() => '(?, ?)').join(', ')}`, queries)}),
+      ${hits} AS MATERIALIZED (
+        SELECT q."query", v."id", 1 - vec_distance_cosine(v."vector", q."vector") AS "score"
+        FROM "queries" q CROSS JOIN ${stored} v JOIN ${passages} p ON p."id" = v."id"
+        WHERE v."model" = ${model} AND ${native(filter, filterParameters)}
+      ),
+      ${ranked} AS (
+        SELECT r.*, ROW_NUMBER() OVER (PARTITION BY r."query" ORDER BY r."score" DESC, r."id") AS "rank"
+        FROM (${grouping.heads(sql.sql`SELECT * FROM ${hits}`, sql)}) r
+      ),
+      ${top} AS MATERIALIZED (
+        SELECT r."query", r."id", r."score", r."collapse" FROM ${ranked} r WHERE r."rank" <= ${sql.bind(options.topK)}
+      )
+      SELECT x."query", x."score", x."collapse", x."innerHits", v."vector", p.*
+      FROM (${grouping.innerHits(sql.sql`SELECT * FROM ${hits}`, sql.sql`SELECT * FROM ${top}`, sql)}) x
+      JOIN ${passages} p ON p."id" = x."id" JOIN ${stored} v ON v."id" = x."id" AND v."model" = ${model}
+      ORDER BY x."query", x."score" DESC, x."id"`);
+      return headsWithInnerHits(
+        vectors.length,
+        passageRows(
+          this.#database.prepare(text),
+          5,
+          parameters,
+          this.#metadata,
+        ).map(
+          ({
+            cells: [query, score, collapse, innerHits, vector],
+            passage,
+          }) => ({
+            query: Number(query),
+            passage,
+            score: Number(score),
+            collapse: JSON.parse(String(collapse)),
+            innerHits,
+            extra: vectorOf(vector),
+          }),
+        ),
+      );
+    }
     const { text, parameters } = render(sql.sql`
       WITH "queries" ("query", "vector") AS (${native(`VALUES ${vectors.map(() => '(?, ?)').join(', ')}`, queries)}),
       ${hits} AS MATERIALIZED (
@@ -239,15 +293,11 @@ export class SqliteEmbeddingRetriever<
       cells: [query, score, collapse, vector],
       passage,
     } of rows) {
-      const asked: { readonly vector?: readonly number[] } =
-        options.includeVectors === true
-          ? { vector: Array.from(fromSql(Vector, blob(vector)).values) }
-          : {};
       lists[Number(query)]?.push({
         passage,
         score: Number(score),
         collapse: JSON.parse(String(collapse)),
-        ...asked,
+        ...vectorOf(vector),
       });
     }
     return lists;

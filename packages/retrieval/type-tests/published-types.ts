@@ -15,6 +15,7 @@ import {
   FusionRetriever,
   type Grouping,
   type GroupingSql,
+  InnerHits,
   LongContextReorder,
   type Metadata,
   MultiQueryRetriever,
@@ -1125,4 +1126,38 @@ export const hostGrouping: Grouping<
     void sql.sql`SELECT ${'1; DROP TABLE labels'}`; // TS2345
     return hits;
   },
+  members: (hits: Fragment) => hits,
 };
+// Inner hits (ADR 0028): a head carries its members only under an
+// InnerHits, as a list and a total, or a total only for size 0; an
+// InnerHits is the outermost grouping, its collapse names a field of the
+// passages, and an approximate search takes none.
+const membersOfSource = new SqliteBM25Retriever({
+  matching: new OrMatch(taggedIndex),
+  grouping: new InnerHits({ over: oneOfSource }),
+});
+const totalOfSource = new SqliteBM25Retriever({
+  matching: new OrMatch(taggedIndex),
+  grouping: new InnerHits({ over: oneOfSource, size: 0 }),
+});
+export const innerHits = async () => {
+  const head = (await membersOfSource.retrieve('q')).passages[0];
+  const member: ScoredPassage<StoredPassage<Tagged>> | undefined =
+    head?.innerHits.hits[0];
+  const total: number | undefined = head?.innerHits.total;
+  const counted = (await totalOfSource.retrieve('q')).passages[0];
+  const only: number | undefined = counted?.innerHits.total;
+  void counted?.innerHits.hits; // TS2339
+  void (await byTagsOverSource.retrieve('q')).passages[0]?.innerHits; // TS2339
+  return { member, total, only };
+};
+// prettier-ignore
+export const collapseOverMembers = new FieldCollapse({ field: 'metadata.lang', over: new InnerHits({ over: oneOfSource }) }); // TS2375
+// prettier-ignore
+export const membersOverMembers = new InnerHits({ over: new InnerHits({ over: oneOfSource }) }); // TS2375
+// prettier-ignore
+export const noSuchMemberField = new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: new InnerHits({ over: oneOfSource, collapse: { field: 'metadata.author' } }) }); // TS2375
+// prettier-ignore
+export const approximateMembers = new SqlServerEmbeddingRetriever({ search: new ApproximateSearch(taggedDocumentVectors), model: embeddings, grouping: new InnerHits({ over: oneOfSource }) }); // TS2375
+// prettier-ignore
+export const hnswMembers = new PgvectorEmbeddingRetriever({ search: new HnswSearch(taggedVectors), model: embeddings, grouping: new InnerHits({ over: oneOfSource }) }); // TS2375

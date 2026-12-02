@@ -1,7 +1,12 @@
 import { fromSql, toSql } from 'pgvector';
 
 import type { CheckedRetrieveOptions } from '../count.ts';
-import type { GroupKeys, Head, SimilarityGrouping } from '../grouping.ts';
+import {
+  type GroupKeys,
+  type Head,
+  type SimilarityGrouping,
+  headsWithInnerHits,
+} from '../grouping.ts';
 import {
   type ModelIdentity,
   describe,
@@ -154,6 +159,49 @@ export class PgvectorExactSearch<
     const filter = where(dialect, options.filter, parameters);
     const sql = postgresGroupingSql<M, 'similarity'>(passages);
     const [hits, ranked] = [sql.alias(), sql.alias()];
+    const vectorOf = (
+      cell: unknown,
+    ): { readonly vector?: readonly number[] } =>
+      options.includeVectors === true ? { vector: storedVector(cell) } : {};
+    if (grouping.innerHits !== undefined) {
+      const top = sql.alias();
+      const text = render(
+        sql.sql`
+      WITH ${hits} AS MATERIALIZED (
+        SELECT q."query", p."id" AS "id", 1 - (v."vector" <=> q."vector") AS "score"
+        FROM (VALUES ${native(queries)}) q ("query", "vector") CROSS JOIN ${native(stored)} v JOIN ${native(passages)} p ON p."id" = v."id"
+        WHERE v."model" = ${native(model)} AND ${native(filter)}
+      ),
+      ${ranked} AS (
+        SELECT r.*, ROW_NUMBER() OVER (PARTITION BY r."query" ORDER BY r."score" DESC, r."id"::text COLLATE "C") AS "rank"
+        FROM (${grouping.heads(sql.sql`SELECT * FROM ${hits}`, sql)}) r
+      ),
+      ${top} AS MATERIALIZED (
+        SELECT r."query", r."id", r."score", r."collapse" FROM ${ranked} r WHERE r."rank" <= ${sql.bind(options.topK)}
+      )
+      SELECT x."query", x."score", x."collapse", x."innerHits", v."vector"::text AS "vector", ${native(row)} AS "passage"
+      FROM (${grouping.innerHits(sql.sql`SELECT * FROM ${hits}`, sql.sql`SELECT * FROM ${top}`, sql)}) x
+      JOIN ${native(passages)} p ON p."id" = x."id" JOIN ${native(stored)} v ON v."id" = p."id" AND v."model" = ${native(model)}
+      ORDER BY x."query", x."score" DESC, p."id"::text COLLATE "C"`,
+        parameters,
+      );
+      const rows = await session.query(
+        text,
+        parameters,
+        options.signal === undefined ? {} : { signal: options.signal },
+      );
+      return headsWithInnerHits(
+        vectors.length,
+        rows.map((cells) => ({
+          query: Number(cells['query']),
+          passage: passage(cells['passage'], metadata),
+          score: Number(cells['score']),
+          collapse: JSON.parse(String(cells['collapse'])),
+          innerHits: cells['innerHits'],
+          extra: vectorOf(cells['vector']),
+        })),
+      );
+    }
     const text = render(
       sql.sql`
       WITH ${hits} AS MATERIALIZED (
@@ -180,15 +228,11 @@ export class PgvectorExactSearch<
       (): Head<ScoredPassage<StoredPassage<M>>, GroupKeys>[] => [],
     );
     for (const cells of rows) {
-      const asked: { readonly vector?: readonly number[] } =
-        options.includeVectors === true
-          ? { vector: storedVector(cells['vector']) }
-          : {};
       lists[Number(cells['query'])]?.push({
         passage: passage(cells['passage'], metadata),
         score: Number(cells['score']),
         collapse: JSON.parse(String(cells['collapse'])),
-        ...asked,
+        ...vectorOf(cells['vector']),
       });
     }
     return lists;

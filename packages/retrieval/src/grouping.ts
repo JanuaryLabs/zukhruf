@@ -133,8 +133,10 @@ export type ScoreColumn<S extends ScoreScale> = Fragment & {
  * The SQL of one engine for a grouping (ADR 0028), typed by the fields `F`
  * it reads and the scale `S` of its scores, over a **hits** relation with the
  * columns `"query"` (the index of the query in a batch), `"id"` (the passage)
- * and `"score"` (higher is better, ADR 0005), or a **heads** relation, which
- * adds `"collapse"`, the groups each head stands for. A relation is a whole
+ * and `"score"` (higher is better, ADR 0005), a **heads** relation, which
+ * adds `"collapse"`, the groups each head stands for, or a **members**
+ * relation, which adds `"head"`: a row for each hit and each head whose
+ * groups it falls in. A relation is a whole
  * `SELECT`: a grouping reads it as `(${relation}) ${row}`. A grouping writes
  * its SQL only through it, so a value is always a parameter and a string in a
  * hole does not compile. One that reads more fields goes where fewer are
@@ -169,6 +171,8 @@ export interface GroupingSqlOf<
   score(row: Fragment): ScoreColumn<S>;
   /** The `"collapse"` of the row `row` of a heads relation. */
   collapseOf(row: Fragment): Fragment;
+  /** The `"head"` of the row `row` of a members relation: the id of the head whose groups its hit falls in. */
+  head(row: Fragment): Fragment;
   /** A stored field of the passage of the row `row`. */
   field(row: Fragment, field: F): Fragment;
   /**
@@ -188,6 +192,15 @@ export interface GroupingSqlOf<
     readonly field: F;
     readonly values: Fragment;
     readonly over?: Fragment;
+  }): Fragment;
+  /**
+   * The `"innerHits"` cell of a head: the count of its members, and the ids
+   * of the members it gives, best first (a collected cell, none when null),
+   * unless it gives the total only.
+   */
+  innerHits(options: {
+    readonly total: Fragment;
+    readonly hits?: Fragment;
   }): Fragment;
 }
 
@@ -236,11 +249,24 @@ export class SumScore implements GroupScore<'additive'> {
   ): Fragment => sql.sql`sum(${score})`;
 }
 
-/** The fields of a grouping as a type, outermost first: what its heads carry. */
+/**
+ * What a head carries of its members: `'hits'`, the best of them and their
+ * count, or `'total'`, their count only (Solr's `expand.rows=0`).
+ */
+export type MembersShape = 'hits' | 'total';
+
+/**
+ * The fields of a grouping as a type, outermost first, and its members under
+ * an `InnerHits`: what its heads carry.
+ */
 export type GroupKeys = {
   readonly field: string;
   readonly over?: GroupKeys;
+  readonly innerHits?: MembersShape;
 };
+
+/** The keys of a grouping without members: what a FieldCollapse or an InnerHits takes as `over`, since a level above would drop the members. */
+export type LevelKeys = GroupKeys & { readonly innerHits?: never };
 
 /**
  * The port of a grouping (Lucene's Collector; Elasticsearch's
@@ -248,9 +274,10 @@ export type GroupKeys = {
  * row per head, unique by id, with the score of its group and the groups it
  * stands for (ADR 0028). It reads every hit, so a match does not cut its
  * hits for it. `S` is the scale of the scores it takes, and `K` the fields
- * its heads carry. The package ships `FieldCollapse`; a host writes another
- * through `GroupingSql`, and its own tests check that its heads keep the
- * columns of a heads relation and give a passage once.
+ * its heads carry. `members` gives the hits under each head, which
+ * `InnerHits` reads. The package ships `FieldCollapse` and `InnerHits`; a
+ * host writes another through `GroupingSql`, and its own tests check that
+ * its heads keep the columns of a heads relation and give a passage once.
  */
 export interface Grouping<
   P extends StoredPassage,
@@ -258,6 +285,23 @@ export interface Grouping<
   out K extends GroupKeys,
 > {
   readonly heads: (hits: Fragment, sql: GroupingSql<P, S>) => Fragment;
+  /**
+   * A members relation over `hits`: each hit, with each head whose groups it
+   * falls in, through every level, once for each pair; a head is a member of
+   * its own groups.
+   */
+  readonly members: (hits: Fragment, sql: GroupingSql<P, S>) => Fragment;
+  /**
+   * The heads `heads`, a heads relation cut to the ones a call gives, with
+   * the `"innerHits"` cell of each, and a row for each member it gives, whose
+   * `"innerHits"` is null: what `InnerHits` adds. A retriever runs it when
+   * it is set.
+   */
+  readonly innerHits?: (
+    hits: Fragment,
+    heads: Fragment,
+    sql: GroupingSql<P, S>,
+  ) => Fragment;
   /** A type only, never set: the scale it takes and the fields its heads carry. */
   readonly keys?: (scale: S) => K;
 }
@@ -265,6 +309,7 @@ export interface Grouping<
 /** A grouping of any passage type that reads the fields `F`, takes the scale `S`, and whose heads carry `K`: what `over` takes. */
 type Below<F extends string, S extends ScoreScale, K extends GroupKeys> = {
   readonly heads: (hits: Fragment, sql: GroupingSqlOf<F, S>) => Fragment;
+  readonly members: (hits: Fragment, sql: GroupingSqlOf<F, S>) => Fragment;
   readonly keys?: (scale: S) => K;
 };
 
@@ -295,7 +340,7 @@ export type SimilarityGrouping<M extends Metadata> = Grouping<
 export type FieldCollapseOptions<
   F extends string,
   S extends ScoreScale,
-  Over extends GroupKeys | undefined,
+  Over extends LevelKeys | undefined,
   B extends string,
 > = Level<F> &
   (
@@ -314,8 +359,8 @@ export type FieldCollapseOptions<
 /** The fields the heads of a FieldCollapse carry: its own, then those of the grouping it collapses. */
 type KeysOf<
   F extends string,
-  Over extends GroupKeys | undefined,
-> = Over extends GroupKeys
+  Over extends LevelKeys | undefined,
+> = Over extends LevelKeys
   ? { readonly field: F; readonly over: Over }
   : { readonly field: F };
 
@@ -341,7 +386,7 @@ type KeysOf<
 export class FieldCollapse<
   const F extends string,
   S extends ScoreScale = ScoreScale,
-  Over extends GroupKeys | undefined = undefined,
+  Over extends LevelKeys | undefined = undefined,
   B extends string = never,
 > {
   readonly #field: F;
@@ -376,14 +421,7 @@ export class FieldCollapse<
       sql.alias(),
       sql.alias(),
     ];
-    const { join, value } = sql.values(row, field);
-    const alone = this.#expandNulls
-      ? sql.sql`CASE WHEN ${value} IS NULL THEN ${sql.id(row)} END`
-      : sql.sql`NULL`;
-    const below =
-      this.#over === undefined
-        ? sql.sql``
-        : sql.sql`, ${sql.collapseOf(row)} AS "collapse"`;
+    const keyedRows = this.#keyed(input, row, sql, true);
     const values = sql.collect(
       sql.sql`${r}."value"`,
       sql.sql`${g}."score" DESC, ${r}."value"`,
@@ -398,13 +436,7 @@ export class FieldCollapse<
     // and Postgres runs such a join (`IS NOT DISTINCT FROM`) as a nested loop.
     return sql.with(
       [
-        [
-          keyed,
-          sql.sql`
-        SELECT ${sql.query(row)} AS "query", ${sql.id(row)} AS "id", ${sql.score(row)} AS "score", ${value} AS "value", ${alone} AS "alone"${below}
-        FROM (${input}) ${row} ${join}
-      `,
-        ],
+        [keyed, keyedRows],
         [
           ranked,
           sql.sql`
@@ -428,6 +460,318 @@ export class FieldCollapse<
       GROUP BY ${r}."query", ${r}."id"`,
     );
   };
+
+  /**
+   * The members of `hits`: each row of a group with the head of the group,
+   * the row ranked first as `heads` ranks it. Over another grouping, a row
+   * is a head of the level below, and each hit under it is a member of the
+   * head of its group here, with the score of the hit.
+   */
+  readonly members = (
+    hits: Fragment,
+    sql: GroupingSqlOf<F | B, S>,
+  ): Fragment => {
+    const input = this.#over?.heads(hits, sql) ?? hits;
+    const [row, keyed, led, k, l, b] = [
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+    ];
+    // A ROWS frame: SQL Server caps the ORDER BY of the default RANGE frame
+    // at 900 bytes, and an id alone can take 900.
+    const relations: readonly (readonly [
+      name: Fragment,
+      relation: Fragment,
+    ])[] = [
+      [keyed, this.#keyed(input, row, sql, false)],
+      [
+        led,
+        sql.sql`
+        SELECT ${k}."query", ${k}."id", ${k}."score", FIRST_VALUE(${k}."id") OVER (PARTITION BY ${k}."query", ${k}."value", ${k}."alone" ORDER BY ${k}."score" DESC, ${k}."id" ROWS UNBOUNDED PRECEDING) AS "head"
+        FROM ${keyed} ${k}
+      `,
+      ],
+    ];
+    return this.#over === undefined
+      ? sql.with(
+          relations,
+          sql.sql`
+      SELECT DISTINCT ${l}."query" AS "query", ${l}."head" AS "head", ${l}."id" AS "id", ${l}."score" AS "score"
+      FROM ${led} ${l}`,
+        )
+      : sql.with(
+          relations,
+          sql.sql`
+      SELECT DISTINCT ${l}."query" AS "query", ${l}."head" AS "head", ${sql.id(b)} AS "id", ${sql.score(b)} AS "score"
+      FROM ${led} ${l} JOIN (${this.#over.members(hits, sql)}) ${b} ON ${sql.query(b)} = ${l}."query" AND ${sql.head(b)} = ${l}."id"`,
+        );
+  };
+
+  /**
+   * A row for each row `row` of `input` and each of its values, with `"alone"`,
+   * the id of a row without a value under the null policy `'expand'`, and
+   * the `"collapse"` of a head of the level below when `below` asks.
+   */
+  #keyed(
+    input: Fragment,
+    row: Fragment,
+    sql: GroupingSqlOf<F | B, S>,
+    below: boolean,
+  ): Fragment {
+    const { join, value } = sql.values(row, this.#field);
+    const alone = this.#expandNulls
+      ? sql.sql`CASE WHEN ${value} IS NULL THEN ${sql.id(row)} END`
+      : sql.sql`NULL`;
+    const collapse =
+      below && this.#over !== undefined
+        ? sql.sql`, ${sql.collapseOf(row)} AS "collapse"`
+        : sql.sql``;
+    return sql.sql`
+        SELECT ${sql.query(row)} AS "query", ${sql.id(row)} AS "id", ${sql.score(row)} AS "score", ${value} AS "value", ${alone} AS "alone"${collapse}
+        FROM (${input}) ${row} ${join}
+      `;
+  }
+}
+
+/** The members shape of an `InnerHits` of `size` `Z`: the total only for 0, both shapes for a size that the type does not know. */
+type MembersOf<Z extends number> = Z extends 0
+  ? 'total'
+  : number extends Z
+    ? MembersShape
+    : 'hits';
+
+/** The options of an InnerHits. */
+export type InnerHitsOptions<
+  F extends string,
+  S extends ScoreScale,
+  K extends LevelKeys,
+  B extends string,
+  Z extends number,
+> = {
+  /** The grouping whose heads get members. */
+  readonly over: Below<B, S, K>;
+  /** The most members a head gives, 3 when absent (Elasticsearch); 0 gives their total only, as Solr's `expand.rows=0`. */
+  readonly size?: Z;
+  /**
+   * Elasticsearch's second-level collapse: one member for each value of a
+   * field, the best, and none for a value of the head's own.
+   */
+  readonly collapse?: Level<F>;
+};
+
+/**
+ * The members of each head (Elasticsearch's `inner_hits`, Solr's expand): a
+ * decorator over a grouping, `over`, whose heads it keeps. The members of a
+ * head are the hits of every group it stands for, through every level of a
+ * chain, without the head itself, best first, a tie to the smaller id, at
+ * most `size` (3 when absent), with their `total`. `collapse` keeps the best
+ * member of each value of its field, and none of a value the head has, as
+ * Elasticsearch's second-level collapse; the total counts every member
+ * before that collapse, as Elasticsearch and Solr count the group. `size:
+ * 0` gives the total only, and its head has no `hits` by type. Elasticsearch
+ * runs inner hits as a phase after the collapse; so does the retriever: it
+ * cuts the heads to `topK`, then reads the members of those only, in the same
+ * statement. It holds no passage type: an engine retriever checks the field
+ * of `collapse` against its passages. `F` is that field, `S` the scale it
+ * takes, `K` the fields the heads of `over` carry, `B` the fields `over`
+ * reads, and `Z` the size.
+ */
+export class InnerHits<
+  const F extends string = never,
+  S extends ScoreScale = ScoreScale,
+  K extends LevelKeys = LevelKeys,
+  B extends string = never,
+  const Z extends number = 3,
+> {
+  readonly #over: Below<B, S, K>;
+  readonly #size: number;
+  readonly #collapse: Level<F> | undefined;
+
+  /** A type only, never set: the scale it takes and what its heads carry. */
+  declare readonly keys?: (
+    scale: S,
+  ) => K & { readonly innerHits: MembersOf<Z> };
+
+  constructor(options: InnerHitsOptions<F, S, K, B, Z>) {
+    const size = options.size ?? 3;
+    if (!Number.isSafeInteger(size) || size < 0) {
+      throw new RangeError(
+        `The size of inner hits is a whole number from 0, not ${String(size)}`,
+      );
+    }
+    this.#over = options.over;
+    this.#size = size;
+    this.#collapse = options.collapse;
+  }
+
+  /** The heads of `over`. */
+  readonly heads = (hits: Fragment, sql: GroupingSqlOf<B, S>): Fragment =>
+    this.#over.heads(hits, sql);
+
+  /** The members of `over`. */
+  readonly members = (hits: Fragment, sql: GroupingSqlOf<B, S>): Fragment =>
+    this.#over.members(hits, sql);
+
+  /**
+   * The heads `heads` with their `"innerHits"`, and a row for each member
+   * they give, over the members of `over` that fall in their groups.
+   */
+  readonly innerHits = (
+    hits: Fragment,
+    heads: Fragment,
+    sql: GroupingSqlOf<B | F, S>,
+  ): Fragment => {
+    const [given, all, picked, counted, kept, ranked, shown, m, t, x, c, s] = [
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+    ];
+    // The total counts every member before the collapse of the members, as
+    // Elasticsearch's inner hits count the documents of the group and Solr's
+    // expand gives the group's numFound.
+    const relations: (readonly [name: Fragment, relation: Fragment])[] = [
+      [given, heads],
+      [all, this.#over.members(hits, sql)],
+      [
+        picked,
+        sql.sql`
+        SELECT ${sql.query(m)} AS "query", ${sql.head(m)} AS "head", ${sql.id(m)} AS "id", ${sql.score(m)} AS "score"
+        FROM ${all} ${m} JOIN ${given} ${t} ON ${sql.query(t)} = ${sql.query(m)} AND ${sql.id(t)} = ${sql.head(m)}
+        WHERE ${sql.id(m)} <> ${sql.head(m)}
+      `,
+      ],
+      [
+        counted,
+        sql.sql`
+        SELECT ${x}."query", ${x}."head", count(*) AS "total"
+        FROM ${picked} ${x}
+        GROUP BY ${x}."query", ${x}."head"
+      `,
+      ],
+    ];
+    const total = sql.sql`coalesce(${c}."total", 0)`;
+    const totalOf = sql.sql`${given} ${t} LEFT JOIN ${counted} ${c} ON ${c}."query" = ${sql.query(t)} AND ${c}."head" = ${sql.id(t)}`;
+    if (this.#size === 0) {
+      return sql.with(
+        relations,
+        sql.sql`
+      SELECT ${sql.query(t)} AS "query", ${sql.id(t)} AS "id", ${sql.score(t)} AS "score", ${sql.collapseOf(t)} AS "collapse", ${sql.innerHits({ total })} AS "innerHits"
+      FROM ${totalOf}`,
+      );
+    }
+    const members = this.#collapse === undefined ? picked : kept;
+    const size = sql.bind(this.#size);
+    return sql.with(
+      [
+        ...relations,
+        ...this.#collapsed(given, picked, kept, sql),
+        [
+          ranked,
+          sql.sql`
+        SELECT ${x}."query", ${x}."head", ${x}."id", ${x}."score", ROW_NUMBER() OVER (PARTITION BY ${x}."query", ${x}."head" ORDER BY ${x}."score" DESC, ${x}."id") AS "member"
+        FROM ${members} ${x}
+      `,
+        ],
+        [
+          shown,
+          sql.sql`
+        SELECT ${x}."query", ${x}."head", ${sql.collect(sql.sql`${x}."id"`, sql.sql`${x}."member"`)} AS "hits"
+        FROM ${ranked} ${x}
+        WHERE ${x}."member" <= ${size}
+        GROUP BY ${x}."query", ${x}."head"
+      `,
+        ],
+      ],
+      sql.sql`
+      SELECT ${sql.query(t)} AS "query", ${sql.id(t)} AS "id", ${sql.score(t)} AS "score", ${sql.collapseOf(t)} AS "collapse", ${sql.innerHits({ total, hits: sql.sql`${s}."hits"` })} AS "innerHits"
+      FROM ${totalOf} LEFT JOIN ${shown} ${s} ON ${s}."query" = ${sql.query(t)} AND ${s}."head" = ${sql.id(t)}
+      UNION ALL
+      SELECT DISTINCT ${x}."query", ${x}."id", ${x}."score", NULL, NULL
+      FROM ${ranked} ${x}
+      WHERE ${x}."member" <= ${size}`,
+    );
+  };
+
+  /**
+   * Under `collapse`, the relation `kept`: the best member of each value of
+   * its field for each head, without a value of the head's own, a null one
+   * too under the null policy `'collapse'`. None without `collapse`.
+   */
+  #collapsed(
+    given: Fragment,
+    picked: Fragment,
+    kept: Fragment,
+    sql: GroupingSqlOf<B | F, S>,
+  ): (readonly [name: Fragment, relation: Fragment])[] {
+    const collapse = this.#collapse;
+    if (collapse === undefined) return [];
+    const [keyed, own, best, p, t, k, o, b] = [
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+      sql.alias(),
+    ];
+    const expand = collapse.nullPolicy === 'expand';
+    const member = sql.values(p, collapse.field);
+    const head = sql.values(t, collapse.field);
+    const alone = (value: Fragment, row: Fragment): Fragment =>
+      expand
+        ? sql.sql`CASE WHEN ${value} IS NULL THEN ${sql.id(row)} END`
+        : sql.sql`NULL`;
+    return [
+      [
+        keyed,
+        sql.sql`
+        SELECT ${sql.query(p)} AS "query", ${sql.head(p)} AS "head", ${sql.id(p)} AS "id", ${sql.score(p)} AS "score", ${member.value} AS "value", ${alone(member.value, p)} AS "alone"
+        FROM ${picked} ${p} ${member.join}
+      `,
+      ],
+      [
+        own,
+        sql.sql`
+        SELECT ${sql.query(t)} AS "query", ${sql.id(t)} AS "head", ${head.value} AS "value", ${alone(head.value, t)} AS "alone"
+        FROM ${given} ${t} ${head.join}
+      `,
+      ],
+      [
+        best,
+        sql.sql`
+        SELECT ${k}."query", ${k}."head", ${k}."id", ${k}."score", ROW_NUMBER() OVER (PARTITION BY ${k}."query", ${k}."head", ${k}."value", ${k}."alone" ORDER BY ${k}."score" DESC, ${k}."id") AS "rank"
+        FROM ${keyed} ${k}
+        WHERE NOT EXISTS (
+          SELECT 1 FROM ${own} ${o}
+          WHERE ${o}."query" = ${k}."query" AND ${o}."head" = ${k}."head"
+            AND (${o}."value" = ${k}."value" OR (${o}."value" IS NULL AND ${k}."value" IS NULL))
+            AND (${o}."alone" = ${k}."alone" OR (${o}."alone" IS NULL AND ${k}."alone" IS NULL))
+        )
+      `,
+      ],
+      [
+        kept,
+        sql.sql`
+        SELECT DISTINCT ${b}."query", ${b}."head", ${b}."id", ${b}."score"
+        FROM ${best} ${b}
+        WHERE ${b}."rank" = 1
+      `,
+      ],
+    ];
+  }
 }
 
 /**
@@ -455,14 +799,39 @@ export type Collapsed<P extends StoredPassage, K extends GroupKeys> = {
   ? { readonly over: Collapsed<P, O> }
   : unknown);
 
+/** What a head carries of its members, by the shape of an `InnerHits`; nothing without one. */
+export type InnerHitsOf<
+  P extends StoredPassage,
+  K extends GroupKeys,
+> = K extends { readonly innerHits: infer M extends MembersShape }
+  ? MembersCell<P, M>
+  : unknown;
+
+/** The `innerHits` of a head, for each shape of `M`. */
+type MembersCell<
+  P extends StoredPassage,
+  M extends MembersShape,
+> = M extends 'hits'
+  ? {
+      readonly innerHits: {
+        readonly hits: readonly ScoredPassage<P>[];
+        readonly total: number;
+      };
+    }
+  : { readonly innerHits: { readonly total: number } };
+
 /**
  * A head: the item of its search with the score of its group in `score`
- * (ADR 0024), and the groups it stands for in `collapse`.
+ * (ADR 0024), the groups it stands for in `collapse`, and, under an
+ * `InnerHits`, its members in `innerHits`: a type for each shape, never an
+ * empty list for a total only.
  */
 export type Head<
   I extends ScoredPassage<StoredPassage>,
   K extends GroupKeys,
-> = Rescored<I> & { readonly collapse: Collapsed<I['passage'], K> };
+> = Rescored<I> & {
+  readonly collapse: Collapsed<I['passage'], K>;
+} & InnerHitsOf<I['passage'], K>;
 
 /** The item of an engine retriever: a scored passage without a grouping, a head with one. */
 export type ItemOf<
@@ -471,3 +840,84 @@ export type ItemOf<
 > = G extends { readonly keys?: (scale: never) => infer K extends GroupKeys }
   ? Head<ScoredPassage<P>, K>
   : ScoredPassage<P>;
+
+/** The keys of a grouping with members, of any shape: the heads that `headsWithInnerHits` gives. */
+type MemberKeys = GroupKeys & { readonly innerHits: MembersShape };
+
+/**
+ * The heads of the rows of an `InnerHits` statement, for each of `queries`
+ * queries, in the order of the rows: a row with an `"innerHits"` cell is a
+ * head, and its cell names its members, best first, by the ids of the rows
+ * without one. `extra` is what the call asks of each passage, such as its
+ * vector, on a head and on a member alike. Not exported from the package.
+ */
+export function headsWithInnerHits<P extends StoredPassage, E extends object>(
+  queries: number,
+  rows: readonly {
+    readonly query: number;
+    readonly passage: P;
+    readonly score: number;
+    readonly collapse: Collapsed<P, GroupKeys>;
+    readonly innerHits: unknown;
+    readonly extra: E;
+  }[],
+): Head<ScoredPassage<P>, MemberKeys>[][] {
+  const members = new Map<string, ScoredPassage<P> & E>();
+  const key = (query: number, id: string): string =>
+    JSON.stringify([query, id]);
+  for (const row of rows) {
+    if (row.innerHits !== null) continue;
+    members.set(key(row.query, row.passage.id), {
+      passage: row.passage,
+      score: row.score,
+      ...row.extra,
+    });
+  }
+  const lists = Array.from(
+    { length: queries },
+    (): Head<ScoredPassage<P>, MemberKeys>[] => [],
+  );
+  for (const row of rows) {
+    if (row.innerHits === null) continue;
+    const { total, hits } = innerHitsCell(row.innerHits);
+    const member = (id: unknown): ScoredPassage<P> & E => {
+      const found = members.get(key(row.query, String(id)));
+      if (found !== undefined) return found;
+      throw new TypeError(
+        `The statement gave no row for the member ${String(id)} of ${row.passage.id}`,
+      );
+    };
+    const head = {
+      passage: row.passage,
+      score: row.score,
+      collapse: row.collapse,
+      ...row.extra,
+    };
+    lists[row.query]?.push(
+      hits === undefined
+        ? { ...head, innerHits: { total } }
+        : { ...head, innerHits: { total, hits: hits.map(member) } },
+    );
+  }
+  return lists;
+}
+
+function innerHitsCell(cell: unknown): {
+  readonly total: number;
+  readonly hits?: readonly unknown[];
+} {
+  const value: unknown = JSON.parse(String(cell));
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    'total' in value &&
+    typeof value.total === 'number'
+  ) {
+    if (!('hits' in value)) return { total: value.total };
+    if (Array.isArray(value.hits))
+      return { total: value.total, hits: value.hits };
+  }
+  throw new TypeError(
+    `An innerHits cell is {"total", "hits"?}, not ${String(cell)}`,
+  );
+}

@@ -52,6 +52,7 @@ export function sqlServerGroupingSql<M extends Metadata, S extends ScoreScale>(
     id: (row) => column(row, 'id'),
     score: (row): ScoreColumn<S> => column(row, 'score'),
     collapseOf: (row) => column(row, 'collapse'),
+    head: (row) => column(row, 'head'),
     field: (row, name: FieldOf<StoredPassage<M>>) => field(row, name),
     values: (row, name: FieldOf<StoredPassage<M>>) => {
       const passage = alias();
@@ -83,6 +84,10 @@ export function sqlServerGroupingSql<M extends Metadata, S extends ScoreScale>(
       over === undefined
         ? sql`JSON_OBJECT('field': ${bind(name)}, 'values': JSON_QUERY(${values}))`
         : sql`JSON_OBJECT('field': ${bind(name)}, 'values': JSON_QUERY(${values}), 'over': JSON_QUERY(${over}))`,
+    innerHits: ({ total, hits }) =>
+      hits === undefined
+        ? sql`JSON_OBJECT('total': ${total})`
+        : sql`JSON_OBJECT('total': ${total}, 'hits': JSON_QUERY(ISNULL(${hits}, N'[]')))`,
   };
 }
 

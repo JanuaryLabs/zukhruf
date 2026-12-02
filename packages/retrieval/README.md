@@ -758,7 +758,94 @@ Each item of a grouped retriever is a head: the passage, the score of its group,
 - **Passages without a value** (absent, null, or an empty array) are one group, or each its own with `nullPolicy: 'expand'`, as for `Collapse` ([ADR 0025](./docs/adr/0025-a-collapse-puts-the-passages-without-a-value-in-one-group-or-each-in-its-own-group.md)).
 - **A collapse over a collapse.** `over` collapses the heads of another grouping, as Solr chains collapse filters: `new FieldCollapse({ field: 'metadata.product', over: new FieldCollapse({ field: 'source', groupScore: new SumScore() }) })` ranks each source by its sum, then keeps the best source of each product. Only the first level takes a group score. Each head's `collapse` has an `over` with the values of the level below.
 - **A filter** selects passages before they are grouped. Under a grouping `CommonTermsMatch` and `DropMostFrequent` count groups, not passages: a term in more groups than `cutoffFrequency` is common, and `DropMostFrequent` drops a term while fewer groups than `dropTokensThreshold` match. That count reads every passage that holds the terms.
-- **A grouping of your own.** `Grouping` is a port: a host writes its `heads` through `GroupingSql`, whose holes take fragments only, so a value is always a parameter.
+- **A grouping of your own.** `Grouping` is a port: a host writes its `heads`, and its `members`, the hits under each head that `InnerHits` reads, through `GroupingSql`, whose holes take fragments only, so a value is always a parameter.
+
+`InnerHits` adds the members of each head, as Elasticsearch's `inner_hits` and Solr's expand do: the other passages of every group the head stands for, through every level of a chain, best first, at most `size` of them (3 when absent), and `total`, their count. A proposal search shows each proposal once, with its best chunk, 3 more chunks, and how many chunks matched:
+
+```ts
+import { DatabaseSync } from 'node:sqlite';
+
+import { FieldCollapse, InnerHits } from '@zukhruf/retrieval';
+import {
+  OrMatch,
+  SqliteBM25Retriever,
+  SqliteKeywordIndex,
+  SqlitePassageStore,
+} from '@zukhruf/retrieval/sqlite';
+
+const database = new DatabaseSync(':memory:');
+database.exec(`
+  CREATE TABLE chunks (rowid INTEGER PRIMARY KEY, id TEXT UNIQUE, source TEXT, seq INTEGER, start INTEGER, "end" INTEGER, text TEXT);
+  CREATE VIRTUAL TABLE chunks_fts USING fts5(text, content = 'chunks', content_rowid = 'rowid');
+`);
+const insert = database.prepare(
+  `INSERT INTO chunks (id, source, seq, start, "end", text) VALUES (?, ?, ?, 0, 0, ?)`,
+);
+for (const [source, texts] of [
+  [
+    'solar-roofs',
+    [
+      'budget budget budget for the panels',
+      'budget budget of the pilot',
+      'a budget line for upkeep',
+      'the budget review',
+      'budget notes and the schedule',
+      'the installers',
+    ],
+  ],
+  [
+    'bike-lanes',
+    ['budget budget budget budget for paint', 'the budget of the signs'],
+  ],
+  ['library-hours', ['a budget for evening staff']],
+] as const) {
+  texts.forEach((text, seq) =>
+    insert.run(`${source}-${seq}`, source, seq, text),
+  );
+}
+for (let other = 0; other < 30; other += 1) {
+  insert.run(`other-${other}`, `other-${other}`, 0, 'minutes of the meeting');
+}
+database.exec(`INSERT INTO chunks_fts (chunks_fts) VALUES ('rebuild')`);
+
+const proposals = new SqliteBM25Retriever({
+  matching: new OrMatch(
+    new SqliteKeywordIndex({
+      store: new SqlitePassageStore({
+        database,
+        passages: 'chunks',
+        metadata: (columns) => columns,
+      }),
+      table: 'chunks_fts',
+    }),
+  ),
+  grouping: new InnerHits({ over: new FieldCollapse({ field: 'source' }) }),
+});
+
+const { passages } = await proposals.retrieve('budget', { topK: 10 });
+for (const { passage, score, innerHits } of passages) {
+  console.log(
+    passage.id,
+    score.toFixed(3),
+    innerHits.hits.map((member) => member.passage.id),
+    innerHits.total,
+  );
+}
+```
+
+Output:
+
+```
+bike-lanes-0 2.058 [ 'bike-lanes-1' ] 1
+solar-roofs-0 1.879 [ 'solar-roofs-1', 'solar-roofs-3', 'solar-roofs-2' ] 4
+library-hours-0 1.209 [] 0
+```
+
+- **Each member** is a scored passage of the head's kind, with its own score, and its vector when the call asks for vectors.
+- **A multi-valued head** gets the members of each group it heads, and none of a group that another passage heads. Under a chain the members come from every level: the passages under each head that the head collapsed.
+- **`collapse: { field }`** keeps the best member of each value of its field, and none of a value the head has, as Elasticsearch's second-level collapse; the passages without a value are one value, or each its own with `nullPolicy: 'expand'`. `total` still counts every member before that collapse, as Elasticsearch counts the documents of the group and Solr's expand gives the group's `numFound`, so it can exceed the number of values.
+- **`size: 0`** gives `{ total }` only, as Solr's `expand.rows=0`, and a head of it has no `hits`, by type.
+- **The cost.** The retriever cuts the heads to `topK`, then reads the members of those heads only, in the same statement, as Elasticsearch runs inner hits after the collapse. An `InnerHits` is the outermost grouping: a `FieldCollapse` or an `InnerHits` over it does not compile, since its level would drop the members. Against the same grouping without members, on the survey's corpus of 52,000 passages: on SQLite the keyword search took 1.7 times as long grouped by source and 2.4 times on a multi-valued field, and the exact vector search 1.3 and 1.8 times; on Postgres, with JIT off, the keyword search took 1.1 and 2.0 times and the exact vector search 1.9 and 2.1 times. With JIT on, the multi-valued keyword statement passes Postgres's JIT cost threshold and spends about 0.5 s compiling. SQL Server computes a CTE each time the statement reads it, so over 20,000 passages the keyword search took 2.7 times grouped by source and 4.4 times on a `json` array, and the exact vector search 2.7 and 3.6 times. `size: 0` costs no more than members.
 
 `SqliteBM25Retriever`, `SqliteEmbeddingRetriever`, `PgvectorKeywordRetriever`, a `PgvectorEmbeddingRetriever` over `PgvectorExactSearch`, `SqlServerKeywordRetriever` and a `SqlServerEmbeddingRetriever` over `ExactSearch` take a grouping today. Over `HnswSearch` or `ApproximateSearch` a grouping does not compile: the walk of the index gives the nearest vectors, not every match. Under a grouping `FreeText` gets no `top_n_by_rank`, which would cut passages before they are grouped. A SQL Server group value keeps the JSON type that the passage gives the host, so a number and its text are two groups; text compares in binary and groups by its first 4,000 characters. The grouping names its columns in double quotes, so the SQL Server session runs with `QUOTED_IDENTIFIER ON`, as mssql does. The grouping reads every match, so its statement costs more than one that keeps the best passages only: on the survey's corpus of 52,000 passages, a SQLite keyword search for a term in 11,836 of them took 33 ms grouped by source against 7 ms, and 55 ms on a multi-valued field. On Postgres a keyword search for a term in 12,049 of them took about 1.0 to 1.4 times the ungrouped search grouped by source and 1.3 to 2.4 times on a multi-valued field; the exact vector search took 2 times on a multi-valued field. An array or a `jsonb` array costs the same. On SQL Server, over 20,000 passages, a keyword search for a term in 17,131 of them took 1.7 times the ungrouped search grouped by source and 3 times on a `json` array; the exact vector search took 1.0 times grouped by source and 1.4 times on a `json` array.
 
@@ -1580,11 +1667,19 @@ interface GroupScore<in S extends ScoreScale> {
 }
 class MaxScore implements GroupScore<ScoreScale> {} // the best passage; the default
 class SumScore implements GroupScore<'additive'> {} // the sum; keyword retrievers only
-type GroupKeys = { readonly field: string; readonly over?: GroupKeys }; // the fields a head carries, outermost first
+type MembersShape = 'hits' | 'total'; // what a head carries of its members
+type GroupKeys = { readonly field: string; readonly over?: GroupKeys; readonly innerHits?: MembersShape }; // what a head carries, outermost first
+type LevelKeys = GroupKeys & { readonly innerHits?: never }; // a grouping without members: what over takes
 interface Grouping<P extends StoredPassage, in S extends ScoreScale, out K extends GroupKeys> {
   // From a hits relation ("query", "id", "score") to a heads relation
   // ("query", "id", "score", "collapse"): one row per head, unique by id.
   readonly heads: (hits: Fragment, sql: GroupingSql<P, S>) => Fragment;
+  // A members relation ("query", "head", "id", "score"): each hit with each
+  // head whose groups it falls in, through every level; a head is its own.
+  readonly members: (hits: Fragment, sql: GroupingSql<P, S>) => Fragment;
+  // Only InnerHits: the heads cut to topK with their "innerHits" cells, and
+  // a row for each member they give; the retriever runs it when it is set.
+  readonly innerHits?: (hits: Fragment, heads: Fragment, sql: GroupingSql<P, S>) => Fragment;
 }
 type GroupingSql<P extends StoredPassage, S extends ScoreScale = ScoreScale> = GroupingSqlOf<FieldOf<P>, S>;
 interface GroupingSqlOf<in F extends string, out S extends ScoreScale = ScoreScale> { // the fields it reads, the scale of its scores
@@ -1596,15 +1691,17 @@ interface GroupingSqlOf<in F extends string, out S extends ScoreScale = ScoreSca
   id(row: Fragment): Fragment;
   score(row: Fragment): ScoreColumn<S>;
   collapseOf(row: Fragment): Fragment; // the "collapse" of a heads row
+  head(row: Fragment): Fragment; // the "head" of a members row
   field(row: Fragment, field: F): Fragment; // a field of the row's passage
   values(row: Fragment, field: F): { readonly join: Fragment; readonly value: Fragment }; // one row per value; an array gives each element
   collect(value: Fragment, order: Fragment): Fragment; // the values of a group, as one cell
   collapse(options: { readonly field: F; readonly values: Fragment; readonly over?: Fragment }): Fragment; // the "collapse" cell
+  innerHits(options: { readonly total: Fragment; readonly hits?: Fragment }): Fragment; // the "innerHits" cell; no hits for size 0
 }
 class FieldCollapse<
   const F extends string, // its field
   S extends ScoreScale = ScoreScale, // the scale it takes
-  Over extends GroupKeys | undefined = undefined, // the fields the heads below carry
+  Over extends LevelKeys | undefined = undefined, // the fields the heads below carry
   B extends string = never, // the fields the grouping below reads
 > {
   constructor(
@@ -1617,10 +1714,30 @@ class FieldCollapse<
     ),
   );
   readonly heads: (hits: Fragment, sql: GroupingSqlOf<F | B, S>) => Fragment; // reads its field and those below
+  readonly members: (hits: Fragment, sql: GroupingSqlOf<F | B, S>) => Fragment;
+}
+class InnerHits<
+  const F extends string = never, // the field of collapse
+  S extends ScoreScale = ScoreScale, // the scale it takes
+  K extends LevelKeys = LevelKeys, // the fields the heads of over carry
+  B extends string = never, // the fields over reads
+  const Z extends number = 3, // the size
+> {
+  constructor(options: {
+    readonly over: Grouping; // a grouping without members; its heads stay
+    readonly size?: Z; // 3; 0 gives the total only
+    readonly collapse?: { readonly field: F; readonly nullPolicy?: 'collapse' | 'expand' }; // one member per value, none of the head's
+  });
+  readonly heads: (hits: Fragment, sql: GroupingSqlOf<B, S>) => Fragment; // those of over
+  readonly members: (hits: Fragment, sql: GroupingSqlOf<B, S>) => Fragment; // those of over
+  readonly innerHits: (hits: Fragment, heads: Fragment, sql: GroupingSqlOf<B | F, S>) => Fragment;
 }
 type Head<I extends ScoredPassage, K extends GroupKeys> = Rescored<I> & {
   readonly collapse: { readonly field: K['field']; readonly values: readonly GroupValue[]; readonly over?: ... }; // over only for a chain
-};
+} & InnerHitsOf<I['passage'], K>;
+type InnerHitsOf<P, K> = // only under an InnerHits
+  | { readonly innerHits: { readonly hits: readonly ScoredPassage<P>[]; readonly total: number } } // a size other than 0
+  | { readonly innerHits: { readonly total: number } }; // size 0
 type ItemOf<P, G> = G extends Grouping ? Head<ScoredPassage<P>, keys of G> : ScoredPassage<P>;
 class Collapse<
   P extends Passage = StoredPassage,
