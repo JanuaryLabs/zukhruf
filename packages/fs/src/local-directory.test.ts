@@ -1,10 +1,5 @@
 import assert from 'node:assert/strict';
-// The default export is the module object itself; a function replaced on it
-// reaches the named export that local-directory.ts imports once
-// syncBuiltinESMExports copies it there.
-import { AsyncLocalStorage } from 'node:async_hooks';
-import fsPromises, { readdir } from 'node:fs/promises';
-import { syncBuiltinESMExports } from 'node:module';
+import { readdir } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { describe } from 'node:test';
 
@@ -13,6 +8,7 @@ import { test } from '@zukhruf/parameterized-test';
 import { assertLocalDirectory } from './local-directory.ts';
 import { NetworkDirectoryError } from './network-directory-error.ts';
 import { TemporaryFiles } from './temporary-files.ts';
+import { type Fake, interpose } from './testing/interpose.ts';
 
 /** The `f_type` that Linux's statfs reports for each network file system, from the kernel's and Lustre's headers. */
 const networkFileSystems = [
@@ -31,28 +27,12 @@ const networkFileSystems = [
   ['9p', 0x01021997n],
 ] as const;
 
-const realStatfs = fsPromises.statfs;
+const {
+  real: { statfs: realStatfs },
+  fakes: mounts,
+} = interpose('statfs');
 
-type Statfs = (
-  ...args: Parameters<typeof realStatfs>
-) => ReturnType<typeof realStatfs>;
-
-// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so
-// statfs is replaced once, for the whole process, by one that calls the fake
-// of the onStatfs scope it runs in, or the real statfs outside any. A fake
-// that reaches the file system calls `realStatfs`, since the named export
-// leads back to the replacement.
-const mounts = new AsyncLocalStorage<Statfs>();
-Object.assign(fsPromises, {
-  statfs: (...args: Parameters<typeof realStatfs>) =>
-    (mounts.getStore() ?? realStatfs)(...args),
-});
-syncBuiltinESMExports();
-
-/** Runs `scope` with `statfs`: it answers the statfs calls of `scope`, and of each callback and promise started in it. */
-function onStatfs<T>(statfs: Statfs, scope: () => T): T {
-  return mounts.run(statfs, scope);
-}
+type Statfs = Fake<'statfs'>;
 
 /** Whether `path` is `directory` itself or lies inside it. */
 const within = (directory: string, path: string) =>
@@ -105,8 +85,9 @@ describe('A network directory', () => {
         );
 
         // Act
-        const checking = onStatfs(mountAs(directory.path, type), () =>
-          assertLocalDirectory(directory.path),
+        const checking = mounts.run(
+          { statfs: mountAs(directory.path, type) },
+          () => assertLocalDirectory(directory.path),
         );
 
         // Assert
@@ -136,8 +117,8 @@ describe('A network directory', () => {
           );
 
           // Act
-          const checking = onStatfs(
-            mountAs(directory.path, 0xffff_ffff_0000_0000n | type),
+          const checking = mounts.run(
+            { statfs: mountAs(directory.path, 0xffff_ffff_0000_0000n | type) },
             () => assertLocalDirectory(directory.path),
           );
 
@@ -157,8 +138,8 @@ describe('A network directory', () => {
       );
 
       // Act
-      const checking = onStatfs(
-        mountAs(directory.path, 0xff534d42n - 2n ** 32n),
+      const checking = mounts.run(
+        { statfs: mountAs(directory.path, 0xff534d42n - 2n ** 32n) },
         () => assertLocalDirectory(directory.path),
       );
 
@@ -190,8 +171,9 @@ describe('A network directory', () => {
           );
 
           // Act
-          const checking = onStatfs(mountAs(directory.path, type), () =>
-            assertLocalDirectory(directory.path),
+          const checking = mounts.run(
+            { statfs: mountAs(directory.path, type) },
+            () => assertLocalDirectory(directory.path),
           );
 
           // Assert
@@ -211,8 +193,9 @@ describe('A network directory', () => {
       const notYet = join(directory.path, 'not', 'yet');
 
       // Act
-      const checking = onStatfs(mountAs(directory.path, 0x6969n), () =>
-        assertLocalDirectory(notYet),
+      const checking = mounts.run(
+        { statfs: mountAs(directory.path, 0x6969n) },
+        () => assertLocalDirectory(notYet),
       );
 
       // Assert
@@ -231,8 +214,9 @@ describe('A network directory', () => {
       );
 
       // Act
-      const checking = onStatfs(failStatfs(directory.path, 'EIO'), () =>
-        assertLocalDirectory(directory.path),
+      const checking = mounts.run(
+        { statfs: failStatfs(directory.path, 'EIO') },
+        () => assertLocalDirectory(directory.path),
       );
 
       // Assert
@@ -248,13 +232,14 @@ describe('A network directory', () => {
       await using directory = await new TemporaryFiles().directory(
         'zukhruf-fs-',
       );
-      await onStatfs(failStatfs(directory.path, 'EIO'), () =>
+      await mounts.run({ statfs: failStatfs(directory.path, 'EIO') }, () =>
         assertLocalDirectory(directory.path),
       );
 
       // Act
-      const checking = onStatfs(mountAs(directory.path, 0x6969n), () =>
-        assertLocalDirectory(directory.path),
+      const checking = mounts.run(
+        { statfs: mountAs(directory.path, 0x6969n) },
+        () => assertLocalDirectory(directory.path),
       );
 
       // Assert
@@ -271,17 +256,17 @@ describe('A network directory', () => {
         'zukhruf-fs-',
       );
       await assertLocalDirectory(directory.path);
-      const nfs = mountAs(directory.path, 0x6969n);
+      const nfs = { statfs: mountAs(directory.path, 0x6969n) };
 
       // Act: the same directory would now look like a network mount.
-      const checking = onStatfs(nfs, () =>
+      const checking = mounts.run(nfs, () =>
         assertLocalDirectory(directory.path),
       );
 
       // Assert: the judged directory is not asked again, though the mount is live for a directory not yet judged.
       await assert.doesNotReject(checking);
       await assert.rejects(
-        onStatfs(nfs, () =>
+        mounts.run(nfs, () =>
           assertLocalDirectory(join(directory.path, 'sibling')),
         ),
         NetworkDirectoryError,
@@ -304,8 +289,9 @@ describe('A network directory', () => {
       );
 
       // Act
-      const checking = onStatfs(mountAs(directory.path, 0x6969n), () =>
-        assertLocalDirectory(directory.path),
+      const checking = mounts.run(
+        { statfs: mountAs(directory.path, 0x6969n) },
+        () => assertLocalDirectory(directory.path),
       );
 
       // Assert
