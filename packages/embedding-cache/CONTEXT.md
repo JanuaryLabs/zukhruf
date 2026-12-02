@@ -29,8 +29,12 @@ Where the cache keeps each key and its vector: memory, a SQLite table or a SQL S
 _Avoid_: Backend, repository, cache (for the store alone)
 
 **Session**:
-The one connection to SQL Server that the host gives the SQL Server store, as a `SqlServerSession`. The host writes it over its own driver, so the package imports no driver. It has only `query(sql, parameters)`, which resolves to the rows of one batch and rejects with the error of the driver as it is (`src/sqlserver.ts`).
+The one connection to SQL Server that the host gives the SQL Server store, as a `SqlServerSession`. The host writes it over its own driver, so the package imports no driver. It has only `query(sql, parameters, options?)`, which resolves to the rows of one batch. `open` gives its signal to each query of its check. The host applies the declaration through its own session of `@zukhruf/schema-drift`, which also has `transaction` (`src/sqlserver.ts`).
 _Avoid_: Driver, client, pool (the objects of the host's driver)
+
+**Declaration**:
+The CREATE statement of the table of a SQL store, as a declaration of `@zukhruf/schema-drift`: `SqliteEmbeddingCacheStore.declaration(table)`, `SqlServerEmbeddingCacheStore.declaration(table)`. The host applies it. The store checks it when it opens, and runs no DDL.
+_Avoid_: Migration, schema setup, install
 
 **Vector**:
 The numbers that the model gave for one text, kept exactly.

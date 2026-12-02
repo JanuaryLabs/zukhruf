@@ -52,7 +52,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@ai-sdk/provider": "^4.0.39"
+    "@ai-sdk/provider": "^4.0.39",
+    "@zukhruf/schema-drift": "^0.8.70"
   },
   "devDependencies": {
     "@types/mssql": "^12.3.0",

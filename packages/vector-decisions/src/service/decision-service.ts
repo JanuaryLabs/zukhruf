@@ -7,6 +7,7 @@ import { wrapEmbeddingModel } from 'ai';
 
 import { embeddingCacheMiddleware } from '@zukhruf/embedding-cache';
 import { SqliteEmbeddingCacheStore } from '@zukhruf/embedding-cache/sqlite';
+import type { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 
 import {
   type CalibrationKind,
@@ -67,6 +68,11 @@ const REGISTERED = new Set<Question['type']>([
 ]);
 
 export class DecisionService {
+  // The table of the embedding cache in the database of the service. The host
+  // applies it before load.
+  static readonly declaration: SqliteDeclaration =
+    SqliteEmbeddingCacheStore.declaration('embedding_cache');
+
   readonly #head: CosineAbstention;
   readonly #vectors: Vectors;
   readonly #temperature: number;

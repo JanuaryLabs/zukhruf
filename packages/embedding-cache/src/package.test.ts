@@ -40,11 +40,11 @@ test('a consumer imports each subpath by its package name, and the package has n
     middleware: 'v4',
     sqlite: 'function',
     sqlserver: 'function',
-    dependencies: ['@ai-sdk/provider'],
+    dependencies: ['@ai-sdk/provider', '@zukhruf/schema-drift'],
   });
 });
 
-test('the built package imports only node built-ins and its own files at run time', async () => {
+test('the built package imports only node built-ins, the paths of @zukhruf/schema-drift and its own files at run time', async () => {
   // Arrange
   const dist = join(import.meta.dirname, '..', 'dist');
   const files = (await readdir(dist)).filter((file) => file.endsWith('.js'));
@@ -64,7 +64,9 @@ test('the built package imports only node built-ins and its own files at run tim
   assert.deepEqual(
     [...specifiers].filter(
       (specifier) =>
-        !specifier.startsWith('node:') && !specifier.startsWith('./'),
+        !specifier.startsWith('node:') &&
+        !specifier.startsWith('./') &&
+        !specifier.startsWith('@zukhruf/schema-drift/'),
     ),
     [],
   );

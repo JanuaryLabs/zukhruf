@@ -38,6 +38,7 @@ export async function goldenService(options: {
   readonly database: DatabaseSync;
   readonly model: MockEmbeddingModelV4;
 }): Promise<DecisionService> {
+  DecisionService.declaration.apply(options.database, { rows: 'keep' });
   return DecisionService.load({
     ...options,
     directory: await downloadHead({ clock: globalThis }),

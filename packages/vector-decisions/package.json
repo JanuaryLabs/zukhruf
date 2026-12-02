@@ -50,6 +50,7 @@
     "@zukhruf/embedding-cache": "*",
     "@zukhruf/fs": "*",
     "@zukhruf/python": "*",
+    "@zukhruf/schema-drift": "*",
     "ai": "^7.0.179",
     "cephes": "^3.3.4"
   }
