@@ -4,6 +4,8 @@
 
 Status: Accepted 2026-12-01 (backlog #2625, #6882).
 
+Amended on 2026-12-02 (#6874): `drift` and `check` take `Pick<PostgresSession, 'query'>` and `Pick<SqlServerSession, 'query'>`, as the context above says they need. Only `apply` takes the whole session. A store that only checks, such as `SqlServerEmbeddingCacheStore.open` of `@zukhruf/embedding-cache`, then asks its host for `query` alone.
+
 Decision-makers: Ezz, with the session ab798a6e. Ezz chose to copy the session ports a fourth time, with a copy ledger and a backlog item for the extraction (2026-12-01).
 
 `@zukhruf/retrieval`, `@zukhruf/embedding-cache` and `@zukhruf/checkpoint` each take a session that the host writes over its own driver, so they import no driver. `@zukhruf/checkpoint`'s `PostgresSession` and `SqlServerSession` have `query(sql, parameters, options?)` and `transaction(work)` ([checkpoint ADR 0011](../../../checkpoint/docs/adr/0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md)). `apply` needs one connection for its lock and its DDL, so it needs `transaction`. `drift` and `check` need only `query`.
