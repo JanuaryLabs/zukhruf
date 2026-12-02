@@ -1,3 +1,4 @@
+import { ErrGroup } from '@zukhruf/async';
 import type { Lease } from '@zukhruf/lease';
 
 import type { Outcome } from '../mutex/acquire-mode.ts';
@@ -169,29 +170,16 @@ export class Semaphore {
     weight: number,
     signal: AbortSignal | undefined,
   ): Promise<void> {
-    const stop = new AbortController();
-    const waiting = signal
-      ? AbortSignal.any([signal, stop.signal])
-      : stop.signal;
-    const waits = this.#permits
-      .filter((key) => !taken.holds(key))
-      .map(async (key) => {
-        try {
+    await ErrGroup.run({ limit: Infinity, signal }, async (group) => {
+      for (const key of this.#permits.filter((key) => !taken.holds(key)))
+        await group.go(async (waiting) => {
           const hold = await KeyHold.acquire(key, wait, waiting);
           if (taken.size < weight) {
             taken.add(key, hold);
-            if (taken.size === weight) stop.abort();
+            if (taken.size === weight) group.stop();
           } else await hold.end();
-        } catch (error) {
-          if (stop.signal.aborted && error === stop.signal.reason) return;
-          stop.abort(error);
-          throw error;
-        }
-      });
-    const [failure] = (await Promise.allSettled(waits)).filter(
-      (result) => result.status === 'rejected',
-    );
-    if (failure) throw failure.reason;
+        });
+    });
   }
 }
 
