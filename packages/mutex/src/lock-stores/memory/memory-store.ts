@@ -2,7 +2,7 @@ import { Lock } from '@zukhruf/async';
 import { CounterTokenSource, type TokenSource } from '@zukhruf/fencing';
 
 import { type LockHandle, leaseFor } from '../../mutex/lease.ts';
-import type { AcquireOptions, LockStore } from '../../mutex/lock-store.ts';
+import type { AcquireOptions, FifoLockStore } from '../../mutex/lock-store.ts';
 
 export interface MemoryStoreOptions {
   tokens?: TokenSource;
@@ -15,7 +15,9 @@ interface Line {
 }
 
 /** Per-key FIFO line on a `Lock`; locks are shared only through this instance. */
-export class MemoryStore implements LockStore {
+export class MemoryStore implements FifoLockStore {
+  /** A caller joins the line of its key in the turn of its call, so waiters are served first come (ADR 0041). */
+  readonly order = 'first-come';
   /** The line of each key that a caller holds or waits for. */
   readonly #lines = new Map<string, Line>();
   readonly #tokens: TokenSource;

@@ -29,13 +29,13 @@ const isAsyncDisposable = (value: object): value is AsyncDisposable =>
  * one directory, with nothing to admit. `module` names the export that builds
  * it from a directory.
  */
-export function sharedByDirectory(
+export function sharedByDirectory<S extends LockStore>(
   name: string,
-  create: (directory: string) => LockStore,
+  create: (directory: string) => S,
   module: StoreModule,
   latency: { grantLatency: number },
 ) {
-  const open = (directory: string): Host => {
+  const open = (directory: string): Host<S> => {
     const store = create(directory);
     return {
       store,
@@ -44,18 +44,18 @@ export function sharedByDirectory(
       },
     };
   };
-  const subject: Subject = {
+  const subject: Subject<Host<S>> = {
     name,
     fixture: directoryFixture,
     open,
     process: { module, admit() {} },
     ...latency,
   };
-  const disk: OnDisk<Host> = { openIn: open };
+  const disk: OnDisk<Host<S>> = { openIn: open };
   return {
     subject,
     sharing: sharesWithProcesses(subject.process),
-    threadSharing: sharesWithThreads<Host>({ module, admit() {} }),
+    threadSharing: sharesWithThreads<Host<S>>({ module, admit() {} }),
     disk,
   };
 }

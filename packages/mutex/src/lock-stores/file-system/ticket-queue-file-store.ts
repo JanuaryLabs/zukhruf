@@ -3,6 +3,7 @@ import { appendFile } from 'node:fs/promises';
 import type { Clock } from '@zukhruf/async';
 import { atomicWrite, draftSuffixLength, patiently } from '@zukhruf/fs';
 
+import type { FifoLockStore } from '../../mutex/lock-store.ts';
 import { CallerPresence } from './caller-presence.ts';
 import { Caller } from './caller.ts';
 import { FileLockStore } from './file-lock-store.ts';
@@ -17,7 +18,12 @@ import { readRecord } from './record-file.ts';
  * two rewrites never race. A rewrite racing an append can drop that ticket;
  * its waiter notices and appends it again.
  */
-export class TicketQueueFileStore extends FileLockStore {
+export class TicketQueueFileStore
+  extends FileLockStore
+  implements FifoLockStore
+{
+  /** Each waiter appends its ticket to the queue file and holds the key once its ticket is first, so waiters are served first come (ADR 0041). */
+  readonly order = 'first-come';
   /** The longer of a presence file and the draft that `atomicWrite` writes beside the record. */
   protected readonly longestSuffix = Math.max(
     CallerPresence.suffixLength,

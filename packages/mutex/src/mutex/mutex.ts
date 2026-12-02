@@ -27,10 +27,15 @@ const gaveUp = <T>(key: string): OutcomeResults<T> => ({
   maybe: { acquired: false },
 });
 
-export class Mutex {
-  readonly #store: LockStore;
+/**
+ * Holds keys of a lock store. Its type names the store, so a recipe that
+ * needs more of a store than `LockStore` gives, such as the first-come order
+ * that `Semaphore` needs (ADR 0041), takes only a mutex over such a store.
+ */
+export class Mutex<out S extends LockStore = LockStore> {
+  readonly #store: S;
 
-  constructor(store: LockStore) {
+  constructor(store: S) {
     this.#store = store;
   }
 

@@ -49,6 +49,7 @@ It needs no daemon and no other process. The coordinator is an object in your ow
 
 - Your process uses `worker_threads`, and the threads write to the same resource.
 - You start the workers yourself, so you can call `adopt` for each worker.
+- You want a `Semaphore` for the threads of one process. `ThreadLockCoordinator` and `ThreadStore` are `FifoLockStore`s: the coordinator puts each acquire in the line of its key as it arrives, so a semaphore takes a mutex over either ([ADR 0041](../adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md)).
 
 ## When not
 
@@ -105,3 +106,4 @@ The token sources come from `@zukhruf/fencing`, for example `import { CounterTok
   - Four threads add 1 to a shared counter 20 times each. The counter is 80, and no two holders overlap.
 - `A worker or child whose token cannot be minted`: a worker gets `GrantFailedError` for a failed token, takes another key, and that key is free after the worker stops.
 - Mutation tests: when the coordinator ignores `exit`, when the worker does not listen while it waits, or when the worker grants itself a key, a test fails.
+- `src/lock-stores/semaphore.test.ts`, `Semaphore order with ThreadStore`: three waiters of one process get permits in the order of their calls (ThreadStore is a `FifoLockStore`, ADR 0041).

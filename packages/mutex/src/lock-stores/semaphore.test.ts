@@ -1,41 +1,52 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { createClock } from '@sinonjs/fake-timers';
-
 import { untilAborted } from '@zukhruf/async';
+import type { Lease } from '@zukhruf/lease';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
-import { LeaseLostError } from '../index.ts';
+import type { Permit } from '../index.ts';
+import type { FifoLockStore } from '../mutex/lock-store.ts';
 import { Mutex } from '../mutex/mutex.ts';
 import { Semaphore } from '../semaphore/semaphore.ts';
 import { uniqueKey } from '../testing/contract/keys.ts';
 import { childPrelude } from '../testing/contract/peers.ts';
 import type {
   Host,
-  Partitionable,
   SharedByProcesses,
   Subject,
 } from '../testing/contract/subject.ts';
 import { roundsFor, windowFor } from '../testing/contract/window.ts';
 import { hold } from '../testing/hold.ts';
-import { semaphoreUrl } from '../testing/module-urls.ts';
-import * as dockerEngine from '../testing/subjects/docker-engine.ts';
+import { mutexUrl, semaphoreUrl } from '../testing/module-urls.ts';
 import * as ipc from '../testing/subjects/ipc.ts';
-import * as lockFile from '../testing/subjects/lock-file.ts';
-import * as mariadb from '../testing/subjects/mariadb.ts';
 import * as memory from '../testing/subjects/memory.ts';
-import * as mysql from '../testing/subjects/mysql.ts';
-import * as postgres from '../testing/subjects/postgres.ts';
 import * as socket from '../testing/subjects/socket.ts';
-import * as sqlite from '../testing/subjects/sqlite.ts';
-import * as sqlserver from '../testing/subjects/sqlserver.ts';
 import * as thread from '../testing/subjects/thread.ts';
 import * as ticketQueueFile from '../testing/subjects/ticket-queue-file.ts';
 import { settle } from '../testing/timing.ts';
 import { type Settlement, watch } from '../testing/watch.ts';
+import type { DockerEngineStore } from './docker/index.ts';
+import type {
+  LockFileStore,
+  TicketQueueFileStore,
+} from './file-system/index.ts';
+import type { IpcLockCoordinator, IpcStore } from './ipc/index.ts';
+import type { MariadbStore } from './mariadb/index.ts';
+import type { MemoryStore } from './memory/index.ts';
+import type { MysqlStore } from './mysql/index.ts';
+import type { PostgresStore } from './postgres/index.ts';
+import type { SocketStore } from './socket/index.ts';
+import type { SqliteStore } from './sqlite/index.ts';
+import type { SqlServerStore } from './sqlserver/index.ts';
+import type { ThreadLockCoordinator, ThreadStore } from './thread/index.ts';
+
+const socketStoreUrl = new URL('./socket/index.ts', import.meta.url);
+
+/** A lock store open in this thread that gives a busy key in first-come order (ADR 0041). */
+type FifoHost = Host<FifoLockStore>;
 
 /** The name of the error that a call was refused with, or how it settled otherwise. */
 const refusal = (settlement: Settlement<unknown>) =>
@@ -44,7 +55,7 @@ const refusal = (settlement: Settlement<unknown>) =>
     : settlement.status;
 
 /** Every lock store: one process, one Mutex. */
-function everyStore<H extends Host>(store: Subject<H>): void {
+function everyStore<H extends FifoHost>(store: Subject<H>): void {
   describe(`Semaphore with ${store.name}`, () => {
     test('a cancelled waiter rejects with the reason of its signal, holds nothing, and the next caller gets the freed permit', async (t) => {
       // Arrange: the one permit is held, and a waiter stands at the head of the line.
@@ -381,6 +392,25 @@ function everyStore<H extends Host>(store: Subject<H>): void {
       await using permit = await untilAborted(waiting, t.signal);
     });
 
+    test('a permit that its holder gives back never aborts its signal, as a lease its holder releases', async (t) => {
+      // Arrange
+      await using fixture = await store.fixture(process.env);
+      await using host = store.open(fixture.location);
+      const semaphore = new Semaphore({
+        mutex: new Mutex(host.store),
+        name: uniqueKey(),
+        permits: 2,
+      });
+      const permit = await semaphore.acquire({ signal: t.signal, weight: 2 });
+
+      // Act
+      await permit[Symbol.asyncDispose]();
+      await delay(windowFor(store, settle));
+
+      // Assert: a host that stops its work on the signal would read a give-back as a lost permit.
+      assert.equal(permit.signal.aborted, false);
+    });
+
     test('disposing a permit of weight 3 gives back all 3', async (t) => {
       // Arrange
       await using fixture = await store.fixture(process.env);
@@ -500,7 +530,7 @@ function everyStore<H extends Host>(store: Subject<H>): void {
 }
 
 /** A store whose fencing token grows by one with each grant, of the key or of any key of the store. */
-function countedGrants<H extends Host>(store: Subject<H>): void {
+function countedGrants<H extends FifoHost>(store: Subject<H>): void {
   describe(`Semaphore looks with ${store.name}`, () => {
     test('holders counts the held permits, and a look takes no permit key', async (t) => {
       // Arrange: 1 of 3 permits is held, so two permit keys are free while holders looks.
@@ -540,123 +570,8 @@ function countedGrants<H extends Host>(store: Subject<H>): void {
   });
 }
 
-/** A store that beats a heartbeat to its server, and can be cut off from it. */
-function leaseLoss<H extends Host>(
-  store: Subject<H>,
-  partitionable: Partitionable,
-): void {
-  describe(`Semaphore lease loss with ${store.name}`, () => {
-    void test.each([1, 2], (weight) =>
-      test(`a permit of weight ${weight} whose keys the store loses aborts its signal with LeaseLostError`, async (t) => {
-        // Arrange: the store reaches the server through a proxy, and a permit holds its keys.
-        await using fixture = await store.fixture(process.env);
-        const clock = createClock();
-        await using cut = await partitionable.partitionable(
-          fixture.location,
-          clock,
-        );
-        const semaphore = new Semaphore({
-          mutex: new Mutex(cut.store),
-          name: uniqueKey(),
-          permits: 2,
-        });
-        const permit = await semaphore.acquire({ signal: t.signal, weight });
-        cut.partition();
-        // The next heartbeat of each key waits one interval on the clock.
-        await waitFor(() => assert.equal(clock.countTimers(), weight), {
-          signal: t.signal,
-        });
-
-        // Act: the heartbeats ask, the partition holds the answers, and their time limits pass.
-        await clock.tickAsync(partitionable.heartbeatInterval);
-        // The time limit of each heartbeat waits on the clock.
-        await waitFor(() => assert.equal(clock.countTimers(), weight), {
-          signal: t.signal,
-        });
-        await clock.tickAsync(partitionable.heartbeatInterval);
-
-        // Assert
-        assert.ok(
-          permit.signal.reason instanceof LeaseLostError,
-          `The permit's signal must abort with LeaseLostError, not ${String(permit.signal.reason)}`,
-        );
-        await permit[Symbol.asyncDispose]();
-      }),
-    );
-  });
-}
-
-/**
- * A store whose key is lost two heartbeat intervals after its last answered
- * heartbeat, each key on its own session with its own heartbeat.
- */
-function oneKeyLoss<H extends Host>(
-  store: Subject<H>,
-  partitionable: Partitionable,
-): void {
-  describe(`Semaphore loss of one key with ${store.name}`, () => {
-    void test.each(['first', 'last'] as const, (lost) =>
-      test(`a permit of weight 2 aborts its signal with LeaseLostError when the store loses only the key it took ${lost}`, async (t) => {
-        // Arrange: the permit takes one key at once and the other half a
-        // heartbeat interval later, from a holder over a store that is never
-        // cut off, so the heartbeats of its two keys come at different times.
-        await using fixture = await store.fixture(process.env);
-        await using host = store.open(fixture.location);
-        const clock = createClock();
-        await using cut = await partitionable.partitionable(
-          fixture.location,
-          clock,
-        );
-        const interval = partitionable.heartbeatInterval;
-        const name = uniqueKey();
-        const semaphore = new Semaphore({
-          mutex: new Mutex(cut.store),
-          name,
-          permits: 2,
-        });
-        const other = await new Semaphore({
-          mutex: new Mutex(host.store),
-          name,
-          permits: 2,
-        }).acquire({ signal: t.signal });
-        const acquiring = semaphore.acquire({ signal: t.signal, weight: 2 });
-        // The heartbeats of the line key and of the key taken first wait on the clock from its start.
-        await waitFor(() => assert.equal(clock.countTimers(), 2), {
-          signal: t.signal,
-        });
-        await clock.tickAsync(interval / 2);
-        await other[Symbol.asyncDispose]();
-        const permit = await untilAborted(acquiring, t.signal);
-
-        // Act
-        if (lost === 'first') {
-          // The key taken first misses its first heartbeat, at 1 interval, and is lost at 2; the other is lost at 2.5.
-          cut.partition();
-          await clock.tickAsync(interval * 1.5);
-        } else {
-          // The key taken first answers its first heartbeat, at 1 interval, before the cut, so the other is lost first, at 2.5.
-          await clock.tickAsync(interval / 2);
-          await semaphore.holders();
-          cut.partition();
-          await clock.tickAsync(interval * 1.5);
-        }
-        const aborted = permit.signal.reason;
-        // Both keys are lost before the permit goes back, so its release never waits on the cut connection.
-        await clock.tickAsync(interval * 2);
-        await permit[Symbol.asyncDispose]();
-
-        // Assert
-        assert.ok(
-          aborted instanceof LeaseLostError,
-          `The permit's signal must abort with LeaseLostError, not ${String(aborted)}`,
-        );
-      }),
-    );
-  });
-}
-
 /** A store that gives a busy key to its waiters in the order they asked. */
-function firstCome<H extends Host>(store: Subject<H>): void {
+function firstCome<H extends FifoHost>(store: Subject<H>): void {
   describe(`Semaphore order with ${store.name}`, () => {
     test('waiters get permits in the order they called', async (t) => {
       // Arrange: the one permit is held, and three callers wait, one after the other.
@@ -692,8 +607,96 @@ function firstCome<H extends Host>(store: Subject<H>): void {
   });
 }
 
+/** A store that gives a busy key to its waiters in the order they asked, across every process that shares it. */
+function firstComeAcrossProcesses<H extends FifoHost>(
+  store: Subject<H>,
+  sharing: SharedByProcesses<H>,
+): void {
+  describe(`Semaphore order across processes with ${store.name}`, () => {
+    test('waiters in different processes get permits in the order they called, also two of one process before one of another', async (t) => {
+      // Arrange: this process holds the one permit. Then 'first' and 'second'
+      // wait in this process, 'third' in a child, and 'fourth' in this
+      // process, each once the one before it waits. Each holder gives its
+      // permit back only when the test says so, so one holds at a time.
+      await using fixture = await store.fixture(process.env);
+      await using host = store.open(fixture.location);
+      const mutex = new Mutex(host.store);
+      const name = uniqueKey();
+      const semaphore = new Semaphore({ mutex, name, permits: 1 });
+      const holder = await semaphore.acquire({ signal: t.signal });
+      const here = (who: string) => {
+        const acquiring = semaphore.acquire({ signal: t.signal });
+        return {
+          who,
+          held: acquiring.then(() => who),
+          release: async () => (await acquiring)[Symbol.asyncDispose](),
+        };
+      };
+      const first = here('first');
+      await delay(windowFor(store, settle));
+      const second = here('second');
+      await delay(windowFor(store, settle));
+      // The child must reach the store before it asks.
+      await using child = await new NodeCommand(
+        `
+          ${childPrelude(sharing.module, fixture.location)}
+          import { Semaphore } from ${JSON.stringify(semaphoreUrl.href)};
+          const semaphore = new Semaphore({ mutex, name: ${JSON.stringify(name)}, permits: 1 });
+          const release = Promise.withResolvers();
+          process.on('message', (command) => {
+            if (command.type === 'release') release.resolve();
+          });
+          await semaphore.holders();
+          process.send({ type: 'asking' });
+          const permit = await semaphore.acquire({ signal: undefined });
+          process.send({ type: 'entered' });
+          await release.promise;
+          await permit[Symbol.asyncDispose]();
+          process.send({ type: 'released' });
+        `,
+        { name: 'third', env: process.env, clock: globalThis },
+      ).start({
+        ready: { message: 'asking' },
+        admit: (started) => sharing.admit(host, started),
+        signal: t.signal,
+      });
+      const third = {
+        who: 'third',
+        held: child.next('entered', { signal: t.signal }).then(() => 'third'),
+        release: async () => {
+          child.send({ type: 'release' });
+          await child.next('released', { signal: t.signal });
+        },
+      };
+      await delay(windowFor(store, settle));
+      const fourth = here('fourth');
+      await delay(windowFor(store, settle));
+      const waiting = [first, second, third, fourth];
+      const granted: string[] = [];
+
+      // Act
+      await holder[Symbol.asyncDispose]();
+      while (waiting.length > 0) {
+        const who = await untilAborted(
+          Promise.race(waiting.map((waiter) => waiter.held)),
+          t.signal,
+        );
+        granted.push(who);
+        const [turn] = waiting.splice(
+          waiting.findIndex((waiter) => waiter.who === who),
+          1,
+        );
+        await turn!.release();
+      }
+
+      // Assert
+      assert.deepEqual(granted, ['first', 'second', 'third', 'fourth']);
+    });
+  });
+}
+
 /** A store whose child processes share its locks. */
-function processes<H extends Host>(
+function processes<H extends FifoHost>(
   store: Subject<H>,
   sharing: SharedByProcesses<H>,
 ): void {
@@ -854,6 +857,79 @@ function processes<H extends Host>(
   });
 }
 
+// The compiler checks these claims. Each function is compiled and never
+// called, since a server store needs its server.
+describe('Semaphore types', () => {
+  test('a semaphore takes a mutex over each lock store that grants in first-come order across its reach, and a mutex over any other store does not compile', () => {
+    // Arrange
+    const options = { name: uniqueKey(), permits: 1 };
+
+    // Act
+    const admitted = [
+      (mutex: Mutex<MemoryStore>) => new Semaphore({ mutex, ...options }),
+      (mutex: Mutex<ThreadLockCoordinator>) =>
+        new Semaphore({ mutex, ...options }),
+      (mutex: Mutex<ThreadStore>) => new Semaphore({ mutex, ...options }),
+      (mutex: Mutex<IpcLockCoordinator>) =>
+        new Semaphore({ mutex, ...options }),
+      (mutex: Mutex<IpcStore>) => new Semaphore({ mutex, ...options }),
+      (mutex: Mutex<SocketStore>) => new Semaphore({ mutex, ...options }),
+      (mutex: Mutex<TicketQueueFileStore>) =>
+        new Semaphore({ mutex, ...options }),
+    ];
+    const refused = [
+      (mutex: Mutex<LockFileStore>) =>
+        // @ts-expect-error a freed lock file goes to whichever waiter polls first
+        new Semaphore({ mutex, ...options }),
+      (mutex: Mutex<SqliteStore>) =>
+        // @ts-expect-error its waiters in different processes poll the file
+        new Semaphore({ mutex, ...options }),
+      (mutex: Mutex<PostgresStore>) =>
+        // @ts-expect-error a waiter of another process can pass the second waiter of one process
+        new Semaphore({ mutex, ...options }),
+      (mutex: Mutex<MysqlStore>) =>
+        // @ts-expect-error MySQL leaves the order of GET_LOCK waiters undefined
+        new Semaphore({ mutex, ...options }),
+      (mutex: Mutex<MariadbStore>) =>
+        // @ts-expect-error MariaDB states no order of GET_LOCK waiters
+        new Semaphore({ mutex, ...options }),
+      (mutex: Mutex<SqlServerStore>) =>
+        // @ts-expect-error its waiters try again each heartbeat interval
+        new Semaphore({ mutex, ...options }),
+      (mutex: Mutex<DockerEngineStore>) =>
+        // @ts-expect-error a freed claim goes to whichever waiter creates its container first
+        new Semaphore({ mutex, ...options }),
+      (mutex: Mutex) =>
+        // @ts-expect-error a mutex that names no store promises no order
+        new Semaphore({ mutex, ...options }),
+    ];
+
+    // Assert
+    assert.deepEqual(
+      { admitted: admitted.length, refused: refused.length },
+      { admitted: 7, refused: 8 },
+    );
+  });
+
+  test('an acquire that does not say its signal does not compile, and a permit goes where a lease goes', () => {
+    // Arrange
+    const signalOf = (lease: Lease) => lease.signal;
+
+    // Act
+    const calls = [
+      (semaphore: Semaphore) =>
+        // @ts-expect-error the caller says whether it can cancel; `signal: undefined` waits until a permit frees
+        semaphore.acquire({ weight: 1 }),
+      (semaphore: Semaphore) =>
+        semaphore.acquire({ signal: undefined, weight: 1 }),
+      (permit: Permit) => signalOf(permit),
+    ];
+
+    // Assert
+    assert.equal(calls.length, 3);
+  });
+});
+
 // The number of permits is checked before any store is used, so one store is enough.
 describe('Semaphore permits', () => {
   void test.each(
@@ -873,98 +949,199 @@ describe('Semaphore permits', () => {
   );
 });
 
-// Every lock store.
-// The rows run one after another: with every row at once, the server-backed
-// rows time out on CI's 4-processor runner (#6567).
+// Each lock store that gives a busy key in first-come order across its
+// reach (ADR 0041); a semaphore over any other store does not compile (see
+// 'Semaphore types'). Not LockFileStore, SqliteStore and DockerEngineStore:
+// a freed key goes to whichever waiter tries first. Not SqlServerStore: its
+// waiters try again each heartbeat interval. Not MysqlStore and MariadbStore:
+// neither server promises an order of GET_LOCK waiters. Not PostgresStore:
+// only the first waiter of a process waits in the server's queue, so a waiter
+// of another process passes the second waiter of a process (#6941 gives each
+// a queue of its own).
 describe('Semaphore', () => {
-  for (const store of [
-    dockerEngine,
-    ipc,
-    lockFile,
-    ticketQueueFile,
-    mariadb,
-    memory,
-    mysql,
-    postgres,
-    socket,
-    sqlite,
-    sqlserver,
-    thread,
-  ])
-    everyStore(store.subject);
+  for (const store of [ipc, memory, socket, thread, ticketQueueFile])
+    everyStore<FifoHost>(store.subject);
 });
 
-// Every lock store but DockerEngineStore: its token is at least the time its
-// claim was made, in microseconds, so two grants a moment apart differ by the
-// time between them, not by the grants between them.
 describe('Semaphore looks', () => {
-  for (const store of [
-    ipc,
-    lockFile,
-    ticketQueueFile,
-    mariadb,
-    memory,
-    mysql,
-    postgres,
-    socket,
-    sqlite,
-    sqlserver,
-    thread,
-  ])
-    countedGrants(store.subject);
+  for (const store of [ipc, memory, socket, thread, ticketQueueFile])
+    countedGrants<FifoHost>(store.subject);
 });
 
 // The stores whose child processes share their locks: all but MemoryStore and
 // ThreadStore.
 describe('Semaphore across processes', () => {
-  for (const store of [
-    dockerEngine,
-    ipc,
-    lockFile,
-    ticketQueueFile,
-    mariadb,
-    mysql,
-    postgres,
-    socket,
-    sqlite,
-    sqlserver,
-  ])
-    processes(store.subject, store.sharing);
+  for (const store of [ipc, socket, ticketQueueFile])
+    processes<FifoHost>(store.subject, store.sharing);
 });
 
-// The stores that beat a heartbeat to their server and can be cut off from
-// it. The rows run one after another, as in sessions.test.ts (#6567).
-describe('Semaphore lease loss', () => {
-  for (const store of [dockerEngine, mariadb, mysql, postgres, sqlserver])
-    leaseLoss(store.subject, store.partitionable);
-});
-
-// The stores whose keys each beat their own heartbeat on a session of the
-// server, and whose waiters wait on the server. Not DockerEngineStore and
-// SqlServerStore: their waiters wait on the store's clock (SqlServerStore
-// tries again each heartbeat interval, and DockerEngineStore's wait for the
-// removal of a claim lasts at most one interval), so the fake clock of this
-// test moves the waiter too, and the staged times of the two keys do not hold.
-// Their loss of every key of a permit is in 'Semaphore lease loss'.
-describe('Semaphore loss of one key', () => {
-  for (const store of [mariadb, mysql, postgres])
-    oneKeyLoss(store.subject, store.partitionable);
-});
-
-// The stores that give a busy key in the order of the calls, as the README's
-// table of lock stores says; this test runs in one process, so the stores
-// whose order holds in one process count. Not LockFileStore and
-// DockerEngineStore: no order. Not MariadbStore, MysqlStore and
-// PostgresStore: the order is the server's lock queue, which promises none.
+// This test runs in one process, so MemoryStore and ThreadStore count.
 describe('Semaphore order', () => {
-  for (const store of [
-    ipc,
-    memory,
-    socket,
-    sqlite,
-    sqlserver,
-    thread,
-    ticketQueueFile,
-  ])
-    firstCome(store.subject);
+  for (const store of [ipc, memory, socket, thread, ticketQueueFile])
+    firstCome<FifoHost>(store.subject);
+});
+
+// The stores whose child processes share their locks: all but MemoryStore and
+// ThreadStore.
+describe('Semaphore order across processes', () => {
+  for (const store of [ipc, socket, ticketQueueFile])
+    firstComeAcrossProcesses<FifoHost>(store.subject, store.sharing);
+});
+
+// Of the stores that a semaphore takes, only SocketStore loses a key of a
+// holder that still runs, after a failover (ADR 0033). MemoryStore,
+// ThreadStore, IpcStore and TicketQueueFileStore keep the key of a holder
+// until it gives the key back or stops. These tests prove that a permit's
+// signal follows the loss of its keys; SocketStore's own tests prove why the
+// store loses a key.
+describe('Semaphore lease loss with SocketStore', () => {
+  test(
+    'a permit whose key the store loses aborts its signal with LeaseLostError',
+    {
+      skip:
+        process.platform === 'win32'
+          ? 'Windows cannot freeze a process with SIGSTOP'
+          : false,
+    },
+    async (t) => {
+      // Arrange: a leader process, and a holder process that holds the one permit.
+      await using fixture = await socket.subject.fixture(process.env);
+      const name = uniqueKey();
+      const participant = (leaseDuration: number, body: string) => `
+        import { Mutex } from ${JSON.stringify(mutexUrl.href)};
+        import { Semaphore } from ${JSON.stringify(semaphoreUrl.href)};
+        import { SocketStore } from ${JSON.stringify(socketStoreUrl.href)};
+        const store = new SocketStore(${JSON.stringify(fixture.location)}, { clock: globalThis, leaseDuration: ${leaseDuration} });
+        const semaphore = new Semaphore({ mutex: new Mutex(store), name: ${JSON.stringify(name)}, permits: 1 });
+        setInterval(() => {}, 1000);
+        ${body}
+      `;
+      // The first process to look leads.
+      await using leader = await new NodeCommand(
+        participant(
+          15_000,
+          `await semaphore.holders(); process.send({ type: 'leading' });`,
+        ),
+        { name: 'leader', env: process.env, clock: globalThis },
+      ).start({ ready: { message: 'leading' }, signal: t.signal });
+      // The holder must take the permit.
+      await using holder = await new NodeCommand(
+        participant(
+          500,
+          `
+            const permit = await semaphore.acquire({ signal: undefined });
+            process.send({ type: 'entered' });
+            await new Promise((resolve) => permit.signal.addEventListener('abort', resolve, { once: true }));
+            process.send({ type: 'lost', reason: permit.signal.reason?.name });
+          `,
+        ),
+        { name: 'holder', env: process.env, clock: globalThis },
+      ).start({ ready: { message: 'entered' }, signal: t.signal });
+
+      // Act: the holder freezes, the leader dies, and this process leads and takes the permit.
+      holder.process.signal('SIGSTOP');
+      try {
+        leader.process.signal('SIGKILL');
+        await leader.process.ended;
+        await using host = socket.subject.open(fixture.location);
+        const semaphore = new Semaphore({
+          mutex: new Mutex(host.store),
+          name,
+          permits: 1,
+        });
+        // The new leader must grant the permit once the frozen holder's lease duration passes.
+        await using permit = await untilAborted(
+          semaphore.acquire({ signal: t.signal }),
+          t.signal,
+        );
+      } finally {
+        holder.process.signal('SIGCONT');
+      }
+
+      // Assert: the permit's signal follows the loss of its key.
+      const lost = await holder.next('lost', { signal: t.signal });
+      assert.equal(lost.reason, 'LeaseLostError');
+    },
+  );
+
+  test(
+    'a permit of weight 2 that loses one of its keys aborts its signal with LeaseLostError',
+    {
+      skip:
+        process.platform === 'win32'
+          ? 'Windows cannot freeze a process with SIGSTOP'
+          : false,
+    },
+    async (t) => {
+      // Arrange: a leader process, and a holder process that holds both permits as one permit.
+      await using fixture = await socket.subject.fixture(process.env);
+      const name = uniqueKey();
+      const participant = (leaseDuration: number, body: string) => `
+        import { Mutex } from ${JSON.stringify(mutexUrl.href)};
+        import { Semaphore } from ${JSON.stringify(semaphoreUrl.href)};
+        import { SocketStore } from ${JSON.stringify(socketStoreUrl.href)};
+        const store = new SocketStore(${JSON.stringify(fixture.location)}, { clock: globalThis, leaseDuration: ${leaseDuration} });
+        const semaphore = new Semaphore({ mutex: new Mutex(store), name: ${JSON.stringify(name)}, permits: 2 });
+        setInterval(() => {}, 1000);
+        ${body}
+      `;
+      const leads = `await semaphore.holders(); process.send({ type: 'leading' });`;
+      // The first process to look leads.
+      await using first = await new NodeCommand(participant(15_000, leads), {
+        name: 'first leader',
+        env: process.env,
+        clock: globalThis,
+      }).start({ ready: { message: 'leading' }, signal: t.signal });
+      // The holder's lease duration bounds both recoveries below: the second
+      // leader's, which it must miss, and the third leader's, which it must reach.
+      await using holder = await new NodeCommand(
+        participant(
+          3_000,
+          `
+            const permit = await semaphore.acquire({ signal: undefined, weight: 2 });
+            process.send({ type: 'entered' });
+            await new Promise((resolve) => permit.signal.addEventListener('abort', resolve, { once: true }));
+            process.send({ type: 'lost', reason: permit.signal.reason?.name });
+          `,
+        ),
+        { name: 'holder', env: process.env, clock: globalThis },
+      ).start({ ready: { message: 'entered' }, signal: t.signal });
+
+      // Act: the holder freezes past the recovery of a second leader, and this
+      // process takes the second permit key there, with a newer token than the
+      // holder's. When the second leader dies and the holder thaws, both
+      // reassert that key to the third leader, and the newer token keeps it.
+      using frozen = new DisposableStack();
+      holder.process.signal('SIGSTOP');
+      frozen.defer(() => holder.process.signal('SIGCONT'));
+      first.process.signal('SIGKILL');
+      await first.process.ended;
+      await using second = await new NodeCommand(participant(15_000, leads), {
+        name: 'second leader',
+        env: process.env,
+        clock: globalThis,
+      }).start({ ready: { message: 'leading' }, signal: t.signal });
+      await using host = socket.subject.open(fixture.location);
+      const taken = await untilAborted(
+        hold(new Mutex(host.store), `${name}/permit/1`),
+        t.signal,
+      );
+      try {
+        second.process.signal('SIGKILL');
+        await second.process.ended;
+        frozen.dispose();
+        const lost = await holder.next('lost', { signal: t.signal });
+
+        // Assert: the permit's signal aborts, while the holder keeps its other key.
+        assert.equal(lost.reason, 'LeaseLostError');
+        assert.equal(
+          await new Mutex(host.store).isHeld(`${name}/permit/0`),
+          true,
+          'The holder must have lost only one of its two keys',
+        );
+      } finally {
+        await taken.release();
+      }
+    },
+  );
 });

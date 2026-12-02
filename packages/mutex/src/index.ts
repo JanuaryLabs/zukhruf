@@ -13,7 +13,11 @@ export {
 } from './semaphore/semaphore.ts';
 export { MutexWarning } from './mutex/mutex-warning.ts';
 export { leaseFor, type LockHandle } from './mutex/lease.ts';
-export type { AcquireOptions, LockStore } from './mutex/lock-store.ts';
+export type {
+  AcquireOptions,
+  FifoLockStore,
+  LockStore,
+} from './mutex/lock-store.ts';
 export { LeaseLostError } from '@zukhruf/lease';
 export type {
   Acquired,

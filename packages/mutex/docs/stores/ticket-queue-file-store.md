@@ -27,6 +27,7 @@ Some host lock stores do not keep an order. Under heavy load, one waiter can wai
 
 - More than one process on one host writes to the resource.
 - The order of the requests is important, or you want no waiter to wait too long.
+- You want a `Semaphore` for every process of one host with no process that leads. `TicketQueueFileStore` is a `FifoLockStore`: each waiter appends its ticket, and holds the key once its ticket is first, so a semaphore takes a mutex over it. A ticket that a rewrite drops goes to the end of the queue again (see [How it works](#how-it-works)) ([ADR 0041](../adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md)).
 
 ## When not
 
@@ -90,3 +91,4 @@ The token sources come from `@zukhruf/fencing`, for example `import { FileTokenS
 - A mutation test removed the release step, the removal of stopped holders, and the head check. The tests found each change.
 - A mutation test read the queue before the presence of its first ticket. Four processes that wait, skip, and give up in turn then failed. With the correct order, no two callers held the key at the same time.
 - `src/lock-stores/file-system/ticket-queue-file-store.test.ts` pauses a release before its rename, so that the rename deletes the ticket of a new waiter. The waiter appends its ticket again and gets the key. Without the append again step, this test fails.
+- `src/lock-stores/semaphore.test.ts`, `Semaphore order across processes with TicketQueueFileStore`: two waiters of this process, then one of a child, then one of this process get permits in the order of their calls (TicketQueueFileStore is a `FifoLockStore`, ADR 0041).

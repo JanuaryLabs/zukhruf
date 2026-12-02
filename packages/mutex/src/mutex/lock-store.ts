@@ -19,3 +19,13 @@ export interface LockStore {
    */
   isHeld(key: string): Promise<boolean>;
 }
+
+/**
+ * A lock store that gives a busy key to its waiters in the order in which
+ * they asked, across every process and thread that shares it (ADR 0041). A
+ * semaphore takes only a mutex over such a store. A store declares the order
+ * only when no waiter of its reach can pass one that asked before it.
+ */
+export interface FifoLockStore extends LockStore {
+  readonly order: 'first-come';
+}

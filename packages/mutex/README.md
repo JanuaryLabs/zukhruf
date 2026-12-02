@@ -51,7 +51,7 @@ The full program is in the recipe [Stop two requests from selling the last item]
 
 ## Select a lock store
 
-First find who writes to the resource. Then select the lock store with that [reach](./docs/concepts/reach.md). Each family of lock stores has its own import path. The root `@zukhruf/mutex` gives only the core: `Mutex`, `Key`, `Semaphore` and its `Permit`, the acquire modes, `LockStore`, `AcquireOptions`, `LockHandle`, `leaseFor` and `LeaseLostError` ([ADR 0020](./docs/adr/0020-each-store-family-has-its-own-import-path.md)).
+First find who writes to the resource. Then select the lock store with that [reach](./docs/concepts/reach.md). Each family of lock stores has its own import path. The root `@zukhruf/mutex` gives only the core: `Mutex`, `Key`, `Semaphore` and its `Permit`, the acquire modes, `LockStore`, `FifoLockStore`, `AcquireOptions`, `LockHandle`, `leaseFor` and `LeaseLostError` ([ADR 0020](./docs/adr/0020-each-store-family-has-its-own-import-path.md)).
 
 | Lock store                                                       | Import                       | Reach                                        | Order                                   | A holder stops                                | Needs                                                       |
 | ---------------------------------------------------------------- | ---------------------------- | -------------------------------------------- | --------------------------------------- | --------------------------------------------- | ----------------------------------------------------------- |
@@ -112,9 +112,11 @@ A caller that skips if busy is never refused because of a holder check. The hold
 
 ## Let a number of holders work at once
 
-See [ADR 0038](./docs/adr/0038-a-semaphore-holds-a-line-key-and-one-key-for-each-permit-through-the-mutex.md), [ADR 0039](./docs/adr/0039-a-permit-is-a-handle-that-its-holder-gives-back.md), [ADR 0040](./docs/adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md).
+See [ADR 0038](./docs/adr/0038-a-semaphore-holds-a-line-key-and-one-key-for-each-permit-through-the-mutex.md), [ADR 0039](./docs/adr/0039-a-permit-is-a-handle-that-its-holder-gives-back.md), [ADR 0040](./docs/adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md), [ADR 0041](./docs/adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md).
 
-Some work may run in parallel, but too much of it at once harms the machine or a server: test processes on one host, connections to one database. A `Semaphore` lets at most `permits` holders work at once. It runs over a `Mutex`, so its reach is the reach of the mutex's lock store, and a permit comes back when its holder dies, as a key does.
+Some work may run in parallel, but too much of it at once harms the machine or a server: test processes on one host, connections to one database. A `Semaphore` lets at most `permits` holders work at once. It runs over a `Mutex`, so its reach is the reach of the mutex's lock store, and a permit comes back when its holder dies, as a key does. Callers get permits in the order in which they called, in every process of that reach.
+
+A semaphore takes only a mutex over a `FifoLockStore`: a lock store that gives a busy key to its waiters in the order in which they asked, across its whole reach ([ADR 0041](./docs/adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md)). The lock stores of this kind are `MemoryStore`, `ThreadStore` and `ThreadLockCoordinator`, `IpcStore` and `IpcLockCoordinator`, `SocketStore`, and `TicketQueueFileStore`. A mutex over another lock store does not compile as the `mutex` of a semaphore. In those stores, a waiter can pass a waiter that asked before it (#6941 plans a queue of their own for each).
 
 ```ts
 import { Mutex, Semaphore } from '@zukhruf/mutex';
@@ -127,24 +129,26 @@ const tests = new Semaphore({
 });
 
 await using permit = await tests.acquire({ signal }); // the 15th holder of the host waits here
-await runTest(permit.signal);
+await runTest(permit.signal); // a Permit is a Lease: its signal aborts with LeaseLostError when the store loses a key
 
 await using heavy = await tests.acquire({ signal, weight: 4 }); // takes 4 of the 14
 ```
 
-| Call                                  | What happens underneath                                                                                                                                                                                                                                        |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `acquire({ signal, weight })`         | Waits in the line of the key `tests/line`. At the head of the line, holds free keys of `tests/permit/0` to `tests/permit/13` until it holds `weight` of them (1 by default), and waits for the rest while it keeps the line, so no caller behind it passes it. |
-| `tryAcquire({ weight })`              | Holds the line key only if nobody waits in it, then `weight` free permit keys, or none of them and `undefined`. It never passes a caller that waits.                                                                                                           |
-| `await permit[Symbol.asyncDispose]()` | Releases every permit key of the permit; the head of the line gets them. A second dispose does nothing.                                                                                                                                                        |
-| `holders()`                           | Counts the permit keys that have a holder now, with `isHeld`. It never acquires a key.                                                                                                                                                                         |
+| Call                                  | What happens underneath                                                                                                                                                                                                                                                                                  |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `acquire({ signal, weight })`         | Waits in the line of the key `tests/line`, after every caller that called before it. At the head of the line, holds free keys of `tests/permit/0` to `tests/permit/13` until it holds `weight` of them (1 by default), and waits for the rest while it keeps the line, so no caller behind it passes it. |
+| `tryAcquire({ weight })`              | Holds the line key only if nobody waits in it, then `weight` free permit keys, or none of them and `undefined`. It never passes a caller that waits.                                                                                                                                                     |
+| `await permit[Symbol.asyncDispose]()` | Releases every permit key of the permit; the head of the line gets them. A second dispose does nothing.                                                                                                                                                                                                  |
+| `holders()`                           | Counts the permit keys that have a holder now, with `isHeld`. It never acquires a key.                                                                                                                                                                                                                   |
+
+Each `acquire` says its `signal`. Give `signal: undefined` to wait until the permits free; a call without the key does not compile, as for `@zukhruf/async`'s `SemaphoreSlim`, Go's `Acquire(ctx, n)` and etcd's `Lock(ctx)`. `tryAcquire` never waits, so it takes no signal.
 
 Every user of one semaphore name must give the same `permits`. A `permits` that is not a positive integer throws a `RangeError` in the constructor. A `weight` that is not a positive integer, or that is larger than `permits`, throws a `RangeError` at once.
 
 | Now                                                                                                                           | Later                                                                                       | Never                                                                                                                         |
 | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `Semaphore` over any `Mutex`; `acquire` and `tryAcquire` with a `weight`; `holders`; `Permit`                                 | A count of permits that changes while the semaphore is in use (Curator `SharedCountReader`) | A release that is not tied to a holder (.NET `Release(n)`, POSIX `sem_post`): a permit of a dead holder would never come back |
-| `@zukhruf/async`'s semaphore of one process is `SemaphoreSlim`; it stays in the base layer with `Lock` (root ADR 0001, #6848) |                                                                                             | A permit given back in part (Go `Release(n)` of a part): a permit goes back whole                                             |
+| `Semaphore` over a `Mutex` of a `FifoLockStore`; `acquire` and `tryAcquire` with a `weight`; `holders`; `Permit` as a `Lease` | A count of permits that changes while the semaphore is in use (Curator `SharedCountReader`) | A release that is not tied to a holder (.NET `Release(n)`, POSIX `sem_post`): a permit of a dead holder would never come back |
+| `@zukhruf/async`'s semaphore of one process is `SemaphoreSlim`; it stays in the base layer with `Lock` (root ADR 0001, #6848) | A semaphore over each other lock store, once it has a first-come queue of its own (#6941)   | A permit given back in part (Go `Release(n)` of a part): a permit goes back whole                                             |
 
 ## Refuse the writes of a stale holder
 
@@ -242,15 +246,15 @@ What the selector does after each round, and its errors, are in the README of `@
 
 ## Errors
 
-| Error                         | When                                                                                                                                                                                                                                                                                                                               |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LeaseLostError`              | Another holder may have the key now. The signal of the lease aborts with it while the task runs, and the call rejects with it when the task ends. Its `subject` is the key. It is the class of `@zukhruf/lease`, and `@zukhruf/mutex` exports it too ([ADR 0013](./docs/adr/0013-a-lost-lease-aborts-the-signal-of-the-lease.md)). |
-| `CoordinatorUnavailableError` | No coordinator is left that can grant the key, for example after the parent of an `IpcStore` stops. The request did not run. Its `key` is the key. `@zukhruf/mutex/thread`, `/ipc` and `/socket` export it ([ADR 0004](./docs/adr/0004-parent-stops-held-keys-stay.md)).                                                           |
-| `GrantFailedError`            | The coordinator could not mint a fencing token for the key. The request did not run, and the key is not held. Its `key` is the key. `@zukhruf/mutex/thread`, `/ipc` and `/socket` export it ([ADR 0019](./docs/adr/0019-a-failed-token-mint-answers-the-request-and-an-exhausted-epoch-ends-the-term.md)).                         |
-| `ProtocolVersionError`        | The leader of a `SocketStore` speaks another protocol version. The request did not run. `ours` is the protocol version of this process, and `theirs` is the protocol version of the leader. `@zukhruf/mutex/socket` exports it ([ADR 0014](./docs/adr/0014-a-process-says-its-protocol-version-before-its-first-request.md)).      |
-| `NetworkDirectoryError`       | The lock directory of a `TicketQueueFileStore`, `LockFileStore`, `SqliteStore` or `SocketStore` is on a network file system. `directory` and `fileSystem` name it. It is the class of `@zukhruf/fs`, and `@zukhruf/mutex/file-system`, `/sqlite` and `/socket` export it (`src/lock-stores/network-directory.test.ts`).            |
-| `RangeError`                  | A `Semaphore` gets a `permits` that is not a positive integer, or `acquire` or `tryAcquire` gets a `weight` that is not a positive integer or that is larger than `permits`. Nothing was taken from the lock store ([ADR 0040](./docs/adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md)).                  |
-| `signal.reason`               | A call rejects with it when its signal aborts while it waits for the key. The task does not run ([ADR 0008](./docs/adr/0008-a-caller-cancels-an-acquire-mode-gives-up.md)).                                                                                                                                                        |
+| Error                         | When                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LeaseLostError`              | Another holder may have the key now. The signal of the lease aborts with it while the task runs, and the call rejects with it when the task ends. The signal of a `Permit` aborts with it when the lock store may grant one of the permit's keys to another holder. Its `subject` is the key. It is the class of `@zukhruf/lease`, and `@zukhruf/mutex` exports it too ([ADR 0013](./docs/adr/0013-a-lost-lease-aborts-the-signal-of-the-lease.md)). |
+| `CoordinatorUnavailableError` | No coordinator is left that can grant the key, for example after the parent of an `IpcStore` stops. The request did not run. Its `key` is the key. `@zukhruf/mutex/thread`, `/ipc` and `/socket` export it ([ADR 0004](./docs/adr/0004-parent-stops-held-keys-stay.md)).                                                                                                                                                                             |
+| `GrantFailedError`            | The coordinator could not mint a fencing token for the key. The request did not run, and the key is not held. Its `key` is the key. `@zukhruf/mutex/thread`, `/ipc` and `/socket` export it ([ADR 0019](./docs/adr/0019-a-failed-token-mint-answers-the-request-and-an-exhausted-epoch-ends-the-term.md)).                                                                                                                                           |
+| `ProtocolVersionError`        | The leader of a `SocketStore` speaks another protocol version. The request did not run. `ours` is the protocol version of this process, and `theirs` is the protocol version of the leader. `@zukhruf/mutex/socket` exports it ([ADR 0014](./docs/adr/0014-a-process-says-its-protocol-version-before-its-first-request.md)).                                                                                                                        |
+| `NetworkDirectoryError`       | The lock directory of a `TicketQueueFileStore`, `LockFileStore`, `SqliteStore` or `SocketStore` is on a network file system. `directory` and `fileSystem` name it. It is the class of `@zukhruf/fs`, and `@zukhruf/mutex/file-system`, `/sqlite` and `/socket` export it (`src/lock-stores/network-directory.test.ts`).                                                                                                                              |
+| `RangeError`                  | A `Semaphore` gets a `permits` that is not a positive integer, or `acquire` or `tryAcquire` gets a `weight` that is not a positive integer or that is larger than `permits`. Nothing was taken from the lock store ([ADR 0040](./docs/adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md)).                                                                                                                                    |
+| `signal.reason`               | A call rejects with it when its signal aborts while it waits for the key. The task does not run ([ADR 0008](./docs/adr/0008-a-caller-cancels-an-acquire-mode-gives-up.md)).                                                                                                                                                                                                                                                                          |
 
 A failure that no caller waits for is a process warning, in the shape of [root ADR 0010](../../docs/adr/0010-a-package-warning-names-its-type-code-and-subject-and-keeps-the-failure-as-its-cause.md). A `'warning'` listener reads its type as `name`, its `code`, and its subject in `detail`, one `<term>: <value>` line each. Its `cause` is the failure, and its message ends with the failure's message. `--disable-warning=<code or type>` stops the print. Each type is a class that the package exports: `MutexWarning` from `@zukhruf/mutex`, `DockerEngineStoreWarning` from `@zukhruf/mutex/docker`, and `LockServerWarning` from `@zukhruf/mutex/socket`, so a listener can test `warning instanceof` the class ([root ADR 0011](../../docs/adr/0011-a-package-warning-is-an-instance-of-its-own-class-which-the-package-exports.md)). With two installed copies of the package, `instanceof` fails across the copies, so compare `code`.
 
@@ -274,8 +278,8 @@ A failure that no caller waits for is a process warning, in the shape of [root A
 The root `@zukhruf/mutex`. `FencedLease` and `TokenSource` are types of `@zukhruf/fencing`, `Clock` is of `@zukhruf/async`, and `LeaderElection` is of `@zukhruf/election`.
 
 ```ts
-class Mutex {
-  constructor(store: LockStore);
+class Mutex<out S extends LockStore = LockStore> {
+  constructor(store: S);
   acquire<T>(
     key: string,
     task: (lease: FencedLease) => Promise<T>,
@@ -359,20 +363,19 @@ class MutexElection extends LeaderElection<KeyAttempt> {
   constructor(options: MutexElectionOptions); // name: key.name; epoch: the fencing token of the grant
 }
 
-// A number of holders at once (ADR 0038, 0039, 0040)
+// A number of holders at once (ADR 0038, 0039, 0040, 0041)
 interface SemaphoreOptions {
-  mutex: Mutex; // the semaphore has the reach of its lock store
+  mutex: Mutex<FifoLockStore>; // the semaphore has the reach and the order of its lock store
   name: string; // owns the keys <name>/line and <name>/permit/<i>
   permits: number; // every user of one name gives the same number
 }
 interface SemaphoreTryAcquireOptions {
   weight?: number | undefined; // 1 when no weight is given
 }
-interface SemaphoreAcquireOptions
-  extends AcquireOptions, SemaphoreTryAcquireOptions {}
-interface Permit extends AsyncDisposable {
-  readonly signal: AbortSignal; // aborts when the lock store may grant one of its keys to another holder
+interface SemaphoreAcquireOptions extends SemaphoreTryAcquireOptions {
+  signal: AbortSignal | undefined; // required; undefined waits until the permits free
 }
+interface Permit extends Lease, AsyncDisposable {} // Lease of @zukhruf/lease: its signal aborts with LeaseLostError when the lock store may grant one of its keys to another holder
 class Semaphore {
   constructor(options: SemaphoreOptions);
   acquire(options: SemaphoreAcquireOptions): Promise<Permit>;
@@ -385,6 +388,9 @@ interface LockStore {
   acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
   tryAcquire(key: string): Promise<LockHandle | undefined>;
   isHeld(key: string): Promise<boolean>; // never acquires the key
+}
+interface FifoLockStore extends LockStore {
+  readonly order: 'first-come'; // gives a busy key to its waiters in the order they asked, across its whole reach (ADR 0041)
 }
 interface LockHandle extends FencedLease, AsyncDisposable {}
 function leaseFor(
@@ -445,6 +451,7 @@ class LockServerWarning extends Error {
 9. [Skip a job that is already running](./docs/recipes/skip-a-job-that-is-already-running.md)
 10. [Compute a value once and share it](./docs/recipes/compute-once-and-share-it.md)
 11. [Hold several keys for one run, or skip the run](./docs/recipes/hold-several-keys-or-none.md)
+12. [Let a number of processes work at once](./docs/recipes/let-a-number-of-processes-work-at-once.md)
 
 **Decisions**: the [architecture decision records](./docs/adr) tell why the design is as it is.
 
@@ -487,6 +494,7 @@ class LockServerWarning extends Error {
 - [ADR 0038](./docs/adr/0038-a-semaphore-holds-a-line-key-and-one-key-for-each-permit-through-the-mutex.md): a semaphore holds a line key and one key for each permit, through the mutex.
 - [ADR 0039](./docs/adr/0039-a-permit-is-a-handle-that-its-holder-gives-back.md): a permit is a handle that its holder gives back.
 - [ADR 0040](./docs/adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md): a weighted acquire takes its permits at the head of the line.
+- [ADR 0041](./docs/adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md): a semaphore takes only a mutex over a lock store that grants in first-come order.
 
 **Copied code**: [Code that is in two places](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 

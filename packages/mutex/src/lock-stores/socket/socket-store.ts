@@ -7,7 +7,7 @@ import { PipeEndpoint } from '@zukhruf/pipes';
 import { ConnectionSupervisor } from '@zukhruf/rpc';
 
 import type { LockHandle } from '../../mutex/lease.ts';
-import type { AcquireOptions, LockStore } from '../../mutex/lock-store.ts';
+import type { AcquireOptions, FifoLockStore } from '../../mutex/lock-store.ts';
 import { RemoteLockClient } from '../remote/remote-lock-client.ts';
 import { ElectingConnector } from './electing-connector.ts';
 import { LocalDirectoryConnector } from './local-directory-connector.ts';
@@ -46,8 +46,10 @@ export interface SocketStoreOptions {
  */
 export class SocketStore
   extends EventEmitter<{ role: [SocketRole] }>
-  implements LockStore, AsyncDisposable
+  implements FifoLockStore, AsyncDisposable
 {
+  /** The leader's coordinator puts each acquire in the line of its key as it arrives, so waiters are served first come (ADR 0041). */
+  readonly order = 'first-come';
   readonly #client: RemoteLockClient;
   readonly #recording: RecordingConnector;
   /** The lock servers this process started; disposing the store closes them. */
