@@ -183,6 +183,7 @@ test('load refuses the config.json of a head that reads another reader', async (
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
+  DecisionService.declaration.apply(database, { rows: 'keep' });
   const load = () =>
     DecisionService.load({
       model: venn(),
