@@ -8,12 +8,12 @@ The source is in the Meddit repository, `packages/evidence-db/src/postgres-label
 
 ## What was copied
 
-| Meddit (`PostgresLabelStore`)                                                                                 | This package (`DropMostFrequent`)    |
-| ------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| `#lexemesRarestFirst`: the lexemes of `to_tsvector`, rarest first, by `pg_stats.most_common_elems` or a count | `#rarestFirst`, with `#counted`      |
-| the relaxed AND of `#search` (`RELAX_BELOW` = 10): drop the most frequent lexeme while fewer sections match   | `retrieve` and its trial, `#matched` |
-| the order: the question's lexemes a section holds first                                                       | `#ranked`                            |
-| `allOf`: the AND of the lexemes as a tsquery, each quoted                                                     | `allOf` and `lexemeQuery`            |
+| Meddit (`PostgresLabelStore`)                                                                                 | This package (`DropMostFrequent`)                                  |
+| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `#lexemesRarestFirst`: the lexemes of `to_tsvector`, rarest first, by `pg_stats.most_common_elems` or a count | `#rarestFirst`, with `#counted`                                    |
+| the relaxed AND of `#search` (`RELAX_BELOW` = 10): drop the most frequent lexeme while fewer sections match   | `hits` and its trial, `#matched`                                   |
+| the order: the question's lexemes a section holds first                                                       | `#scored`, and the order and the cut of `PgvectorKeywordRetriever` |
+| `allOf`: the AND of the lexemes as a tsquery, each quoted                                                     | `allOf` and `lexemeQuery`                                          |
 
 ## What changed, and why
 
