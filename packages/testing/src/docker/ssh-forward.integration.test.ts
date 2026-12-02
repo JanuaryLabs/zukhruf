@@ -8,10 +8,16 @@ import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { test } from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
-import { ExitError as SshExitError } from '@zukhruf/ssh';
+import {
+  type IncomingChannel,
+  PrivateKey,
+  ServerConn,
+  ExitError as SshExitError,
+} from '@zukhruf/ssh';
 import type { Environment } from '@zukhruf/ssh/config';
 
 import { waitFor } from '../async/wait-for.ts';
@@ -65,7 +71,10 @@ const testbed = new DockerTestbed({ environment: process.env });
  * the passwd entry, not from HOME, so no variable names a config: the PATH
  * gives an `ssh` that runs the real one with -F. Only `ssh -G` runs it.
  */
-async function reaching(sshd: Sshd, port = sshd.port): Promise<Environment> {
+async function reaching(
+  sshd: Pick<Sshd, 'port' | 'directory' | 'hostPublicKey' | 'userKey'>,
+  port = sshd.port,
+): Promise<Environment> {
   const knownHosts = join(sshd.directory, 'known_hosts');
   await writeFile(
     knownHosts,
@@ -466,6 +475,245 @@ test(
     assert.equal(dockerHost, `unix:///tmp/zukhruf-testing-${run}/docker.sock`);
     assert.equal(note, 'through the master');
     assert.equal(existsSync(`/tmp/zukhruf-testing-${run}`), false);
+  },
+);
+
+/** The open of a forward channel: to a TCP port or to a unix socket of the engine host. */
+type ForwardOpen = Exclude<IncomingChannel, { type: 'session' }>;
+
+/**
+ * An engine host that is an SSH server of this process on 127.0.0.1, with
+ * the keys and the directory that `reaching` reads. Each direct-tcpip and
+ * direct-streamlocal open goes to `forward`, which accepts or rejects it when
+ * it likes; the server refuses every session.
+ */
+async function startEngineHost(forward: (open: ForwardOpen) => Promise<void>) {
+  const directory = await new TemporaryFiles().directory('ssh-', {
+    parent: '/tmp',
+  });
+  const hostKeyFile = join(directory.path, 'host_ed25519');
+  const userKey = join(directory.path, 'id_ed25519');
+  for (const file of [hostKeyFile, userKey]) {
+    const keygen = await new Command(
+      'ssh-keygen',
+      ['-q', '-t', 'ed25519', '-N', '', '-f', file],
+      { env: process.env, clock: globalThis },
+    ).run();
+    if (keygen.exitCode !== 0) throw new ExitError('ssh-keygen', keygen);
+  }
+  const hostKey = PrivateKey.parse(await readFile(hostKeyFile));
+  const user = PrivateKey.parse(await readFile(userKey)).publicKey;
+  const connections = new Set<ServerConn>();
+  const server = createServer((socket) => {
+    socket.on('error', () => {});
+    void ServerConn.handshake(socket, {
+      hostKeys: [hostKey],
+      publicKey: (_user, key) => key.equals(user),
+    }).then(
+      async (conn) => {
+        connections.add(conn);
+        for await (const channel of conn.channels()) {
+          if (channel.type === 'session') channel.reject();
+          else void forward(channel);
+        }
+      },
+      () => socket.destroy(),
+    );
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address !== null && typeof address !== 'string');
+  return {
+    port: address.port,
+    userKey,
+    hostPublicKey: (await readFile(`${hostKeyFile}.pub`, 'utf8')).trim(),
+    directory: directory.path,
+    async [Symbol.asyncDispose]() {
+      const closed = once(server, 'close');
+      server.close();
+      await Promise.all([...connections].map((conn) => conn.close()));
+      await closed;
+      await directory[Symbol.asyncDispose]();
+    },
+  };
+}
+
+/** What the open asks to reach: the host:port of a direct-tcpip open, the socket path of a direct-streamlocal one. */
+function target(open: ForwardOpen): string {
+  return open.type === 'direct-tcpip' ? open.address : open.path;
+}
+
+/** The engine socket that `runnerOn` names in the endpoint. */
+const ENGINE_SOCKET = '/var/run/docker.sock';
+
+/** Accepts the open and sends each byte of the channel back. */
+function echoOpen(open: ForwardOpen): void {
+  const channel = open.accept();
+  channel.on('error', () => {});
+  channel.pipe(channel);
+}
+
+/** The channel opens that the run's SSH connection has in flight at once (ADR 0043). */
+const OPENS_IN_FLIGHT = 32;
+
+/** A runner of `file` on the engine host `host`, whose endpoint names the engine socket, so the global setup runs no docker there. */
+async function runnerOn(
+  host: Pick<Sshd, 'port' | 'directory' | 'hostPublicKey' | 'userKey'>,
+  directory: string,
+  file: string,
+): Promise<Command> {
+  return new Command(process.execPath, runnerArgs(file), {
+    env: {
+      ...runEnvironment(join(directory, 'state')),
+      // A selected context wins over DOCKER_HOST.
+      DOCKER_CONTEXT: undefined,
+      DOCKER_HOST: `${ENGINE_HOST}${ENGINE_SOCKET}`,
+      PATH: `${(await reaching(host)).PATH}:${process.env.PATH}`,
+    },
+    clock: globalThis,
+  });
+}
+
+test(
+  'a burst of connections at the run’s docker.sock and at a forward through its control master has at most 32 channel opens in flight on the run’s SSH connection, all told, and each connection opens while the ones before it stay open (ADR 0043)',
+  { skip: noSshd },
+  async (t) => {
+    // Arrange: the engine host holds the opens until 32 are in flight, or
+    // until the last open of the burst came, and then 100 ms more, in which
+    // a 33rd would arrive; then it answers them.
+    const connections = 4 * OPENS_IN_FLIGHT;
+    let arrived = 0;
+    const targets: string[] = [];
+    let inFlight = 0;
+    let most = 0;
+    let full = Promise.withResolvers<void>();
+    await using host = await startEngineHost(async (open) => {
+      arrived++;
+      targets.push(target(open));
+      inFlight++;
+      most = Math.max(most, inFlight);
+      const round = full;
+      if (inFlight >= OPENS_IN_FLIGHT || arrived === connections) {
+        full = Promise.withResolvers<void>();
+        round.resolve();
+      }
+      await round.promise;
+      await setTimeout(100);
+      inFlight--;
+      echoOpen(open);
+    });
+    await using directory = await new TemporaryFiles().directory('ssh-run-');
+    const result = join(directory.path, 'result.json');
+    const file = join(directory.path, 'burst.test.ts');
+    await writeFile(
+      file,
+      `
+      import { test } from 'node:test';
+      import { once } from 'node:events';
+      import { writeFile } from 'node:fs/promises';
+      import { connect } from 'node:net';
+      import { DockerHost } from ${JSON.stringify(new URL('./host.ts', import.meta.url).href)};
+      import { servedConnection } from ${JSON.stringify(new URL('./run-records.ts', import.meta.url).href)};
+      test('a burst', async () => {
+        const served = await servedConnection(process.env.DOCKER_HOST);
+        const host = new DockerHost(served.endpoint, { master: served.master });
+        const forward = await host.forward(5432);
+        const path = new URL(process.env.DOCKER_HOST).pathname;
+        const sockets = [
+          ...Array.from({ length: ${connections / 2} }, () => connect(path)),
+          ...Array.from({ length: ${connections / 2} }, () => connect(forward.port, '127.0.0.1')),
+        ];
+        try {
+          const answers = await Promise.all(sockets.map(async (socket) => {
+            socket.write('ping');
+            const [answer] = await once(socket, 'data');
+            return String(answer);
+          }));
+          await writeFile(${JSON.stringify(result)}, JSON.stringify(answers));
+        } finally {
+          for (const socket of sockets) socket.destroy();
+          await forward.close();
+        }
+      });
+      `,
+    );
+    const runner = await runnerOn(host, directory.path, file);
+
+    // Act
+    const ran = await runner.run({ signal: t.signal });
+
+    // Assert
+    assert.equal(ran.exitCode, 0, ran.stdout + ran.stderr);
+    assert.deepEqual(
+      JSON.parse(await readFile(result, 'utf8')),
+      Array.from({ length: connections }, () => 'ping'),
+    );
+    assert.deepEqual(targets.toSorted(), [
+      ...Array.from({ length: connections / 2 }, () => ENGINE_SOCKET),
+      ...Array.from({ length: connections / 2 }, () => '127.0.0.1:5432'),
+    ]);
+    assert.equal(most, OPENS_IN_FLIGHT);
+  },
+);
+
+test(
+  'a connection at the run’s docker.sock whose channel open fails is closed, and the next waiting connection opens in its place (ADR 0043)',
+  { skip: noSshd },
+  async (t) => {
+    // Arrange: the engine host rejects the first 32 opens, a full set of
+    // permits, and echoes on each later one.
+    const targets: string[] = [];
+    await using host = await startEngineHost(async (open) => {
+      targets.push(target(open));
+      if (targets.length <= OPENS_IN_FLIGHT) open.reject();
+      else echoOpen(open);
+    });
+    await using directory = await new TemporaryFiles().directory('ssh-run-');
+    const result = join(directory.path, 'result.json');
+    const file = join(directory.path, 'refused.test.ts');
+    await writeFile(
+      file,
+      `
+      import { test } from 'node:test';
+      import { writeFile } from 'node:fs/promises';
+      import { connect } from 'node:net';
+      test('refused opens', async () => {
+        const path = new URL(process.env.DOCKER_HOST).pathname;
+        const sockets = Array.from({ length: ${2 * OPENS_IN_FLIGHT} }, () => connect(path));
+        try {
+          const outcomes = await Promise.all(sockets.map((socket) => {
+            // A write that comes after the close fails with EPIPE, an
+            // 'error' before the 'close'; either way the socket is closed.
+            socket.on('error', () => {});
+            socket.write('ping');
+            return new Promise((resolve) => {
+              socket.once('data', (data) => resolve(String(data)));
+              socket.once('close', () => resolve('closed'));
+            });
+          }));
+          await writeFile(${JSON.stringify(result)}, JSON.stringify(outcomes.toSorted()));
+        } finally {
+          for (const socket of sockets) socket.destroy();
+        }
+      });
+      `,
+    );
+    const runner = await runnerOn(host, directory.path, file);
+
+    // Act
+    const ran = await runner.run({ signal: t.signal });
+
+    // Assert
+    assert.equal(ran.exitCode, 0, ran.stdout + ran.stderr);
+    assert.deepEqual(JSON.parse(await readFile(result, 'utf8')), [
+      ...Array.from({ length: OPENS_IN_FLIGHT }, () => 'closed'),
+      ...Array.from({ length: OPENS_IN_FLIGHT }, () => 'ping'),
+    ]);
+    assert.deepEqual(
+      targets,
+      Array.from({ length: 2 * OPENS_IN_FLIGHT }, () => ENGINE_SOCKET),
+    );
   },
 );
 
