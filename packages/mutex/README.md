@@ -489,12 +489,13 @@ class LockServerWarning extends Error {
 - [ADR 0032](./docs/adr/0032-a-cancelled-waiter-of-the-memory-store-leaves-the-line.md): a cancelled waiter of the memory store leaves the line.
 - [ADR 0033](./docs/adr/0033-a-new-leader-grants-nothing-until-each-recorded-session-reasserted-its-keys-stopped-or-missed-its-lease.md): a new leader grants nothing until each recorded session reasserted its keys, stopped, or missed its lease.
 - [ADR 0034](./docs/adr/0034-a-leader-selector-of-the-mutex-runs-a-task-each-time-it-leads-and-requeues-as-apache-curator-does.md): a leader selector of the mutex runs a task each time it leads, and requeues as Apache Curator does (superseded by `@zukhruf/election` ADR 0011).
-- [ADR 0035](./docs/adr/0035-a-sql-server-key-is-a-lease-that-ends-unless-its-holder-renews-it.md): a SQL Server key is a lease that ends unless its holder renews it.
+- [ADR 0035](./docs/adr/0035-a-sql-server-key-is-a-lease-that-ends-unless-its-holder-renews-it.md): a SQL Server key is a lease that ends unless its holder renews it (superseded in part by ADR 0042).
 - [ADR 0036](./docs/adr/0036-a-key-is-a-backend-of-leader-election.md): a key is a backend of leader election.
 - [ADR 0038](./docs/adr/0038-a-semaphore-holds-a-line-key-and-one-key-for-each-permit-through-the-mutex.md): a semaphore holds a line key and one key for each permit, through the mutex.
 - [ADR 0039](./docs/adr/0039-a-permit-is-a-handle-that-its-holder-gives-back.md): a permit is a handle that its holder gives back.
 - [ADR 0040](./docs/adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md): a weighted acquire takes its permits at the head of the line.
 - [ADR 0041](./docs/adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md): a semaphore takes only a mutex over a lock store that grants in first-come order.
+- [ADR 0042](./docs/adr/0042-a-sql-server-holder-stops-when-its-lease-can-end-not-two-heartbeat-intervals-after-its-last-renewal.md): a SQL Server holder stops when its lease can end, not two heartbeat intervals after its last renewal.
 
 **Copied code**: [Code that is in two places](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 

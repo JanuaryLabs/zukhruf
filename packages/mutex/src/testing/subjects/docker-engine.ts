@@ -265,6 +265,9 @@ export async function engineProxy(docker: Docker) {
 
 export const partitionable: Partitionable = {
   heartbeatInterval: 500,
+  get lostAfter() {
+    return 2 * this.heartbeatInterval;
+  },
   async partitionable(location, clock) {
     const { namespace, environment }: DockerEngineLocation =
       JSON.parse(location);

@@ -105,6 +105,9 @@ const storeOn = (
 
 export const partitionable: Partitionable = {
   heartbeatInterval: 200,
+  get lostAfter() {
+    return 2 * this.heartbeatInterval;
+  },
   async partitionable(location, clock) {
     const server = serverAt(location);
     const proxy = new Proxy(server, { clock: globalThis });

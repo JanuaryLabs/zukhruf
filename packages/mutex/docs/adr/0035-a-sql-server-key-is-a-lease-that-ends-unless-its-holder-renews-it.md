@@ -1,5 +1,7 @@
 # A SQL Server key is a lease that ends unless its holder renews it
 
+Superseded in part on 2026-12-02 (#5973) for when the holder stops. A holder stops when no renewal succeeded within `leaseDuration` of the send of its last renewal that succeeded, not two heartbeat intervals, and each renewal may take until then ([ADR 0042](./0042-a-sql-server-holder-stops-when-its-lease-can-end-not-two-heartbeat-intervals-after-its-last-renewal.md)).
+
 Status: Accepted 2026-11-25 by Ezz (datahub #5617), for option (a) with the clock of the server: "just go, man, do it". His defaults answer the open questions of the draft: see [Answers to the open questions](#answers-to-the-open-questions). The reproduction is `src/lock-stores/sqlserver/sqlserver-store.vanished-holder.test.ts`. It failed with the session lock, and it passes with the lease.
 
 Changed in part on 2026-11-28 (#5973) for the count of a renewal. The holder's two intervals count from the moment its statement goes to the server, after its session is there, for the grant and for each renewal; before, they counted from the start of the grant or of the renewal, which includes the connect. Over a link of about 80 ms a new session took 0.6 to 1.3 s, so the first renewal began more than two intervals after the count started and the lease was lost at once. The rule stays safe: the server writes `renewed` when it runs the statement, which is later than the send.

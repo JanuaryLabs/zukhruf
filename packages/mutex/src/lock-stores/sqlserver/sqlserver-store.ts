@@ -37,17 +37,15 @@ export interface SqlServerStoreOptions {
   table: string;
   /** The name of an existing sequence for the fencing tokens. The store runs no DDL. */
   sequence: string;
-  /**
-   * Milliseconds between two renewals of a holder, and between two tries of
-   * a waiter. A holder whose renewals fail for two intervals stops: its
-   * signal aborts.
-   */
+  /** Milliseconds between two renewals of a holder, and between two tries of a waiter. */
   heartbeatInterval: number;
   /**
    * Milliseconds after its last renewal, on the server's clock, at which the
-   * lease of a holder ends and another store can take the key. It must be
-   * larger than two heartbeat intervals, so a holder stops before another
-   * store can take its key. Default: 30,000.
+   * lease of a holder ends and another store can take the key. A holder whose
+   * renewals got no answer for this long, from when the statement of its last
+   * renewal that succeeded went to the server, stops: its signal aborts. It
+   * must be larger than two heartbeat intervals, so a renewal has more than
+   * one interval to answer. Default: 30,000.
    */
   leaseDuration?: number;
   /** The clock of the heartbeat and of the tries: `globalThis` in production, a fake clock in a test. */
@@ -139,18 +137,16 @@ type Run = (
  */
 export class SqlServerStore implements LockStore {
   readonly #turns = new InProcessTurns();
-  readonly #options: SqlServerStoreOptions;
-  readonly #leaseDuration: number;
+  readonly #options: SqlServerStoreOptions & { leaseDuration: number };
 
   constructor(options: SqlServerStoreOptions) {
     const { heartbeatInterval, leaseDuration = 30_000 } = options;
     if (!(leaseDuration > 2 * heartbeatInterval)) {
       throw new RangeError(
-        `leaseDuration (${leaseDuration} ms) must be larger than two heartbeat intervals (${2 * heartbeatInterval} ms), so a holder stops before another store can take its key.`,
+        `leaseDuration (${leaseDuration} ms) must be larger than two heartbeat intervals (${2 * heartbeatInterval} ms), so a renewal has more than one interval to answer.`,
       );
     }
-    this.#options = options;
-    this.#leaseDuration = leaseDuration;
+    this.#options = { ...options, leaseDuration };
   }
 
   acquire(key: string, options?: AcquireOptions): Promise<LockHandle> {
@@ -182,7 +178,7 @@ export class SqlServerStore implements LockStore {
   ): Promise<LockHandle | undefined> {
     signal?.throwIfAborted();
     const lease = new KeyLease(key, this.#run, this.#options);
-    const granting = lease.grant(this.#leaseDuration);
+    const granting = lease.grant();
     let token: FencingToken | undefined;
     try {
       token = await untilAborted(granting, signal);
@@ -231,6 +227,7 @@ class KeyLease {
   readonly #key: string;
   readonly #run: Run;
   readonly #heartbeatInterval: number;
+  readonly #leaseDuration: number;
   readonly #clock: Clock;
   readonly #row: { name: string; holder: string };
   readonly #lease: LeaseController;
@@ -242,21 +239,26 @@ class KeyLease {
   constructor(
     key: string,
     run: Run,
-    { heartbeatInterval, clock }: SqlServerStoreOptions,
+    {
+      heartbeatInterval,
+      leaseDuration,
+      clock,
+    }: SqlServerStoreOptions & { leaseDuration: number },
   ) {
     this.#key = key;
     this.#run = run;
     this.#heartbeatInterval = heartbeatInterval;
+    this.#leaseDuration = leaseDuration;
     this.#clock = clock;
     this.#row = { name: leaseName(key), holder: randomUUID() };
     this.#lease = new LeaseController(key);
   }
 
   /** The token of a grant, or `undefined` when another holder has the key. */
-  async grant(leaseDuration: number): Promise<FencingToken | undefined> {
+  async grant(): Promise<FencingToken | undefined> {
     const [row] = await this.#run(
       grantStatement,
-      { ...this.#row, duration: String(leaseDuration) },
+      { ...this.#row, duration: String(this.#leaseDuration) },
       () => (this.#granted = this.#clock.performance.now()),
     );
     if (row === undefined) return undefined;
@@ -287,9 +289,11 @@ class KeyLease {
   /**
    * Renews the row each interval. A renewal that touches no row means that
    * another store took the key. The holder also stops when no renewal
-   * succeeded for two intervals, counted from when the statement of the last
+   * succeeded within the lease, counted from when the statement of the last
    * renewal that succeeded went to the server: the server counts the lease
-   * from a time after that, so the holder stops before the lease can end.
+   * from a time after that, on its own clock, so the holder stops before the
+   * lease can end. A renewal may take until then, as a renewal of etcd or
+   * Consul may take until the lease's TTL (ADR 0042).
    */
   async #beat(started: number): Promise<void> {
     const interval = this.#heartbeatInterval;
@@ -303,7 +307,13 @@ class KeyLease {
           signal: done,
         });
         const start = clock.performance.now();
-        using limit = timeout(renewed + 2 * interval - start, { clock });
+        const left = renewed + this.#leaseDuration - start;
+        if (left <= 0) {
+          throw new Error(
+            `No renewal of ${JSON.stringify(this.#key)} succeeded within the lease of ${this.#leaseDuration} ms.`,
+          );
+        }
+        using limit = timeout(left, { clock });
         let sent = start;
         const [row] = await untilAborted(
           this.#run(renewStatement, this.#row, () => {

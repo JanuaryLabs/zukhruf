@@ -126,6 +126,9 @@ async function adminOf(location: string) {
 
 export const partitionable: Partitionable = {
   heartbeatInterval: 200,
+  get lostAfter() {
+    return 2 * this.heartbeatInterval;
+  },
   async partitionable(location, clock) {
     const target = new URL(location);
     const proxy = new Proxy(

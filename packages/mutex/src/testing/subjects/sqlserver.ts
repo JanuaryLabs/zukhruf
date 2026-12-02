@@ -229,6 +229,7 @@ export const threadSharing = sharesWithThreads<Host>({ module, admit() {} });
 
 export const partitionable: Partitionable = {
   heartbeatInterval: 200,
+  lostAfter: 1_000,
   async partitionable(location, clock) {
     const server = serverAt(location);
     const proxy = new Proxy(server, { clock: globalThis });
@@ -246,7 +247,11 @@ export const partitionable: Partitionable = {
             host: hop.address.address,
             port: hop.address.port,
           }),
-        { heartbeatInterval: this.heartbeatInterval, clock },
+        {
+          heartbeatInterval: this.heartbeatInterval,
+          leaseDuration: this.lostAfter,
+          clock,
+        },
       ),
       partition: () => {
         proxy.add(new Timeout({ stream: 'upstream', timeout: 0 }));
