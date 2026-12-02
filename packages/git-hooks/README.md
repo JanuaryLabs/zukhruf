@@ -1,6 +1,6 @@
 # @zukhruf/git-hooks
 
-Git hooks written in TypeScript. A pre-commit hook runs steps in order against the staged commit. `Format` checks the staged copy of each file with Prettier and changes nothing. `Sync` runs `nx sync` on the staged commit and stages only the files that sync wrote. `Codegen` builds generated files when nx says that their projects are affected. Other steps stop the commit: `NoNumericPins` when a file writes a Node or npm version as a number, `NpmrcPolicy` when `.npmrc` does not decide how npm installs, `LockfileSync` when `package-lock.json` does not record each `package.json`, `OneRuntimeCopy` when the lockfile installs a runtime package in more than one folder, `NoOutsideLinks` when the repo uses a package from another checkout, `InstallScriptsReviewed` when a package has an install script that `allowScripts` does not decide, and `DockerfileInstallsFromLockfile` when a Dockerfile installs packages without the lockfile. `DependencyChecks` lints the `package.json` of each touched project, and `WorkflowChecks` lints the staged workflows, with the ESLint of the commit. A step reads a tree of the commit, and runs its tools in a snapshot of the commit, never in the working tree. A pre-push hook runs steps in order against the push. Its build step builds each pushed commit in a snapshot, never the working tree. A commit-msg hook runs steps in order against the message of the commit. Its scope step stops a subject that nx release reads with the wrong scope. Its breaking step stops a message that nx release reads as a breaking change. Its trailer step stops a message that ends with an attribution trailer, Co-authored-by or Claude-Session. A repo adds a step of its own as a class.
+Git hooks written in TypeScript. A pre-commit hook runs steps in order against the staged commit. `Format` checks the staged copy of each file with Prettier and changes nothing. `Sync` runs `nx sync` on the staged commit and stages only the files that sync wrote. `Codegen` builds generated files when nx says that their projects are affected. Other steps stop the commit: `NoNumericPins` when a file writes a Node or npm version as a number, `NpmrcPolicy` when `.npmrc` does not decide how npm installs, `LockfileSync` when `package-lock.json` does not record each `package.json`, `OneRuntimeCopy` when the lockfile installs a runtime package in more than one folder, `NoOutsideLinks` when the repo uses a package from another checkout, `InstallScriptsReviewed` when a package has an install script that `allowScripts` does not decide, and `DockerfileInstallsFromLockfile` when a Dockerfile installs packages without the lockfile. `DependencyChecks` lints the `package.json` of each touched project, and `WorkflowChecks` lints the staged workflows, with the ESLint of the commit. A step reads a tree of the commit, and runs its tools in a snapshot of the commit, never in the working tree. A pre-push hook runs steps in order against the push. Its build step builds each pushed commit in a snapshot, never the working tree. `NewestRelease` moves the packages of a scope to their newest release in a commit of its own, and stops the push one time. A commit-msg hook runs steps in order against the message of the commit. Its scope step stops a subject that nx release reads with the wrong scope. Its breaking step stops a message that nx release reads as a breaking change. Its trailer step stops a message that ends with an attribution trailer, Co-authored-by or Claude-Session. A repo adds a step of its own as a class.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -477,6 +477,62 @@ The hook uses `await` at the top level, so Node must read it as a module. When `
 
 Git gives the hook the name and the URL of the remote, and one line for each ref that the push changes. `prePush` reads them into a `Push`. It runs the steps in order and prints the outcome of each step. At the first fail, the push stops.
 
+## Bring the repo to the newest release of a scope
+
+`NewestRelease` keeps a repo on the newest release of the packages of one npm scope. When the push sends a commit whose lockfiles install an older version, the step moves the pins and the lockfiles, commits that as a commit of its own on the branch, and stops the push one time. The next push sends the new commit. Put it first:
+
+```ts
+import { Build, NewestRelease, prePush } from '@zukhruf/git-hooks';
+
+await prePush([new NewestRelease({ scope: '@zukhruf' }), new Build()]);
+```
+
+The step acts only on the ref update that sends the branch that HEAD is on, at the commit of HEAD. It reads the root `package-lock.json` of that commit, and the lockfile of each project with a lockfile of its own (see [Where a step runs its tools](#where-a-step-runs-its-tools)). For each package of the scope that a lockfile installs from the registry, it runs `npm view <name> dist-tags.latest` in the snapshot of the commit, so the `.npmrc` of the repo names the registry. When each lockfile installs these versions, the step passes:
+
+```text
+release   @zukhruf packages are at 0.8.314
+```
+
+Else the step moves each exact, `^` or `~` pin of the scope in `dependencies`, `devDependencies` and `optionalDependencies` to the newest version, in its own style: `0.8.300` becomes `0.8.314`, and `^0.8.300` becomes `^0.8.314`. A peer range, and a spec that is not a version, such as `file:`, stay. It does this in each `package.json` of a project that is behind, and of its workspaces. Then it runs `npm install --package-lock-only --ignore-scripts` in each such project, and `npm update` with the packages of the scope that its lockfile installs, so a package of the scope that a third party brings in moves too, to the newest version that its range allows. A range that excludes the newest version keeps its version; when no pin and no lockfile moves, the step skips. All of this happens in a private snapshot, never in the working tree. The step commits the changed files on top of the commit of HEAD, with the subject `chore(deps): @zukhruf packages move to 0.8.314`, and moves the branch to that commit only when the branch still names the old one. The index and the working-tree copy of each changed file get the new content, and `npm ci --include=dev` runs in each project whose lockfile changed, so the commands of the repo load the new versions. Then the push stops:
+
+```text
+release   @zukhruf packages moved to 0.8.314 in 2 lockfiles as a1b2c3d; push again
+✖ push stopped by the pre-push hook
+```
+
+The commit gets no commit-msg hook: `git commit-tree` runs none.
+
+The step never stops a push for a reason outside the push. It skips, writes nothing, and the push goes on:
+
+- When a file that the move writes has changes that are not committed, in the index or in the working tree. Another session is changing it:
+
+  ```text
+  release   skipped: @zukhruf packages are behind 0.8.314, but these files have changes that are not committed:
+              tools/scripts/package.json
+  ```
+
+- When npm cannot answer. When the registry does not answer, npm answers from its cache, as it does for an install:
+
+  ```text
+  release   skipped: npm view @zukhruf/async dist-tags.latest failed: npm error code ECONNREFUSED; the push goes on
+  ```
+
+- When the registry serves the new version of a package before a package that it depends on, minutes after a release. npm stops with `ETARGET` or `ENOVERSIONS`:
+
+  ```text
+  release   skipped: @zukhruf 0.8.314 is still reaching npm; the next push takes it
+  ```
+
+- When another session commits on the branch while the step runs. The branch keeps that commit:
+
+  ```text
+  release   skipped: main moved while the step ran, so nothing is committed: fatal: …
+  ```
+
+- When the push does not send the branch that HEAD is on, at HEAD, or when HEAD is on no branch.
+
+Any other failure of `npm install` or `npm update` stops the push, with the output of npm. This step writes to the repo and runs npm with the tool environment through `Push`, as an exception to the rule that a step never writes the working tree ([ADR 0007](./docs/adr/0007-a-pre-push-step-brings-the-repo-to-the-newest-release-of-a-scope.md)).
+
 ## Build the pushed commits
 
 `Build` builds each pushed commit with the production configuration of nx and with `NODE_ENV=production`. It does not build the working tree. Another session can edit the working tree while you push. An edit that is not committed is not in the push, so it cannot stop a good push, and it cannot hide a broken one.
@@ -767,6 +823,9 @@ class DependencyChecks extends Step<Commit> {} // name: 'dependencies'
 class WorkflowChecks extends Step<Commit> {} // name: 'workflows'
 
 // Pre-push steps.
+class NewestRelease extends Step<Push> {
+  constructor(options: { readonly scope: string }); // such as '@zukhruf'
+} // name: 'release'
 class Build extends Step<Push> {
   constructor(options?: {
     readonly targets?: readonly string[]; // default: ['build']
@@ -817,7 +876,37 @@ interface Push {
     sha: string,
     options: { readonly packages: true },
   ): Promise<PackagedSnapshot>;
+  checkedOut(): Promise<Branch | undefined>; // undefined: a detached HEAD
+  lockfileFolders(sha: string): Promise<readonly string[]>; // '.' and each project with a lockfile of its own
+  commitToBranch(
+    branch: Branch,
+    options: {
+      readonly paths: readonly string[]; // the files that work may change
+      readonly message: string;
+      readonly work: (snapshot: PackagedSnapshot) => Promise<void>; // in a private snapshot
+    },
+  ): Promise<BranchCommit>;
+  installWorkingTree(
+    folders: readonly string[],
+  ): Promise<readonly ProcessResult[]>; // npm ci --include=dev, tool environment
 }
+
+interface Branch {
+  readonly ref: string; // such as refs/heads/main
+  readonly sha: string;
+}
+
+type BranchCommit =
+  | { readonly kind: 'uncommitted'; readonly paths: readonly string[] } // changes in the index or the working tree
+  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'moved'; readonly reason: string } // the branch moved: nothing written
+  | {
+      readonly kind: 'committed';
+      readonly sha: string;
+      readonly paths: readonly string[];
+      readonly placed: readonly string[]; // the working-tree copies that got the new content
+      readonly notices: readonly string[];
+    };
 
 type RefUpdate =
   | {
@@ -921,5 +1010,6 @@ function commitMsg(
 - [ADR 0003](./docs/adr/0003-a-commit-msg-step-asks-the-parser-of-the-repos-own-nx.md): a commit-msg step asks the parser of the repo's own nx.
 - [ADR 0004](./docs/adr/0004-a-step-reads-a-tree-and-runs-its-tools-in-a-snapshot.md): a step reads a tree, and runs its tools in a snapshot without the git variables of the repo.
 - [ADR 0005](./docs/adr/0005-install-rules-are-read-from-the-staged-lockfile.md): two install rules of the monorepo standard are read from the staged lockfile.
+- [ADR 0007](./docs/adr/0007-a-pre-push-step-brings-the-repo-to-the-newest-release-of-a-scope.md): a pre-push step brings the repo to the newest release of a scope.
 
-**Copied code**: [Code copied in this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
+**Copied code**: [Code copied in this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks. [Code copied from @zukhruf/nx](./docs/copied-from-nx.md) records the pin rule that `NewestRelease` copies.
