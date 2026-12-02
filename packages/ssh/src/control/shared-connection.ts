@@ -22,7 +22,7 @@ import {
   sendRequest,
   sessionChannel,
 } from './control-client.ts';
-import { serveConnection } from './control-master.ts';
+import { type ChannelOpener, serveConnection } from './control-master.ts';
 import type { Request } from './messages.ts';
 import { SharedConnectionWarning } from './shared-connection-warning.ts';
 
@@ -33,9 +33,7 @@ import { SharedConnectionWarning } from './shared-connection-warning.ts';
  * alive until unref(), as a Client does. close() ends this process's use:
  * the connection closes once no process uses it.
  */
-export interface SharedConnection extends AsyncDisposable {
-  dial(network: 'tcp' | 'unix', address: string): Promise<Duplex>;
-  newSession(): Session;
+export interface SharedConnection extends ChannelOpener, AsyncDisposable {
   ref(): void;
   unref(): void;
   close(): Promise<void>;

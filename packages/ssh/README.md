@@ -29,13 +29,13 @@ console.log(String(uname).trim());
 
 The package has five import paths, after Go's subpackages:
 
-| Import path               | What it has                                                                  | Go                                                                                                                                         |
-| ------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `@zukhruf/ssh`            | `Client`, `ClientConfig`, `Session`, `RemoteListener`, keys, `ServerConn`    | `ssh`                                                                                                                                      |
-| `@zukhruf/ssh/agent`      | `AgentClient`, a client of an agent on a socket that the caller connected    | `ssh/agent`                                                                                                                                |
-| `@zukhruf/ssh/knownhosts` | `KnownHosts`, `KeyError`, `RevokedError`                                     | `ssh/knownhosts`                                                                                                                           |
-| `@zukhruf/ssh/config`     | `OpenSshConfig`: the settings of OpenSSH for a destination, through `ssh -G` | none; tools do it ([ADR 0004](./docs/adr/0004-openssh-resolves-the-config-through-ssh-g.md))                                               |
-| `@zukhruf/ssh/control`    | `ControlMaster`, `ControlClient`: one connection for many processes          | none; OpenSSH's `ControlMaster` ([ADR 0012](./docs/adr/0012-a-control-master-serves-the-channels-of-one-connection-to-other-processes.md)) |
+| Import path               | What it has                                                                          | Go                                                                                                                                         |
+| ------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@zukhruf/ssh`            | `Client`, `ClientConfig`, `Session`, `RemoteListener`, keys, `ServerConn`            | `ssh`                                                                                                                                      |
+| `@zukhruf/ssh/agent`      | `AgentClient`, a client of an agent on a socket that the caller connected            | `ssh/agent`                                                                                                                                |
+| `@zukhruf/ssh/knownhosts` | `KnownHosts`, `KeyError`, `RevokedError`                                             | `ssh/knownhosts`                                                                                                                           |
+| `@zukhruf/ssh/config`     | `OpenSshConfig`: the settings of OpenSSH for a destination, through `ssh -G`         | none; tools do it ([ADR 0004](./docs/adr/0004-openssh-resolves-the-config-through-ssh-g.md))                                               |
+| `@zukhruf/ssh/control`    | `ControlMaster`, `ControlClient`, `ChannelOpener`: one connection for many processes | none; OpenSSH's `ControlMaster` ([ADR 0012](./docs/adr/0012-a-control-master-serves-the-channels-of-one-connection-to-other-processes.md)) |
 
 Only `@zukhruf/ssh/config` needs the `ssh` binary.
 
@@ -966,12 +966,18 @@ export interface AgentKey {
 
 import type { Duplex } from 'node:stream';
 
-import type { Client, Session } from '@zukhruf/ssh';
+import type { Session } from '@zukhruf/ssh';
+
+/** The two calls of Client that open a channel, which a control master serves. A Client is one; so is a wrapper of the host's that bounds or counts the opens of a client (ADR 0014). */
+export interface ChannelOpener {
+  dial(network: 'tcp' | 'unix', address: string): Promise<Duplex>;
+  newSession(): Session;
+}
 
 /** Serves the channels of a client to other processes on a Unix socket. OpenSSH's ControlMaster and ControlPath. */
 export class ControlMaster implements AsyncDisposable {
   /** Listens on `path`. Disposal stops the listener and closes each channel that the master serves; it does not close `client`. */
-  static listen(client: Client, path: string): Promise<ControlMaster>;
+  static listen(client: ChannelOpener, path: string): Promise<ControlMaster>;
   readonly path: string;
   /** The listener no longer keeps the Node process alive; the master still serves. Node's Server#unref. */
   unref(): void;
@@ -1035,6 +1041,7 @@ export class RevokedError extends Error {
 
 import type { Clock } from '@zukhruf/async';
 import type { Client } from '@zukhruf/ssh';
+import type { ChannelOpener } from '@zukhruf/ssh/control';
 
 export type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -1096,9 +1103,7 @@ export class OpenSshConfig {
 }
 
 /** One SSH connection to a host that the processes of the user share. It has the two calls of Client that open a channel. A new one keeps the process alive until unref(), as a Client does. close() ends this process's use: the connection closes once no process uses it. */
-export interface SharedConnection extends AsyncDisposable {
-  dial(network: 'tcp' | 'unix', address: string): Promise<Duplex>;
-  newSession(): Session;
+export interface SharedConnection extends ChannelOpener, AsyncDisposable {
   ref(): void;
   unref(): void;
   close(): Promise<void>;
@@ -1180,3 +1185,4 @@ The package leads. Each repository below changes to fit it, with no adapter, and
 - [ADR 0011](./docs/adr/0011-the-package-has-a-server-as-go-and-rust-do.md): the package has a server, as Go and Rust do.
 - [ADR 0012](./docs/adr/0012-a-control-master-serves-the-channels-of-one-connection-to-other-processes.md): a control master serves the channels of one connection to other processes.
 - [ADR 0013](./docs/adr/0013-processes-share-a-connection-by-controlmaster-and-controlpath-as-openssh-shares-one.md): processes share a connection by ControlMaster and ControlPath, as OpenSSH shares one.
+- [ADR 0014](./docs/adr/0014-a-control-master-serves-a-channel-opener.md): a control master serves a channel opener.
