@@ -33,7 +33,7 @@ Each SQL store exports the declaration of its table. The host applies it. The st
 
 ## Consequences
 
-- Each host applies the declaration before the first store opens: `@zukhruf/vector-decisions` exports `DecisionService.declaration`, the table `embedding_cache`, and its hosts apply it before `load`. `@zukhruf/embeddings` applies the declaration of the cache in the constructor of `Collection` until step R1b of #6874 gives `Collection` its own declaration.
+- Each host applies the declaration before the first store opens: `@zukhruf/vector-decisions` exports `DecisionService.declaration`, the table `embedding_cache`, and its hosts apply it before `load`. `@zukhruf/embeddings` exports `Collection.cacheDeclaration`, the table `embedding_cache`, and its hosts apply it with rows `'keep'` beside `Collection.declaration` (embeddings ADR 0008).
 - A SQLite table that an earlier version of the store made fits the declaration: SQLite stores the text of `CREATE TABLE IF NOT EXISTS "embedding_cache" (…)` as `CREATE TABLE "embedding_cache" (…)`. Apply with `rows: 'keep'` is then a no-op.
 - A SQL Server table that an earlier version made has no ledger row, so `open` names it as stale. One `apply` with `rows: 'keep'` writes the ledger row and keeps the vectors.
 - A table with a column of the host (ADR 0005 allowed one) is stale on SQLite. The host keeps its own data in its own table.
