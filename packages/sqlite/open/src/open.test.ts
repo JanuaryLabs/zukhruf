@@ -13,8 +13,9 @@ import {
 } from 'node:fs';
 import { chmod } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
-import { json } from 'node:stream/consumers';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { test } from '@zukhruf/parameterized-test';
@@ -497,25 +498,20 @@ function thrown(fail: () => unknown): unknown {
   assert.fail('the call did not throw');
 }
 
-// Starts a second program that opens the database, takes the write lock,
-// holds it for the given time, and then commits. It resolves when the lock is
-// held.
-async function holdWriteLock(path: string, milliseconds: number) {
-  return holdLock(
-    path,
-    milliseconds,
-    `open(${JSON.stringify(path)})`,
-    'BEGIN IMMEDIATE',
-  );
+// Starts a second program that opens the database and takes the write lock.
+// It resolves when the lock is held; the program commits when the test lets
+// it go.
+async function holdWriteLock(path: string) {
+  return holdLock(path, `open(${JSON.stringify(path)})`, 'BEGIN IMMEDIATE');
 }
 
 // The child opens the database with the given expression (it can use open,
-// the journals, and DatabaseSync of node:sqlite), runs the statement that
-// takes the lock, holds it for the given time, and then ends the transaction
-// with the ending statement.
+// the journals, and DatabaseSync of node:sqlite) and runs the statement that
+// takes the lock. It holds the lock until the test lets it go, not for a time
+// of its own, so a slow test on a busy machine never outlasts it; then it
+// ends the transaction with the ending statement.
 async function holdLock(
   path: string,
-  milliseconds: number,
   opening: string,
   statement: string,
   ending = 'COMMIT',
@@ -532,54 +528,106 @@ async function holdLock(
       owner.exec(${JSON.stringify(statement)});
       owner.prepare('SELECT count(*) FROM sqlite_schema').get();
       process.stdout.write('locked\\n');
-      setTimeout(() => { owner.exec(${JSON.stringify(ending)}); owner.close(); }, ${milliseconds});`,
+      process.stdin.once('data', () => { owner.exec(${JSON.stringify(ending)}); owner.close(); process.exit(); });`,
+    ],
+    { stdio: ['pipe', 'pipe', 'inherit'] },
+  );
+  const exited = once(child, 'exit');
+  const [line] = await once(child.stdout, 'data');
+  assert.equal(String(line), 'locked\n');
+  const release = async () => {
+    if (child.exitCode === null && !child.stdin.writableEnded) {
+      child.stdin.end('release\n');
+    }
+    await exited;
+  };
+  return { process: child, release, [Symbol.asyncDispose]: release };
+}
+
+// The owner under test runs in a program of its own. Its wait for a lock is
+// synchronous, so in the test program it would freeze the loop of the tests
+// that run beside it. The script calls report(waited, value) once, where
+// waited is a time it measured itself.
+function startOwner(script: string) {
+  const index = new URL('./index.ts', import.meta.url).href;
+  const child = spawn(
+    process.execPath,
+    [
+      '--input-type=module',
+      '--eval',
+      `import { open, sqliteResultCode, PersistentWriteAheadLog, WriteAheadLog } from ${JSON.stringify(index)};
+      const report = (waited, value) => process.stdout.write(JSON.stringify({ waited, value }) + '\\n');
+      await new Promise((resolve) => process.stdout.write('starting\\n', resolve));
+      ${script}`,
     ],
     { stdio: ['ignore', 'pipe', 'inherit'] },
   );
-  const [line] = await once(child.stdout, 'data');
-  assert.equal(String(line), 'locked\n');
-  return child;
+  const exited = once(child, 'exit');
+  const lines = createInterface({ input: child.stdout })[
+    Symbol.asyncIterator
+  ]();
+  const first = lines.next();
+  // Resolves when the owner is about to open the database.
+  const starting = async () => {
+    assert.equal((await first).value, 'starting');
+  };
+  return {
+    starting,
+    report: async () => {
+      await starting();
+      const [{ value: line }] = await Promise.all([lines.next(), exited]);
+      assert.equal(typeof line, 'string', 'the owner reported nothing');
+      const outcome: unknown = JSON.parse(String(line));
+      assert.ok(
+        typeof outcome === 'object' &&
+          outcome !== null &&
+          'waited' in outcome &&
+          'value' in outcome,
+        String(line),
+      );
+      if (typeof outcome.waited !== 'number') assert.fail(String(line));
+      return { waited: outcome.waited, value: outcome.value };
+    },
+  };
 }
 
 test('with no timeout, an owner waits out the write lock of another program', async () => {
   await using dir = await scratchDirectory();
   const path = join(dir.path, 'notes.sqlite');
   open(path).close();
-  const other = await holdWriteLock(path, 2000);
-  try {
-    const started = performance.now();
-    using owner = open(path);
-
+  await using other = await holdWriteLock(path);
+  const owner = startOwner(`const started = performance.now();
+    using owner = open(${JSON.stringify(path)});
     owner.exec('CREATE TABLE notes (title TEXT)');
+    report(performance.now() - started, owner.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'notes'").get());`);
+  await owner.starting();
+  await delay(2000);
+  await other.release();
 
-    assert.ok(performance.now() - started >= 1500, 'the owner did not wait');
-    assert.ok(
-      owner.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'notes'").get(),
-    );
-  } finally {
-    await once(other, 'exit');
-  }
+  const { waited, value: notes } = await owner.report();
+
+  assert.ok(waited >= 1500, 'the owner did not wait');
+  assert.ok(notes);
 });
 
 test('with timeout 0, an owner fails at once on the write lock of another program', async () => {
   await using dir = await scratchDirectory();
   const path = join(dir.path, 'notes.sqlite');
   open(path).close();
-  const other = await holdWriteLock(path, 1000);
-  try {
-    using owner = open(path, { timeout: 0 });
+  await using _other = await holdWriteLock(path);
 
-    assert.throws(
-      () => owner.exec('CREATE TABLE notes (title TEXT)'),
-      (error: unknown) => {
-        assert.ok(Error.isError(error) && 'errcode' in error);
-        assert.equal(error.errcode, 5);
-        return true;
-      },
-    );
-  } finally {
-    await once(other, 'exit');
-  }
+  const { value } = await startOwner(`const started = performance.now();
+    using owner = open(${JSON.stringify(path)}, { timeout: 0 });
+    const { timeout: busyTimeout } = owner.prepare('PRAGMA busy_timeout').get();
+    try {
+      owner.exec('CREATE TABLE notes (title TEXT)');
+      report(performance.now() - started, { busyTimeout, errcode: 'created' });
+    } catch (error) {
+      report(performance.now() - started, { busyTimeout, errcode: Error.isError(error) && 'errcode' in error ? error.errcode : String(error) });
+    }`).report();
+
+  // At once: the connection waits no time for the lock before it fails.
+  assert.deepEqual(value, { busyTimeout: 0, errcode: 5 });
 });
 
 // Another owner that opens the same new file holds its write lock while its
@@ -587,10 +635,9 @@ test('with timeout 0, an owner fails at once on the write lock of another progra
 // journal holds that lock with BEGIN IMMEDIATE, for as long as the test needs.
 // It rolls back, so the file stays empty and the owner under test writes its
 // header, with its own page size.
-async function holdWriteLockOfNewFile(path: string, milliseconds: number) {
+async function holdWriteLockOfNewFile(path: string) {
   return holdLock(
     path,
-    milliseconds,
     `new DatabaseSync(${JSON.stringify(path)})`,
     'BEGIN IMMEDIATE',
     'ROLLBACK',
@@ -599,61 +646,62 @@ async function holdWriteLockOfNewFile(path: string, milliseconds: number) {
 
 void test.each(
   [
-    ['WriteAheadLog', () => new WriteAheadLog({ pageSize: 32768 })],
+    ['WriteAheadLog', 'new WriteAheadLog({ pageSize: 32768 })'],
     [
       'PersistentWriteAheadLog',
-      () => new PersistentWriteAheadLog({ pageSize: 32768 }),
+      'new PersistentWriteAheadLog({ pageSize: 32768 })',
     ],
   ] as const,
   ([name, journal]) =>
     test(`${name}: an owner of a new file waits out the write lock of another owner, and gets a write-ahead log with its page size`, async () => {
       await using dir = await scratchDirectory();
       const path = join(dir.path, 'notes.sqlite');
-      const other = await holdWriteLockOfNewFile(path, 1000);
-      try {
-        const started = performance.now();
-        using owner = open(path, { journal: journal() });
-
-        assert.ok(performance.now() - started >= 700, 'the owner did not wait');
+      await using other = await holdWriteLockOfNewFile(path);
+      const owner = startOwner(`const started = performance.now();
+        using owner = open(${JSON.stringify(path)}, { journal: ${journal} });
+        const waited = performance.now() - started;
         owner.exec('CREATE TABLE notes (title TEXT)');
-        assert.deepEqual(
-          {
-            journal: owner.prepare('PRAGMA journal_mode').get()?.journal_mode,
-            pageSize: owner.prepare('PRAGMA page_size').get()?.page_size,
-            busyTimeout: owner.prepare('PRAGMA busy_timeout').get()?.timeout,
-          },
-          { journal: 'wal', pageSize: 32768, busyTimeout: 5000 },
-        );
-      } finally {
-        await once(other, 'exit');
-      }
+        report(waited, {
+          journal: owner.prepare('PRAGMA journal_mode').get()?.journal_mode,
+          pageSize: owner.prepare('PRAGMA page_size').get()?.page_size,
+          busyTimeout: owner.prepare('PRAGMA busy_timeout').get()?.timeout,
+        });`);
+      await owner.starting();
+      await delay(1000);
+      await other.release();
+
+      const { waited, value: settings } = await owner.report();
+
+      assert.ok(waited >= 700, 'the owner did not wait');
+      assert.deepEqual(settings, {
+        journal: 'wal',
+        pageSize: 32768,
+        busyTimeout: 5000,
+      });
     }),
 );
 
 void test.each(
-  journals.flatMap(([name, journal]) =>
-    [0, 300].map((timeout) => [name, journal, timeout] as const),
+  journals.flatMap(([name]) =>
+    [0, 300].map((timeout) => [name, timeout] as const),
   ),
-  ([name, journal, timeout]) =>
+  ([name, timeout]) =>
     test(`${name} with timeout ${timeout}: an owner of a new file fails with SQLITE_BUSY once the timeout has passed, while another owner holds the write lock`, async () => {
       await using dir = await scratchDirectory();
       const path = join(dir.path, 'notes.sqlite');
-      const other = await holdWriteLockOfNewFile(path, 1500);
-      try {
-        const started = performance.now();
+      await using _other = await holdWriteLockOfNewFile(path);
 
-        assert.throws(
-          () => open(path, { journal: journal(), timeout }),
-          (error: unknown) => {
-            assert.equal(sqliteResultCode(error)?.code, SQLITE_BUSY);
-            return true;
-          },
-        );
-        const waited = performance.now() - started;
-        assert.ok(waited >= timeout * 0.8, `the owner waited ${waited} ms`);
-      } finally {
-        await once(other, 'exit');
-      }
+      const { waited, value: code } =
+        await startOwner(`const started = performance.now();
+        try {
+          open(${JSON.stringify(path)}, { journal: new ${name}(), timeout: ${timeout} }).close();
+          report(performance.now() - started, 'opened');
+        } catch (error) {
+          report(performance.now() - started, sqliteResultCode(error)?.code);
+        }`).report();
+
+      assert.equal(code, SQLITE_BUSY);
+      assert.ok(waited >= timeout * 0.8, `the owner waited ${waited} ms`);
     }),
 );
 
@@ -721,19 +769,15 @@ test('UnchangedJournal opens a lock file that another program holds, with no wai
   const path = join(dir.path, 'lock');
   // A lock file, as @zukhruf/fs holds it: no journal of its own on disk, and
   // an exclusive transaction while it holds the lock.
-  const other = await holdLock(
+  await using _other = await holdLock(
     path,
-    300,
     `new DatabaseSync(${JSON.stringify(path)})`,
     'PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE',
   );
-  try {
-    using lock = open(path, { journal: new UnchangedJournal(), timeout: 0 });
 
-    assert.equal(lock.location(), path);
-  } finally {
-    await once(other, 'exit');
-  }
+  using lock = open(path, { journal: new UnchangedJournal(), timeout: 0 });
+
+  assert.equal(lock.location(), path);
 });
 
 test('RollbackJournal changes a write-ahead log to the rollback journal, and leaves no -wal or -shm', async () => {
@@ -784,24 +828,22 @@ test('an owner opens a database in a rollback journal that another program reads
     vendor.exec('CREATE TABLE notes (title TEXT)');
   }
   // The other program holds a read transaction of the rollback journal.
-  const other = await holdLock(
+  await using other = await holdLock(
     path,
-    1000,
     `new DatabaseSync(${JSON.stringify(path)}, { readOnly: true })`,
     'BEGIN',
   );
-  try {
-    const started = performance.now();
-    using owner = open(path);
+  const owner = startOwner(`const started = performance.now();
+    using owner = open(${JSON.stringify(path)});
+    report(performance.now() - started, owner.prepare('PRAGMA journal_mode').get()?.journal_mode);`);
+  await owner.starting();
+  await delay(1000);
+  await other.release();
 
-    assert.ok(performance.now() - started >= 700, 'the owner did not wait');
-    assert.equal(
-      owner.prepare('PRAGMA journal_mode').get()?.journal_mode,
-      'wal',
-    );
-  } finally {
-    await once(other, 'exit');
-  }
+  const { waited, value: journal } = await owner.report();
+
+  assert.ok(waited >= 700, 'the owner did not wait');
+  assert.equal(journal, 'wal');
 });
 
 // The reader holds its read transaction until the test lets it go, so an open
@@ -812,74 +854,35 @@ void test.each(
     [0, 300].map((timeout) => [name, timeout] as const),
   ),
   ([name, timeout]) =>
-    test(`${name} with timeout ${timeout}: an owner fails with SQLITE_BUSY once the timeout has passed, while another program keeps reading the database in a rollback journal`, async (t) => {
+    test(`${name} with timeout ${timeout}: an owner fails with SQLITE_BUSY once the timeout has passed, while another program keeps reading the database in a rollback journal`, async () => {
       await using dir = await scratchDirectory();
       const path = join(dir.path, 'notes.sqlite');
       {
         using vendor = new DatabaseSync(path);
         vendor.exec('CREATE TABLE notes (title TEXT)');
       }
-      const reader = spawn(
-        process.execPath,
-        [
-          '--input-type=module',
-          '--eval',
-          `import { DatabaseSync } from 'node:sqlite';
-          const reader = new DatabaseSync(${JSON.stringify(path)}, { readOnly: true });
-          reader.exec('BEGIN');
-          reader.prepare('SELECT count(*) FROM sqlite_schema').get();
-          process.stdout.write('locked\\n');
-          process.stdin.once('data', () => { reader.exec('COMMIT'); reader.close(); process.exit(); });`,
-        ],
-        { stdio: ['pipe', 'pipe', 'inherit'] },
+      await using reader = await holdLock(
+        path,
+        `new DatabaseSync(${JSON.stringify(path)}, { readOnly: true })`,
+        'BEGIN',
       );
-      try {
-        const [line] = await once(reader.stdout, 'data');
-        assert.equal(String(line), 'locked\n');
-        const index = new URL('./index.ts', import.meta.url).href;
-        const owner = spawn(
-          process.execPath,
-          [
-            '--input-type=module',
-            '--eval',
-            `import { open, sqliteResultCode, ${name} } from ${JSON.stringify(index)};
-            const started = performance.now();
-            try {
-              open(${JSON.stringify(path)}, { journal: new ${name}(), timeout: ${timeout} }).close();
-              process.stdout.write(JSON.stringify({ opened: true }));
-            } catch (error) {
-              process.stdout.write(JSON.stringify({ code: sqliteResultCode(error)?.code, waited: performance.now() - started }));
-            }`,
-          ],
-          { stdio: ['ignore', 'pipe', 'inherit'] },
-        );
-        const [result] = await Promise.all([
-          json(owner.stdout),
-          once(owner, 'exit', { signal: t.signal }),
-        ]);
 
-        assert.equal(
-          reader.exitCode,
-          null,
-          'the reader let go before the owner gave up',
-        );
-        assert.ok(
-          typeof result === 'object' &&
-            result !== null &&
-            'code' in result &&
-            'waited' in result &&
-            typeof result.waited === 'number',
-          JSON.stringify(result),
-        );
-        assert.equal(result.code, SQLITE_BUSY);
-        assert.ok(
-          result.waited >= timeout * 0.8,
-          `the owner waited ${result.waited} ms`,
-        );
-      } finally {
-        reader.stdin.end('release\n');
-        if (reader.exitCode === null) await once(reader, 'exit');
-      }
+      const { waited, value: code } =
+        await startOwner(`const started = performance.now();
+        try {
+          open(${JSON.stringify(path)}, { journal: new ${name}(), timeout: ${timeout} }).close();
+          report(performance.now() - started, 'opened');
+        } catch (error) {
+          report(performance.now() - started, sqliteResultCode(error)?.code);
+        }`).report();
+
+      assert.equal(
+        reader.process.exitCode,
+        null,
+        'the reader let go before the owner gave up',
+      );
+      assert.equal(code, SQLITE_BUSY);
+      assert.ok(waited >= timeout * 0.8, `the owner waited ${waited} ms`);
     }),
 );
 
