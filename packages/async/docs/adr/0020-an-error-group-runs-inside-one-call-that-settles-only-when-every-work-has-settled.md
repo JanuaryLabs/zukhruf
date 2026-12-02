@@ -1,5 +1,7 @@
 # An error group runs inside one call that settles only when every work has settled
 
+Superseded in part on 2026-12-02 (#6975) for when `go` starts its work, and where the check for the abort sits. When a place is free, `go` now starts its work before it returns, as Go's `errgroup.Go` does; a full group still waits. The check for the abort now sits where a work starts, so no work starts under an aborted signal, and the race of the Confirmation below applies only to a `go` that waited for its place ([ADR 0023](./0023-a-go-of-an-error-group-starts-its-work-before-it-returns-when-a-place-is-free-and-no-work-starts-under-an-aborted-signal.md)). The rest of the decision below stays true.
+
 Status: Accepted 2026-12-02 (backlog #6930). Built 2026-12-02 in `src/err-group.ts`.
 
 Decision-makers: a subagent of the zukhruf session 550d4ce3, from the sources of six leaders and probes on Node 26.13.1 (the paper of #6930 and its probes). Ezz chose on one split that the evidence did not decide, the rule of retrieval's fan-out: after a re-ask in plain words ("challenge me"), he chose that retrieval moves onto the error group and waits for every search also on the caller's cancel. Thus the group is structured on a failure and on a cancel alike.
