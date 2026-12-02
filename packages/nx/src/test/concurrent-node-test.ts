@@ -1,12 +1,13 @@
 // `node:test` as each test file of the test target sees it (ADR 0026): the
-// tests of a file run at the same time. Node's root test of a file takes no
-// concurrency option, so each synchronous batch of top-level test() and
-// describe() calls, up to the next setImmediate, becomes the children of one
-// suite with `concurrency: true`. Nested suites and subtests inherit it. The
-// parent is a suite, not a test, so --test-name-pattern still reaches the
-// children; its name is a blank, because Node trims the joined names it
-// matches a pattern against.
+// tests of a file run at the same time, at most os.availableParallelism() of
+// a suite at once. Node's root test of a file takes no concurrency option, so
+// each synchronous batch of top-level test() and describe() calls, up to the
+// next setImmediate, becomes the children of one suite with that concurrency.
+// Nested suites and subtests inherit it. The parent is a suite, not a test, so
+// --test-name-pattern still reaches the children; its name is a blank,
+// because Node trims the joined names it matches a pattern against.
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { availableParallelism } from 'node:os';
 import * as real from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { type CallSiteObject, getCallSites } from 'node:util';
@@ -15,6 +16,21 @@ import { compileFunction } from 'node:vm';
 type Declaration = (...args: never[]) => unknown;
 
 const inside = new AsyncLocalStorage<true>();
+
+// Node starts every child of a suite with `concurrency: true` at once: on 4
+// CPUs the pool's test file then never ended, and with 4 it ends (#6828). A
+// test file keeps `concurrency: true`, which the lint rule no-serial-tests
+// asks for, and Node gets the number.
+const concurrency = availableParallelism();
+
+const unbounded = (arg: unknown): arg is { concurrency: true } =>
+  typeof arg === 'object' &&
+  arg !== null &&
+  'concurrency' in arg &&
+  arg.concurrency === true;
+
+const bound = (args: unknown[]) =>
+  args.map((arg) => (unbounded(arg) ? { ...arg, concurrency } : arg));
 
 // The body runs in `inside`, so a test() it calls is not top-level. Node reads
 // the body's length to pick the done-callback form.
@@ -74,7 +90,7 @@ class Batch implements Phase {
       }
     };
     void Promise.resolve(
-      callFrom(site, real.describe, [' ', { concurrency: true }, declare]),
+      callFrom(site, real.describe, [' ', { concurrency }, declare]),
     ).then(() => {
       for (const resolve of this.#waiting) resolve();
     });
@@ -110,7 +126,7 @@ const topLevel = new TopLevel();
 function declare(native: Declaration) {
   return (...args: unknown[]) => {
     const [, site] = getCallSites(2);
-    const entered = enter(args);
+    const entered = enter(bound(args));
     const pending = { site, declare: () => callFrom(site, native, entered) };
     return inside.getStore() ? pending.declare() : topLevel.add(pending);
   };
