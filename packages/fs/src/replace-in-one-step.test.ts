@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
-import { AsyncLocalStorage } from 'node:async_hooks';
-// The default export is the module object itself; syncBuiltinESMExports copies
-// a function replaced on it to the named exports that the writers import.
-import fsPromises, {
+import {
   chmod,
   mkdir,
   readFile,
@@ -10,7 +7,6 @@ import fsPromises, {
   stat,
   writeFile,
 } from 'node:fs/promises';
-import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { describe } from 'node:test';
 
@@ -19,29 +15,9 @@ import { test } from '@zukhruf/parameterized-test';
 import { atomicWrite } from './atomic-write.ts';
 import { durableWrite } from './durable-write.ts';
 import { TemporaryFiles } from './temporary-files.ts';
+import { interpose } from './testing/interpose.ts';
 
-const real = { open: fsPromises.open, rename: fsPromises.rename };
-
-type Disk = Partial<typeof real>;
-
-// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so a
-// function of node:fs/promises is replaced once, for the whole process, by one
-// that calls the fake of the onDisk scope it runs in, or the real function
-// outside any. A fake that reaches the disk calls `real`, since the named
-// exports lead back to the fake.
-const disks = new AsyncLocalStorage<Disk>();
-Object.assign(fsPromises, {
-  open: (...args: Parameters<typeof real.open>) =>
-    (disks.getStore()?.open ?? real.open)(...args),
-  rename: (...args: Parameters<typeof real.rename>) =>
-    (disks.getStore()?.rename ?? real.rename)(...args),
-});
-syncBuiltinESMExports();
-
-/** Runs `scope` on `disk`: its fakes answer the calls of `scope`, and of each callback and promise started in it. */
-function onDisk<T>(disk: Disk, scope: () => T): T {
-  return disks.run(disk, scope);
-}
+const { real, fakes: disks } = interpose('open', 'rename');
 
 type DiskEvent =
   | { op: 'write' | 'sync'; path: string }
@@ -179,7 +155,7 @@ describe('A replacement in one step', () => {
     const disk = refuseSync((opened) => opened !== directory.path, 'EIO');
 
     // Act
-    const writing = onDisk(disk, () =>
+    const writing = disks.run(disk, () =>
       durableWrite(path, '42', { clock: globalThis }),
     );
 
@@ -197,7 +173,7 @@ describe('A replacement in one step', () => {
     const disk = recordDiskWrites();
 
     // Act
-    await onDisk(disk, () =>
+    await disks.run(disk, () =>
       atomicWrite(path, 'first\nsecond\n', { clock: globalThis }),
     );
 
@@ -217,7 +193,9 @@ describe('A replacement in one step', () => {
     const disk = recordDiskWrites();
 
     // Act
-    await onDisk(disk, () => durableWrite(path, '42', { clock: globalThis }));
+    await disks.run(disk, () =>
+      durableWrite(path, '42', { clock: globalThis }),
+    );
 
     // Assert: content first, then its sync, then the one-step replacement.
     const replacement = disk.replacementIn(directory.path);
@@ -249,7 +227,9 @@ describe('A replacement in one step', () => {
       const disk = recordDiskWrites();
 
       // Act
-      await onDisk(disk, () => durableWrite(path, '42', { clock: globalThis }));
+      await disks.run(disk, () =>
+        durableWrite(path, '42', { clock: globalThis }),
+      );
 
       // Assert
       const replacement = disk.replacementIn(directory.path);
@@ -283,7 +263,7 @@ describe('A replacement in one step', () => {
           const disk = refuseSync((opened) => opened === directory.path, code);
 
           // Act
-          const writing = onDisk(disk, () =>
+          const writing = disks.run(disk, () =>
             durableWrite(path, '42', { clock: globalThis }),
           );
 
@@ -338,7 +318,7 @@ describe('A replacement in one step', () => {
         };
 
         // Act
-        await onDisk(disk, () =>
+        await disks.run(disk, () =>
           write(path, 'new', { clock: globalThis, mode: 0o600 }),
         );
 

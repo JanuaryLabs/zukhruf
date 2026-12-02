@@ -1,9 +1,5 @@
 import assert from 'node:assert/strict';
-import { AsyncLocalStorage } from 'node:async_hooks';
-// The default export is the module object itself; syncBuiltinESMExports copies
-// a function replaced on it to the named exports that createExclusive imports.
-import fsPromises, { readFile, readdir, writeFile } from 'node:fs/promises';
-import { syncBuiltinESMExports } from 'node:module';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe } from 'node:test';
 
@@ -12,35 +8,9 @@ import { test } from '@zukhruf/parameterized-test';
 import { createExclusive } from './create-exclusive.ts';
 import { CreateExclusiveWarning } from './index.ts';
 import { TemporaryFiles } from './temporary-files.ts';
+import { interpose } from './testing/interpose.ts';
 
-const real = {
-  writeFile: fsPromises.writeFile,
-  link: fsPromises.link,
-  unlink: fsPromises.unlink,
-};
-
-type Disk = Partial<typeof real>;
-
-// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so a
-// function of node:fs/promises is replaced once, for the whole process, by one
-// that calls the fake of the onDisk scope it runs in, or the real function
-// outside any. A fake that writes to the disk calls `real`, since the named
-// exports lead back to the fake.
-const disks = new AsyncLocalStorage<Disk>();
-Object.assign(fsPromises, {
-  writeFile: (...args: Parameters<typeof real.writeFile>) =>
-    (disks.getStore()?.writeFile ?? real.writeFile)(...args),
-  link: (...args: Parameters<typeof real.link>) =>
-    (disks.getStore()?.link ?? real.link)(...args),
-  unlink: (...args: Parameters<typeof real.unlink>) =>
-    (disks.getStore()?.unlink ?? real.unlink)(...args),
-});
-syncBuiltinESMExports();
-
-/** Runs `scope` on `disk`: its fakes answer the calls of `scope`, and of each callback and promise started in it. */
-function onDisk<T>(disk: Disk, scope: () => T): T {
-  return disks.run(disk, scope);
-}
+const { real, fakes: disks } = interpose('writeFile', 'link', 'unlink');
 
 /** Records each `link` with the content its source holds at that moment; every link still reaches the disk. */
 function recordLinks() {
@@ -98,7 +68,7 @@ describe('createExclusive', () => {
       const disk = failWriteHalfway('ENOSPC');
 
       // Act
-      const creating = onDisk(disk, () =>
+      const creating = disks.run(disk, () =>
         createExclusive(path, 'pid 4242\n'.repeat(1_000), {
           clock: globalThis,
         }),
@@ -128,7 +98,7 @@ describe('createExclusive', () => {
     });
 
     // Act
-    const creating = onDisk(
+    const creating = disks.run(
       {
         ...disk,
         async unlink() {
@@ -178,7 +148,7 @@ describe('createExclusive', () => {
     process.on('warning', onWarning);
     try {
       // Act
-      const created = await onDisk(disk, () =>
+      const created = await disks.run(disk, () =>
         createExclusive(path, 'pid 4242', { clock: globalThis }),
       );
 
@@ -213,7 +183,7 @@ describe('createExclusive', () => {
     const disk = failLink('EIO');
 
     // Act
-    const creating = onDisk(disk, () =>
+    const creating = disks.run(disk, () =>
       createExclusive(path, 'pid 4242', { clock: globalThis }),
     );
 
@@ -306,7 +276,7 @@ describe('createExclusive', () => {
     const disk = recordLinks();
 
     // Act
-    await onDisk(disk, () =>
+    await disks.run(disk, () =>
       createExclusive(path, content, { clock: globalThis }),
     );
 
