@@ -4,7 +4,7 @@ import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { once } from 'node:events';
 import { Socket, createServer } from 'node:net';
 import { join } from 'node:path';
-import { describe, test } from 'node:test';
+import { describe, getTestContext, test } from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
@@ -21,6 +21,10 @@ import { linesOf } from '../../testing/lines-of.ts';
 import { ElectingConnector } from './electing-connector.ts';
 import { socketElection } from './socket-election.ts';
 
+// The net.client.socket channel is the whole process's, and the tests of a
+// file run at the same time (@zukhruf/nx ADR 0026). Node publishes on it
+// synchronously in the async context of the call that connects, so a test
+// counts a socket only when getTestContext() is the test itself.
 describe('Electing connector', () => {
   test('a process that lost its try waits on the leader, not on a timer, and tries again once the leader leaves', async (t) => {
     // Arrange: this process holds the term and serves no lock server. The
@@ -34,6 +38,7 @@ describe('Electing connector', () => {
     let campaigns = 0;
     let connects = 0;
     const onSocket = (message: unknown) => {
+      if (getTestContext() !== t) return;
       if (!isRecord(message) || !(message.socket instanceof Socket)) return;
       message.socket.once('connect', () => connects++);
     };
@@ -105,6 +110,7 @@ describe('Electing connector', () => {
     );
     const sockets: Socket[] = [];
     const onSocket = (message: unknown) => {
+      if (getTestContext() !== t) return;
       if (isRecord(message) && message.socket instanceof Socket)
         sockets.push(message.socket);
     };
@@ -172,6 +178,7 @@ describe('Electing connector', () => {
     const served: Term[] = [];
     let connects = 0;
     const onSocket = (message: unknown) => {
+      if (getTestContext() !== t) return;
       if (!isRecord(message) || !(message.socket instanceof Socket)) return;
       message.socket.once('connect', () => connects++);
     };
@@ -475,6 +482,7 @@ describe('Electing connector', () => {
     const reason = new Error('The store closed');
     let reached = 0;
     const onSocket = (message: unknown) => {
+      if (getTestContext() !== t) return;
       if (isRecord(message) && message.socket instanceof Socket) reached++;
     };
     subscribe('net.client.socket', onSocket);

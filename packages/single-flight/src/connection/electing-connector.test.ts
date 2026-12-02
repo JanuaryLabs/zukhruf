@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { Socket, createServer } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { describe, test } from 'node:test';
+import { describe, getTestContext, test } from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
@@ -20,6 +20,10 @@ import { isRecord } from '../shared/is-record.ts';
 import { ElectingConnector } from './electing-connector.ts';
 import { flightElection } from './flight-election.ts';
 
+// The net.client.socket channel is the whole process's, and the tests of a
+// file run at the same time (@zukhruf/nx ADR 0026). Node publishes on it
+// synchronously in the async context of the call that connects, so a test
+// counts a socket only when getTestContext() is the test itself.
 describe('Electing connector', () => {
   test('a process that lost its try waits on the coordinator, not on a timer, and tries again once the coordinator leaves', async (t) => {
     // Arrange: this process holds the term and serves no flight server. The
@@ -33,6 +37,7 @@ describe('Electing connector', () => {
     let campaigns = 0;
     let connects = 0;
     const onSocket = (message: unknown) => {
+      if (getTestContext() !== t) return;
       if (!isRecord(message) || !(message.socket instanceof Socket)) return;
       message.socket.once('connect', () => connects++);
     };
@@ -107,6 +112,7 @@ describe('Electing connector', () => {
     );
     const sockets: Socket[] = [];
     const onSocket = (message: unknown) => {
+      if (getTestContext() !== t) return;
       if (isRecord(message) && message.socket instanceof Socket)
         sockets.push(message.socket);
     };
@@ -172,6 +178,7 @@ describe('Electing connector', () => {
     const served: Term[] = [];
     let connects = 0;
     const onSocket = (message: unknown) => {
+      if (getTestContext() !== t) return;
       if (!isRecord(message) || !(message.socket instanceof Socket)) return;
       message.socket.once('connect', () => connects++);
     };
@@ -389,7 +396,7 @@ describe('Electing connector', () => {
 
   // A connector that opens another number of sockets before it waits never
   // gets the abort. Its clock never moves, so only the abort can end the wait.
-  test('a connect aborted while it outlasts a coordinator that hangs up rejects with the reason of the signal', async () => {
+  test('a connect aborted while it outlasts a coordinator that hangs up rejects with the reason of the signal', async (t) => {
     // Arrange: a coordinator hangs up on each hello, and no campaign wins.
     await using directory = await new TemporaryFiles().directory('flights-');
     const socketPath =
@@ -414,6 +421,7 @@ describe('Electing connector', () => {
     // wait, one turn after the socket closes.
     let reached = 0;
     const onSocket = (message: unknown) => {
+      if (getTestContext() !== t) return;
       if (!isRecord(message) || !(message.socket instanceof Socket)) return;
       if (++reached !== 2) return;
       message.socket.once('close', () =>
