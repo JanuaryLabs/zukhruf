@@ -8,7 +8,9 @@ A network lock store that keeps a lease row in a SQL Server table for each key. 
 
 ## What
 
-Each key has one row in a table that you create. A grant writes a random holder ID, a new fencing token and the server's time into the row. The holder writes the server's time again each `heartbeatInterval` milliseconds. Another store takes the key when the row has no holder, or when `leaseDuration` milliseconds passed since the last renewal on the server's clock. To release the key, the holder clears the holder ID of its row. The store does not import a SQL Server driver. You give it a `connect` function, and the store gets a session from that function for each statement ([ADR 0022](../adr/0022-a-database-lock-store-takes-its-session-from-the-caller.md)). The session must be connected when `connect` resolves: a holder's lease counts from the moment the store has the session, right before its statement goes to the server, so a session that connects in its first query spends that connect from the lease.
+Each key has one row in the table `<schema>.zukhruf_mutex_leases`. A grant writes a random holder ID, a new fencing token and the server's time into the row. The holder writes the server's time again each `heartbeatInterval` milliseconds. Another store takes the key when the row has no holder, or when `leaseDuration` milliseconds passed since the last renewal on the server's clock. To release the key, the holder clears the holder ID of its row. The store does not import a SQL Server driver. You give it a `connect` function, and the store gets a session from that function for each statement ([ADR 0022](../adr/0022-a-database-lock-store-takes-its-session-from-the-caller.md)). The session must be connected when `connect` resolves: a holder's lease counts from the moment the store has the session, right before its statement goes to the server, so a session that connects in its first query spends that connect from the lease.
+
+The store keeps two objects in the database: that table, and the sequence `<schema>.zukhruf_mutex_tokens` of its fencing tokens. The host makes them once with `SqlServerStore.install`, at deploy or at start, and `SqlServerStore.open` only checks them ([ADR 0043](../adr/0043-a-database-lock-store-checks-its-objects-when-it-opens-and-the-host-installs-them.md)).
 
 No driver object fits the session as it is. A `Connection` of [tedious](https://tediousjs.github.io/tedious/) has `on('error')` and `close()`, so your wrapper adds only `query`:
 
@@ -63,16 +65,19 @@ async function connect(): Promise<SqlServerSession> {
   });
 }
 
+// Once, at deploy or at start, with a role that may create in the schema.
+await SqlServerStore.install(session);
+
 const mutex = new Mutex(
-  new SqlServerStore({
+  await SqlServerStore.open({
     connect,
-    table: 'dbo.app_leases',
-    sequence: 'dbo.app_lock_tokens',
     heartbeatInterval: 5_000,
     clock: globalThis,
   }),
 );
 ```
+
+`session` is the `SqlServerSession` of [`@zukhruf/schema-drift/sqlserver`](../../../schema-drift/README.md#work-on-sql-server) that the host writes over its driver: `query`, with parameters of any type, and `transaction`. It is not the session of the store, which sends only `nvarchar` parameters and has no `transaction`.
 
 ## Why
 
@@ -95,17 +100,10 @@ A lock that lives on a session ends only when the server learns that the session
 
 ## How it works
 
-**The table.** You create one table for the leases, one time, before the app starts, for example in a migration. The store runs no DDL:
+**The table.** `install` makes one table for the leases. The store runs no DDL:
 
 ```sql
-CREATE TABLE dbo.app_leases (
-  name binary(16) NOT NULL PRIMARY KEY,
-  holder uniqueidentifier NULL,
-  token bigint NOT NULL,
-  renewed datetime2 NOT NULL,
-  duration int NOT NULL
-);
-GRANT SELECT, INSERT, UPDATE ON OBJECT::dbo.app_leases TO app_role;
+CREATE TABLE [<schema>].zukhruf_mutex_leases (name binary(16) NOT NULL PRIMARY KEY, holder uniqueidentifier NULL, token bigint NOT NULL, renewed datetime2 NOT NULL, duration int NOT NULL)
 ```
 
 Each column has one job:
@@ -116,7 +114,7 @@ Each column has one job:
 - `renewed`: the server's time (`SYSUTCDATETIME()`) of the grant or of the last renewal.
 - `duration`: the `leaseDuration` of the holder, in milliseconds. The holder writes it, so the stores of one key can have different values, and the row tells each store when the lease ends.
 
-`OBJECT_ID` finds the table and the sequence by name, with or without a schema, and `QUOTENAME` quotes them. A name cannot be a parameter of a statement.
+The names are fixed, and only the schema is an option, `dbo` by default. The store writes `[<schema>].zukhruf_mutex_leases` and `[<schema>].zukhruf_mutex_tokens` into its statements, with `]` doubled in the schema: a name cannot be a parameter of a statement.
 
 **A grant.** One compare and set, in one batch:
 
@@ -137,14 +135,35 @@ When the statement changes no row and the key has no row, the batch adds the row
 
 **A release.** The holder runs `UPDATE <table> SET holder = NULL WHERE name = @name AND holder = @holder`. When it changes no row, another store took the key after the lease ended, and the store aborts the signal of the lease with `LeaseLostError`. Then the next caller in the in-process queue continues. A waiter in another process gets the key at its next try.
 
-**The token.** The tokens come from one SQL Server sequence that you name with `sequence`, for example `dbo.app_lock_tokens`. Create it one time before the app starts, and give the role of the app `UPDATE` on it:
+**The token.** The tokens come from the sequence that `install` makes:
 
 ```sql
-CREATE SEQUENCE dbo.app_lock_tokens AS bigint START WITH 1 NO CACHE;
-GRANT UPDATE ON OBJECT::dbo.app_lock_tokens TO app_role;
+CREATE SEQUENCE [<schema>].zukhruf_mutex_tokens AS bigint START WITH 1 NO CACHE
 ```
 
 SQL Server keeps one counter for each sequence in the server, so the numbers come in the order of the calls, also with a cache. With a cache, SQL Server writes the numbers to disk in blocks. An unexpected stop of the server loses the numbers of the block that were not used. The next numbers are still larger, so only gaps occur. `NO CACHE` writes each number to disk. Gaps between tokens are normal.
+
+### Install and open
+
+`SqlServerStore.install(session, { schema, signal })` applies the declaration of the store with [`@zukhruf/schema-drift`](../../../schema-drift/README.md): it makes the table and the sequence and their rows in the ledger `<schema>.zukhruf_schema_drift`, under schema-drift's application lock, in one transaction.
+
+It applies with `rows: 'keep'` only. A stale object, such as one that a host made by hand before this release, has no ledger row. `install` rebuilds a stale table and keeps its rows, and makes a stale sequence again and restarts it after its last value, so the next token is larger than each token that it gave. `rows: 'replace'` would start the sequence again at 1, and a fenced resource would then refuse every new token, or take a token that it saw before. Thus the declaration is not exported, and no host can apply it with `replace`.
+
+A host that keeps its own declaration in the same schema calls `SqlServerStore.install` beside its own `apply`. A host whose tokens came from a sequence of another name restarts the new sequence after the last token of the old one before the first `open`: `ALTER SEQUENCE [<schema>].zukhruf_mutex_tokens RESTART WITH <last token + 1>`. A host that moves from objects of other names must not run an old build and a new build at the same time: the old build locks the old objects and the new build locks these, so for that time two holders can hold one key. Stop every old build before the first new one opens the store, as in a slot swap or a rolling deploy (found by datahub, whose staging and production slots share one warehouse).
+
+`SqlServerStore.open(options)` checks `leaseDuration` first, then gets one session from `connect`, runs schema-drift's `check` on it, and closes it. It throws `SchemaDriftError` of `@zukhruf/schema-drift` when the table or the sequence is missing or stale; `objects` names each one, in the order table, sequence, for example `{ name: 'dbo.zukhruf_mutex_leases', kind: 'table', drift: 'missing' }`. The next step is the host's: run `install`. `signal` stops the check, and the session closes.
+
+### The grants
+
+The role that runs `install` needs `CREATE TABLE`, `CREATE SEQUENCE` and `ALTER` on the schema. The role of the app needs only:
+
+```sql
+GRANT SELECT, INSERT, UPDATE ON OBJECT::dbo.zukhruf_mutex_leases TO app_role;
+GRANT UPDATE ON OBJECT::dbo.zukhruf_mutex_tokens TO app_role;
+GRANT SELECT ON OBJECT::dbo.zukhruf_schema_drift TO app_role;
+```
+
+`UPDATE` on the sequence is for `NEXT VALUE FOR`. `SELECT` on the ledger is for the check of `open`, which reads the checksums there. The catalog shows a role only the objects that it has a permission on, so the check sees the table and the sequence through these grants.
 
 ### Sessions
 
@@ -167,21 +186,24 @@ The store attaches an `error` listener to each session, because a driver can emi
 - **A session ends while the holder runs:** nothing changes. The lease does not live on a session, and the next renewal uses a new session. Causes: the network drops the connection, `KILL`, and a restart or failover of the server.
 - **A holder freezes:** its renewals stop. Another store takes the key when the lease ended. The frozen holder sees the lost lease only when it runs again, at its next renewal. A [fenced resource](../concepts/fencing-tokens.md) refuses its late writes.
 - **The wall clock of the server jumps forward:** leases end early, and another store can take a key while its holder still works. The fencing token is the protection for that case.
-- **The table or the sequence does not exist, or the role has no permission on it:** the statement fails with `The table <name> does not exist, or the role has no permission on it.` or `The sequence <name> does not exist, or the role has no permission on it.`, and the call rejects.
+- **The host did not install the store:** `open` throws `SchemaDriftError` that names `<schema>.zukhruf_mutex_leases` and `<schema>.zukhruf_mutex_tokens` as missing, or as stale when an object has no ledger row. Run `SqlServerStore.install` (see [Install and open](#install-and-open)).
+- **The table or the sequence is dropped after `open`, or the role has no permission on it:** the statement fails with the error of SQL Server, such as `Invalid object name` (208) or a permission error (229), and the call rejects.
 - **The tokens after a failover:** with a cache, a new primary can start after the last block that was written to disk. We did not test this. Use `NO CACHE` if your fenced resource must never see a smaller token.
 
 See [failure modes](../concepts/failure-modes.md).
 
 ## Options
 
-| Option              | Default | Description                                                                                                                                                                                                                                                                                                 |
-| ------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `connect`           | —       | A function that gives a session. A session has `query(text, parameters)`, `on('error')`, and `close()`. The store runs one statement on each session, and then closes it.                                                                                                                                   |
-| `table`             | —       | The name of an existing table for the leases, with or without its schema. Create it before the app starts; the store runs no DDL. See [How it works](#how-it-works).                                                                                                                                        |
-| `sequence`          | —       | The name of an existing sequence for the fencing tokens, with or without its schema. Create it before the app starts; the store runs no DDL.                                                                                                                                                                |
-| `heartbeatInterval` | —       | Milliseconds between two renewals of a holder, and between two tries of a waiter.                                                                                                                                                                                                                           |
-| `leaseDuration`     | 30,000  | Milliseconds after its last renewal, on the server's clock, at which the lease of a holder ends and another store can take the key. A holder whose renewals got no answer for this long stops: its signal aborts. The constructor throws a `RangeError` when it is not larger than two heartbeat intervals. |
-| `clock`             | —       | The clock of the heartbeat and of the tries. Give `globalThis` in production; a test gives a fake clock, for example `createClock()` of `@sinonjs/fake-timers` ([`@zukhruf/async`](../../../async/README.md#run-a-wait-on-a-clock)). The server's clock ends a lease.                                       |
+| Option              | Default | Description                                                                                                                                                                                                                                                                                                            |
+| ------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connect`           | —       | A function that gives a session. A session has `query(text, parameters)`, `on('error')`, and `close()`. The store runs one statement on each session, and then closes it.                                                                                                                                              |
+| `schema`            | `dbo`   | The schema where `install` made the table `zukhruf_mutex_leases`, the sequence `zukhruf_mutex_tokens` and the ledger of schema-drift.                                                                                                                                                                                  |
+| `heartbeatInterval` | —       | Milliseconds between two renewals of a holder, and between two tries of a waiter.                                                                                                                                                                                                                                      |
+| `leaseDuration`     | 30,000  | Milliseconds after its last renewal, on the server's clock, at which the lease of a holder ends and another store can take the key. A holder whose renewals got no answer for this long stops: its signal aborts. `open` throws a `RangeError` when it is not larger than two heartbeat intervals, before it connects. |
+| `clock`             | —       | The clock of the heartbeat and of the tries. Give `globalThis` in production; a test gives a fake clock, for example `createClock()` of `@sinonjs/fake-timers` ([`@zukhruf/async`](../../../async/README.md#run-a-wait-on-a-clock)). The server's clock ends a lease.                                                  |
+| `signal`            | —       | Stops the check of `open`.                                                                                                                                                                                                                                                                                             |
+
+These are the options of `open`. `install` takes `{ schema, signal }`.
 
 ## Evidence
 
@@ -195,7 +217,13 @@ Each design error and each rule of the lease has a test in [`src/lock-stores/sql
 - **Of stores that race for a free key, one holds the key at a time**, under both isolation levels. Wrong design: a read of the row, and then a write.
 - **A key is free for another store as soon as its release resolves.** Wrong design: a release that does not wait for the server.
 - **Two keys that differ only after 255 characters are two locks.** Wrong design: the key itself as the name.
-- **The store refuses a lease duration that is not larger than two heartbeat intervals.** Wrong design: a renewal with less than one interval to answer.
+- **Open refuses a lease duration that is not larger than two heartbeat intervals, before it connects.** Wrong design: a renewal with less than one interval to answer.
+- **Open on a database where the host installed nothing throws SchemaDriftError that names the table and the sequence as missing, in order, and makes nothing.** Wrong design: an `open` that makes the objects, or skips the check.
+- **Open after the host dropped the sequence names only the sequence as missing.** The session of the store sends each parameter as `nvarchar`, and the check still maps each row to its object. Wrong design: an adapter that loses the position of a row.
+- **Install over the table and the sequence that a host made by hand keeps the value of the sequence.** The sequence gave tokens 1 to 41, and the objects have no ledger rows; after `install`, the next token is 42. Wrong design: `install` with `rows: 'replace'`.
+- **Install with a schema makes the table, the sequence and the ledger in that schema, and open with that schema keeps its leases there.** Wrong design: a declaration, a ledger or a statement that names another schema.
+- **Open gives its signal to the check, and closes the session whose query the signal stopped.** Wrong design: an `open` that drops its signal.
+- **A user with the grants of the app can open and acquire.** Wrong design: a check that needs more than the grants of [The grants](#the-grants).
 - **A holder whose renewals take longer than one heartbeat interval keeps its lease, as a renewal may take until the lease ends (#5973).** Wrong design: a renewal limit of one interval, which lost the lease over a link where a renewal took 512 ms at the median.
 - **A holder whose heartbeat wakes after its lease ended sends no renewal, and loses its lease.** Wrong design: a renewal that renews a lease that its holder gave up.
 
@@ -206,4 +234,4 @@ These facts come from probes of the statements on SQL Server 2022 (16.0.4325.4) 
 - **`NEXT VALUE FOR` works in the `UPDATE` and in the `INSERT` of the grant.** An `UPDATE` that changes no row takes no number from the sequence.
 - **The server's clock ends the lease.** With a duration of 1,000 ms, a try 700 ms after a renewal got no grant, and a try 1,100 ms after it got the key.
 - **One grant in each race.** 16 sessions raced 200 times for a key with no row and 200 times for a released row, under locking read committed and under read committed snapshot. Each race had exactly one grant and no error.
-- **The grants that the role needs.** `SELECT`, `INSERT` and `UPDATE` on the table, and `UPDATE` on the sequence. With less, the call rejects with the message of the missing object.
+- **The grants that the role needs.** `SELECT`, `INSERT` and `UPDATE` on the table, and `UPDATE` on the sequence. With less, the call rejects. Since ADR 0043, the check of `open` also needs `SELECT` on the ledger.

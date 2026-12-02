@@ -12,6 +12,9 @@
       "path": "../sqlite/open/tsconfig.lib.json"
     },
     {
+      "path": "../schema-drift/tsconfig.lib.json"
+    },
+    {
       "path": "../rpc/tsconfig.lib.json"
     },
     {

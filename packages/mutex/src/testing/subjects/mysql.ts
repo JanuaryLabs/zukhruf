@@ -77,7 +77,7 @@ const module: StoreModule = {
 export const subject: Subject<Host> = {
   name: 'MysqlStore',
   fixture: mysqlFixture,
-  open: (location) => {
+  open: async (location) => {
     const host = mysqlPool({
       ...serverAt(location),
       enableKeepAlive: true,
@@ -231,7 +231,7 @@ export const sessionControl: SessionControl = {
 };
 
 export const poolControl: PoolControl = {
-  pooled(location, size) {
+  async pooled(location, size) {
     const host = mysqlPool({ ...serverAt(location), connectionLimit: size });
     return {
       store: storeOn(() => host.pool.getConnection(), 200, globalThis),

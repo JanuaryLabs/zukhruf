@@ -40,7 +40,7 @@ describe(`Cross-thread mutex with ${store.name}`, () => {
   test('a thread waits while another thread of the same process holds the key', async (t) => {
     // Arrange: the main thread holds the key.
     await using fixture = await store.fixture(process.env);
-    await using host = store.open(fixture.location);
+    await using host = await store.open(fixture.location);
     const mutex = new Mutex(host.store);
     const finishMain = Promise.withResolvers<void>();
     const held = mutex.acquire('product:42', () => finishMain.promise);
@@ -93,7 +93,7 @@ describe(`Cross-thread mutex with ${store.name}`, () => {
   test('a thread whose only pending work is waiting for the key still gets it', async () => {
     // Arrange: the main thread holds the key, and the worker thread has nothing to do but wait.
     await using fixture = await store.fixture(process.env);
-    await using host = store.open(fixture.location);
+    await using host = await store.open(fixture.location);
     const mutex = new Mutex(host.store);
     const release = Promise.withResolvers<void>();
     const held = mutex.acquire('product:42', () => release.promise);
@@ -134,7 +134,7 @@ describe(`Cross-thread mutex with ${store.name}`, () => {
   test('messages of its own and unreadable lock messages from a thread leave its locks working', async (t) => {
     // Arrange: the thread posts its own messages to the main thread, and lock envelopes that hold no request.
     await using fixture = await store.fixture(process.env);
-    await using host = store.open(fixture.location);
+    await using host = await store.open(fixture.location);
     const mutex = new Mutex(host.store);
     const thread = startThread(
       sharing,
@@ -185,7 +185,7 @@ describe(`Cross-thread mutex with ${store.name}`, () => {
   test('a thread that waits for a key ignores a lock message from the main thread that is not a valid answer', async (t) => {
     // Arrange: the main thread holds the key, and the thread asks for it.
     await using fixture = await store.fixture(process.env);
-    await using host = store.open(fixture.location);
+    await using host = await store.open(fixture.location);
     const mutex = new Mutex(host.store);
     const finishMain = Promise.withResolvers<void>();
     const held = mutex.acquire('product:42', () => finishMain.promise);
@@ -248,7 +248,7 @@ describe(`Holder check across threads with ${store.name}`, () => {
   test('a look from a worker thread sees a holder in this thread', async () => {
     // Arrange: this thread holds the key until the worker has looked.
     await using fixture = await store.fixture(process.env);
-    await using host = store.open(fixture.location);
+    await using host = await store.open(fixture.location);
     const mutex = new Mutex(host.store);
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -285,7 +285,7 @@ describe(`Acquire modes across threads with ${store.name}`, () => {
   test('a thread that skips or cancels while another thread holds gets no key, and leaves the key free', async () => {
     // Arrange: the main thread holds the key; a worker (kept alive) tries to skip.
     await using fixture = await store.fixture(process.env);
-    await using host: ThreadHost = store.open(fixture.location);
+    await using host: ThreadHost = await store.open(fixture.location);
     const mutex = new Mutex(host.store);
     const holder = await hold(mutex, 'report:daily');
     const thread = new Worker(

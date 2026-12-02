@@ -47,7 +47,7 @@ function processes<H extends Host>(
     test('a look sees a holder in another process, and no holder once that process is killed', async (t) => {
       // Arrange: another process holds the key and never lets it go.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       // The holder process must enter its task.
       await using holder = await new NodeCommand(
         holderSource(sharing.module, fixture.location),
@@ -75,7 +75,7 @@ function processes<H extends Host>(
     test('after a killed holder, the next holder reads as held, and nobody once it ends', async (t) => {
       // Arrange: a holder process dies while it holds the key.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       // The holder process must enter its task.
       await using holder = await new NodeCommand(
         holderSource(sharing.module, fixture.location),
@@ -102,7 +102,7 @@ function processes<H extends Host>(
     test('a look from a child process sees a holder in this process', async (t) => {
       // Arrange: this process holds the key until the child has looked.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const entered = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
@@ -150,7 +150,7 @@ function processes<H extends Host>(
       test(`two Node processes using resource name ${label(key)} take turns and both finish`, async (t) => {
         // Arrange: the callers have separate memory but share a resource key.
         await using fixture = await store.fixture(process.env);
-        await using host = store.open(fixture.location);
+        await using host = await store.open(fixture.location);
         await using journals = await new TemporaryFiles().directory(
           'mutex-test-',
         );
@@ -255,7 +255,7 @@ function processes<H extends Host>(
       test(`a holder process killed while holding resource name ${label(key)} does not block the next caller`, async (t) => {
         // Arrange: another process enters the callback and never leaves it.
         await using fixture = await store.fixture(process.env);
-        await using host = store.open(fixture.location);
+        await using host = await store.open(fixture.location);
         // The holder process must enter its callback.
         await using holder = await new NodeCommand(
           `
@@ -289,7 +289,7 @@ function processes<H extends Host>(
     test('four processes incrementing a shared counter never lose an update', async (t) => {
       // Arrange: each increment reads, yields, then writes, so any overlap loses an update.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       await using journals = await new TemporaryFiles().directory(
         'mutex-test-',
       );
@@ -377,7 +377,7 @@ function processes<H extends Host>(
         // Arrange: this process asks first, so a SocketStore leads from here and
         // freezing the holder never freezes the coordinator.
         await using fixture = await store.fixture(process.env);
-        await using host = store.open(fixture.location);
+        await using host = await store.open(fixture.location);
         const mutex = new Mutex(host.store);
         await mutex.acquire('warm-up', async () => {});
         const holderSource = `
@@ -430,7 +430,7 @@ function processes<H extends Host>(
     test('a process that skips or cancels while another process holds gets no key, and leaves the key free', async (t) => {
       // Arrange: this process holds the key; a child (kept alive) tries to skip.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const holder = await hold(mutex, 'report:daily');
       // The child must report.

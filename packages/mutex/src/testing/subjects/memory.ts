@@ -7,7 +7,7 @@ export const openInProcess = () => new MemoryStore();
 export const subject: Subject<Host<MemoryStore>> = {
   name: 'MemoryStore',
   fixture: inMemory,
-  open: () => ({
+  open: async () => ({
     store: new MemoryStore(),
     async [Symbol.asyncDispose]() {},
   }),

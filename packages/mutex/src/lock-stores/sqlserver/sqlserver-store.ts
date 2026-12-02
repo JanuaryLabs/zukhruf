@@ -3,6 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { type Clock, delay, timeout, untilAborted } from '@zukhruf/async';
 import { FencingToken } from '@zukhruf/fencing';
 import { LeaseController } from '@zukhruf/lease';
+import {
+  type SqlServerSession as SchemaDriftSession,
+  SqlServerDeclaration,
+} from '@zukhruf/schema-drift/sqlserver';
 
 import type { LockHandle } from '../../mutex/lease.ts';
 import type { AcquireOptions, LockStore } from '../../mutex/lock-store.ts';
@@ -33,10 +37,12 @@ export interface SqlServerStoreOptions {
    * connect from the lease (#5973).
    */
   connect(): Promise<SqlServerSession>;
-  /** The name of an existing table for the leases. The store runs no DDL. */
-  table: string;
-  /** The name of an existing sequence for the fencing tokens. The store runs no DDL. */
-  sequence: string;
+  /**
+   * The schema of the table `zukhruf_mutex_leases` and the sequence
+   * `zukhruf_mutex_tokens` that `install` made, and of the ledger of
+   * schema-drift. Default: `'dbo'`.
+   */
+  schema?: string;
   /** Milliseconds between two renewals of a holder, and between two tries of a waiter. */
   heartbeatInterval: number;
   /**
@@ -50,31 +56,58 @@ export interface SqlServerStoreOptions {
   leaseDuration?: number;
   /** The clock of the heartbeat and of the tries: `globalThis` in production, a fake clock in a test. */
   clock: Clock;
+  /** Stops the check of `open`. */
+  signal?: AbortSignal;
 }
 
+const quoted = (name: string) => `[${name.replaceAll(']', ']]')}]`;
+
+/** The lease table and the token sequence of the store in a schema. */
+const objectsIn = (schema: string) => ({
+  table: `${quoted(schema)}.zukhruf_mutex_leases`,
+  sequence: `${quoted(schema)}.zukhruf_mutex_tokens`,
+});
+
 /**
- * Runs `@statement` with the parameters `names` on the lease table and the
- * token sequence. The name of an object cannot be a parameter, so the batch
- * finds each object by name, as `regclass` does, puts its quoted name in
- * place of `{table}` or `{sequence}`, and runs the statement with
- * `sp_executesql`.
+ * The objects of the store in `schema`, with the ledger of schema-drift in
+ * the same schema. Not exported: `install` applies it with rows 'keep' only,
+ * since 'replace' would restart the sequence and give smaller tokens.
  */
-const onObjects = (names: readonly string[]) =>
-  `DECLARE @tableId int = OBJECT_ID(@table, 'U'), @sequenceId int = OBJECT_ID(@sequence, 'SO'), @message nvarchar(2048);
-IF @tableId IS NULL
-BEGIN
-  SET @message = N'The table ' + @table + N' does not exist, or the role has no permission on it.';
-  THROW 50000, @message, 1;
-END;
-IF @sequenceId IS NULL
-BEGIN
-  SET @message = N'The sequence ' + @sequence + N' does not exist, or the role has no permission on it.';
-  THROW 50000, @message, 1;
-END;
-DECLARE @text nvarchar(max) = REPLACE(REPLACE(@statement,
-  N'{table}', QUOTENAME(OBJECT_SCHEMA_NAME(@tableId)) + N'.' + QUOTENAME(OBJECT_NAME(@tableId))),
-  N'{sequence}', QUOTENAME(OBJECT_SCHEMA_NAME(@sequenceId)) + N'.' + QUOTENAME(OBJECT_NAME(@sequenceId)));
-EXEC sp_executesql @text, N'${names.map((name) => `@${name} nvarchar(max)`).join(', ')}', ${names.map((name) => `@${name}`).join(', ')};`;
+const declaration = (schema: string) => {
+  const { table, sequence } = objectsIn(schema);
+  return new SqlServerDeclaration(
+    [
+      `CREATE TABLE ${table} (name binary(16) NOT NULL PRIMARY KEY, holder uniqueidentifier NULL, token bigint NOT NULL, renewed datetime2 NOT NULL, duration int NOT NULL)`,
+      `CREATE SEQUENCE ${sequence} AS bigint START WITH 1 NO CACHE`,
+    ],
+    { ledgerSchema: schema },
+  );
+};
+
+/**
+ * The session of the store as schema-drift's check reads through it: each
+ * parameter as the `nvarchar` that the session sends, and a query that stops
+ * when the signal aborts.
+ */
+const checkedThrough = (
+  session: SqlServerSession,
+): Pick<SchemaDriftSession, 'query'> => ({
+  query: (sql, parameters, options) =>
+    untilAborted(
+      session.query(
+        sql,
+        Object.fromEntries(
+          Object.entries(parameters).map(([name, value]) => [
+            name,
+            String(value),
+          ]),
+        ),
+      ),
+      options?.signal,
+    ),
+});
+
+type Objects = ReturnType<typeof objectsIn>;
 
 /**
  * A compare and set: the store takes the key when its row is free or its
@@ -82,18 +115,21 @@ EXEC sp_executesql @text, N'${names.map((name) => `@${name} nvarchar(max)`).join
  * Of two stores that add one row, the second gets a duplicate key and no
  * grant. The token comes from the sequence in the same statement.
  */
-const grantStatement = `DECLARE @granted TABLE (token bigint);
-UPDATE {table}
-SET holder = CAST(@holder AS uniqueidentifier), token = NEXT VALUE FOR {sequence}, renewed = SYSUTCDATETIME(), duration = CAST(@duration AS int)
+const grantStatement = ({
+  table,
+  sequence,
+}: Objects) => `DECLARE @granted TABLE (token bigint);
+UPDATE ${table}
+SET holder = CAST(@holder AS uniqueidentifier), token = NEXT VALUE FOR ${sequence}, renewed = SYSUTCDATETIME(), duration = CAST(@duration AS int)
 OUTPUT inserted.token INTO @granted
 WHERE name = CONVERT(binary(16), @name, 2)
   AND (holder IS NULL OR DATEADD(millisecond, duration, renewed) <= SYSUTCDATETIME());
-IF @@ROWCOUNT = 0 AND NOT EXISTS (SELECT 1 FROM {table} WHERE name = CONVERT(binary(16), @name, 2))
+IF @@ROWCOUNT = 0 AND NOT EXISTS (SELECT 1 FROM ${table} WHERE name = CONVERT(binary(16), @name, 2))
 BEGIN
   BEGIN TRY
-    INSERT INTO {table} (name, holder, token, renewed, duration)
+    INSERT INTO ${table} (name, holder, token, renewed, duration)
     OUTPUT inserted.token INTO @granted
-    VALUES (CONVERT(binary(16), @name, 2), CAST(@holder AS uniqueidentifier), NEXT VALUE FOR {sequence}, SYSUTCDATETIME(), CAST(@duration AS int));
+    VALUES (CONVERT(binary(16), @name, 2), CAST(@holder AS uniqueidentifier), NEXT VALUE FOR ${sequence}, SYSUTCDATETIME(), CAST(@duration AS int));
   END TRY
   BEGIN CATCH
     IF ERROR_NUMBER() NOT IN (2601, 2627) THROW;
@@ -101,20 +137,34 @@ BEGIN
 END;
 SELECT CAST(token AS nvarchar(20)) AS token FROM @granted;`;
 
-const renewStatement = `UPDATE {table} SET renewed = SYSUTCDATETIME()
+const renewStatement = ({
+  table,
+}: Objects) => `UPDATE ${table} SET renewed = SYSUTCDATETIME()
 WHERE name = CONVERT(binary(16), @name, 2) AND holder = CAST(@holder AS uniqueidentifier);
 SELECT @@ROWCOUNT AS count;`;
 
-const releaseStatement = `UPDATE {table} SET holder = NULL
+const releaseStatement = ({
+  table,
+}: Objects) => `UPDATE ${table} SET holder = NULL
 WHERE name = CONVERT(binary(16), @name, 2) AND holder = CAST(@holder AS uniqueidentifier);
 SELECT @@ROWCOUNT AS count;`;
 
-const heldStatement = `SELECT CASE WHEN EXISTS (
-  SELECT 1 FROM {table}
+const heldStatement = ({ table }: Objects) => `SELECT CASE WHEN EXISTS (
+  SELECT 1 FROM ${table}
   WHERE name = CONVERT(binary(16), @name, 2)
     AND holder IS NOT NULL
     AND DATEADD(millisecond, duration, renewed) > SYSUTCDATETIME()
 ) THEN 1 ELSE 0 END AS held;`;
+
+/** The four statements of the store on the objects of its schema. */
+const statementsOn = (objects: Objects) => ({
+  grant: grantStatement(objects),
+  renew: renewStatement(objects),
+  release: releaseStatement(objects),
+  held: heldStatement(objects),
+});
+
+type Statements = ReturnType<typeof statementsOn>;
 
 /** Runs one statement; `sent` runs once the session is there, right before the statement goes to the server. */
 type Run = (
@@ -138,15 +188,57 @@ type Run = (
 export class SqlServerStore implements LockStore {
   readonly #turns = new InProcessTurns();
   readonly #options: SqlServerStoreOptions & { leaseDuration: number };
+  readonly #statements: Statements;
 
-  constructor(options: SqlServerStoreOptions) {
+  private constructor(
+    options: SqlServerStoreOptions & { leaseDuration: number },
+    schema: string,
+  ) {
+    this.#options = options;
+    this.#statements = statementsOn(objectsIn(schema));
+  }
+
+  /**
+   * Makes the lease table and the token sequence of the store in `schema`,
+   * and their ledger rows, or rebuilds a stale one and keeps its rows and its
+   * value, so a token never goes back. The host runs it before the first
+   * `open`, with a role that may create in the schema. Default schema:
+   * `'dbo'`.
+   */
+  static async install(
+    session: SchemaDriftSession,
+    options: { readonly schema?: string; readonly signal?: AbortSignal } = {},
+  ): Promise<void> {
+    await declaration(options.schema ?? 'dbo').apply(session, {
+      ...options,
+      rows: 'keep',
+    });
+  }
+
+  /**
+   * Checks on one session that `install` made the table and the sequence of
+   * the schema, and gives the store. Throws `SchemaDriftError` of
+   * `@zukhruf/schema-drift` when one is missing or stale, and runs no DDL. A
+   * `leaseDuration` that is not larger than two heartbeat intervals throws
+   * `RangeError` before the connect.
+   */
+  static async open(options: SqlServerStoreOptions): Promise<SqlServerStore> {
     const { heartbeatInterval, leaseDuration = 30_000 } = options;
     if (!(leaseDuration > 2 * heartbeatInterval)) {
       throw new RangeError(
         `leaseDuration (${leaseDuration} ms) must be larger than two heartbeat intervals (${2 * heartbeatInterval} ms), so a renewal has more than one interval to answer.`,
       );
     }
-    this.#options = { ...options, leaseDuration };
+    const schema = options.schema ?? 'dbo';
+    const session = await options.connect();
+    // A driver can emit `error` after the close, and an `error` with no listener stops the process.
+    session.on('error', () => {});
+    try {
+      await declaration(schema).check(checkedThrough(session), options);
+    } finally {
+      session.close();
+    }
+    return new SqlServerStore({ ...options, leaseDuration }, schema);
   }
 
   acquire(key: string, options?: AcquireOptions): Promise<LockHandle> {
@@ -167,7 +259,9 @@ export class SqlServerStore implements LockStore {
 
   /** Reads the row of `key`, and never takes the key. */
   async isHeld(key: string): Promise<boolean> {
-    const [row] = await this.#run(heldStatement, { name: leaseName(key) });
+    const [row] = await this.#run(this.#statements.held, {
+      name: leaseName(key),
+    });
     return row?.held === 1;
   }
 
@@ -177,7 +271,7 @@ export class SqlServerStore implements LockStore {
     signal: AbortSignal | undefined,
   ): Promise<LockHandle | undefined> {
     signal?.throwIfAborted();
-    const lease = new KeyLease(key, this.#run, this.#options);
+    const lease = new KeyLease(key, this.#run, this.#statements, this.#options);
     const granting = lease.grant();
     let token: FencingToken | undefined;
     try {
@@ -201,12 +295,7 @@ export class SqlServerStore implements LockStore {
     session.on('error', () => {});
     try {
       sent?.();
-      return await session.query(onObjects(Object.keys(parameters)), {
-        ...parameters,
-        statement,
-        table: this.#options.table,
-        sequence: this.#options.sequence,
-      });
+      return await session.query(statement, parameters);
     } finally {
       session.close();
     }
@@ -226,6 +315,7 @@ export function leaseName(key: string): string {
 class KeyLease {
   readonly #key: string;
   readonly #run: Run;
+  readonly #statements: Statements;
   readonly #heartbeatInterval: number;
   readonly #leaseDuration: number;
   readonly #clock: Clock;
@@ -239,6 +329,7 @@ class KeyLease {
   constructor(
     key: string,
     run: Run,
+    statements: Statements,
     {
       heartbeatInterval,
       leaseDuration,
@@ -247,6 +338,7 @@ class KeyLease {
   ) {
     this.#key = key;
     this.#run = run;
+    this.#statements = statements;
     this.#heartbeatInterval = heartbeatInterval;
     this.#leaseDuration = leaseDuration;
     this.#clock = clock;
@@ -257,7 +349,7 @@ class KeyLease {
   /** The token of a grant, or `undefined` when another holder has the key. */
   async grant(): Promise<FencingToken | undefined> {
     const [row] = await this.#run(
-      grantStatement,
+      this.#statements.grant,
       { ...this.#row, duration: String(this.#leaseDuration) },
       () => (this.#granted = this.#clock.performance.now()),
     );
@@ -316,7 +408,7 @@ class KeyLease {
         using limit = timeout(left, { clock });
         let sent = start;
         const [row] = await untilAborted(
-          this.#run(renewStatement, this.#row, () => {
+          this.#run(this.#statements.renew, this.#row, () => {
             sent = clock.performance.now();
           }),
           AbortSignal.any([done, limit.signal]),
@@ -343,7 +435,7 @@ class KeyLease {
     if (this.#done.signal.aborted) return;
     this.#done.abort();
     try {
-      const [row] = await this.#run(releaseStatement, this.#row);
+      const [row] = await this.#run(this.#statements.release, this.#row);
       if (row?.count !== 1) {
         throw new Error(
           `Another store took the key ${JSON.stringify(this.#key)} before the release.`,

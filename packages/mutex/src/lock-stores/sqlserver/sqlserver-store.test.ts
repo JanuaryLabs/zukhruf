@@ -1,16 +1,24 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import type { Clock } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
+import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { waitFor } from '@zukhruf/testing/async';
+import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import { LeaseLostError, type LockHandle } from '../../index.ts';
 import { uniqueKey } from '../../testing/contract/keys.ts';
-import { type Server, serverAt } from '../../testing/subjects/server.ts';
 import {
+  type Server,
+  serverAt,
+  serverFixture,
+} from '../../testing/subjects/server.ts';
+import {
+  installOn,
   sqlServerFixture,
   sqlServerSession,
   sqlServerStoreOn,
@@ -60,8 +68,8 @@ async function observe(
 async function takenOver(server: Server, signal: AbortSignal) {
   const clock = createClock();
   const key = uniqueKey();
-  const held = await storeOver(server, clock).acquire(key);
-  const taken = await storeOver(server).acquire(key, { signal });
+  const held = await (await storeOver(server, clock)).acquire(key);
+  const taken = await (await storeOver(server)).acquire(key, { signal });
   return { key, clock, held, taken };
 }
 
@@ -69,7 +77,7 @@ test('the tokens of later grants are larger, across stores', async () => {
   // Arrange
   await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
-  const stores = [storeOver(server), storeOver(server)];
+  const stores = await Promise.all([storeOver(server), storeOver(server)]);
   const tokens: bigint[] = [];
 
   // Act
@@ -88,8 +96,8 @@ test('a key is free for another store as soon as its release resolves', async ()
   // Arrange
   await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
-  const holder = storeOver(server);
-  const other = storeOver(server);
+  const holder = await storeOver(server);
+  const other = await storeOver(server);
   let busy = 0;
 
   // Act
@@ -114,47 +122,240 @@ test('two keys that differ only after 255 characters are two locks', async () =>
   await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
   const prefix = 'k'.repeat(255);
-  await using _ = await storeOver(server).acquire(`${prefix}:a`);
+  await using _ = await (await storeOver(server)).acquire(`${prefix}:a`);
 
   // Act
-  const other = await storeOver(server).tryAcquire(`${prefix}:b`);
+  const other = await (await storeOver(server)).tryAcquire(`${prefix}:b`);
 
   // Assert
   assert.ok(other, 'A key must not wait for another key');
   await other[Symbol.asyncDispose]();
 });
 
+/** The error of a connect that the test refuses: open got past its own checks. */
+const connected = new Error('open connected');
+
 const unconnected = {
-  connect: () => assert.fail('The constructor must not connect'),
-  table: 'dbo.mutex_leases',
-  sequence: 'dbo.mutex_tokens',
+  connect: () => Promise.reject(connected),
   clock: globalThis,
 };
 
-test('the store refuses a lease duration that is not larger than two heartbeat intervals', () => {
+test('open refuses a lease duration that is not larger than two heartbeat intervals, before it connects', async () => {
   // Arrange
   const options = { ...unconnected, heartbeatInterval: 500 };
 
   // Act
-  const atTwo = () => new SqlServerStore({ ...options, leaseDuration: 1_000 });
-  const aboveTwo = () =>
-    new SqlServerStore({ ...options, leaseDuration: 1_001 });
+  const atTwo = SqlServerStore.open({ ...options, leaseDuration: 1_000 });
+  const aboveTwo = SqlServerStore.open({ ...options, leaseDuration: 1_001 });
 
   // Assert: a renewal must have more than one interval to answer.
-  assert.throws(atTwo, RangeError);
-  assert.doesNotThrow(aboveTwo);
+  await assert.rejects(atTwo, RangeError);
+  await assert.rejects(aboveTwo, connected);
 });
 
-test('the default lease duration is 30 seconds', () => {
+test('the default lease duration is 30 seconds', async () => {
   // Arrange, Act
-  const atTwo = () =>
-    new SqlServerStore({ ...unconnected, heartbeatInterval: 15_000 });
-  const belowTwo = () =>
-    new SqlServerStore({ ...unconnected, heartbeatInterval: 14_999 });
+  const atTwo = SqlServerStore.open({
+    ...unconnected,
+    heartbeatInterval: 15_000,
+  });
+  const belowTwo = SqlServerStore.open({
+    ...unconnected,
+    heartbeatInterval: 14_999,
+  });
 
   // Assert
-  assert.throws(atTwo, RangeError);
-  assert.doesNotThrow(belowTwo);
+  await assert.rejects(atTwo, RangeError);
+  await assert.rejects(belowTwo, connected);
+});
+
+/** A new database where the host installed nothing. */
+const emptyFixture = async () =>
+  serverFixture(
+    await new SqlServer({ environment: process.env }).database(),
+    async () => {},
+  );
+
+/** The tables and the sequences of the database, as `<schema>.<name>`, in name order. */
+const objectsOf = async (server: Server) =>
+  (
+    await observe(
+      server,
+      "SELECT SCHEMA_NAME(schema_id) + N'.' + name AS name FROM sys.objects WHERE type IN ('U', 'SO') ORDER BY name",
+    )
+  ).map(({ name }) => String(name));
+
+/** Opens a store of the test in `schema`. */
+const openIn = (server: Server, schema?: string) =>
+  SqlServerStore.open({
+    connect: () => sqlServerSession(server),
+    ...(schema === undefined ? {} : { schema }),
+    heartbeatInterval,
+    leaseDuration,
+    clock: globalThis,
+  });
+
+test('open on a database where the host installed nothing throws SchemaDriftError that names the table and the sequence as missing, in order, and makes nothing', async () => {
+  // Arrange
+  await using fixture = await emptyFixture();
+  const server = serverAt(fixture.location);
+
+  // Act
+  const opening = openIn(server);
+
+  // Assert
+  await assert.rejects(opening, (error) => {
+    assert.ok(error instanceof SchemaDriftError);
+    assert.deepEqual(error.objects, [
+      { name: 'dbo.zukhruf_mutex_leases', kind: 'table', drift: 'missing' },
+      { name: 'dbo.zukhruf_mutex_tokens', kind: 'sequence', drift: 'missing' },
+    ]);
+    return true;
+  });
+  assert.deepEqual(await objectsOf(server), []);
+});
+
+test('open after the host dropped the sequence names only the sequence as missing', async () => {
+  // Arrange
+  await using fixture = await sqlServerFixture(process.env);
+  const server = serverAt(fixture.location);
+  await observe(server, 'DROP SEQUENCE dbo.zukhruf_mutex_tokens');
+
+  // Act
+  const opening = openIn(server);
+
+  // Assert
+  await assert.rejects(opening, (error) => {
+    assert.ok(error instanceof SchemaDriftError);
+    assert.deepEqual(error.objects, [
+      { name: 'dbo.zukhruf_mutex_tokens', kind: 'sequence', drift: 'missing' },
+    ]);
+    return true;
+  });
+});
+
+test('install over the table and the sequence that a host made by hand keeps the value of the sequence, so the next token is larger than every token that it gave', async () => {
+  // Arrange: the DDL that the store page told a host to run before #6875,
+  // and tokens 1 to 41 that the sequence gave. The objects have no ledger
+  // row, so they are stale.
+  await using fixture = await emptyFixture();
+  const server = serverAt(fixture.location);
+  await observe(
+    server,
+    `CREATE TABLE dbo.zukhruf_mutex_leases (name binary(16) NOT NULL PRIMARY KEY, holder uniqueidentifier NULL, token bigint NOT NULL, renewed datetime2 NOT NULL, duration int NOT NULL);
+     CREATE SEQUENCE dbo.zukhruf_mutex_tokens AS bigint START WITH 1 NO CACHE;`,
+  );
+  await observe(
+    server,
+    `DECLARE @first sql_variant;
+     EXEC sys.sp_sequence_get_range @sequence_name = N'dbo.zukhruf_mutex_tokens', @range_size = 41, @range_first_value = @first OUTPUT;`,
+  );
+  await assert.rejects(openIn(server), SchemaDriftError);
+
+  // Act
+  await installOn(server);
+  await using held = await (await openIn(server)).acquire('report:daily');
+
+  // Assert
+  assert.equal(held.token.value, 42n);
+});
+
+test('install with a schema makes the table, the sequence and the ledger in that schema, and open with that schema keeps its leases there', async () => {
+  // Arrange
+  await using fixture = await emptyFixture();
+  const server = serverAt(fixture.location);
+  await observe(server, 'CREATE SCHEMA locks');
+
+  // Act
+  await installOn(server, { schema: 'locks' });
+  const key = uniqueKey();
+  await using held = await (await openIn(server, 'locks')).acquire(key);
+
+  // Assert
+  assert.equal(held.token.value, 1n);
+  assert.deepEqual(await objectsOf(server), [
+    'locks.zukhruf_mutex_leases',
+    'locks.zukhruf_mutex_tokens',
+    'locks.zukhruf_schema_drift',
+  ]);
+  assert.deepEqual(
+    await observe(
+      server,
+      'SELECT CAST(token AS int) AS token FROM locks.zukhruf_mutex_leases WHERE name = CONVERT(binary(16), @name, 2)',
+      { name: leaseName(key) },
+    ),
+    [{ token: 1 }],
+  );
+});
+
+test('open gives its signal to the check, and closes the session whose query the signal stopped', async () => {
+  // Arrange: a session whose query answers only after the host stopped, as
+  // a slow server; the host stops while the first query runs.
+  const reason = new Error('the host stops');
+  const late = new Error('the query answered after the host stopped');
+  const cancel = new AbortController();
+  let closes = 0;
+  const session: SqlServerSession = {
+    query: () => {
+      cancel.abort(reason);
+      return new Promise((_, reject) => setTimeout(() => reject(late), 500));
+    },
+    on: () => undefined,
+    close: () => {
+      closes += 1;
+    },
+  };
+
+  // Act
+  const opening = SqlServerStore.open({
+    connect: async () => session,
+    heartbeatInterval,
+    leaseDuration,
+    clock: globalThis,
+    signal: cancel.signal,
+  });
+
+  // Assert
+  await assert.rejects(opening, (error) => error === reason);
+  assert.equal(closes, 1);
+});
+
+test('a user with SELECT, INSERT and UPDATE on the table, UPDATE on the sequence and SELECT on the ledger can open and acquire', async () => {
+  // Arrange: the owner installed the store; the user of the app may use it, and create nothing.
+  await using fixture = await sqlServerFixture(process.env);
+  const server = serverAt(fixture.location);
+  const login = `mutex_app_${randomUUID().replaceAll('-', '')}`;
+  const password = `A1!${randomUUID()}`;
+  await observe(
+    server,
+    `CREATE LOGIN ${login} WITH PASSWORD = '${password}', CHECK_POLICY = OFF;
+     CREATE USER ${login} FOR LOGIN ${login};
+     GRANT SELECT, INSERT, UPDATE ON OBJECT::dbo.zukhruf_mutex_leases TO ${login};
+     GRANT UPDATE ON OBJECT::dbo.zukhruf_mutex_tokens TO ${login};
+     GRANT SELECT ON OBJECT::dbo.zukhruf_schema_drift TO ${login};`,
+  );
+  try {
+    // Act
+    const store = await openIn({ ...server, user: login, password });
+    const token = await (async () => {
+      await using held = await store.acquire('report:daily');
+      return held.token.value;
+    })();
+
+    // Assert
+    assert.equal(token, 1n);
+  } finally {
+    // A login belongs to the server, not to the database of the test.
+    await observe(
+      server,
+      `DECLARE @kill nvarchar(max) = N'';
+       SELECT @kill += N'KILL ' + CAST(session_id AS nvarchar(10)) + N';' FROM sys.dm_exec_sessions WHERE login_name = @login;
+       EXEC (@kill);
+       DROP USER ${login};
+       DROP LOGIN ${login};`,
+      { login },
+    );
+  }
 });
 
 test('a holder that stops renewing loses its key to a waiter leaseDuration after its last renewal, on the clock of the server', async (t) => {
@@ -162,23 +363,25 @@ test('a holder that stops renewing loses its key to a waiter leaseDuration after
   await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
   const key = uniqueKey();
-  const held = await storeOver(server, createClock()).acquire(key);
+  const held = await (await storeOver(server, createClock())).acquire(key);
   const [before] = await observe(
     server,
-    `SELECT CONVERT(nvarchar(27), renewed, 121) AS renewed FROM dbo.mutex_leases WHERE name = CONVERT(binary(16), @name, 2)`,
+    `SELECT CONVERT(nvarchar(27), renewed, 121) AS renewed FROM dbo.zukhruf_mutex_leases WHERE name = CONVERT(binary(16), @name, 2)`,
     { name: leaseName(key) },
   );
   assert.ok(typeof before?.renewed === 'string');
 
   // Act
-  await using _taken = await storeOver(server).acquire(key, {
+  await using _taken = await (
+    await storeOver(server)
+  ).acquire(key, {
     signal: t.signal,
   });
 
   // Assert: the server counts the wait from the last renewal of the holder.
   const [after] = await observe(
     server,
-    `SELECT DATEDIFF(millisecond, CAST(@before AS datetime2), renewed) AS waited FROM dbo.mutex_leases WHERE name = CONVERT(binary(16), @name, 2)`,
+    `SELECT DATEDIFF(millisecond, CAST(@before AS datetime2), renewed) AS waited FROM dbo.zukhruf_mutex_leases WHERE name = CONVERT(binary(16), @name, 2)`,
     { name: leaseName(key), before: before.renewed },
   );
   assert.ok(
@@ -219,7 +422,7 @@ test('the release of a holder whose key another store took leaves the key with t
   await held[Symbol.asyncDispose]();
 
   // Assert
-  const third = await storeOver(server).tryAcquire(key);
+  const third = await (await storeOver(server)).tryAcquire(key);
   await using _third = third;
   assert.equal(
     third,
@@ -247,7 +450,9 @@ void test.each(isolations, ({ snapshot, isolation }) =>
     await using fixture = await sqlServerFixture(process.env);
     const server = serverAt(fixture.location);
     if (snapshot) await readCommittedSnapshot(server);
-    const stores = Array.from({ length: 8 }, () => storeOver(server));
+    const stores = await Promise.all(
+      Array.from({ length: 8 }, () => storeOver(server)),
+    );
     const holders: number[] = [];
 
     // Act: on a loaded machine a holder can lose its lease before the last
@@ -285,7 +490,9 @@ void test.each(isolations, ({ snapshot, isolation }) =>
     await using fixture = await sqlServerFixture(process.env);
     const server = serverAt(fixture.location);
     if (snapshot) await readCommittedSnapshot(server);
-    const stores = Array.from({ length: 8 }, () => storeOver(server));
+    const stores = await Promise.all(
+      Array.from({ length: 8 }, () => storeOver(server)),
+    );
     const holders: number[] = [];
 
     // Act: on a loaded machine a holder can lose its lease before the last
@@ -293,7 +500,7 @@ void test.each(isolations, ({ snapshot, isolation }) =>
     // counts the holders whose lease runs when a grant comes (#6791).
     for (let round = 0; round < 20; round++) {
       const key = uniqueKey();
-      const first = await storeOver(server).acquire(key);
+      const first = await (await storeOver(server)).acquire(key);
       await first[Symbol.asyncDispose]();
       const handles: LockHandle[] = [];
       let most = 0;
@@ -333,9 +540,9 @@ test('a holder whose first session comes later than two heartbeat intervals keep
     };
     const interval = 500;
     let connects = 0;
-    const store = sqlServerStoreOn(
+    const store = await sqlServerStoreOn(
       async () => {
-        if (connects++ === 0) await delay(3 * interval);
+        if (connects++ === 1) await delay(3 * interval);
         return pooled;
       },
       {
@@ -370,9 +577,9 @@ test('a holder whose renewals take longer than one heartbeat interval keeps its 
     };
     const interval = 500;
     let connects = 0;
-    const store = sqlServerStoreOn(
+    const store = await sqlServerStoreOn(
       async () => {
-        if (connects++ > 0) await delay(1.5 * interval);
+        if (connects++ > 1) await delay(1.5 * interval);
         return pooled;
       },
       {
@@ -400,7 +607,7 @@ test('a holder whose heartbeat wakes after its lease ended sends no renewal, and
   const server = serverAt(fixture.location);
   const clock = createClock();
   let connects = 0;
-  const store = sqlServerStoreOn(
+  const store = await sqlServerStoreOn(
     () => {
       connects += 1;
       return sqlServerSession(server);

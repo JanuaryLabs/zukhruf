@@ -22,7 +22,7 @@ const url = new URL(import.meta.url);
 export const subject: Subject<ThreadHost> = {
   name: 'ThreadStore',
   fixture: inMemory,
-  open: () => ({
+  open: async () => ({
     store: new ThreadLockCoordinator(),
     async [Symbol.asyncDispose]() {},
   }),

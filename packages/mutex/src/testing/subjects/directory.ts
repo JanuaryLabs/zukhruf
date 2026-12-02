@@ -47,7 +47,7 @@ export function sharedByDirectory<S extends LockStore>(
   const subject: Subject<Host<S>> = {
     name,
     fixture: directoryFixture,
-    open,
+    open: async (directory) => open(directory),
     process: { module, admit() {} },
     ...latency,
   };

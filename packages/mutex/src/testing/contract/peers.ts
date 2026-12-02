@@ -5,7 +5,7 @@ import type { Host, SharedByThreads, StoreModule } from './subject.ts';
 
 /** Source of an expression, for an async context, that builds the store of `module` over `location`. */
 export const storeIn = (module: StoreModule, location: string) =>
-  `(await import(${JSON.stringify(module.url.href)}))[${JSON.stringify(module.export)}](${JSON.stringify(location)})`;
+  `(await (await import(${JSON.stringify(module.url.href)}))[${JSON.stringify(module.export)}](${JSON.stringify(location)}))`;
 
 /**
  * Worker source that builds the store of `module` over `location`, then runs

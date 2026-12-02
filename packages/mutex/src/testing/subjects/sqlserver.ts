@@ -3,6 +3,7 @@ import { Connection, Request, TYPES } from 'tedious';
 import type { Clock } from '@zukhruf/async';
 import { Proxy, Timeout } from '@zukhruf/chaos';
 import { Server as NetServer, TcpEndpoint } from '@zukhruf/net';
+import type { SqlServerSession as SchemaDriftSession } from '@zukhruf/schema-drift/sqlserver';
 import type { DatabaseOptions } from '@zukhruf/testing/postgres';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
@@ -27,10 +28,37 @@ interface Column {
   value: unknown;
 }
 
+/** Runs one batch on `connection`: a number parameter is an `int`, any other an `nvarchar`. */
+function batch(
+  connection: Connection,
+  text: string,
+  parameters: Readonly<Record<string, unknown>>,
+) {
+  return new Promise<Record<string, unknown>[]>((resolve, reject) => {
+    const rows: Record<string, unknown>[] = [];
+    const request = new Request(text, (error) =>
+      error ? reject(error) : resolve(rows),
+    );
+    for (const [name, value] of Object.entries(parameters)) {
+      if (typeof value === 'number')
+        request.addParameter(name, TYPES.Int, value);
+      else request.addParameter(name, TYPES.NVarChar, value);
+    }
+    request.on('row', (columns: Column[]) =>
+      rows.push(
+        Object.fromEntries(
+          columns.map((column) => [column.metadata.colName, column.value]),
+        ),
+      ),
+    );
+    connection.execSql(request);
+  });
+}
+
 /** The caller's wrapper that the SqlServerStore page shows: one tedious connection is one session. */
 export async function sqlServerSession(
   server: Server,
-): Promise<SqlServerSession> {
+): Promise<Connection & SqlServerSession> {
   const connection = new Connection({
     server: server.host,
     authentication: {
@@ -51,46 +79,64 @@ export async function sqlServerSession(
   // A connection already has `on` and `close`, so the session only adds `query`.
   return Object.assign(connection, {
     query: (text: string, parameters: Record<string, string>) =>
-      new Promise<Record<string, unknown>[]>((resolve, reject) => {
-        const rows: Record<string, unknown>[] = [];
-        const request = new Request(text, (error) =>
-          error ? reject(error) : resolve(rows),
-        );
-        for (const [name, value] of Object.entries(parameters)) {
-          request.addParameter(name, TYPES.NVarChar, value);
-        }
-        request.on('row', (columns: Column[]) =>
-          rows.push(
-            Object.fromEntries(
-              columns.map((column) => [column.metadata.colName, column.value]),
-            ),
-          ),
-        );
-        connection.execSql(request);
-      }),
+      batch(connection, text, parameters),
   });
 }
 
-/** A new database with the lease table and the token sequence that the app creates before it starts. */
+/**
+ * The session of schema-drift that a host writes over one tedious connection
+ * for `SqlServerStore.install`. Its transaction is T-SQL on the connection;
+ * apply runs with XACT_ABORT on, so after an error the server may have rolled
+ * it back already.
+ */
+export function installSession(connection: Connection): SchemaDriftSession {
+  // A transaction statement runs as a batch of its own: execSql sends each
+  // request through sp_executesql, which refuses a batch that leaves a
+  // transaction open.
+  const control = (text: string) =>
+    new Promise<void>((resolve, reject) =>
+      connection.execSqlBatch(
+        new Request(text, (error) => (error ? reject(error) : resolve())),
+      ),
+    );
+  const session: SchemaDriftSession = {
+    query: (text, parameters) => batch(connection, text, parameters),
+    transaction: async (work) => {
+      await control('BEGIN TRANSACTION');
+      try {
+        await work(session);
+        await control('COMMIT TRANSACTION');
+      } catch (error) {
+        await control('IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION');
+        throw error;
+      }
+    },
+  };
+  return session;
+}
+
+/** Runs `SqlServerStore.install` on `server`, as the host does before it starts. */
+export async function installOn(
+  server: Server,
+  options?: { schema?: string },
+): Promise<void> {
+  const connection = await sqlServerSession(server);
+  try {
+    await SqlServerStore.install(installSession(connection), options);
+  } finally {
+    connection.close();
+  }
+}
+
+/** A new database where the host installed the store. */
 export async function sqlServerFixture(
   environment: DatabaseOptions['environment'],
 ): Promise<Fixture> {
   const database = await new SqlServer({ environment }).database();
-  return serverFixture(database, async () => {
-    const owner = await sqlServerSession(database);
-    try {
-      await owner.query(
-        `CREATE TABLE dbo.mutex_leases (name binary(16) NOT NULL PRIMARY KEY, holder uniqueidentifier NULL, token bigint NOT NULL, renewed datetime2 NOT NULL, duration int NOT NULL);
-         CREATE SEQUENCE dbo.mutex_tokens AS bigint START WITH 1 NO CACHE;`,
-        {},
-      );
-    } finally {
-      owner.close();
-    }
-  });
+  return serverFixture(database, () => installOn(database));
 }
 
-/** A store over `connect` with the table and the sequence of the fixture. */
+/** A store over `connect` in the schema of the fixture. */
 export const sqlServerStoreOn = (
   connect: () => Promise<SqlServerSession>,
   options: {
@@ -98,13 +144,7 @@ export const sqlServerStoreOn = (
     leaseDuration?: number;
     clock: Clock;
   },
-) =>
-  new SqlServerStore({
-    connect,
-    table: 'dbo.mutex_leases',
-    sequence: 'dbo.mutex_tokens',
-    ...options,
-  });
+) => SqlServerStore.open({ connect, ...options });
 
 type Connected = Awaited<ReturnType<typeof sqlServerSession>>;
 
@@ -185,18 +225,24 @@ function sessionsOf(server: Server) {
  * The store over sessions of its own. A waiter tries each 500 ms, and the key
  * of a killed holder is free 2 s after its last renewal.
  */
-const pooledStore = (location: string) => {
+async function pooledStore(location: string) {
   const sessions = sessionsOf(serverAt(location));
-  const store = sqlServerStoreOn(() => sessions.connect(), {
-    heartbeatInterval: 500,
-    leaseDuration: 2_000,
-    clock: globalThis,
-  });
-  return { store, close: () => sessions.close() };
-};
+  try {
+    const store = await sqlServerStoreOn(() => sessions.connect(), {
+      heartbeatInterval: 500,
+      leaseDuration: 2_000,
+      clock: globalThis,
+    });
+    return { store, close: () => sessions.close() };
+  } catch (error) {
+    sessions.close();
+    throw error;
+  }
+}
 
 /** The store of a child process or a worker thread: its idle sessions close after 1 s, or with the process. */
-export const sqlServerStore = (location: string) => pooledStore(location).store;
+export const sqlServerStore = async (location: string) =>
+  (await pooledStore(location)).store;
 
 /** The store of a child process or a worker thread over `location`. */
 export const openInProcess = sqlServerStore;
@@ -209,8 +255,8 @@ const module: StoreModule = {
 export const subject: Subject<Host> = {
   name: 'SqlServerStore',
   fixture: sqlServerFixture,
-  open: (location) => {
-    const { store, close } = pooledStore(location);
+  open: async (location) => {
+    const { store, close } = await pooledStore(location);
     return {
       store,
       async [Symbol.asyncDispose]() {
@@ -240,7 +286,7 @@ export const partitionable: Partitionable = {
     stack.use(proxy);
     stack.use(hop);
     return {
-      store: sqlServerStoreOn(
+      store: await sqlServerStoreOn(
         () =>
           sqlServerSession({
             ...server,

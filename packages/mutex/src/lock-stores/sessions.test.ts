@@ -138,7 +138,7 @@ function sessions<H extends Host>(
         fixture.location,
         3000,
       );
-      await using other = store.open(fixture.location);
+      await using other = await store.open(fixture.location);
       const key = uniqueKey();
       const handle = await reconnecting.store.acquire(key);
       await using taken = new AsyncDisposableStack();
@@ -182,9 +182,9 @@ function sessions<H extends Host>(
     test('a cancelled waiter that the server grants later gives the key to the next waiter', async (t) => {
       // Arrange: a holder, and a waiter in another store that cancels while the server keeps its place in the queue.
       await using fixture = await store.fixture(process.env);
-      await using holderHost = store.open(fixture.location);
-      await using waiterHost = store.open(fixture.location);
-      await using nextHost = store.open(fixture.location);
+      await using holderHost = await store.open(fixture.location);
+      await using waiterHost = await store.open(fixture.location);
+      await using nextHost = await store.open(fixture.location);
       const key = uniqueKey();
       const holder = await hold(new Mutex(holderHost.store), key);
       const cancel = new AbortController();
@@ -215,8 +215,8 @@ function sessions<H extends Host>(
     test('a cancelled acquire rejects with the reason of its signal', async (t) => {
       // Arrange: another store holds the key, and a waiter waits for it on the server.
       await using fixture = await store.fixture(process.env);
-      await using holderHost = store.open(fixture.location);
-      await using waiterHost = store.open(fixture.location);
+      await using holderHost = await store.open(fixture.location);
+      await using waiterHost = await store.open(fixture.location);
       const key = uniqueKey();
       const holder = await hold(new Mutex(holderHost.store), key);
       try {
@@ -255,8 +255,8 @@ function pools<H extends Host>(
     test('the next acquire after a cancel gets the only session of the pool', async (t) => {
       // Arrange: another store holds the key, and the waiter's only session waits for it.
       await using fixture = await store.fixture(process.env);
-      await using holderHost = store.open(fixture.location);
-      await using waiterPool = control.pooled(fixture.location, 1);
+      await using holderHost = await store.open(fixture.location);
+      await using waiterPool = await control.pooled(fixture.location, 1);
       const key = uniqueKey();
       const holder = await hold(new Mutex(holderHost.store), key);
       const waiter = new Mutex(waiterPool.store);
@@ -291,7 +291,7 @@ function pools<H extends Host>(
     test('a released key leaves no lock on the session that goes back to the pool', async () => {
       // Arrange: a pool of one session.
       await using fixture = await store.fixture(process.env);
-      await using pooled = control.pooled(fixture.location, 1);
+      await using pooled = await control.pooled(fixture.location, 1);
       const lease = await pooled.store.acquire(uniqueKey());
 
       // Act

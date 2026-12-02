@@ -93,7 +93,7 @@ const module: StoreModule = {
 export const subject: Subject<Host> = {
   name: 'MariadbStore',
   fixture: mariadbFixture,
-  open: (location) => {
+  open: async (location) => {
     const host = mariadbPool(mariadbPoolConfig(location, false));
     return {
       store: mariadbStore(host.pool),
@@ -254,7 +254,7 @@ export const sessionControl: SessionControl = {
 };
 
 export const poolControl: PoolControl = {
-  pooled(location, size) {
+  async pooled(location, size) {
     const host = mariadbPool({ ...serverAt(location), connectionLimit: size });
     return {
       store: storeOn(() => host.pool.getConnection(), 200, globalThis),

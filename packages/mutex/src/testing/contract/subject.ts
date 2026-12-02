@@ -20,7 +20,7 @@ export interface Host<S extends LockStore = LockStore> extends AsyncDisposable {
 /** A module that a new process or thread imports to build its store. */
 export interface StoreModule {
   readonly url: URL;
-  /** The name of an export `(location: string) => LockStore`. */
+  /** The name of an export `(location: string) => LockStore | Promise<LockStore>`. */
   readonly export: string;
 }
 
@@ -38,7 +38,7 @@ export interface Subject<H extends Host = Host> {
   /** Makes a new fixture; a server-backed one finds its Docker engine through `environment`. */
   fixture(environment: NodeJS.ProcessEnv): Promise<Fixture>;
   /** Opens a store over `location`. */
-  open(location: string): H;
+  open(location: string): Promise<H>;
   readonly process: ProcessSide<H>;
   /** Milliseconds: the usual time of one grant. It sizes a window in which a wrong grant would show; it is never a time limit. */
   readonly grantLatency: number;
@@ -160,5 +160,5 @@ export interface Pooled extends AsyncDisposable {
 /** A session lock store whose sessions go back to a pool after a release. */
 export interface PoolControl {
   /** A store over a pool of at most `size` sessions to the database at `location`. */
-  pooled(location: string, size: number): Pooled;
+  pooled(location: string, size: number): Promise<Pooled>;
 }

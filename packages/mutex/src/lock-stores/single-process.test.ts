@@ -39,7 +39,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
     test('a failed operation rejects its caller and then allows a waiting operation to run', async (t) => {
       // Arrange: the first operation holds the product until it encounters a storage failure.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const failure = new Error('Storage unavailable');
       const failFirst = Promise.withResolvers<void>();
@@ -101,7 +101,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
       // Arrange: isolate process-level rejection handling from the test runner.
       // All mutex operations still happen inside ONE process and ONE Mutex instance.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
 
       // Act: the application catches a failure, then processes another request later.
       await using application = await new NodeCommand(
@@ -154,7 +154,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
     test('requests for the same product wait until the current operation finishes', async (t) => {
       // Arrange: hold the first operation open until the test releases it.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const finishFirst = Promise.withResolvers<void>();
       const firstStarted = new Latch();
@@ -210,7 +210,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
     test('three overlapping requests for one product all finish without overlapping callbacks', async (t) => {
       // Arrange: whichever callback enters first stays active while the other requests queue.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const finishFirst = Promise.withResolvers<void>();
       let entered = 0;
@@ -280,7 +280,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
     test('a blocked product does not prevent another product from being processed', async (t) => {
       // Arrange: keep product 42 busy before product 99 is requested.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const finishFirst = Promise.withResolvers<void>();
       const firstStarted = new Latch();
@@ -327,7 +327,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
     test('an out-of-stock result does not prevent a later reservation for the same product', async () => {
       // Arrange: initially there is nothing to reserve.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       let stock = 0;
 
@@ -372,7 +372,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
         test(`resource name ${label(key)} supports ordinary mutex operations`, async (t) => {
           // Arrange: resource names may come directly from user-supplied names or slugs.
           await using fixture = await store.fixture(process.env);
-          await using host = store.open(fixture.location);
+          await using host = await store.open(fixture.location);
           const mutex = new Mutex(host.store);
           const finishFirst = Promise.withResolvers<void>();
           const firstStarted = new Latch();
@@ -431,7 +431,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
         test(`resource names ${label(held)} and ${label(other)} are separate locks`, async (t) => {
           // Arrange: one caller holds the first name.
           await using fixture = await store.fixture(process.env);
-          await using host = store.open(fixture.location);
+          await using host = await store.open(fixture.location);
           const mutex = new Mutex(host.store);
           const finishHolder = Promise.withResolvers<void>();
           const holding = new Latch();
@@ -467,7 +467,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
     test('resource names that differ only in letter case are separate locks', async (t) => {
       // Arrange: one caller holds 'Sync'.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const finishHolder = Promise.withResolvers<void>();
       const holding = new Latch();
@@ -507,7 +507,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
       // Arrange: this app and its inventory belong only to this test.
       await using fixture = await store.fixture(process.env);
       const app = new Hono();
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       let stock = 1;
 
@@ -565,7 +565,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
     test('concurrent requests receive fencing tokens that grow in the order the lock was granted', async () => {
       // Arrange: a burst of requests competes for one key.
       await using fixture = await store.fixture(process.env);
-      await using host = store.open(fixture.location);
+      await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const grantedTokens: FencingToken[] = [];
 

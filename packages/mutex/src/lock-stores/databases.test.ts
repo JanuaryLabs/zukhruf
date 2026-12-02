@@ -20,8 +20,8 @@ describe('Databases', () => {
         // Arrange: two databases on one server, and a holder of the key in the first.
         await using first = await store.fixture(process.env);
         await using second = await store.fixture(process.env);
-        await using firstHost = store.open(first.location);
-        await using secondHost = store.open(second.location);
+        await using firstHost = await store.open(first.location);
+        await using secondHost = await store.open(second.location);
         const key = uniqueKey();
         const holder = await hold(new Mutex(firstHost.store), key);
         try {

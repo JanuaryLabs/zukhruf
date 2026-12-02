@@ -117,8 +117,12 @@ A connection to the server of a network lock store. The server keeps the lock of
 _Avoid_: Connection pool, client
 
 **Lease row**:
-The row of a key in the table of `SqlServerStore`: the holder ID of the grant, the fencing token, the server's time of the last renewal, and the lease duration. The lease ends when the lease duration passed since the last renewal, on the server's clock, and another store can then take the key. See [ADR 0035](docs/adr/0035-a-sql-server-key-is-a-lease-that-ends-unless-its-holder-renews-it.md).
+The row of a key in the table `zukhruf_mutex_leases` of `SqlServerStore`: the holder ID of the grant, the fencing token, the server's time of the last renewal, and the lease duration. The lease ends when the lease duration passed since the last renewal, on the server's clock, and another store can then take the key. See [ADR 0035](docs/adr/0035-a-sql-server-key-is-a-lease-that-ends-unless-its-holder-renews-it.md).
 _Avoid_: Lock row, application lock
+
+**Install** (ADR 0043):
+The host's one step that makes the objects of a database lock store in a schema, before the first open: `PostgresStore.install` makes `zukhruf_mutex_tokens`, and `SqlServerStore.install` makes `zukhruf_mutex_leases` and `zukhruf_mutex_tokens`, with their rows in the ledger of `@zukhruf/schema-drift`. It keeps the rows and the value of the sequence, so a token never goes back. The store's open only checks the objects, and throws `SchemaDriftError` when one is missing or stale.
+_Avoid_: Migrate, create, set up
 
 **Lease duration**:
 The longest silence that the others accept from a holder or a process before it loses what it holds. For `SqlServerStore`, the time since the last renewal of a lease row, on the server's clock; the holder counts it from the send of that renewal, which is earlier, so the holder stops first. For `SocketStore`, the silence after which a follower ends a leader, or a new leader ends the recovery of a session (ADR 0033).
