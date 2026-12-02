@@ -101,7 +101,7 @@ The most passages that a call gives. The default is 10 (Haystack `top_k`, Mastra
 _Avoid_: Limit, k, size, top, n
 
 **Signal**:
-The optional `AbortSignal` of a call, named `signal` as in `fetch` and Node, on every async port: `retrieve`, `retrieveMany`, `postprocess`, the store's `get` and `neighbours`, and the session's `query`. Each implementation passes it to every async call it makes, and an aborted call rejects with its reason. A composite rejects at once, whatever its parts do. The AI SDK's `abortSignal` is the same signal at the model's boundary ([ADR 0017](./docs/adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md)).
+The optional `AbortSignal` of a call, named `signal` as in `fetch` and Node, on every async port: `retrieve`, `retrieveMany`, `postprocess`, the store's `get` and `neighbours`, and the session's `query`. Each implementation passes it to every async call it makes, and an aborted call rejects with its reason. A composite that runs its parts at once rejects when every part has settled ([ADR 0029](./docs/adr/0029-a-fan-out-rejects-only-when-every-search-has-settled.md)); a composite over one part rejects at once, whatever the part does. The AI SDK's `abortSignal` is the same signal at the model's boundary ([ADR 0017](./docs/adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md)).
 _Avoid_: abortSignal (outside a model call), cancellation token, ctx
 
 **Filter**:

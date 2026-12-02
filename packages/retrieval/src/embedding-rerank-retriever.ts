@@ -1,10 +1,9 @@
 import { type EmbeddingModel, embed, embedMany } from 'ai';
 
-import { untilAborted } from '@zukhruf/async';
+import { ErrGroup, untilAborted } from '@zukhruf/async';
 import { Vector, cosineSimilarity } from '@zukhruf/vectors';
 
 import { positiveInteger } from './count.ts';
-import { fanOut } from './fan-out.ts';
 import type { Passage } from './passage.ts';
 import { type QueryType, needOf, wordedNeed } from './query-bundle.ts';
 import { RankWindow } from './rank-window.ts';
@@ -44,8 +43,11 @@ import type { Rescored } from './scored-passage.ts';
  * is not finite, as from a zero vector, is a `TypeError` that names the
  * query or the passage. An empty list makes no model call. The failures of the
  * retriever pass up unchanged (ADR 0014). The retriever and the model get
- * the signal of the call; when it aborts, the call rejects at once with its
- * reason, whatever they do (ADR 0017).
+ * the signal of the call. When it aborts while the retriever runs, the call
+ * rejects at once with its reason, whatever the retriever does (ADR 0017).
+ * When a call of the model fails, or the signal aborts while the model runs,
+ * the other call's signal aborts, and the call rejects with the failure or
+ * the reason once both calls have settled (ADR 0029).
  */
 export class EmbeddingRerankRetriever<
   in Q extends QueryType = QueryType,
@@ -119,7 +121,7 @@ export class EmbeddingRerankRetriever<
     includeVectors: boolean,
   ): Promise<RetrievalResult<P, Rescored<I>>> {
     // The retriever may ignore its signal: the caller's abort rejects at
-    // once, and fanOut covers the model calls.
+    // once. The model calls run in an ErrGroup.
     const { passages, failures } = await untilAborted(
       this.#retriever.retrieve(query, options),
       options.signal,
@@ -133,20 +135,24 @@ export class EmbeddingRerankRetriever<
     // vector of each passage; embed always gives one vector, and an empty
     // one would fail the check of the query's vector below.
     const [embedding = [], ...embeddings] = (
-      await fanOut(options.signal, [
-        async (abortSignal) => [
-          (await embed({ model: this.#model, value: need, abortSignal }))
-            .embedding,
+      await ErrGroup.map(
+        [
+          async (abortSignal: AbortSignal) => [
+            (await embed({ model: this.#model, value: need, abortSignal }))
+              .embedding,
+          ],
+          async (abortSignal: AbortSignal) =>
+            (
+              await embedMany({
+                model: this.#model,
+                values: passages.map(({ passage }) => passage.text),
+                abortSignal,
+              })
+            ).embeddings,
         ],
-        async (abortSignal) =>
-          (
-            await embedMany({
-              model: this.#model,
-              values: passages.map(({ passage }) => passage.text),
-              abortSignal,
-            })
-          ).embeddings,
-      ])
+        { limit: Infinity, signal: options.signal },
+        async (call, signal) => await call(signal),
+      )
     ).flat(1);
     const queryVector = Vector.from(embedding);
     // A zero vector has no cosine similarity, even with itself.

@@ -1,4 +1,5 @@
-import { fanOut } from './fan-out.ts';
+import { ErrGroup } from '@zukhruf/async';
+
 import { fusePassages } from './fuse-passages.ts';
 import { checkWeights } from './fuse.ts';
 import type { Fusion, RankedDoc } from './fusion.ts';
@@ -92,10 +93,12 @@ type Answered<P extends Passage, I extends RankedPassage<P>, F> = {
  * by path, `name:inner`. When no retriever answered, the call throws
  * `NoRetrieverAnsweredError`. Any other error aborts the signal of every
  * other retriever, with the error as the reason, and the call rejects with
- * it. A caller that aborted before the call starts no retriever, and a
- * `topK` of 0 gives no passages and starts none (ADR 0023). When the
- * caller aborts, the call rejects at once with the signal's reason, whatever
- * the retrievers do.
+ * it once every retriever has settled. A caller that aborted before the call
+ * starts no retriever, and a `topK` of 0 gives no passages and starts none
+ * (ADR 0023). When the caller aborts, the signal of every retriever aborts
+ * with its reason, and the call rejects with that reason once every
+ * retriever has settled (ADR 0029). A retriever that ignores its signal
+ * keeps the call pending until it settles.
  */
 export class FusionRetriever<
   in Q extends QueryType = QueryType,
@@ -186,27 +189,25 @@ export class FusionRetriever<
     caller?.throwIfAborted();
     if (call === undefined) return { passages: [], failures: new Map() };
     const { topK, window } = call;
-    // A bug aborts the siblings (fanOut); an unavailable retriever does not.
-    const answers = await fanOut(
-      caller,
-      this.#retrievers.map(
-        ([name, retriever, weight]) =>
-          async (signal: AbortSignal): Promise<Answer<P, I, F>> => {
-            try {
-              const result = await retriever.retrieve(query, {
-                ...options,
-                topK: window,
-                signal,
-              });
-              return { name, weight, result };
-            } catch (error) {
-              if (error instanceof RetrieverUnavailableError) {
-                return { name, weight, error };
-              }
-              throw error;
-            }
-          },
-      ),
+    // A bug aborts the siblings; an unavailable retriever does not.
+    const answers = await ErrGroup.map(
+      this.#retrievers,
+      { limit: Infinity, signal: caller },
+      async ([name, retriever, weight], signal): Promise<Answer<P, I, F>> => {
+        try {
+          const result = await retriever.retrieve(query, {
+            ...options,
+            topK: window,
+            signal,
+          });
+          return { name, weight, result };
+        } catch (error) {
+          if (error instanceof RetrieverUnavailableError) {
+            return { name, weight, error };
+          }
+          throw error;
+        }
+      },
     );
     const failures = new Map<string, RetrieverUnavailableError>();
     const answered: Answered<P, I, F>[] = [];

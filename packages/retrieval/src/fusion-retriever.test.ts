@@ -50,7 +50,7 @@ import {
   RecordingRetriever,
 } from './testing/recording-retriever.ts';
 import { scores } from './testing/scores.ts';
-import { settledThisTurn } from './testing/settled-this-turn.ts';
+import { stopsWhenReleased } from './testing/stops-when-released.ts';
 
 type Row = {
   readonly id: string;
@@ -134,20 +134,6 @@ const retrievers = (
 const unavailable = (error: RetrieverUnavailableError): Retriever => ({
   retrieve: () => Promise.reject(error),
 });
-
-// A retriever that is still searching: it records the signal it gets and
-// never settles, so only the fusion can settle the call.
-class SignalRecordingRetriever implements Retriever {
-  readonly signals: (AbortSignal | undefined)[] = [];
-
-  retrieve = (
-    _query: QueryType,
-    options: RetrieveOptions = {},
-  ): Promise<RetrievalResult> => {
-    this.signals.push(options.signal);
-    return new Promise(() => {});
-  };
-}
 
 test('a FusionRetriever refuses a record of no retriever and a name that holds the path separator ":", by type for a literal record and at construction for a record typed by string', () => {
   // Arrange
@@ -376,53 +362,102 @@ test('when no retriever answered, the call throws NoRetrieverAnsweredError, a Re
   assert.deepEqual(error.cause.errors, [pubmed, web]);
 });
 
-test('an error that is no RetrieverUnavailableError is a bug: it aborts the signal of every other retriever, with the bug as the reason, and the call rejects with it at once (#5588)', async () => {
-  // Arrange: the sibling never settles.
+test('an error that is no RetrieverUnavailableError is a bug: it aborts the signal of every other retriever, with the bug as the reason, and the call waits until they have stopped, then rejects with the bug (#5588, #6960)', async () => {
+  // Arrange: the sibling honours its signal, but stops only when released.
   const bug = new TypeError(
     "Cannot read properties of undefined (reading 'id')",
   );
-  const sibling = new SignalRecordingRetriever();
+  const events: string[] = [];
+  const release = Promise.withResolvers<void>();
+  const signals: (AbortSignal | undefined)[] = [];
   const retriever = new FusionRetriever({
     retrievers: {
-      slow: { retriever: sibling },
+      slow: {
+        retriever: {
+          retrieve: (_query, options = {}) => {
+            signals.push(options.signal);
+            return stopsWhenReleased(options.signal, release.promise, () =>
+              events.push('sibling stopped'),
+            );
+          },
+        },
+      },
       buggy: { retriever: { retrieve: () => Promise.reject(bug) } },
     },
   });
 
   // Act
-  const outcome = await settledThisTurn(retriever.retrieve('rotate key'));
+  const call = retriever.retrieve('rotate key').then(
+    () => events.push('call answered'),
+    (error: unknown) => {
+      events.push('call rejected');
+      return error;
+    },
+  );
+  await nextTurn();
+  events.push('released');
+  release.resolve();
+  const outcome = await call;
 
   // Assert
   assert.equal(outcome, bug);
-  assert.equal(sibling.signals.length, 1);
-  assert.equal(sibling.signals[0]?.aborted, true);
-  assert.equal(sibling.signals[0]?.reason, bug);
+  assert.deepEqual(events, ['released', 'sibling stopped', 'call rejected']);
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0]?.aborted, true);
+  assert.equal(signals[0]?.reason, bug);
 });
 
-test("the caller's abort rejects the call at once with the signal's reason, while the retrievers never settle, one ignoring its signal and one recording it; the recorded signal sees the abort (#5588)", async () => {
-  // Arrange
+test("the caller's abort aborts the signal of every retriever with its reason, and the call waits until they have stopped, then rejects with the reason, not with an error of a retriever (#5588, #6960)", async () => {
+  // Arrange: both retrievers honour their signal, but stop only when
+  // released.
   const caller = new AbortController();
   const reason = new Error('the turn ended');
-  const recording = new SignalRecordingRetriever();
+  const events: string[] = [];
+  const release = Promise.withResolvers<void>();
+  const signals: (AbortSignal | undefined)[] = [];
+  const slow = (name: string): Retriever => ({
+    retrieve: (_query, options = {}) => {
+      signals.push(options.signal);
+      return stopsWhenReleased(options.signal, release.promise, () =>
+        events.push(`${name} stopped`),
+      );
+    },
+  });
   const retriever = new FusionRetriever({
     retrievers: {
-      deaf: { retriever: { retrieve: () => new Promise(() => {}) } },
-      recording: { retriever: recording },
+      keywords: { retriever: slow('keywords') },
+      meaning: { retriever: slow('meaning') },
     },
   });
 
   // Act
-  const call = retriever.retrieve('rotate key', {
-    signal: caller.signal,
-  });
+  const call = retriever.retrieve('rotate key', { signal: caller.signal }).then(
+    () => events.push('call answered'),
+    (error: unknown) => {
+      events.push('call rejected');
+      return error;
+    },
+  );
+  await nextTurn();
   caller.abort(reason);
-  const outcome = await settledThisTurn(call);
+  await nextTurn();
+  events.push('released');
+  release.resolve();
+  const outcome = await call;
 
-  // Assert: no retriever settles, so the call settles only by the abort.
+  // Assert
   assert.equal(outcome, reason);
-  assert.equal(recording.signals.length, 1);
-  assert.equal(recording.signals[0]?.aborted, true);
-  assert.equal(recording.signals[0]?.reason, reason);
+  assert.deepEqual(events, [
+    'released',
+    'keywords stopped',
+    'meaning stopped',
+    'call rejected',
+  ]);
+  assert.equal(signals.length, 2);
+  for (const signal of signals) {
+    assert.equal(signal?.aborted, true);
+    assert.equal(signal?.reason, reason);
+  }
 });
 
 test('a rankWindowSize smaller than the topK of the call is refused, as Elasticsearch refuses a rank_window_size smaller than size', async () => {

@@ -1,9 +1,8 @@
 import { type LanguageModel, Output, generateText, jsonSchema } from 'ai';
 
-import { untilAborted } from '@zukhruf/async';
+import { ErrGroup, untilAborted } from '@zukhruf/async';
 
 import { asksForNoPassages, callTopK, positiveInteger } from './count.ts';
-import { fanOut } from './fan-out.ts';
 import { fusePassages } from './fuse-passages.ts';
 import type { Fusion, RankedDoc } from './fusion.ts';
 import type { Passage } from './passage.ts';
@@ -37,10 +36,11 @@ import type { ScoredPassage } from './scored-passage.ts';
  *
  * The searches fan out as the retrievers of a `FusionRetriever` do: an
  * error of one search aborts the signal of the others, with the error as
- * the reason, and the call rejects with it; a caller that aborted before
- * the fan-out starts no search; when the caller aborts, the call rejects at
- * once with the signal's reason, while the model writes the versions too
- * (ADR 0017). It catches nothing, a
+ * the reason, and the call rejects with it once every search has settled; a
+ * caller that aborted before the fan-out starts no search; when the caller
+ * aborts during the searches, the call rejects with the signal's reason once
+ * every search has settled (ADR 0029), and while the model writes the
+ * versions, at once (ADR 0017). It catches nothing, a
  * `RetrieverUnavailableError` too: every search reads one retriever, so an
  * unavailable retriever leaves nothing to answer (ADR 0014). An information
  * need that is empty or white space only is a `RangeError`, and a `topK` of
@@ -103,16 +103,14 @@ export class MultiQueryRetriever<
         .slice(0, this.#queryCount)
         .filter((version) => version.toLowerCase() !== need.toLowerCase()),
     ];
-    // A caller that aborted before the fan-out starts no search, as a
-    // FusionRetriever starts no retriever.
-    caller?.throwIfAborted();
-    // The first error aborts the other searches (fanOut).
-    const results = await fanOut(
-      caller,
-      queries.map(
-        (version) => async (signal: AbortSignal) =>
-          await this.#retriever.retrieve(version, { ...options, signal }),
-      ),
+    // The first error aborts the other searches. A caller that aborted
+    // before the fan-out starts no search, as a FusionRetriever starts no
+    // retriever.
+    const results = await ErrGroup.map(
+      queries,
+      { limit: Infinity, signal: caller },
+      async (version, signal) =>
+        await this.#retriever.retrieve(version, { ...options, signal }),
     );
     return {
       passages: fusePassages<RankedPassage<P>, F>(

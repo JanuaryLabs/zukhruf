@@ -21,6 +21,7 @@ import { LiveRetriever } from './testing/live-retriever.ts';
 import type { EntrezQueryBundle } from './testing/recording-retriever.ts';
 import { scores } from './testing/scores.ts';
 import { settledThisTurn } from './testing/settled-this-turn.ts';
+import { stopsWhenReleased } from './testing/stops-when-released.ts';
 import { refusesUntypedQuery } from './testing/untyped-query.ts';
 
 // The query 'rotate a key' has the vector [4, 3, 0]. Every vector has length
@@ -457,10 +458,12 @@ test('the options of the call reach its retriever unchanged but for includeVecto
   assert.equal(result.failures.get('news'), unavailable);
 });
 
-test('a failing embedding of the query aborts the embedding of the passages and rejects with its own error, so the model is not called in the background after the call failed', async () => {
-  // Arrange: the query fails once the passages started; they wait for their
-  // signal.
+test('a failing embedding of the query aborts the embedding of the passages, and the call waits until it has stopped, then rejects with its own error, so the model is not called in the background after the call failed (#6960)', async () => {
+  // Arrange: the query fails once the passages started; the embedding of
+  // the passages honours its signal, but stops only when released.
   const down = new Error('the embedding model is down');
+  const events: string[] = [];
+  const release = Promise.withResolvers<void>();
   const passageSignals: (AbortSignal | undefined)[] = [];
   const passagesStarted = Promise.withResolvers<void>();
   const model = new MockEmbeddingModelV4({
@@ -472,26 +475,86 @@ test('a failing embedding of the query aborts the embedding of the passages and 
       }
       passageSignals.push(abortSignal);
       passagesStarted.resolve();
-      // An aborted call rejects with an error of its own, as the AI SDK's
-      // fetch does, so only the first error can be the call's.
-      return await new Promise<never>((_resolve, reject) => {
-        abortSignal?.addEventListener('abort', () =>
-          reject(new DOMException('aborted', 'AbortError')),
-        );
-      });
+      return await stopsWhenReleased(abortSignal, release.promise, () =>
+        events.push('passages stopped'),
+      );
     },
   });
   const rerank = new EmbeddingRerankRetriever({ retriever: live(), model });
 
   // Act
-  const call = rerank.retrieve('rotate a key');
+  const call = rerank.retrieve('rotate a key').then(
+    () => events.push('call answered'),
+    (error: unknown) => {
+      events.push('call rejected');
+      return error;
+    },
+  );
+  await passagesStarted.promise;
+  await nextTurn();
+  events.push('released');
+  release.resolve();
+  const outcome = await call;
 
   // Assert
-  await assert.rejects(call, (error) => error === down);
+  assert.equal(outcome, down);
+  assert.deepEqual(events, ['released', 'passages stopped', 'call rejected']);
   assert.equal(passageSignals.length, 1);
   assert.equal(passageSignals[0]?.aborted, true);
   await nextTurn();
   assert.equal(passageSignals.length, 1);
+});
+
+test("the caller's abort while the embedding model runs aborts both of its calls with the reason, and the call waits until they have stopped, then rejects with the reason (#6960)", async () => {
+  // Arrange: both calls of the model honour their signal, but stop only when
+  // released.
+  const controller = new AbortController();
+  const reason = new Error('the caller left');
+  const events: string[] = [];
+  const release = Promise.withResolvers<void>();
+  const signals: (AbortSignal | undefined)[] = [];
+  const embedding = Promise.withResolvers<void>();
+  const model = new MockEmbeddingModelV4({
+    maxEmbeddingsPerCall: 100,
+    doEmbed: async ({ values, abortSignal }) => {
+      signals.push(abortSignal);
+      if (signals.length === 2) embedding.resolve();
+      return await stopsWhenReleased(abortSignal, release.promise, () =>
+        events.push(`${values.join(' ')} stopped`),
+      );
+    },
+  });
+  const rerank = new EmbeddingRerankRetriever({ retriever: live(), model });
+
+  // Act
+  const call = rerank
+    .retrieve('rotate a key', { signal: controller.signal })
+    .then(
+      () => events.push('call answered'),
+      (error: unknown) => {
+        events.push('call rejected');
+        return error;
+      },
+    );
+  await embedding.promise;
+  controller.abort(reason);
+  await nextTurn();
+  events.push('released');
+  release.resolve();
+  const outcome = await call;
+
+  // Assert
+  assert.equal(outcome, reason);
+  assert.deepEqual(events, [
+    'released',
+    'rotate a key stopped',
+    'alpha beta gamma delta stopped',
+    'call rejected',
+  ]);
+  for (const signal of signals) {
+    assert.equal(signal?.aborted, true);
+    assert.equal(signal?.reason, reason);
+  }
 });
 
 test('a retriever that needs its own field gets the query bundle unchanged, while the embedding model embeds the information need', async () => {
