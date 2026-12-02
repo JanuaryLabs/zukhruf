@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import type { DatabaseSync } from 'node:sqlite';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import { MockLanguageModelV4 } from 'ai/test';
 
@@ -37,6 +38,7 @@ import { writeKeywordContract } from './testing/keyword-contract.ts';
 import { RecordingRetriever } from './testing/recording-retriever.ts';
 import { scores } from './testing/scores.ts';
 import { settledThisTurn } from './testing/settled-this-turn.ts';
+import { stopsWhenReleased } from './testing/stops-when-released.ts';
 import { refusesUntypedQuery } from './testing/untyped-query.ts';
 
 // Each passage matches one query of the tests, and its vector is the one
@@ -461,10 +463,12 @@ test('the failures of the searches merge by name, in the order of the searches, 
   assert.equal(result.failures.get('news'), first);
 });
 
-test('a search that throws aborts the signal of the other searches, with the error as the reason, and the call rejects with it at once, a RetrieverUnavailableError too: every version reads one retriever', async () => {
-  // Arrange: the version 'revoke token' cannot reach the source, and the
-  // other searches record their signal and never settle.
+test('a search that throws aborts the signal of the other searches, with the error as the reason, and the call waits until they have stopped, then rejects with it, a RetrieverUnavailableError too: every version reads one retriever (#6960)', async () => {
+  // Arrange: the last version, 'revoke token', cannot reach the source; the
+  // other searches honour their signal, but stop only when released.
   const down = new RetrieverUnavailableError('HTTP 503');
+  const events: string[] = [];
+  const release = Promise.withResolvers<void>();
   const signals: (AbortSignal | undefined)[] = [];
   const searching = Promise.withResolvers<void>();
   const source = {
@@ -472,27 +476,42 @@ test('a search that throws aborts the signal of the other searches, with the err
       query: QueryType,
       options: RetrieveOptions<Passage> = {},
     ): Promise<RetrievalResult<Passage>> => {
-      if (query === 'revoke token') {
-        searching.resolve();
-        return Promise.reject(down);
-      }
+      if (query === 'revoke token') return Promise.reject(down);
       signals.push(options.signal);
-      return new Promise(() => {});
+      if (signals.length === 2) searching.resolve();
+      return stopsWhenReleased(options.signal, release.promise, () =>
+        events.push(`${String(query)} stopped`),
+      );
     },
   };
   const retriever = new MultiQueryRetriever({
     retriever: source,
-    model: languageModel(queries('revoke token', 'renew certificate')),
+    model: languageModel(queries('renew certificate', 'revoke token')),
     queryCount: 2,
   });
 
   // Act
-  const call = retriever.retrieve('rotate key');
+  const call = retriever.retrieve('rotate key').then(
+    () => events.push('call answered'),
+    (error: unknown) => {
+      events.push('call rejected');
+      return error;
+    },
+  );
   await searching.promise;
-  const outcome = await settledThisTurn(call);
+  await nextTurn();
+  events.push('released');
+  release.resolve();
+  const outcome = await call;
 
   // Assert: the query and 'renew certificate' were searching.
   assert.equal(outcome, down);
+  assert.deepEqual(events, [
+    'released',
+    'rotate key stopped',
+    'renew certificate stopped',
+    'call rejected',
+  ]);
   assert.equal(signals.length, 2);
   for (const signal of signals) {
     assert.equal(signal?.aborted, true);
@@ -500,34 +519,59 @@ test('a search that throws aborts the signal of the other searches, with the err
   }
 });
 
-test("the caller's abort rejects the call at once with the signal's reason, while the searches ignore their signal", async () => {
-  // Arrange
+test("the caller's abort aborts the signal of every search with its reason, and the call waits until they have stopped, then rejects with the reason (#6960)", async () => {
+  // Arrange: each search honours its signal, but stops only when released.
   const caller = new AbortController();
   const reason = new Error('the turn ended');
+  const events: string[] = [];
+  const release = Promise.withResolvers<void>();
+  const signals: (AbortSignal | undefined)[] = [];
   const searching = Promise.withResolvers<void>();
-  const deaf = {
-    retrieve: (): Promise<RetrievalResult<Passage>> => {
-      searching.resolve();
-      return new Promise(() => {});
+  const slow = {
+    retrieve: (
+      query: QueryType,
+      options: RetrieveOptions<Passage> = {},
+    ): Promise<RetrievalResult<Passage>> => {
+      signals.push(options.signal);
+      if (signals.length === 2) searching.resolve();
+      return stopsWhenReleased(options.signal, release.promise, () =>
+        events.push(`${String(query)} stopped`),
+      );
     },
   };
   const retriever = new MultiQueryRetriever({
-    retriever: deaf,
+    retriever: slow,
     model: languageModel(queries('revoke token')),
     queryCount: 1,
   });
 
   // Act
-  const call = retriever.retrieve('rotate key', {
-    signal: caller.signal,
-  });
+  const call = retriever.retrieve('rotate key', { signal: caller.signal }).then(
+    () => events.push('call answered'),
+    (error: unknown) => {
+      events.push('call rejected');
+      return error;
+    },
+  );
   await searching.promise;
   caller.abort(reason);
-  const outcome = await settledThisTurn(call);
+  await nextTurn();
+  events.push('released');
+  release.resolve();
+  const outcome = await call;
 
-  // Assert: the searches never settle, so the call settles only by the
-  // abort.
+  // Assert
   assert.equal(outcome, reason);
+  assert.deepEqual(events, [
+    'released',
+    'rotate key stopped',
+    'revoke token stopped',
+    'call rejected',
+  ]);
+  for (const signal of signals) {
+    assert.equal(signal?.aborted, true);
+    assert.equal(signal?.reason, reason);
+  }
 });
 
 test('a caller that aborted before the fan-out starts no search, as a FusionRetriever starts no retriever, and the call rejects with its reason', async () => {
