@@ -270,10 +270,10 @@ export const createNodes: CreateNodes<{
 
 Unlike `format`, this plugin takes options. The repos use different flags, so each difference is a parameter:
 
-| Option    | Default  | Effect                                                                                                                                                                                                                                                              |
-| --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `timeout` | `300000` | the value of `--test-timeout`, in milliseconds                                                                                                                                                                                                                      |
-| `flags`   | `[]`     | more Node flags for each project of the workspace, for example `["--test-force-exit"]` or `["--experimental-test-module-mocks"]`; never `--test-concurrency` or `--test-isolation=none` (see [Every test runs at the same time](#every-test-runs-at-the-same-time)) |
+| Option    | Default  | Effect                                                                                                                                                                                                                                                                              |
+| --------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timeout` | `300000` | the value of `--test-timeout`, in milliseconds                                                                                                                                                                                                                                      |
+| `flags`   | `[]`     | more Node flags for each project of the workspace, for example `["--test-force-exit"]` or `["--experimental-test-module-mocks"]`; never `--test-concurrency` or `--test-isolation=none` (see [The tests of a file run at the same time](#the-tests-of-a-file-run-at-the-same-time)) |
 
 ### Which projects get the test target
 
@@ -316,11 +316,11 @@ The test selection is a list of globs:
 
 Thus a file outside these globs does not run, for example a build output or a `test/helpers/*` file with no test file next to it. Node's own default pattern, `**/{test,test/**/*,test-*,*[._-]test}.{js,mjs,cjs,ts,mts,cts}`, matches too much: `dist/spec/test/*`, `test/helpers/*` and `*.e2e.test.ts`.
 
-### Every test runs at the same time
+### The tests of a file run at the same time
 
-The tests of each file run at the same time. A test file needs no `{ concurrency: true }`, and it cannot ask for less. The files of a run start as Node's default allows, `os.availableParallelism() - 1` at once, not all at once: on 2026-12-01 every file at once crashed a 14-core Mac (a watchdog reset) and starved CI's 4-CPU runners, because each run limits only itself while Nx runs several runs. That default stays until a limit shared by every run of the machine replaces it (#6828). `run.js` passes:
+The tests of each file run at the same time, at most `os.availableParallelism()` of a suite at once. A test file needs no `{ concurrency: true }`, and it cannot ask for less. Unbounded, a file of the pool with ~140 tests never ended on 4 CPUs (#6828). The files of a run start as Node's default allows, `os.availableParallelism() - 1` at once, not all at once: on 2026-12-01 every file at once crashed a 14-core Mac (a watchdog reset) and starved CI's 4-CPU runners, because each run limits only itself while Nx runs several runs. That default stays until a limit shared by every run of the machine replaces it (#6828). `run.js` passes:
 
-- `--import=<concurrent-tests.js>`. Node passes the preload on to the process of each test file. It gives each importer of `node:test`, ES module or `require()`, a `node:test` that declares the top-level tests of each synchronous batch inside one suite with `concurrency: true`. The tests and suites inside a `describe` inherit it. Node's root test of a file takes no concurrency option, and no CLI flag reaches it.
+- `--import=<concurrent-tests.js>`. Node passes the preload on to the process of each test file. It gives each importer of `node:test`, ES module or `require()`, a `node:test` that declares the top-level tests of each synchronous batch inside one suite with a concurrency of `os.availableParallelism()`, and gives the same number to each `describe` or `test` whose options say `concurrency: true`. The tests and suites inside a `describe` inherit it. Node's root test of a file takes no concurrency option, and no CLI flag reaches it.
 
 The plugin refuses `--test-concurrency` and `--test-isolation=none` in `flags`, so the project graph fails:
 
@@ -343,7 +343,7 @@ See [ADR 0026](./docs/adr/0026-the-test-runner-starts-every-file-at-once-and-run
 
 ### Run one file or one test
 
-`<run.js>` is `dist/test/run.js` of this package, written relative to the project root. It starts `node` with `--import` (see [Every test runs at the same time](#every-test-runs-at-the-same-time)), then the words of the command, the files last. Each `--selection="<glob>"` is a glob of the test selection (see above).
+`<run.js>` is `dist/test/run.js` of this package, written relative to the project root. It starts `node` with `--import` (see [The tests of a file run at the same time](#the-tests-of-a-file-run-at-the-same-time)), then the words of the command, the files last. Each `--selection="<glob>"` is a glob of the test selection (see above).
 
 Put the test files after `--` to run only them, as with `@nx/jest` and `@nx/vite`. A word that does not start with `-` and ends with `.test.{ts,mts,cts,js,mjs}` names test files, and a glob does too. Then the selection goes:
 

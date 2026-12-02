@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
@@ -170,10 +171,10 @@ void test('the tests of a file run at the same time: top-level tests, the tests 
     join(folder.path, 'src/all.test.mjs'),
     waitsForAll(
       starts,
-      7,
+      4,
       [
-        "test('a', waits('a')); test('b', waits('b')); test('c', waits('c'));",
-        "describe('group', () => { it('d', waits('d')); it('e', waits('e')); describe('inner', () => { it('f', waits('f')); it('g', waits('g')); }); });",
+        "test('a', waits('a'));",
+        "describe('group', () => { it('d', waits('d')); describe('inner', () => { it('f', waits('f')); it('g', waits('g')); }); });",
       ].join('\n'),
     ),
   );
@@ -185,8 +186,68 @@ void test('the tests of a file run at the same time: top-level tests, the tests 
   );
 
   assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
-  assert.ok(lines.includes('ℹ pass 7'), lines.join('\n'));
+  assert.ok(lines.includes('ℹ pass 4'), lines.join('\n'));
 });
+
+// Each test records how many tests of its suite run as it starts, waits
+// until as many as the machine has CPUs have started, and then runs 50 ms
+// more, so that a suite that starts more at once records more. A suite that
+// starts fewer never reaches the count and stops at the run's --test-timeout.
+void test.each(
+  [
+    [
+      'top-level tests',
+      (declare: string) => `for (let i = 0; i < count; i++) ${declare}`,
+    ],
+    [
+      'the tests of a describe with concurrency: true',
+      (declare: string) =>
+        `describe('group', { concurrency: true }, () => { for (let i = 0; i < count; i++) ${declare} });`,
+    ],
+  ] as const,
+  ([title, declarations]) =>
+    test(`a suite runs at most os.availableParallelism() of its tests at once, and that many: ${title}`, async (t) => {
+      await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+      await mkdir(join(folder.path, 'src'));
+      const running = join(folder.path, 'running');
+      const cpus = availableParallelism();
+      await writeFile(
+        join(folder.path, 'src/many.test.mjs'),
+        [
+          "import { appendFileSync } from 'node:fs';",
+          "import { describe, test } from 'node:test';",
+          "import { setTimeout as delay } from 'node:timers/promises';",
+          `const count = ${cpus * 2};`,
+          'let started = 0;',
+          'let now = 0;',
+          'const counts = async (t) => {',
+          '  started += 1;',
+          '  now += 1;',
+          `  appendFileSync(${JSON.stringify(running)}, now + '\\n');`,
+          `  while (started < ${cpus}) await delay(10, undefined, { signal: t.signal });`,
+          '  await delay(50, undefined, { signal: t.signal });',
+          '  now -= 1;',
+          '};',
+          declarations('test(`t${i}`, counts);'),
+          '',
+        ].join('\n'),
+      );
+
+      const { end, lines } = await runIn(
+        folder.path,
+        ['--test-timeout=10000', '--selection=src/**/*.test.mjs'],
+        t.signal,
+      );
+
+      assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+      assert.ok(lines.includes(`ℹ pass ${cpus * 2}`), lines.join('\n'));
+      const counted = (await readFile(running, 'utf8'))
+        .trim()
+        .split('\n')
+        .map(Number);
+      assert.equal(Math.max(...counted), cpus, counted.join(' '));
+    }),
+);
 
 void test.each(
   [
