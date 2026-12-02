@@ -153,11 +153,11 @@ _Avoid_: Swallowed event, cancelled event
 _Avoid_: Background (an adjective), background task (this package avoids "task"), daemon (a process), worker (`@zukhruf/pool` lends workers)
 
 **Stop**:
-The abort of the signal that a background service gives its work. Work that ends with the reason of the stop ends clean. `stop()` of an error group (proposed) is a stop too: it ends the group early with no failure, and the run resolves once every work has settled.
+The abort of the signal that a background service gives its work. Work that ends with the reason of the stop ends clean. `stop()` of an error group is a stop too: it ends the group early with no failure, and the run resolves once every work has settled.
 _Avoid_: Cancel (a cancel stops a wait, not the work), kill, shutdown (`@zukhruf/shutdown` turns process signals into one signal)
 
 **Error group**:
-`ErrGroup` (proposed, [ADR 0020](./docs/adr/0020-an-error-group-runs-inside-one-call-that-settles-only-when-every-work-has-settled.md)). Works that run together under one signal, at most a limit of them at once. The first failure aborts the signal, and no new work starts. The run ends only when every work has settled, and then rejects with the first failure. The name is the one of Go's `errgroup` ([ADR 0022](./docs/adr/0022-the-error-group-takes-the-name-of-gos-errgroup-and-ships-map-and-trygo-in-its-first-release.md)).
+`ErrGroup` ([ADR 0020](./docs/adr/0020-an-error-group-runs-inside-one-call-that-settles-only-when-every-work-has-settled.md)). Works that run together under one signal, at most a limit of them at once. The first failure aborts the signal, and no new work starts. The run ends only when every work has settled, and then rejects with the first failure. The name is the one of Go's `errgroup` ([ADR 0022](./docs/adr/0022-the-error-group-takes-the-name-of-gos-errgroup-and-ships-map-and-trygo-in-its-first-release.md)).
 _Avoid_: Group (a group is a gauge made of gauges), task group (this package avoids "task"), pool (`@zukhruf/pool` lends workers), nursery (Trio's word), fan-out (retrieval's internal word), wait group (a wait group only counts)
 
 **Limit**:

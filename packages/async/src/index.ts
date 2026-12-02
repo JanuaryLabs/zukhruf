@@ -3,6 +3,7 @@ export { BackgroundService } from './background-service.ts';
 export { type Clock, type WallClock } from './clock.ts';
 export { Cond } from './cond.ts';
 export { delay, type DelayOptions } from './delay.ts';
+export { ErrGroup, type ErrGroupOptions } from './err-group.ts';
 export { Future } from './future.ts';
 export { Latch } from './latch.ts';
 export { Lock } from './lock.ts';
