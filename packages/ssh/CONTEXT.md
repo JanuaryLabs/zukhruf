@@ -82,7 +82,7 @@ The limit for the TCP connect, the banner exchange and the key exchange. It does
 _Avoid_: Timeout (alone), ready timeout (ssh2's `readyTimeout` also covers the authentication)
 
 **Control master**:
-The process that holds a client and serves its channels to other processes on a Unix socket: `ControlMaster.listen(client, path)`. OpenSSH's `ControlMaster`; its socket is OpenSSH's `ControlPath`.
+The process that holds a client and serves its channels to other processes on a Unix socket: `ControlMaster.listen(client, path)`. `client` is a `ChannelOpener`, the two calls of a client that open a channel, so a host can pass a wrapper that bounds its opens (ADR 0014). OpenSSH's `ControlMaster`; its socket is OpenSSH's `ControlPath`.
 _Avoid_: Broker, multiplexer, proxy, daemon
 
 **Control client**:

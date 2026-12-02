@@ -18,7 +18,7 @@ import { Server, TcpEndpoint } from '@zukhruf/net';
 import { PipeEndpoint } from '@zukhruf/pipes';
 import { Command, type Process } from '@zukhruf/process';
 
-import { ControlClient, ControlMaster } from './control.ts';
+import { type ChannelOpener, ControlClient, ControlMaster } from './control.ts';
 import {
   Client,
   ExitError,
@@ -873,3 +873,69 @@ test(
     assert.ok(downloaded.equals(download));
   },
 );
+
+test(
+  "a master over a host's channel opener that wraps a client serves a control client's dial through that opener",
+  { skip: noSshd },
+  async () => {
+    // Arrange
+    await using sshd = await startSshd();
+    await using directory = await new TemporaryFiles().directory('control-', {
+      parent: '/tmp',
+    });
+    await using client = await dial(sshd);
+    const dials: string[] = [];
+    const opener: ChannelOpener = {
+      dial(network, address) {
+        dials.push(`${network} ${address}`);
+        return client.dial(network, address);
+      },
+      newSession: () => client.newSession(),
+    };
+    await using master = await ControlMaster.listen(
+      opener,
+      join(directory.path, 'ssh.sock'),
+    );
+    await using remote = await new Server(
+      answering((input) => `got ${input}`),
+      { allowHalfOpen: true },
+    ).serve(new TcpEndpoint());
+    const address = `127.0.0.1:${remote.address.port}`;
+
+    // Act
+    const stream = await new ControlClient(master.path).dial('tcp', address);
+
+    // Assert
+    assert.equal(await exchange(stream, 'ping'), 'got ping');
+    assert.deepEqual(dials, [`tcp ${address}`]);
+  },
+);
+
+test('a master over a channel opener whose dial refuses gives a control client that refusal as its OpenChannelError', async () => {
+  // Arrange
+  await using directory = await new TemporaryFiles().directory('control-', {
+    parent: '/tmp',
+  });
+  const opener: ChannelOpener = {
+    dial: () =>
+      Promise.reject(new OpenChannelError(4, 'the host bounds its opens')),
+    newSession: () => assert.fail('the master opened a session'),
+  };
+  await using master = await ControlMaster.listen(
+    opener,
+    join(directory.path, 'ssh.sock'),
+  );
+
+  // Act
+  const dialed = await new ControlClient(master.path)
+    .dial('tcp', '127.0.0.1:22')
+    .then(
+      () => assert.fail('the master opened the channel'),
+      (error: unknown) => error,
+    );
+
+  // Assert
+  assert.ok(dialed instanceof OpenChannelError);
+  assert.equal(dialed.reason, 'resource-shortage');
+  assert.equal(dialed.description, 'the host bounds its opens');
+});

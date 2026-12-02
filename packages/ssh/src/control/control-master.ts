@@ -1,7 +1,9 @@
 import { once } from 'node:events';
 import { type Server, type Socket, createServer } from 'node:net';
+import type { Duplex } from 'node:stream';
 
-import { type Client, OpenChannelError, rejectionCode } from '../client.ts';
+import { OpenChannelError, rejectionCode } from '../client.ts';
+import type { Session } from '../session.ts';
 import { type Reply, type Request, isRequest, toWire } from './messages.ts';
 import { serveDial } from './serve-dial.ts';
 import { serveSession } from './serve-session.ts';
@@ -13,6 +15,16 @@ import {
   encodeJson,
   readFirstFrame,
 } from './wire.ts';
+
+/**
+ * The two calls of Client that open a channel, which a control master serves.
+ * A Client is one; so is a shared connection, a control client, and a
+ * wrapper of the host's that bounds or counts the opens of a client.
+ */
+export interface ChannelOpener {
+  dial(network: 'tcp' | 'unix', address: string): Promise<Duplex>;
+  newSession(): Session;
+}
 
 /** Serves the channels of a client to other processes on a Unix socket. OpenSSH's ControlMaster and ControlPath. */
 export class ControlMaster implements AsyncDisposable {
@@ -27,7 +39,10 @@ export class ControlMaster implements AsyncDisposable {
   }
 
   /** Listens on `path`. Disposal stops the listener and closes each channel that the master serves; it does not close `client`. */
-  static async listen(client: Client, path: string): Promise<ControlMaster> {
+  static async listen(
+    client: ChannelOpener,
+    path: string,
+  ): Promise<ControlMaster> {
     const connections = new Set<Socket>();
     const server = createServer((socket) => {
       connections.add(socket);
@@ -59,7 +74,7 @@ export class ControlMaster implements AsyncDisposable {
 }
 
 /** Serves one connection of a control client: the hello, then the channel or the hold of its request. A client that died leaves a write to fail; its close ends the channel. */
-export function serveConnection(client: Client, socket: Socket): void {
+export function serveConnection(client: ChannelOpener, socket: Socket): void {
   socket.on('error', () => socket.destroy());
   socket.write(encode(FrameType.hello));
   const closed = new Error('ssh: the control client closed the connection');
@@ -73,7 +88,7 @@ export function serveConnection(client: Client, socket: Socket): void {
 }
 
 async function open(
-  client: Client,
+  client: ChannelOpener,
   socket: Socket,
   frame: Frame,
 ): Promise<void> {

@@ -1,0 +1,38 @@
+# A control master serves a channel opener
+
+Status: Accepted 2026-12-02 (backlog #6938).
+
+Decision-makers: Ezz decided on 2026-12-02 that `ControlMaster.listen` takes an interface of the two calls that open a channel, in place of the class `Client`.
+
+`ControlMaster.listen(client, path)` took the class `Client` ([ADR 0012](./0012-a-control-master-serves-the-channels-of-one-connection-to-other-processes.md)). `Client` has `#private` fields, so TypeScript compares it by name: only a `Client` could be passed, and no object that wraps one. The master calls only two methods of it, `dial(network, address)` and `newSession()`.
+
+`@zukhruf/testing` forwards the Docker socket of a run through the master of its run (`src/scripts/run-connection.ts`). On a Tailscale SSH host, each channel open goes through one monitor process that opens them one at a time, and a burst of 800 opens breaks the connection after about 30 s (backlog #6938). The forwarder bounds the dials in flight with a `SemaphoreSlim` of `@zukhruf/async`. The database TCP forwards go through the master, so they must share that bound, and the master must dial through the bounded wrapper, not through the `Client`.
+
+## Decision
+
+`@zukhruf/ssh/control` exports the interface `ChannelOpener`, with the two calls of `Client` that open a channel:
+
+```ts
+export interface ChannelOpener {
+  dial(network: 'tcp' | 'unix', address: string): Promise<Duplex>;
+  newSession(): Session;
+}
+```
+
+`ControlMaster.listen(client: ChannelOpener, path)` serves the channels of any `ChannelOpener`. A `Client` is one, so no caller changes. `SharedConnection` extends `ChannelOpener`: it is the same pair, now written once.
+
+The interface has no `signal` option on `dial`. The master never passes one, and a `SharedConnection` and a `ControlClient` have none.
+
+## Considered Options
+
+- **Keep `Client`.** A host cannot bound the opens of the master, so the database forwards of a run would open channels with no cap beside the capped Docker forwards.
+- **A `maxConcurrentOpens` option on the master.** The bound is a fact of the host's server (Tailscale SSH's monitor), not of a master. It fails the zero-consumer test: the package would not need it if `@zukhruf/testing` did not exist. The host composes the bound with the package's API instead.
+
+## Consequences
+
+- A host can pass a wrapper that bounds, counts, logs or refuses the opens of a client. The master sends a refusal of the wrapper to the control client as it sends one of the server: an `OpenChannelError` keeps its reason and description, and another error keeps its message and code.
+- The interface follows Go's `golang.org/x/net/proxy.Dialer`, which `*ssh.Client` satisfies and which each consumer takes in place of the concrete client.
+
+## Confirmation
+
+`packages/ssh/src/control.test.ts`: "a master over a host's channel opener that wraps a client serves a control client's dial through that opener" and "a master over a channel opener whose dial refuses gives a control client that refusal as its OpenChannelError".
