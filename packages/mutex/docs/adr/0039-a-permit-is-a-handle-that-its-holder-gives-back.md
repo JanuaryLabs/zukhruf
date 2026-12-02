@@ -1,6 +1,6 @@
 # A permit is a handle that its holder gives back
 
-Status: Accepted 2026-12-01 by Ezz (backlog #6848), with no code yet. Ezz ruled "Handle" after the leading systems below were set out in chat without the test runner's need; the semaphore takes its inputs as one object, `new Semaphore({ mutex, name, permits })` (Ezz: "better if it was object and yes mutex"), as `new MutexElection({ key, clock })` does.
+Status: Accepted 2026-12-01 by Ezz (backlog #6848). Built 2026-12-01 in `src/semaphore/semaphore.ts` (ef47e5ad). Ezz ruled "Handle" after the leading systems below were set out in chat without the test runner's need; the semaphore takes its inputs as one object, `new Semaphore({ mutex, name, permits })` (Ezz: "better if it was object and yes mutex"), as `new MutexElection({ key, clock })` does.
 
 Status 2026-12-01, built: in `src/semaphore/semaphore.ts` (#6848).
 
