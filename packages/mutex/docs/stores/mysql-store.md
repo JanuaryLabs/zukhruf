@@ -60,7 +60,7 @@ Two stores in two databases on one server never share a key. Each one has its ow
 
 1. Callers in one process first line up in a queue in memory, in the order of their calls. Only the first caller in that queue continues to the next step. Thus one process uses at most one session for each key, however many callers wait.
 2. That caller gets a session from `connect`. The store attaches its own `error` and `end` listeners at once.
-3. The session runs `SELECT /*+ SET_VAR(max_execution_time = 0) */ GET_LOCK(<name>, -1)`. A negative timeout waits with no limit. The hint stops the `max_execution_time` of the session for this statement only, because that limit interrupts a waiting `GET_LOCK`. The query waits in MySQL's lock queue until the server grants the lock. The store does not poll.
+3. The session runs `SELECT /*+ SET_VAR(max_execution_time = 0) */ GET_LOCK(<name>, -1)`. A negative timeout waits with no limit. The hint stops the `max_execution_time` of the session for this statement only, because that limit interrupts a waiting `GET_LOCK`. The query waits until the server grants the lock; when several sessions wait, the order of the grants is undefined (MySQL manual, `GET_LOCK()`). The store does not poll.
 4. After the grant, the session runs the token update. See [The token](#the-token).
 5. While the key is held, the session asks each `heartbeatInterval` milliseconds whether it still holds the lock. See [The heartbeat](#the-heartbeat).
 6. To release the key, the session runs `SELECT RELEASE_LOCK(<name>)`. If the result is `1`, the store gives the session back with `release()`. Then the next caller in the in-process queue continues.
