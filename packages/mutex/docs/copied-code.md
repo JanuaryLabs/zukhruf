@@ -138,6 +138,13 @@ Three more test helpers of the mutex are also in other packages. `mountAs` and `
 
 Backlog #4919 extracts the predicate at a third place.
 
+**The count of permits of a semaphore.**
+
+- Places: the constructor of `Semaphore` (`../semaphore/semaphore.ts`, this package) and the constructor of `SemaphoreSlim` of `@zukhruf/async` (`packages/async/src/semaphore-slim.ts`).
+- Same: the check that `permits` is a positive integer, and its `RangeError` with the text `permits must be a positive integer, not <permits>`.
+- Differs: nothing; the packages are in different layers (root ADR 0001), so the domain package cannot import the base package's private check, and the base package cannot import this one.
+- Backlog: #6932 waits for a third semaphore, the time to extract the check.
+
 ## In more than two places
 
 The Rule of Three asks to extract the code below. It is not extracted yet. Until it is, a fix to one place goes into each place, and the commit names each file.
