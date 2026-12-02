@@ -56,7 +56,7 @@ class LockfileUpdateError extends Error {
 // writes has changes that are not committed, or when the branch moves while
 // the step runs, it skips (ADR 0007).
 export class NewestRelease extends Step<Push> {
-  readonly name = 'release';
+  readonly name = 'bump';
   readonly #scope: string;
 
   constructor({ scope }: NewestReleaseOptions) {
