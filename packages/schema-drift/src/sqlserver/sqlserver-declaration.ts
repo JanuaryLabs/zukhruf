@@ -532,7 +532,7 @@ ORDER BY n.column_id`,
 
   // A stale function is dropped after the schema-bound views that call it,
   // made from its statement, and the views that call it are made again or
-  // refreshed (ADR 0012, amendment of 2026-12-02).
+  // refreshed (ADR 0018).
   async #function(routine: DeclaredStatement): Promise<void> {
     const views = await this.#dependents(routine.object);
     await this.#dropBound(views);
