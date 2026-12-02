@@ -5,6 +5,8 @@ import { setImmediate } from 'node:timers/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { PgBoss, fromPglite } from 'pg-boss';
 
+import { open } from '@zukhruf/sqlite-open';
+
 import { type JobQueue, SqliteJobQueue } from '../index.ts';
 
 // A queue with no 'error' listener. Its queue is deleted under a running
@@ -67,7 +69,9 @@ describe('stop with no error listener', () => {
       }),
     ).finally(() => pglite.close());
 
-    const queue = new SqliteJobQueue({ schedule: false });
+    using database = open(':memory:');
+    SqliteJobQueue.install(database, { rows: 'keep' });
+    const queue = new SqliteJobQueue({ database, schedule: false });
     const sqlite = await stopUnderWorkerError(queue).finally(() =>
       queue.stop({ close: true }),
     );

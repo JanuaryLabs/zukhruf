@@ -512,6 +512,7 @@ describe('timekeeper', () => {
 
     await using pglite = new PGlite();
     using database = open(':memory:');
+    SqliteJobQueue.install(database, { rows: 'keep' });
     const pgBoss = await read(
       new TestClock(ParityRun.start),
       (clock) =>
@@ -578,6 +579,7 @@ describe('timekeeper', () => {
 
     await using pglite = new PGlite();
     using database = open(':memory:');
+    SqliteJobQueue.install(database, { rows: 'keep' });
     const pgBoss = await read(
       new TestClock(ParityRun.start),
       (clock, cronMonitorIntervalSeconds) =>
@@ -1025,6 +1027,7 @@ describe('timekeeper', () => {
     const observe = async (options: object) => {
       await using pglite = new PGlite();
       using database = open(':memory:');
+      SqliteJobQueue.install(database, { rows: 'keep' });
 
       const pgBossClock = new TestClock(ParityRun.start);
       const sqliteClock = new TestClock(ParityRun.start);
@@ -1195,6 +1198,7 @@ describe('timekeeper', () => {
 
     await using pglite = new PGlite();
     using database = open(':memory:');
+    SqliteJobQueue.install(database, { rows: 'keep' });
 
     const pgBossClock = new TestClock(ParityRun.start);
     const sqliteClock = new TestClock(ParityRun.start);

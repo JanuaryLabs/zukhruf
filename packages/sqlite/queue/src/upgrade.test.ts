@@ -23,6 +23,10 @@ async function jobData(queue: SqliteJobQueue, name: string) {
 // are written in that release's SQL; the queues and the job go through the
 // queue.
 async function scheduleTableBeforeKinds(path: string, clock: TestClock) {
+  {
+    using installing = open(path);
+    SqliteJobQueue.install(installing, { rows: 'keep' });
+  }
   const earlier = new SqliteJobQueue({ path, clock, schedule: false });
   await earlier.start();
   await earlier.createQueue('jobs');
@@ -56,6 +60,10 @@ describe('a queue file an earlier release made', () => {
     const path = join(scratch.path, 'queue.sqlite');
     const clock = new TestClock('2026-01-01T00:00:30.000Z');
     await scheduleTableBeforeKinds(path, clock);
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const queue = new SqliteJobQueue({ path, clock, supervise: false });
     const errors: string[] = [];
     queue.on('error', (error) => errors.push(error.message));
@@ -152,6 +160,10 @@ describe('a queue file an earlier release made', () => {
           '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
           '2026-01-15T00:00:00.000Z')`);
     }
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const queue = new SqliteJobQueue({ path, clock, schedule: false });
     const errors: string[] = [];
     queue.on('error', (error) => errors.push(error.message));
@@ -175,6 +187,10 @@ describe('a queue file an earlier release made', () => {
     const path = join(scratch.path, 'queue.sqlite');
     const clock = new TestClock('2026-01-01T00:00:30.000Z');
     await scheduleTableBeforeKinds(path, clock);
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const queue = new SqliteJobQueue({ path, clock, supervise: false });
     try {
       await queue.start();
@@ -194,6 +210,10 @@ describe('a queue file an earlier release made', () => {
     await using scratch = await new TemporaryFiles().directory('queue-');
     const path = join(scratch.path, 'queue.sqlite');
     const clock = new TestClock('2026-01-01T00:00:30.000Z');
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const earlier = new SqliteJobQueue({ path, clock, schedule: false });
     await earlier.start();
     await earlier.createQueue('jobs');
@@ -210,6 +230,10 @@ describe('a queue file an earlier release made', () => {
           cron_on TEXT
         );
         INSERT INTO pgboss_version (singleton) VALUES (1)`);
+    }
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
     }
     const queue = new SqliteJobQueue({ path, clock, supervise: false });
     const errors: string[] = [];
@@ -238,6 +262,10 @@ describe('a queue file an earlier release made', () => {
     await using scratch = await new TemporaryFiles().directory('queue-');
     const path = join(scratch.path, 'queue.sqlite');
     const clock = new TestClock('2026-01-01T00:00:00.000Z');
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const earlier = new SqliteJobQueue({ path, clock, schedule: false });
     await earlier.start();
     await earlier.stop({ graceful: false, close: true });
@@ -250,6 +278,10 @@ describe('a queue file an earlier release made', () => {
         CREATE INDEX pgboss_job_singleton_i
           ON pgboss_job (queue_name, singleton_key)
           WHERE singleton_key IS NOT NULL`);
+    }
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
     }
     const queue = new SqliteJobQueue({ path, clock, schedule: false });
     const release = Promise.withResolvers<void>();
@@ -281,6 +313,10 @@ describe('a queue file an earlier release made', () => {
     await using scratch = await new TemporaryFiles().directory('queue-');
     const path = join(scratch.path, 'queue.sqlite');
     const clock = new TestClock('2026-11-27T00:00:00.000Z');
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const queue = new SqliteJobQueue({ path, clock, supervise: false });
     try {
       await queue.start();

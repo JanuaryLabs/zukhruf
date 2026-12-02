@@ -24,6 +24,15 @@ The one line that differs is the comment that names the ADR: `docs/adr/0006` in 
 - No `PRAGMA foreign_keys` around the transaction. Why: the tables of this package have no foreign keys (the comment in `schema.ts` says why). `SqliteDeclaration.apply` turns foreign keys off itself only when a stale table is referenced (`packages/schema-drift/src/sqlite/sqlite-declaration.ts:92-107`), so it never needs them off for these tables. The queue needs them off to rebuild `pgboss_queue`, which `pgboss_job` refers to.
 - The comments name Postgres and this package, not the lines of pg-boss.
 
+**The change of 2026-12-02 (backlog #6874): step R1d in the queue (its [ADR 0010](../../queue/docs/adr/0010-the-host-installs-the-tables-and-start-only-checks-them.md)), mirrored here by step R1e ([ADR 0014](./adr/0014-the-host-installs-the-tables-and-the-constructor-only-checks-them.md)).**
+
+- `Contractor.start` became `Contractor.install(database, rows)`, which the host calls through `SqliteJobQueue.install(database, { rows })`: `rows` is the host's choice, no longer `'keep'` in the code. The release order is the same: under `BEGIN IMMEDIATE`, a file that records a later release stays as it is, and any other file gets the declaration and records this release. The lock-free read first stays.
+- `start()` calls `Contractor.check(database)`, which runs no DDL: in one read transaction, a file that records a later release is accepted as it is; any other file goes through `queueSchema.check(database)`, which throws `SchemaDriftError`; tables that fit with no release row throw `SchemaDriftError` that names `pgboss_version` as stale; tables that fit and record an earlier release are accepted, and the row is not written.
+- The declaration is not exported. A host that applied it without `install` would record no release (#4388).
+- R1e made the same change here: `Tables.install(database)` became `Tables.install(database, rows)`, which the host calls through `Notifications.install(database, { rows })`, and the constructor of `Notifications` calls `Tables.check(database)`, with `notifySchema` and `zukhruf_notify_version` in place of `queueSchema` and `pgboss_version`. The rules of the check and their order are the same in both copies, and so is the error for tables with no release row.
+- Differs: `Tables.install` has no `PRAGMA foreign_keys` around it, as before (see above).
+- `SqliteJobQueue.install` calls `Notifications.install` with the same `rows`, because `start()` on a file builds a `Notifications` on it.
+
 ## Tests copied
 
 **`releases.test.ts` → `releases.test.ts`.**
@@ -32,6 +41,14 @@ The one line that differs is the comment that names the ADR: `docs/adr/0006` in 
 - The newer release writes a value in its column, and the tests read that value, not only the name of the column. Why: a rebuild that keeps the column and loses its values is the same defect.
 - Not copied: the test of a newer release on an older file. That newer release only adds a column, and the tests of `@zukhruf/schema-drift` prove that a declaration adds a column and keeps the rows.
 - Added: a file of this release whose index differs gets the declaration applied. In the queue, `upgrade.test.ts` catches that case.
+- Since R1e, each test installs the file before it constructs on it, as the queue's tests install before `start()`.
+
+**`install.test.ts` → `install.test.ts`** (R1e).
+
+- The same claims: no tables, no release row, a file of a later release (construct on it; install on it), tables of an earlier release. The later release's file drops `zukhruf_notify_listener_position` in place of `pgboss_job_fetch_i`.
+- Differs: the act is `new Notifications`, which throws at once, not `start()`, which rejects. A construction on a file of a later release or an earlier release listens and hears its own notification, in place of a send and a `findJobs`.
+- Added: tables in another shape throw `SchemaDriftError` that names the index, and the file stays as it is. The queue's `start()` reaches that branch in `upgrade.test.ts` only through `install`.
+- Not copied: the refusal of a database in memory. The constructor of `Notifications` refused it before (a `TypeError`, `failures.test.ts`).
 
 **`upgrade.test.ts` (the test of a file whose `pgboss_version` a release before the version column made) → `releases.test.ts` (the test of a file that a release before the version record made).**
 Here, the release before the record had no version table, so the test drops `zukhruf_notify_version`. A listener program that listened before still hears, and the file records this release.

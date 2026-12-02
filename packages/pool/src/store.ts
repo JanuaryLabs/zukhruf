@@ -8,7 +8,11 @@ import {
   NotificationsThread,
   isAttachable,
 } from '@zukhruf/sqlite-notify/thread';
-import type { SqliteJobQueueOptions } from '@zukhruf/sqlite-queue';
+import { open } from '@zukhruf/sqlite-open';
+import {
+  SqliteJobQueue,
+  type SqliteJobQueueOptions,
+} from '@zukhruf/sqlite-queue';
 import { SqliteJobQueueThread } from '@zukhruf/sqlite-queue/thread';
 
 import { DeprecatedRevisionError } from './errors.ts';
@@ -75,12 +79,18 @@ export class Store implements AsyncDisposable {
    * Opens the store on the file. It first rejects with `NetworkDirectoryError`
    * when the folder is on a network file system, before the folder or the
    * file exists (#6197): the locks of the SQLite file and of the election's
-   * claim files do not hold there, and no retry changes that. The queue's
-   * thread starts with `start`; the thread of the notifications starts here.
+   * claim files do not hold there, and no retry changes that. It installs
+   * the tables of the queue and of the notifications, which keep the rows of
+   * an earlier release. The queue's thread starts with `start`; the thread of
+   * the notifications starts here.
    */
   static async open(file: StoreFile, clock: WallClock): Promise<Store> {
     await assertLocalDirectory(file.folder);
     await mkdir(file.folder, { recursive: true });
+    {
+      using database = open(file.path);
+      SqliteJobQueue.install(database, { rows: 'keep' });
+    }
     const queue = new SqliteJobQueueThread({
       path: file.path,
       // With no clock, pg-boss's own when the pool's is globalThis: the

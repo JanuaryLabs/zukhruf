@@ -80,6 +80,7 @@ import { transaction } from ${resolved('@zukhruf/sqlite-transaction')};
 
 const print = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
 const database = open(${JSON.stringify(path)}, { journal: new WriteAheadLog({ synchronous: 'full' }) });
+Notifications.install(database, { rows: 'keep' });
 const notifications = ${make};
 database.exec('CREATE TABLE IF NOT EXISTS jobs (name TEXT NOT NULL) STRICT');
 notifications.on('notification', (notification) => print({ event: 'notification', ...notification }));

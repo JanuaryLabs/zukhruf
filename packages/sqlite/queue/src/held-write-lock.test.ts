@@ -123,6 +123,10 @@ describe(
     it('a send waits while another process holds the write lock, and gives the id of its job once the lock is free', async () => {
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const path = join(dir.path, 'queue.db');
+      {
+        using installing = open(path);
+        SqliteJobQueue.install(installing, { rows: 'keep' });
+      }
       const queue = new SqliteJobQueue({
         path,
         schedule: false,
@@ -147,6 +151,10 @@ describe(
     it('a stop ends the wait of a send, which rejects with SQLITE_BUSY while the other process still holds the lock', async () => {
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const path = join(dir.path, 'queue.db');
+      {
+        using installing = open(path);
+        SqliteJobQueue.install(installing, { rows: 'keep' });
+      }
       const queue = new SqliteJobQueue({
         path,
         schedule: false,
@@ -170,6 +178,7 @@ describe(
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const path = join(dir.path, 'queue.db');
       using database = open(path);
+      SqliteJobQueue.install(database, { rows: 'keep' });
       const queue = new SqliteJobQueue({
         database,
         schedule: false,
@@ -198,6 +207,10 @@ describe(
     it('a createQueue gives up with SQLITE_BUSY once it has waited 30 s for the lock', async () => {
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const path = join(dir.path, 'queue.db');
+      {
+        using installing = open(path);
+        SqliteJobQueue.install(installing, { rows: 'keep' });
+      }
       const queue = new SqliteJobQueue({
         path,
         schedule: false,
@@ -225,6 +238,10 @@ describe(
       test(`${method} waits while another process holds the write lock, and lands once the lock is free`, async () => {
         await using dir = await new TemporaryFiles().directory('sqlite-queue-');
         const path = join(dir.path, 'queue.db');
+        {
+          using installing = open(path);
+          SqliteJobQueue.install(installing, { rows: 'keep' });
+        }
         const queue = new SqliteJobQueue({
           path,
           schedule: false,
@@ -250,6 +267,10 @@ describe(
     it("a worker's settle waits while another process holds the write lock, and its job completes on its first attempt once the lock is free", async (t) => {
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const path = join(dir.path, 'queue.db');
+      {
+        using installing = open(path);
+        SqliteJobQueue.install(installing, { rows: 'keep' });
+      }
       const queue = new SqliteJobQueue({
         path,
         schedule: false,
@@ -290,33 +311,13 @@ describe(
       }
     });
 
-    // Two hosts that start one new file at once: the second meets the write
-    // lock of the first's schema.
-    it('a start of a file with no schema yet waits while another process holds the write lock, and the queue runs once the lock is free', async () => {
-      await using dir = await new TemporaryFiles().directory('sqlite-queue-');
-      const path = join(dir.path, 'queue.db');
-      open(path).close();
-      const queue = new SqliteJobQueue({
-        path,
-        schedule: false,
-        supervise: false,
-      });
-      try {
-        {
-          await using _lock = await new Sqlite().writeLock(path, 7000);
-          await queue.start();
-        }
-        await queue.createQueue('q');
-
-        assert.equal(typeof (await queue.send('q', { n: 1 })), 'string');
-      } finally {
-        await queue.stop({ graceful: false, close: true });
-      }
-    });
-
     it("a worker's fetch waits while another process holds the write lock, and its job runs once the lock is free", async (t) => {
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const path = join(dir.path, 'queue.db');
+      {
+        using installing = open(path);
+        SqliteJobQueue.install(installing, { rows: 'keep' });
+      }
       const queue = new SqliteJobQueue({
         path,
         schedule: false,

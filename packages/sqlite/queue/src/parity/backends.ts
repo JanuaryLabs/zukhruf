@@ -1,5 +1,4 @@
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
 
 import { PGlite } from '@electric-sql/pglite';
 import {
@@ -10,6 +9,7 @@ import {
   type Warning,
   type WipData,
   fromPglite,
+  getConstructionPlans,
 } from 'pg-boss';
 
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -206,6 +206,9 @@ export class PgBossBackend {
 
   async open(options: RunOptions = {}): Promise<ParityRun> {
     const pglite = new PGlite({ loadDataDir: await bareDatabase });
+    // The host installs the schema, and start() only checks it, as
+    // SqliteJobQueue.install() and start() do (ADR 0010).
+    await pglite.exec(getConstructionPlans('pgboss', { backend: 'pglite' }));
     const errors: Error[] = [];
     const clock = new TestClock(ParityRun.start);
     const events = new RunEvents(clock);
@@ -213,6 +216,7 @@ export class PgBossBackend {
       backend: 'pglite',
       db: fromPglite(pglite),
       clock,
+      migrate: false,
       schedule: false,
       supervise: false,
       useListenNotify: true,
@@ -245,6 +249,7 @@ export class SqliteBackend {
     // The caller supplies the database, as the oracle's caller supplies
     // PGlite, and closes it after the queue stops.
     const database = open(':memory:');
+    SqliteJobQueue.install(database, { rows: 'keep' });
     const errors: Error[] = [];
     const clock = new TestClock(ParityRun.start);
     const events = new RunEvents(clock);
@@ -299,18 +304,18 @@ export class SqliteThreadBackend {
     queue.on('wip', events.onWip);
     queue.on('warning', events.onWarning);
     queue.on('stopped', events.onStopped);
-    let own: DatabaseSync | undefined;
-    const connection = () => (own ??= open(path));
+    const own = open(path);
+    SqliteJobQueue.install(own, { rows: 'keep' });
     const sql = async (text: string) => {
-      connection().exec(text);
+      own.exec(text);
     };
-    const rows = async (text: string) => connection().prepare(text).all();
+    const rows = async (text: string) => own.prepare(text).all();
     const handle = { backend: this.name, sql, rows };
     return new ParityRun(queue, errors, events, clock, handle, async () => {
       try {
         await queue.stop({ graceful: false, close: true });
       } finally {
-        own?.close();
+        own.close();
         await dir[Symbol.asyncDispose]();
       }
     });

@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { DatabaseSync, SQLOutputValue, StatementSync } from 'node:sqlite';
 
 import { type Clock, Future, Lock } from '@zukhruf/async';
+import type { Rows } from '@zukhruf/schema-drift';
 import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 
@@ -74,6 +75,18 @@ export class Notifications
   #lastTrim = -Infinity;
   #lifetime: Lifetime = { kind: 'open' };
 
+  /**
+   * Makes the tables of the notifications in the host's database and records
+   * this release. A file that records a later release stays as it is. The
+   * constructor only checks (ADR 0014).
+   */
+  static install(
+    database: DatabaseSync,
+    options: { readonly rows: Rows },
+  ): void {
+    Tables.install(database, options.rows);
+  }
+
   constructor(options: NotificationsOptions) {
     super();
     this.#clock = options.clock;
@@ -96,7 +109,7 @@ export class Notifications
     }
     this.#path = path;
     try {
-      Tables.install(this.#database);
+      Tables.check(this.#database);
     } catch (error) {
       if (this.#owned) this.#database.close();
       throw error;

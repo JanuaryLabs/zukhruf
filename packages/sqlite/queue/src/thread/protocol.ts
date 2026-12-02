@@ -18,7 +18,7 @@ import {
 } from '@zukhruf/sqlite-open';
 
 import { DatabaseError } from '../database-error.ts';
-import type { SqliteJobQueueOptions } from '../index.ts';
+import type { SqliteJobQueueSettings } from '../index.ts';
 import type { FoundJob, ListedQueue, StartOptions } from '../job-queue.ts';
 import { SqliteJobQueueWarning } from '../sqlite-job-queue-warning.ts';
 import { UnsupportedStartAfterError } from '../start-after.ts';
@@ -44,10 +44,7 @@ export const errors = new ErrorCodec([
 ]);
 
 /** The engine's options as they cross: no `database` and no clock, which cannot cross a thread. */
-export type EngineOptions = Omit<
-  SqliteJobQueueOptions,
-  'database' | 'clock'
-> & {
+export type EngineOptions = Omit<SqliteJobQueueSettings, 'clock'> & {
   path: string;
 };
 

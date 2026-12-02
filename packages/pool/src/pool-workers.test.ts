@@ -283,6 +283,10 @@ function hostKind(settings: {
  * fake clock it stamps its jobs with the time of the owner's clock.
  */
 async function sender(store: string, clock?: FakeClock) {
+  {
+    using database = open(store);
+    SqliteJobQueue.install(database, { rows: 'keep' });
+  }
   const jobs = await new SqliteJobQueue({
     path: store,
     supervise: false,

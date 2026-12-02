@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import { type Clock, PgBoss, type UpdateQueueOptions } from 'pg-boss';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { open } from '@zukhruf/sqlite-open';
 
 import { SqliteJobQueue } from '../index.ts';
 import { Parity } from './parity.ts';
@@ -75,7 +76,8 @@ describe('queue lifecycle', () => {
         }),
     );
     const sqlite = observe(
-      (clock) => new SqliteJobQueue({ schedule: false, clock }),
+      (clock) =>
+        new SqliteJobQueue({ path: 'unused.sqlite', schedule: false, clock }),
     );
 
     assert.deepStrictEqual(sqlite, pgBoss);
@@ -88,22 +90,27 @@ describe('queue lifecycle', () => {
     });
   });
 
-  it('rejects or accepts each call around start and stop as pg-boss does', async () => {
-    // Both backends run on a caller-supplied database, so a call before
-    // start() reaches SQL and fails on the missing schema with each engine's
-    // own catalog error; only rejected-or-not is pg-boss's contract there.
-    const settled = (result: string) =>
-      result === 'resolved' ? 'resolved' : 'rejected';
+  it('accepts each call before start on the database that its host installed, as pg-boss with migrate: false does', async () => {
+    const observed = await Parity.assertSameOnTheMainThread(
+      'The thread form owns its file and opens it at start(), so a call before start() meets "Database not opened", as pg-boss with its own connection does (the test "refuses SQL before start … when it owns its database").',
+      async ({ queue }) => ({
+        createQueue: await outcome(() => queue.createQueue('early')),
+        send: typeof (await queue.send('early', { n: 1 })),
+        findJobs: (await queue.findJobs('early')).length,
+        work: typeof (await queue.work('early', {}, async () => {})),
+      }),
+    );
 
+    assert.deepStrictEqual(observed, {
+      createQueue: 'resolved',
+      send: 'string',
+      findJobs: 1,
+      work: 'string',
+    });
+  });
+
+  it('rejects or accepts each call around start and stop as pg-boss does', async () => {
     const observed = await Parity.assertSame(async ({ queue }) => {
-      const beforeStart = {
-        createQueue: settled(await outcome(() => queue.createQueue('early'))),
-        send: settled(await outcome(() => queue.send('early', { n: 1 }))),
-        findJobs: settled(await outcome(() => queue.findJobs('early'))),
-        work: settled(
-          await outcome(() => queue.work('early', {}, async () => {})),
-        ),
-      };
       const started = await queue.start();
       const startedAgain = await queue.start();
       await queue.createQueue('jobs');
@@ -113,19 +120,12 @@ describe('queue lifecycle', () => {
         work: await outcome(() => queue.work('jobs', {}, async () => {})),
       };
       return {
-        beforeStart,
         startReturnsQueue: started === queue && startedAgain === queue,
         afterStop,
       };
     });
 
     assert.deepStrictEqual(observed, {
-      beforeStart: {
-        createQueue: 'rejected',
-        send: 'rejected',
-        findJobs: 'rejected',
-        work: 'resolved',
-      },
       startReturnsQueue: true,
       afterStop: {
         send: 'resolved',
@@ -139,6 +139,10 @@ describe('queue lifecycle', () => {
   // citation: node_modules/pg-boss/dist/db.js:112.
   it('refuses SQL before start and after a closing stop when it owns its database, and reopens it on restart', async () => {
     await using dir = await new TemporaryFiles().directory('queue-owned-');
+    {
+      using installing = open(join(dir.path, 'queue.sqlite'));
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const queue = new SqliteJobQueue({
       path: join(dir.path, 'queue.sqlite'),
       schedule: false,

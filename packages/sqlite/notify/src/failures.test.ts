@@ -36,6 +36,10 @@ describe('other programs fail', () => {
     killed.process.signal('SIGKILL');
     await killed.process.ended;
     assert.ok((await stat(address)).isSocket());
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using sender = new Notifications({ path, clock: createClock() });
     const errors = hear(sender).errors;
 
@@ -125,6 +129,10 @@ describe('other programs fail', () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
     // The clock never moves, so only wakes deliver.
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using listener = new Notifications({ path, clock: createClock() });
     const heard = hear(listener);
     await listener.listen('jobs');
@@ -147,6 +155,10 @@ describe('other programs fail', () => {
   test('a sender program that woke a listener and never disposed exits on its own', async (t) => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using listener = new Notifications({ path, clock: createClock() });
     const heard = hear(listener);
     await listener.listen('jobs');
@@ -167,6 +179,10 @@ describe('dispose and unlisten', () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
     // The clock never moves, so only the wake delivers.
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using listener = new Notifications({ path, clock: createClock() });
     const heard = hear(listener);
     await listener.listen('jobs');
@@ -184,6 +200,10 @@ describe('dispose and unlisten', () => {
   test('unlisten stops the channel at once; the last unlisten removes the rows and the socket file; repeated calls do nothing', async (t) => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using notifications = new Notifications({
       path,
       clock: createClock(),
@@ -227,6 +247,10 @@ describe('dispose and unlisten', () => {
   test('two listen calls at once register one listener row, and each channel gets its notifications', async (t) => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using notifications = new Notifications({
       path,
       clock: createClock(),
@@ -254,7 +278,12 @@ describe('dispose and unlisten', () => {
     using database = open(path, {
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
+    Notifications.install(database, { rows: 'keep' });
     const borrowed = new Notifications({ database, clock: createClock() });
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     const owned = new Notifications({ path, clock: createClock() });
 
     await borrowed[Symbol.asyncDispose]();
@@ -273,6 +302,10 @@ describe('dispose and unlisten', () => {
 describe('errors', () => {
   test('a call after dispose throws DisposedError, and a second dispose resolves', async () => {
     await using folder = await new TemporaryFiles().directory('notify-');
+    {
+      using installing = open(`${folder.path}/app.sqlite`);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     const notifications = new Notifications({
       path: `${folder.path}/app.sqlite`,
       clock: createClock(),
@@ -290,6 +323,10 @@ describe('errors', () => {
   test('a notification listener that throws sends its error to error, and the next notifications of the read still come', async (t) => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using notifications = new Notifications({
       path,
       clock: createClock(),

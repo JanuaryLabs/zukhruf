@@ -37,9 +37,28 @@ interface Form {
   }): Promise<Notifications | NotificationsThread>;
 }
 
+// Each form's host installs the tables, then makes its notifications.
 const forms: readonly Form[] = [
-  { name: 'main thread', make: async (options) => new Notifications(options) },
-  { name: 'thread', make: (options) => NotificationsThread.create(options) },
+  {
+    name: 'main thread',
+    make: async (options) => {
+      {
+        using database = open(options.path);
+        Notifications.install(database, { rows: 'keep' });
+      }
+      return new Notifications(options);
+    },
+  },
+  {
+    name: 'thread',
+    make: (options) => {
+      {
+        using database = open(options.path);
+        Notifications.install(database, { rows: 'keep' });
+      }
+      return NotificationsThread.create(options);
+    },
+  },
 ];
 
 /** What a caller reads of a thrown value: its class, its text and its own fields. */
@@ -168,9 +187,14 @@ async function startHost(dir: string, scenario: string) {
     file,
     `
       import { join } from 'node:path';
+      import { DatabaseSync } from 'node:sqlite';
       import { Notifications } from ${JSON.stringify(new URL('../index.ts', import.meta.url).href)};
       import { NotificationsThread } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
       const dir = ${JSON.stringify(dir)};
+      const install = (path) => {
+        using database = new DatabaseSync(path);
+        Notifications.install(database, { rows: 'keep' });
+      };
       const outcome = (promise) => promise.then(
         (value) => ({ value }),
         (error) => ({ name: error.name, message: error.message }),
@@ -229,6 +253,7 @@ describe('NotificationsThread', () => {
       `
         const { open } = await import(${JSON.stringify(import.meta.resolve('@zukhruf/sqlite-open'))});
         const path = join(dir, 'app.sqlite');
+        install(path);
         const notifications = await NotificationsThread.create({ path, clock: globalThis });
         const heard = [];
         const first = Promise.withResolvers();
@@ -281,6 +306,10 @@ describe('NotificationsThread', () => {
       const path = join(folder.path, 'app.sqlite');
       const clock = createClock();
       const threads = watchThreads();
+      {
+        using installing = open(path);
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await using notifications = await NotificationsThread.create({
         path,
         clock,
@@ -329,6 +358,10 @@ describe('NotificationsThread', () => {
       const path = join(folder.path, 'app.sqlite');
       const clock = createClock();
       const threads = watchThreads();
+      {
+        using installing = open(path);
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await using notifications = await NotificationsThread.create({
         path,
         clock,
@@ -376,6 +409,10 @@ describe('NotificationsThread', () => {
       const path = join(dir, 'app.sqlite');
       const clock = createClock();
       const threads = watchThreads();
+      {
+        using installing = open(path);
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await using notifications = await NotificationsThread.create({
         path,
         clock,
@@ -409,6 +446,11 @@ describe('NotificationsThread', () => {
         waits.push({ ms, early, due: threads.workers.length === spawned + 1 });
       }
       await mkdir(dir);
+      // The folder is new, so its host installs the tables again.
+      {
+        using installing = open(path);
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await clock.tickAsync(30000);
       const later = await untilAborted(
         notifications.notify('jobs', 'later'),
@@ -432,6 +474,10 @@ describe('NotificationsThread', () => {
       await mkdir(dir);
       const clock = createClock();
       const threads = watchThreads();
+      {
+        using installing = open(join(dir, 'app.sqlite'));
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await using notifications = await NotificationsThread.create({
         path: join(dir, 'app.sqlite'),
         clock,
@@ -444,6 +490,11 @@ describe('NotificationsThread', () => {
         signal: t.signal,
       });
       await mkdir(dir);
+      // The folder is new, so its host installs the tables again.
+      {
+        using installing = open(join(dir, 'app.sqlite'));
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await clock.tickAsync(2000);
       await untilAborted(notifications.notify('jobs', 'opened'), t.signal);
       const spawned = threads.workers.length;
@@ -468,6 +519,10 @@ describe('NotificationsThread', () => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const clock = createClock();
       const threads = watchThreads();
+      {
+        using installing = open(join(folder.path, 'app.sqlite'));
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await using notifications = await NotificationsThread.create({
         path: join(folder.path, 'app.sqlite'),
         clock,
@@ -508,6 +563,10 @@ describe('NotificationsThread', () => {
       const path = join(folder.path, 'app.sqlite');
       const clock = createClock();
       const threads = watchThreads();
+      {
+        using installing = open(path);
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await using notifications = await NotificationsThread.create({
         path,
         clock,
@@ -685,6 +744,10 @@ describe('NotificationsThread', () => {
       const path = join(folder.path, 'app.sqlite');
       const clock = createClock();
       const threads = watchThreads();
+      {
+        using installing = open(path);
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await using notifications = await NotificationsThread.create({
         path,
         clock,
@@ -793,6 +856,10 @@ describe('NotificationsThread', () => {
     // Arrange
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = join(folder.path, 'app.sqlite');
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using notifications = await NotificationsThread.create({
       path,
       clock: globalThis,
@@ -835,6 +902,10 @@ describe('NotificationsThread', () => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const timeouts = watchTimeouts();
       const before = await timeouts.live();
+      {
+        using installing = open(join(folder.path, 'app.sqlite'));
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await using notifications = await NotificationsThread.create({
         path: join(folder.path, 'app.sqlite'),
         clock: globalThis,
@@ -869,6 +940,10 @@ describe('NotificationsThread', () => {
           }
         },
       };
+      {
+        using installing = open(join(folder.path, 'app.sqlite'));
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await using notifications = await NotificationsThread.create({
         path: join(folder.path, 'app.sqlite'),
         clock,
@@ -891,6 +966,10 @@ describe('NotificationsThread', () => {
         const clock = attachable(createClock());
 
         // Act
+        {
+          using installing = open(join(folder.path, 'app.sqlite'));
+          Notifications.install(installing, { rows: 'keep' });
+        }
         const creating = NotificationsThread.create({
           path: join(folder.path, 'app.sqlite'),
           clock,
@@ -908,6 +987,10 @@ describe('NotificationsThread', () => {
         // Arrange
         await using folder = await new TemporaryFiles().directory('notify-');
         const clock = attachable(createClock());
+        {
+          using installing = open(join(folder.path, 'app.sqlite'));
+          Notifications.install(installing, { rows: 'keep' });
+        }
         await using notifications = await NotificationsThread.create({
           path: join(folder.path, 'app.sqlite'),
           clock,
@@ -931,6 +1014,10 @@ describe('NotificationsThread', () => {
         await using folder = await new TemporaryFiles().directory('notify-');
         const path = join(folder.path, 'app.sqlite');
         const clock = attachable(createClock());
+        {
+          using installing = open(path);
+          Notifications.install(installing, { rows: 'keep' });
+        }
         await using notifications = await NotificationsThread.create({
           path,
           clock,
@@ -962,6 +1049,10 @@ describe('NotificationsThread', () => {
         await using folder = await new TemporaryFiles().directory('notify-');
         const path = join(folder.path, 'app.sqlite');
         const clock = attachable(createClock());
+        {
+          using installing = open(path);
+          Notifications.install(installing, { rows: 'keep' });
+        }
         await using notifications = await NotificationsThread.create({
           path,
           clock,
@@ -995,6 +1086,10 @@ describe('NotificationsThread', () => {
         await using folder = await new TemporaryFiles().directory('notify-');
         const clock = attachable(createClock());
         const threads = watchThreads();
+        {
+          using installing = open(join(folder.path, 'app.sqlite'));
+          Notifications.install(installing, { rows: 'keep' });
+        }
         await using notifications = await NotificationsThread.create({
           path: join(folder.path, 'app.sqlite'),
           clock,
@@ -1032,6 +1127,10 @@ describe('NotificationsThread', () => {
         // Arrange
         await using folder = await new TemporaryFiles().directory('notify-');
         const clock = attachable(createClock());
+        {
+          using installing = open(join(folder.path, 'app.sqlite'));
+          Notifications.install(installing, { rows: 'keep' });
+        }
         await using notifications = await NotificationsThread.create({
           path: join(folder.path, 'app.sqlite'),
           clock,
@@ -1061,6 +1160,7 @@ describe('NotificationsThread', () => {
       await using child = await startHost(
         folder.path,
         `
+          install(join(dir, 'app.sqlite'));
           const notifications = await NotificationsThread.create({ path: join(dir, 'app.sqlite'), clock: globalThis });
           const heard = Promise.withResolvers();
           notifications.on('notification', heard.resolve);
@@ -1148,6 +1248,7 @@ describe('NotificationsThread', () => {
             folder.path,
             `
               const options = { path: join(dir, 'app.sqlite'), clock: globalThis };
+              install(options.path);
               const notifications = ${make};
               notifications.on('notification', () => { throw new Error('the listener threw'); });
               await notifications.listen('jobs');

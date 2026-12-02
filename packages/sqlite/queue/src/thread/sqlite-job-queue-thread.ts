@@ -33,7 +33,7 @@ import { ConnectionLostError } from '@zukhruf/rpc';
 
 import { Activity } from '../activity.ts';
 import { Attorney } from '../attorney.ts';
-import type { SqliteJobQueueOptions } from '../index.ts';
+import type { SqliteJobQueueSettings } from '../index.ts';
 import type {
   FoundJob,
   JobQueue,
@@ -51,10 +51,7 @@ import {
   queueAnswers,
 } from './protocol.ts';
 
-export interface SqliteJobQueueThreadOptions extends Omit<
-  SqliteJobQueueOptions,
-  'database' | 'path'
-> {
+export interface SqliteJobQueueThreadOptions extends SqliteJobQueueSettings {
   /** The queue file, which the thread opens with `synchronous` FULL. */
   path: string;
   /** The limits of the thread's heap and stack (`new Worker`). */

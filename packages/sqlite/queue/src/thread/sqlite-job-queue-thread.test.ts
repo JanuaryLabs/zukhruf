@@ -95,10 +95,16 @@ async function startHost(
     `
       import { mkdir, rm } from 'node:fs/promises';
       import { join } from 'node:path';
+      import { DatabaseSync } from 'node:sqlite';
       import { setTimeout as delay } from 'node:timers/promises';
       import { TestClock } from ${JSON.stringify(import.meta.resolve('pg-boss'))};
+      import { SqliteJobQueue } from ${JSON.stringify(new URL('../index.ts', import.meta.url).href)};
       import { SqliteJobQueueThread } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
       const dir = ${JSON.stringify(dir)};
+      const install = (path) => {
+        using database = new DatabaseSync(path);
+        SqliteJobQueue.install(database, { rows: 'keep' });
+      };
       const outcome = (promise) => promise.then(
         (value) => ({ value }),
         (error) => ({ name: error.name, message: error.message }),
@@ -143,6 +149,10 @@ describe('SqliteJobQueueThread', () => {
     // Arrange: the test's own connection holds the write lock.
     await using dir = await new TemporaryFiles().directory('sqlite-queue-');
     const path = join(dir.path, 'queue.db');
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     await using queue = new SqliteJobQueueThread({
       path,
       schedule: false,
@@ -207,6 +217,7 @@ describe('SqliteJobQueueThread', () => {
       });
       queue.on('error', (error) => errors.push(error.code ?? error.name));
       await mkdir(join(dir, 'db'));
+      install(join(dir, 'db', 'queue.db'));
       await queue.start();
     `;
 
@@ -356,7 +367,8 @@ describe('SqliteJobQueueThread', () => {
             waits.push({ ms, early, due: await attempted(count + 1, 30000) });
           }
           await mkdir(join(dir, 'db'));
-          // The folder is new, so the file has no queue yet.
+          // The folder is new, so its host installs the tables again.
+          install(join(dir, 'db', 'queue.db'));
           const later = outcome(queue.getQueues());
           await clock.tick(30000);
           report({
@@ -416,6 +428,10 @@ describe('SqliteJobQueueThread', () => {
             'sqlite-queue-',
           );
           const onFile = async (name: string, queue: JobQueue) => {
+            {
+              using installing = open(join(dir.path, name));
+              SqliteJobQueue.install(installing, { rows: 'keep' });
+            }
             await queue.start();
             await queue.createQueue('jobs');
             if (drop) {
@@ -429,6 +445,10 @@ describe('SqliteJobQueueThread', () => {
             'main.db',
             new SqliteJobQueue({ ...options, path: join(dir.path, 'main.db') }),
           );
+          {
+            using installing = open(join(dir.path, 'thread.db'));
+            SqliteJobQueue.install(installing, { rows: 'keep' });
+          }
           await using thread = new SqliteJobQueueThread({
             ...options,
             path: join(dir.path, 'thread.db'),
@@ -483,6 +503,10 @@ describe('SqliteJobQueueThread', () => {
         // Arrange: the job may run for a second of the clock.
         await using dir = await new TemporaryFiles().directory('sqlite-queue-');
         const clock = new TestClock('2026-01-01T00:00:00.000Z');
+        {
+          using installing = open(join(dir.path, 'queue.db'));
+          SqliteJobQueue.install(installing, { rows: 'keep' });
+        }
         await using queue = new SqliteJobQueueThread({
           path: join(dir.path, 'queue.db'),
           schedule: false,
@@ -515,6 +539,10 @@ describe('SqliteJobQueueThread', () => {
   it("rejects a call with a value that the port cannot clone with the port's DataCloneError, and the same thread answers the next call", async (t) => {
     // Arrange: a restart would wait its backoff of 1 s on this clock, which never moves.
     await using dir = await new TemporaryFiles().directory('sqlite-queue-');
+    {
+      using installing = open(join(dir.path, 'queue.db'));
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     await using queue = new SqliteJobQueueThread({
       path: join(dir.path, 'queue.db'),
       schedule: false,
@@ -549,6 +577,10 @@ describe('SqliteJobQueueThread', () => {
       // Arrange
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const clock = new TestClock('2026-01-01T00:00:00.000Z');
+      {
+        using installing = open(join(dir.path, 'queue.db'));
+        SqliteJobQueue.install(installing, { rows: 'keep' });
+      }
       await using queue = new SqliteJobQueueThread({
         path: join(dir.path, 'queue.db'),
         schedule: false,
@@ -573,6 +605,10 @@ describe('SqliteJobQueueThread', () => {
       // Arrange
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const clock = new TestClock('2026-01-01T00:00:00.000Z');
+      {
+        using installing = open(join(dir.path, 'queue.db'));
+        SqliteJobQueue.install(installing, { rows: 'keep' });
+      }
       await using queue = new SqliteJobQueueThread({
         path: join(dir.path, 'queue.db'),
         schedule: false,
@@ -607,6 +643,10 @@ describe('SqliteJobQueueThread', () => {
       // Arrange
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const clock = new TestClock('2026-01-01T00:00:00.000Z');
+      {
+        using installing = open(join(dir.path, 'queue.db'));
+        SqliteJobQueue.install(installing, { rows: 'keep' });
+      }
       await using queue = new SqliteJobQueueThread({
         path: join(dir.path, 'queue.db'),
         schedule: false,
@@ -647,6 +687,10 @@ describe('SqliteJobQueueThread', () => {
           };
         }
       })('2026-01-01T00:00:00.000Z');
+      {
+        using installing = open(join(dir.path, 'queue.db'));
+        SqliteJobQueue.install(installing, { rows: 'keep' });
+      }
       await using queue = new SqliteJobQueueThread({
         path: join(dir.path, 'queue.db'),
         schedule: false,
@@ -680,6 +724,10 @@ describe('SqliteJobQueueThread', () => {
           };
         }
       })('2026-01-01T00:00:00.000Z');
+      {
+        using installing = open(join(dir.path, 'queue.db'));
+        SqliteJobQueue.install(installing, { rows: 'keep' });
+      }
       await using queue = new SqliteJobQueueThread({
         path: join(dir.path, 'queue.db'),
         schedule: false,
@@ -727,6 +775,10 @@ describe('SqliteJobQueueThread', () => {
           systemClock.clearInterval(timer);
         },
       };
+      {
+        using installing = open(join(dir.path, 'queue.db'));
+        SqliteJobQueue.install(installing, { rows: 'keep' });
+      }
       await using queue = new SqliteJobQueueThread({
         path: join(dir.path, 'queue.db'),
         schedule: false,
@@ -754,6 +806,10 @@ describe('SqliteJobQueueThread', () => {
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const timeouts = watchTimeouts();
       const before = await timeouts.live();
+      {
+        using installing = open(join(dir.path, 'queue.db'));
+        SqliteJobQueue.install(installing, { rows: 'keep' });
+      }
       await using queue = new SqliteJobQueueThread({
         path: join(dir.path, 'queue.db'),
         schedule: false,
@@ -804,6 +860,10 @@ describe('SqliteJobQueueThread', () => {
           };
           process.on('warning', onWarning);
           const release = Promise.withResolvers<void>();
+          {
+            using installing = open(join(dir.path, 'queue.db'));
+            SqliteJobQueue.install(installing, { rows: 'keep' });
+          }
           await using queue = new SqliteJobQueueThread({
             path: join(dir.path, 'queue.db'),
             schedule: false,
@@ -920,6 +980,7 @@ describe('SqliteJobQueueThread', () => {
       await using child = await startHost(
         dir.path,
         `
+          install(join(dir, 'queue.db'));
           const queue = new SqliteJobQueueThread({ path: join(dir, 'queue.db') });
           await queue.start();
           await queue.createQueue('jobs');
@@ -956,6 +1017,7 @@ describe('SqliteJobQueueThread', () => {
           await using child = await startHost(
             dir.path,
             `
+              install(join(dir, 'queue.db'));
               const queue = new SqliteJobQueueThread({ path: join(dir, 'queue.db'), schedule: false, supervise: false });
               const warned = Promise.withResolvers();
               process.on('warning', (warning) => {

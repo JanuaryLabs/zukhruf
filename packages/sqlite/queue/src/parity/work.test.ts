@@ -6,6 +6,7 @@ import { type Clock, PgBoss, fromPglite, systemClock } from 'pg-boss';
 
 import { untilAborted } from '@zukhruf/async';
 import { it } from '@zukhruf/parameterized-test';
+import { open } from '@zukhruf/sqlite-open';
 
 import { type JobQueue, SqliteJobQueue } from '../index.ts';
 import { flush } from '../testing/flush.ts';
@@ -362,9 +363,11 @@ describe('workers', () => {
       pgBossClock.setBack,
     );
     const sqliteClock = settableClock();
+    using database = open(':memory:');
+    SqliteJobQueue.install(database, { rows: 'keep' });
     const sqlite = await fetchedNext(
       new SqliteJobQueue({
-        path: ':memory:',
+        database,
         clock: sqliteClock.clock,
         schedule: false,
         supervise: false,
