@@ -851,7 +851,7 @@ class ErrGroup {
     fn: (item: I, signal: AbortSignal) => Promise<T>,
   ): Promise<T[]>; // the results in input order; the rules of run
   get signal(): AbortSignal; // aborts on the first failure, the caller's abort, a throw of the body, or stop()
-  go(work: (signal: AbortSignal) => Promise<void>): Promise<void>; // waits for a place; resolves when the work started; rejects with the group's reason after the abort, and with an Error after the run settled
+  go(work: (signal: AbortSignal) => Promise<void>): Promise<void>; // starts the work before it returns when a place is free, else waits for one; resolves when the work started; rejects with the group's reason after the abort, and with an Error after the run settled
   tryGo(work: (signal: AbortSignal) => Promise<void>): boolean; // starts the work only when a place is free now and the group was not aborted
   stop(): void; // ends the group early with no failure
 }
