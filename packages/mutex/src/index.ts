@@ -4,6 +4,13 @@ export {
   MutexElection,
   type MutexElectionOptions,
 } from './mutex-election/mutex-election.ts';
+export {
+  type Permit,
+  Semaphore,
+  type SemaphoreAcquireOptions,
+  type SemaphoreOptions,
+  type SemaphoreTryAcquireOptions,
+} from './semaphore/semaphore.ts';
 export { MutexWarning } from './mutex/mutex-warning.ts';
 export { leaseFor, type LockHandle } from './mutex/lease.ts';
 export type { AcquireOptions, LockStore } from './mutex/lock-store.ts';

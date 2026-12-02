@@ -1,8 +1,8 @@
 import { Latch } from '@zukhruf/async';
 import type { FencedLease } from '@zukhruf/fencing';
 
-import type { AcquireMode, Outcome } from '../mutex/acquire-mode.ts';
-import type { Key } from '../mutex/key.ts';
+import type { AcquireMode, Outcome } from './acquire-mode.ts';
+import type { Key } from './key.ts';
 
 /** How the run of a hold ended: its task returned and the mutex released the key, or the run failed. */
 type RunEnd = { failed: false } | { failed: true; error: unknown };
@@ -27,6 +27,16 @@ export class KeyHold {
    * Rejects when the acquire fails, or with `signal.reason` when `signal`
    * aborts first; a grant that comes after that goes back (`Mutex`).
    */
+  static acquire(
+    key: Key<Outcome>,
+    mode: AcquireMode<'always'>,
+    signal: AbortSignal | undefined,
+  ): Promise<KeyHold>;
+  static acquire(
+    key: Key<Outcome>,
+    mode: AcquireMode,
+    signal: AbortSignal | undefined,
+  ): Promise<KeyHold | undefined>;
   static async acquire(
     key: Key<Outcome>,
     mode: AcquireMode,

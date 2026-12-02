@@ -148,6 +148,10 @@ export const partitionable: Partitionable = {
     return {
       store: storeOn(host.pool, this.heartbeatInterval, clock),
       partition: () => {
+        // From the cut on, pg reports on the pool the end of each idle
+        // session that a release gave back, and drops it; before the cut, a
+        // pool error stays a failure of the test.
+        host.pool.on('error', () => {});
         proxy.add(new Timeout({ stream: 'upstream', timeout: 0 }));
         proxy.add(new Timeout({ stream: 'downstream', timeout: 0 }));
       },

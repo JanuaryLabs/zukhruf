@@ -4,3 +4,7 @@ export const modesUrl = new URL(
   '../mutex/acquire-modes/modes.ts',
   import.meta.url,
 );
+export const semaphoreUrl = new URL(
+  '../semaphore/semaphore.ts',
+  import.meta.url,
+);

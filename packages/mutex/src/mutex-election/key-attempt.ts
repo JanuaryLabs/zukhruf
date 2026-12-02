@@ -1,8 +1,8 @@
 import type { FencedLease } from '@zukhruf/fencing';
 
 import type { AcquireMode, Outcome } from '../mutex/acquire-mode.ts';
+import { KeyHold } from '../mutex/key-hold.ts';
 import type { Key } from '../mutex/key.ts';
-import { KeyHold } from './key-hold.ts';
 
 /** The attempt holds no grant: it has not got one yet, its mode gave up, or it gave the grant back. */
 class Ungranted {}

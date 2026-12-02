@@ -14,7 +14,7 @@ Two facts of this package set the shape. Only `Mutex` and the acquire modes call
 
 ## Decision
 
-The root `@zukhruf/mutex` exports `MutexElection`, a subclass of `LeaderElection`. `new MutexElection({ key, clock })` takes a `Key` of any acquire mode. Its name is the name of the key. The election's attempt holds the key in the task of `Key.run`, and the task waits on a latch until the term gives the key up (`KeyHold` in `src/mutex-election/key-hold.ts`). Each step of `LeaderElection` maps to the key:
+The root `@zukhruf/mutex` exports `MutexElection`, a subclass of `LeaderElection`. `new MutexElection({ key, clock })` takes a `Key` of any acquire mode. Its name is the name of the key. The election's attempt holds the key in the task of `Key.run`, and the task waits on a latch until the term gives the key up (`KeyHold` in `src/mutex/key-hold.ts`). Each step of `LeaderElection` maps to the key:
 
 | Step                  | On a key                                                                                                                                                                                                                     |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

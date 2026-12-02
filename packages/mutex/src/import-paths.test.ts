@@ -89,6 +89,7 @@ test('the root import path has only the core and no lock store', async () => {
     'Mutex',
     'MutexElection',
     'MutexWarning',
+    'Semaphore',
     'SkipIfBusyMode',
     'WaitMode',
     'leaseFor',
