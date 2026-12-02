@@ -1,12 +1,9 @@
-import type { CheckedRetrieveOptions } from '../count.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
 import type { KeywordQuery } from '../query-bundle.ts';
-import type { RetrievalResult } from '../retrieval-result.ts';
-import type { ScoredPassage } from '../scored-passage.ts';
+import type { RetrieveOptions } from '../retrieve-options.ts';
 import { where } from '../sql/where.ts';
 import { bind } from './bind.ts';
 import { dialect } from './dialect.ts';
-import { passage, passageJson } from './passage-row.ts';
 import {
   type PostgresKeywordIndex,
   type TsvectorIndex,
@@ -14,24 +11,39 @@ import {
 } from './postgres-keyword-index.ts';
 
 /**
+ * The hits of a match (Lucene: the documents that the Scorer of a Query
+ * gives), as one Postgres relation with two columns: `"id"`, the id of the
+ * passage, and `"score"`, higher is better (ADR 0005). The rows are not
+ * ordered and not cut, and the filter is not applied: the retriever does each
+ * and joins the passages on the id (ADR 0028). The `$1` placeholders of `sql`
+ * take `parameters` in order, so the retriever numbers its own after them.
+ * `'none'` when no row can match, so no statement runs.
+ */
+export type PostgresHits =
+  | {
+      readonly sql: string;
+      readonly parameters: readonly unknown[];
+    }
+  | 'none';
+
+/**
  * Strategy (GoF): one way to match a keyword query in Postgres full-text
- * search and rank the passages it finds; `PgvectorKeywordRetriever` holds one
- * and runs the steps around it (ADR 0027). `AllWords` is Meilisearch's
- * `matchingStrategy: 'all'`, and `DropMostFrequent` its `'frequency'` with
- * Typesense's `drop_tokens_threshold` (ADR 0018). Postgres has no OR: it has
+ * search and score the passages it finds; `PgvectorKeywordRetriever` holds
+ * one, and filters, orders and cuts its hits (ADR 0027, ADR 0028).
+ * `AllWords` is Meilisearch's `matchingStrategy: 'all'`, and
+ * `DropMostFrequent` its `'frequency'` with Typesense's
+ * `drop_tokens_threshold` (ADR 0018). Postgres has no OR: it has
  * no IDF and ranks every matched row, so an OR cannot be ranked well or in
  * time at scale.
  */
 export interface PostgresMatch<M extends Metadata> {
   /** The keyword index that the match searches; a match of another engine has another index, so a retriever refuses it. */
   readonly index: PostgresKeywordIndex<M>;
-  /** The passages that match the query and pass the filter, best first, at most `topK`. */
-  retrieve(
+  /** The passages of the index that match the query, with their scores. A trial that the match needs, such as the counts of `DropMostFrequent` under the call's filter, runs first. */
+  hits(
     query: KeywordQuery,
-    options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): Promise<
-    RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>
-  >;
+    options: Omit<RetrieveOptions<StoredPassage<M>>, 'topK'>,
+  ): Promise<PostgresHits>;
 }
 
 /** A passage matches when it holds every keyword as a phrase, or every lexeme of a text. */
@@ -47,13 +59,8 @@ export class AllWords<
     this.#index = indexOf(index);
   }
 
-  retrieve(
-    query: KeywordQuery,
-    options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): Promise<
-    RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>
-  > {
-    return tsRankCd(this.#index, query, options);
+  async hits(query: KeywordQuery): Promise<PostgresHits> {
+    return tsRankCd(this.#index, query);
   }
 }
 
@@ -90,12 +97,10 @@ export class DropMostFrequent<
     this.#threshold = thresholdOf(options.dropTokensThreshold ?? 10);
   }
 
-  async retrieve(
+  async hits(
     query: KeywordQuery,
-    options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): Promise<
-    RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>
-  > {
+    options: Omit<RetrieveOptions<StoredPassage<M>>, 'topK'>,
+  ): Promise<PostgresHits> {
     const terms = await this.#rarestFirst(query, options.signal);
     let kept = terms.length;
     while (
@@ -104,8 +109,8 @@ export class DropMostFrequent<
     ) {
       kept -= 1;
     }
-    if (kept === 0) return { passages: [], failures: new Map() };
-    return this.#ranked(terms.slice(0, kept), terms, options);
+    if (kept === 0) return 'none';
+    return this.#scored(terms.slice(0, kept), terms);
   }
 
   /**
@@ -244,7 +249,7 @@ export class DropMostFrequent<
    */
   async #matched(
     terms: readonly string[],
-    options: CheckedRetrieveOptions<StoredPassage<M>>,
+    options: Omit<RetrieveOptions<StoredPassage<M>>, 'topK'>,
   ): Promise<number> {
     const { session, passages, column } = this.#index;
     const parameters: unknown[] = [];
@@ -263,41 +268,21 @@ export class DropMostFrequent<
     return Number(row?.['matched']);
   }
 
-  /** The passages that hold every kept term, by the terms they hold, then `ts_rank` against the OR of every term. */
-  async #ranked(
-    kept: readonly string[],
-    terms: readonly string[],
-    options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): Promise<
-    RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>
-  > {
-    const { session, passages, metadata, column } = this.#index;
+  /** The passages that hold every kept term, scored by the terms they hold, then `ts_rank` against the OR of every term. */
+  #scored(kept: readonly string[], terms: readonly string[]): PostgresHits {
+    const { passages, column } = this.#index;
     const parameters: unknown[] = [];
     const every = bind(parameters, terms);
     const any = bind(parameters, terms.map((term) => `(${term})`).join(' | '));
-    const row = passageJson(parameters, passages);
     const tsquery = bind(parameters, allOf(kept));
-    const filter = where(dialect, options.filter, parameters);
-    const topK = bind(parameters, options.topK);
-    options.signal?.throwIfAborted();
-    const rows = await session.query(
-      `
-      SELECT (SELECT count(*) FROM unnest(${every}::tsquery[]) AS t WHERE p.${column} @@ t)::float8
-          + ts_rank(p.${column}, ${any}::tsquery, 33)::float8 AS "score",
-        ${row} AS "passage"
-      FROM ${passages} p
-      WHERE p.${column} @@ ${tsquery}::tsquery AND ${filter}
-      ORDER BY 1 DESC, p."id"::text COLLATE "C"
-      LIMIT ${topK}`,
-      parameters,
-      options.signal === undefined ? {} : { signal: options.signal },
-    );
     return {
-      passages: rows.map((cells) => ({
-        passage: passage(cells['passage'], metadata),
-        score: Number(cells['score']),
-      })),
-      failures: new Map(),
+      sql: `
+        SELECT p."id" AS "id",
+          (SELECT count(*) FROM unnest(${every}::tsquery[]) AS t WHERE p.${column} @@ t)::float8
+            + ts_rank(p.${column}, ${any}::tsquery, 33)::float8 AS "score"
+        FROM ${passages} p
+        WHERE p.${column} @@ ${tsquery}::tsquery`,
+      parameters,
     };
   }
 }
@@ -332,15 +317,12 @@ const textsOf = (cell: unknown): string[] =>
 const allOf = (terms: readonly string[]): string =>
   terms.map((term) => `(${term})`).join(' & ');
 
-/** The passages that hold every term, best `ts_rank_cd` first. */
-async function tsRankCd<M extends Metadata>(
-  { session, passages, metadata, column, configuration }: TsvectorIndex<M>,
+/** The passages that hold every term, with `ts_rank_cd` as their score. */
+function tsRankCd(
+  { passages, column, configuration }: TsvectorIndex<Metadata>,
   query: KeywordQuery,
-  options: CheckedRetrieveOptions<StoredPassage<M>>,
-): Promise<RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>> {
-  if (query.kind === 'text' && query.text.trim() === '') {
-    return { passages: [], failures: new Map() };
-  }
+): PostgresHits {
+  if (query.kind === 'text' && query.text.trim() === '') return 'none';
   const parameters: unknown[] = [];
   // The configuration is a parameter too, so its text is never SQL.
   const regconfig = `${bind(parameters, configuration)}::regconfig`;
@@ -357,24 +339,11 @@ async function tsRankCd<M extends Metadata>(
           )
           .join(' && ')
       : `plainto_tsquery(${regconfig}, ${bind(parameters, query.text)})`;
-  const row = passageJson(parameters, passages);
-  const filter = where(dialect, options.filter, parameters);
-  const topK = bind(parameters, options.topK);
-  const rows = await session.query(
-    `
-      SELECT ts_rank_cd(p.${column}, q."query") AS "score", ${row} AS "passage"
-      FROM ${passages} p CROSS JOIN (SELECT ${tsquery} AS "query") q
-      WHERE p.${column} @@ q."query" AND ${filter}
-      ORDER BY 1 DESC, p."id"::text COLLATE "C"
-      LIMIT ${topK}`,
-    parameters,
-    options.signal === undefined ? {} : { signal: options.signal },
-  );
   return {
-    passages: rows.map((cells) => ({
-      passage: passage(cells['passage'], metadata),
-      score: Number(cells['score']),
-    })),
-    failures: new Map(),
+    sql: `
+      SELECT p."id" AS "id", ts_rank_cd(p.${column}, q."query") AS "score"
+      FROM ${passages} p CROSS JOIN (SELECT ${tsquery} AS "query") q
+      WHERE p.${column} @@ q."query"`,
+    parameters,
   };
 }
