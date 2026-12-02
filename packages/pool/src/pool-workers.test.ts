@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fsPromises, { mkdir, readdir, rm } from 'node:fs/promises';
@@ -53,6 +54,30 @@ import {
   type Worker,
   WorkerKind,
 } from './index.ts';
+
+const realStatfs = fsPromises.statfs;
+
+type Statfs = (
+  ...args: Parameters<typeof realStatfs>
+) => ReturnType<typeof realStatfs>;
+
+// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so
+// statfs of node:fs/promises is replaced once, for the whole process, by one
+// that calls the fake of the onStatfs scope it runs in, or the real statfs
+// outside any; syncBuiltinESMExports copies it to the named export that
+// @zukhruf/fs imports. A fake that reaches the file system calls
+// `realStatfs`, since the named export leads back to the replacement.
+const mounts = new AsyncLocalStorage<Statfs>();
+Object.assign(fsPromises, {
+  statfs: (...args: Parameters<typeof realStatfs>) =>
+    (mounts.getStore() ?? realStatfs)(...args),
+});
+syncBuiltinESMExports();
+
+/** Runs `scope` with `statfs`: it answers the statfs calls of `scope`, and of each callback and promise started in it. */
+function onStatfs<T>(statfs: Statfs, scope: () => T): T {
+  return mounts.run(statfs, scope);
+}
 
 // The queue of the kind that each host builds: "echo", revision 1.
 const queue = 'echo.r1';
@@ -3606,50 +3631,41 @@ describe('PoolWorkers in a folder on a network file system', () => {
     async (t) => {
       // Arrange: statfs reports NFS for the folder, as the kernel does for a mount.
       await using folder = await new TemporaryFiles().directory('pool-');
-      const realStatfs = fsPromises.statfs;
-      t.mock.method(
-        fsPromises,
-        'statfs',
-        async (path: string, options: { bigint: true }) => {
-          const stats = await realStatfs(path, options);
-          return path.startsWith(folder.path)
-            ? { ...stats, type: 0x6969n }
-            : stats;
-        },
-      );
-      syncBuiltinESMExports();
-      try {
-        const host = hostOf(
+      const nfs: Statfs = async (...args) => {
+        const stats = await realStatfs(...args);
+        return String(args[0]).startsWith(folder.path)
+          ? Object.assign(stats, { type: 0x6969n })
+          : stats;
+      };
+      const onNetwork = (error: unknown): true => {
+        assert.ok(error instanceof NetworkDirectoryError, String(error));
+        assert.equal(error.fileSystem, 'NFS');
+        return true;
+      };
+
+      // Act: nothing but the start.
+      const host = onStatfs(nfs, () =>
+        hostOf(
           attachable(createClock(Date.now())),
           join(folder.path, 'store.sqlite'),
           echoOf(1),
           new HeldWorkers(),
-        );
-        const onNetwork = (error: unknown): true => {
-          assert.ok(error instanceof NetworkDirectoryError, String(error));
-          assert.equal(error.fileSystem, 'NFS');
-          return true;
-        };
+        ),
+      );
 
-        // Act: nothing but the start.
-
-        // Assert: the host ends by itself, and its disposal waits for that end.
-        try {
-          await assert.rejects(
-            untilAborted(host.offered.ready(), t.signal),
-            onNetwork,
-          );
-        } finally {
-          await assert.rejects(host[Symbol.asyncDispose](), onNetwork);
-        }
-        assert.ok(
-          !(await readdir(folder.path)).includes('echo.claim'),
-          'A host on a network file system must not campaign',
+      // Assert: the host ends by itself, and its disposal waits for that end.
+      try {
+        await assert.rejects(
+          untilAborted(host.offered.ready(), t.signal),
+          onNetwork,
         );
       } finally {
-        t.mock.restoreAll();
-        syncBuiltinESMExports();
+        await assert.rejects(host[Symbol.asyncDispose](), onNetwork);
       }
+      assert.ok(
+        !(await readdir(folder.path)).includes('echo.claim'),
+        'A host on a network file system must not campaign',
+      );
     },
   );
 
@@ -3708,31 +3724,20 @@ describe('PoolWorkers in a folder on a network file system', () => {
           // Arrange: statfs reports NFS for the folder, as the kernel does
           // for a mount. The store's own folder does not exist yet.
           await using folder = await new TemporaryFiles().directory('pool-');
-          const realStatfs = fsPromises.statfs;
-          t.mock.method(
-            fsPromises,
-            'statfs',
-            async (path: string, options: { bigint: true }) => {
-              const stats = await realStatfs(path, options);
-              return path.startsWith(folder.path)
-                ? { ...stats, type: 0x6969n }
-                : stats;
-            },
-          );
-          syncBuiltinESMExports();
-          try {
-            // Act
-            await refused(join(folder.path, 'pool', 'store.sqlite'));
+          const nfs: Statfs = async (...args) => {
+            const stats = await realStatfs(...args);
+            return String(args[0]).startsWith(folder.path)
+              ? Object.assign(stats, { type: 0x6969n })
+              : stats;
+          };
 
-            // Assert
-            assert.deepEqual(
-              await readdir(folder.path, { recursive: true }),
-              [],
-            );
-          } finally {
-            t.mock.restoreAll();
-            syncBuiltinESMExports();
-          }
+          // Act
+          await onStatfs(nfs, () =>
+            refused(join(folder.path, 'pool', 'store.sqlite')),
+          );
+
+          // Assert
+          assert.deepEqual(await readdir(folder.path, { recursive: true }), []);
         },
       ),
   );

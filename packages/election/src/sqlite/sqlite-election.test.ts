@@ -7,7 +7,7 @@ import { addAbortListener } from 'node:events';
 import fsPromises from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join, sep } from 'node:path';
-import { type TestContext, describe } from 'node:test';
+import { describe } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -38,11 +38,27 @@ Object.assign(fsPromises, {
   rename: (...args: Parameters<typeof real.rename>) =>
     (disks.getStore()?.rename ?? real.rename)(...args),
 });
+
+// statfs likewise answers with the fake of the onStatfs scope it runs in.
+const realStatfs = fsPromises.statfs;
+type Statfs = (
+  ...args: Parameters<typeof realStatfs>
+) => ReturnType<typeof realStatfs>;
+const mounts = new AsyncLocalStorage<Statfs>();
+Object.assign(fsPromises, {
+  statfs: (...args: Parameters<typeof realStatfs>) =>
+    (mounts.getStore() ?? realStatfs)(...args),
+});
 syncBuiltinESMExports();
 
 /** Runs `scope` on `disk`: its fakes answer the calls of `scope`, and of each callback and promise started in it. */
 function onDisk<T>(disk: Disk, scope: () => T): T {
   return disks.run(disk, scope);
+}
+
+/** Runs `scope` with `statfs`: it answers the statfs calls of `scope`, and of each callback and promise started in it. */
+function onStatfs<T>(statfs: Statfs, scope: () => T): T {
+  return mounts.run(statfs, scope);
 }
 
 const indexUrl = new URL('../index.ts', import.meta.url);
@@ -816,15 +832,16 @@ describe('A SQLite election in a directory on a network file system', () => {
   test(
     'an election refuses the directory with the one NetworkDirectoryError class of @zukhruf/fs',
     onLinux,
-    async (t) => {
+    async () => {
       // Arrange
       await using directory = await new TemporaryFiles().directory(
         'election-test-',
       );
-      using _mount = mountAs(t, directory.path, 0x6969n);
 
       // Act
-      const campaigning = electionIn(directory.path).campaign();
+      const campaigning = onStatfs(mountAs(directory.path, 0x6969n), () =>
+        electionIn(directory.path).campaign(),
+      );
 
       // Assert: the class this package exports is the one each package re-exports.
       await assert.rejects(campaigning, NetworkDirectoryError);
@@ -835,16 +852,17 @@ describe('A SQLite election in a directory on a network file system', () => {
   test(
     'an election does not create a directory that it refuses',
     onLinux,
-    async (t) => {
+    async () => {
       // Arrange
       await using directory = await new TemporaryFiles().directory(
         'election-test-',
       );
       const notYet = join(directory.path, 'not', 'yet');
-      using _mount = mountAs(t, directory.path, 0x6969n);
 
       // Act
-      const campaigning = electionIn(notYet).campaign();
+      const campaigning = onStatfs(mountAs(directory.path, 0x6969n), () =>
+        electionIn(notYet).campaign(),
+      );
 
       // Assert
       await assert.rejects(campaigning, NetworkDirectoryError);
@@ -858,29 +876,17 @@ const within = (directory: string, path: string) =>
   path === directory || path.startsWith(directory + sep);
 
 /**
- * Makes statfs report `type` for `directory` and everything inside it, as a
+ * A statfs that reports `type` for `directory` and everything inside it, as a
  * mount of that file system would. Every other path gets the real answer.
  */
-function mountAs(t: TestContext, directory: string, type: bigint) {
-  const statfs = fsPromises.statfs;
-  t.mock.method(
-    fsPromises,
-    'statfs',
-    async (...args: Parameters<typeof fsPromises.statfs>) => {
-      const stats = await statfs(...args);
-      return within(directory, String(args[0]))
-        ? Object.assign(stats, { type })
-        : stats;
-    },
-  );
-  syncBuiltinESMExports();
-  return {
-    [Symbol.dispose]() {
-      t.mock.restoreAll();
-      syncBuiltinESMExports();
-    },
+const mountAs =
+  (directory: string, type: bigint): Statfs =>
+  async (...args) => {
+    const stats = await realStatfs(...args);
+    return within(directory, String(args[0]))
+      ? Object.assign(stats, { type })
+      : stats;
   };
-}
 
 type DiskEvent =
   | { op: 'write' | 'sync'; path: string }

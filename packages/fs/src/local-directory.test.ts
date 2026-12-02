@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-// The default export is the module object itself, which mock.method can patch;
-// syncBuiltinESMExports then copies the patch to the named exports.
+// The default export is the module object itself; a function replaced on it
+// reaches the named export that local-directory.ts imports once
+// syncBuiltinESMExports copies it there.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fsPromises, { readdir } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join, sep } from 'node:path';
-import { type TestContext, describe } from 'node:test';
+import { describe } from 'node:test';
 
 import { test } from '@zukhruf/parameterized-test';
 
@@ -29,61 +31,60 @@ const networkFileSystems = [
   ['9p', 0x01021997n],
 ] as const;
 
+const realStatfs = fsPromises.statfs;
+
+type Statfs = (
+  ...args: Parameters<typeof realStatfs>
+) => ReturnType<typeof realStatfs>;
+
+// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so
+// statfs is replaced once, for the whole process, by one that calls the fake
+// of the onStatfs scope it runs in, or the real statfs outside any. A fake
+// that reaches the file system calls `realStatfs`, since the named export
+// leads back to the replacement.
+const mounts = new AsyncLocalStorage<Statfs>();
+Object.assign(fsPromises, {
+  statfs: (...args: Parameters<typeof realStatfs>) =>
+    (mounts.getStore() ?? realStatfs)(...args),
+});
+syncBuiltinESMExports();
+
+/** Runs `scope` with `statfs`: it answers the statfs calls of `scope`, and of each callback and promise started in it. */
+function onStatfs<T>(statfs: Statfs, scope: () => T): T {
+  return mounts.run(statfs, scope);
+}
+
 /** Whether `path` is `directory` itself or lies inside it. */
 const within = (directory: string, path: string) =>
   path === directory || path.startsWith(directory + sep);
 
 /**
- * Makes statfs report `type` for `directory` and everything inside it, as a
+ * A statfs that reports `type` for `directory` and everything inside it, as a
  * mount of that file system would. Every other path gets the real answer.
  * One of three copies, with the tests of @zukhruf/mutex and @zukhruf/election.
  * The election ledger records them (packages/election/docs/copied-code.md).
  */
-function mountAs(t: TestContext, directory: string, type: bigint) {
-  const statfs = fsPromises.statfs;
-  t.mock.method(
-    fsPromises,
-    'statfs',
-    async (...args: Parameters<typeof fsPromises.statfs>) => {
-      const stats = await statfs(...args);
-      return within(directory, String(args[0]))
-        ? Object.assign(stats, { type })
-        : stats;
-    },
-  );
-  syncBuiltinESMExports();
-  return {
-    [Symbol.dispose]() {
-      t.mock.restoreAll();
-      syncBuiltinESMExports();
-    },
+const mountAs =
+  (directory: string, type: bigint): Statfs =>
+  async (...args) => {
+    const stats = await realStatfs(...args);
+    return within(directory, String(args[0]))
+      ? Object.assign(stats, { type })
+      : stats;
   };
-}
 
-/** Makes every statfs of `directory` fail with `code`, as a broken mount would. */
-function failStatfs(t: TestContext, directory: string, code: string) {
-  const statfs = fsPromises.statfs;
-  t.mock.method(
-    fsPromises,
-    'statfs',
-    async (...args: Parameters<typeof fsPromises.statfs>) => {
-      if (within(directory, String(args[0]))) {
-        throw Object.assign(new Error(`${code}: statfs failed`), {
-          code,
-          syscall: 'statfs',
-        });
-      }
-      return statfs(...args);
-    },
-  );
-  syncBuiltinESMExports();
-  return {
-    [Symbol.dispose]() {
-      t.mock.restoreAll();
-      syncBuiltinESMExports();
-    },
+/** A statfs that fails with `code` for `directory` and everything inside it, as a broken mount would. */
+const failStatfs =
+  (directory: string, code: string): Statfs =>
+  async (...args) => {
+    if (within(directory, String(args[0]))) {
+      throw Object.assign(new Error(`${code}: statfs failed`), {
+        code,
+        syscall: 'statfs',
+      });
+    }
+    return realStatfs(...args);
   };
-}
 
 const onLinux = {
   skip:
@@ -97,15 +98,16 @@ describe('A network directory', () => {
     test(
       `a directory on ${fileSystem} is refused with the directory and its file system`,
       { ...onLinux },
-      async (t) => {
+      async () => {
         // Arrange
         await using directory = await new TemporaryFiles().directory(
           'zukhruf-fs-',
         );
-        using _mount = mountAs(t, directory.path, type);
 
         // Act
-        const checking = assertLocalDirectory(directory.path);
+        const checking = onStatfs(mountAs(directory.path, type), () =>
+          assertLocalDirectory(directory.path),
+        );
 
         // Assert
         await assert.rejects(checking, (error) => {
@@ -127,19 +129,17 @@ describe('A network directory', () => {
       test(
         `a ${fileSystem} type that statfs reports sign-extended is still refused`,
         { ...onLinux },
-        async (t) => {
+        async () => {
           // Arrange: f_type is a signed long, so libuv hands over a magic with its high bit set as 64 sign-extended bits.
           await using directory = await new TemporaryFiles().directory(
             'zukhruf-fs-',
           );
-          using _mount = mountAs(
-            t,
-            directory.path,
-            0xffff_ffff_0000_0000n | type,
-          );
 
           // Act
-          const checking = assertLocalDirectory(directory.path);
+          const checking = onStatfs(
+            mountAs(directory.path, 0xffff_ffff_0000_0000n | type),
+            () => assertLocalDirectory(directory.path),
+          );
 
           // Assert
           await assert.rejects(checking, { fileSystem });
@@ -150,15 +150,17 @@ describe('A network directory', () => {
   test(
     'a CIFS type read as a negative number is still refused',
     { ...onLinux },
-    async (t) => {
+    async () => {
       // Arrange: CIFS's magic has its high bit set, so a signed f_type extends its sign.
       await using directory = await new TemporaryFiles().directory(
         'zukhruf-fs-',
       );
-      using _mount = mountAs(t, directory.path, 0xff534d42n - 2n ** 32n);
 
       // Act
-      const checking = assertLocalDirectory(directory.path);
+      const checking = onStatfs(
+        mountAs(directory.path, 0xff534d42n - 2n ** 32n),
+        () => assertLocalDirectory(directory.path),
+      );
 
       // Assert
       await assert.rejects(checking, (error) => {
@@ -181,15 +183,16 @@ describe('A network directory', () => {
       test(
         `a directory on ${name} counts as local`,
         { ...onLinux },
-        async (t) => {
+        async () => {
           // Arrange
           await using directory = await new TemporaryFiles().directory(
             'zukhruf-fs-',
           );
-          using _mount = mountAs(t, directory.path, type);
 
           // Act
-          const checking = assertLocalDirectory(directory.path);
+          const checking = onStatfs(mountAs(directory.path, type), () =>
+            assertLocalDirectory(directory.path),
+          );
 
           // Assert
           await assert.doesNotReject(checking);
@@ -200,16 +203,17 @@ describe('A network directory', () => {
   test(
     'a directory that does not exist yet is judged by its nearest parent, and is not created',
     { ...onLinux },
-    async (t) => {
+    async () => {
       // Arrange
       await using directory = await new TemporaryFiles().directory(
         'zukhruf-fs-',
       );
       const notYet = join(directory.path, 'not', 'yet');
-      using _mount = mountAs(t, directory.path, 0x6969n);
 
       // Act
-      const checking = assertLocalDirectory(notYet);
+      const checking = onStatfs(mountAs(directory.path, 0x6969n), () =>
+        assertLocalDirectory(notYet),
+      );
 
       // Assert
       await assert.rejects(checking, NetworkDirectoryError);
@@ -220,15 +224,16 @@ describe('A network directory', () => {
   test(
     'a statfs that fails tells nothing, so the directory is not refused',
     { ...onLinux },
-    async (t) => {
+    async () => {
       // Arrange
       await using directory = await new TemporaryFiles().directory(
         'zukhruf-fs-',
       );
-      using _failing = failStatfs(t, directory.path, 'EIO');
 
       // Act
-      const checking = assertLocalDirectory(directory.path);
+      const checking = onStatfs(failStatfs(directory.path, 'EIO'), () =>
+        assertLocalDirectory(directory.path),
+      );
 
       // Assert
       await assert.doesNotReject(checking);
@@ -238,19 +243,19 @@ describe('A network directory', () => {
   test(
     'a statfs that failed once is not remembered, so a later check can still refuse the directory',
     { ...onLinux },
-    async (t) => {
+    async () => {
       // Arrange: the first check cannot read the file system, then the mount answers as NFS.
       await using directory = await new TemporaryFiles().directory(
         'zukhruf-fs-',
       );
-      {
-        using _failing = failStatfs(t, directory.path, 'EIO');
-        await assertLocalDirectory(directory.path);
-      }
-      using _mount = mountAs(t, directory.path, 0x6969n);
+      await onStatfs(failStatfs(directory.path, 'EIO'), () =>
+        assertLocalDirectory(directory.path),
+      );
 
       // Act
-      const checking = assertLocalDirectory(directory.path);
+      const checking = onStatfs(mountAs(directory.path, 0x6969n), () =>
+        assertLocalDirectory(directory.path),
+      );
 
       // Assert
       await assert.rejects(checking, NetworkDirectoryError);
@@ -260,21 +265,25 @@ describe('A network directory', () => {
   test(
     'a directory that passed the check is not judged again',
     { ...onLinux },
-    async (t) => {
+    async () => {
       // Arrange: the first check finds a local file system.
       await using directory = await new TemporaryFiles().directory(
         'zukhruf-fs-',
       );
       await assertLocalDirectory(directory.path);
+      const nfs = mountAs(directory.path, 0x6969n);
 
       // Act: the same directory would now look like a network mount.
-      using _mount = mountAs(t, directory.path, 0x6969n);
-      const checking = assertLocalDirectory(directory.path);
+      const checking = onStatfs(nfs, () =>
+        assertLocalDirectory(directory.path),
+      );
 
       // Assert: the judged directory is not asked again, though the mount is live for a directory not yet judged.
       await assert.doesNotReject(checking);
       await assert.rejects(
-        assertLocalDirectory(join(directory.path, 'sibling')),
+        onStatfs(nfs, () =>
+          assertLocalDirectory(join(directory.path, 'sibling')),
+        ),
         NetworkDirectoryError,
       );
     },
@@ -288,15 +297,16 @@ describe('A network directory', () => {
           ? false
           : 'Only macOS numbers its file systems as they load',
     },
-    async (t) => {
+    async () => {
       // Arrange: a local directory whose number matches NFS on Linux.
       await using directory = await new TemporaryFiles().directory(
         'zukhruf-fs-',
       );
-      using _mount = mountAs(t, directory.path, 0x6969n);
 
       // Act
-      const checking = assertLocalDirectory(directory.path);
+      const checking = onStatfs(mountAs(directory.path, 0x6969n), () =>
+        assertLocalDirectory(directory.path),
+      );
 
       // Assert
       await assert.doesNotReject(checking);

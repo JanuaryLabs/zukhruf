@@ -128,7 +128,7 @@ Backlog #2899 is about this code. A third dialect with a pool is the time to mov
 - `askLeader` in `socket/handshake.test.ts`, `publishedPeer` in `socket/wire-compatibility.test.ts` and `rawPeer` in `socket/socket-store-coordinator.test.ts`: each client keeps another thing, and only `rawPeer` does the handshake.
 - `outcomeOf` in `docker/docker-engine-store.test.ts`: it also reports a promise that did not settle.
 
-Three more test helpers of the mutex are also in other packages. `mountAs` and `LosableElection` are in three places, and [the ledger of the election](../../election/docs/copied-code.md#test-helpers-in-more-than-two-places) records them. `listening` is in two places, and [the note of the single flight](../../single-flight/docs/copied-from-mutex.md#tests-copied) records it.
+Four more test helpers of the mutex are also in other packages. `onStatfs`, with the replacement of `statfs` in `testing/network-mount.ts`, is in five places, `mountAs` and `LosableElection` are in three places, and [the ledger of the election](../../election/docs/copied-code.md#test-helpers-in-more-than-two-places) records them. `listening` is in two places, and [the note of the single flight](../../single-flight/docs/copied-from-mutex.md#tests-copied) records it.
 
 **The codes of a Windows refusal.**
 

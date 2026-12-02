@@ -18,6 +18,7 @@ import {
   mountAs,
   networkFileSystems,
   onLinux,
+  onStatfs,
 } from '../testing/network-mount.ts';
 import { outcome } from '../testing/outcome.ts';
 import * as lockFile from '../testing/subjects/lock-file.ts';
@@ -51,16 +52,18 @@ function onDisk<H extends Host>(store: Subject<H>, disk: OnDisk<H>): void {
       test(
         `${store.name} refuses a directory on ${fileSystem}`,
         onLinux,
-        async (t) => {
+        async () => {
           // Arrange
           await using directory = await new TemporaryFiles().directory(
             'mutex-test-',
           );
-          using _mount = mountAs(t, directory.path, type);
-          await using host = disk.openIn(directory.path);
+          const mount = mountAs(directory.path, type);
+          await using host = onStatfs(mount, () => disk.openIn(directory.path));
 
           // Act
-          const failure = await host.store.acquire('product:42').then(
+          const failure = await onStatfs(mount, () =>
+            host.store.acquire('product:42'),
+          ).then(
             async (lease) => {
               await lease[Symbol.asyncDispose]();
               return undefined;
@@ -82,17 +85,17 @@ function onDisk<H extends Host>(store: Subject<H>, disk: OnDisk<H>): void {
     test(
       `${store.name} leaves a refused directory untouched`,
       onLinux,
-      async (t) => {
+      async () => {
         // Arrange
         await using directory = await new TemporaryFiles().directory(
           'mutex-test-',
         );
-        using _mount = mountAs(t, directory.path, 0x6969n);
-        await using host = disk.openIn(directory.path);
+        const mount = mountAs(directory.path, 0x6969n);
+        await using host = onStatfs(mount, () => disk.openIn(directory.path));
 
         // Act
         await assert.rejects(
-          host.store.acquire('product:42'),
+          onStatfs(mount, () => host.store.acquire('product:42')),
           NetworkDirectoryError,
         );
 
@@ -110,16 +113,20 @@ function onDisk<H extends Host>(store: Subject<H>, disk: OnDisk<H>): void {
         test(
           `${store.name} keeps working in a directory on ${name}`,
           onLinux,
-          async (t) => {
+          async () => {
             // Arrange
             await using directory = await new TemporaryFiles().directory(
               'mutex-test-',
             );
-            using _mount = mountAs(t, directory.path, type);
-            await using host = disk.openIn(directory.path);
+            const mount = mountAs(directory.path, type);
+            await using host = onStatfs(mount, () =>
+              disk.openIn(directory.path),
+            );
 
             // Act
-            const result = await outcome(host.store.acquire('product:42'));
+            const result = await onStatfs(mount, () =>
+              outcome(host.store.acquire('product:42')),
+            );
 
             // Assert
             assert.equal(result, 'granted');
@@ -130,16 +137,18 @@ function onDisk<H extends Host>(store: Subject<H>, disk: OnDisk<H>): void {
     test(
       `${store.name} refuses a try on a network directory too`,
       onLinux,
-      async (t) => {
+      async () => {
         // Arrange
         await using directory = await new TemporaryFiles().directory(
           'mutex-test-',
         );
-        using _mount = mountAs(t, directory.path, 0x6969n);
-        await using host = disk.openIn(directory.path);
+        const mount = mountAs(directory.path, 0x6969n);
+        await using host = onStatfs(mount, () => disk.openIn(directory.path));
 
         // Act
-        const trying = host.store.tryAcquire('product:42');
+        const trying = onStatfs(mount, () =>
+          host.store.tryAcquire('product:42'),
+        );
 
         // Assert
         await assert.rejects(trying, NetworkDirectoryError);
