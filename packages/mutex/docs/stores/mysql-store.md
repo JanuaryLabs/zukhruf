@@ -2,9 +2,9 @@
 
 A network lock store that uses a MySQL user lock (`GET_LOCK`) as the lock. Each process on each machine that reaches one MySQL database shares the locks. The server releases the lock when the session of the holder ends.
 
-| Reach   | Order                                                                                 | Holder stops                   | Token source                           |
-| ------- | ------------------------------------------------------------------------------------- | ------------------------------ | -------------------------------------- |
-| Network | First come, first served in one process; the order of MySQL's lock queue between them | Released when its session ends | A table with one row, in your database |
+| Reach   | Order                                                                                                                                                                                             | Holder stops                   | Token source                           |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ | -------------------------------------- |
+| Network | First come, first served in one process; no order between sessions: the MySQL manual says that the order in which waiting clients acquire a lock "is undefined" (`GET_LOCK()`, Locking Functions) | Released when its session ends | A table with one row, in your database |
 
 ## What
 

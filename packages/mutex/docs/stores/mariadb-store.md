@@ -2,9 +2,9 @@
 
 A network lock store that uses a MariaDB user lock (`GET_LOCK`) as the lock. Each process on each machine that reaches one MariaDB database shares the locks. The server releases the lock when the session of the holder ends.
 
-| Reach   | Order                                                                                   | Holder stops                   | Token source       |
-| ------- | --------------------------------------------------------------------------------------- | ------------------------------ | ------------------ |
-| Network | First come, first served in one process; the order of MariaDB's lock queue between them | Released when its session ends | A MariaDB sequence |
+| Reach   | Order                                                                                                                      | Holder stops                   | Token source       |
+| ------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------ | ------------------ |
+| Network | First come, first served in one process; no order between sessions: the MariaDB `GET_LOCK` page states no order of waiters | Released when its session ends | A MariaDB sequence |
 
 ## What
 
