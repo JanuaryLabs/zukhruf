@@ -26,13 +26,17 @@ export function open(
 ): DatabaseSync {
   if (options.readOnly) return connect(path, options);
   const { journal = new WriteAheadLog(), ...settings } = options;
-  // The owner opens with extension loading on, so that a journal can load the
-  // native library; the step after the journal sets it as the caller asked.
+  // A database in memory has no file, so it has no journal to set, and it
+  // opens with extension loading only when the caller asks: the permission
+  // model of Node refuses extension loading, and a declaration of
+  // @zukhruf/schema-drift opens a database in memory when it is made.
+  if (inMemory(path)) return connect(path, settings);
+  // The owner of a file opens with extension loading on, so that a journal
+  // can load the native library; the step after the journal sets it as the
+  // caller asked.
   const database = connect(path, { ...settings, allowExtension: true });
   try {
-    // A database in memory (':memory:', '', a file::memory: URI) has no file,
-    // so it has no journal to set.
-    if (database.location() !== null) journal.apply(database);
+    journal.apply(database);
     database.enableLoadExtension(settings.allowExtension ?? false);
     return database;
   } catch (error) {
@@ -44,6 +48,16 @@ export function open(
 // The busy timeout when the caller gives none, in milliseconds, as
 // better-sqlite3, Python's sqlite3 and Rails have it (ADR 0005).
 const busyTimeout = 5000;
+
+// The names SQLite gives a database in memory: ':memory:', the empty name of
+// a temporary database, and a URI whose path is :memory: or whose mode is
+// memory (https://sqlite.org/inmemorydb.html).
+function inMemory(path: Path): boolean {
+  const name = path instanceof URL ? path.href : String(path);
+  if (name === ':memory:' || name === '') return true;
+  if (!name.startsWith('file:')) return false;
+  return name.startsWith('file::memory:') || /[?&]mode=memory(&|$)/.test(name);
+}
 
 function connect(path: Path, options: DatabaseSyncOptions): DatabaseSync {
   try {
