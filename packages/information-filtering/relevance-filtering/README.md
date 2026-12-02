@@ -365,7 +365,7 @@ Before you change a step of the similarity design, read ADR 0002, and run `nx ru
 - [ADR 0005: A scorer and a threshold are ports](./docs/adr/0005-a-scorer-and-a-threshold-are-ports.md)
 - [ADR 0006: A scorer is made for one interest, and its inputs rule out illegal states](./docs/adr/0006-a-scorer-is-made-for-one-interest-and-its-inputs-rule-out-illegal-states.md)
 - [ADR 0007: A score takes a signal](./docs/adr/0007-a-score-takes-a-signal.md)
-- [ADR 0008: A decision scorer keeps eight calls in flight, and a coalescing model asks about one article once](./docs/adr/0008-a-decision-scorer-keeps-eight-calls-in-flight-and-a-coalescing-model-asks-one-article-once.md)
+- [ADR 0008: A decision scorer keeps eight calls in flight, and a coalescing model asks about one article once](./docs/adr/0008-a-decision-scorer-keeps-eight-calls-in-flight-and-a-coalescing-model-asks-one-article-once.md) (superseded in part)
 - [Code copied from the event-detection eval](./docs/copied-code.md)
 
 ## Recipes
