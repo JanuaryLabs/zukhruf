@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 
-import { Semaphore } from './semaphore.ts';
+import { SemaphoreSlim } from './semaphore-slim.ts';
 
-describe('Semaphore', () => {
+describe('SemaphoreSlim', () => {
   test('a waiter that cancels rejects with the reason of the signal and leaves the line, so the next waiter gets the permit', async () => {
     // Arrange
-    const semaphore = new Semaphore(1);
+    const semaphore = new SemaphoreSlim(1);
     const holder = semaphore.tryAcquire();
     assert.ok(holder);
     const controller = new AbortController();
@@ -38,7 +38,7 @@ describe('Semaphore', () => {
 
   test('a signal that aborted before the call rejects with its reason and takes no permit, also when a permit is free', async () => {
     // Arrange
-    const semaphore = new Semaphore(1);
+    const semaphore = new SemaphoreSlim(1);
     const reason = new Error('cancelled before the call');
 
     // Act
@@ -54,7 +54,7 @@ describe('Semaphore', () => {
 
   test('a second dispose of one permit frees nothing more', async () => {
     // Arrange
-    const semaphore = new Semaphore(2);
+    const semaphore = new SemaphoreSlim(2);
     const first = semaphore.tryAcquire();
     const second = semaphore.tryAcquire();
     assert.ok(first && second);
@@ -74,7 +74,7 @@ describe('Semaphore', () => {
 
   test('at most as many callers as there are permits hold one at the same time', async () => {
     // Arrange
-    const semaphore = new Semaphore(2);
+    const semaphore = new SemaphoreSlim(2);
     const granted: number[] = [];
 
     // Act
@@ -92,7 +92,7 @@ describe('Semaphore', () => {
 
   test('a dispose gives the permit to the waiters in the order in which they came', async () => {
     // Arrange
-    const semaphore = new Semaphore(1);
+    const semaphore = new SemaphoreSlim(1);
     const holder = semaphore.tryAcquire();
     assert.ok(holder);
     const granted: string[] = [];
@@ -129,7 +129,7 @@ describe('Semaphore', () => {
 
   test('tryAcquire gives nothing while callers wait, also just after a holder disposed its permit', async () => {
     // Arrange
-    const semaphore = new Semaphore(1);
+    const semaphore = new SemaphoreSlim(1);
     const holder = semaphore.tryAcquire();
     assert.ok(holder);
     const waiter = semaphore.acquire({ signal: undefined });
@@ -155,7 +155,7 @@ describe('Semaphore', () => {
 
   test('a cancel that comes at the moment the waiter gets the permit passes the permit on', async () => {
     // Arrange
-    const semaphore = new Semaphore(1);
+    const semaphore = new SemaphoreSlim(1);
     const holder = semaphore.tryAcquire();
     assert.ok(holder);
     const controller = new AbortController();
@@ -202,7 +202,7 @@ describe('Semaphore', () => {
     // Act
     const refused = counts.filter((count) => {
       try {
-        new Semaphore(count);
+        new SemaphoreSlim(count);
         return false;
       } catch (error) {
         return error instanceof RangeError;

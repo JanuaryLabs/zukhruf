@@ -11,7 +11,7 @@ export interface AcquireOptions {
  * in the order in which the callers came. A dispose of a permit gives it to
  * the first waiter, so a later caller never takes it first.
  */
-export class Semaphore {
+export class SemaphoreSlim {
   #free: number;
   /** The turns of the waiters, first in line first. A dispose calls the first one. */
   readonly #line: (() => void)[] = [];

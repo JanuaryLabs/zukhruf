@@ -4,6 +4,8 @@ Status: Accepted 2026-12-01 (backlog #6848), with no code yet. Ezz left the choi
 
 Status 2026-12-01, built: in `src/semaphore/semaphore.ts`, over `KeyHold` (`src/mutex/key-hold.ts`, moved from `src/mutex-election/` for its second user), and proved by the contract group `src/lock-stores/semaphore.test.ts`. The test runner of `@zukhruf/nx` (#6828), named below as the first consumer, is no longer one: Ezz rejected its hook design (ADR 0039 status). The decision stands on its own.
 
+Status 2026-12-02: `@zukhruf/async`'s `Semaphore` does not move here, as the Consequences below planned. It stays in the base layer as `SemaphoreSlim`, beside `Lock`, because base packages import `Lock` and a base package never imports this domain package (root ADR 0001); the speed probe showed it is about 8 times faster than a `Mutex` over `MemoryStore` (0.40 µs against 3.1 µs per acquire, #6848).
+
 Status 2026-12-01, first: Proposed.
 
 Decision-makers: Ezz decided the home ("keep mutex package"), the convergence of `@zukhruf/async`'s `Lock` and `Semaphore` into this package after a speed probe, and that the semaphore follows the leading systems. The zukhruf session 550d4ce3 proposes the construction below; Ezz rules on it on paper.

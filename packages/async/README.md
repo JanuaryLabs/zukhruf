@@ -1,6 +1,6 @@
 # @zukhruf/async
 
-Helpers for code that waits for promises: `untilAborted` cancels a wait, `Latch` holds callers until something happened, `Future` gives callers the value or the failure of work that ends once, `Lock` lets one caller at a time do a thing, `Semaphore` lets a number of callers at a time do it, `WaitGroup` waits until the work in flight is done, `RefCount` keeps the process alive only while work holds a handle, `Cond` wakes every caller that waits now, `delay` waits a fixed time on a clock, `timeout` stops a wait after a time on a clock, `poll` calls an attempt again until it gives a value, `Backoff` gives a longer wait before each retry, and `ChangeWatcher` reads gauges again and again and tells which values changed. Many packages of this workspace use them, for example `@zukhruf/mutex`, `@zukhruf/pool`, `@zukhruf/ssh` and `@zukhruf/testing`.
+Helpers for code that waits for promises: `untilAborted` cancels a wait, `Latch` holds callers until something happened, `Future` gives callers the value or the failure of work that ends once, `Lock` lets one caller at a time do a thing, `SemaphoreSlim` lets a number of callers at a time do it, `WaitGroup` waits until the work in flight is done, `RefCount` keeps the process alive only while work holds a handle, `Cond` wakes every caller that waits now, `delay` waits a fixed time on a clock, `timeout` stops a wait after a time on a clock, `poll` calls an attempt again until it gives a value, `Backoff` gives a longer wait before each retry, and `ChangeWatcher` reads gauges again and again and tells which values changed. Many packages of this workspace use them, for example `@zukhruf/mutex`, `@zukhruf/pool`, `@zukhruf/ssh` and `@zukhruf/testing`.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -149,10 +149,10 @@ A lock is a semaphore of one permit. See [ADR 0013](./docs/adr/0013-a-lock-is-a-
 A semaphore has a count of permits. A caller that finds a free permit holds it at once. A caller that finds no free permit waits in a line, and the permits go to the line in the order in which the callers came. Dispose the permit to give it back.
 
 ```ts
-import { Semaphore } from '@zukhruf/async';
+import { SemaphoreSlim } from '@zukhruf/async';
 
 // At most 4 downloads at the same time.
-const downloads = new Semaphore(4);
+const downloads = new SemaphoreSlim(4);
 
 async function download(url: string) {
   using permit = await downloads.acquire({ signal });
@@ -547,11 +547,11 @@ The service does not acquire anything again. To run work while this process hold
 
 ## Errors
 
-| Error                                       | When                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `signal.reason`                             | `untilAborted`, `delay`, `acquire` and `run` of a lock, `acquire` of a semaphore, and `wait` of a wait group or a cond reject with it when the signal aborts, also before the call. `poll` rejects with it when the signal aborts during a wait between two attempts. `watch` of a change watcher does not reject: its loop ends with no error.                                                                                     |
-| `DOMException` whose name is `TimeoutError` | The reason of the signal of `timeout` when its time ends. A wait that takes this signal rejects with it. A read of a gauge that takes longer than the `timeout` of a change watcher fails with it, and the outcome of the gauge is `failed`, unless the read rejects with its own error in the turn of the event loop after the abort.                                                                                              |
-| `RangeError`                                | The constructor of `Semaphore` gets a count of permits that is not a positive integer. The constructor of `Backoff` gets options out of range, or `duration` gets a count of retries that is not an integer of 0 or more. The constructor of `ChangeWatcher` gets an `interval` or a `timeout`, or the constructor of `Period` gets a period, that is not a positive, finite number of milliseconds (`src/change-watcher.test.ts`). |
+| Error                                       | When                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `signal.reason`                             | `untilAborted`, `delay`, `acquire` and `run` of a lock, `acquire` of a semaphore, and `wait` of a wait group or a cond reject with it when the signal aborts, also before the call. `poll` rejects with it when the signal aborts during a wait between two attempts. `watch` of a change watcher does not reject: its loop ends with no error.                                                                                         |
+| `DOMException` whose name is `TimeoutError` | The reason of the signal of `timeout` when its time ends. A wait that takes this signal rejects with it. A read of a gauge that takes longer than the `timeout` of a change watcher fails with it, and the outcome of the gauge is `failed`, unless the read rejects with its own error in the turn of the event loop after the abort.                                                                                                  |
+| `RangeError`                                | The constructor of `SemaphoreSlim` gets a count of permits that is not a positive integer. The constructor of `Backoff` gets options out of range, or `duration` gets a count of retries that is not an integer of 0 or more. The constructor of `ChangeWatcher` gets an `interval` or a `timeout`, or the constructor of `Period` gets a period, that is not a positive, finite number of milliseconds (`src/change-watcher.test.ts`). |
 
 ## The same concepts in other systems
 
@@ -599,7 +599,7 @@ class Lock {
   run<T>(work: () => Promise<T>, options: AcquireOptions): Promise<T>;
 }
 
-class Semaphore {
+class SemaphoreSlim {
   constructor(permits: number); // RangeError: not a positive integer
   acquire(options: AcquireOptions): Promise<Disposable>;
   tryAcquire(): Disposable | undefined;
