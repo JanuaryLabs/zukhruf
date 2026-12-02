@@ -9,7 +9,14 @@ import { open } from '@zukhruf/sqlite-open';
 import { DimensionMismatchError, Vector } from '@zukhruf/vectors';
 import { install, toSql } from '@zukhruf/vectors/sqlite';
 
-import { type Metadata, ModelMismatchError, type QueryType } from '../index.ts';
+import {
+  FieldCollapse,
+  type Grouping,
+  type Metadata,
+  ModelMismatchError,
+  type QueryType,
+  type StoredPassage,
+} from '../index.ts';
 import { SqliteEmbeddingRetriever, SqlitePassageStore } from '../sqlite.ts';
 import { embeddingModel } from '../testing/embedding-model.ts';
 import { ids } from '../testing/ids.ts';
@@ -1371,4 +1378,191 @@ test('a topK of 0 in the call gives no passages and makes no call to the embeddi
     [[], []],
   );
   assert.equal(model.doEmbedCalls.length, 0);
+});
+
+// A store whose `product` column holds a JSON array, or null.
+const tagged = (database: DatabaseSync) =>
+  new SqlitePassageStore({
+    database,
+    passages: 'docs_passages',
+    metadata: (columns) => ({
+      product:
+        columns['product'] === null
+          ? null
+          : (JSON.parse(String(columns['product'])) as readonly string[]),
+    }),
+  });
+
+test('a FieldCollapse on an array-typed field puts a passage in the group of each of its values, and a passage that heads several groups is one head that carries each value, so topK counts heads', async () => {
+  // Arrange: m heads x and y; n is in x behind m; o heads z.
+  using database = contract([
+    { id: 'm', vector: [1, 0, 0, 0], product: '["x","y"]' },
+    { id: 'n', vector: [1, 1, 0, 0], product: '["x"]' },
+    { id: 'o', vector: [0, 1, 0, 0], product: '["z"]' },
+  ]);
+  const retriever = new SqliteEmbeddingRetriever({
+    store: tagged(database),
+    vectors: 'docs_passage_vectors',
+    model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+    grouping: new FieldCollapse({ field: 'metadata.product' }),
+  });
+
+  // Act
+  const heads = (await retriever.retrieve('rotate a key')).passages;
+  const two = (await retriever.retrieve('rotate a key', { topK: 2 })).passages;
+
+  // Assert
+  assert.deepEqual(
+    heads.map(({ passage, score, collapse }) => [passage.id, score, collapse]),
+    [
+      ['m', 1, { field: 'metadata.product', values: ['x', 'y'] }],
+      ['o', 0, { field: 'metadata.product', values: ['z'] }],
+    ],
+  );
+  assert.deepEqual(heads[0]?.passage.metadata, { product: ['x', 'y'] });
+  assert.deepEqual(ids(two), ['m', 'o']);
+});
+
+test("the passages without a value, null or an empty array, are one group under the null policy 'collapse', the default, and each its own group under 'expand' (ADR 0025)", async () => {
+  // Arrange
+  using database = contract([
+    { id: 'a', vector: [1, 0, 0, 0], product: null },
+    { id: 'b', vector: [1, 1, 0, 0], product: '[]' },
+    { id: 'c', vector: [0, 1, 0, 0], product: '["t"]' },
+    { id: 'd', vector: [-1, 1, 0, 0], product: null },
+  ]);
+  const grouped = (nullPolicy: 'collapse' | 'expand' | undefined) =>
+    new SqliteEmbeddingRetriever({
+      store: tagged(database),
+      vectors: 'docs_passage_vectors',
+      model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+      grouping: new FieldCollapse(
+        nullPolicy === undefined
+          ? { field: 'metadata.product' }
+          : { field: 'metadata.product', nullPolicy },
+      ),
+    });
+
+  // Act
+  const byDefault = (await grouped(undefined).retrieve('rotate a key'))
+    .passages;
+  const collapsed = (await grouped('collapse').retrieve('rotate a key'))
+    .passages;
+  const expanded = (await grouped('expand').retrieve('rotate a key')).passages;
+
+  // Assert
+  assert.deepEqual(
+    collapsed.map(({ passage, collapse }) => [passage.id, collapse.values]),
+    [
+      ['a', [null]],
+      ['c', ['t']],
+    ],
+  );
+  assert.deepEqual(byDefault, collapsed);
+  assert.deepEqual(
+    expanded.map(({ passage, collapse }) => [passage.id, collapse.values]),
+    [
+      ['a', [null]],
+      ['b', [null]],
+      ['c', ['t']],
+      ['d', [null]],
+    ],
+  );
+});
+
+test('a batch groups the hits of each query apart, so topK counts the heads of each query, and a head gives its vector when the call asks', async () => {
+  // Arrange: sources A and B each hold two passages.
+  using database = contract([
+    { id: 'a1', source: 'A', seq: 0, vector: [1, 0, 0, 0] },
+    { id: 'a2', source: 'A', seq: 1, vector: [1, 1, 1, 1] },
+    { id: 'b1', source: 'B', seq: 0, vector: [0, 1, 0, 0] },
+    { id: 'b2', source: 'B', seq: 1, vector: [0, 1, 1, 0] },
+  ]);
+  const retriever = new SqliteEmbeddingRetriever({
+    store: new SqlitePassageStore({
+      database,
+      passages: 'docs_passages',
+      metadata: (columns) => columns,
+    }),
+    vectors: 'docs_passage_vectors',
+    model: embeddingModel({ first: [1, 0, 0, 0], second: [0, 1, 0, 0] }),
+    grouping: new FieldCollapse({ field: 'source' }),
+  });
+
+  // Act
+  const [first, second] = await retriever.retrieveMany(['first', 'second'], {
+    topK: 2,
+    includeVectors: true,
+  });
+
+  // Assert
+  assert.deepEqual(
+    first?.passages.map(({ passage, score, vector }) => [
+      passage.id,
+      score,
+      vector,
+    ]),
+    [
+      ['a1', 1, [1, 0, 0, 0]],
+      ['b1', 0, [0, 1, 0, 0]],
+    ],
+  );
+  assert.deepEqual(
+    second?.passages.map(({ passage, score }) => [passage.id, score]),
+    [
+      ['b1', 1],
+      ['a2', 0.5],
+    ],
+  );
+});
+
+test("a grouping that a host writes through GroupingSql runs in the retriever's statement: here each source's first passage heads it, with its own score", async () => {
+  // Arrange: in source A the passage at seq 0 is not the best.
+  using database = contract([
+    { id: 'a0', source: 'A', seq: 0, vector: [0, 1, 0, 0] },
+    { id: 'a1', source: 'A', seq: 1, vector: [1, 0, 0, 0] },
+    { id: 'b0', source: 'B', seq: 0, vector: [1, 1, 1, 1] },
+    { id: 'b1', source: 'B', seq: 1, vector: [-1, 0, 0, 0] },
+  ]);
+  const firstOfSource: Grouping<
+    StoredPassage,
+    'similarity',
+    { readonly field: 'source' }
+  > = {
+    heads: (hits, sql) => {
+      const [hit, first] = [sql.alias(), sql.alias()];
+      return sql.sql`
+        SELECT ${first}."query" AS "query", ${first}."id" AS "id", ${first}."score" AS "score",
+          ${sql.collapse({ field: 'source', values: sql.collect(sql.sql`${first}."source"`, sql.sql`${first}."source"`) })} AS "collapse"
+        FROM (
+          SELECT ${sql.query(hit)} AS "query", ${sql.id(hit)} AS "id", ${sql.score(hit)} AS "score", ${sql.field(hit, 'source')} AS "source",
+            ROW_NUMBER() OVER (PARTITION BY ${sql.query(hit)}, ${sql.field(hit, 'source')} ORDER BY ${sql.field(hit, 'seq')}) AS "rank"
+          FROM (${hits}) ${hit}
+        ) ${first}
+        WHERE ${first}."rank" = ${sql.bind(1)}
+        GROUP BY ${first}."query", ${first}."id"`;
+    },
+  };
+  const retriever = new SqliteEmbeddingRetriever({
+    store: new SqlitePassageStore({
+      database,
+      passages: 'docs_passages',
+      metadata: (columns) => columns,
+    }),
+    vectors: 'docs_passage_vectors',
+    model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+    grouping: firstOfSource,
+  });
+
+  // Act
+  const heads = (await retriever.retrieve('rotate a key')).passages;
+
+  // Assert
+  assert.deepEqual(
+    heads.map(({ passage, score, collapse }) => [passage.id, score, collapse]),
+    [
+      ['b0', 0.5, { field: 'source', values: ['B'] }],
+      ['a0', 0, { field: 'source', values: ['A'] }],
+    ],
+  );
 });

@@ -682,6 +682,86 @@ The score of each passage is the relevance of the reranking model. `RerankRetrie
 
 A host writes its own postprocessor for its passage type and kind: `Postprocessor<P, I>`, where `I` is `RankedPassage<P>` or `ScoredPassage<P>`. A postprocessor of order only, such as a pin that adds a passage without a score, does not compile over a scored retriever, because a scored list would then hold a passage without a score. Type the retriever as `Retriever<Q, P>` first, an order only, and then it compiles. The package's postprocessors keep the kind they get, so they go over a list of either kind.
 
+## Rank documents by their best passage
+
+A search that ranks passages can fill its list with one document: when one source holds the best passages, `topK: 3` gives three passages of it and no other document. A `FieldCollapse` in the engine retriever groups the passages by a field in the engine's SQL, so the best passage of each value heads its group and `topK` counts the groups, as Elasticsearch's `collapse` and Qdrant's `group_by` do. No rank window has to be guessed: the statement reads every match, as a search without a grouping does ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
+
+```ts
+import { DatabaseSync } from 'node:sqlite';
+
+import { FieldCollapse } from '@zukhruf/retrieval';
+import {
+  OrMatch,
+  SqliteBM25Retriever,
+  SqliteKeywordIndex,
+  SqlitePassageStore,
+} from '@zukhruf/retrieval/sqlite';
+
+const database = new DatabaseSync(':memory:');
+database.exec(`
+  CREATE TABLE passages (rowid INTEGER PRIMARY KEY, id TEXT UNIQUE, source TEXT, seq INTEGER, start INTEGER, "end" INTEGER, text TEXT);
+  CREATE VIRTUAL TABLE passages_fts USING fts5(text, content = 'passages', content_rowid = 'rowid');
+`);
+const insert = database.prepare(
+  `INSERT INTO passages (id, source, seq, start, "end", text) VALUES (?, ?, ?, 0, 0, ?)`,
+);
+for (const [id, source, seq, text] of [
+  ['a1', 'A', 0, 'rotate rotate rotate rotate the key'],
+  ['a2', 'A', 1, 'rotate rotate rotate the key'],
+  ['a3', 'A', 2, 'rotate rotate the key'],
+  ['a4', 'A', 3, 'rotate the old key'],
+  ['b1', 'B', 0, 'rotate the signing key'],
+  ['c1', 'C', 0, 'rotate certificates before they expire'],
+] as const) {
+  insert.run(id, source, seq, text);
+}
+for (const source of ['D', 'E', 'F', 'G', 'H', 'I', 'J', 'K']) {
+  insert.run(`${source.toLowerCase()}1`, source, 0, 'archive the logs');
+}
+database.exec(`INSERT INTO passages_fts (passages_fts) VALUES ('rebuild')`);
+
+const index = new SqliteKeywordIndex({
+  store: new SqlitePassageStore({
+    database,
+    passages: 'passages',
+    metadata: (columns) => columns,
+  }),
+  table: 'passages_fts',
+});
+const passages = new SqliteBM25Retriever({ matching: new OrMatch(index) });
+const documents = new SqliteBM25Retriever({
+  matching: new OrMatch(index),
+  grouping: new FieldCollapse({ field: 'source' }),
+});
+
+const top = await passages.retrieve('rotate', { topK: 3 });
+console.log(top.passages.map(({ passage }) => passage.id));
+const heads = await documents.retrieve('rotate', { topK: 3 });
+for (const { passage, score, collapse } of heads.passages) {
+  console.log(passage.id, score.toFixed(3), JSON.stringify(collapse));
+}
+```
+
+Output:
+
+```
+[ 'a1', 'a2', 'a3' ]
+a1 0.410 {"field":"source","values":["A"]}
+b1 0.260 {"field":"source","values":["B"]}
+c1 0.235 {"field":"source","values":["C"]}
+```
+
+Each item of a grouped retriever is a head: the passage, the score of its group, and `collapse`, the field and the values the head stands for. A plain retriever's item has no `collapse`, and the types say so.
+
+- **The group score.** `MaxScore`, the default, is the score of the best passage. `SumScore` adds the scores of the group's passages (Dai and Callan's SumP), so a document with many good passages outranks one with a single better passage. A keyword score adds up and a similarity does not, so an embedding retriever does not take `SumScore`: it does not compile.
+- **A multi-valued field.** A field whose type is an array (`readonly string[]`, a JSON array in SQLite) puts a passage in the group of each of its values, as Vespa, Qdrant and Weaviate do. A passage that heads several groups is one head, and its `collapse.values` holds each value, best group first.
+- **Passages without a value** (absent, null, or an empty array) are one group, or each its own with `nullPolicy: 'expand'`, as for `Collapse` ([ADR 0025](./docs/adr/0025-a-collapse-puts-the-passages-without-a-value-in-one-group-or-each-in-its-own-group.md)).
+- **A collapse over a collapse.** `over` collapses the heads of another grouping, as Solr chains collapse filters: `new FieldCollapse({ field: 'metadata.product', over: new FieldCollapse({ field: 'source', groupScore: new SumScore() }) })` ranks each source by its sum, then keeps the best source of each product. Only the first level takes a group score. Each head's `collapse` has an `over` with the values of the level below.
+- **A filter** selects passages before they are grouped. Under a grouping `CommonTermsMatch` counts groups, not passages: a term in more groups than `cutoffFrequency` is common. That count reads every passage that holds the term.
+- **A grouping of your own.** `Grouping` is a port: a host writes its `heads` through `GroupingSql`, whose holes take fragments only, so a value is always a parameter.
+
+`SqliteBM25Retriever` and `SqliteEmbeddingRetriever` take a grouping today. The grouping reads every match, so its statement costs more than one that keeps the best passages only: on the survey's corpus of 52,000 passages, a keyword search for a term in 11,836 of them took 33 ms grouped by source against 7 ms, and 55 ms on a multi-valued field.
+
 ## Collapse by a field that only some passages have
 
 A list fused from several sources can repeat one document: a paper and its abstract carry the same DOI. `Collapse` keeps the first `size` passages of each value of its field, and puts the passages without a value (absent or null) in one group, as Elasticsearch and OpenSearch put a hit without a value in the group null. When only some sources carry the field, that group shrinks every passage without it to `size` passages. `nullPolicy: 'expand'` makes each such passage its own group, so each stays, as Solr's `nullPolicy=expand` and as Vespa's `collapsefield` keeps a hit without a value ([ADR 0025](./docs/adr/0025-a-collapse-puts-the-passages-without-a-value-in-one-group-or-each-in-its-own-group.md)).
@@ -1494,6 +1574,46 @@ class MaximalMarginalRelevance implements Postprocessor<Passage> {
     readonly topK: number;
   });
 }
+type ScoreScale = 'additive' | 'similarity'; // keyword scores add up; similarities do not
+interface GroupScore<in S extends ScoreScale> {
+  readonly aggregate: (score: ScoreColumn<S>, sql: GroupingSql<StoredPassage>) => Fragment; // an SQL aggregate
+}
+class MaxScore implements GroupScore<ScoreScale> {} // the best passage; the default
+class SumScore implements GroupScore<'additive'> {} // the sum; keyword retrievers only
+type GroupKeys = { readonly field: string; readonly over?: GroupKeys }; // the fields a head carries, outermost first
+interface Grouping<P extends StoredPassage, in S extends ScoreScale, out K extends GroupKeys> {
+  // From a hits relation ("query", "id", "score") to a heads relation
+  // ("query", "id", "score", "collapse"): one row per head, unique by id.
+  readonly heads: (hits: Fragment, sql: GroupingSql<P>) => Fragment;
+}
+interface GroupingSql<in out P extends StoredPassage> {
+  sql(text: TemplateStringsArray, ...holes: readonly Fragment[]): Fragment; // a string in a hole does not compile
+  bind(value: string | number | null): Fragment; // a parameter
+  alias(): Fragment; // a fresh name
+  query(row: Fragment): Fragment;
+  id(row: Fragment): Fragment;
+  score<S extends ScoreScale>(row: Fragment): ScoreColumn<S>;
+  collapseOf(row: Fragment): Fragment; // the "collapse" of a heads row
+  field(row: Fragment, field: FieldOf<P>): Fragment; // a field of the row's passage
+  values(row: Fragment, field: FieldOf<P>): { readonly join: Fragment; readonly value: Fragment }; // one row per value; an array gives each element
+  collect(value: Fragment, order: Fragment): Fragment; // the values of a group, as one cell
+  collapse(options: { readonly field: FieldOf<P>; readonly values: Fragment; readonly over?: Fragment }): Fragment; // the "collapse" cell
+}
+class FieldCollapse<const O extends FieldCollapseOptions> {
+  constructor(
+    options: {
+      readonly field: string; // a field of the passages, checked by the retriever; an array-typed field is multi-valued
+      readonly nullPolicy?: 'collapse' | 'expand'; // 'collapse'
+    } & (
+      | { readonly groupScore?: GroupScore<never> } // MaxScore when absent
+      | { readonly over: Grouping } // collapses the heads of another grouping; no group score
+    ),
+  );
+}
+type Head<I extends ScoredPassage, K extends GroupKeys> = Rescored<I> & {
+  readonly collapse: { readonly field: K['field']; readonly values: readonly GroupValue[]; readonly over?: ... }; // over only for a chain
+};
+type ItemOf<P, G> = G extends Grouping ? Head<ScoredPassage<P>, keys of G> : ScoredPassage<P>;
 class Collapse<
   P extends Passage = StoredPassage,
   F extends keyof FilterFields<P> = keyof FilterFields<P>, // the field as written
@@ -1578,12 +1698,14 @@ class SqlitePassageStore<
 }
 class SqliteEmbeddingRetriever<
   in out M extends Metadata = Metadata,
-> implements BatchRetriever<StoredPassage<M>, ScoredPassage<StoredPassage<M>>> {
+  G extends Grouping<StoredPassage<M>, 'similarity', GroupKeys> | undefined = undefined,
+> implements BatchRetriever<StoredPassage<M>, ItemOf<StoredPassage<M>, G>> {
   constructor(options: {
     readonly store: SqlitePassageStore<M>;
     readonly vectors: string;
     readonly model: EmbeddingModel;
     readonly scoreThreshold?: number; // keeps a score >= it, from -1 to 1; not finite is a RangeError
+    readonly grouping?: G; // topK counts heads; no SumScore
   });
 }
 class SqliteKeywordIndex<M extends Metadata = Metadata> {
@@ -1595,9 +1717,13 @@ class SqliteKeywordIndex<M extends Metadata = Metadata> {
 type SqliteHits =
   | { readonly sql: string; readonly parameters: readonly SQLInputValue[] } // columns "rowid" and "score"; not ordered, cut or filtered
   | 'none'; // no row can match, so no statement runs
+interface SqliteCounts {
+  holding(match: string, atMost: number): number; // units that hold the FTS5 query: passages, or heads under a grouping
+  total(): number; // units of the passages
+}
 interface SqliteMatch<M extends Metadata> {
   readonly index: SqliteKeywordIndex<M>; // the index it searches; a match of another engine does not fit
-  hits(query: KeywordQuery): SqliteHits; // the retriever filters, orders and cuts them
+  hits(query: KeywordQuery, counts: SqliteCounts): SqliteHits; // the retriever filters, groups, orders and cuts them
 }
 class AndMatch<M extends Metadata = Metadata> implements SqliteMatch<M> {
   constructor(index: SqliteKeywordIndex<M>); // every term
@@ -1615,12 +1741,12 @@ class CommonTermsMatch<
 }
 class SqliteBM25Retriever<
   in out M extends Metadata = Metadata,
-> implements Retriever<
-  QueryType,
-  StoredPassage<M>,
-  ScoredPassage<StoredPassage<M>>
-> {
-  constructor(options: { readonly matching: SqliteMatch<M> });
+  G extends Grouping<StoredPassage<M>, 'additive', GroupKeys> | undefined = undefined,
+> implements Retriever<QueryType, StoredPassage<M>, ItemOf<StoredPassage<M>, G>> {
+  constructor(options: {
+    readonly matching: SqliteMatch<M>;
+    readonly grouping?: G; // topK counts heads
+  });
 }
 
 // @zukhruf/retrieval/postgres

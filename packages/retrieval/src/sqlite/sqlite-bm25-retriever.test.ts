@@ -4,7 +4,7 @@ import { type DatabaseSync, constants } from 'node:sqlite';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
-import type { Metadata } from '../index.ts';
+import { FieldCollapse, type Metadata, SumScore } from '../index.ts';
 import {
   AndMatch,
   CommonTermsMatch,
@@ -875,4 +875,294 @@ test("a topK of 0 in the call gives no passages, as Elasticsearch's size 0", asy
 
   // Assert
   assert.deepEqual(result.passages, []);
+});
+
+// The contract with several passages in a source, as elt writes a source's
+// parts: each passage of a source at the next seq.
+function sources(
+  passages: readonly (KeywordPassage & { readonly source: string })[],
+): DatabaseSync {
+  const database = open(':memory:');
+  database.exec(keywordContractSchema);
+  const part = database.prepare(
+    'INSERT INTO docs_parts VALUES (?, ?, 0, ?, ?, ?)',
+  );
+  const keyword = database.prepare(
+    'INSERT INTO docs_keywords (id, source, seq, text) VALUES (?, ?, ?, ?)',
+  );
+  const seqs = new Map<string, number>();
+  for (const passage of passages) {
+    const seq = seqs.get(passage.source) ?? 0;
+    seqs.set(passage.source, seq + 1);
+    part.run(
+      passage.source,
+      seq,
+      passage.text.length,
+      passage.text,
+      passage.product ?? null,
+    );
+    keyword.run(passage.id, passage.source, seq, passage.text);
+  }
+  return database;
+}
+
+// The index of the contract, over its passages, whose metadata is read as is.
+const indexOf = (database: DatabaseSync) =>
+  new SqliteKeywordIndex({
+    store: new SqlitePassageStore({
+      database,
+      passages: 'docs_passages',
+      metadata: (columns) => columns,
+    }),
+    table: 'docs_passages_fts',
+  });
+
+// Passages that hold no term of the queries, so each term is rare enough
+// for bm25 to score it above 0.
+const filler = Array.from({ length: 20 }, (_, i) => ({
+  id: `f${String(i).padStart(2, '0')}`,
+  source: `F${i}`,
+  text: 'nothing here at all',
+}));
+
+test('under a FieldCollapse on source, topK counts sources, not passages: where the 4 best passages are of one source, a topK of 3 gives the best passage of each of 3 sources, with the score of that passage and the source it stands for (#6863)', async () => {
+  // Arrange: a1..a4 of source A outrank b1 and c1.
+  using database = sources([
+    { id: 'a1', source: 'A', text: 'rotate rotate rotate rotate' },
+    { id: 'a2', source: 'A', text: 'rotate rotate rotate' },
+    { id: 'a3', source: 'A', text: 'rotate rotate rotate the' },
+    { id: 'a4', source: 'A', text: 'rotate rotate the key' },
+    { id: 'b1', source: 'B', text: 'rotate the signing key' },
+    { id: 'c1', source: 'C', text: 'rotate the signing key now' },
+    ...filler,
+  ]);
+  const index = indexOf(database);
+  const plain = new SqliteBM25Retriever({ matching: new OrMatch(index) });
+  const bySource = new SqliteBM25Retriever({
+    matching: new OrMatch(index),
+    grouping: new FieldCollapse({ field: 'source' }),
+  });
+
+  // Act
+  const passages = (await plain.retrieve('rotate', { topK: 3 })).passages;
+  const heads = (await bySource.retrieve('rotate', { topK: 3 })).passages;
+
+  // Assert
+  assert.deepEqual(ids(passages), ['a1', 'a2', 'a3']);
+  const scores = new Map(engineBm25(database, 'rotate') as [string, number][]);
+  assert.deepEqual(
+    heads.map(({ passage, score, collapse }) => [passage.id, score, collapse]),
+    [
+      ['a1', scores.get('a1'), { field: 'source', values: ['A'] }],
+      ['b1', scores.get('b1'), { field: 'source', values: ['B'] }],
+      ['c1', scores.get('c1'), { field: 'source', values: ['C'] }],
+    ],
+  );
+  assert.deepEqual(heads[1]?.passage, {
+    id: 'b1',
+    text: 'rotate the signing key',
+    source: 'B',
+    seq: 0,
+    start: 0,
+    end: 22,
+    metadata: { product: null },
+  });
+});
+
+test('a SumScore ranks a source by the sum of the scores of its passages, so many good passages outrank one better passage, which MaxScore, the default, ranks first', async () => {
+  // Arrange: m1 is the best passage; source S has three that are each worse.
+  using database = sources([
+    { id: 'm1', source: 'M', text: 'rotate rotate rotate' },
+    { id: 's1', source: 'S', text: 'rotate the key' },
+    { id: 's2', source: 'S', text: 'rotate the signing key' },
+    { id: 's3', source: 'S', text: 'rotate a key' },
+    ...filler,
+  ]);
+  const index = indexOf(database);
+  const byBest = new SqliteBM25Retriever({
+    matching: new OrMatch(index),
+    grouping: new FieldCollapse({ field: 'source' }),
+  });
+  const bySum = new SqliteBM25Retriever({
+    matching: new OrMatch(index),
+    grouping: new FieldCollapse({
+      field: 'source',
+      groupScore: new SumScore(),
+    }),
+  });
+
+  // Act
+  const best = (await byBest.retrieve('rotate')).passages;
+  const summed = (await bySum.retrieve('rotate')).passages;
+
+  // Assert
+  const scores = new Map(engineBm25(database, 'rotate') as [string, number][]);
+  const score = (id: string) => scores.get(id) ?? Number.NaN;
+  assert.deepEqual(ids(best), ['m1', 's1']);
+  assert.deepEqual(
+    best.map(({ score: value }) => value),
+    [score('m1'), score('s1')],
+  );
+  assert.deepEqual(ids(summed), ['s1', 'm1']);
+  assert.ok(
+    Math.abs(
+      (summed[0]?.score ?? 0) - (score('s1') + score('s2') + score('s3')),
+    ) < 1e-9,
+  );
+  assert.equal(summed[1]?.score, score('m1'));
+});
+
+test('a FieldCollapse over another collapses the heads of the level below by their scores, and each head carries the value it stands for at each level', async () => {
+  // Arrange: sources S1 and S2 are of product p, S3 of product q. Under a
+  // sum S1 outranks S2, whose one passage is the best of all.
+  using database = sources([
+    { id: 's1a', source: 'S1', product: 'p', text: 'rotate the key' },
+    { id: 's1b', source: 'S1', product: 'p', text: 'rotate a key' },
+    { id: 's2a', source: 'S2', product: 'p', text: 'rotate rotate rotate' },
+    {
+      id: 's3a',
+      source: 'S3',
+      product: 'q',
+      text: 'rotate the signing key now',
+    },
+    ...filler,
+  ]);
+  const retriever = new SqliteBM25Retriever({
+    matching: new OrMatch(indexOf(database)),
+    grouping: new FieldCollapse({
+      field: 'metadata.product',
+      over: new FieldCollapse({ field: 'source', groupScore: new SumScore() }),
+    }),
+  });
+
+  // Act
+  const heads = (await retriever.retrieve('rotate')).passages;
+
+  // Assert
+  const scores = new Map(engineBm25(database, 'rotate') as [string, number][]);
+  const score = (id: string) => scores.get(id) ?? Number.NaN;
+  assert.ok(score('s1a') + score('s1b') > score('s2a'));
+  assert.deepEqual(
+    heads.map(({ passage, collapse }) => [passage.id, collapse]),
+    [
+      [
+        's1a',
+        {
+          field: 'metadata.product',
+          values: ['p'],
+          over: { field: 'source', values: ['S1'] },
+        },
+      ],
+      [
+        's3a',
+        {
+          field: 'metadata.product',
+          values: ['q'],
+          over: { field: 'source', values: ['S3'] },
+        },
+      ],
+    ],
+  );
+  assert.ok(
+    Math.abs((heads[0]?.score ?? 0) - (score('s1a') + score('s1b'))) < 1e-9,
+  );
+});
+
+test('the filter selects the passages before they are grouped, so a passage that the filter drops heads no group and the next passage of its group heads it', async () => {
+  // Arrange
+  using database = sources([
+    { id: 'a1', source: 'A', product: 'old', text: 'rotate rotate rotate' },
+    { id: 'a2', source: 'A', product: 'new', text: 'rotate the key' },
+    { id: 'b1', source: 'B', product: 'new', text: 'rotate the signing key' },
+    ...filler,
+  ]);
+  const retriever = new SqliteBM25Retriever({
+    matching: new OrMatch(indexOf(database)),
+    grouping: new FieldCollapse({ field: 'source' }),
+  });
+
+  // Act
+  const heads = (
+    await retriever.retrieve('rotate', {
+      filter: { field: 'metadata.product', operator: '==', value: 'new' },
+    })
+  ).passages;
+
+  // Assert
+  assert.deepEqual(ids(heads), ['a2', 'b1']);
+});
+
+test('under a grouping CommonTermsMatch counts groups, not passages: a word in many passages of one source is rare, a word in passages of as many sources as the cutoff and more is common, and a share is of the groups', async () => {
+  // Arrange: 'dose' is in 3 passages of source D; 'apixaban' in one passage
+  // of each of X and Y; F holds 5 passages of neither. Of 10 passages a
+  // share of 0.25 is 2.5, so 'dose' is common and 'apixaban' rare; of the 4
+  // sources it is 1, so 'dose' is rare and 'apixaban' common.
+  using database = sources([
+    { id: 'd1', source: 'D', text: 'dose' },
+    { id: 'd2', source: 'D', text: 'dose missed' },
+    { id: 'd3', source: 'D', text: 'dose timing' },
+    { id: 'x1', source: 'X', text: 'apixaban' },
+    { id: 'y1', source: 'Y', text: 'apixaban twice' },
+    ...Array.from({ length: 5 }, (_, i) => ({
+      id: `f${i}`,
+      source: 'F',
+      text: 'nothing here',
+    })),
+  ]);
+  const index = indexOf(database);
+  const match = new CommonTermsMatch(index, { cutoffFrequency: 0.25 });
+  const plain = new SqliteBM25Retriever({ matching: match });
+  const bySource = new SqliteBM25Retriever({
+    matching: match,
+    grouping: new FieldCollapse({ field: 'source' }),
+  });
+
+  // Act
+  const passages = (await plain.retrieve('dose apixaban')).passages;
+  const heads = (await bySource.retrieve('dose apixaban')).passages;
+
+  // Assert
+  assert.deepEqual(ids(passages).toSorted(), ['x1', 'y1']);
+  assert.deepEqual(
+    heads.map(({ collapse }) => collapse.values),
+    [['D']],
+  );
+});
+
+test('a passage that heads several groups of a multi-valued field carries their values best group first, and the score of its best group', async () => {
+  // Arrange: h1 is in groups z and a, z2 in z only, so under a sum z
+  // outranks a, and h1, the best passage, heads both.
+  using database = sources([
+    {
+      id: 'h1',
+      source: 'H',
+      product: '["z","a"]',
+      text: 'rotate rotate rotate',
+    },
+    { id: 'z2', source: 'Z', product: '["z"]', text: 'rotate the key' },
+    ...filler,
+  ]);
+  const retriever = new SqliteBM25Retriever({
+    matching: new OrMatch(indexOf(database)),
+    grouping: new FieldCollapse({
+      field: 'metadata.product',
+      groupScore: new SumScore(),
+    }),
+  });
+
+  // Act
+  const heads = (await retriever.retrieve('rotate')).passages;
+
+  // Assert
+  const scores = new Map(engineBm25(database, 'rotate') as [string, number][]);
+  assert.deepEqual(
+    heads.map(({ passage, collapse }) => [passage.id, collapse]),
+    [['h1', { field: 'metadata.product', values: ['z', 'a'] }]],
+  );
+  assert.ok(
+    Math.abs(
+      (heads[0]?.score ?? 0) -
+        ((scores.get('h1') ?? 0) + (scores.get('z2') ?? 0)),
+    ) < 1e-9,
+  );
 });

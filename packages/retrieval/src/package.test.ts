@@ -40,6 +40,7 @@ test('a consumer imports each subpath by its package name, and the package depen
       retrievers: [core.EmbeddingRerankRetriever, core.FusionRetriever, core.HydeRetriever, core.MultiQueryRetriever, core.RerankRetriever].map((type) => type.name),
       fusions: [core.RankFusion, core.ScoreFusion].map((type) => type.name),
       strategies: [core.arithmeticMean, core.distributionBased, core.max, core.minMax, core.none, core.reciprocalRank, core.sum].map((strategy) => strategy.name),
+      groupings: [core.FieldCollapse, core.MaxScore, core.SumScore].map((type) => type.name),
       postprocessors: [core.Collapse, core.ContextWindow, core.LongContextReorder, core.MaximalMarginalRelevance, core.PostprocessingRetriever].map((type) => type.name),
       sqlite: [AndMatch, CommonTermsMatch, OrMatch, SqliteBM25Retriever, SqliteEmbeddingRetriever, SqliteKeywordIndex, SqlitePassageStore].map((type) => type.name),
       postgres: [AllWords, DropMostFrequent, HnswSearch, PgvectorEmbeddingRetriever, PgvectorExactSearch, PgvectorKeywordRetriever, PostgresKeywordIndex, PostgresPassageStore, PostgresPassageVectors].map((type) => type.name),
@@ -73,6 +74,7 @@ test('a consumer imports each subpath by its package name, and the package depen
       'reciprocalRank',
       'sum',
     ],
+    groupings: ['FieldCollapse', 'MaxScore', 'SumScore'],
     postprocessors: [
       'Collapse',
       'ContextWindow',

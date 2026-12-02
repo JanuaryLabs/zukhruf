@@ -25,6 +25,18 @@ export type SqliteHits =
   | 'none';
 
 /**
+ * The trials a match may run before it gives its hits, in the unit that the
+ * retriever's `topK` counts: passages, or the heads of its grouping (ADR
+ * 0028), so a frequency means the same with and without a grouping.
+ */
+export interface SqliteCounts {
+  /** How many units hold the FTS5 query `match`, counted up to `atMost`. */
+  holding(match: string, atMost: number): number;
+  /** How many units the passages of the index make. */
+  total(): number;
+}
+
+/**
  * Strategy (GoF): one way to match a keyword query in FTS5 and score the
  * passages it finds; `SqliteBM25Retriever` holds one, and filters, orders
  * and cuts its hits (ADR 0027, ADR 0028). Each follows Elasticsearch's
@@ -34,8 +46,8 @@ export type SqliteHits =
 export interface SqliteMatch<M extends Metadata> {
   /** The keyword index that the match searches; a match of another engine has another index, so a retriever refuses it. */
   readonly index: SqliteKeywordIndex<M>;
-  /** The passages of the index that match the query, with their scores. A trial that the match needs, such as the counts of `CommonTermsMatch`, runs first. */
-  hits(query: KeywordQuery): SqliteHits;
+  /** The passages of the index that match the query, with their scores. A trial that the match needs, such as the counts of `CommonTermsMatch`, runs first, through `counts`. */
+  hits(query: KeywordQuery, counts: SqliteCounts): SqliteHits;
 }
 
 /** A passage matches when it holds every term: the implicit operator of FTS5. */
@@ -77,7 +89,11 @@ export class OrMatch<M extends Metadata = Metadata> implements SqliteMatch<M> {
  * `(rare OR) AND (all OR)`; a query of only common terms runs as their AND.
  * A term that no passage holds is left out, since it can only empty an AND.
  * The count bounds the rows by construction, which SQLite needs: `node:sqlite`
- * runs a statement synchronously and cannot interrupt it (ADR 0018).
+ * runs a statement synchronously and cannot interrupt it (ADR 0018). Under a
+ * grouping the counts are of heads, the unit that `topK` counts (ADR 0028):
+ * a term in more groups than `cutoffFrequency` is common, and a share is of
+ * the heads of every passage; such a count reads every passage that holds
+ * the term, since a group is known only once all of them are read.
  */
 export class CommonTermsMatch<
   M extends Metadata = Metadata,
@@ -93,7 +109,7 @@ export class CommonTermsMatch<
        * A term in more passages than this only adds to the score of the
        * passages that rarer terms find, and a query of only such terms runs
        * as their AND. A count of passages (1 or more) or a share of the
-       * passages (under 1).
+       * passages (under 1); of groups under a grouping.
        */
       readonly cutoffFrequency: number;
     },
@@ -103,27 +119,17 @@ export class CommonTermsMatch<
     this.#cutoff = cutoffOf(options.cutoffFrequency);
   }
 
-  hits(query: KeywordQuery): SqliteHits {
-    const { database, index } = this.#index;
+  hits(query: KeywordQuery, counts: SqliteCounts): SqliteHits {
     const cutoff =
-      this.#cutoff >= 1
-        ? this.#cutoff
-        : this.#cutoff * passageCount(this.#index);
+      this.#cutoff >= 1 ? this.#cutoff : this.#cutoff * counts.total();
     // Whether a term is common is a trial of its own phrase, not a lookup
-    // through a guessed tokenizer, and it reads at most cutoff + 1 rowids.
-    const counted = database.prepare(
-      `SELECT count(*) AS "n" FROM (SELECT 1 FROM ${index} WHERE ${index} MATCH ? LIMIT ?)`,
-    );
-    // No black-box test can see this LIMIT, so none catches its removal; the
-    // 20,000/20,001 boundary test proves the bound is correct.
+    // through a guessed tokenizer, and it reads at most cutoff + 1 units.
     const limit = Math.floor(cutoff) + 1;
-    const counts = new Map<string, number>();
+    const known = new Map<string, number>();
     const countOf = (phrase: string): number => {
-      const known = counts.get(phrase);
-      if (known !== undefined) return known;
-      const n = Number(counted.get(phrase, limit)?.['n']);
-      counts.set(phrase, n);
-      return n;
+      const count = known.get(phrase) ?? counts.holding(phrase, limit);
+      known.set(phrase, count);
+      return count;
     };
     const held = ftsPhrases(termsOf(query)).filter(
       (phrase) => countOf(phrase) > 0,
@@ -150,14 +156,6 @@ function cutoffOf(cutoffFrequency: number): number {
     `The cutoffFrequency of CommonTermsMatch is a positive finite number, not ${String(cutoffFrequency)}`,
   );
 }
-
-/**
- * The number of passages that the index holds, for a share cutoff. Each
- * retrieve with a share runs this `count(*)`, which reads the whole table on
- * external content.
- */
-const passageCount = ({ database, index }: Fts5Index<Metadata>): number =>
-  Number(database.prepare(`SELECT count(*) AS "n" FROM ${index}`).get()?.['n']);
 
 /** The passages that the FTS5 query `match` finds, with `-bm25()` as their score. */
 function bm25({ index }: Fts5Index<Metadata>, match: string): SqliteHits {

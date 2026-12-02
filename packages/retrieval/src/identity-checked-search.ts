@@ -17,7 +17,7 @@ import { ScoreThreshold } from './score-threshold.ts';
 import type { ScoredPassage } from './scored-passage.ts';
 
 /** What the engine gives: the query model, its read of the stored identities, and its search. */
-type Engine<P extends StoredPassage> = {
+type Engine<P extends StoredPassage, I extends ScoredPassage<P>> = {
   readonly model: EmbeddingModel;
   /** The identities of the stored vectors, in the byte order of their text. */
   readonly storedIdentities: (
@@ -28,7 +28,7 @@ type Engine<P extends StoredPassage> = {
     vectors: readonly (readonly number[])[],
     identity: ModelIdentity,
     options: CheckedRetrieveOptions<P>,
-  ) => ScoredPassage<P>[][] | Promise<ScoredPassage<P>[][]>;
+  ) => I[][] | Promise<I[][]>;
   /** The least score that a passage of a list keeps: every passage when undefined (ADR 0019). */
   readonly scoreThreshold: number | undefined;
 };
@@ -50,19 +50,19 @@ type Engine<P extends StoredPassage> = {
  * embed is a `RangeError` (`embeddingsOf`) before the stored identities are
  * read or the model is called.
  */
-export class IdentityCheckedSearch<P extends StoredPassage> {
-  readonly #engine: Engine<P>;
+export class IdentityCheckedSearch<
+  P extends StoredPassage,
+  I extends ScoredPassage<P> = ScoredPassage<P>,
+> {
+  readonly #engine: Engine<P, I>;
   readonly #threshold: ScoreThreshold;
 
-  constructor(engine: Engine<P>) {
+  constructor(engine: Engine<P, I>) {
     this.#threshold = ScoreThreshold.of(engine.scoreThreshold);
     this.#engine = engine;
   }
 
-  async retrieve(
-    query: QueryType,
-    options: RetrieveOptions<P>,
-  ): Promise<ScoredPassage<P>[]> {
+  async retrieve(query: QueryType, options: RetrieveOptions<P>): Promise<I[]> {
     const checked = { ...options, topK: callTopK(options.topK) };
     const [text, ...more] = embeddingsOf(query);
     const [passages] = await this.#retrieve(1, checked, async (signal) => {
@@ -87,7 +87,7 @@ export class IdentityCheckedSearch<P extends StoredPassage> {
   async retrieveMany(
     queries: readonly QueryType[],
     options: RetrieveOptions<P>,
-  ): Promise<ScoredPassage<P>[][]> {
+  ): Promise<I[][]> {
     const checked = { ...options, topK: callTopK(options.topK) };
     if (queries.length === 0) return [];
     const texts = queries.map(embeddingsOf);
@@ -110,7 +110,7 @@ export class IdentityCheckedSearch<P extends StoredPassage> {
     embedQueries: (
       signal: AbortSignal | undefined,
     ) => Promise<readonly number[][]>,
-  ): Promise<ScoredPassage<P>[][]> {
+  ): Promise<I[][]> {
     const { signal } = options;
     signal?.throwIfAborted();
     const query = modelName(this.#engine.model);

@@ -175,3 +175,25 @@ _Avoid_: Rerank postprocessor, cross-encoder (one kind of model), re-score
 **Embedding rerank retriever**:
 The retriever that scores the passages of its retriever again by meaning with an AI SDK embedding model when the query runs: `EmbeddingRerankRetriever`. It embeds the information need and the text of each passage, gives each passage the cosine similarity of the two vectors as its score, and the vector the model made when the call asks for vectors, and keeps the best `topN`. It is the reranker of a host with an embedding model and no reranking model, and of a live source, which has no stored vectors. LangChain's `EmbeddingsFilter` inside a `ContextualCompressionRetriever` does the same ([ADR 0022](./docs/adr/0022-a-reranker-may-embed-the-text-of-the-candidates-when-the-query-runs.md)).
 _Avoid_: Embeddings filter (it does not only filter), bi-encoder reranker, semantic reranker
+
+### Grouping
+
+**Field collapsing**:
+Keeping the best passage of each value of a field, so one document, product or person fills one place in a list: `FieldCollapse` in an engine retriever, in the engine's SQL, where `topK` counts groups, as Elasticsearch's `collapse` and Qdrant's `group_by` do. The type of the field decides whether it is multi-valued: an array-typed field puts a passage in the group of each of its values, as Vespa, Qdrant and Weaviate do. `over` collapses the heads of another grouping, as Solr chains collapse filters. `Collapse`, the postprocessor, collapses a list that no engine holds, inside a rank window ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
+_Avoid_: Dedup (removes copies by content), diversification (MMR, with no key), result grouping as a result shape (`groups[]`)
+
+**Group**:
+The passages of one value of the key of a collapse, among the hits of one query. The passages without a value are one group, or each its own ([ADR 0025](./docs/adr/0025-a-collapse-puts-the-passages-without-a-value-in-one-group-or-each-in-its-own-group.md)).
+_Avoid_: Bucket, cluster, family
+
+**Head**:
+The item that stands for a group: its best passage, with the group score as its `score` and `collapse`, the field and the values it stands for, and the same of the level below under `over`. A passage that heads several groups is one head that carries each value, because a list is unique by id. `ItemOf` types the item of an engine retriever: a scored passage without a grouping, a head with one ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
+_Avoid_: Top hit, representative, leader
+
+**Group score**:
+How the score of a group comes from the scores of its passages, as an SQL aggregate: `GroupScore<S>`. `MaxScore`, the default, is the best passage's score (MaxP); `SumScore` adds them (SumP, Dai and Callan; Elasticsearch `score_mode: sum`). `S` is the scale it takes: keyword scores add up and similarities do not, so `SumScore` compiles only on a keyword retriever.
+_Avoid_: Score mode, ranking function
+
+**Grouping**:
+The port that turns the hits of a search into heads, as Lucene's Collector keeps the top groups that its Query scored: `Grouping<P, S, K>`, whose `heads` writes SQL only through `GroupingSql`, the typed SQL of one engine, so a value is always a parameter. The package ships `FieldCollapse`; a host writes another. Under a grouping `CommonTermsMatch` counts groups, not passages ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
+_Avoid_: Collector (Lucene's class), group selector, aggregation
