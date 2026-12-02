@@ -304,6 +304,20 @@ export default defineConfig(
     files: ['packages/shadcn/src/**'],
     rules: { 'island/no-ambient-time': 'off' },
   },
+  // @zukhruf/schema-drift runs the statements of a declaration: that is its
+  // apply (its ADR 0007). @zukhruf/testing makes the databases of the tests,
+  // with their template tables. A type test, a test folder and an eval are
+  // not shipped: they make the tables they read, as a host does.
+  {
+    files: [
+      'packages/schema-drift/**',
+      'packages/testing/**',
+      '**/type-tests/**',
+      '**/test/**',
+      '**/eval/**',
+    ],
+    rules: { 'island/no-runtime-ddl': 'off' },
+  },
   // pg-pool's end() resolves before the sockets of its clients close, so the
   // FORCE drop of a test database can end a session the pool still owns
   // (#3305). A pool of a Postgres handle of @zukhruf/testing, or of its

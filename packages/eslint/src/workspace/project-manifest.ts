@@ -8,6 +8,8 @@ export interface Project {
   readonly root: string;
   /** Tags from project.json `tags` and package.json `nx.tags`. */
   readonly tags: readonly string[];
+  /** The package.json `name`, when the folder has a named package.json. */
+  readonly name: string | undefined;
 }
 
 const projectByDirectory = new Map<string, Project | undefined>();
@@ -23,8 +25,10 @@ function projectAt(directory: string): Project | undefined {
   if (!existsSync(projectJson) && !existsSync(packageJson)) return undefined;
   const packageManifest = readJson(packageJson);
   const nx = isRecord(packageManifest) ? packageManifest['nx'] : undefined;
+  const name = isRecord(packageManifest) ? packageManifest['name'] : undefined;
   return {
     root: directory,
+    name: typeof name === 'string' ? name : undefined,
     tags: [
       ...stringsAt(readJson(projectJson), 'tags'),
       ...stringsAt(nx, 'tags'),

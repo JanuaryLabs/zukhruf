@@ -21,6 +21,7 @@ import noAmbientTime from './no-ambient-time.ts';
 import noConsole from './no-console.ts';
 import noGenericPort from './no-generic-port.ts';
 import noProcessEnv from './no-process-env.ts';
+import noRuntimeDdl from './no-runtime-ddl.ts';
 
 // Each check has its own `island/*` key, so a repo's own no-explicit-any,
 // no-console or dependency-checks settings never replace it. typescript-eslint's
@@ -39,6 +40,7 @@ const rules = {
   'no-console': scopedRule(noConsole, inLibrary),
   'no-ambient-time': scopedRule(noAmbientTime, inLibrary),
   'jsdom-virtual-console': scopedRule(jsdomVirtualConsole, inLibrary),
+  'no-runtime-ddl': scopedRule(noRuntimeDdl, inLibrary),
 };
 
 const configs: Record<string, Linter.Config[]> = {};
@@ -79,6 +81,7 @@ configs['recommended'] = [
       'island/no-console': 'error',
       'island/no-ambient-time': 'error',
       'island/jsdom-virtual-console': 'error',
+      'island/no-runtime-ddl': 'error',
     },
   },
   {

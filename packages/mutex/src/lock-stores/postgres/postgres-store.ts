@@ -107,6 +107,7 @@ export class PostgresStore extends SessionLockStore<PostgresSession> {
     session: SchemaDriftSession,
     options: { readonly schema?: string; readonly signal?: AbortSignal } = {},
   ): Promise<void> {
+    // eslint-disable-next-line island/no-runtime-ddl -- install is the host's entry point: the host runs it before the first open, and open only checks (mutex ADR 0043)
     await declaration(options.schema ?? 'public').apply(session, {
       ...options,
       rows: 'keep',

@@ -209,6 +209,7 @@ export class SqlServerStore implements LockStore {
     session: SchemaDriftSession,
     options: { readonly schema?: string; readonly signal?: AbortSignal } = {},
   ): Promise<void> {
+    // eslint-disable-next-line island/no-runtime-ddl -- install is the host's entry point: the host runs it before the first open, and open only checks (mutex ADR 0043)
     await declaration(options.schema ?? 'dbo').apply(session, {
       ...options,
       rows: 'keep',
