@@ -33,7 +33,7 @@ Five test helpers are in the tests of this package and in the tests of other pac
 **`recordDiskWrites`.** Three places.
 
 - Places: `packages/election/src/sqlite/sqlite-election.test.ts`, `packages/fencing/src/file-token-source.test.ts` and `packages/fs/src/replace-in-one-step.test.ts`.
-- Same: the type `DiskEvent`, and the helper gives the fakes `open` and `rename` for `onDisk` (below). The fake `open` records each `writeFile` and `sync` of the handle it gives, and the fake `rename` records each rename. A test runs its Act in `onDisk` with the helper as its disk, so the helper records only the calls of that test. Each fake calls the real function in `real`, so each call still goes to the real disk.
+- Same: the type `DiskEvent`, and the helper gives the fakes `open` and `rename` for `onDisk` (below). The fake `open` records each `writeFile` and `sync` of the handle it gives, and the fake `rename` records each rename. A test runs its Act in the scope of the helper as its disk (`onDisk` in election and fencing; in fs, `disks.run(disk, …)`, where `disks` is the `fakes` that `interpose('open', 'rename')` of `packages/fs/src/testing/interpose.ts` returns), so the helper records only the calls of that test. Each fake calls the real function in `real`, so each call still goes to the real disk.
 - Differs: the copies in fencing and fs are byte-identical, but the comment in fs has two more lines. These lines name the other two places and this ledger. The copy in this package has no `replacementIn`, and its comment does not name the Node APIs that it pins.
 
 **`onDisk` and the replacement of `node:fs/promises`.** Four places.
@@ -51,7 +51,7 @@ Five test helpers are in the tests of this package and in the tests of other pac
 **`mountAs` and `within`.** Three places, and three inline fakes.
 
 - Places: `packages/election/src/sqlite/sqlite-election.test.ts`, `packages/fs/src/local-directory.test.ts` and `packages/mutex/src/testing/network-mount.ts`.
-- Same: `within` tells if a path is a directory or is in that directory. `mountAs(directory, type)` gives a fake `statfs` for `onStatfs` that gives `type` for the directory and for each path in it, as a mount of that file system does. Each other path gets the answer of `realStatfs`.
+- Same: `within` tells if a path is a directory or is in that directory. `mountAs(directory, type)` gives a fake `statfs` (run in `onStatfs` in election and mutex; in fs, in `mounts.run({ statfs: … }, scope)`, where `mounts` is the `fakes` of `interpose('statfs')` and `realStatfs` its `real`) that gives `type` for the directory and for each path in it, as a mount of that file system does. Each other path gets the answer of `realStatfs`.
 - Differs: the code is byte-identical, but `network-mount.ts` exports both. The comment in fs has two more lines that name the other two places and this ledger. fs also has `failStatfs(directory, code)`, a fake that fails with `code` for the directory, and the mutex has `slowMount` in `socket/local-directory-connector.test.ts`, which wraps `mountAs` and holds each answer for the directory until the test releases it.
 - Inline fakes: the two tests of `pool-workers.test.ts` in "PoolWorkers in a folder on a network file system" and the network test of `single-flight.test.ts` each write their own fake `nfs`, which gives `0x6969n` (NFS) for each path that starts with the test's folder.
 
