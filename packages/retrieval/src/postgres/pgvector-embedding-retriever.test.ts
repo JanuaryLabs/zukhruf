@@ -27,6 +27,7 @@ import {
 import { embeddingModel } from '../testing/embedding-model.ts';
 import { ids } from '../testing/ids.ts';
 import { RecordingMetadata } from '../testing/recording-metadata.ts';
+import { strings } from '../testing/strings.ts';
 
 type Row = {
   readonly id: string;
@@ -1693,14 +1694,6 @@ test('a topK of 0 in the call gives no passages and makes no call to the embeddi
   );
   assert.equal(model.doEmbedCalls.length, 0);
 });
-
-// The strings of an array cell, as the store reads a text[] or a jsonb array.
-const strings = (value: unknown): readonly string[] => {
-  assert.ok(Array.isArray(value));
-  const elements: readonly unknown[] = value;
-  assert.ok(elements.every((element) => typeof element === 'string'));
-  return elements;
-};
 
 // The contract with a `tags` column of `type`, whose value for each row is
 // the SQL in `tags`, and its passage vectors, whose metadata reads the tags.

@@ -43,7 +43,8 @@ export interface SqlServerMatch<M extends Metadata> {
       /**
        * The hits may stop at the best `topK` by score (Lucene
        * `ScoreMode.TOP_SCORES`). The retriever gives it only when it keeps
-       * each hit that it joins to a passage, so when the call has no filter;
+       * each hit that it joins to a passage, so when the call has no filter,
+       * and when it holds no grouping, which reads every hit (ADR 0028);
        * without it the hits are every match.
        */
       readonly topK?: number;

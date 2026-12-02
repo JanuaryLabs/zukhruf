@@ -774,11 +774,11 @@ const articleVectors = new PostgresPassageVectors({
   table: 'article_vectors',
 });
 export const postgresGivenSqlServerSearch = new PgvectorEmbeddingRetriever({
-  search: new ExactSearch(documentVectors), // TS2322
+  search: new ExactSearch(documentVectors), // TS2375
   model: embeddings,
 });
 export const sqlServerGivenPostgresSearch = new SqlServerEmbeddingRetriever({
-  search: new HnswSearch(articleVectors), // TS2322
+  search: new HnswSearch(articleVectors), // TS2375
   model: embeddings,
 });
 
@@ -1062,6 +1062,57 @@ export const postgresHeads = async () => {
     await summedPostgresWords.retrieve('q')
   ).passages[0]?.collapse.values;
   void (await plainHnsw.retrieve('q')).passages[0]?.collapse; // TS2339
+  return { tags, sources };
+};
+// SQL Server: a keyword retriever takes a sum; an exact search groups
+// similarities, so no sum; ApproximateSearch walks a DiskANN index and takes
+// no grouping until its walk can run one (ADR 0028).
+const taggedDocuments = new SqlServerPassageStore({
+  session: sqlServerSession,
+  passages: 'tagged_documents',
+  metadata: (columns): Tagged => ({
+    tags: [],
+    lang: typeof columns['lang'] === 'string' ? columns['lang'] : null,
+  }),
+});
+const taggedDocumentVectors = new SqlServerPassageVectors({
+  store: taggedDocuments,
+  table: 'tagged_document_vectors',
+});
+export const summedSqlServerWords = new SqlServerKeywordRetriever({
+  matching: new FreeText(
+    new SqlServerKeywordIndex({
+      store: taggedDocuments,
+      table: 'tagged_documents',
+    }),
+  ),
+  grouping: summed,
+});
+export const bestSqlServerMeaning = new SqlServerEmbeddingRetriever({
+  search: new ExactSearch(taggedDocumentVectors),
+  model: embeddings,
+  grouping: oneOfSource,
+});
+// prettier-ignore
+export const summedSqlServerMeaning = new SqlServerEmbeddingRetriever({ search: new ExactSearch(taggedDocumentVectors), model: embeddings, grouping: summed }); // TS2375
+// prettier-ignore
+export const groupedApproximate = new SqlServerEmbeddingRetriever({ search: new ApproximateSearch(taggedDocumentVectors), model: embeddings, grouping: oneOfSource }); // TS2375
+export const plainApproximate = new SqlServerEmbeddingRetriever({
+  search: new ApproximateSearch(taggedDocumentVectors),
+  model: embeddings,
+});
+export const sqlServerHeads = async () => {
+  const tags: readonly (string | null)[] | undefined = (
+    await new SqlServerEmbeddingRetriever({
+      search: new ExactSearch(taggedDocumentVectors),
+      model: embeddings,
+      grouping: new FieldCollapse({ field: 'metadata.tags' }),
+    }).retrieve('q')
+  ).passages[0]?.collapse.values;
+  const sources: readonly string[] | undefined = (
+    await summedSqlServerWords.retrieve('q')
+  ).passages[0]?.collapse.values;
+  void (await plainApproximate.retrieve('q')).passages[0]?.collapse; // TS2339
   return { tags, sources };
 };
 export const hostGrouping: Grouping<

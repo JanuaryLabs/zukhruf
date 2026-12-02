@@ -21,6 +21,7 @@ import { SqliteEmbeddingRetriever, SqlitePassageStore } from '../sqlite.ts';
 import { embeddingModel } from '../testing/embedding-model.ts';
 import { ids } from '../testing/ids.ts';
 import { RecordingMetadata } from '../testing/recording-metadata.ts';
+import { strings } from '../testing/strings.ts';
 
 type Row = {
   readonly id: string;
@@ -1379,14 +1380,6 @@ test('a topK of 0 in the call gives no passages and makes no call to the embeddi
   );
   assert.equal(model.doEmbedCalls.length, 0);
 });
-
-// The strings of a JSON array of strings.
-const strings = (value: unknown): readonly string[] => {
-  assert.ok(Array.isArray(value));
-  const elements: readonly unknown[] = value;
-  assert.ok(elements.every((element) => typeof element === 'string'));
-  return elements;
-};
 
 // A store whose `product` column holds a JSON array, or null.
 const tagged = (database: DatabaseSync) =>

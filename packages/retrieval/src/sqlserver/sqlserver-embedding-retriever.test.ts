@@ -7,7 +7,14 @@ import { test } from '@zukhruf/parameterized-test';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 import { DimensionMismatchError } from '@zukhruf/vectors';
 
-import { type Metadata, ModelMismatchError, type QueryType } from '../index.ts';
+import {
+  FieldCollapse,
+  type Grouping,
+  type Metadata,
+  ModelMismatchError,
+  type QueryType,
+  type StoredPassage,
+} from '../index.ts';
 import {
   ExactSearch,
   SqlServerEmbeddingRetriever,
@@ -18,6 +25,7 @@ import {
 import { embeddingModel } from '../testing/embedding-model.ts';
 import { ids } from '../testing/ids.ts';
 import { RecordingMetadata } from '../testing/recording-metadata.ts';
+import { strings } from '../testing/strings.ts';
 
 type Row = {
   readonly id: string;
@@ -1862,5 +1870,347 @@ test(
       [[], []],
     );
     assert.equal(model.doEmbedCalls.length, 0);
+  },
+);
+
+// The contract with a `tags` column of type json, whose value for each row
+// is the JSON in `tags`, and its passage vectors, whose metadata reads the
+// tags. The column is platform setup: a store only reads metadata columns,
+// and elt stores an array column as a json array.
+async function tagged(
+  pool: mssql.ConnectionPool,
+  rows: readonly (Row & { readonly tags: string | null })[],
+): Promise<
+  SqlServerPassageVectors<{ readonly tags: readonly string[] | null }>
+> {
+  await contract(pool, rows);
+  await pool.request().batch('ALTER TABLE docs_passages ADD tags json');
+  for (const row of rows) {
+    await pool
+      .request()
+      .input('id', row.id)
+      .input('tags', row.tags)
+      .query('UPDATE docs_passages SET tags = @tags WHERE id = @id');
+  }
+  return new SqlServerPassageVectors({
+    store: new SqlServerPassageStore({
+      session: session(pool),
+      passages: 'docs_passages',
+      metadata: (columns) => ({
+        tags: columns['tags'] === null ? null : strings(columns['tags']),
+      }),
+    }),
+    table: 'docs_passage_vectors',
+  });
+}
+
+// The passage vectors of the contract, whose metadata is read as is.
+const vectorsOver = (pool: mssql.ConnectionPool) =>
+  new SqlServerPassageVectors({
+    store: new SqlServerPassageStore({
+      session: session(pool),
+      passages: 'docs_passages',
+      metadata: (columns) => columns,
+    }),
+    table: 'docs_passage_vectors',
+  });
+
+test(
+  'under ExactSearch, a FieldCollapse on an array-typed field, a json array column, puts a passage in the group of each of its values, and a passage that heads several groups is one head that carries each value with the score of its best passage, so topK counts heads',
+  { skip: emulation },
+  async () => {
+    // Arrange: m heads x and y; n is in x behind m; o heads z.
+    await using database = await server().database();
+    const pool = await database.pool();
+    const vectors = await tagged(pool, [
+      { id: 'm', vector: [1, 0, 0, 0], tags: '["x","y"]' },
+      { id: 'n', vector: [1, 1, 0, 0], tags: '["x"]' },
+      { id: 'o', vector: [0, 1, 0, 0], tags: '["z"]' },
+    ]);
+    const retriever = new SqlServerEmbeddingRetriever({
+      search: new ExactSearch(vectors),
+      model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+      grouping: new FieldCollapse({ field: 'metadata.tags' }),
+    });
+
+    // Act
+    const heads = (await retriever.retrieve('rotate a key')).passages;
+    const one = (await retriever.retrieve('rotate a key', { topK: 1 }))
+      .passages;
+
+    // Assert
+    assert.deepEqual(
+      heads.map(({ passage, score, collapse }) => [
+        passage.id,
+        score,
+        collapse,
+      ]),
+      [
+        ['m', 1, { field: 'metadata.tags', values: ['x', 'y'] }],
+        ['o', 0, { field: 'metadata.tags', values: ['z'] }],
+      ],
+    );
+    assert.deepEqual(heads[0]?.passage.metadata, { tags: ['x', 'y'] });
+    assert.deepEqual(ids(one), ['m']);
+  },
+);
+
+test(
+  "under ExactSearch, the passages without a value of a json array column, NULL or an empty array, are one group under the null policy 'collapse', the default, and each its own group under 'expand' (ADR 0025)",
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await server().database();
+    const pool = await database.pool();
+    const vectors = await tagged(pool, [
+      { id: 'a', vector: [1, 0, 0, 0], tags: null },
+      { id: 'b', vector: [1, 1, 0, 0], tags: '[]' },
+      { id: 'c', vector: [0, 1, 0, 0], tags: '["t"]' },
+      { id: 'd', vector: [-1, 1, 0, 0], tags: null },
+    ]);
+    const grouped = (nullPolicy: 'collapse' | 'expand' | undefined) =>
+      new SqlServerEmbeddingRetriever({
+        search: new ExactSearch(vectors),
+        model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+        grouping: new FieldCollapse(
+          nullPolicy === undefined
+            ? { field: 'metadata.tags' }
+            : { field: 'metadata.tags', nullPolicy },
+        ),
+      });
+
+    // Act
+    const byDefault = (await grouped(undefined).retrieve('rotate a key'))
+      .passages;
+    const collapsed = (await grouped('collapse').retrieve('rotate a key'))
+      .passages;
+    const expanded = (await grouped('expand').retrieve('rotate a key'))
+      .passages;
+
+    // Assert
+    assert.deepEqual(
+      collapsed.map(({ passage, collapse }) => [passage.id, collapse.values]),
+      [
+        ['a', [null]],
+        ['c', ['t']],
+      ],
+    );
+    assert.deepEqual(byDefault, collapsed);
+    assert.deepEqual(
+      expanded.map(({ passage, collapse }) => [passage.id, collapse.values]),
+      [
+        ['a', [null]],
+        ['b', [null]],
+        ['c', ['t']],
+        ['d', [null]],
+      ],
+    );
+  },
+);
+
+test(
+  'under ExactSearch, a group value keeps the JSON type the passage gives the host: an INT column groups by its numbers, and in a json array the number 3 and the text "3" are two groups, as are "x" and "X" under the case-insensitive collation of the server',
+  { skip: emulation },
+  async () => {
+    // Arrange: p and q share the year 2025, r and s have 2024; p holds the
+    // number 3, q the text "3", r "x" and s "X".
+    await using database = await server().database();
+    const pool = await database.pool();
+    await contract(pool, [
+      { id: 'p', vector: [1, 0, 0, 0], year: 2025 },
+      { id: 'q', vector: [1, 1, 0, 0], year: 2025 },
+      { id: 'r', vector: [0, 1, 0, 0], year: 2024 },
+      { id: 's', vector: [-1, 1, 0, 0], year: 2024 },
+    ]);
+    await pool.request().batch('ALTER TABLE docs_passages ADD tags json');
+    await pool
+      .request()
+      .batch(
+        `UPDATE docs_passages SET tags = CASE id WHEN 'p' THEN '[3]' WHEN 'q' THEN '["3"]' WHEN 'r' THEN '["x"]' ELSE '["X"]' END`,
+      );
+    const store = new SqlServerPassageStore({
+      session: session(pool),
+      passages: 'docs_passages',
+      metadata: (columns) => ({
+        year: Number(columns['year']),
+        tags: columns['tags'],
+      }),
+    });
+    const vectors = new SqlServerPassageVectors({
+      store,
+      table: 'docs_passage_vectors',
+    });
+    const model = embeddingModel({ 'rotate a key': [1, 0, 0, 0] });
+
+    // Act
+    const byYear = (
+      await new SqlServerEmbeddingRetriever({
+        search: new ExactSearch(vectors),
+        model,
+        grouping: new FieldCollapse({ field: 'metadata.year' }),
+      }).retrieve('rotate a key')
+    ).passages;
+    const byTag = (
+      await new SqlServerEmbeddingRetriever({
+        search: new ExactSearch(vectors),
+        model,
+        grouping: new FieldCollapse({ field: 'metadata.tags' }),
+      }).retrieve('rotate a key')
+    ).passages;
+
+    // Assert
+    assert.deepEqual(
+      byYear.map(({ passage, collapse }) => [passage.id, collapse.values]),
+      [
+        ['p', [2025]],
+        ['r', [2024]],
+      ],
+    );
+    assert.deepEqual(
+      byTag.map(({ passage, collapse }) => [passage.id, collapse.values]),
+      [
+        ['p', [3]],
+        ['q', ['3']],
+        ['r', ['x']],
+        ['s', ['X']],
+      ],
+    );
+  },
+);
+
+test(
+  'under ExactSearch, a batch groups the hits of each query apart, so topK counts the heads of each query, and a head gives its vector when the call asks',
+  { skip: emulation },
+  async () => {
+    // Arrange: sources A and B each hold two passages.
+    await using database = await server().database();
+    const pool = await database.pool();
+    await contract(pool, [
+      { id: 'a1', source: 'A', seq: 0, vector: [1, 0, 0, 0] },
+      { id: 'a2', source: 'A', seq: 1, vector: [1, 1, 1, 1] },
+      { id: 'b1', source: 'B', seq: 0, vector: [0, 1, 0, 0] },
+      { id: 'b2', source: 'B', seq: 1, vector: [0, 1, 1, 0] },
+    ]);
+    const retriever = new SqlServerEmbeddingRetriever({
+      search: new ExactSearch(vectorsOver(pool)),
+      model: embeddingModel({ first: [1, 0, 0, 0], second: [0, 1, 0, 0] }),
+      grouping: new FieldCollapse({ field: 'source' }),
+    });
+
+    // Act
+    const [first, second] = await retriever.retrieveMany(['first', 'second'], {
+      topK: 2,
+      includeVectors: true,
+    });
+
+    // Assert
+    assert.deepEqual(
+      first?.passages.map(({ passage, score, vector, collapse }) => [
+        passage.id,
+        score,
+        vector,
+        collapse.values,
+      ]),
+      [
+        ['a1', 1, [1, 0, 0, 0], ['A']],
+        ['b1', 0, [0, 1, 0, 0], ['B']],
+      ],
+    );
+    assert.deepEqual(
+      second?.passages.map(({ passage, score }) => [passage.id, score]),
+      [
+        ['b1', 1],
+        ['a2', 0.5],
+      ],
+    );
+  },
+);
+
+test(
+  "under ExactSearch, a grouping that a host writes through GroupingSql runs in the search's statement: here each source's first passage heads it, with its own score",
+  { skip: emulation },
+  async () => {
+    // Arrange: in source A the passage at seq 0 is not the best.
+    await using database = await server().database();
+    const pool = await database.pool();
+    await contract(pool, [
+      { id: 'a0', source: 'A', seq: 0, vector: [0, 1, 0, 0] },
+      { id: 'a1', source: 'A', seq: 1, vector: [1, 0, 0, 0] },
+      { id: 'b0', source: 'B', seq: 0, vector: [1, 1, 1, 1] },
+      { id: 'b1', source: 'B', seq: 1, vector: [-1, 0, 0, 0] },
+    ]);
+    const firstOfSource: Grouping<
+      StoredPassage,
+      'similarity',
+      { readonly field: 'source' }
+    > = {
+      heads: (hits, sql) => {
+        const [hit, first] = [sql.alias(), sql.alias()];
+        return sql.sql`
+          SELECT ${first}."query" AS "query", ${first}."id" AS "id", max(${first}."score") AS "score",
+            ${sql.collapse({ field: 'source', values: sql.collect(sql.sql`${first}."source"`, sql.sql`${first}."source"`) })} AS "collapse"
+          FROM (
+            SELECT ${sql.query(hit)} AS "query", ${sql.id(hit)} AS "id", ${sql.score(hit)} AS "score", ${sql.field(hit, 'source')} AS "source",
+              ROW_NUMBER() OVER (PARTITION BY ${sql.query(hit)}, ${sql.field(hit, 'source')} ORDER BY ${sql.field(hit, 'seq')}) AS "rank"
+            FROM (${hits}) ${hit}
+          ) ${first}
+          WHERE ${first}."rank" = ${sql.bind(1)}
+          GROUP BY ${first}."query", ${first}."id"`;
+      },
+    };
+    const retriever = new SqlServerEmbeddingRetriever({
+      search: new ExactSearch(vectorsOver(pool)),
+      model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+      grouping: firstOfSource,
+    });
+
+    // Act
+    const heads = (await retriever.retrieve('rotate a key')).passages;
+
+    // Assert
+    assert.deepEqual(
+      heads.map(({ passage, score, collapse }) => [
+        passage.id,
+        score,
+        collapse,
+      ]),
+      [
+        ['b0', 0.5, { field: 'source', values: ['B'] }],
+        ['a0', 0, { field: 'source', values: ['A'] }],
+      ],
+    );
+  },
+);
+
+test(
+  'under ExactSearch and a grouping, a scoreThreshold keeps the heads whose group score is at least the threshold',
+  { skip: emulation },
+  async () => {
+    // Arrange: A heads with 1, B with about 0.707, C with 0.
+    await using database = await server().database();
+    const pool = await database.pool();
+    await contract(pool, [
+      { id: 'a1', source: 'A', vector: [1, 0, 0, 0] },
+      { id: 'b1', source: 'B', vector: [1, 1, 0, 0] },
+      { id: 'c1', source: 'C', vector: [0, 1, 0, 0] },
+    ]);
+    const retriever = new SqlServerEmbeddingRetriever({
+      search: new ExactSearch(vectorsOver(pool)),
+      model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+      grouping: new FieldCollapse({ field: 'source' }),
+      scoreThreshold: 0.5,
+    });
+
+    // Act
+    const heads = (await retriever.retrieve('rotate a key')).passages;
+
+    // Assert
+    assert.deepEqual(
+      heads.map(({ passage, collapse }) => [passage.id, collapse.values]),
+      [
+        ['a1', ['A']],
+        ['b1', ['B']],
+      ],
+    );
   },
 );

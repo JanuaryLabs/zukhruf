@@ -1,5 +1,5 @@
 import type { FilterFields } from './filter.ts';
-import type { StoredPassage } from './passage.ts';
+import type { Metadata, StoredPassage } from './passage.ts';
 import type { Rescored, ScoredPassage } from './scored-passage.ts';
 
 /** A passage field or `metadata.<key>` of the passage type, as in a filter. */
@@ -12,14 +12,19 @@ type SqlValue = string | number | null;
 type DriverValue = string | number | bigint | null | NodeJS.ArrayBufferView;
 
 /**
- * A part of a fragment: text, a value it binds, or SQL that the package
- * wrote for one engine with that engine's placeholders and their values in
- * order.
+ * A part of a fragment: text, a value it binds, SQL that the package wrote
+ * for one engine with that engine's placeholders and their values in order,
+ * or named relations and the SQL that reads them, which SQL Server writes at
+ * the head of its statement (`GroupingSqlOf.with`).
  */
 export type Part =
   | string
   | { readonly value: SqlValue }
-  | { readonly native: string; readonly parameters: readonly DriverValue[] };
+  | { readonly native: string; readonly parameters: readonly DriverValue[] }
+  | {
+      readonly with: readonly (readonly [name: Fragment, relation: Fragment])[];
+      readonly body: Fragment;
+    };
 
 const bridge: {
   fragment: (parts: readonly Part[]) => Fragment;
@@ -60,6 +65,56 @@ export const partsOf = (value: Fragment): readonly Part[] =>
   bridge.partsOf(value);
 
 /**
+ * What the grouping SQL of every engine writes alike, for one statement: SQL
+ * text whose holes take fragments, a value as a parameter, and a fresh
+ * `"grouping_<n>"` name. Not exported from the package.
+ */
+export function statementFragments(): {
+  readonly sql: (
+    text: TemplateStringsArray,
+    ...holes: readonly Fragment[]
+  ) => Fragment;
+  readonly bind: (value: SqlValue) => Fragment;
+  readonly alias: () => Fragment;
+} {
+  let aliases = 0;
+  return {
+    sql: (text, ...holes) =>
+      fragment(
+        text.flatMap((part, index) => {
+          const hole = holes[index];
+          return hole === undefined ? [part] : [part, ...partsOf(hole)];
+        }),
+      ),
+    bind: (value) => fragment([{ value }]),
+    alias: () => fragment([`"grouping_${++aliases}"`]),
+  };
+}
+
+/**
+ * The `WITH` of SQLite and Postgres: each relation `MATERIALIZED`, so it is
+ * computed once however often it is read. Not exported from the package.
+ */
+export function materialized(
+  relations: readonly (readonly [name: Fragment, relation: Fragment])[],
+  body: Fragment,
+): Fragment {
+  if (relations.length === 0) return body;
+  return fragment([
+    'WITH ',
+    ...relations.flatMap(([name, relation], index) => [
+      ...(index === 0 ? [] : [', ']),
+      ...partsOf(name),
+      ' AS MATERIALIZED (',
+      ...partsOf(relation),
+      ')',
+    ]),
+    ' ',
+    ...partsOf(body),
+  ]);
+}
+
+/**
  * The scale of the scores of a search. bm25, `ts_rank_cd` and `RANK` add up
  * the evidence of the terms, so a sum of them means more evidence; a cosine
  * similarity does not add up, and a sum of them ranks the document with the
@@ -95,6 +150,17 @@ export interface GroupingSqlOf<
   bind(value: SqlValue): Fragment;
   /** A fresh name for a table expression or a row, so two groupings never clash. */
   alias(): Fragment;
+  /**
+   * `body` with the named relations of `relations`, each a whole `SELECT`
+   * that `body` and the relations after it read by name, and that reads no
+   * row outside it: a `WITH`. SQLite and Postgres compute each relation once
+   * (`MATERIALIZED`) where the `WITH` stands; SQL Server takes a `WITH` only
+   * at the head of a statement, so its statement starts with them.
+   */
+  with(
+    relations: readonly (readonly [name: Fragment, relation: Fragment])[],
+    body: Fragment,
+  ): Fragment;
   /** The `"query"` of the row `row`: the index of its query in a batch. */
   query(row: Fragment): Fragment;
   /** The `"id"` of the passage of the row `row`. */
@@ -213,6 +279,13 @@ type Level<F extends string> = {
   readonly nullPolicy?: 'collapse' | 'expand';
 };
 
+/** A grouping of cosine similarities over the passages of `M`: what an exact search groups. */
+export type SimilarityGrouping<M extends Metadata> = Grouping<
+  StoredPassage<M>,
+  'similarity',
+  GroupKeys
+>;
+
 /**
  * The options of a FieldCollapse: a key and a group score, or a key over the
  * heads of another grouping. A level over another ranks those heads by the
@@ -323,23 +396,37 @@ export class FieldCollapse<
     // A group is numbered within its query, so the group score joins back on
     // equal numbers: a join on the value itself must match a null to a null,
     // and Postgres runs such a join (`IS NOT DISTINCT FROM`) as a nested loop.
-    return sql.sql`WITH ${keyed} AS MATERIALIZED (
+    return sql.with(
+      [
+        [
+          keyed,
+          sql.sql`
         SELECT ${sql.query(row)} AS "query", ${sql.id(row)} AS "id", ${sql.score(row)} AS "score", ${value} AS "value", ${alone} AS "alone"${below}
         FROM (${input}) ${row} ${join}
-      ),
-      ${ranked} AS MATERIALIZED (
+      `,
+        ],
+        [
+          ranked,
+          sql.sql`
         SELECT ${k}.*, DENSE_RANK() OVER (PARTITION BY ${k}."query" ORDER BY ${k}."value", ${k}."alone") AS "group", ROW_NUMBER() OVER (PARTITION BY ${k}."query", ${k}."value", ${k}."alone" ORDER BY ${k}."score" DESC, ${k}."id") AS "rank"
         FROM ${keyed} ${k}
-      ),
-      ${grouped} AS MATERIALIZED (
+      `,
+        ],
+        [
+          grouped,
+          sql.sql`
         SELECT ${k}."query", ${k}."group", ${this.#groupScore.aggregate(sql.score(k), sql)} AS "score"
         FROM ${ranked} ${k}
         GROUP BY ${k}."query", ${k}."group"
-      )
+      `,
+        ],
+      ],
+      sql.sql`
       SELECT ${r}."query" AS "query", ${r}."id" AS "id", max(${g}."score") AS "score", ${collapse} AS "collapse"
       FROM ${ranked} ${r} JOIN ${grouped} ${g} ON ${g}."query" = ${r}."query" AND ${g}."group" = ${r}."group"
       WHERE ${r}."rank" = 1
-      GROUP BY ${r}."query", ${r}."id"`;
+      GROUP BY ${r}."query", ${r}."id"`,
+    );
   };
 }
 
