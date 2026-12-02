@@ -5,6 +5,7 @@ export {
   AndMatch,
   CommonTermsMatch,
   OrMatch,
+  type SqliteCounts,
   type SqliteHits,
   type SqliteMatch,
 } from './sqlite/sqlite-match.ts';

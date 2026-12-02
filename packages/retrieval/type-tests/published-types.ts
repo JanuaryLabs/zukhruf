@@ -8,9 +8,13 @@ import {
   Collapse,
   ContextWindow,
   EmbeddingRerankRetriever,
+  FieldCollapse,
   type Filter,
+  type Fragment,
   type Fusion,
   FusionRetriever,
+  type Grouping,
+  type GroupingSql,
   LongContextReorder,
   type Metadata,
   MultiQueryRetriever,
@@ -30,6 +34,7 @@ import {
   ScoreFusion,
   type ScoredPassage,
   type StoredPassage,
+  SumScore,
   minMax,
   sum,
 } from '../dist/index.js';
@@ -947,3 +952,78 @@ export const widenedEmbeddingRerank: EmbeddingRerankRetriever = issueEmbeddingRe
 // SQL Server refused the approximate search; the cause is its error.
 export const approximateRefused = (error: unknown): unknown =>
   error instanceof ApproximateSearchUnavailableError ? error.cause : undefined;
+
+// Field collapsing in the engine (ADR 0028): a sum only over keyword scores,
+// only the fields the passages have, a collapse only on a grouped item, the
+// values typed by the field, and SQL only from fragments.
+type Tagged = {
+  readonly tags: readonly string[];
+  readonly lang: string | null;
+};
+declare const tagged: SqlitePassageStore<Tagged>;
+const taggedIndex = new SqliteKeywordIndex({
+  store: tagged,
+  table: 'tagged_fts',
+});
+const oneOfSource = new FieldCollapse({ field: 'source' });
+const summed = new FieldCollapse({
+  field: 'source',
+  groupScore: new SumScore(),
+});
+export const summedWords = new SqliteBM25Retriever({
+  matching: new OrMatch(taggedIndex),
+  grouping: summed,
+});
+export const bestMeaning = new SqliteEmbeddingRetriever({
+  store: tagged,
+  vectors: 'v',
+  model: embeddings,
+  grouping: oneOfSource,
+});
+// prettier-ignore
+export const summedMeaning = new SqliteEmbeddingRetriever({ store: tagged, vectors: 'v', model: embeddings, grouping: summed }); // TS2375
+// prettier-ignore
+export const chainedSumMeaning = new SqliteEmbeddingRetriever({ store: tagged, vectors: 'v', model: embeddings, grouping: new FieldCollapse({ field: 'metadata.lang', over: summed }) }); // TS2375
+// prettier-ignore
+export const noSuchField = new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: new FieldCollapse({ field: 'metadata.author' }) }); // TS2375
+// prettier-ignore
+export const noSuchFieldBelow = new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: new FieldCollapse({ field: 'metadata.lang', over: new FieldCollapse({ field: 'metadata.author' }) }) }); // TS2375
+// prettier-ignore
+export const sumOverHeads = new FieldCollapse({ field: 'metadata.lang', over: oneOfSource, groupScore: new SumScore() }); // TS2345
+// prettier-ignore
+export const dropNulls = new FieldCollapse({ field: 'source', nullPolicy: 'drop' }); // TS2322
+const byTagsOverSource = new SqliteBM25Retriever({
+  matching: new OrMatch(taggedIndex),
+  grouping: new FieldCollapse({ field: 'metadata.tags', over: oneOfSource }),
+});
+export const heads = async () => {
+  const head = (await byTagsOverSource.retrieve('q')).passages[0];
+  const tags: readonly (string | null)[] | undefined = head?.collapse.values;
+  const sources: readonly string[] | undefined = head?.collapse.over.values;
+  const lang: readonly (string | null)[] | undefined = (
+    await new SqliteBM25Retriever({
+      matching: new OrMatch(taggedIndex),
+      grouping: new FieldCollapse({ field: 'metadata.lang' }),
+    }).retrieve('q')
+  ).passages[0]?.collapse.values;
+  const plainItem = (
+    await new SqliteBM25Retriever({
+      matching: new OrMatch(taggedIndex),
+    }).retrieve('q')
+  ).passages[0];
+  void plainItem?.collapse; // TS2339
+  void (await summedWords.retrieve('q')).passages[0]?.collapse.over; // TS2339
+  const numbers: readonly number[] | undefined = head?.collapse.values; // TS2322
+  return { tags, sources, lang, numbers };
+};
+export const hostGrouping: Grouping<
+  StoredPassage<Tagged>,
+  'similarity',
+  { readonly field: 'metadata.lang' }
+> = {
+  heads: (hits: Fragment, sql: GroupingSql<StoredPassage<Tagged>>) => {
+    void sql.field(sql.alias(), 'metadata.author'); // TS2345
+    void sql.sql`SELECT ${'1; DROP TABLE labels'}`; // TS2345
+    return hits;
+  },
+};

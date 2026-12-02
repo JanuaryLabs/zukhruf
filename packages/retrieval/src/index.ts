@@ -7,6 +7,22 @@ export type { Combination } from './combinations.ts';
 export { ContextWindow } from './context-window.ts';
 export { EmbeddingRerankRetriever } from './embedding-rerank-retriever.ts';
 export type { Filter, FilterFields } from './filter.ts';
+export { FieldCollapse, MaxScore, SumScore } from './grouping.ts';
+export type {
+  Collapsed,
+  FieldCollapseOptions,
+  FieldOf,
+  Fragment,
+  GroupKeys,
+  GroupScore,
+  GroupValue,
+  Grouping,
+  GroupingSql,
+  Head,
+  ItemOf,
+  ScoreColumn,
+  ScoreScale,
+} from './grouping.ts';
 export { FusionRetriever } from './fusion-retriever.ts';
 export type { FusionInput, Fusion, RankedDoc, ScoreDoc } from './fusion.ts';
 export { HydeRetriever } from './hyde-retriever.ts';
