@@ -1,6 +1,6 @@
 # The error group takes the name of Go's errgroup, and ships map and tryGo in its first release
 
-Status: Accepted 2026-12-02 (backlog #6930), with no code yet.
+Status: Accepted 2026-12-02 (backlog #6930). Built 2026-12-02 in `src/err-group.ts`.
 
 Decision-makers: Ezz, on three splits that the evidence did not decide (2026-12-02, answers to Q1, Q3 and Q4 of the paper of #6930): the name `ErrGroup`, `ErrGroup.map` in the first release, and `tryGo` in the first release. A subagent of the zukhruf session 550d4ce3 wrote the options from the leaders' sources (the paper of #6930).
 
@@ -47,4 +47,4 @@ const scores = await ErrGroup.map(
 - Go [`errgroup.go`](https://github.com/golang/sync/blob/master/errgroup/errgroup.go) `:104-108` (`TryGo`).
 - .NET [`Parallel.ForEachAsync.cs`](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Threading.Tasks.Parallel/src/System/Threading/Tasks/Parallel.ForEachAsync.cs) `:415-500` (workers pull from one source under a lock).
 - `probes/readable-map.out` on Node 26.13.1: `Readable.map` keeps input order (`5,1,3,2,4`) with a peak of 2 in flight at a limit of 2.
-- No code yet. The tests come with the build (#6930): `map` keeps input order when the works end out of order, it reads the next item only when a place is free, and `tryGo` gives `false` at the limit and after the abort.
+- The tests of `src/err-group.test.ts` (#6930): "map resolves with the results in input order when the works end out of order", "map reads the next item of an async iterable only when a place is free" (a full group of 2 has read 2 items, not 3: `map` takes the place before it reads), "map rejects with the first failure, starts no later item, and closes the source", "on the caller's cancel, map waits for every work, then rejects with the caller's reason", and "tryGo starts the work and gives true while a place is free, gives false and starts nothing at the limit and after the abort".

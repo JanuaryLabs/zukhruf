@@ -1,6 +1,6 @@
 # The first failure of an error group aborts one shared signal, and the run rejects with that failure as it is
 
-Status: Accepted 2026-12-02 (backlog #6930), with no code yet.
+Status: Accepted 2026-12-02 (backlog #6930). Built 2026-12-02 in `src/err-group.ts`.
 
 Decision-makers: a subagent of the zukhruf session 550d4ce3, from the sources of six leaders and probes of six npm packages (the paper of #6930). The evidence decided this record. Ezz accepted the paper with its rulings on 2026-12-02.
 
@@ -45,4 +45,4 @@ The first failure aborts the group's one signal, with the failure as its reason.
 
 - The sources of the leaders, read for the #6930 paper: Go [`errgroup.go`](https://github.com/golang/sync/blob/master/errgroup/errgroup.go) `:32`, `:48-49`, `:94-97`, `:123-126`; .NET [`Parallel.ForEachAsync.cs`](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Threading.Tasks.Parallel/src/System/Threading/Tasks/Parallel.ForEachAsync.cs) `:648`, `:655-662`; Python [`taskgroups.py`](https://github.com/python/cpython/blob/main/Lib/asyncio/taskgroups.py) `:228-231`, `:260`; Trio [`_run.py`](https://github.com/python-trio/trio/blob/main/src/trio/_core/_run.py) `:1084`.
 - The probes of `probes/candidates.out` and `probes/ignore.out` (items 0 to 5, limit 3, item 1 fails at 10 ms): only p-queue with a hand-built shared controller and Effect aborted the signals of the other works.
-- No code yet. The tests come with the build (#6930): the other works see the failure as `signal.reason`, the run rejects with the same object, a work that ends with the reason is no failure, and `go` after the abort rejects without starting its work.
+- The tests of `src/err-group.test.ts` (#6930): "the first failure aborts the signal of the other works with that failure, and the run rejects with the same object", "a later failure is dropped, and the run rejects with the first", "a failure leaves no unhandled rejection while the other works settle", "works that rethrow the group's reason after the stop are no failure, and the run resolves", "go rejects with the group's reason and never starts its work, and a body that rethrows it gives the first failure", and "a go that waits for a place when the group aborts leaves the line, rejects with the group's reason, and its work never starts".
