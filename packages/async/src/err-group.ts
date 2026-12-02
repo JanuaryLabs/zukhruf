@@ -122,10 +122,13 @@ export class ErrGroup {
   }
 
   /**
-   * Waits for a place, then starts `work(signal)` and resolves. After the
-   * abort it rejects with the group's reason, and the work never starts.
+   * Starts `work(signal)` before it returns when a place is free, as Go's
+   * `errgroup.Go` does; when the group is full it waits for a place, then
+   * starts the work. It resolves once the work started. After the abort it
+   * rejects with the group's reason, and the work never starts.
    */
   async go(work: (signal: AbortSignal) => Promise<void>): Promise<void> {
+    if (this.tryGo(work)) return;
     this.#start(() => work(this.#signal), await this.#reserve());
   }
 
@@ -153,12 +156,16 @@ export class ErrGroup {
     using pending = new DisposableStack();
     pending.use(this.#admission.issue());
     pending.use(await this.#places.acquire({ signal: this.#signal }));
-    // The place can come in the same step as the abort.
-    this.#signal.throwIfAborted();
     return pending.move();
   }
 
+  /** Starts the work, or, after the abort, gives back what it holds and throws the group's reason. */
   #start(work: () => Promise<void>, held: Disposable): void {
+    // A place that came by a wait can come in the same step as the abort, or a step before it.
+    if (this.#signal.aborted) {
+      held[Symbol.dispose]();
+      this.#signal.throwIfAborted();
+    }
     void (async () => {
       using _held = held;
       try {

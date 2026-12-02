@@ -396,37 +396,50 @@ describe('A go after the abort', () => {
           };
         },
       },
-    ],
-    ({ source, arrange }) =>
-      test(`a go whose place comes in the same step as ${source} rejects with the group's reason and never starts its work`, async () => {
+    ].flatMap((source) =>
+      Array.from({ length: 8 }, (_, steps) => ({ ...source, steps })),
+    ),
+    ({ source, arrange, steps }) =>
+      test(`a go that waits for a place never starts its work under an aborted signal when ${source} comes ${steps} steps after the place frees: it rejects with the group's reason, or its work started before the abort`, async () => {
         // Arrange
         const { signal, abort, settles } = arrange();
-        const started: string[] = [];
+        const free = Promise.withResolvers<void>();
+        const abortedWhenStarted: boolean[] = [];
         let kept: ErrGroup | undefined;
-        let going: Promise<void> | undefined;
+        let outcome: Promise<unknown> | undefined;
 
         // Act
-        const running = ErrGroup.run({ limit: 2, signal }, (group) => {
+        const running = ErrGroup.run({ limit: 1, signal }, async (group) => {
           kept = group;
-          going = group.go(async () => {
-            started.push('work');
+          await group.go(async () => {
+            await free.promise;
           });
+          outcome = group
+            .go(async (workSignal) => {
+              abortedWhenStarted.push(workSignal.aborted);
+            })
+            .then(
+              () => 'started',
+              (error: unknown) => error,
+            );
+          free.resolve();
+          for (let step = 0; step < steps; step++) await null;
           abort(group);
-          return Promise.resolve();
         });
-        const rejected = assert.rejects(
-          going!,
-          (error) => kept!.signal.aborted && error === kept!.signal.reason,
-        );
 
         // Assert
         await settles(running);
-        await rejected;
-        assert.deepEqual(
-          started,
-          [],
-          'The work must not start after the abort',
-        );
+        const settled = await outcome;
+        if (settled === 'started')
+          assert.deepEqual(abortedWhenStarted, [false]);
+        else {
+          assert.equal(settled, kept!.signal.reason);
+          assert.deepEqual(
+            abortedWhenStarted,
+            [],
+            'The work must not start after the abort',
+          );
+        }
       }),
   );
 });
@@ -570,6 +583,39 @@ describe('The limit', () => {
     await running;
     assert.equal(peak, 2);
     assert.deepEqual(startedWhenGoResolved, [true, true, true, true, true]);
+  });
+
+  test('go while a place is free starts its work before go returns, and go on a full group starts its work only once a place frees', async () => {
+    // Arrange
+    const releases = new Map(
+      ['a', 'b', 'c'].map((name) => [name, Promise.withResolvers<void>()]),
+    );
+    const started: string[] = [];
+    const startedWhenGoReturned: boolean[] = [];
+
+    // Act
+    const running = ErrGroup.run(
+      { limit: 2, signal: undefined },
+      async (group) => {
+        for (const [name, release] of releases) {
+          const going = group.go(async () => {
+            started.push(name);
+            await release.promise;
+          });
+          startedWhenGoReturned.push(started.includes(name));
+          await going;
+        }
+      },
+    );
+    await afterPendingReactions();
+    const startedWhileFull = [...started];
+    for (const release of releases.values()) release.resolve();
+
+    // Assert
+    await running;
+    assert.deepEqual(startedWhenGoReturned, [true, true, false]);
+    assert.deepEqual(startedWhileFull, ['a', 'b']);
+    assert.deepEqual(started, ['a', 'b', 'c']);
   });
 
   test('a limit of Infinity starts every work without a wait', async () => {
