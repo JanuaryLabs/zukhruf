@@ -207,6 +207,10 @@ jobs:
     needs: plan
     if: needs.plan.outputs.machines != '0'
     runs-on: ubuntu-latest
+    # The longest test machine took 12 minutes in the runs of 2026-12-02; a test
+    # process that never exits held one to GitHub's 6-hour default and kept every
+    # later run of main pending behind it (#6972).
+    timeout-minutes: 30
     environment: *nx-cache-environment
     strategy:
       fail-fast: false
@@ -289,6 +293,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.darwin == 'true'
     runs-on: macos-latest
+    timeout-minutes: 30
     environment: *nx-cache-environment
     steps:
       - name: Checkout
