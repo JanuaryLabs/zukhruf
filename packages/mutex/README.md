@@ -51,7 +51,7 @@ The full program is in the recipe [Stop two requests from selling the last item]
 
 ## Select a lock store
 
-First find who writes to the resource. Then select the lock store with that [reach](./docs/concepts/reach.md). Each family of lock stores has its own import path. The root `@zukhruf/mutex` gives only the core: `Mutex`, `Key`, the acquire modes, `LockStore`, `AcquireOptions`, `LockHandle`, `leaseFor` and `LeaseLostError` ([ADR 0020](./docs/adr/0020-each-store-family-has-its-own-import-path.md)).
+First find who writes to the resource. Then select the lock store with that [reach](./docs/concepts/reach.md). Each family of lock stores has its own import path. The root `@zukhruf/mutex` gives only the core: `Mutex`, `Key`, `Semaphore` and its `Permit`, the acquire modes, `LockStore`, `AcquireOptions`, `LockHandle`, `leaseFor` and `LeaseLostError` ([ADR 0020](./docs/adr/0020-each-store-family-has-its-own-import-path.md)).
 
 | Lock store                                                       | Import                       | Reach                                        | Order                                   | A holder stops                                | Needs                                                       |
 | ---------------------------------------------------------------- | ---------------------------- | -------------------------------------------- | --------------------------------------- | --------------------------------------------- | ----------------------------------------------------------- |
@@ -110,9 +110,9 @@ const running = await report.isHeld(); // or: await mutex.isHeld('report:daily')
 
 A caller that skips if busy is never refused because of a holder check. The holder can change before the answer arrives, so show the answer, but do not acquire a key because of it: an acquire mode decides that. See [ADR 0015](./docs/adr/0015-a-holder-check-never-acquires-the-key.md).
 
-## Let a number of holders work at once (proposed)
+## Let a number of holders work at once
 
-This section is the accepted design of #6848, with no code yet ([ADR 0038](./docs/adr/0038-a-semaphore-holds-a-line-key-and-one-key-for-each-permit-through-the-mutex.md), [ADR 0039](./docs/adr/0039-a-permit-is-a-handle-that-its-holder-gives-back.md), [ADR 0040](./docs/adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md)).
+See [ADR 0038](./docs/adr/0038-a-semaphore-holds-a-line-key-and-one-key-for-each-permit-through-the-mutex.md), [ADR 0039](./docs/adr/0039-a-permit-is-a-handle-that-its-holder-gives-back.md), [ADR 0040](./docs/adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md).
 
 Some work may run in parallel, but too much of it at once harms the machine or a server: test processes on one host, connections to one database. A `Semaphore` lets at most `permits` holders work at once. It runs over a `Mutex`, so its reach is the reach of the mutex's lock store, and a permit comes back when its holder dies, as a key does.
 
@@ -139,7 +139,7 @@ await using heavy = await tests.acquire({ signal, weight: 4 }); // takes 4 of th
 | `await permit[Symbol.asyncDispose]()` | Releases every permit key of the permit; the head of the line gets them. A second dispose does nothing.                                                                                                                                                        |
 | `holders()`                           | Counts the permit keys that have a holder now, with `isHeld`. It never acquires a key.                                                                                                                                                                         |
 
-Every user of one semaphore name must give the same `permits`. A `weight` that is not a positive integer, or that is larger than `permits`, throws a `RangeError` at once.
+Every user of one semaphore name must give the same `permits`. A `permits` that is not a positive integer throws a `RangeError` in the constructor. A `weight` that is not a positive integer, or that is larger than `permits`, throws a `RangeError` at once.
 
 | Now                                                                                           | Later                                                                                       | Never                                                                                                                         |
 | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -249,6 +249,7 @@ What the selector does after each round, and its errors, are in the README of `@
 | `GrantFailedError`            | The coordinator could not mint a fencing token for the key. The request did not run, and the key is not held. Its `key` is the key. `@zukhruf/mutex/thread`, `/ipc` and `/socket` export it ([ADR 0019](./docs/adr/0019-a-failed-token-mint-answers-the-request-and-an-exhausted-epoch-ends-the-term.md)).                         |
 | `ProtocolVersionError`        | The leader of a `SocketStore` speaks another protocol version. The request did not run. `ours` is the protocol version of this process, and `theirs` is the protocol version of the leader. `@zukhruf/mutex/socket` exports it ([ADR 0014](./docs/adr/0014-a-process-says-its-protocol-version-before-its-first-request.md)).      |
 | `NetworkDirectoryError`       | The lock directory of a `TicketQueueFileStore`, `LockFileStore`, `SqliteStore` or `SocketStore` is on a network file system. `directory` and `fileSystem` name it. It is the class of `@zukhruf/fs`, and `@zukhruf/mutex/file-system`, `/sqlite` and `/socket` export it (`src/lock-stores/network-directory.test.ts`).            |
+| `RangeError`                  | A `Semaphore` gets a `permits` that is not a positive integer, or `acquire` or `tryAcquire` gets a `weight` that is not a positive integer or that is larger than `permits`. Nothing was taken from the lock store ([ADR 0040](./docs/adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md)).                  |
 | `signal.reason`               | A call rejects with it when its signal aborts while it waits for the key. The task does not run ([ADR 0008](./docs/adr/0008-a-caller-cancels-an-acquire-mode-gives-up.md)).                                                                                                                                                        |
 
 A failure that no caller waits for is a process warning, in the shape of [root ADR 0010](../../docs/adr/0010-a-package-warning-names-its-type-code-and-subject-and-keeps-the-failure-as-its-cause.md). A `'warning'` listener reads its type as `name`, its `code`, and its subject in `detail`, one `<term>: <value>` line each. Its `cause` is the failure, and its message ends with the failure's message. `--disable-warning=<code or type>` stops the print. Each type is a class that the package exports: `MutexWarning` from `@zukhruf/mutex`, `DockerEngineStoreWarning` from `@zukhruf/mutex/docker`, and `LockServerWarning` from `@zukhruf/mutex/socket`, so a listener can test `warning instanceof` the class ([root ADR 0011](../../docs/adr/0011-a-package-warning-is-an-instance-of-its-own-class-which-the-package-exports.md)). With two installed copies of the package, `instanceof` fails across the copies, so compare `code`.
@@ -356,6 +357,27 @@ interface MutexElectionOptions {
 }
 class MutexElection extends LeaderElection<KeyAttempt> {
   constructor(options: MutexElectionOptions); // name: key.name; epoch: the fencing token of the grant
+}
+
+// A number of holders at once (ADR 0038, 0039, 0040)
+interface SemaphoreOptions {
+  mutex: Mutex; // the semaphore has the reach of its lock store
+  name: string; // owns the keys <name>/line and <name>/permit/<i>
+  permits: number; // every user of one name gives the same number
+}
+interface SemaphoreTryAcquireOptions {
+  weight?: number | undefined; // 1 when no weight is given
+}
+interface SemaphoreAcquireOptions
+  extends AcquireOptions, SemaphoreTryAcquireOptions {}
+interface Permit extends AsyncDisposable {
+  readonly signal: AbortSignal; // aborts when the lock store may grant one of its keys to another holder
+}
+class Semaphore {
+  constructor(options: SemaphoreOptions);
+  acquire(options: SemaphoreAcquireOptions): Promise<Permit>;
+  tryAcquire(options?: SemaphoreTryAcquireOptions): Promise<Permit | undefined>;
+  holders(): Promise<number>; // never acquires a key
 }
 
 // A lock store of your own

@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-01 (backlog #6848), with no code yet. Ezz left the choice between the two constructions to the session's judgement on design alone ("I don't care about blast radius of changes. what I care about properly designed software. on this should be your judgement"); the session chose the recipe over the mutex for the reasons under Considered Options, not for the size of the change. A weighted acquire is in the first release ([ADR 0040](./0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md)).
 
+Status 2026-12-01, built: in `src/semaphore/semaphore.ts`, over `KeyHold` (`src/mutex/key-hold.ts`, moved from `src/mutex-election/` for its second user), and proved by the contract group `src/lock-stores/semaphore.test.ts`. The test runner of `@zukhruf/nx` (#6828), named below as the first consumer, is no longer one: Ezz rejected its hook design (ADR 0039 status). The decision stands on its own.
+
 Status 2026-12-01, first: Proposed.
 
 Decision-makers: Ezz decided the home ("keep mutex package"), the convergence of `@zukhruf/async`'s `Lock` and `Semaphore` into this package after a speed probe, and that the semaphore follows the leading systems. The zukhruf session 550d4ce3 proposes the construction below; Ezz rules on it on paper.

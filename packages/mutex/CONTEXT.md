@@ -18,15 +18,15 @@ _Avoid_: Resource name, lock name, lock ID
 A caller asks for a key. The caller waits until the lock store grants the key.
 _Avoid_: Lock (as a verb), take
 
-**Semaphore** (ADR 0038, no code yet):
+**Semaphore** (ADR 0038):
 The object that lets at most a number of holders work at once on one resource. It holds a line key and one key for each permit, through a mutex.
 _Avoid_: Pool, limiter, jobserver
 
-**Permit** (ADR 0039, no code yet):
+**Permit** (ADR 0039):
 The share of a semaphore that one holder has. The holder disposes it to give it back; the lock store frees it when its holder dies.
 _Avoid_: Token (a fencing token is another thing), slot, lease (the lease is of the permit's key)
 
-**Weight** (ADR 0040, no code yet):
+**Weight** (ADR 0040):
 The number of permits that one permit holds. A heavy holder takes more than 1, so the bound counts the cost of the work, not the number of holders.
 _Avoid_: Quantity, size, threads
 

@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-01 by Ezz (backlog #6848), with no code yet. Ezz ruled "Handle" after the leading systems below were set out in chat without the test runner's need; the semaphore takes its inputs as one object, `new Semaphore({ mutex, name, permits })` (Ezz: "better if it was object and yes mutex"), as `new MutexElection({ key, clock })` does.
 
+Status 2026-12-01, built: in `src/semaphore/semaphore.ts` (#6848).
+
 Status 2026-12-01, first: Proposed.
 
 Status 2026-12-01, second: its first main reason was gone. Ezz rejected the consumer below: "test hooks are banned" (his CLAUDE.md, and `zukhruf/no-test-lifecycle-hooks` of `@zukhruf/eslint`, which no test file of this workspace breaks). A runner that adds a `beforeEach` and an `afterEach` around every test is the same hidden lifecycle. So #6828 does not take a permit in hooks, and this decision must be argued again from the leading systems alone before Ezz rules on it.

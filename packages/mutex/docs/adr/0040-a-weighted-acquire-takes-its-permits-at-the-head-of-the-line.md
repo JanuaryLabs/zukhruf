@@ -25,6 +25,12 @@ A cancelled acquire gives back each key it holds and leaves the line, so the sem
 
 A `weight` that is not a positive integer, or that is larger than `permits`, throws a `RangeError` at once. Go waits for the context to end on a weight that can never be granted; a call that can never succeed is a mistake of the caller, so the semaphore says so at once.
 
+Three cases that this record left open, as built (#6848):
+
+- A key that the head already holds and then loses while it waits for the rest stays in the permit, so the permit's `signal` is already aborted with `LeaseLostError` when the call resolves.
+- A loss of the line key while the head waits does not stop the wait: the line only orders the callers, and the permits keep the bound.
+- When a weighted acquire fails or is cancelled, the head gives back the keys it holds before it releases the line, so the next head finds them free.
+
 ## Considered Options
 
 - **Take the permits at the head of the line, keep the line (chosen).** Go's order, with Curator's way to take leases one at a time over a store.
