@@ -1,5 +1,7 @@
 # All vectors of a collection have one dimension
 
+Superseded in part on 2026-12-02 (#6874) for who makes the table. The host applies `Collection.declaration` with rows `replace`, and the collection only checks it when it opens; the reason for rows `replace` below still holds ([ADR 0008](./0008-the-collection-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-collection-exports.md)).
+
 The similarity of two vectors needs the same dimension. Two models can give different dimensions, for example 768 and 1024. A collection with vectors of two dimensions gives no correct similarity.
 
 Thus an upsert compares the dimension of each new vector with the dimension of one stored vector that the upsert does not replace. When the dimensions differ, the upsert throws the `DimensionMismatchError` of `@zukhruf/vectors`, with the stored dimension as `expected` and the new one as `actual`, and the transaction stores none of its documents. When the upsert replaces all documents, it can change the dimension.

@@ -2,8 +2,7 @@ import { open } from '@zukhruf/sqlite-open';
 
 import { analyse } from '../../src/analyse.ts';
 import type { AnalysedReport } from '../../src/event-table.ts';
-import type { Design, Report } from '../../src/index.ts';
-import { eventSchema } from '../../src/schema.ts';
+import { type Design, EventDetector, type Report } from '../../src/index.ts';
 import { Templates } from '../../src/templates.ts';
 
 // The reports as the detector reads them when feed (eval/feed.ts) gives them
@@ -15,7 +14,7 @@ export function analysedAsFed(
   design: Pick<Design, 'lead' | 'vectorText'>,
 ): Map<string, AnalysedReport> {
   using database = open(':memory:');
-  eventSchema.apply(database, { rows: 'replace' });
+  EventDetector.declaration.apply(database, { rows: 'replace' });
   const templates = new Templates(database, design.lead);
   const analysed = new Map<string, AnalysedReport>();
   const sorted = reports.toSorted(

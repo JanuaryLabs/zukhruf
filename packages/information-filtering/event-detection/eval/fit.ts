@@ -9,7 +9,11 @@ import { DAY_MS } from '../src/day.ts';
 import type { Design } from '../src/index.ts';
 import { readMetadata, readSet, sha256 } from './answer-key.ts';
 import { changeOfMainScore } from './bootstrap.ts';
-import { embeddingModel, vectorCache } from './embedding-model.ts';
+import {
+  embeddingModel,
+  vectorCache,
+  withCollectionTables,
+} from './embedding-model.ts';
 import { reportsOf } from './feed.ts';
 import { analysedAsFed } from './fit/analysed.ts';
 import { type Evaluation, evaluate } from './fit/candidate.ts';
@@ -282,7 +286,7 @@ async function load(
       ...rule.candidates.map((candidate) => candidate.recipe),
       reference,
     ]) {
-      using cache = open(vectorCache(design, name));
+      using cache = withCollectionTables(open(vectorCache(design, name)));
       await new Collection({ database: cache, model: modelOf(design) }).upsert(
         [...analysedAsFed(reportsOf(set.rows, texts), design).values()].flatMap(
           ({ id, text, day }) =>

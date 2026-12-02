@@ -217,6 +217,9 @@ async function detectorGroups(
   publisherOf: (row: Row) => string | undefined,
 ): Promise<string[][]> {
   using database = open(':memory:');
+  Collection.declaration.apply(database, { rows: 'replace' });
+  Collection.cacheDeclaration.apply(database, { rows: 'keep' });
+  EventDetector.declaration.apply(database, { rows: 'replace' });
   const detector = new EventDetector({
     database,
     vectors: new Collection({ database, model }),

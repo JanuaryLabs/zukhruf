@@ -79,6 +79,8 @@ const model = createOpenAICompatible({
   baseURL: 'http://127.0.0.1:8080/v1',
 }).embeddingModel('embeddinggemma-2');
 using database = new DatabaseSync('feed.sqlite');
+Collection.declaration.apply(database, { rows: 'replace' });
+Collection.cacheDeclaration.apply(database, { rows: 'keep' });
 const collection = new Collection({ database, model });
 // The host upserts each article with the document prompt of the model:
 // title: <title> | text: <title>\n<lead>.

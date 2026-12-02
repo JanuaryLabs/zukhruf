@@ -59,6 +59,8 @@ async function stored(
     ...stream.map(({ id, degrees }) => [id, degrees] as const),
     ...taught,
   ]);
+  Collection.declaration.apply(database, { rows: 'replace' });
+  Collection.cacheDeclaration.apply(database, { rows: 'keep' });
   const collection = new Collection({ database, model: model(angles) });
   const articles = new Map(
     stream.map(({ id, text }, index) => [

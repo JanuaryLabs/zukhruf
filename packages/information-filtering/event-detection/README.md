@@ -27,6 +27,9 @@ const local = createOpenAICompatible({
   baseURL: 'http://127.0.0.1:8080/v1',
 });
 using database = new DatabaseSync('events.sqlite');
+Collection.declaration.apply(database, { rows: 'replace' });
+Collection.cacheDeclaration.apply(database, { rows: 'keep' });
+EventDetector.declaration.apply(database, { rows: 'replace' });
 const detector = new EventDetector({
   database,
   vectors: new Collection({
@@ -49,6 +52,15 @@ await detector.add([
 detector.events({ since: new Date('2026-10-14') });
 // [{ id: 0, members: ['a'], firstSeen: …, lastSeen: … }]
 ```
+
+## Apply the tables before a detector opens
+
+The detector keeps three tables, `event_report`, `event_clock` and `event_segment`, and two indexes of `event_report`. `EventDetector.declaration` is their declaration, a `SqliteDeclaration` of [`@zukhruf/schema-drift`](../../schema-drift/README.md). The host applies it, at deploy, at start or from its own tool. The constructor only checks it, and runs no DDL ([ADR 0006](./docs/adr/0006-the-detector-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-detector-exports.md)).
+
+- Give `rows: 'replace'`. Each row derives from the reports that the host added. When a newer version of the package changes a table, `apply` makes the table again with no rows, and the host adds its reports again.
+- A `Collection` of `@zukhruf/embeddings` in the same database has its own declarations, `Collection.declaration` and `Collection.cacheDeclaration`. The host applies them too.
+- `new EventDetector(...)` throws `SchemaDriftError` of `@zukhruf/schema-drift` when a table or an index is missing or stale. Its `objects` names each one. The next step is the host's: apply the declaration.
+- The statements are the ones that the constructor of 0.8.70 and earlier applied, so a database that one of those versions made passes the check with no apply.
 
 ## How it decides
 
@@ -89,12 +101,24 @@ Read [the limitations](./docs/limitations.md) before you use the events for a de
 - The parameters are valid only with EmbeddingGemma 2 and the vector text of round #3130.
 - One clustering of a window of 1,001 reports takes 1.0 s, of 3,500 reports 9.6 s, and of 14,000 reports 175 s, through the `Collection` of `@zukhruf/embeddings`. The cost grows with the square of the window size (limitation 21).
 
+## Errors
+
+| Error              | When                                                                                                                                                                                                                                                                                                                         |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SchemaDriftError` | Of `@zukhruf/schema-drift`. The constructor found a table or an index of the detector missing or stale. `objects` names each one. The host applies `EventDetector.declaration` ([ADR 0006](./docs/adr/0006-the-detector-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-detector-exports.md)). |
+
+## What the package does not do
+
+- **It does not make its tables.** It exports their declaration, and the host applies it, as Spring Batch leaves its scripts to the host with `initialize-schema=never` and pg-boss runs no DDL with `migrate: false` ([ADR 0006](./docs/adr/0006-the-detector-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-detector-exports.md)).
+
 ## API
 
 `design3152b` is the design of research round #3152b ([ADR 0005](./docs/adr/0005-research-round-3152-adds-a-same-publisher-term-and-fits-the-weights-again.md)). `Design` is its type. The `Collection` of `@zukhruf/embeddings` has the shape of `Vectors`, with no adapter.
 
 ```ts
 import type { DatabaseSync } from 'node:sqlite';
+
+import type { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 
 type Report = {
   readonly id: string;
@@ -119,7 +143,10 @@ type EventDetectorOptions = {
 };
 
 class EventDetector {
-  // Makes the tables event_report, event_clock and event_segment in database.
+  // The tables event_report, event_clock and event_segment, and the indexes of
+  // event_report. The host applies it with rows 'replace'.
+  static readonly declaration: SqliteDeclaration;
+  // Throws SchemaDriftError when a table or an index is missing or stale, and runs no DDL.
   constructor(options: EventDetectorOptions);
   // Gives each new report an event, in the order of the publish dates. It
   // gives the lead of each report that has one to vectors.upsert, as
@@ -212,4 +239,5 @@ Before you change a parameter, run `nx run event-detection:eval`, and run it aga
 - [ADR 0003](./docs/adr/0003-a-headline-only-report-never-joins-another-report.md): a headline-only report never joins another report.
 - [ADR 0004](./docs/adr/0004-the-similarity-source-is-a-port-and-the-parameters-belong-to-one-source.md): the similarity source is a port, and the parameters belong to one source.
 - [ADR 0005](./docs/adr/0005-research-round-3152-adds-a-same-publisher-term-and-fits-the-weights-again.md): research round #3152 adds a same-publisher term and fits the weights again.
+- [ADR 0006](./docs/adr/0006-the-detector-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-detector-exports.md): the detector checks its tables when it opens, and the host applies the declaration that the detector exports.
 - [Limitations](./docs/limitations.md)

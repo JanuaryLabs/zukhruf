@@ -213,6 +213,8 @@ const today: Item[] = [
 ];
 
 using database = new DatabaseSync(':memory:');
+Collection.declaration.apply(database, { rows: 'replace' });
+Collection.cacheDeclaration.apply(database, { rows: 'keep' });
 const collection = new Collection({ database, model });
 const all = [...answered, ...today];
 await collection.upsert(

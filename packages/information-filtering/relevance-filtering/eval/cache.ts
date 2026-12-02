@@ -48,6 +48,8 @@ export function collectionOf(
 ): { readonly database: DatabaseSync; readonly collection: Collection } {
   mkdirSync(join(CACHE_FOLDER, 'vectors'), { recursive: true });
   const database = open(join(CACHE_FOLDER, 'vectors', `${set}.sqlite`));
+  Collection.declaration.apply(database, { rows: 'replace' });
+  Collection.cacheDeclaration.apply(database, { rows: 'keep' });
   return {
     database,
     collection: new Collection({ database, model: frozenModel(vectors) }),
