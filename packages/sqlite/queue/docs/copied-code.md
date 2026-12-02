@@ -57,3 +57,11 @@ The thread form of `@zukhruf/sqlite-notify` copies parts of this package's threa
 - Places: `packages/election/src/clean-up-after.ts` (the source, [election ADR 0012](../../../election/docs/adr/0012-a-task-failure-and-a-resign-failure-that-are-one-error-end-the-leader-selector-with-that-error.md) to 0014) and `src/parity/clean-up-after.ts`, for `bareDatabase` in `src/parity/backends.ts` (backlog #6563). Strike 2 across packages (backlog #6621): mirror every fix in both copies and name both files in the commit.
 - Same: `cleanUpAfterFailure`, byte for byte.
 - Differs: this `cleanUpAfter` gives the value of its body, because `bareDatabase` gives PGlite's dump. Why a copy: Ezz chose it over public API in `@zukhruf/async` while two packages use it (2026-11-30).
+
+## Copied into `@zukhruf/election`
+
+**`WarningsHeardHere` and `hearers`, which give a test only the warnings of its own async context.**
+
+- Places: `src/testing/warnings-heard-here.ts` (the source, a3df9bd7), and file-level copies in `packages/election/src/leader-election.test.ts` and `packages/election/src/leader-selector.test.ts` (#6308).
+- Same: the body, byte for byte. Differs: the copies are a `const` of their file, not an export, because a package exports no test support.
+- Why a copy: Ezz ruled on 2026-12-02 that no shared test API goes into `@zukhruf/testing` for these tests, and the election ledger (`packages/election/docs/copied-code.md`, backlog #6918) counts its two places. A fix here goes into both election files, and the commit names all three.

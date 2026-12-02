@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { setImmediate as drain } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
@@ -120,6 +121,32 @@ const settle = <T>(running: Promise<T>) =>
     (error: unknown) => ({ error }),
   );
 
+const hearers = new AsyncLocalStorage<object>();
+
+// The process 'warning' events whose process.emitWarning ran in the scope,
+// or in a callback or promise started in it. The tests of a file run at the
+// same time (ADR 0026 of @zukhruf/nx), so the process's warnings also hold
+// those of the tests beside it, and a replaced process.emitWarning would take
+// theirs; process.emitWarning delivers on a nextTick armed in the context of
+// its caller, so the context names the emitter. A copy: docs/copied-code.md.
+const WarningsHeardHere = {
+  async run<T>(
+    listener: (warning: Error) => void,
+    scope: () => Promise<T>,
+  ): Promise<T> {
+    const here = {};
+    const heard = (warning: Error) => {
+      if (hearers.getStore() === here) listener(warning);
+    };
+    process.on('warning', heard);
+    try {
+      return await hearers.run(here, scope);
+    } finally {
+      process.off('warning', heard);
+    }
+  },
+};
+
 describe('A term that its backend takes away', () => {
   test('a lost term aborts its signal with LeaseLostError, stops watching, and frees its claim without giving it up', async () => {
     // Arrange
@@ -155,8 +182,7 @@ describe('A term that its backend takes away', () => {
     const onWarning = (warning: Error) => {
       if (warning.name === 'TermWarning') warnings.push(warning);
     };
-    process.on('warning', onWarning);
-    try {
+    await WarningsHeardHere.run(onWarning, async () => {
       const freeing = new Error('The connection to the backend is gone');
       const lease = new AbortController();
       const election = new ScriptedElection(globalThis, {
@@ -194,106 +220,123 @@ describe('A term that its backend takes away', () => {
         },
       );
       assert.equal(warning.cause, freeing);
-    } finally {
-      process.off('warning', onWarning);
-    }
+    });
   });
 
-  test('a lost term whose watch fails to stop still ends: each resign resolves, gives nothing up, and frees the claim once; the watch’s failure is a process warning', async (t) => {
+  test('a lost term whose watch fails to stop still ends: each resign resolves, gives nothing up, and frees the claim once; the watch’s failure is a process warning', async () => {
     // Arrange: stopping the watch fails, as a backend whose watcher already broke can.
-    const emitWarning = t.mock.method(process, 'emitWarning', () => {});
-    const unwatching = new Error('The watcher of the claim already broke');
-    const lease = new AbortController();
-    const election = new ScriptedElection(globalThis, {
-      lose: lease.signal,
-      unwatchFails: unwatching,
-    });
-    const term = await election.campaign();
-    assert.ok(term);
-    lease.abort();
+    const warnings: Error[] = [];
+    await WarningsHeardHere.run(
+      (warning) => warnings.push(warning),
+      async () => {
+        const unwatching = new Error('The watcher of the claim already broke');
+        const lease = new AbortController();
+        const election = new ScriptedElection(globalThis, {
+          lose: lease.signal,
+          unwatchFails: unwatching,
+        });
+        const term = await election.campaign();
+        assert.ok(term);
+        lease.abort();
 
-    // Act
-    const first = await settle(term.resign());
-    const second = await settle(term.resign());
+        // Act
+        const first = await settle(term.resign());
+        const second = await settle(term.resign());
+        // process.emitWarning delivers on the next tick.
+        await drain();
 
-    // Assert
-    assert.deepEqual(first, { value: undefined });
-    assert.deepEqual(second, { value: undefined });
-    assert.deepEqual(
-      election.steps.filter((step) => /unwatch|release|close/.test(step)),
-      ['unwatch 1', 'close 1'],
-    );
-    assert.deepEqual(
-      emitWarning.mock.calls.map(({ arguments: [warning] }) =>
-        Error.isError(warning) ? { ...warning, cause: warning.cause } : warning,
-      ),
-      [
-        {
-          name: 'TermWarning',
-          code: 'ZUKHRUF_ELECTION_TERM_FREE_FAILED',
-          detail: `election: scripted\nepoch: ${term.epoch}`,
-          cause: unwatching,
-        },
-      ],
+        // Assert
+        assert.deepEqual(first, { value: undefined });
+        assert.deepEqual(second, { value: undefined });
+        assert.deepEqual(
+          election.steps.filter((step) => /unwatch|release|close/.test(step)),
+          ['unwatch 1', 'close 1'],
+        );
+        assert.deepEqual(
+          warnings.map((warning) => ({ ...warning, cause: warning.cause })),
+          [
+            {
+              name: 'TermWarning',
+              code: 'ZUKHRUF_ELECTION_TERM_FREE_FAILED',
+              detail: `election: scripted\nepoch: ${term.epoch}`,
+              cause: unwatching,
+            },
+          ],
+        );
+      },
     );
   });
 
-  test('a lost term whose watch fails to stop and whose claim fails to free still ends, and its one warning is a TermWarning whose cause is a SuppressedError of the close’s failure over the watch’s', async (t) => {
+  test('a lost term whose watch fails to stop and whose claim fails to free still ends, and its one warning is a TermWarning whose cause is a SuppressedError of the close’s failure over the watch’s', async () => {
     // Arrange: both steps fail, as they can when the connection to the backend is gone.
-    const emitWarning = t.mock.method(process, 'emitWarning', () => {});
-    const unwatching = new Error('The watcher of the claim already broke');
-    const freeing = new Error('The connection to the backend is gone');
-    const lease = new AbortController();
-    const election = new ScriptedElection(globalThis, {
-      lose: lease.signal,
-      unwatchFails: unwatching,
-      closeFails: freeing,
-    });
-    const term = await election.campaign();
-    assert.ok(term);
-    lease.abort();
+    const warnings: Error[] = [];
+    await WarningsHeardHere.run(
+      (warning) => warnings.push(warning),
+      async () => {
+        const unwatching = new Error('The watcher of the claim already broke');
+        const freeing = new Error('The connection to the backend is gone');
+        const lease = new AbortController();
+        const election = new ScriptedElection(globalThis, {
+          lose: lease.signal,
+          unwatchFails: unwatching,
+          closeFails: freeing,
+        });
+        const term = await election.campaign();
+        assert.ok(term);
+        lease.abort();
 
-    // Act
-    const resigned = await settle(term.resign());
+        // Act
+        const resigned = await settle(term.resign());
+        // process.emitWarning delivers on the next tick.
+        await drain();
 
-    // Assert
-    assert.deepEqual(resigned, { value: undefined });
-    assert.deepEqual(
-      election.steps.filter((step) => /unwatch|release|close/.test(step)),
-      ['unwatch 1', 'close 1'],
+        // Assert
+        assert.deepEqual(resigned, { value: undefined });
+        assert.deepEqual(
+          election.steps.filter((step) => /unwatch|release|close/.test(step)),
+          ['unwatch 1', 'close 1'],
+        );
+        assert.equal(warnings.length, 1);
+        const [warning] = warnings;
+        assert.ok(Error.isError(warning));
+        assert.equal(warning.name, 'TermWarning');
+        assert.ok(warning.cause instanceof SuppressedError);
+        assert.equal(warning.cause.error, freeing);
+        assert.equal(warning.cause.suppressed, unwatching);
+      },
     );
-    assert.equal(emitWarning.mock.callCount(), 1);
-    const [warning] = emitWarning.mock.calls[0]?.arguments ?? [];
-    assert.ok(Error.isError(warning));
-    assert.equal(warning.name, 'TermWarning');
-    assert.ok(warning.cause instanceof SuppressedError);
-    assert.equal(warning.cause.error, freeing);
-    assert.equal(warning.cause.suppressed, unwatching);
   });
 
-  test('a lost term whose watch fails to stop and whose claim fails to free with one error still ends, and its one warning is a TermWarning whose cause is that error', async (t) => {
+  test('a lost term whose watch fails to stop and whose claim fails to free with one error still ends, and its one warning is a TermWarning whose cause is that error', async () => {
     // Arrange: a backend whose connection is gone fails both steps with one error.
-    const emitWarning = t.mock.method(process, 'emitWarning', () => {});
-    const failure = new Error('The connection to the backend is gone');
-    const lease = new AbortController();
-    const election = new ScriptedElection(globalThis, {
-      lose: lease.signal,
-      unwatchFails: failure,
-      closeFails: failure,
-    });
-    const term = await election.campaign();
-    assert.ok(term);
-    lease.abort();
+    const warnings: Error[] = [];
+    await WarningsHeardHere.run(
+      (warning) => warnings.push(warning),
+      async () => {
+        const failure = new Error('The connection to the backend is gone');
+        const lease = new AbortController();
+        const election = new ScriptedElection(globalThis, {
+          lose: lease.signal,
+          unwatchFails: failure,
+          closeFails: failure,
+        });
+        const term = await election.campaign();
+        assert.ok(term);
+        lease.abort();
 
-    // Act
-    const resigned = await settle(term.resign());
+        // Act
+        const resigned = await settle(term.resign());
+        // process.emitWarning delivers on the next tick.
+        await drain();
 
-    // Assert
-    assert.deepEqual(resigned, { value: undefined });
-    assert.equal(emitWarning.mock.callCount(), 1);
-    const [warning] = emitWarning.mock.calls[0]?.arguments ?? [];
-    assert.ok(warning instanceof TermWarning);
-    assert.equal(warning.cause, failure);
+        // Assert
+        assert.deepEqual(resigned, { value: undefined });
+        assert.equal(warnings.length, 1);
+        const [warning] = warnings;
+        assert.ok(warning instanceof TermWarning);
+        assert.equal(warning.cause, failure);
+      },
+    );
   });
 
   void test.each(
@@ -310,35 +353,42 @@ describe('A term that its backend takes away', () => {
       ],
     ] as const,
     ([name, unwatchMessage, closeMessage]) =>
-      test(`a lost term whose watch fails to stop, and whose claim fails to free with ${name}, warns once with a SuppressedError of the close’s failure over the watch’s that says both failed`, async (t) => {
+      test(`a lost term whose watch fails to stop, and whose claim fails to free with ${name}, warns once with a SuppressedError of the close’s failure over the watch’s that says both failed`, async () => {
         // Arrange
-        const emitWarning = t.mock.method(process, 'emitWarning', () => {});
-        const unwatching = new Error(unwatchMessage);
-        const freeing = new Error(closeMessage);
-        const lease = new AbortController();
-        const election = new ScriptedElection(globalThis, {
-          lose: lease.signal,
-          unwatchFails: unwatching,
-          closeFails: freeing,
-        });
-        const term = await election.campaign();
-        assert.ok(term);
-        lease.abort();
+        const warnings: Error[] = [];
+        await WarningsHeardHere.run(
+          (warning) => warnings.push(warning),
+          async () => {
+            const unwatching = new Error(unwatchMessage);
+            const freeing = new Error(closeMessage);
+            const lease = new AbortController();
+            const election = new ScriptedElection(globalThis, {
+              lose: lease.signal,
+              unwatchFails: unwatching,
+              closeFails: freeing,
+            });
+            const term = await election.campaign();
+            assert.ok(term);
+            lease.abort();
 
-        // Act
-        const resigned = await settle(term.resign());
+            // Act
+            const resigned = await settle(term.resign());
+            // process.emitWarning delivers on the next tick.
+            await drain();
 
-        // Assert
-        assert.deepEqual(resigned, { value: undefined });
-        assert.equal(emitWarning.mock.callCount(), 1);
-        const [warning] = emitWarning.mock.calls[0]?.arguments ?? [];
-        assert.ok(warning instanceof TermWarning);
-        assert.ok(warning.cause instanceof SuppressedError);
-        assert.equal(warning.cause.error, freeing);
-        assert.equal(warning.cause.suppressed, unwatching);
-        assert.equal(
-          warning.cause.message,
-          'The lost term failed to stop watching its claim, and failed to free it.',
+            // Assert
+            assert.deepEqual(resigned, { value: undefined });
+            assert.equal(warnings.length, 1);
+            const [warning] = warnings;
+            assert.ok(warning instanceof TermWarning);
+            assert.ok(warning.cause instanceof SuppressedError);
+            assert.equal(warning.cause.error, freeing);
+            assert.equal(warning.cause.suppressed, unwatching);
+            assert.equal(
+              warning.cause.message,
+              'The lost term failed to stop watching its claim, and failed to free it.',
+            );
+          },
         );
       }),
   );
