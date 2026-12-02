@@ -124,11 +124,12 @@ function isConcurrencyKey(property: TSESTree.Property): boolean {
 }
 
 /**
- * The test runner of `@zukhruf/nx` runs every test of a file at once (#6729),
- * so a `concurrency` option on a test, a suite or a subtest can only make its
+ * The test runner of `@zukhruf/nx` runs the tests of a file at the same time,
+ * at most `os.availableParallelism()` of a suite at once (#6729, ADR 0026), so
+ * a `concurrency` option on a test, a suite or a subtest can only make its
  * tests wait for each other: `false`, `1` or any number caps them, and an
- * expression is one of those at run time. `concurrency: true` says what the
- * runner already does, so it passes. A test that needs an order shares state
+ * expression is one of those at run time. `concurrency: true` asks for what
+ * the runner already does, and the runner bounds it, so it passes. A test that needs an order shares state
  * with the test before it; the fix removes that state (#6308).
  */
 const rule = ESLintUtils.RuleCreator.withoutDocs({
