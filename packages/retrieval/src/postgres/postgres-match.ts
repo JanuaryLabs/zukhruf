@@ -227,7 +227,7 @@ export class DropMostFrequent<
   /**
    * The passages that hold each lexeme, each count stopped at `cap`, or not
    * stopped when the column has no statistics. Each is a materialized CTE,
-   * as `#matched` reads it.
+   * as the trial count of the retriever's `PostgresCounts` reads it.
    */
   async #counted(
     lexemes: readonly string[],
