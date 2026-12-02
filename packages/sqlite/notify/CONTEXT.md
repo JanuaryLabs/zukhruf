@@ -93,8 +93,12 @@ A listener at the lowest position, when that position is below the highest id. T
 _Avoid_: Straggler, slow consumer, blocker
 
 **Release**:
-A published version of this package, by the `version` of its `package.json`. The file records the release that last applied the tables, in `zukhruf_notify_version`. A release leaves a file of a later release as it is (ADR 0009).
+A published version of this package, by the `version` of its `package.json`. The file records the release that last installed the tables, in `zukhruf_notify_version`. A release leaves a file of a later release as it is (ADR 0009), and its constructor accepts that file as it is (ADR 0014).
 _Avoid_: Schema version (no person keeps a schema number), migration, user_version
+
+**Install**:
+`Notifications.install(database, { rows })`, which a program that uses the file calls when it chooses, before its first construction. It makes the tables and records this release, and leaves a file of a later release as it is. The constructor only checks the tables (ADR 0014).
+_Avoid_: Migrate, apply (the verb of the declaration, which records no release), create
 
 **Thread form**:
 `NotificationsThread`, from `@zukhruf/sqlite-notify/thread`: a `Notifications` in a worker thread of its own, so its synchronous transactions never block the host. Its `notify` resolves after its own commit and cannot join a transaction of the caller (ADR 0012). `@zukhruf/sqlite-queue` names its thread form the same way.

@@ -81,7 +81,7 @@ The queue `__pgboss__send-it`, which the cron pass fills. Its worker sends each 
 _Avoid_: Internal queue, outbox
 
 **Queue file**:
-The SQLite file that keeps the queues, the jobs and the schedules. A file that an earlier release made keeps its rows: `start()` makes it store the declared schema.
+The SQLite file that keeps the queues, the jobs and the schedules. A file that an earlier release made keeps its rows: `SqliteJobQueue.install` makes it store the declared schema, and `start()` checks it.
 _Avoid_: Database (also the `database` option), store, old file
 
 **Write unit**:

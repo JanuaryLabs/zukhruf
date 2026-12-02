@@ -1,5 +1,7 @@
 # A notify queue notifies each listener on the file through sqlite-notify
 
+Superseded in part on 2026-12-02 (#6874) for the tables of `sqlite-notify`. `start()` no longer makes them: the host's `SqliteJobQueue.install(database, { rows })` installs them with the queue's tables, and the `Notifications` that `start()` makes on a queue file only checks them, before `start()` arms any timer, and throws `SchemaDriftError` when they drift ([ADR 0010](./0010-the-host-installs-the-tables-and-start-only-checks-them.md)).
+
 pg-boss sends a `pg_notify` when a send puts a job that is due now in a queue with `notify: true`. The `pg_notify` is in the statement of the insert, so it commits with the job (`node_modules/pg-boss/dist/plans.js:2991-3083`). Each pg-boss instance with `useListenNotify` listens on the channel of the schema. When it hears the queue name, it wakes the workers of that queue, also when they are in another program (`notifier.js:58`, `manager.js:1583-1589`). The poll stays: a worker of a notify queue fetches at least every `notifyPollingIntervalSeconds`, 30 by default (`attorney.js:655`).
 
 SQLite has no `LISTEN` and no `NOTIFY`. Before this change, a send woke only the workers of the same `SqliteJobQueue`. Another instance on the same file waited for its poll. This was a divergence (backlog #4334).

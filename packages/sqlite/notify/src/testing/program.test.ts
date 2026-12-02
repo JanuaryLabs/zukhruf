@@ -4,6 +4,7 @@ import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
+import { open } from '@zukhruf/sqlite-open';
 
 import { Notifications } from '../index.ts';
 import { hear, startProgram } from './program.ts';
@@ -64,6 +65,10 @@ test('a wait for a printed line that its signal ends rejects with the events the
 test('a wait of the test process for notifications that its signal ends rejects with what it heard, by series', async (t) => {
   await using folder = await new TemporaryFiles().directory('notify-');
   const path = `${folder.path}/app.sqlite`;
+  {
+    using installing = open(path);
+    Notifications.install(installing, { rows: 'keep' });
+  }
   await using listener = new Notifications({ path, clock: globalThis });
   const heard = hear(listener);
   await listener.listen('jobs');

@@ -6,7 +6,7 @@
 
 ## The steps
 
-1. Make the queue with `new SqliteJobQueue({ path })`. Add a listener for `error`.
+1. Install the tables of the queue in the file with `SqliteJobQueue.install(database, { rows: 'keep' })`, on a connection of the program. Then make the queue with `new SqliteJobQueue({ path })`. Add a listener for `error`.
 2. Call `start()`, then `createQueue(name)`.
 3. Call `schedule(name, cron, data)` one time. The queue file keeps the schedule, so a later start does not have to write it again.
 4. Call `work(name, handler)` after each start.
@@ -23,10 +23,15 @@ import { join } from 'node:path';
 
 import { TestClock } from 'pg-boss';
 
+import { open } from '@zukhruf/sqlite-open';
 import { SqliteJobQueue } from '@zukhruf/sqlite-queue';
 
 await using scratch = await mkdtempDisposable(join(tmpdir(), 'queue-'));
 const path = join(scratch.path, 'jobs.sqlite');
+{
+  using database = open(path);
+  SqliteJobQueue.install(database, { rows: 'keep' });
+}
 
 // A clock that the program moves by hand, so a day passes in a moment.
 const clock = new TestClock('2026-01-01T08:59:30.000Z');

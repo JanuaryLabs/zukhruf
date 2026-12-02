@@ -36,8 +36,26 @@ const forms: readonly {
     clock: Clock;
   }): Promise<Notifications | NotificationsThread>;
 }[] = [
-  { name: 'main thread', make: async (options) => new Notifications(options) },
-  { name: 'thread', make: (options) => NotificationsThread.create(options) },
+  {
+    name: 'main thread',
+    make: async (options) => {
+      {
+        using database = open(options.path);
+        Notifications.install(database, { rows: 'keep' });
+      }
+      return new Notifications(options);
+    },
+  },
+  {
+    name: 'thread',
+    make: (options) => {
+      {
+        using database = open(options.path);
+        Notifications.install(database, { rows: 'keep' });
+      }
+      return NotificationsThread.create(options);
+    },
+  },
 ];
 
 describe('the contract with other programs', () => {
@@ -155,6 +173,7 @@ describe('the contract with other programs', () => {
     using database = open(`${folder.path}/app.sqlite`, {
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
+    Notifications.install(database, { rows: 'keep' });
     await using notifications = new Notifications({
       database,
       clock: createClock(),
@@ -225,6 +244,7 @@ describe('the contract with other programs', () => {
     using database = open(path, {
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
+    Notifications.install(database, { rows: 'keep' });
     await using sender = new Notifications({
       database,
       clock: createClock(),
@@ -382,6 +402,7 @@ describe('the backstop on the clock', () => {
     });
     // One instance: its own listener reads on the microtask of the wake,
     // with no socket.
+    Notifications.install(database, { rows: 'keep' });
     await using notifications = new Notifications({ database, clock });
     const heard = hear(notifications);
     await notifications.listen('jobs');

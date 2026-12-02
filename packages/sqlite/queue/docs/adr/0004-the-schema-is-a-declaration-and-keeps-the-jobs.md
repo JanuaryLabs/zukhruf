@@ -1,5 +1,7 @@
 # The schema is a declaration and keeps the jobs
 
+Superseded in part on 2026-12-02 (#6874) by [ADR 0010](./0010-the-host-installs-the-tables-and-start-only-checks-them.md): `start()` no longer applies the declaration. The host calls `SqliteJobQueue.install(database, { rows })`, and `start()` only checks the file and throws `SchemaDriftError`. Where this record says `start()` applies, read `install`. The declaration, `rows: 'keep'` as the host's choice, and the consequences below stay true.
+
 Changed in part on 2026-11-14 (#4369) by [ADR 0006](./0006-the-file-records-the-release-that-made-its-schema-and-an-older-release-leaves-it-alone.md): `pgboss_version` also records the release that last applied the declaration, and `start()` applies it only when the file records no later release. The rest of the decision below stays true.
 
 The queue file keeps the jobs and the schedules after the program stops. A new release of this package can change a table or an index, for example to add a column for the supervisor. Then `start()` opens a file that an earlier release made, and the tables in the file are not the tables that the new code reads.

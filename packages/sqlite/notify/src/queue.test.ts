@@ -92,6 +92,10 @@ describe('the queue holds a row until each listener read it', () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
     const clock = createClock();
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using listener = new Notifications({ path, clock });
     const heard = hear(listener);
     await listener.listen('jobs');
@@ -138,6 +142,10 @@ describe('the queue holds a row until each listener read it', () => {
     await listener.printedOne((p) => p.event === 'listened');
     listener.process.signal('SIGSTOP');
     const clock = createClock();
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using sender = new Notifications({ path, clock });
 
     const payloads = numbered('n', 5);
@@ -162,6 +170,7 @@ describe('the queue holds a row until each listener read it', () => {
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
     const clock = createClock();
+    Notifications.install(database, { rows: 'keep' });
     await using sender = new Notifications({ database, clock });
 
     // The first notify trims, and the rest of the second do not.
@@ -183,6 +192,10 @@ describe('the queue holds a row until each listener read it', () => {
     sender.notify('jobs');
     assert.equal(rowsIn(path), 0);
 
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using listener = new Notifications({ path, clock: createClock() });
     const heard = hear(listener);
     await listener.listen('jobs');
@@ -197,6 +210,10 @@ describe('the queue holds a row until each listener read it', () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
     const clock = createClock();
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using listener = new Notifications({ path, clock });
     const heard = hear(listener);
     await listener.listen('jobs');
@@ -227,6 +244,10 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     await killed.printedOne((p) => p.event === 'listened');
     const [address] = addressesOf(path, killed.pid);
     assert.ok(address);
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using busy = new Notifications({ path, clock });
     const heard = hear(busy);
     await busy.listen('busy');
@@ -263,6 +284,7 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
     // The clock never moves, so no trim after the first wakes the dead one.
+    Notifications.install(database, { rows: 'keep' });
     await using sender = new Notifications({ database, clock: createClock() });
     const errors = hear(sender).errors;
     await using killed = await startProgram(path, { signal: t.signal });
@@ -302,6 +324,7 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     using database = open(path, {
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
+    Notifications.install(database, { rows: 'keep' });
     await using sender = new Notifications({ database, clock: createClock() });
     const errors = hear(sender).errors;
     await using killed = await startProgram(path, { signal: t.signal });
@@ -332,6 +355,7 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     using database = open(path, {
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
+    Notifications.install(database, { rows: 'keep' });
     await using sender = new Notifications({ database, clock: createClock() });
     const errors = hear(sender).errors;
     await using killed = await startProgram(path, { signal: t.signal });
@@ -374,6 +398,7 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     using database = open(path, {
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
+    Notifications.install(database, { rows: 'keep' });
     await using sender = new Notifications({ database, clock: createClock() });
     const errors = hear(sender).errors;
     await using killed = await startProgram(path, { signal: t.signal });
@@ -414,6 +439,10 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     const [address] = addressesOf(path, hung.pid);
     assert.ok(address);
     hung.process.signal('SIGSTOP');
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using sender = new Notifications({ path, clock });
     const errors = hear(sender).errors;
 
@@ -466,6 +495,10 @@ describe('a full listen queue', () => {
             throw error;
           }
         }
+        {
+          using installing = open(path);
+          Notifications.install(installing, { rows: 'keep' });
+        }
         await using sender = new Notifications({ path, clock: createClock() });
         hear(sender);
 
@@ -493,6 +526,10 @@ describe("a listener's presence beside the database", () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
     {
+      {
+        using installing = open(path);
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await using listener = new Notifications({ path, clock: createClock() });
       await listener.listen('jobs');
       assert.equal((await presencesOf(path)).length, 1);
@@ -550,6 +587,10 @@ describe("a listener's presence beside the database", () => {
     assert.equal((await presencesOf(path)).length, 1);
     killed.process.signal('SIGKILL');
     await killed.process.ended;
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using sender = new Notifications({ path, clock: createClock() });
     const errors = hear(sender).errors;
 
@@ -576,6 +617,10 @@ describe("a listener's presence beside the database", () => {
     // An older release makes no presence folder: platform setup that no
     // operation of this release exposes.
     await rm(`${path}.listeners`, { recursive: true });
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using sender = new Notifications({ path, clock: createClock() });
     const errors = hear(sender).errors;
 
@@ -606,6 +651,10 @@ describe("a listener's presence beside the database", () => {
     await rm(goneAddress);
     await rm(replacedAddress);
     await writeFile(replacedAddress, '');
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using sender = new Notifications({ path, clock: createClock() });
     const errors = hear(sender).errors;
 
@@ -633,6 +682,10 @@ describe("a listener's presence beside the database", () => {
     async (t) => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = `${folder.path}/app.sqlite`;
+      {
+        using installing = open(path);
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await using listener = new Notifications({ path, clock: createClock() });
       const heard = hear(listener);
       await listener.listen('jobs');

@@ -55,6 +55,7 @@ async function newerRelease(directory: string) {
       import { open } from '@zukhruf/sqlite-open';
       import { Notifications } from ${JSON.stringify(new URL(`file://${join(directory, 'src', 'index.ts')}`).href)};
       const database = open(${JSON.stringify(path)});
+      Notifications.install(database, { rows: 'keep' });
       const notifications = new Notifications({ database, clock: globalThis });
       notifications.on('error', (error) => {
         console.error(error);
@@ -111,6 +112,10 @@ describe('two releases on one file', () => {
     const newer = await newerRelease(join(folder.path, 'newer'));
     await newer(path, t.signal);
 
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using notifications = new Notifications({
       path,
       clock: createClock(),
@@ -134,6 +139,10 @@ describe('two releases on one file', () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = join(folder.path, 'app.sqlite');
     {
+      {
+        using installing = open(path);
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await using first = new Notifications({ path, clock: createClock() });
     }
     {
@@ -145,6 +154,10 @@ describe('two releases on one file', () => {
     }
 
     {
+      {
+        using installing = open(path);
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await using notifications = new Notifications({
         path,
         clock: createClock(),
@@ -158,6 +171,10 @@ describe('two releases on one file', () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = join(folder.path, 'app.sqlite');
     {
+      {
+        using installing = open(path);
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await using first = new Notifications({ path, clock: createClock() });
     }
     {
@@ -170,6 +187,10 @@ describe('two releases on one file', () => {
     }
 
     {
+      {
+        using installing = open(path);
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await using notifications = new Notifications({
         path,
         clock: createClock(),
@@ -201,6 +222,10 @@ describe('a file that a release before the version record made', () => {
       database.exec('DROP TABLE zukhruf_notify_version');
     }
 
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
     await using notifications = new Notifications({
       path,
       clock: createClock(),
@@ -221,6 +246,10 @@ describe('a construction next to the write of another program', () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = join(folder.path, 'app.sqlite');
     {
+      {
+        using installing = open(path);
+        Notifications.install(installing, { rows: 'keep' });
+      }
       await using first = new Notifications({ path, clock: createClock() });
     }
     using writer = open(path);
@@ -228,6 +257,7 @@ describe('a construction next to the write of another program', () => {
     using database = open(path, { timeout: 0 });
 
     {
+      Notifications.install(database, { rows: 'keep' });
       await using notifications = new Notifications({
         database,
         clock: createClock(),
@@ -247,6 +277,7 @@ describe('a construction next to the write of another program', () => {
     using database = open(path, { timeout: 0 });
 
     {
+      Notifications.install(database, { rows: 'keep' });
       await using notifications = new Notifications({
         database,
         clock: createClock(),

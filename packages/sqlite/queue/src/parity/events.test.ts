@@ -493,6 +493,7 @@ describe('stopped events', () => {
       await pglite.close();
     }
     const database = open(':memory:');
+    SqliteJobQueue.install(database, { rows: 'keep' });
     let sqlite;
     try {
       sqlite = await observe(

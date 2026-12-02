@@ -1,5 +1,7 @@
 # The file records the release that made its tables, and an older release leaves them alone
 
+Superseded in part on 2026-12-02 (#6874) by [ADR 0014](./0014-the-host-installs-the-tables-and-the-constructor-only-checks-them.md): the reads and the `IMMEDIATE` transaction below are now `Notifications.install(database, { rows })`, which the host calls. The constructor accepts a file that records a later release as it is, and checks any other file. Where this record says the constructor applies, read `install`. The release order stays as this record gives it.
+
 The tables are a `Declaration` of `@zukhruf/sqlite-drift` with `rows: 'keep'` (README, "The tables"). A declaration says only whether the file stores its objects as declared. It does not say which of two declarations is newer. The programs of one computer share the file, so two releases on one file are usual: an old program keeps running after an update (#2127, #3527). Before this change, each constructor of the older release rebuilt the tables to its own shape and discarded the columns that the newer release added. The next constructor of the newer release then added them again, without their values (backlog #4388).
 
 `@zukhruf/sqlite-queue` had the same defect, and its [ADR 0006](../../../queue/docs/adr/0006-the-file-records-the-release-that-made-its-schema-and-an-older-release-leaves-it-alone.md) records the rule that fixed it, as pg-boss does. This package copies that rule.

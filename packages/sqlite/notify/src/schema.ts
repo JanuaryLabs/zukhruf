@@ -1,8 +1,9 @@
 import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 
-// The tables of the notification queue, the listeners and their channels. The
-// constructor makes a file store them as declared, and keeps the rows of each
-// table that a later release rebuilds (README, "The tables").
+// The tables of the notification queue, the listeners and their channels.
+// Notifications.install makes a file store them as declared, with the host's
+// rows, and the constructor checks them (README, "The tables"). Not exported:
+// install also records the release (docs/adr/0014).
 export const notifySchema = new SqliteDeclaration([
   // AUTOINCREMENT: a plain INTEGER PRIMARY KEY gives the ids of trimmed rows
   // again, and a listener whose last id is higher never reads the new rows

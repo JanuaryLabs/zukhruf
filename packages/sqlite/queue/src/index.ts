@@ -36,6 +36,7 @@ import {
 } from 'pg-boss';
 
 import { WaitGroup } from '@zukhruf/async';
+import type { Rows } from '@zukhruf/schema-drift';
 import { Notifications } from '@zukhruf/sqlite-notify';
 import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
@@ -124,7 +125,7 @@ function spreadCopy<T extends object>(error: Error, extra: T): Error & T {
   return copy;
 }
 
-export interface SqliteJobQueueOptions
+export interface SqliteJobQueueSettings
   extends
     Pick<
       MaintenanceOptions,
@@ -142,11 +143,14 @@ export interface SqliteJobQueueOptions
       | 'cronWorkerIntervalSeconds'
       | 'clockMonitorIntervalSeconds'
     > {
-  path?: string;
-  database?: DatabaseSync;
   clock?: Clock;
   useListenNotify?: boolean;
 }
+
+// The queue file that start() opens, or a connection that the host opened
+// and closes. Either one holds the tables that install() made.
+export type SqliteJobQueueOptions = SqliteJobQueueSettings &
+  ({ path: string } | { database: DatabaseSync });
 
 // The database start() opened or the caller gave, or none.
 type Connection = { kind: 'closed' } | { kind: 'open'; database: DatabaseSync };
@@ -185,15 +189,8 @@ type LifecyclePhase =
 type Attachment =
   { kind: 'detached' } | { kind: 'attached'; handle: AsyncDisposable };
 
-function normalizeOptions(
-  options?: string | SqliteJobQueueOptions,
-): SqliteJobQueueOptions {
-  if (typeof options === 'string' || options === undefined) {
-    return { path: options ?? ':memory:' };
-  }
-
-  return { ...options, path: options.path ?? ':memory:' };
-}
+// The file that start() opens and stop() closes, or the host's connection.
+type Source = { kind: 'path'; path: string } | { kind: 'host' };
 
 export class SqliteJobQueue
   extends EventEmitter<
@@ -204,10 +201,9 @@ export class SqliteJobQueue
   // Like pg-boss (node_modules/pg-boss/dist/index.js:596-603): a `path` makes
   // the queue own its database, opened by start() and refusing SQL until then
   // (db.js:112); a caller-supplied `database` is used as is, like pg-boss's
-  // `db` adapter, so SQL before start() fails on the missing schema.
+  // `db` adapter, so SQL before start() runs on the tables its host installed.
   #connection: Connection;
-  readonly #path: string;
-  readonly #ownsDatabase: boolean;
+  readonly #source: Source;
   // pg-boss's manager #stopped, set in start() and stop(), so work() before
   // the first start() is allowed (node_modules/pg-boss/dist/
   // manager.js:1178-1180).
@@ -247,15 +243,38 @@ export class SqliteJobQueue
   readonly #timekeeper: Timekeeper;
   private readonly workers = new Map<string, Worker<JobRow>>();
 
-  constructor(options?: string | SqliteJobQueueOptions) {
+  /**
+   * Makes the queue's tables in the host's database and records this
+   * release, as pg-boss's getConstructionPlans() gives the host its schema.
+   * It also installs the tables of @zukhruf/sqlite-notify, which start() on a
+   * file builds its notifier on. A file that records a later release stays
+   * as it is. start() only checks (ADR 0010).
+   */
+  static install(
+    database: DatabaseSync,
+    options: { readonly rows: Rows },
+  ): void {
+    Contractor.install(database, options.rows);
+    Notifications.install(database, options);
+  }
+
+  constructor(options: string | SqliteJobQueueOptions) {
     super();
-    const normalized = normalizeOptions(options);
-    this.#connection =
-      normalized.database === undefined
-        ? { kind: 'closed' }
-        : { kind: 'open', database: normalized.database };
-    this.#path = normalized.path ?? ':memory:';
-    this.#ownsDatabase = normalized.database === undefined;
+    const normalized =
+      typeof options === 'string' ? { path: options } : options;
+    if ('database' in normalized) {
+      this.#connection = { kind: 'open', database: normalized.database };
+      this.#source = { kind: 'host' };
+    } else {
+      // No host can install the tables of a database that only this
+      // connection sees (docs/adr/0010).
+      assert(
+        normalized.path !== ':memory:' && normalized.path !== '',
+        'A queue in memory takes the database of its host: SqliteJobQueue.install(database, { rows }), then new SqliteJobQueue({ database }).',
+      );
+      this.#connection = { kind: 'closed' };
+      this.#source = { kind: 'path', path: normalized.path };
+    }
     // node_modules/pg-boss/dist/attorney.js:422, 424, 429
     this.#clock = Attorney.applyClockConfig(normalized.clock);
     const intervals = Attorney.applyOpsConfig(normalized);
@@ -401,12 +420,14 @@ export class SqliteJobQueue
   }
 
   // index.js:199-237: the clock attaches once the schema exists and before
-  // anything arms a timer.
+  // anything arms a timer. As pg-boss checks its schema before it starts
+  // anything (index.js:212-217), both checks run first: the queue's tables,
+  // then notify's, in the notifier's constructor (ADR 0010).
   async #doStart(): Promise<this> {
-    if (this.#connection.kind === 'closed') {
+    if (this.#connection.kind === 'closed' && this.#source.kind === 'path') {
       // pg-boss on Postgres keeps each acknowledged job at a power loss, so
       // the queue file syncs each commit (ADR 0005).
-      const database = open(this.#path, {
+      const database = open(this.#source.path, {
         journal: new WriteAheadLog({ synchronous: 'full' }),
       });
       // A write that meets the lock of another process waits in LockWait,
@@ -416,9 +437,8 @@ export class SqliteJobQueue
       database.exec('PRAGMA busy_timeout = 0');
       this.#connection = { kind: 'open', database };
     }
-    await LockWait.run(this.#activity, this.#lockWaits(), 'create', () =>
-      Contractor.start(this.db),
-    );
+    Contractor.check(this.db);
+    this.#notifyRoute = this.#openNotifyRoute();
     if (Activity.isAttachable(this.#clock)) {
       this.#attachment = {
         kind: 'attached',
@@ -436,7 +456,6 @@ export class SqliteJobQueue
       2000,
     );
     await this.#onCacheQueues(false);
-    this.#notifyRoute = this.#openNotifyRoute();
     if (this.#useListenNotify) {
       await this.#listen(this.#notifyRoute);
     }
@@ -633,7 +652,7 @@ export class SqliteJobQueue
   }
 
   #closeOwnDatabase(): void {
-    if (this.#ownsDatabase && this.#connection.kind === 'open') {
+    if (this.#source.kind === 'path' && this.#connection.kind === 'open') {
       this.#connection.database.close();
       this.#connection = { kind: 'closed' };
     }

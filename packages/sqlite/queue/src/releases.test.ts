@@ -56,7 +56,12 @@ async function newerRelease(directory: string) {
     { signal, send }: { signal: AbortSignal; send?: string },
   ) => {
     const source = `
+      import { DatabaseSync } from 'node:sqlite';
       import { SqliteJobQueue } from ${JSON.stringify(new URL(`file://${join(directory, 'src', 'index.ts')}`).href)};
+      {
+        using installing = new DatabaseSync(${JSON.stringify(path)});
+        SqliteJobQueue.install(installing, { rows: 'keep' });
+      }
       const queue = new SqliteJobQueue({ path: ${JSON.stringify(path)}, schedule: false, supervise: false });
       queue.on('error', (error) => {
         console.error(error);
@@ -105,6 +110,10 @@ describe('two releases on one queue file', () => {
     // The newer release sent its job on the real clock, so the test clock
     // starts after it.
     const clock = new TestClock(new Date().toISOString());
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const queue = new SqliteJobQueue({ path, clock, schedule: false });
     const errors: string[] = [];
     queue.on('error', (error) => errors.push(error.message));
@@ -129,6 +138,10 @@ describe('two releases on one queue file', () => {
     await using scratch = await new TemporaryFiles().directory('queue-');
     const path = join(scratch.path, 'queue.sqlite');
     const newer = await newerRelease(join(scratch.path, 'newer'));
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const queue = new SqliteJobQueue({ path, schedule: false });
     try {
       await queue.start();
@@ -147,6 +160,10 @@ describe('two releases on one queue file', () => {
   it('a newer release whose CREATE statements differ from the file only in their pg-boss citations starts on it, rebuilds no table, and keeps the jobs', async () => {
     await using scratch = await new TemporaryFiles().directory('queue-');
     const path = join(scratch.path, 'queue.sqlite');
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const older = new SqliteJobQueue({
       path,
       schedule: false,
@@ -189,6 +206,10 @@ describe('two releases on one queue file', () => {
       /plans\.js:\s*--\s*1\)/,
     );
 
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const queue = new SqliteJobQueue({
       path,
       schedule: false,
@@ -211,6 +232,10 @@ describe('two releases on one queue file', () => {
   it('records this release on a file that fits and records an earlier release', async () => {
     await using scratch = await new TemporaryFiles().directory('queue-');
     const path = join(scratch.path, 'queue.sqlite');
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const first = new SqliteJobQueue({
       path,
       schedule: false,
@@ -227,6 +252,10 @@ describe('two releases on one queue file', () => {
       // written in SQL.
       using database = open(path);
       database.exec(`UPDATE pgboss_version SET version = '0.0.0'`);
+    }
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
     }
     const queue = new SqliteJobQueue({
       path,
@@ -255,6 +284,10 @@ describe('a start next to the write of another program', () => {
   it('starts on a file that this release made while another connection holds the write lock', async () => {
     await using scratch = await new TemporaryFiles().directory('queue-');
     const path = join(scratch.path, 'queue.sqlite');
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const first = new SqliteJobQueue({
       path,
       schedule: false,
@@ -268,6 +301,7 @@ describe('a start next to the write of another program', () => {
     using writer = open(path);
     writer.exec('BEGIN IMMEDIATE');
     using database = open(path, { timeout: 0 });
+    SqliteJobQueue.install(database, { rows: 'keep' });
     const queue = new SqliteJobQueue({
       database,
       schedule: false,
@@ -288,6 +322,7 @@ describe('a start next to the write of another program', () => {
     using writer = open(path);
     writer.exec('BEGIN IMMEDIATE');
     using database = open(path, { timeout: 0 });
+    SqliteJobQueue.install(database, { rows: 'keep' });
     const queue = new SqliteJobQueue({
       database,
       schedule: false,

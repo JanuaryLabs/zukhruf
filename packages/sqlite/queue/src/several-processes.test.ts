@@ -7,6 +7,7 @@ import { TestClock, type WorkOptions } from 'pg-boss';
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
+import { open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { SqliteJobQueue } from './index.ts';
@@ -28,7 +29,12 @@ async function startWorker(
 ) {
   const source = `
     import { createInterface } from 'node:readline';
+    import { DatabaseSync } from 'node:sqlite';
     import { SqliteJobQueue } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
+    {
+      using installing = new DatabaseSync(${JSON.stringify(queue.path)});
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const queue = new SqliteJobQueue(${JSON.stringify({ path: queue.path, useListenNotify: queue.useListenNotify })});
     queue.on('error', (error) => console.error(error));
     await queue.start();
@@ -83,6 +89,10 @@ describe('several processes on one queue file', () => {
     const path = join(dir.path, 'queue.db');
     const workerQueue = { path, name: 'jobs', useListenNotify: false };
     const ids = Array.from({ length: 200 }, (_, index) => id(index + 1));
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const queue = new SqliteJobQueue(path);
     await queue.start();
     try {
@@ -145,6 +155,10 @@ describe('several processes on one queue file', () => {
     const priorities = [1, 2, 3];
     const groups = Array.from({ length: 20 }, (_, index) => `group-${index}`);
     const groupOf = new Map<string, string>();
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const queue = new SqliteJobQueue(path);
     await queue.start();
     try {
@@ -220,6 +234,10 @@ describe('several processes on one queue file', () => {
     await using dir = await new TemporaryFiles().directory('sqlite-queue-');
     const path = join(dir.path, 'queue.db');
     const workerQueue = { path, name: 'jobs', useListenNotify: false };
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const queue = new SqliteJobQueue(path);
     await queue.start();
     try {
@@ -244,6 +262,10 @@ describe('several processes on one queue file', () => {
     // real time and which the test moves, so the test does not wait 10 real
     // seconds for a late heartbeat.
     const clock = new TestClock();
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const survivor = new SqliteJobQueue({
       path,
       clock,
@@ -284,6 +306,10 @@ describe('several processes on one queue file', () => {
   it('wake the workers of each process that listens, when another process sends to a notify queue', async (t) => {
     await using dir = await new TemporaryFiles().directory('sqlite-queue-');
     const path = join(dir.path, 'queue.db');
+    {
+      using installing = open(path);
+      SqliteJobQueue.install(installing, { rows: 'keep' });
+    }
     const sender = new SqliteJobQueue(path);
     await sender.start();
     try {

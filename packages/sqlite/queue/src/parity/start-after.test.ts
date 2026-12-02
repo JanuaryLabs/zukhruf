@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
 import { it } from '@zukhruf/parameterized-test';
+import { open } from '@zukhruf/sqlite-open';
 
 import { SqliteJobQueue, UnsupportedStartAfterError } from '../index.ts';
 import { DateFollowsClock } from '../testing/date-follows-clock.ts';
@@ -125,7 +126,9 @@ describe('startAfter', () => {
           }
         });
 
-        const queue = new SqliteJobQueue({ path: ':memory:', schedule: false });
+        using database = open(':memory:');
+        SqliteJobQueue.install(database, { rows: 'keep' });
+        const queue = new SqliteJobQueue({ database, schedule: false });
         try {
           await queue.start();
           await queue.createQueue('jobs');
