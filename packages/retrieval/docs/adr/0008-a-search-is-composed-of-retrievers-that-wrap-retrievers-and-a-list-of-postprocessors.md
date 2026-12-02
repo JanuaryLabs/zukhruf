@@ -1,5 +1,7 @@
 # A search is composed of retrievers that wrap retrievers and a list of postprocessors
 
+Superseded in part on 2026-12-02 (#6960, #6968) for what a composite does when it aborts. The 2026-11-25 note of #5587 and #5639 below says each composite rejects at once with its reason, whatever its parts do; since [ADR 0029](./0029-a-fan-out-rejects-only-when-every-search-has-settled.md) and [ADR 0030](./0030-a-call-settles-only-after-the-work-it-started-has-settled.md) every composite rejects with the signal's reason only once the work it started has settled.
+
 Superseded in part on 2026-12-01 (#5789) for `Collapse`. An engine retriever collapses in its own SQL: it holds a grouping, such as `FieldCollapse`, so `topK` counts groups. The `Collapse` postprocessor now serves only lists that no engine holds, such as a live source, a host retriever over an API or a fusion of mixed sources ([ADR 0028](./0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
 
 Superseded in part on 2026-11-28 (#6399) for the passages of `Collapse` without a value. They stay one group by default, and `nullPolicy: 'expand'` makes each its own group, as Solr's `nullPolicy=expand`. Elasticsearch's docs do not say that a missing value is the group null; its source does (`GroupingDocValuesSelector`, `SinglePassGroupingCollector`), and so does OpenSearch's ([ADR 0025](./0025-a-collapse-puts-the-passages-without-a-value-in-one-group-or-each-in-its-own-group.md)).

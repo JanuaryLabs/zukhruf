@@ -1,5 +1,7 @@
 # The package is in the base layer
 
+Superseded in part on 2026-12-02 (#6968) for what the package imports from `@zukhruf/async`. No call races the caller's signal with `untilAborted` any more: the fan-outs run in `ErrGroup` ([ADR 0029](./0029-a-fan-out-rejects-only-when-every-search-has-settled.md)) and the one-part composites await their work through the package's own `untilSettled` ([ADR 0030](./0030-a-call-settles-only-after-the-work-it-started-has-settled.md)), so a call rejects with `signal.reason` only once the work it started has settled. `@zukhruf/async` stays a base package that the package imports, now for `ErrGroup`.
+
 Superseded in part on 2026-11-26 (#5400) for the name of the fusion that needs `std`. `distributionBasedScoreFusion` is gone; the normalizer `distributionBased()` of a `ScoreFusion` reads `std` of `@zukhruf/statistics` through `ListScores` ([ADR 0020](./0020-a-fusion-is-a-rank-fusion-or-a-score-fusion-over-ids-with-a-normalizer-for-each-list-and-a-combination.md)). The rest of the decision below stays true.
 
 Status: accepted by Ezz on 2026-11-23 ("this is base layer").
