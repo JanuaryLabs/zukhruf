@@ -100,6 +100,8 @@ const items = [
 ] as const;
 
 using database = new DatabaseSync(':memory:');
+Collection.declaration.apply(database, { rows: 'replace' });
+Collection.cacheDeclaration.apply(database, { rows: 'keep' });
 const collection = new Collection({ database, model });
 const publishedAt = new Date('2026-10-20T00:00:00Z');
 await collection.upsert(

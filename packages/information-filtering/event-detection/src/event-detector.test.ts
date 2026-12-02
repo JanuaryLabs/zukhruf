@@ -5,6 +5,7 @@ import { describe, test } from 'node:test';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
 import { Collection } from '@zukhruf/embeddings';
+import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { open } from '@zukhruf/sqlite-open';
 
 import {
@@ -40,6 +41,9 @@ function detector(
   database: DatabaseSync,
   fake: MockEmbeddingModelV4,
 ): EventDetector {
+  Collection.declaration.apply(database, { rows: 'replace' });
+  Collection.cacheDeclaration.apply(database, { rows: 'keep' });
+  EventDetector.declaration.apply(database, { rows: 'replace' });
   const vectors = new Collection({ database, model: fake }) satisfies Vectors;
   return new EventDetector({ database, vectors, design: design3152b });
 }
@@ -83,11 +87,75 @@ function partition(events: readonly Event[]): string[][] {
     .toSorted((a, b) => (a.join() < b.join() ? -1 : 1));
 }
 
+// The constructor checks the database only. A call to these vectors fails the
+// test.
+const neverCalled: Vectors = {
+  upsert: () => assert.fail('upsert'),
+  nearest: () => assert.fail('nearest'),
+  neighbourGraph: () => assert.fail('neighbourGraph'),
+  similarity: () => assert.fail('similarity'),
+};
+
 function everything(detector: EventDetector): Event[] {
   return detector.events({ since: new Date(0) });
 }
 
 describe('EventDetector', () => {
+  test('a detector over a database with no tables throws SchemaDriftError that names each missing object, and makes none', () => {
+    using database = open(':memory:');
+
+    assert.throws(
+      () =>
+        new EventDetector({
+          database,
+          vectors: neverCalled,
+          design: design3152b,
+        }),
+      (error) => {
+        assert.ok(error instanceof SchemaDriftError);
+        assert.deepEqual(error.objects, [
+          { name: 'event_report', kind: 'table', drift: 'missing' },
+          { name: 'event_report_event', kind: 'index', drift: 'missing' },
+          { name: 'event_report_day', kind: 'index', drift: 'missing' },
+          { name: 'event_clock', kind: 'table', drift: 'missing' },
+          { name: 'event_segment', kind: 'table', drift: 'missing' },
+        ]);
+        return true;
+      },
+    );
+    assert.deepEqual(
+      database.prepare('SELECT name FROM sqlite_schema').all(),
+      [],
+    );
+  });
+
+  test('a detector over a table of an older shape throws SchemaDriftError that names it as stale', () => {
+    using database = open(':memory:');
+    EventDetector.declaration.apply(database, { rows: 'replace' });
+    // Before round #3152 (75edd13b), the package made event_report with no
+    // publisher column.
+    database.exec(`DROP TABLE event_report;
+      CREATE TABLE event_report (id TEXT PRIMARY KEY, event INTEGER NOT NULL, published_at INTEGER NOT NULL, day INTEGER NOT NULL, has_lead INTEGER NOT NULL, numbers TEXT NOT NULL) STRICT;
+      CREATE INDEX event_report_event ON event_report (event);
+      CREATE INDEX event_report_day ON event_report (day);`);
+
+    assert.throws(
+      () =>
+        new EventDetector({
+          database,
+          vectors: neverCalled,
+          design: design3152b,
+        }),
+      (error) => {
+        assert.ok(error instanceof SchemaDriftError);
+        assert.deepEqual(error.objects, [
+          { name: 'event_report', kind: 'table', drift: 'stale' },
+        ]);
+        return true;
+      },
+    );
+  });
+
   test('a headline-only report never joins another report, and no report joins it', async () => {
     using database = open(':memory:');
     const fake = model({
@@ -589,6 +657,9 @@ describe('EventDetector', () => {
       ...design3152b,
       lead: { ...design3152b.lead, clean: { templateReports: 2 } },
     };
+    Collection.declaration.apply(database, { rows: 'replace' });
+    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
+    EventDetector.declaration.apply(database, { rows: 'replace' });
     const vectors = new Collection({ database, model: fake });
     const events = new EventDetector({ database, vectors, design });
     const banner =
@@ -649,6 +720,9 @@ describe('EventDetector', () => {
     };
     const group = async (chosen: typeof design3152b, second: string) => {
       using database = open(':memory:');
+      Collection.declaration.apply(database, { rows: 'replace' });
+      Collection.cacheDeclaration.apply(database, { rows: 'keep' });
+      EventDetector.declaration.apply(database, { rows: 'replace' });
       const vectors = new Collection({
         database,
         model: model({ North: at(0), South: at(angle) }),
@@ -675,6 +749,9 @@ describe('EventDetector', () => {
   test('with a clean lead rule, the URLs go away before the sentence split, so a question mark in a URL splits no sentence and the sentence keeps its words', async () => {
     const text = async (design: typeof design3152b) => {
       using database = open(':memory:');
+      Collection.declaration.apply(database, { rows: 'replace' });
+      Collection.cacheDeclaration.apply(database, { rows: 'keep' });
+      EventDetector.declaration.apply(database, { rows: 'replace' });
       const fake = model({ 'Storm closes port': at(0) });
       const vectors = new Collection({ database, model: fake });
       await new EventDetector({ database, vectors, design }).add([

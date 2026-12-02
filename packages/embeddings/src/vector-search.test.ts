@@ -34,6 +34,8 @@ describe('VectorSearch', () => {
       { id: 'g', vector: [1, 0.1], publishedAt: day(16) },
     ];
     using database = open(':memory:');
+    Collection.declaration.apply(database, { rows: 'replace' });
+    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
     const collection = new Collection({
       database,
       // A real embedding model cannot run in CI. The AI SDK's own mock model

@@ -9,7 +9,7 @@
 1. Give each text of the test a vector, in a record from the text to the vector.
 2. Make a `MockEmbeddingModelV4` whose `doEmbed` gives the vector of each text, and throws for a text that the record does not name.
 3. Set `maxEmbeddingsPerCall: Infinity`, so that one upsert is one call to the model.
-4. Open a new database with `new DatabaseSync(':memory:')` in each test, and give it and the mock model to `new Collection({ database, model })`.
+4. Open a new database with `new DatabaseSync(':memory:')` in each test, apply `Collection.declaration` to it with `rows: 'replace'` and `Collection.cacheDeclaration` with `rows: 'keep'`, as a host does, and give it and the mock model to `new Collection({ database, model })`.
 5. Read `doEmbedCalls` of the mock model to see which texts the collection embedded.
 
 ## The program
@@ -82,6 +82,8 @@ const stories = [
 
 test('a related story has a similarity of at least 0.9', async () => {
   using database = new DatabaseSync(':memory:');
+  Collection.declaration.apply(database, { rows: 'replace' });
+  Collection.cacheDeclaration.apply(database, { rows: 'keep' });
   const collection = new Collection({ database, model: model(vectors) });
   await collection.upsert(stories);
 
@@ -94,6 +96,8 @@ test('a related story has a similarity of at least 0.9', async () => {
 
 test('an upsert calls the model only for a new or changed text', async () => {
   using database = new DatabaseSync(':memory:');
+  Collection.declaration.apply(database, { rows: 'replace' });
+  Collection.cacheDeclaration.apply(database, { rows: 'keep' });
   const fake = model(vectors);
   const collection = new Collection({ database, model: fake });
   await collection.upsert(stories);
@@ -116,6 +120,8 @@ test('an upsert calls the model only for a new or changed text', async () => {
 
 test('a text with no vector fails the upsert, and the collection stores none of its documents', async () => {
   using database = new DatabaseSync(':memory:');
+  Collection.declaration.apply(database, { rows: 'replace' });
+  Collection.cacheDeclaration.apply(database, { rows: 'keep' });
   const collection = new Collection({ database, model: model(vectors) });
 
   await assert.rejects(

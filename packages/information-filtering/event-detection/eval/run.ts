@@ -9,7 +9,11 @@ import { type Design, design3152b } from '../src/index.ts';
 import { readEvents, writeEvents } from './accepted.ts';
 import { type EvalSet, readMetadata, readSet, setNames } from './answer-key.ts';
 import { type Interval, changeOfMainScore } from './bootstrap.ts';
-import { embeddingModel, vectorCache } from './embedding-model.ts';
+import {
+  embeddingModel,
+  vectorCache,
+  withCollectionTables,
+} from './embedding-model.ts';
 import { feed } from './feed.ts';
 import type { Partition } from './metrics/contingency.ts';
 import type { Score } from './metrics/f-measure.ts';
@@ -114,7 +118,9 @@ for (const name of positionals.length > 0 ? positionals : setNames()) {
   // The vectors of a design: the cache of its model for the set.
   const vectorsOf = async (design: Design) =>
     new Collection({
-      database: caches.use(open(vectorCache(design, name))),
+      database: withCollectionTables(
+        caches.use(open(vectorCache(design, name))),
+      ),
       model: await modelOf(design),
     });
   const fed = await feed(

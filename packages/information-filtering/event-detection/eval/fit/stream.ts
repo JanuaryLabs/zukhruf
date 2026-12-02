@@ -6,7 +6,7 @@ import { open } from '@zukhruf/sqlite-open';
 import { DAY_MS } from '../../src/day.ts';
 import type { Design } from '../../src/index.ts';
 import { type PairFeature, pairFeatures } from '../../src/pair-score.ts';
-import { vectorCache } from '../embedding-model.ts';
+import { vectorCache, withCollectionTables } from '../embedding-model.ts';
 import { feed, reportsOf } from '../feed.ts';
 import type { Partition } from '../metrics/contingency.ts';
 import { analysedAsFed } from './analysed.ts';
@@ -41,7 +41,7 @@ export class Stream {
     design: Pick<Design, 'embeddingModel' | 'lead' | 'vectorText'>,
     model: CollectionOptions['model'],
   ): Stream {
-    const database = open(':memory:');
+    const database = withCollectionTables(open(':memory:'));
     const vectors = new Collection({ database, model });
     const ids = JSON.stringify(fold.rows.map((row) => row.id));
     for (const set of sets) {

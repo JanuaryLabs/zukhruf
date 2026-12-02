@@ -4,11 +4,11 @@ import { embedMany, wrapEmbeddingModel } from 'ai';
 
 import { embeddingCacheMiddleware } from '@zukhruf/embedding-cache';
 import { SqliteEmbeddingCacheStore } from '@zukhruf/embedding-cache/sqlite';
+import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 import { transaction } from '@zukhruf/sqlite-transaction';
 import { DimensionMismatchError, UnitVector, Vector } from '@zukhruf/vectors';
 import { fromSql, toSql } from '@zukhruf/vectors/sqlite';
 
-import { collectionSchema } from './schema.ts';
 import { UnknownDocumentError } from './unknown-document-error.ts';
 import { type Neighbour, VectorSearch } from './vector-search.ts';
 import { blob } from './vector.ts';
@@ -28,14 +28,44 @@ export type CollectionOptions = {
   readonly model: Parameters<typeof wrapEmbeddingModel>[0]['model'];
 };
 
+// The table of the embedding cache that a collection embeds through.
+const CACHE_TABLE = 'embedding_cache';
+
 // The embeddings of documents, one vector for each document, in a SQLite
 // database. The collection searches its table through a VectorSearch.
 export class Collection {
+  // The documents of a collection. The host applies it before the first
+  // collection opens (docs/adr/0008). Every row derives from a document of
+  // the caller and the model, so the host applies it with rows 'replace': a
+  // stale table is made again with no rows, and the next upsert of the
+  // caller fills it again from the cache (docs/adr/0003).
+  static readonly declaration = new SqliteDeclaration([
+    `CREATE TABLE embedding_document (
+  id TEXT PRIMARY KEY,
+  -- Milliseconds since the Unix epoch.
+  published_at INTEGER NOT NULL,
+  -- A unit vector of float32 values, in the byte order of the platform.
+  vector BLOB NOT NULL
+) STRICT`,
+    `CREATE INDEX embedding_document_published_at ON embedding_document (published_at)`,
+  ]);
+
+  // The embedding cache of a collection. The host applies it with rows
+  // 'keep', so the cache keeps its vectors when the documents are made
+  // again, and an upsert calls the model only for a new text (docs/adr/0002,
+  // docs/adr/0008).
+  static readonly cacheDeclaration =
+    SqliteEmbeddingCacheStore.declaration(CACHE_TABLE);
+
   readonly #database: DatabaseSync;
   readonly #model: ReturnType<typeof wrapEmbeddingModel>;
   readonly #search: VectorSearch;
 
+  // Throws SchemaDriftError of @zukhruf/schema-drift when a table or an index
+  // is missing or stale: first for the documents, then for the cache, whose
+  // store checks cacheDeclaration when it opens. The collection runs no DDL.
   constructor(options: CollectionOptions) {
+    Collection.declaration.check(options.database);
     this.#database = options.database;
     // The cache in the same database calls the model only for a text that
     // this model did not embed before (docs/adr/0002).
@@ -44,11 +74,10 @@ export class Collection {
       middleware: embeddingCacheMiddleware({
         store: new SqliteEmbeddingCacheStore({
           database: this.#database,
-          table: 'embedding_cache',
+          table: CACHE_TABLE,
         }),
       }),
     });
-    collectionSchema.apply(this.#database, { rows: 'replace' });
     this.#search = new VectorSearch({
       database: this.#database,
       table: 'embedding_document',

@@ -43,6 +43,7 @@ export async function feed(
     (a, b) => a.publishedAt.getTime() - b.publishedAt.getTime(),
   );
   using database = open(':memory:');
+  EventDetector.declaration.apply(database, { rows: 'replace' });
   const detector = new EventDetector({ database, vectors, design });
   const adds: Add[] = [];
   for (const [day, batch] of Map.groupBy(sorted, (report) =>

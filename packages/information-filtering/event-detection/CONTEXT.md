@@ -89,3 +89,7 @@ _Avoid_: Placement, matching
 **Overlap**:
 The number of reports that a new cluster and an old event have in common. An old event id goes to the new cluster with the largest overlap.
 _Avoid_: Intersection, match
+
+**Declaration**:
+The CREATE statements of the tables and indexes of the detector, as a `SqliteDeclaration` of `@zukhruf/schema-drift`: `EventDetector.declaration`. The host applies it with rows `replace`. The detector checks it when it opens, and runs no DDL.
+_Avoid_: Migration, schema setup, install

@@ -23,12 +23,12 @@ Other changes:
 Both store float32 values as a BLOB. deepagents copied the vector into a new `Float32Array`, and sqlite-vec normalized it in SQL (`vec_normalize`). This package normalizes in JavaScript and stores the unit vector. The BLOB form (`toSql`, `fromSql`, float32 little-endian), the dot product (`dot`, backlog #4683), the unit vector (`UnitVector.normalize`) and `DimensionMismatchError` (backlog #4694) come from `@zukhruf/vectors`, so they are no longer copies here.
 Why: there is no sqlite-vec here.
 
-**`stores/sqlite/sqlite.ts` (`search`) and `stores/sqlite/ddl.sqlite.ts` (`vec_chunks`) → `collection.ts` (`Collection.nearest`) and `schema.ts`.**
+**`stores/sqlite/sqlite.ts` (`search`) and `stores/sqlite/ddl.sqlite.ts` (`vec_chunks`) → `collection.ts` (`Collection.nearest` and `Collection.declaration`).**
 deepagents searched a `vec0` virtual table of sqlite-vec with a query text, and gave the distance. This copy has a plain table, finds the neighbours of a stored document by its id, reads only the documents in the publish-date window, and gives the similarity. Equal similarities sort by id.
 Why: an exact search in a small window needs no extension ([ADR 0001](./adr/0001-search-compares-each-document-in-the-window.md)). The first consumer compares stored documents with each other, not with a query.
 Other changes:
 
-- The table is `rows: 'replace'`, as `vec_chunks` was. deepagents also deleted its sources when it replaced `vec_chunks`, so its hash check embedded again. Here the cache keeps its own table, so a replaced table is filled again from the cache.
+- The host applies the declaration with `rows: 'replace'`, as `vec_chunks` was replaced. deepagents also deleted its sources when it replaced `vec_chunks`, so its hash check embedded again. Here the cache keeps its own table, with a declaration of its own that the host applies with `rows: 'keep'`, so a replaced table is filled again from the cache ([ADR 0008](./adr/0008-the-collection-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-collection-exports.md)).
 - The collection refuses a vector whose dimension differs from the stored vectors ([ADR 0003](./adr/0003-all-vectors-of-a-collection-have-one-dimension.md)). deepagents made `vec_chunks` again for a new dimension.
 
 ## Not copied

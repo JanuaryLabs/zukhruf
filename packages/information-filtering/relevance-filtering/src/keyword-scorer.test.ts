@@ -50,6 +50,8 @@ async function stored(
   database: DatabaseSync,
   stream: readonly { id: string; degrees: number; text: string }[],
 ): Promise<{ collection: Collection; articles: Stream }> {
+  Collection.declaration.apply(database, { rows: 'replace' });
+  Collection.cacheDeclaration.apply(database, { rows: 'keep' });
   const collection = new Collection({
     database,
     model: model(new Map(stream.map(({ id, degrees }) => [id, degrees]))),
