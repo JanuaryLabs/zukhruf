@@ -18,6 +18,13 @@ export const quote = (value: string): string =>
 const supportedEndpoints = ['unix://', 'npipe://', 'ssh://'];
 
 /**
+ * OpenSSH's ServerAliveInterval (seconds) and ServerAliveCountMax of
+ * SSH_FLAGS: a connection whose server stops answering ends after
+ * `interval` × `countMax` seconds.
+ */
+export const SERVER_ALIVE = { interval: 10, countMax: 2 } as const;
+
+/**
  * The flags of an SSH connection to the engine host, of a run or of a
  * process: a host that does not answer fails the connect, and a connection
  * that stops answering ends, so no call waits forever. The user's config
@@ -28,9 +35,9 @@ export const SSH_FLAGS = [
   '-o',
   'ConnectTimeout=10',
   '-o',
-  'ServerAliveInterval=10',
+  `ServerAliveInterval=${SERVER_ALIVE.interval}`,
   '-o',
-  'ServerAliveCountMax=2',
+  `ServerAliveCountMax=${SERVER_ALIVE.countMax}`,
 ];
 
 /** What a command in the shell of the engine's host printed. */
