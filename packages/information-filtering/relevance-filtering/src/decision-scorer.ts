@@ -1,5 +1,7 @@
 import { type Experimental_DecisionModel, experimental_decide } from 'ai';
 
+import { ErrGroup } from '@zukhruf/async';
+
 import type { Scorer, Stream } from './scorer.ts';
 import { Scores, compareIds } from './scores.ts';
 
@@ -31,42 +33,21 @@ export class DecisionScorer implements Scorer {
     stream: Stream,
     { signal }: { readonly signal: AbortSignal },
   ): Promise<Scores> {
-    signal.throwIfAborted();
-    // The first failure stops the other calls, so a failed score asks the
-    // model no more. A stop of the host aborts the same signal.
-    const failed = new AbortController();
-    const abortSignal = AbortSignal.any([signal, failed.signal]);
-    // The workers share one iterator, so each article is asked once.
-    const articles = stream.entries();
-    const scored: {
-      readonly id: string;
-      readonly publishedAt: Date;
-      readonly probability: number;
-    }[] = [];
-    const ask = async () => {
-      try {
-        for (const [id, { publishedAt, text }] of articles) {
-          const { answers } = await experimental_decide({
-            model: this.#model,
-            abortSignal,
-            state: text,
-            questions: {
-              relevant: { type: 'boolean', instructions: this.#instructions },
-            },
-          });
-          scored.push({
-            id,
-            publishedAt,
-            probability: answers.relevant.probability,
-          });
-        }
-      } catch (error) {
-        failed.abort(error);
-        throw error;
-      }
-    };
-    await Promise.all(Array.from({ length: IN_FLIGHT }, ask));
-    // The answers arrive in any order; the ranking does not depend on it.
+    const scored = await ErrGroup.map(
+      stream.entries(),
+      { limit: IN_FLIGHT, signal },
+      async ([id, { publishedAt, text }], abortSignal) => {
+        const { answers } = await experimental_decide({
+          model: this.#model,
+          abortSignal,
+          state: text,
+          questions: {
+            relevant: { type: 'boolean', instructions: this.#instructions },
+          },
+        });
+        return { id, publishedAt, probability: answers.relevant.probability };
+      },
+    );
     return new Scores(
       new Map(
         scored
