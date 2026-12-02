@@ -1380,6 +1380,14 @@ test('a topK of 0 in the call gives no passages and makes no call to the embeddi
   assert.equal(model.doEmbedCalls.length, 0);
 });
 
+// The strings of a JSON array of strings.
+const strings = (value: unknown): readonly string[] => {
+  assert.ok(Array.isArray(value));
+  const elements: readonly unknown[] = value;
+  assert.ok(elements.every((element) => typeof element === 'string'));
+  return elements;
+};
+
 // A store whose `product` column holds a JSON array, or null.
 const tagged = (database: DatabaseSync) =>
   new SqlitePassageStore({
@@ -1389,7 +1397,7 @@ const tagged = (database: DatabaseSync) =>
       product:
         columns['product'] === null
           ? null
-          : (JSON.parse(String(columns['product'])) as readonly string[]),
+          : strings(JSON.parse(String(columns['product']))),
     }),
   });
 

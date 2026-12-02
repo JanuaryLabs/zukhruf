@@ -1576,7 +1576,7 @@ class MaximalMarginalRelevance implements Postprocessor<Passage> {
 }
 type ScoreScale = 'additive' | 'similarity'; // keyword scores add up; similarities do not
 interface GroupScore<in S extends ScoreScale> {
-  readonly aggregate: (score: ScoreColumn<S>, sql: GroupingSql<StoredPassage>) => Fragment; // an SQL aggregate
+  readonly aggregate: (score: ScoreColumn<S>, sql: GroupingSqlOf<never>) => Fragment; // an SQL aggregate
 }
 class MaxScore implements GroupScore<ScoreScale> {} // the best passage; the default
 class SumScore implements GroupScore<'additive'> {} // the sum; keyword retrievers only
@@ -1584,31 +1584,38 @@ type GroupKeys = { readonly field: string; readonly over?: GroupKeys }; // the f
 interface Grouping<P extends StoredPassage, in S extends ScoreScale, out K extends GroupKeys> {
   // From a hits relation ("query", "id", "score") to a heads relation
   // ("query", "id", "score", "collapse"): one row per head, unique by id.
-  readonly heads: (hits: Fragment, sql: GroupingSql<P>) => Fragment;
+  readonly heads: (hits: Fragment, sql: GroupingSql<P, S>) => Fragment;
 }
-interface GroupingSql<in out P extends StoredPassage> {
+type GroupingSql<P extends StoredPassage, S extends ScoreScale = ScoreScale> = GroupingSqlOf<FieldOf<P>, S>;
+interface GroupingSqlOf<in F extends string, out S extends ScoreScale = ScoreScale> { // the fields it reads, the scale of its scores
   sql(text: TemplateStringsArray, ...holes: readonly Fragment[]): Fragment; // a string in a hole does not compile
   bind(value: string | number | null): Fragment; // a parameter
   alias(): Fragment; // a fresh name
   query(row: Fragment): Fragment;
   id(row: Fragment): Fragment;
-  score<S extends ScoreScale>(row: Fragment): ScoreColumn<S>;
+  score(row: Fragment): ScoreColumn<S>;
   collapseOf(row: Fragment): Fragment; // the "collapse" of a heads row
-  field(row: Fragment, field: FieldOf<P>): Fragment; // a field of the row's passage
-  values(row: Fragment, field: FieldOf<P>): { readonly join: Fragment; readonly value: Fragment }; // one row per value; an array gives each element
+  field(row: Fragment, field: F): Fragment; // a field of the row's passage
+  values(row: Fragment, field: F): { readonly join: Fragment; readonly value: Fragment }; // one row per value; an array gives each element
   collect(value: Fragment, order: Fragment): Fragment; // the values of a group, as one cell
-  collapse(options: { readonly field: FieldOf<P>; readonly values: Fragment; readonly over?: Fragment }): Fragment; // the "collapse" cell
+  collapse(options: { readonly field: F; readonly values: Fragment; readonly over?: Fragment }): Fragment; // the "collapse" cell
 }
-class FieldCollapse<const O extends FieldCollapseOptions> {
+class FieldCollapse<
+  const F extends string, // its field
+  S extends ScoreScale = ScoreScale, // the scale it takes
+  Over extends GroupKeys | undefined = undefined, // the fields the heads below carry
+  B extends string = never, // the fields the grouping below reads
+> {
   constructor(
     options: {
-      readonly field: string; // a field of the passages, checked by the retriever; an array-typed field is multi-valued
+      readonly field: F; // a field of the passages, checked by the retriever; an array-typed field is multi-valued
       readonly nullPolicy?: 'collapse' | 'expand'; // 'collapse'
     } & (
-      | { readonly groupScore?: GroupScore<never> } // MaxScore when absent
+      | { readonly groupScore?: GroupScore<S> } // MaxScore when absent
       | { readonly over: Grouping } // collapses the heads of another grouping; no group score
     ),
   );
+  readonly heads: (hits: Fragment, sql: GroupingSqlOf<F | B, S>) => Fragment; // reads its field and those below
 }
 type Head<I extends ScoredPassage, K extends GroupKeys> = Rescored<I> & {
   readonly collapse: { readonly field: K['field']; readonly values: readonly GroupValue[]; readonly over?: ... }; // over only for a chain

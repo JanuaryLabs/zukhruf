@@ -24,9 +24,9 @@ const columnOf = (field: string): string =>
  * by its id. An array is a JSON array, which `json_each` takes apart (ADR
  * 0028).
  */
-export function sqliteGroupingSql<M extends Metadata>(
+export function sqliteGroupingSql<M extends Metadata, S extends ScoreScale>(
   passages: string,
-): GroupingSql<StoredPassage<M>> {
+): GroupingSql<StoredPassage<M>, S> {
   let aliases = 0;
   const sql = (
     text: TemplateStringsArray,
@@ -51,8 +51,7 @@ export function sqliteGroupingSql<M extends Metadata>(
     alias,
     query: (row) => column(row, 'query'),
     id: (row) => column(row, 'id'),
-    score: <S extends ScoreScale>(row: Fragment): ScoreColumn<S> =>
-      column(row, 'score'),
+    score: (row): ScoreColumn<S> => column(row, 'score'),
     collapseOf: (row) => column(row, 'collapse'),
     field: (row, name: FieldOf<StoredPassage<M>>) => field(row, name),
     values: (row, name: FieldOf<StoredPassage<M>>) => {
@@ -100,8 +99,7 @@ export function render(value: Fragment): {
       parameters.push(part.value);
     } else {
       text += part.native;
-      // The package wrote these values for SQLite.
-      parameters.push(...(part.parameters as readonly SQLInputValue[]));
+      parameters.push(...part.parameters);
     }
   }
   return { text, parameters };

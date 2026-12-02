@@ -35,7 +35,7 @@ const engineBm25 = (database: DatabaseSync, match: string) =>
       `SELECT p.id, bm25(docs_passages_fts) AS bm25 FROM docs_passages_fts JOIN docs_passages p ON p.rowid = docs_passages_fts.rowid WHERE docs_passages_fts MATCH ?`,
     )
     .all(match)
-    .map(({ id, bm25 }) => [id, -Number(bm25)]);
+    .map(({ id, bm25 }): [string, number] => [String(id), -Number(bm25)]);
 
 test('the passages come best first with -bm25() as the score, so a better match has a higher score, and a tie goes to the smaller id', async () => {
   // Arrange
@@ -68,8 +68,7 @@ test('the passages come best first with -bm25() as the score, so a better match 
   assert.deepEqual(
     results.map(({ passage, score }) => [passage.id, score]),
     engineBm25(database, 'rotate key').toSorted(
-      ([a, x], [b, y]) =>
-        Number(y) - Number(x) || String(a).localeCompare(String(b)),
+      ([a, x], [b, y]) => y - x || a.localeCompare(b),
     ),
   );
   assert.ok(results.every(({ score }) => (score ?? 0) > 0));
@@ -949,7 +948,7 @@ test('under a FieldCollapse on source, topK counts sources, not passages: where 
 
   // Assert
   assert.deepEqual(ids(passages), ['a1', 'a2', 'a3']);
-  const scores = new Map(engineBm25(database, 'rotate') as [string, number][]);
+  const scores = new Map(engineBm25(database, 'rotate'));
   assert.deepEqual(
     heads.map(({ passage, score, collapse }) => [passage.id, score, collapse]),
     [
@@ -996,7 +995,7 @@ test('a SumScore ranks a source by the sum of the scores of its passages, so man
   const summed = (await bySum.retrieve('rotate')).passages;
 
   // Assert
-  const scores = new Map(engineBm25(database, 'rotate') as [string, number][]);
+  const scores = new Map(engineBm25(database, 'rotate'));
   const score = (id: string) => scores.get(id) ?? Number.NaN;
   assert.deepEqual(ids(best), ['m1', 's1']);
   assert.deepEqual(
@@ -1039,7 +1038,7 @@ test('a FieldCollapse over another collapses the heads of the level below by the
   const heads = (await retriever.retrieve('rotate')).passages;
 
   // Assert
-  const scores = new Map(engineBm25(database, 'rotate') as [string, number][]);
+  const scores = new Map(engineBm25(database, 'rotate'));
   const score = (id: string) => scores.get(id) ?? Number.NaN;
   assert.ok(score('s1a') + score('s1b') > score('s2a'));
   assert.deepEqual(
@@ -1154,7 +1153,7 @@ test('a passage that heads several groups of a multi-valued field carries their 
   const heads = (await retriever.retrieve('rotate')).passages;
 
   // Assert
-  const scores = new Map(engineBm25(database, 'rotate') as [string, number][]);
+  const scores = new Map(engineBm25(database, 'rotate'));
   assert.deepEqual(
     heads.map(({ passage, collapse }) => [passage.id, collapse]),
     [['h1', { field: 'metadata.product', values: ['z', 'a'] }]],
