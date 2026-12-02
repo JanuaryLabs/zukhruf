@@ -819,10 +819,11 @@ const windowed = new EmbeddingRerankRetriever({
   model: embeddingModel,
   rankWindowSize: 4, // the reranker asks for 4 and gives the topK of the call
 });
-// A host screen, such as one that drops a retracted article, goes in an outer
-// PostprocessingRetriever with no window: it runs on the topK passages only.
+// A host screen, such as one that drops a retracted article, goes in a
+// composite with a window: it runs on the 4 reranked passages, before the cut.
 const screened = new PostprocessingRetriever({
   retriever: windowed,
+  rankWindowSize: 4,
   postprocessors: [
     {
       postprocess: async (passages) =>
@@ -845,10 +846,10 @@ Output:
 ```
 narrow [ 'web-2 0.816', 'web-1 0.000' ]
 windowed [ 'web-4 0.873', 'web-2 0.816' ]
-screened [ 'web-4 0.873' ]
+screened [ 'web-4 0.873', 'web-3 0.667' ]
 ```
 
-`narrow` gets web-1 and web-2 from the search and can only reorder them. `windowed` gets all four, and web-4, the best, is the fourth in the search's order. `screened` drops web-2 after the cut, so the call gives one passage: a screen in the same composite as the window would run on all four and could give web-3 in its place. A window smaller than the `topK` of the call is a `RangeError` before the retriever or the model is called, as Elasticsearch refuses a `rank_window_size` smaller than `size`, and a `rankWindowSize` that is not a positive integer is a `RangeError` when the composite is made. Over a `FusionRetriever`, a composite's window is the fusion's `topK`, so the fusion's own `rankWindowSize` must be at least that window. A `PostprocessingRetriever` with a `rankWindowSize` takes at least one postprocessor: `postprocessors: []` with a window does not compile. `MaximalMarginalRelevance` in a window picks from all of it. `topN` is not needed in a window, and a `topN` below `topK` gives fewer passages, as Cohere's `top_n` does.
+`narrow` gets web-1 and web-2 from the search and can only reorder them. `windowed` gets all four, and web-4, the best, is the fourth in the search's order. `screened` drops web-2 from the four, so web-3 takes its place. The same screen in an outer `PostprocessingRetriever` with no window runs on the two passages after the cut, and the call rejects with `RankWindowTooSmallError { topK: 2, rankWindowSize: 2, kept: 1 }`, since more passages lie past that window ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)). A screen on a stored field goes in the `filter` of the retriever instead ([ADR 0009](./docs/adr/0009-a-filter-has-the-shape-of-haystacks-filters.md)). A window smaller than the `topK` of the call is a `RangeError` before the retriever or the model is called, as Elasticsearch refuses a `rank_window_size` smaller than `size`, and a `rankWindowSize` that is not a positive integer is a `RangeError` when the composite is made. Over a `FusionRetriever`, a composite's window is the fusion's `topK`, so the fusion's own `rankWindowSize` must be at least that window. A `PostprocessingRetriever` with a `rankWindowSize` takes at least one postprocessor: `postprocessors: []` with a window does not compile. `MaximalMarginalRelevance` in a window picks from all of it. `topN` is not needed in a window, and a `topN` below `topK` gives fewer passages, as Cohere's `top_n` does.
 
 ## Keep the fields of a host's item
 
