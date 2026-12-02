@@ -3,7 +3,7 @@ import type { Rule } from 'eslint';
 
 import { ruleOf } from '../authoring/rule-module.ts';
 import { inIsland } from '../island/island-scope.ts';
-import { withInstalledAliasVersions } from '../nx-policy/installed-alias-versions.ts';
+import { withInstalledVersions } from '../nx-policy/installed-versions.ts';
 import { isRecord, stringsAt } from '../unknown-values.ts';
 import {
   cachedProjectGraph,
@@ -18,7 +18,7 @@ import {
 } from './manifest-policy.ts';
 import { ProjectBuild } from './project-build.ts';
 
-const nxDependencyChecks = withInstalledAliasVersions(
+const nxDependencyChecks = withInstalledVersions(
   ruleOf(nx, 'dependency-checks'),
 );
 

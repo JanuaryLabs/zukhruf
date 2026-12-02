@@ -14,7 +14,7 @@ import {
   TYPESCRIPT,
 } from '../files.ts';
 import { dependencyPolicy } from '../nx-policy/dependency-policy.ts';
-import { withInstalledAliasVersions } from '../nx-policy/installed-alias-versions.ts';
+import { withInstalledVersions } from '../nx-policy/installed-versions.ts';
 import { inIsland, inLibrary } from './island-scope.ts';
 import jsdomVirtualConsole from './jsdom-virtual-console.ts';
 import noAmbientTime from './no-ambient-time.ts';
@@ -32,7 +32,7 @@ const rules = {
     inIsland,
   ),
   'dependency-checks': scopedRule(
-    withInstalledAliasVersions(ruleOf(nx, 'dependency-checks')),
+    withInstalledVersions(ruleOf(nx, 'dependency-checks')),
     inIsland,
   ),
   'no-process-env': scopedRule(noProcessEnv, inLibrary),

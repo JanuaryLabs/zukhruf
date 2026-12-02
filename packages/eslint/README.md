@@ -294,6 +294,16 @@ The rule decides each manifest's options itself, so your options add to the shar
 
 The workspace root is the nearest folder with an `nx.json`, a `pnpm-workspace.yaml`, or a `package.json` that declares `workspaces`. A `package.json` outside any workspace is a root itself. The rule runs on each `package.json` that ESLint lints, so the root's clause runs only where the root `package.json` is linted.
 
+### The installed version of a dependency
+
+`island/dependency-checks` and `manifest/dependency-checks` check that each range in `dependencies`, `peerDependencies` and `optionalDependencies` holds the installed version. The installed version is the version in the `package.json` that Node finds for the package from the linted manifest (`module.findPackageJSON`). Nx's own version check is off, because Nx reads the version from its project graph, and the graph reads only the root `package-lock.json` ([ADR 0015](./docs/adr/0015-the-version-check-reads-the-version-node-loads.md)). So the rule also gets these right:
+
+- a project outside the root `workspaces` with its own lockfile and `node_modules`, such as a plugin's script folder;
+- a package that npm nests under one workspace package instead of hoisting it;
+- an `npm:` alias, whose version in the graph is the alias.
+
+The fix writes the installed version. The rule does not check a range that is not a semver range (`file:`, `workspace:`, `catalog:`, an `npm:` alias, a dist-tag), a package that is not installed, or a package in `ignoredDependencies`. `checkVersionMismatches: false` turns the check off.
+
 ## React
 
 `@zukhruf/eslint/react` gives the configs that the React community maintains. The package adds no rule of its own to them and changes no severity; it sets the options of one rule, below. Use it in the `eslint.config.mjs` of a React project. Put it first, and then the root config, as before:
