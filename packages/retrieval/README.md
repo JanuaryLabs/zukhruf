@@ -1653,14 +1653,15 @@ class PostgresKeywordIndex<M extends Metadata = Metadata> {
     readonly configuration?: string; // 'english'
   });
 }
+type PostgresHits =
+  | { readonly sql: string; readonly parameters: readonly unknown[] } // columns "id" and "score"; not ordered, cut or filtered
+  | 'none'; // no row can match, so no statement runs
 interface PostgresMatch<M extends Metadata> {
   readonly index: PostgresKeywordIndex<M>; // the index it searches; a match of another engine does not fit
-  retrieve(
+  hits(
     query: KeywordQuery,
-    options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): Promise<
-    RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>
-  >; // best first
+    options: Omit<RetrieveOptions<StoredPassage<M>>, 'topK'>, // DropMostFrequent counts under the filter
+  ): Promise<PostgresHits>; // the retriever filters, orders and cuts them
 }
 // no OR on Postgres
 class AllWords<M extends Metadata = Metadata> implements PostgresMatch<M> {

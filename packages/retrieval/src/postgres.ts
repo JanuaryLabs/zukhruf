@@ -4,6 +4,7 @@ export { PostgresKeywordIndex } from './postgres/postgres-keyword-index.ts';
 export {
   AllWords,
   DropMostFrequent,
+  type PostgresHits,
   type PostgresMatch,
 } from './postgres/postgres-match.ts';
 export { PostgresPassageStore } from './postgres/postgres-passage-store.ts';
