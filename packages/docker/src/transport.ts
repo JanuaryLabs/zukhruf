@@ -29,9 +29,10 @@ export interface Connection extends Duplex {
 /** How a transport reaches its engine. */
 export interface Dialer {
   /**
-   * Opens one connection: at once, as net.connect() gives a socket that
-   * connects after, or when it opened, as an SSH channel. A socket's failure
-   * comes as its 'error'; a channel's as the rejection.
+   * Opens one connection: at once, as a named pipe's net.connect() gives a
+   * socket that connects after, or when it opened, as a Unix socket that
+   * connected or an SSH channel. A named pipe's failure comes as its 'error';
+   * a Unix socket's or a channel's as the rejection.
    */
   dial(): Connection | Promise<Connection>;
   /** Ends the input of a hijacked connection, and keeps its output open. */
