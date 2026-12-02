@@ -203,8 +203,37 @@ async function engineDataMib(): Promise<number> {
   return Math.max(512, Math.floor(MemTotal / 8 / 2 ** 20));
 }
 
-test('a dedicated server whose tmpFs sizes its data directory gets that disk, a quarter of it as max_wal_size, and 1 GiB more memory', async () => {
+/** The max_connections of a server on the engine of this run: an eighth of its memory over 8 MiB, at least 100. */
+async function engineConnections(): Promise<number> {
+  const { MemTotal = 0 } = await (await docker.client()).info();
+  return Math.max(100, Math.floor(MemTotal / 8 / (8 * 2 ** 20)));
+}
+
+/** The max_connections of the server of `server`. */
+async function maxConnections(server: PostgresDatabase): Promise<number> {
+  const { rows } = await server.pool().query('SHOW max_connections');
+  return Number(rows[0].max_connections);
+}
+
+test("a shared server takes an eighth of the engine's memory over 8 MiB as max_connections, at least 100, and 8 MiB more memory for each", async () => {
   // Arrange
+  const connections = await engineConnections();
+  const mebibytes = await engineDataMib();
+
+  // Act
+  await using database = await postgres.database();
+
+  // Assert
+  assert.equal(await maxConnections(database), connections);
+  assert.equal(
+    await memoryLimit(database),
+    1024 ** 3 + mebibytes * 2 ** 20 + connections * 8 * 2 ** 20,
+  );
+});
+
+test('a dedicated server whose tmpFs sizes its data directory gets that disk, a quarter of it as max_wal_size, and 1 GiB more memory beside its connections', async () => {
+  // Arrange
+  const connections = await engineConnections();
   const sized = new Postgres({
     environment: process.env,
     tmpFs: { '/var/lib/postgresql': 'rw,size=1g' },
@@ -216,12 +245,16 @@ test('a dedicated server whose tmpFs sizes its data directory gets that disk, a 
   // Assert
   assert.equal(await diskKib(server, '/var/lib/postgresql'), 1024 ** 2);
   assert.equal(await maxWalSize(server), '256MB');
-  assert.equal(await memoryLimit(server), 2 * 1024 ** 3);
+  assert.equal(
+    await memoryLimit(server),
+    2 * 1024 ** 3 + connections * 8 * 2 ** 20,
+  );
 });
 
-test("a dedicated server without tmpFs gets an eighth of the engine's memory as its data directory, a quarter of that as max_wal_size, and 1 GiB more memory", async () => {
+test("a dedicated server without tmpFs gets an eighth of the engine's memory as its data directory, a quarter of that as max_wal_size, and 1 GiB more memory beside its connections", async () => {
   // Arrange
   const mebibytes = await engineDataMib();
+  const connections = await engineConnections();
 
   // Act
   await using server = await postgres.start();
@@ -229,11 +262,15 @@ test("a dedicated server without tmpFs gets an eighth of the engine's memory as 
   // Assert
   assert.equal(await diskKib(server, '/var/lib/postgresql'), mebibytes * 1024);
   assert.equal(await maxWalSize(server), `${Math.floor(mebibytes / 4)}MB`);
-  assert.equal(await memoryLimit(server), 1024 ** 3 + mebibytes * 2 ** 20);
+  assert.equal(
+    await memoryLimit(server),
+    1024 ** 3 + mebibytes * 2 ** 20 + connections * 8 * 2 ** 20,
+  );
 });
 
-test("a data directory mount with no size=, or size=0, keeps Postgres's default max_wal_size and the testbed's 1 GiB of memory", async () => {
+test("a data directory mount with no size=, or size=0, keeps Postgres's default max_wal_size and the testbed's 1 GiB of memory beside its connections", async () => {
   // Arrange
+  const connections = await engineConnections();
   const unsized = new Postgres({
     environment: process.env,
     tmpFs: { '/var/lib/postgresql': 'rw' },
@@ -251,12 +288,16 @@ test("a data directory mount with no size=, or size=0, keeps Postgres's default 
   assert.notEqual(await diskKib(server, '/var/lib/postgresql'), 512 * 1024);
   assert.equal(await maxWalSize(server), '1GB');
   assert.equal(await maxWalSize(other), '1GB');
-  assert.equal(await memoryLimit(server), 1024 ** 3);
-  assert.equal(await memoryLimit(other), 1024 ** 3);
+  assert.equal(
+    await memoryLimit(server),
+    1024 ** 3 + connections * 8 * 2 ** 20,
+  );
+  assert.equal(await memoryLimit(other), 1024 ** 3 + connections * 8 * 2 ** 20);
 });
 
 test('the last size= of the data directory mount counts, with its suffix in either case', async () => {
   // Arrange: a tmpfs reserves no memory, so a 1 TiB limit is only a limit.
+  const connections = await engineConnections();
   const sized = new Postgres({
     environment: process.env,
     tmpFs: { '/var/lib/postgresql': 'rw,size=64m,size=1T' },
@@ -268,7 +309,10 @@ test('the last size= of the data directory mount counts, with its suffix in eith
   // Assert
   assert.equal(await diskKib(server, '/var/lib/postgresql'), 1024 ** 3);
   assert.equal(await maxWalSize(server), '256GB');
-  assert.equal(await memoryLimit(server), 1024 ** 3 + 1024 ** 4);
+  assert.equal(
+    await memoryLimit(server),
+    1024 ** 3 + 1024 ** 4 + connections * 8 * 2 ** 20,
+  );
 });
 
 test("a tmpFs mount at another path adds that mount and keeps the data directory's", async () => {

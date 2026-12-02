@@ -7,9 +7,11 @@ import { Latency, Proxy } from '@zukhruf/chaos';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 
 import { waitFor } from '../async/wait-for.ts';
+import { DockerTestbed } from '../docker/index.ts';
 import { SqlServer, type SqlServerDatabase } from './sqlserver.ts';
 
 const sqlServer = new SqlServer({ environment: process.env });
+const docker = new DockerTestbed({ environment: process.env });
 
 /** A tedious connection of a pool, as tarn gives it. */
 type PoolConnection = Parameters<sql.ConnectionPool['pool']['release']>[0];
@@ -46,6 +48,44 @@ const busy = (pool: sql.ConnectionPool, count: number) =>
       pool.request().query("WAITFOR DELAY '00:00:00.200'"),
     ),
   );
+
+test("a shared server keeps the default workers of the engine's CPUs, with 1024 MB and 4 MiB for each worker as its memory limit, and 1 GiB of headroom and its 2 GiB disk beside it in its container", async () => {
+  // Arrange: Microsoft's default for 64 bits, which a limit of 2048 MB or less halves.
+  const { NCPU = 0 } = await (await docker.client()).info();
+  const workers = NCPU <= 4 ? 512 : 512 + (NCPU - 4) * (NCPU <= 64 ? 16 : 32);
+  const limitMb = 1024 + workers * 4;
+
+  // Act
+  await using database = await sqlServer.database();
+
+  // Assert
+  const pool = await database.pool();
+  const { recordset } = await pool
+    .request()
+    .query<{ workers: number; memory: number }>(
+      'SELECT max_workers_count AS workers, CAST(physical_memory_kb / 1024 AS int) AS memory FROM sys.dm_os_sys_info',
+    );
+  const container = await (
+    await docker.client()
+  ).containers.find(database.containerId);
+  assert.ok(container, 'The shared server must have a container');
+  const { stdout } = await container.exec({
+    Cmd: ['df', '-kP', '/var/opt/mssql'],
+  });
+  assert.deepEqual(
+    {
+      ...recordset[0],
+      diskKib: Number(stdout.trim().split('\n').at(-1)?.split(/\s+/)[1]),
+      container: (await container.inspect())?.HostConfig?.Memory,
+    },
+    {
+      workers,
+      memory: limitMb,
+      diskKib: 2 * 1024 ** 2,
+      container: limitMb * 2 ** 20 + 1024 ** 3 + 2 * 1024 ** 3,
+    },
+  );
+});
 
 test('the disposal of a SQL Server database closes every connection of its pools before the drop, so no connection gets the error of the drop', async () => {
   // Arrange: four idle connections of a pool that reaches the server through a proxy that forwards their goodbye 1 s late.
