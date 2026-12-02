@@ -151,7 +151,7 @@ export class ErrGroup {
     this.#own.abort();
   }
 
-  /** Holds a place and counts the work in flight, or rejects with the group's reason after the abort. */
+  /** Holds a place and counts the work in flight; an abort while it waits for the place rejects with the group's reason, and `#start` checks an abort that comes after. */
   async #reserve(): Promise<DisposableStack> {
     using pending = new DisposableStack();
     pending.use(this.#admission.issue());
