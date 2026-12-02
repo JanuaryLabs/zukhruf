@@ -5,7 +5,11 @@ import mssql from 'mssql';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { ApproximateSearchUnavailableError, type Metadata } from '../index.ts';
+import {
+  ApproximateSearchUnavailableError,
+  FieldCollapse,
+  type Metadata,
+} from '../index.ts';
 import {
   ApproximateSearch,
   ExactSearch,
@@ -140,8 +144,8 @@ function searches(
   pool: mssql.ConnectionPool,
   schema: string,
 ): {
-  readonly approximate: SqlServerVectorSearch<Metadata>;
-  readonly exact: SqlServerVectorSearch<Metadata>;
+  readonly approximate: ApproximateSearch<Metadata>;
+  readonly exact: ExactSearch<Metadata>;
 } {
   const vectors = new SqlServerPassageVectors({
     store: new SqlServerPassageStore({
@@ -357,4 +361,246 @@ test('an error of the engine other than the missing approximate search reaches t
     assert.equal(error.number, 208);
     return true;
   });
+});
+
+// A row of `[100, n, 0, …]` for n from 1: each nearer to the query `axis`
+// than the next, and all nearer than every passage of the corpus.
+const axis = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const stacked = (n: number): number[] => [100, n, ...axis.slice(2)];
+
+test('under ApproximateSearch, a FieldCollapse walks the index for the passages of years it has not headed, so topK counts heads of distinct years when the nearest passages are of one year, and they are the heads of ExactSearch', async () => {
+  // Arrange: 16 passages of 1990, more than 5 searches of 3 read, then 4 of
+  // 1991 and 4 of 1992, stacked, so a walk that did not pass by a year it
+  // has headed would head 1990 alone.
+  await using connection = await azure();
+  await using data = await corpus(connection.pool);
+  for (let n = 1; n <= 24; n++) {
+    await insert(connection.pool, data.schema, {
+      id: `n${String(n).padStart(2, '0')}`,
+      vector: stacked(n),
+      year: n <= 16 ? 1990 : 1991 + Math.floor((n - 17) / 4),
+    });
+  }
+  const { approximate, exact } = searches(connection.pool, data.schema);
+  const model = embeddingModel({ axis });
+  const grouping = new FieldCollapse({ field: 'metadata.year' });
+
+  // Act
+  const heads = (
+    await new SqlServerEmbeddingRetriever({
+      search: approximate,
+      model,
+      grouping,
+    }).retrieve('axis', { topK: 3 })
+  ).passages;
+  const expected = (
+    await new SqlServerEmbeddingRetriever({
+      search: exact,
+      model,
+      grouping,
+    }).retrieve('axis', { topK: 3 })
+  ).passages;
+
+  // Assert
+  assert.deepEqual(
+    heads.map(({ passage, collapse }) => [passage.id, collapse.values]),
+    [
+      ['n01', [1990]],
+      ['n17', [1991]],
+      ['n21', [1992]],
+    ],
+  );
+  assert.deepEqual(
+    heads.map(({ passage, score, collapse }) => [passage.id, score, collapse]),
+    expected.map(({ passage, score, collapse }) => [
+      passage.id,
+      score,
+      collapse,
+    ]),
+  );
+});
+
+test('under ApproximateSearch, the walk ends after 5 searches of the index, as Qdrant ends its group search, so a FieldCollapse gives fewer heads than exist, with no error, where each search finds one year', async () => {
+  // Arrange: 6 years of 6 passages, stacked, so each search of topK 6
+  // passages finds the passages of one year.
+  await using connection = await azure();
+  await using data = await corpus(connection.pool);
+  for (let n = 1; n <= 36; n++) {
+    await insert(connection.pool, data.schema, {
+      id: `n${String(n).padStart(2, '0')}`,
+      vector: stacked(n),
+      year: 1980 + Math.floor((n - 1) / 6),
+    });
+  }
+  const { approximate, exact } = searches(connection.pool, data.schema);
+  const model = embeddingModel({ axis });
+  const grouping = new FieldCollapse({ field: 'metadata.year' });
+
+  // Act
+  const heads = (
+    await new SqlServerEmbeddingRetriever({
+      search: approximate,
+      model,
+      grouping,
+    }).retrieve('axis', { topK: 6 })
+  ).passages;
+  const expected = (
+    await new SqlServerEmbeddingRetriever({
+      search: exact,
+      model,
+      grouping,
+    }).retrieve('axis', { topK: 6 })
+  ).passages;
+
+  // Assert
+  assert.deepEqual(
+    heads.map(({ passage }) => passage.id),
+    ['n01', 'n07', 'n13', 'n19', 'n25'],
+  );
+  assert.deepEqual(
+    expected.map(({ passage }) => passage.id),
+    ['n01', 'n07', 'n13', 'n19', 'n25', 'n31'],
+  );
+});
+
+void test.each(
+  [
+    {
+      nullPolicy: 'collapse' as const,
+      expected: [
+        ['x1', [1990]],
+        ['n01', [null]],
+        ['t', [2100]],
+      ],
+    },
+    {
+      nullPolicy: 'expand' as const,
+      expected: [
+        ['x1', [1990]],
+        ['n01', [null]],
+        ['n02', [null]],
+      ],
+    },
+  ],
+  ({ nullPolicy, expected }) =>
+    test(`under ApproximateSearch, the passages without a value are one group under the null policy 'collapse', which the walk heads once and passes by, and each their own group under 'expand', which the walk reads on (ADR 0025): here ${nullPolicy}`, async () => {
+      // Arrange: x1 and x2 are of 1990; 13 passages without a year come
+      // behind them and before t. The first search of 3 finds x1, x2 and n01;
+      // under 'collapse' a walk that read the null group again would spend
+      // its other 4 searches of 3 on n02 to n13, and under 'expand' a walk
+      // that passed the nulls by would reach t. The year column takes a
+      // null: platform setup, as elt copies a nullable column.
+      await using connection = await azure();
+      await using data = await corpus(connection.pool);
+      await connection.pool
+        .request()
+        .batch(
+          `ALTER TABLE [${data.schema}].docs_passages ALTER COLUMN year INT NULL`,
+        );
+      const ids = [
+        'x1',
+        'x2',
+        ...Array.from(
+          { length: 13 },
+          (_, i) => `n${String(i + 1).padStart(2, '0')}`,
+        ),
+        't',
+      ];
+      for (const [i, id] of ids.entries()) {
+        await insert(connection.pool, data.schema, {
+          id,
+          vector: stacked(i + 1),
+          year: id === 't' ? 2100 : 1990,
+        });
+      }
+      await connection.pool
+        .request()
+        .batch(
+          `UPDATE [${data.schema}].docs_passages SET year = NULL WHERE id LIKE N'n%'`,
+        );
+      const { approximate } = searches(connection.pool, data.schema);
+
+      // Act
+      const heads = (
+        await new SqlServerEmbeddingRetriever({
+          search: approximate,
+          model: embeddingModel({ axis }),
+          grouping: new FieldCollapse({ field: 'metadata.year', nullPolicy }),
+        }).retrieve('axis', { topK: 3 })
+      ).passages;
+
+      // Assert
+      assert.deepEqual(
+        heads.map(({ passage, collapse }) => [passage.id, collapse.values]),
+        expected,
+      );
+    }),
+);
+
+test('under ApproximateSearch, a FieldCollapse on a json array walks on to a passage while one of its values is not headed, and a passage that heads several values is one head, as ExactSearch gives', async () => {
+  // Arrange: x, z and z2 are in a, and the first search of 3 passages finds
+  // them; y is in a behind them and heads b; w is in b behind y; v heads c
+  // and d. The tags column is a json array, as elt copies an array column:
+  // platform setup.
+  await using connection = await azure();
+  await using data = await corpus(connection.pool);
+  const rows = [
+    ['x', 1, '["a"]'],
+    ['z', 2, '["a"]'],
+    ['z2', 3, '["a"]'],
+    ['y', 4, '["a","b"]'],
+    ['w', 5, '["b"]'],
+    ['v', 6, '["c","d"]'],
+  ] as const;
+  for (const [id, n] of rows)
+    await insert(connection.pool, data.schema, { id, vector: stacked(n) });
+  await connection.pool
+    .request()
+    .batch(`ALTER TABLE [${data.schema}].docs_passages ADD tags JSON NULL`);
+  for (const [id, , tags] of rows) {
+    await connection.pool
+      .request()
+      .input('id', id)
+      .input('tags', tags)
+      .query(
+        `UPDATE [${data.schema}].docs_passages SET tags = CAST(@tags AS JSON) WHERE id = @id`,
+      );
+  }
+  const { approximate, exact } = searches(connection.pool, data.schema);
+  const model = embeddingModel({ axis });
+  const grouping = new FieldCollapse({ field: 'metadata.tags' });
+
+  // Act
+  const heads = (
+    await new SqlServerEmbeddingRetriever({
+      search: approximate,
+      model,
+      grouping,
+    }).retrieve('axis', { topK: 3 })
+  ).passages;
+  const expected = (
+    await new SqlServerEmbeddingRetriever({
+      search: exact,
+      model,
+      grouping,
+    }).retrieve('axis', { topK: 3 })
+  ).passages;
+
+  // Assert
+  assert.deepEqual(
+    heads.map(({ passage, collapse }) => [passage.id, collapse.values]),
+    [
+      ['x', ['a']],
+      ['y', ['b']],
+      ['v', ['c', 'd']],
+    ],
+  );
+  assert.deepEqual(
+    heads.map(({ passage, score, collapse }) => [passage.id, score, collapse]),
+    expected.map(({ passage, score, collapse }) => [
+      passage.id,
+      score,
+      collapse,
+    ]),
+  );
 });

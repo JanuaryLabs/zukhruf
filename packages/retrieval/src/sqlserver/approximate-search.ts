@@ -3,6 +3,8 @@ import { fromSql, sqlType, toSql } from '@zukhruf/vectors/sqlserver';
 
 import { ApproximateSearchUnavailableError } from '../approximate-search-unavailable-error.ts';
 import type { CheckedRetrieveOptions } from '../count.ts';
+import { type WalkHit, unheaded, walkGroups } from '../group-walk.ts';
+import type { ApproximateGrouping, GroupKeys, Head } from '../grouping.ts';
 import {
   type ModelIdentity,
   describe,
@@ -14,6 +16,7 @@ import { where } from '../sql/where.ts';
 import { binary } from './binary.ts';
 import { bind } from './bind.ts';
 import { dialect } from './dialect.ts';
+import { native, render, sqlServerGroupingSql } from './grouping-sql.ts';
 import { passage, passageJson } from './passage-row.ts';
 import {
   type PassageVectorsRelation,
@@ -51,19 +54,22 @@ function refusesApproximate(error: unknown): boolean {
  * `topK` pass the filter (ADR 0026). Azure SQL Database, SQL database in
  * Microsoft Fabric and Azure SQL Managed Instance on the Always-up-to-date
  * policy have that index; on another engine the search rejects with
- * `ApproximateSearchUnavailableError`. It takes no grouping: the walk gives
- * the nearest vectors, not every hit, so a retriever over it does not compile
- * with one (ADR 0028).
+ * `ApproximateSearchUnavailableError`. Under a grouping it runs Qdrant's
+ * best-effort group search, the exclude-seen walk: each step walks the index
+ * for the nearest passages of groups it has not headed, so it may miss a
+ * group of the exact search, with no error (ADR 0028). It takes one
+ * `FieldCollapse` of `MaxScore` (`ApproximateGrouping`); a chain, a sum, an
+ * `InnerHits` or a host grouping does not compile with it.
  */
 export class ApproximateSearch<
   M extends Metadata = Metadata,
-> implements SqlServerVectorSearch<M> {
+> implements SqlServerVectorSearch<M, ApproximateGrouping<M>> {
   readonly #relation: PassageVectorsRelation<M>;
 
   readonly vectors: SqlServerPassageVectors<M>;
 
-  /** A type only, never set: it runs no grouping. */
-  declare readonly groupings?: (grouping: never) => void;
+  /** A type only, never set: it runs one collapse of the nearest passage. */
+  declare readonly groupings?: (grouping: ApproximateGrouping<M>) => void;
 
   constructor(vectors: SqlServerPassageVectors<M>) {
     this.vectors = vectors;
@@ -97,6 +103,27 @@ export class ApproximateSearch<
    * `VECTOR_SEARCH` gives no NULL vector.
    */
   async search(
+    vectors: readonly (readonly number[])[],
+    identity: ModelIdentity,
+    options: CheckedRetrieveOptions<StoredPassage<M>>,
+    grouping: ApproximateGrouping<M> | undefined,
+  ): Promise<
+    (
+      | ScoredPassage<StoredPassage<M>>
+      | Head<ScoredPassage<StoredPassage<M>>, GroupKeys>
+    )[][]
+  > {
+    if (grouping === undefined) return this.#search(vectors, identity, options);
+    const found = await walkGroups({
+      queries: vectors,
+      topK: options.topK,
+      step: (vector, seen) =>
+        this.#step(vector, seen, identity, options, grouping),
+    });
+    return this.#heads(found, identity, options, grouping);
+  }
+
+  async #search(
     vectors: readonly (readonly number[])[],
     identity: ModelIdentity,
     options: CheckedRetrieveOptions<StoredPassage<M>>,
@@ -153,5 +180,153 @@ export class ApproximateSearch<
           }
         : {}),
     }));
+  }
+
+  /**
+   * One step of the walk for the query `vector`: the `topK` nearest passages
+   * of its identity that pass the filter, are not in `found`, and have a
+   * group value that no passage of `found` has, with the number of heads of
+   * `found` and them together, which the grouping counts. The passages of the
+   * step go into a temporary table: SQL Server reads a `WITH` each time a
+   * statement names it, and the count names them more than once.
+   */
+  async #step(
+    vector: readonly number[],
+    found: readonly WalkHit[],
+    identity: ModelIdentity,
+    options: CheckedRetrieveOptions<StoredPassage<M>>,
+    grouping: ApproximateGrouping<M>,
+  ): Promise<{ readonly hits: readonly WalkHit[]; readonly heads: number }> {
+    const { session, passages, vectors: stored } = this.#relation;
+    const parameters: Record<string, unknown> = {};
+    const query = bind(parameters, toSql(Vector.from(vector)));
+    const model = bind(parameters, describe(identity));
+    const filter = where(dialect, options.filter, parameters);
+    const seen = bind(parameters, JSON.stringify(found));
+    const topK = bind(parameters, options.topK);
+    // A CAST target cannot be a parameter; sqlType checks the dimensions.
+    const type = sqlType(Vector, identity.dimensions);
+    const sql = sqlServerGroupingSql<M, 'similarity'>(passages);
+    const known = sql.sql`
+        SELECT 0 AS [query], p.[id] AS [id], f.[score] AS [score]
+        FROM OPENJSON(${native(seen)}) WITH ([id] NVARCHAR(MAX), [score] FLOAT) f
+        JOIN ${native(passages)} p ON p.[id] = f.[id] ${native(binary)}`;
+    const [k, w] = [sql.alias(), sql.alias()];
+    const walk = render(
+      sql.sql`
+        SELECT TOP (${native(topK)}) WITH APPROXIMATE
+          p.[id] AS [id], 1 - s.[distance] AS [score]
+        INTO #walked
+        FROM VECTOR_SEARCH(TABLE = ${native(stored)} AS v, COLUMN = [vector], SIMILAR_TO = @query, METRIC = 'cosine') AS s
+        JOIN ${native(passages)} p ON p.[id] = v.[id] ${native(binary)}
+        WHERE v.[model] = ${native(model)} ${native(binary)} AND ${native(filter)}
+          AND p.[id] NOT IN (SELECT ${k}.[id] FROM (${known}) ${k})
+          AND ${unheaded(grouping, native('p'), known, sql)}
+        ORDER BY s.[distance]`,
+      parameters,
+    );
+    const count = render(
+      sql.sql`
+        SELECT ${w}.[id], ${w}.[score], (SELECT count(*) FROM (${grouping.heads(sql.sql`${known} UNION ALL SELECT 0, ${w}.[id], ${w}.[score] FROM #walked ${w}`, sql)}) h) AS [heads]
+        FROM #walked ${w}`,
+      parameters,
+    );
+    let rows: readonly Record<string, unknown>[];
+    try {
+      rows = await session.query(
+        `
+        DECLARE @query ${type} = CAST(${query} AS ${type});
+        DROP TABLE IF EXISTS #walked;
+        ${walk};
+        ${count};
+        DROP TABLE #walked;`,
+        parameters,
+        options.signal === undefined ? {} : { signal: options.signal },
+      );
+    } catch (error) {
+      if (refusesApproximate(error))
+        throw new ApproximateSearchUnavailableError({ cause: error });
+      throw error;
+    }
+    return {
+      hits: rows.map((cells) => ({
+        id: String(cells['id']),
+        score: Number(cells['score']),
+      })),
+      heads: Number(rows[0]?.['heads'] ?? 0),
+    };
+  }
+
+  /**
+   * The heads of the passages that the walk of each query found, grouped as
+   * `ExactSearch` groups every hit, ranked for each query, best first, a tie
+   * to the smaller id in binary order, and cut to `topK`, in one statement.
+   */
+  async #heads(
+    found: readonly (readonly WalkHit[])[],
+    identity: ModelIdentity,
+    options: CheckedRetrieveOptions<StoredPassage<M>>,
+    grouping: ApproximateGrouping<M>,
+  ): Promise<Head<ScoredPassage<StoredPassage<M>>, GroupKeys>[][]> {
+    const { session, passages, vectors: stored, metadata } = this.#relation;
+    const parameters: Record<string, unknown> = {};
+    const hits = bind(
+      parameters,
+      JSON.stringify(
+        found.flatMap((list, query) =>
+          list.map(({ id, score }) => ({ query, id, score })),
+        ),
+      ),
+    );
+    const model = bind(parameters, describe(identity));
+    const sql = sqlServerGroupingSql<M, 'similarity'>(passages);
+    const walked = sql.alias();
+    const text = render(
+      sql.with(
+        [
+          [
+            walked,
+            sql.sql`
+        SELECT f.[query] AS [query], p.[id] AS [id], f.[score] AS [score]
+        FROM OPENJSON(${native(hits)}) WITH ([query] INT, [id] NVARCHAR(MAX), [score] FLOAT) f
+        JOIN ${native(passages)} p ON p.[id] = f.[id] ${native(binary)}`,
+          ],
+        ],
+        sql.sql`
+      SELECT r.[query], r.[score], r.[collapse], CAST(v.[vector] AS NVARCHAR(MAX)) AS [vector], ${native(passageJson)} AS [passage]
+      FROM (
+        SELECT h.*, ROW_NUMBER() OVER (PARTITION BY h.[query] ORDER BY h.[score] DESC, h.[id] ${native(binary)}) AS [rank]
+        FROM (${grouping.heads(sql.sql`SELECT * FROM ${walked}`, sql)}) h
+      ) r
+      JOIN ${native(passages)} p ON p.[id] = r.[id] ${native(binary)}
+      JOIN ${native(stored)} v ON v.[id] = p.[id] ${native(binary)} AND v.[model] = ${native(model)} ${native(binary)}
+      WHERE r.[rank] <= ${sql.bind(options.topK)}
+      ORDER BY r.[query], r.[rank]`,
+      ),
+      parameters,
+    );
+    const rows = await session.query(
+      text,
+      parameters,
+      options.signal === undefined ? {} : { signal: options.signal },
+    );
+    const lists = found.map(
+      (): Head<ScoredPassage<StoredPassage<M>>, GroupKeys>[] => [],
+    );
+    for (const cells of rows) {
+      lists[Number(cells['query'])]?.push({
+        passage: passage(cells['passage'], metadata),
+        score: Number(cells['score']),
+        collapse: JSON.parse(String(cells['collapse'])),
+        ...(options.includeVectors === true
+          ? {
+              vector: Array.from(
+                fromSql(Vector, String(cells['vector'])).values,
+              ),
+            }
+          : {}),
+      });
+    }
+    return lists;
   }
 }

@@ -226,9 +226,15 @@ export interface GroupScore<in S extends ScoreScale> {
 /**
  * MaxP: the score of the best passage of the group, the default of every
  * engine that groups (Elasticsearch, OpenSearch, Solr, Milvus, Qdrant,
- * Weaviate, Typesense, Vespa). Any scale.
+ * Weaviate, Typesense, Vespa). Any scale. An approximate search takes a
+ * collapse of this score only, as Elasticsearch's nested kNN supports only
+ * `score_mode` max (ADR 0028).
  */
 export class MaxScore implements GroupScore<ScoreScale> {
+  // Without a private member, any group score of the same shape would be a
+  // MaxScore, and an approximate search would take it.
+  declare private readonly max: true;
+
   readonly aggregate = (
     score: ScoreColumn<ScoreScale>,
     sql: GroupingSqlOf<never>,
@@ -332,6 +338,22 @@ export type SimilarityGrouping<M extends Metadata> = Grouping<
 >;
 
 /**
+ * The grouping that an approximate search runs over the passages of `M`: one
+ * `FieldCollapse` of cosine similarities scored by `MaxScore`, as Qdrant's
+ * group search keys on one field and Elasticsearch's nested kNN scores a
+ * parent by its best passage. It walks the index for passages of groups it
+ * has not headed (ADR 0028), so a chain, a sum, an `InnerHits` or a host
+ * grouping, whose groups the walk cannot read, does not compile there.
+ */
+export type ApproximateGrouping<M extends Metadata> = FieldCollapse<
+  FieldOf<StoredPassage<M>>,
+  'similarity',
+  undefined,
+  never,
+  MaxScore
+>;
+
+/**
  * The options of a FieldCollapse: a key and a group score, or a key over the
  * heads of another grouping. A level over another ranks those heads by the
  * scores they have, so only the first level takes a group score, as in
@@ -342,11 +364,12 @@ export type FieldCollapseOptions<
   S extends ScoreScale,
   Over extends LevelKeys | undefined,
   B extends string,
+  Score extends GroupScore<S> = GroupScore<S>,
 > = Level<F> &
   (
     | {
         /** How a group is scored: `MaxScore` when absent. */
-        readonly groupScore?: GroupScore<S>;
+        readonly groupScore?: Score & GroupScore<S>;
         readonly over?: never;
       }
     | {
@@ -388,18 +411,24 @@ export class FieldCollapse<
   S extends ScoreScale = ScoreScale,
   Over extends LevelKeys | undefined = undefined,
   B extends string = never,
+  Score extends GroupScore<S> = MaxScore,
 > {
-  readonly #field: F;
-  readonly #expandNulls: boolean;
+  /** The key. */
+  readonly field: F;
+  /** What a passage without a value makes: one group, or a group of its own. */
+  readonly nullPolicy: 'collapse' | 'expand';
   readonly #groupScore: GroupScore<S>;
   readonly #over: Below<B, S, NonNullable<Over>> | undefined;
 
   /** A type only, never set: the scale it takes and the fields its heads carry. */
   declare readonly keys?: (scale: S) => KeysOf<F, Over>;
 
-  constructor(options: FieldCollapseOptions<F, S, Over, B>) {
-    this.#field = options.field;
-    this.#expandNulls = options.nullPolicy === 'expand';
+  /** A type only, never set: how a group is scored, which an approximate search reads (ADR 0028). */
+  declare readonly groupScore?: Score;
+
+  constructor(options: FieldCollapseOptions<F, S, Over, B, Score>) {
+    this.field = options.field;
+    this.nullPolicy = options.nullPolicy ?? 'collapse';
     this.#groupScore = options.groupScore ?? new MaxScore();
     this.#over = options.over;
   }
@@ -410,7 +439,7 @@ export class FieldCollapse<
    * compile, and the level below writes its SQL into the same statement.
    */
   readonly heads = (hits: Fragment, sql: GroupingSqlOf<F | B, S>): Fragment => {
-    const field = this.#field;
+    const field = this.field;
     const input = this.#over?.heads(hits, sql) ?? hits;
     const [row, keyed, grouped, ranked, k, g, r] = [
       sql.alias(),
@@ -521,10 +550,11 @@ export class FieldCollapse<
     sql: GroupingSqlOf<F | B, S>,
     below: boolean,
   ): Fragment {
-    const { join, value } = sql.values(row, this.#field);
-    const alone = this.#expandNulls
-      ? sql.sql`CASE WHEN ${value} IS NULL THEN ${sql.id(row)} END`
-      : sql.sql`NULL`;
+    const { join, value } = sql.values(row, this.field);
+    const alone =
+      this.nullPolicy === 'expand'
+        ? sql.sql`CASE WHEN ${value} IS NULL THEN ${sql.id(row)} END`
+        : sql.sql`NULL`;
     const collapse =
       below && this.#over !== undefined
         ? sql.sql`, ${sql.collapseOf(row)} AS "collapse"`
