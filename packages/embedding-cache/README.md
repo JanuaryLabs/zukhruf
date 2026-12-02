@@ -18,6 +18,9 @@ import { embedMany, wrapEmbeddingModel } from 'ai';
 import { embeddingCacheMiddleware } from '@zukhruf/embedding-cache';
 import { SqliteEmbeddingCacheStore } from '@zukhruf/embedding-cache/sqlite';
 
+SqliteEmbeddingCacheStore.declaration('embedding_cache').apply(database, {
+  rows: 'keep',
+});
 const model = wrapEmbeddingModel({
   model: openai.embedding('text-embedding-3-small'),
   middleware: embeddingCacheMiddleware({
@@ -38,21 +41,60 @@ A model with other prompts for documents and for queries is two wrapped models w
 
 ```ts
 import { SqlServerEmbeddingCacheStore } from '@zukhruf/embedding-cache/sqlserver';
+import type { SqlServerSession } from '@zukhruf/schema-drift/sqlserver';
 
-const store = new SqlServerEmbeddingCacheStore({
-  table: 'dbo.embedding_cache',
-  session: {
-    async query(sql, parameters) {
-      const request = pool.request();
-      for (const [name, value] of Object.entries(parameters))
-        request.input(name, value);
-      // Let the driver's error through as it is: the store reads its `number`
-      // (208: no table yet, so it creates one).
-      return (await request.query(sql)).recordset;
-    },
+// The session of schema-drift: queries on the pool, and a transaction of
+// mssql.Transaction for apply. The store takes it too, and sends only queries.
+const session: SqlServerSession = {
+  async query(sql, parameters) {
+    const request = pool.request();
+    for (const [name, value] of Object.entries(parameters))
+      request.input(name, value);
+    return (await request.query(sql)).recordset ?? [];
   },
+  async transaction(work) {
+    const transaction = new mssql.Transaction(pool);
+    await transaction.begin();
+    try {
+      const inner: SqlServerSession = {
+        async query(sql, parameters) {
+          const request = new mssql.Request(transaction);
+          for (const [name, value] of Object.entries(parameters))
+            request.input(name, value);
+          return (await request.query(sql)).recordset ?? [];
+        },
+        transaction: async (nested) => nested(inner),
+      };
+      await work(inner);
+      await transaction.commit();
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    }
+  },
+};
+
+await SqlServerEmbeddingCacheStore.declaration('dbo.embedding_cache').apply(
+  session,
+  { rows: 'keep' },
+);
+const store = await SqlServerEmbeddingCacheStore.open({
+  session,
+  table: 'dbo.embedding_cache',
 });
 ```
+
+The session is the one that `@zukhruf/schema-drift` takes, so `apply` has its `transaction`. The store takes the same object and sends only `query`. `open` takes a `signal` too, and gives it to each query of its check.
+
+## Apply the table before a store opens
+
+Each SQL store keeps one table, and exports its declaration, a declaration of [`@zukhruf/schema-drift`](../schema-drift/README.md). The host applies it, at deploy, at start or from its own tool. The store only checks it when it opens, and runs no DDL ([ADR 0006](./docs/adr/0006-a-store-checks-its-table-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md)).
+
+- `SqliteEmbeddingCacheStore.declaration(table)` is a `SqliteDeclaration`. The table name is one identifier, with no schema.
+- `SqlServerEmbeddingCacheStore.declaration(table)` is a `SqlServerDeclaration`. The table name is a schema and a name, `dbo.embedding_cache`, and the ledger of schema-drift goes in that schema. The host makes the schema: the declaration does not declare it.
+- `rows` is the host's choice. Give `'keep'`: a vector is a paid model call, and a cache with no rows calls the model again for each text.
+- `new SqliteEmbeddingCacheStore({ database, table })` and `SqlServerEmbeddingCacheStore.open` throw `SchemaDriftError` of `@zukhruf/schema-drift` when the table is missing or stale. Its `objects` names the table. The next step is the host's: apply the declaration.
+- A SQLite table that an earlier version of the store made fits the declaration. A SQL Server table that an earlier version made has no ledger row, so `open` names it as stale. Apply once with `rows: 'keep'`: the vectors stay.
 
 ## What a call does underneath
 
@@ -74,11 +116,16 @@ Each store keeps the first vector that it got for a key. A `set` with a key that
 
 ## Errors
 
-An error of the model, of `store.get` or of `store.set` reaches the caller as it is. A failed model call writes nothing, and so does a model that answers another number of vectors than the texts it got. A SQL store answers one error itself: a read or write that finds no table creates the table and runs once more. When a concurrent store created the table first, the session rejects the create with 2714, and the store runs the read or write once more.
+An error of the model, of `store.get` or of `store.set` reaches the caller as it is. A failed model call writes nothing, and so does a model that answers another number of vectors than the texts it got. A SQL store creates no table: the host applies its declaration first (see "Apply the table before a store opens").
 
-| Error       | When                                                                                                                                                                                                                                          |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TypeError` | `new SqliteEmbeddingCacheStore` or `new SqlServerEmbeddingCacheStore` gets a table name that is not an identifier: only letters, digits and underscores, with an optional schema before a dot (`src/sqlite.test.ts`, `src/sqlserver.test.ts`) |
+| Error              | When                                                                                                                                                                                                                                                                                                                                               |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SchemaDriftError` | Of `@zukhruf/schema-drift`. `new SqliteEmbeddingCacheStore` or `SqlServerEmbeddingCacheStore.open` found the table missing or stale. `objects` names the table. The host applies the declaration of the store ([ADR 0006](./docs/adr/0006-a-store-checks-its-table-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md)). |
+| `TypeError`        | A `declaration`, `new SqliteEmbeddingCacheStore` or `SqlServerEmbeddingCacheStore.open` gets a table name that is not an identifier: only letters, digits and underscores; on SQLite with no schema, on SQL Server with a schema before a dot (`src/sqlite.test.ts`, `src/sqlserver.test.ts`)                                                      |
+
+## What the package does not do
+
+- **It does not make its tables.** Each SQL store exports the declaration of its table, and the host applies it, as Spring Batch leaves its scripts to the host with `initialize-schema=never` and pg-boss runs no DDL with `migrate: false` ([ADR 0006](./docs/adr/0006-a-store-checks-its-table-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md)).
 
 ## The same concepts in other systems
 
@@ -105,20 +152,31 @@ class MemoryEmbeddingCacheStore implements EmbeddingCacheStore {}
 
 // @zukhruf/embedding-cache/sqlite
 class SqliteEmbeddingCacheStore implements EmbeddingCacheStore {
+  // The table of a store. The host applies it. The name has no schema.
+  static declaration(table: string): SqliteDeclaration;
+  // Throws SchemaDriftError when the table is missing or stale, and runs no DDL.
   constructor(options: { database: DatabaseSync; table: string });
 }
 
 // @zukhruf/embedding-cache/sqlserver
-interface SqlServerSession {
-  // Rejects with the driver's error as it is: the store reads its `number`
-  // (208: no table, 2714: the table exists).
+type SqlServerSession = {
   query(
     sql: string,
-    parameters: Record<string, unknown>,
-  ): Promise<Record<string, unknown>[]>;
-}
+    parameters: Readonly<Record<string, unknown>>,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<readonly Record<string, unknown>[]>;
+};
 class SqlServerEmbeddingCacheStore implements EmbeddingCacheStore {
-  constructor(options: { session: SqlServerSession; table: string });
+  // The table of a store, with the ledger in its schema. The host applies it.
+  // The name is a schema and a name: 'dbo.embedding_cache'.
+  static declaration(table: string): SqlServerDeclaration;
+  // Checks the table and gives the store. Throws SchemaDriftError when the
+  // table is missing or stale, and runs no DDL.
+  static open(options: {
+    readonly session: SqlServerSession;
+    readonly table: string;
+    readonly signal?: AbortSignal;
+  }): Promise<SqlServerEmbeddingCacheStore>;
 }
 ```
 
@@ -128,7 +186,9 @@ class SqlServerEmbeddingCacheStore implements EmbeddingCacheStore {
 - [ADR 0002](./docs/adr/0002-the-cache-is-a-middleware-that-calls-the-model-for-the-misses-only.md): the cache is a middleware that calls the model for the misses only.
 - [ADR 0003](./docs/adr/0003-the-key-is-the-sha256-of-the-provider-the-model-id-the-provider-options-and-the-text.md): the key is the sha256 of the provider, the model id, the provider options and the text.
 - [ADR 0004](./docs/adr/0004-a-hit-gives-the-numbers-that-the-model-gave.md): a hit gives the numbers that the model gave.
-- [ADR 0005](./docs/adr/0005-a-store-has-get-and-set-and-three-stores-ship.md): a store has `get` and `set`, and three stores ship.
+- [ADR 0005](./docs/adr/0005-a-store-has-get-and-set-and-three-stores-ship.md): a store has `get` and `set`, and three stores ship (superseded in part by ADR 0006).
+- [ADR 0006](./docs/adr/0006-a-store-checks-its-table-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md): a store checks its table when it opens, and the host applies the declaration that the store exports.
+- [Copied code](./docs/copied-code.md): the session port and the test helpers that another place also has.
 
 ## Why not an npm package
 

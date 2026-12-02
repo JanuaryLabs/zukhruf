@@ -1,60 +1,85 @@
+import { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';
+
 import { fromHex, toHex } from './float64.ts';
 import type { EmbeddingCacheStore } from './index.ts';
-import { tableNameParts } from './table-name.ts';
+import { sqlServerTableName } from './table-name.ts';
 
 /**
- * One connection to SQL Server: only the method that the store calls, so the
- * package imports no driver. A host writes it over its own driver.
+ * The port through which the store and the check of its table send their
+ * SQL; the host writes it over its own driver, so the package imports no
+ * driver. Parameters are named (`@p0` for the key `p0`). `open` gives its
+ * signal to each query of its check. The host applies the declaration through
+ * its own session of `@zukhruf/schema-drift`, which also has `transaction`.
  */
-export interface SqlServerSession {
-  /**
-   * Runs one batch with named parameters. Resolves to the rows of the batch.
-   * Rejects with the error of the driver as it is: the store reads its
-   * `number` (208 for a missing table, 2714 for a table that exists).
-   */
+export type SqlServerSession = {
   query(
     sql: string,
-    parameters: Record<string, unknown>,
-  ): Promise<Record<string, unknown>[]>;
-}
-
-/** SQL Server's error numbers that the store answers; any other error reaches the caller. */
-const invalidObjectName = 208;
-const objectExists = 2714;
+    parameters: Readonly<Record<string, unknown>>,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<readonly Record<string, unknown>[]>;
+};
 
 /**
  * Keeps each vector in a SQL Server table, `[key] VARCHAR(64) PRIMARY KEY,
  * vector VARBINARY(MAX)`, as the bytes of its float64 values. Not the
- * `VECTOR` type, which keeps float32 or float16 and would round. A read or
- * write that finds no table creates it and runs again. Each parameter and
- * each column it reads is a string, so no driver has to map a binary type.
+ * `VECTOR` type, which keeps float32 or float16 and would round. The host
+ * applies the declaration of the table before the store opens (ADR 0006).
+ * Each parameter and each column it reads is a string, so no driver has to
+ * map a binary type.
  */
 export class SqlServerEmbeddingCacheStore implements EmbeddingCacheStore {
+  /**
+   * The table of a store, with the ledger of schema-drift in the schema of
+   * the table. The host applies it before the first store opens.
+   */
+  static declaration(table: string): SqlServerDeclaration {
+    const { schema, quoted } = sqlServerTableName(table);
+    return new SqlServerDeclaration(
+      [
+        `CREATE TABLE ${quoted} ([key] VARCHAR(64) NOT NULL PRIMARY KEY, vector VARBINARY(MAX) NOT NULL)`,
+      ],
+      { ledgerSchema: schema },
+    );
+  }
+
+  /**
+   * Checks the table and gives the store. Throws SchemaDriftError when the
+   * table is missing or stale, and runs no DDL.
+   */
+  static async open({
+    session,
+    table,
+    signal,
+  }: {
+    readonly session: SqlServerSession;
+    readonly table: string;
+    readonly signal?: AbortSignal;
+  }): Promise<SqlServerEmbeddingCacheStore> {
+    await SqlServerEmbeddingCacheStore.declaration(table).check(
+      session,
+      signal === undefined ? {} : { signal },
+    );
+    return new SqlServerEmbeddingCacheStore(
+      session,
+      sqlServerTableName(table).quoted,
+    );
+  }
+
   readonly #session: SqlServerSession;
   readonly #table: string;
 
-  constructor({
-    session,
-    table,
-  }: {
-    session: SqlServerSession;
-    table: string;
-  }) {
+  private constructor(session: SqlServerSession, table: string) {
     this.#session = session;
-    this.#table = tableNameParts(table)
-      .map((part) => `[${part}]`)
-      .join('.');
+    this.#table = table;
   }
 
   async get(
     keys: readonly string[],
   ): Promise<ReadonlyMap<string, readonly number[]>> {
-    const rows = await this.#creatingTable(() =>
-      this.#session.query(
-        `SELECT [key], CONVERT(VARCHAR(MAX), vector, 2) AS vector FROM ${this.#table}
-         WHERE [key] IN (SELECT [key] FROM OPENJSON(@keys) WITH ([key] VARCHAR(MAX) '$'))`,
-        { keys: JSON.stringify(keys) },
-      ),
+    const rows = await this.#session.query(
+      `SELECT [key], CONVERT(VARCHAR(MAX), vector, 2) AS vector FROM ${this.#table}
+       WHERE [key] IN (SELECT [key] FROM OPENJSON(@keys) WITH ([key] VARCHAR(MAX) '$'))`,
+      { keys: JSON.stringify(keys) },
     );
     return new Map(
       rows.map((row) => [String(row['key']), fromHex(String(row['vector']))]),
@@ -62,47 +87,19 @@ export class SqlServerEmbeddingCacheStore implements EmbeddingCacheStore {
   }
 
   async set(entries: ReadonlyMap<string, readonly number[]>): Promise<void> {
-    await this.#creatingTable(() =>
-      this.#session.query(
-        `MERGE ${this.#table} WITH (HOLDLOCK) AS target
-         USING (
-           SELECT [key], CONVERT(VARBINARY(MAX), vector, 2) AS vector
-           FROM OPENJSON(@entries) WITH ([key] VARCHAR(MAX) '$[0]', vector VARCHAR(MAX) '$[1]')
-         ) AS source
-         ON target.[key] = source.[key]
-         WHEN NOT MATCHED THEN INSERT ([key], vector) VALUES (source.[key], source.vector);`,
-        {
-          entries: JSON.stringify(
-            [...entries].map(([key, vector]) => [key, toHex(vector)]),
-          ),
-        },
-      ),
+    await this.#session.query(
+      `MERGE ${this.#table} WITH (HOLDLOCK) AS target
+       USING (
+         SELECT [key], CONVERT(VARBINARY(MAX), vector, 2) AS vector
+         FROM OPENJSON(@entries) WITH ([key] VARCHAR(MAX) '$[0]', vector VARCHAR(MAX) '$[1]')
+       ) AS source
+       ON target.[key] = source.[key]
+       WHEN NOT MATCHED THEN INSERT ([key], vector) VALUES (source.[key], source.vector);`,
+      {
+        entries: JSON.stringify(
+          [...entries].map(([key, vector]) => [key, toHex(vector)]),
+        ),
+      },
     );
   }
-
-  /**
-   * Runs the batch; when it finds no table, creates the table and runs it
-   * once more. A create that finds the table made by a concurrent store
-   * counts as done.
-   */
-  async #creatingTable<T>(batch: () => Promise<T>): Promise<T> {
-    try {
-      return await batch();
-    } catch (error) {
-      if (errorNumber(error) !== invalidObjectName) throw error;
-      try {
-        await this.#session.query(
-          `CREATE TABLE ${this.#table} ([key] VARCHAR(64) NOT NULL PRIMARY KEY, vector VARBINARY(MAX) NOT NULL)`,
-          {},
-        );
-      } catch (createError) {
-        if (errorNumber(createError) !== objectExists) throw createError;
-      }
-      return await batch();
-    }
-  }
-}
-
-function errorNumber(error: unknown): unknown {
-  return Error.isError(error) && 'number' in error ? error.number : undefined;
 }

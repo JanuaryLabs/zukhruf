@@ -127,6 +127,9 @@ import {
 } from '@zukhruf/vector-decisions';
 
 using database = open('vectors.sqlite');
+SqliteEmbeddingCacheStore.declaration('embedding_cache').apply(database, {
+  rows: 'keep',
+});
 const reader = wrapEmbeddingModel({
   model, // any AI SDK embedding model of EmbeddingGemma 2, for example a llama.cpp server
   middleware: [
@@ -161,6 +164,7 @@ import { open } from '@zukhruf/sqlite-open';
 import { DecisionService, downloadHead } from '@zukhruf/vector-decisions';
 
 using database = open('vectors.sqlite');
+DecisionService.declaration.apply(database, { rows: 'keep' });
 const service = await DecisionService.load({
   model, // any AI SDK embedding model of EmbeddingGemma 2
   database,
@@ -194,7 +198,7 @@ answers.team; // { answer, probabilities: { 'Login problems', 'Checkout and paym
 1. It checks the model directory with `modelDirectory`.
 2. It reads `config.json`. The config must name the reader `google/embeddinggemma-2` at the revision `f9972ac22e696a105c482202646979e33e4b5a1e`, with 768 numbers, and give a `choice_temperature`. Another config throws an `InvalidModelArtifactError` for `config.json`.
 3. It reads the head from `universal.safetensors`.
-4. It puts the two middlewares of the reader around `model`: the `Classification` prompt, then the vector cache in `database`. The caller opens and closes the database.
+4. It puts the two middlewares of the reader around `model`: the `Classification` prompt, then the vector cache in `database`. The caller opens and closes the database, and applies `DecisionService.declaration`, the table `embedding_cache` of `@zukhruf/embedding-cache`, before `load`. `load` throws `SchemaDriftError` of `@zukhruf/schema-drift` when the table is missing or stale ([embedding-cache ADR 0006](../embedding-cache/docs/adr/0006-a-store-checks-its-table-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md)).
 5. It makes the directory of `registryPath` if it is not there, as Venn makes its store, and reads the temperatures of the file at `registryPath`, Venn's `registry_path`, if the file is there (see "Calibrate"). A file that is not JSON, not an object, or holds a temperature that is not a positive finite number throws a `TypeError` that names the file.
 
 `decide({ state, questions })` answers each named question about the state, as Venn's `decide` does (`venn/server.py:912`). The state is a text, `{ text }` or `{ vector }`, or a plural state: `{ texts }` with 1 to 512 texts, `{ vectors }` with 1 to 512 vectors, or `{ indexRef }`, the handle of an index of `registerIndex` (see "Indexes"). Each text or vector of a plural state, and each row of an index, is a row. A question has these fields:
@@ -470,6 +474,8 @@ function embeddingGemmaPrompt(prompt: ReaderPrompt): EmbeddingModelMiddleware;
 function vennUnitVectors(): EmbeddingModelMiddleware;
 
 class DecisionService {
+  // The table embedding_cache of @zukhruf/embedding-cache. The host applies it before load.
+  static readonly declaration: SqliteDeclaration;
   static load(options: {
     readonly model: Parameters<typeof wrapEmbeddingModel>[0]['model'];
     readonly database: DatabaseSync;

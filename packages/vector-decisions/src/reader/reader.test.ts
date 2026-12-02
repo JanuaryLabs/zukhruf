@@ -66,6 +66,9 @@ function reader(
   prompt: ReaderPrompt = 'Classification',
 ) {
   const database = open(path);
+  SqliteEmbeddingCacheStore.declaration('embedding_cache').apply(database, {
+    rows: 'keep',
+  });
   return {
     model: wrapEmbeddingModel({
       model,
