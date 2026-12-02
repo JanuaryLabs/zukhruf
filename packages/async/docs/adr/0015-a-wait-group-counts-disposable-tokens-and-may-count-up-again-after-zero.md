@@ -1,5 +1,7 @@
 # A wait group counts disposable tokens, and may count up again after zero
 
+Status 2026-12-02: the semaphore that this record names `Semaphore` is now `SemaphoreSlim` (32469b3f, #6848, async ADR 0013 status); the text below keeps the old name.
+
 Code in many repos waits until the work in flight is done, and then starts new work. A search on 2026-11-17 found 6 places that write this by hand (#4519): the supervisor of theagentlab (`#idle` and `#activeCommands`), `pool-workers.ts` of `@zukhruf/pool`, `wakes.ts` of `@zukhruf/sqlite-notify`, `index.ts` of `@zukhruf/sqlite-queue`, the server plugin of context-compiler, and `transcription.ts`. Each keeps a count and a latch, and puts a new latch in its place when the count reaches zero. `#idle` of theagentlab was one of the three latches that #4519 first asked to start open. [ADR 0013](./0013-a-lock-is-a-semaphore-of-one-that-grants-in-order-and-a-cancel-leaves-the-line.md) found that it is a wait group, not a latch.
 
 A survey of .NET, Go, Java, Kotlin, tokio and asyncio followed #4519. Ezz then chose a set of primitives in one question. The proposal in that question named this one "WaitGroup (add() returns a Disposable, wait(), countable again after zero, as Go allows)", and Ezz answered "Lock first" for the order of the set.
