@@ -12,9 +12,10 @@ import { createServer } from 'node:net';
 import { pipeline } from 'node:stream/promises';
 import { parentPort, workerData } from 'node:worker_threads';
 
+import { SemaphoreSlim } from '@zukhruf/async';
 import type { SshHost } from '@zukhruf/docker';
 import { OpenSshConfig } from '@zukhruf/ssh/config';
-import { ControlMaster } from '@zukhruf/ssh/control';
+import { type ChannelOpener, ControlMaster } from '@zukhruf/ssh/control';
 
 import { DockerHost, SSH_FLAGS } from '../docker/host.ts';
 import {
@@ -40,6 +41,20 @@ export interface RunConnectionReady {
 const ENGINE_HOST_COMMAND =
   "docker context inspect --format '{{.Endpoints.docker.Host}}'";
 
+/**
+ * The channel opens that the run's SSH connection has in flight at once
+ * (ADR 0043). Tailscale SSH 1.104.5 hands each forward open of a connection
+ * to its one ssh-monitor, whose RPC writes fail after 30 s; on devbox, 600
+ * opens at once stalled it, and at 30 s every channel of the connection and
+ * each later open failed, while 400 opened. With at most 32 in flight, 800
+ * opens held open together all opened, unix and TCP alike, in 6 to 14 s, 99 %
+ * of them within 3.6 s; with 8, the unix burst took 42 to 102 s.
+ * A permit lasts until the open resolves or fails, not for the channel's
+ * life, so the open keep-alive connections of Docker clients never starve a
+ * new connection.
+ */
+const OPENS_IN_FLIGHT = 32;
+
 const { run, engine, closed }: RunConnectionData = workerData;
 if (!parentPort) {
   throw new Error("The run's SSH connection runs only as a worker thread.");
@@ -50,10 +65,12 @@ const port = parentPort;
  * Serves the run's SSH connection to its test processes (ADR 0024): a
  * control master at the run's ssh.sock, and the engine at its docker.sock,
  * where each connection is a channel to the engine's socket on the engine
- * host. Nothing of it keeps the thread alive but the wait for `close`. A path
- * in the endpoint names the engine socket, as @zukhruf/docker reads it
- * (docker ADR 0002 amendment); without one, the Docker CLI on the engine host
- * selects it.
+ * host. Each forward channel, at docker.sock or through the master, opens
+ * once one of the OPENS_IN_FLIGHT permits is free; a session opens at once,
+ * and a run starts few. Nothing of it keeps the thread alive but the wait for
+ * `close`. A path in the endpoint names the engine socket, as @zukhruf/docker
+ * reads it (docker ADR 0002 amendment); without one, the Docker CLI on the
+ * engine host selects it.
  */
 async function serveConnection() {
   const sockets = runSockets(run.id);
@@ -65,7 +82,15 @@ async function serveConnection() {
     environment: process.env,
   });
   const client = stack.use(await config.dial({ clock: globalThis }));
-  const master = stack.use(await ControlMaster.listen(client, sockets.master));
+  const opens = new SemaphoreSlim(OPENS_IN_FLIGHT);
+  const opener: ChannelOpener = {
+    async dial(network, address) {
+      using _open = await opens.acquire({ signal: undefined });
+      return await client.dial(network, address);
+    },
+    newSession: () => client.newSession(),
+  };
+  const master = stack.use(await ControlMaster.listen(opener, sockets.master));
   const engineSocket =
     engine.socketPath ??
     (await selectedSocket(
@@ -74,7 +99,7 @@ async function serveConnection() {
     ));
   const server = createServer({ allowHalfOpen: true }, (socket) => {
     socket.on('error', () => socket.destroy());
-    void client.dial('unix', engineSocket).then(
+    void opener.dial('unix', engineSocket).then(
       (channel) =>
         Promise.allSettled([
           pipeline(socket, channel),

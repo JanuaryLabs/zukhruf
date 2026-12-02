@@ -118,7 +118,7 @@ _Avoid_: Heartbeat (a heartbeat asks a question and waits for its answer), ping
 The `node --test` process that runs the global setup, starts the test processes and runs the global teardown.
 
 **Run's SSH connection**:
-The one SSH connection that a worker thread of the runner holds for a run on an SSH engine and serves to the run's test processes, from the folder `/tmp/zukhruf-testing-<run id>/` (ADR 0024): `docker.sock` carries the Engine API, and `ssh.sock` is the control master for shells and forwards. The global teardown makes the thread end it with an SSH disconnect and a FIN before the runner exits (ADR 0041).
+The one SSH connection that a worker thread of the runner holds for a run on an SSH engine and serves to the run's test processes, from the folder `/tmp/zukhruf-testing-<run id>/` (ADR 0024): `docker.sock` carries the Engine API, and `ssh.sock` is the control master for shells and forwards. At most 32 forward opens are in flight on it at once, at `docker.sock` and through the control master together; an open channel holds no place (ADR 0043). The global teardown makes the thread end it with an SSH disconnect and a FIN before the runner exits (ADR 0041).
 _Avoid_: Tunnel, forward record
 
 **Recovery**:
