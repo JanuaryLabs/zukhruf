@@ -7,6 +7,7 @@ export {
   ContainsAll,
   ContainsAny,
   FreeText,
+  type SqlServerHits,
   type SqlServerMatch,
 } from './sqlserver/sqlserver-match.ts';
 export { SqlServerPassageStore } from './sqlserver/sqlserver-passage-store.ts';

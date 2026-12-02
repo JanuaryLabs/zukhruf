@@ -1742,14 +1742,18 @@ class SqlServerKeywordIndex<M extends Metadata = Metadata> {
     readonly table: string; // the base table with the full-text index on [text], in the schema of the store
   });
 }
+type SqlServerHits =
+  | {
+      readonly sql: string;
+      readonly parameters: Readonly<Record<string, unknown>>;
+    } // columns [id] and [score]; not ordered, filtered or cut to the call's topK
+  | 'none'; // no row can match, so no statement runs
 interface SqlServerMatch<M extends Metadata> {
   readonly index: SqlServerKeywordIndex<M>; // the index it searches; a match of another engine does not fit
-  retrieve(
+  hits(
     query: KeywordQuery,
-    options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): Promise<
-    RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>
-  >; // best first
+    options: { readonly topK?: number }, // the hits may stop at the best topK; given only when the call has no filter
+  ): Promise<SqlServerHits>; // the retriever filters, orders and cuts them
 }
 class FreeText<M extends Metadata = Metadata> implements SqlServerMatch<M> {
   constructor(index: SqlServerKeywordIndex<M>); // FREETEXTTABLE, or an ISABOUT of the keywords
