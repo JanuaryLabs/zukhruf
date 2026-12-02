@@ -307,7 +307,7 @@ const now = new Date(useClock().Date.now());
 
 ### A test
 
-A test gives `createClock()`. The clock does not replace a global, and the test moves the time inside `act`. This test from `the-button.test.ts` takes no real time for the delay. The test gives `children` in the props, because the type of `ClockProvider` requires it.
+A test gives `createClock()`. The clock does not replace a global, and the test moves the time inside `act`. This test, `src/the-button/spinner-shows-after-the-delay.test.ts` with its shared setup written out, takes no real time for the delay. The test gives `children` in the props, because the type of `ClockProvider` requires it.
 
 ```ts
 import assert from 'node:assert/strict';
