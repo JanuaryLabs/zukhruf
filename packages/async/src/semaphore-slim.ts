@@ -1,3 +1,4 @@
+import { OutstandingDisposables } from './outstanding-disposables.ts';
 import { untilAborted } from './until-aborted.ts';
 
 export interface AcquireOptions {
@@ -16,7 +17,7 @@ export class SemaphoreSlim {
   /** The turns of the waiters, first in line first. A dispose calls the first one. */
   readonly #line: (() => void)[] = [];
   /** The permits that holders have not disposed yet, so a second dispose of one permit frees nothing. */
-  readonly #held = new Set<Disposable>();
+  readonly #held = new OutstandingDisposables(() => this.#release());
 
   constructor(permits: number) {
     if (!(Number.isInteger(permits) && permits > 0))
@@ -46,24 +47,14 @@ export class SemaphoreSlim {
       else this.#line.splice(place, 1);
       throw error;
     }
-    return this.#permit();
+    return this.#held.issue();
   }
 
   /** Gives a permit only when one is free, which is never while callers wait in the line. */
   tryAcquire(): Disposable | undefined {
     if (this.#free === 0) return undefined;
     this.#free--;
-    return this.#permit();
-  }
-
-  #permit(): Disposable {
-    const permit: Disposable = {
-      [Symbol.dispose]: () => {
-        if (this.#held.delete(permit)) this.#release();
-      },
-    };
-    this.#held.add(permit);
-    return permit;
+    return this.#held.issue();
   }
 
   #release(): void {

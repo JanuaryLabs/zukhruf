@@ -1,3 +1,5 @@
+import { OutstandingDisposables } from './outstanding-disposables.ts';
+
 /** A handle of the event loop that keeps the process alive while it is ref'd: a socket, a server, a timer, a client. libuv's `uv_ref` and `uv_unref`. */
 export interface Referable {
   ref(): unknown;
@@ -15,7 +17,9 @@ export interface Referable {
 export class RefCount {
   readonly #handle: Referable;
   /** The tokens that their holders have not disposed yet, so a second dispose of one token counts nothing. */
-  readonly #holds = new Set<Disposable>();
+  readonly #holds = new OutstandingDisposables(() => {
+    if (this.#holds.size === 0) this.#handle.unref();
+  });
 
   constructor(handle: Referable) {
     this.#handle = handle;
@@ -23,14 +27,7 @@ export class RefCount {
 
   /** Holds the handle ref'd until the token is disposed: `using _work = refs.hold()`. */
   hold(): Disposable {
-    const token: Disposable = {
-      [Symbol.dispose]: () => {
-        if (this.#holds.delete(token) && this.#holds.size === 0) {
-          this.#handle.unref();
-        }
-      },
-    };
-    this.#holds.add(token);
+    const token = this.#holds.issue();
     if (this.#holds.size === 1) this.#handle.ref();
     return token;
   }
