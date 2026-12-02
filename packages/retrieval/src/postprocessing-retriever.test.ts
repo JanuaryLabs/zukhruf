@@ -31,6 +31,7 @@ import {
 } from './testing/recording-retriever.ts';
 import { scores } from './testing/scores.ts';
 import { settledThisTurn } from './testing/settled-this-turn.ts';
+import { stopsWhenReleased } from './testing/stops-when-released.ts';
 
 // The passages and their vectors, as elt writes them. Each vector has length
 // 5; the cosine similarities to the query [4, 3, 0] are alpha 20/25 = 0.8,
@@ -379,16 +380,23 @@ test('the failures of the retriever pass up unchanged, and a RerankRetriever und
   assert.equal(rerankedResult.failures.get('news'), unavailable);
 });
 
-test("the caller's abort rejects the call at once with the signal's reason, while a postprocessor ignores its signal and never settles", async () => {
-  // Arrange
+test("the caller's abort while a postprocessor runs aborts its signal with the reason, and the call waits until it has stopped, then rejects with the reason (#6968)", async () => {
+  // Arrange: the postprocessor honours its signal, but stops only when
+  // released.
+  const events: string[] = [];
+  const release = Promise.withResolvers<void>();
+  const signals: (AbortSignal | undefined)[] = [];
   const started = Promise.withResolvers<void>();
   const postprocessor: Postprocessor<
     StoredPassage,
     ScoredPassage<StoredPassage>
   > = {
-    postprocess: () => {
+    postprocess: async (_passages, _query, options) => {
+      signals.push(options?.signal);
       started.resolve();
-      return new Promise(() => {});
+      return await stopsWhenReleased(options?.signal, release.promise, () =>
+        events.push('postprocessor stopped'),
+      );
     },
   };
   const retriever = new PostprocessingRetriever({
@@ -399,25 +407,50 @@ test("the caller's abort rejects the call at once with the signal's reason, whil
   const reason = new Error('the caller left');
 
   // Act
-  const call = retriever.retrieve('rotate a key', {
-    signal: controller.signal,
-  });
+  const call = retriever
+    .retrieve('rotate a key', { signal: controller.signal })
+    .then(
+      () => events.push('call answered'),
+      (error: unknown) => {
+        events.push('call rejected');
+        return error;
+      },
+    );
   await started.promise;
   controller.abort(reason);
-  const outcome = await settledThisTurn(call);
+  await nextTurn();
+  events.push('released');
+  release.resolve();
+  const outcome = await call;
 
   // Assert
   assert.equal(outcome, reason);
+  assert.deepEqual(events, [
+    'released',
+    'postprocessor stopped',
+    'call rejected',
+  ]);
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0]?.reason, reason);
 });
 
-test("the caller's abort rejects the call at once with the signal's reason, while the retriever ignores its signal and never settles, and an aborted signal starts no search", async () => {
-  // Arrange
-  const searched: QueryType[] = [];
+test("the caller's abort while the retriever searches aborts its signal with the reason, and the call waits until it has stopped, then rejects with the reason (#6968)", async () => {
+  // Arrange: the retriever honours its signal, but stops only when released.
+  const events: string[] = [];
+  const release = Promise.withResolvers<void>();
+  const signals: (AbortSignal | undefined)[] = [];
+  const started = Promise.withResolvers<void>();
   const retriever = new PostprocessingRetriever({
     retriever: {
-      retrieve: (query: QueryType) => {
-        searched.push(query);
-        return new Promise<never>(() => {});
+      retrieve: async (
+        _query: QueryType,
+        options: RetrieveOptions<StoredPassage> = {},
+      ): Promise<never> => {
+        signals.push(options.signal);
+        started.resolve();
+        return await stopsWhenReleased(options.signal, release.promise, () =>
+          events.push('retriever stopped'),
+        );
       },
     },
     postprocessors: [],
@@ -426,18 +459,46 @@ test("the caller's abort rejects the call at once with the signal's reason, whil
   const reason = new Error('the caller left');
 
   // Act
-  const call = settledThisTurn(
-    retriever.retrieve('rotate a key', { signal: controller.signal }),
-  );
+  const call = retriever
+    .retrieve('rotate a key', { signal: controller.signal })
+    .then(
+      () => events.push('call answered'),
+      (error: unknown) => {
+        events.push('call rejected');
+        return error;
+      },
+    );
+  await started.promise;
   controller.abort(reason);
-  const early = settledThisTurn(
-    retriever.retrieve('expire a key', { signal: AbortSignal.abort(reason) }),
-  );
-  const outcomes = await Promise.all([call, early]);
+  await nextTurn();
+  events.push('released');
+  release.resolve();
+  const outcome = await call;
 
   // Assert
-  assert.deepEqual(outcomes, [reason, reason]);
-  assert.deepEqual(searched, ['rotate a key']);
+  assert.equal(outcome, reason);
+  assert.deepEqual(events, ['released', 'retriever stopped', 'call rejected']);
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0]?.reason, reason);
+});
+
+test('an aborted signal rejects with its reason and starts no search', async () => {
+  // Arrange
+  const source = new RecordingRetriever(['a']);
+  const retriever = new PostprocessingRetriever({
+    retriever: source,
+    postprocessors: [],
+  });
+  const reason = new Error('the caller left');
+
+  // Act
+  const outcome = await settledThisTurn(
+    retriever.retrieve('expire a key', { signal: AbortSignal.abort(reason) }),
+  );
+
+  // Assert
+  assert.equal(outcome, reason);
+  assert.deepEqual(source.queries, []);
 });
 
 test('an abort while a postprocessor runs stops the list there: the postprocessors after it never run, even when that one ignores its signal and answers', async () => {

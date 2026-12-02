@@ -1,7 +1,5 @@
 import { type LanguageModel, generateText } from 'ai';
 
-import { untilAborted } from '@zukhruf/async';
-
 import { asksForNoPassages, callTopK } from './count.ts';
 import type { Passage } from './passage.ts';
 import {
@@ -15,6 +13,7 @@ import type { RankedPassage } from './ranked-passage.ts';
 import type { RetrievalResult } from './retrieval-result.ts';
 import type { RetrieveOptions } from './retrieve-options.ts';
 import type { Retriever } from './retriever.ts';
+import { untilSettled } from './until-settled.ts';
 
 /**
  * Hypothetical document embeddings (HyDE; Gao, Ma, Lin and Callan, 2022):
@@ -29,7 +28,8 @@ import type { Retriever } from './retriever.ts';
  * prompt of LangChain's `HydeRetriever`
  * (libs/langchain-classic/src/retrievers/hyde.ts, getPromptTemplateFromKey).
  * The model and the retriever get the signal of the call; when it aborts,
- * the call rejects at once with its reason, whatever they do (ADR 0017).
+ * the call rejects with its reason once the one that runs has settled
+ * (ADR 0029).
  * It gives the item of its retriever: scored passages over an engine, an
  * order only over a host's bundle retriever of order only. An information
  * need that is empty or white space only is a `RangeError`, and a `topK` of
@@ -66,7 +66,7 @@ export class HydeRetriever<
     // A topK of 0 gives no passages, so the model call and the search would
     // reach no caller (ADR 0023).
     if (asksForNoPassages(topK)) return { passages: [], failures: new Map() };
-    return untilAborted(this.#search(query, options), signal);
+    return untilSettled(this.#search(query, options), signal);
   }
 
   async #search(

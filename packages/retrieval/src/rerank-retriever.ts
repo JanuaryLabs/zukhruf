@@ -1,7 +1,5 @@
 import { type RerankingModel, rerank } from 'ai';
 
-import { untilAborted } from '@zukhruf/async';
-
 import { positiveInteger } from './count.ts';
 import type { Passage } from './passage.ts';
 import { type QueryType, needOf, wordedNeed } from './query-bundle.ts';
@@ -12,6 +10,7 @@ import type { RetrieveOptions } from './retrieve-options.ts';
 import type { Retriever } from './retriever.ts';
 import { ScoreThreshold } from './score-threshold.ts';
 import type { Rescored } from './scored-passage.ts';
+import { untilSettled } from './until-settled.ts';
 
 /**
  * Reranks the passages of its retriever with a reranking model through the
@@ -38,8 +37,9 @@ import type { Rescored } from './scored-passage.ts';
  * the model's `relevanceScore` on unchecked (#5700). An empty list makes no
  * model call, as the AI SDK's `rerank` sends none. The failures of the
  * retriever pass up unchanged (ADR 0014). The retriever and the model get the
- * signal of the call; when it aborts, the call rejects at once with its
- * reason, whatever they do (ADR 0017).
+ * signal of the call; when it aborts, the call rejects with its reason once
+ * the one that runs has settled, and the model is not called after an abort
+ * during the search (ADR 0029).
  */
 export class RerankRetriever<
   in Q extends QueryType = QueryType,
@@ -93,7 +93,7 @@ export class RerankRetriever<
     const { signal } = options;
     signal?.throwIfAborted();
     if (call === undefined) return { passages: [], failures: new Map() };
-    return untilAborted(
+    return untilSettled(
       this.#rerank(query, need, { ...options, topK: call.window }, call.topK),
       signal,
     );
@@ -109,8 +109,7 @@ export class RerankRetriever<
       query,
       options,
     );
-    // The call rejected already; a retriever that ignored the signal must
-    // not start the model call.
+    // A retriever that ignored the signal must not start the model call.
     options.signal?.throwIfAborted();
     const { ranking } = await rerank({
       model: this.#model,

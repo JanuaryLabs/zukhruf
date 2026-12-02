@@ -1,5 +1,7 @@
 # A fan-out rejects only when every search has settled
 
+Superseded in part on 2026-12-02 (#6968) for the composites and steps that call one part. `HydeRetriever`, `RerankRetriever`, `PostprocessingRetriever`, the model call of `MultiQueryRetriever` and the retriever call of `EmbeddingRerankRetriever` no longer reject at once through `untilAborted`: each awaits its work, and on the caller's abort rejects with `signal.reason` once the work has settled, so the package has one rule ([ADR 0030](./0030-a-call-settles-only-after-the-work-it-started-has-settled.md)).
+
 Status: Accepted 2026-12-02 (backlog #6960).
 
 Decision-makers: Ezz, on the one split that the evidence did not decide: in the paper of `@zukhruf/async` #6930, after a re-ask in plain words ("challenge me"), he chose that retrieval moves onto the error group and waits for every search also on the caller's cancel ([async ADR 0020](../../../async/docs/adr/0020-an-error-group-runs-inside-one-call-that-settles-only-when-every-work-has-settled.md)). On 2026-12-02 he gave the go for #6960: "on a child's failure AND on the caller's cancel the call waits until every search has stopped". A subagent of the zukhruf main session wrote the code from the error group's API and the tests below.

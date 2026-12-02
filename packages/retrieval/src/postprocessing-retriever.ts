@@ -1,5 +1,3 @@
-import { untilAborted } from '@zukhruf/async';
-
 import type { Passage } from './passage.ts';
 import type { Postprocessor } from './postprocessor.ts';
 import { type QueryType, needOf } from './query-bundle.ts';
@@ -8,6 +6,7 @@ import type { RankedPassage } from './ranked-passage.ts';
 import type { RetrievalResult } from './retrieval-result.ts';
 import type { RetrieveOptions } from './retrieve-options.ts';
 import type { Retriever } from './retriever.ts';
+import { untilSettled } from './until-settled.ts';
 
 /**
  * Runs its postprocessors, in order, on the result of its retriever, as
@@ -34,8 +33,9 @@ import type { Retriever } from './retriever.ts';
  * in the engine retriever (ADR 0028). A `topK` of 0 gives no passages and
  * calls neither the retriever nor a postprocessor (ADR 0023). The failures
  * of the retriever pass up unchanged (ADR 0014). When the caller aborts, the
- * call rejects at once with the signal's reason, whatever the retriever and
- * the postprocessors do (ADR 0017).
+ * call rejects with the signal's reason once the retriever or the
+ * postprocessor that runs has settled, and no postprocessor starts after it
+ * (ADR 0029).
  */
 export class PostprocessingRetriever<
   in Q extends QueryType = QueryType,
@@ -92,7 +92,7 @@ export class PostprocessingRetriever<
     const { signal } = options;
     signal?.throwIfAborted();
     if (call === undefined) return { passages: [], failures: new Map() };
-    return untilAborted(
+    return untilSettled(
       this.#postprocess(query, { ...options, topK: call.window }, call.topK),
       signal,
     );
@@ -109,8 +109,8 @@ export class PostprocessingRetriever<
     let passages: readonly I[] = result.passages;
     const need = needOf(query);
     for (const postprocessor of this.#postprocessors) {
-      // The call rejected already; a postprocessor that ignored the signal
-      // must not start the next one, model calls included.
+      // A retriever or postprocessor that ignored the signal must not start
+      // the next postprocessor, model calls included.
       options.signal?.throwIfAborted();
       passages = await postprocessor.postprocess(passages, need, signal);
     }

@@ -602,31 +602,49 @@ test('a caller that aborted before the fan-out starts no search, as a FusionRetr
   assert.deepEqual(source.queries, []);
 });
 
-test("the caller's abort rejects the call at once with the signal's reason, while the model ignores its signal and never answers", async () => {
-  // Arrange
+test("the caller's abort while the model writes the versions aborts the model's signal with the reason, and the call waits until the model has stopped, then rejects with the reason and starts no search (#6968)", async () => {
+  // Arrange: the model honours its signal, but stops only when released.
   const caller = new AbortController();
   const reason = new Error('the turn ended');
+  const events: string[] = [];
+  const release = Promise.withResolvers<void>();
+  const signals: (AbortSignal | undefined)[] = [];
   const writing = Promise.withResolvers<void>();
   const source = new RecordingRetriever(['alpha']);
   const retriever = new MultiQueryRetriever({
     retriever: source,
     model: new MockLanguageModelV4({
-      doGenerate: () => {
+      doGenerate: async ({ abortSignal }) => {
+        signals.push(abortSignal);
         writing.resolve();
-        return new Promise(() => {});
+        return await stopsWhenReleased(abortSignal, release.promise, () =>
+          events.push('model stopped'),
+        );
       },
     }),
     queryCount: 1,
   });
 
   // Act
-  const call = retriever.retrieve('rotate key', { signal: caller.signal });
+  const call = retriever.retrieve('rotate key', { signal: caller.signal }).then(
+    () => events.push('call answered'),
+    (error: unknown) => {
+      events.push('call rejected');
+      return error;
+    },
+  );
   await writing.promise;
   caller.abort(reason);
-  const outcome = await settledThisTurn(call);
+  await nextTurn();
+  events.push('released');
+  release.resolve();
+  const outcome = await call;
 
   // Assert
   assert.equal(outcome, reason);
+  assert.deepEqual(events, ['released', 'model stopped', 'call rejected']);
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0]?.reason, reason);
   assert.deepEqual(source.queries, []);
 });
 
