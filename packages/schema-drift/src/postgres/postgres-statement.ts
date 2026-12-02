@@ -18,10 +18,10 @@ type Token = {
 /** A name of the catalog: its schema and its own name, as Postgres keeps them. */
 export type CatalogName = { readonly schema: string; readonly name: string };
 
-/** One element of a declaration, read: what it makes, and the checksum of its tokens. */
-export type DeclaredStatement = {
+/** One element of a declaration that makes an object, read: what it makes, and the checksum of its tokens. */
+export type DeclaredObject = {
   readonly statement: string;
-  readonly kind: Exclude<ObjectKind, 'virtual table' | 'trigger'>;
+  readonly kind: Exclude<ObjectKind, 'virtual table' | 'trigger' | 'comment'>;
   readonly object: CatalogName;
   /** The qualified name of the report and the ledger: '_warehouse.extraction_coverage'. */
   readonly qualified: string;
@@ -29,6 +29,27 @@ export type DeclaredStatement = {
   readonly table?: CatalogName;
   readonly checksum: string;
 };
+
+/** What a COMMENT describes: an object of a kind, or a column of a table or a view. */
+export type CommentTarget =
+  | { readonly kind: DeclaredObject['kind']; readonly object: CatalogName }
+  | {
+      readonly kind: 'column';
+      readonly object: CatalogName;
+      readonly column: string;
+    };
+
+/** One element of a declaration that describes an object, read (ADR 0017). */
+export type DeclaredComment = {
+  readonly statement: string;
+  readonly kind: 'comment';
+  readonly on: CommentTarget;
+  /** The name of the report and the ledger: the kind of the target and its qualified name, 'column _warehouse.extraction_coverage.stream'. */
+  readonly qualified: string;
+  readonly checksum: string;
+};
+
+export type DeclaredStatement = DeclaredObject | DeclaredComment;
 
 const OPERATOR = /[+\-*/<>=~!@#%^&|`?]/;
 const WORD_START = /[A-Za-z_\u0080-￿]/;
@@ -152,7 +173,7 @@ function checksum(found: readonly Token[]): string {
   return hash.digest('hex');
 }
 
-const KINDS = new Map<string, DeclaredStatement['kind']>([
+const KINDS = new Map<string, DeclaredObject['kind']>([
   ['TABLE', 'table'],
   ['INDEX', 'index'],
   ['VIEW', 'view'],
@@ -169,7 +190,7 @@ export function declared(statement: string): DeclaredStatement {
   let at = 0;
   const unreadable = (): never => {
     throw new Error(
-      `A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE or SCHEMA) and its name: ${statement}`,
+      `A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE or SCHEMA) and its name, or with COMMENT ON: ${statement}`,
     );
   };
   const word = (offset = 0): string | undefined => {
@@ -209,11 +230,81 @@ export function declared(statement: string): DeclaredStatement {
     if (dot()) unreadable();
     return { schema: first, name };
   };
+  // COMMENT ON <kind> <name> IS '<text>': the target, with its schema, and
+  // a text; IS NULL is refused, since a declaration states the comments
+  // that its objects have (ADR 0017).
+  const comment = (): DeclaredComment => {
+    const unreadableComment = (): never => {
+      throw new Error(
+        `A comment of a declaration must be COMMENT ON, a kind (TABLE, VIEW, COLUMN, INDEX, SEQUENCE, FUNCTION, PROCEDURE or SCHEMA), its name with its schema, IS and a text: ${statement}`,
+      );
+    };
+    if (!take('ON')) unreadableComment();
+    const targetKind = word();
+    at += 1;
+    let on: CommentTarget;
+    if (targetKind === 'SCHEMA') {
+      const name = identifier();
+      on = { kind: 'schema', object: { schema: name, name } };
+    } else if (targetKind === 'COLUMN') {
+      const first = identifier();
+      if (!dot()) unreadableComment();
+      const second = identifier();
+      if (!dot())
+        throw new Error(
+          `A declared object needs a schema in its name: ${statement}`,
+        );
+      const column = identifier();
+      if (dot()) unreadableComment();
+      on = { kind: 'column', object: { schema: first, name: second }, column };
+    } else {
+      const kind = KINDS.get(targetKind ?? '');
+      if (kind === undefined || kind === 'schema') return unreadableComment();
+      on = { kind, object: qualifiedName() };
+      if (
+        (kind === 'function' || kind === 'procedure') &&
+        found[at]?.text === '('
+      ) {
+        // The arguments: a declaration has no overloads, so the name alone
+        // names the routine (ADR 0011).
+        let depth = 0;
+        do {
+          const text = found[at]?.text;
+          if (text === undefined) unreadableComment();
+          if (text === '(') depth += 1;
+          else if (text === ')') depth -= 1;
+          at += 1;
+        } while (depth > 0);
+      }
+    }
+    if (!take('IS')) unreadableComment();
+    if (word() === 'NULL')
+      throw new Error(`A declared comment has a text: ${statement}`);
+    const text = found[at];
+    if (text?.type !== 'string' && text?.type !== 'dollar') unreadableComment();
+    at += 1;
+    if (at !== found.length) unreadableComment();
+    const target =
+      on.kind === 'column'
+        ? `${on.object.schema}.${on.object.name}.${on.column}`
+        : on.kind === 'schema'
+          ? on.object.name
+          : `${on.object.schema}.${on.object.name}`;
+    return {
+      statement,
+      kind: 'comment',
+      on,
+      qualified: `${on.kind} ${target}`,
+      checksum: checksum(found),
+    };
+  };
+
   const ifNotExists = (): void => {
     if (word() === 'IF' && word(1) === 'NOT' && word(2) === 'EXISTS')
       throw new Error(`A declaration does not use IF NOT EXISTS: ${statement}`);
   };
 
+  if (take('COMMENT')) return comment();
   if (!take('CREATE')) unreadable();
   const orReplace = take('OR') ? take('REPLACE') || unreadable() : false;
   const unique = take('UNIQUE');

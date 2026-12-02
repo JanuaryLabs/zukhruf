@@ -17,7 +17,7 @@ The CREATE statements of the objects that one package owns in a database, in the
 _Avoid_: Schema (see above), migration, layout, version
 
 **Element**:
-One string of the `statements` of a declaration. It holds one statement, and the statement makes one declared object. A closing semicolon and comments after the statement are permitted.
+One string of the `statements` of a declaration. It holds one statement, and the statement makes one declared object, or on Postgres describes one (an object comment). A closing semicolon and comments after the statement are permitted.
 _Avoid_: Statement (the statement is the SQL that an element holds), entry, changeset (a Liquibase changeset is a change, not a shape)
 
 **Object**:
@@ -25,12 +25,16 @@ A thing that a CREATE statement makes in a database and that the catalog lists. 
 _Avoid_: Relation (a relation is a table or a view only), entity
 
 **Kind**:
-What an object is: `table`, `virtual table`, `trigger`, `index`, `view`, `sequence`, `function`, `procedure` or `schema`. The constructor reads it from the head of the statement on Postgres and SQL Server.
+What an object is: `table`, `virtual table`, `trigger`, `index`, `view`, `sequence`, `function`, `procedure` or `schema`. The constructor reads it from the head of the statement on Postgres and SQL Server. An object comment has the kind `comment` in the ledger and in the drift report.
 _Avoid_: Type (a type is the type of a column), object type
 
 **Declared object**:
 The object that one statement of a declaration makes. `drift`, `check` and `apply` examine only declared objects.
 _Avoid_: Main object, root
+
+**Object comment**:
+On Postgres: the description of a declared object, or of a column of a declared table or view, that an element `COMMENT ON <kind> <name> IS '<text>'` declares. It has a ledger row of its own, of kind `comment`, named by the kind and the qualified name of its target: `column app.runs.name`. Postgres keeps it in `pg_description`; SQL Server keeps the same fact as the extended property `MS_Description`.
+_Avoid_: Comment alone where a comment of SQL (`--`, `/* */`) could be meant, description (the column of `pg_description`, and SQL Server's word)
 
 **Owned object**:
 On SQLite, an object that a statement adds to `sqlite_schema` after its declared object, for example the shadow tables of a virtual table or `sqlite_sequence`. SQLite makes and drops it with its declared object (sqlite-drift ADR 0004).
@@ -85,7 +89,7 @@ On Postgres and SQL Server: the SHA-256, in hex, of the tokens of one statement.
 _Avoid_: Hash (alone), fingerprint, digest
 
 **Ledger**:
-On Postgres and SQL Server: the table `zukhruf_schema_drift`, with one row for each declared object that `apply` made: its qualified name, its kind, the checksum of its statement and when it was applied. This term is ours: the nearest industry terms are Liquibase's change log table and Flyway's schema history table, which keep one row for each change, not one for each object.
+On Postgres and SQL Server: the table `zukhruf_schema_drift`, with one row for each declared object and each object comment that `apply` made: its qualified name, its kind, the checksum of its statement and when it was applied. This term is ours: the nearest industry terms are Liquibase's change log table and Flyway's schema history table, which keep one row for each change, not one for each object.
 _Avoid_: History table (it keeps no history), change log, migrations table
 
 **Ledger row**:

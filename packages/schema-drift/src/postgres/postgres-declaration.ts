@@ -4,6 +4,8 @@ import type { DriftReport, DriftedObject, Rows } from '../drift.ts';
 import { SchemaDriftError } from '../schema-drift-error.ts';
 import {
   type CatalogName,
+  type DeclaredComment,
+  type DeclaredObject,
   type DeclaredStatement,
   declared,
 } from './postgres-statement.ts';
@@ -34,7 +36,7 @@ const LOCK = '5259718222000423873';
 const LEDGER = 'zukhruf_schema_drift';
 
 // The relkind of pg_class that each kind of relation has.
-const RELKINDS: Readonly<Record<DeclaredStatement['kind'], string>> = {
+const RELKINDS: Readonly<Record<DeclaredObject['kind'], string>> = {
   table: 'rp',
   index: 'iI',
   view: 'v',
@@ -44,11 +46,36 @@ const RELKINDS: Readonly<Record<DeclaredStatement['kind'], string>> = {
   schema: '',
 };
 
+// The types of the columns of the VALUES list of #read: position, then kind,
+// schema, name, qualified, relkinds, target and attribute.
+const DECLARED_COLUMN_TYPES = [
+  'int',
+  'text',
+  'text',
+  'text',
+  'text',
+  'text',
+  'text',
+  'text',
+] as const;
+
+// The relkinds whose columns a declaration describes: a table or a view.
+const COLUMN_RELKINDS = 'rpv';
+
 // Whether the catalog lists the object of each row of d.
 const PRESENT = `CASE d.kind
   WHEN 'schema' THEN EXISTS (SELECT FROM pg_catalog.pg_namespace AS n WHERE n.nspname = d.name)
   WHEN 'function' THEN EXISTS (SELECT FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace WHERE n.nspname = d.schema AND p.proname = d.name AND p.prokind = 'f')
   WHEN 'procedure' THEN EXISTS (SELECT FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace WHERE n.nspname = d.schema AND p.proname = d.name AND p.prokind = 'p')
+  WHEN 'comment' THEN EXISTS (SELECT FROM pg_catalog.pg_description AS x WHERE (x.classoid, x.objoid, x.objsubid) IN (
+    SELECT 'pg_catalog.pg_namespace'::pg_catalog.regclass, n.oid, 0 FROM pg_catalog.pg_namespace AS n WHERE d.target = 'schema' AND n.nspname = d.name
+    UNION ALL
+    SELECT 'pg_catalog.pg_proc'::pg_catalog.regclass, p.oid, 0 FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+    WHERE n.nspname = d.schema AND p.proname = d.name AND p.prokind::text = CASE d.target WHEN 'function' THEN 'f' WHEN 'procedure' THEN 'p' END
+    UNION ALL
+    SELECT 'pg_catalog.pg_class'::pg_catalog.regclass, c.oid, COALESCE(a.attnum::int, 0) FROM pg_catalog.pg_class AS c JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+    LEFT JOIN pg_catalog.pg_attribute AS a ON a.attrelid = c.oid AND a.attname = d.attribute AND a.attnum > 0 AND NOT a.attisdropped
+    WHERE n.nspname = d.schema AND c.relname = d.name AND pg_catalog.strpos(d.relkinds, c.relkind::text) > 0 AND (d.attribute IS NULL) = (a.attnum IS NULL)))
   ELSE EXISTS (SELECT FROM pg_catalog.pg_class AS c JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace WHERE n.nspname = d.schema AND c.relname = d.name AND pg_catalog.strpos(d.relkinds, c.relkind::text) > 0)
 END`;
 
@@ -98,11 +125,23 @@ export class PostgresDeclaration {
     this.statements = Object.freeze([...statements]);
     const read = this.statements.map(declared);
     const keys = new Set<string>();
-    for (const { kind, qualified } of read) {
-      const key = `${kind} ${qualified}`;
+    for (const [index, statement] of read.entries()) {
+      const key = `${statement.kind} ${statement.qualified}`;
       if (keys.has(key))
         throw new Error(`A declaration names each object once: ${key}`);
       keys.add(key);
+      if (
+        statement.kind === 'comment' &&
+        !read
+          .slice(0, index)
+          .some(
+            (earlier) =>
+              earlier.kind !== 'comment' && describes(statement, earlier),
+          )
+      )
+        throw new Error(
+          `A comment of a declaration describes an object that an earlier statement makes: ${statement.statement}`,
+        );
     }
     this.#statements = read;
     this.#ledger = `${quote(options?.ledgerSchema ?? 'public')}.${quote(LEDGER)}`;
@@ -219,23 +258,42 @@ export class PostgresDeclaration {
     options: SignalOption,
   ): Promise<readonly Record<string, unknown>[]> {
     if (this.#statements.length === 0) return [];
-    const values = this.#statements.map(
-      (_, index) =>
-        `($${index * 6 + 1}::int, $${index * 6 + 2}::text, $${index * 6 + 3}::text, $${index * 6 + 4}::text, $${index * 6 + 5}::text, $${index * 6 + 6}::text)`,
-    );
+    const values = this.#statements.map((_, index) => {
+      const placeholders = DECLARED_COLUMN_TYPES.map(
+        (type, column) =>
+          `$${index * DECLARED_COLUMN_TYPES.length + column + 1}::${type}`,
+      );
+      return `(${placeholders.join(', ')})`;
+    });
     return session.query(
       `SELECT d.position, ${PRESENT} AS present, ${ledger ? 'l.checksum' : 'NULL::text'} AS recorded
-FROM (VALUES ${values.join(', ')}) AS d (position, kind, schema, name, qualified, relkinds)
+FROM (VALUES ${values.join(', ')}) AS d (position, kind, schema, name, qualified, relkinds, target, attribute)
 ${ledger ? `LEFT JOIN ${this.#ledger} AS l ON l.kind = d.kind AND l.name = d.qualified` : ''}
 ORDER BY d.position`,
-      this.#statements.flatMap(({ kind, object, qualified }, index) => [
-        index,
-        kind,
-        object.schema,
-        object.name,
-        qualified,
-        RELKINDS[kind],
-      ]),
+      this.#statements.flatMap((statement, index) => {
+        if (statement.kind !== 'comment')
+          return [
+            index,
+            statement.kind,
+            statement.object.schema,
+            statement.object.name,
+            statement.qualified,
+            RELKINDS[statement.kind],
+            null,
+            null,
+          ];
+        const { on } = statement;
+        return [
+          index,
+          statement.kind,
+          on.object.schema,
+          on.object.name,
+          statement.qualified,
+          on.kind === 'column' ? COLUMN_RELKINDS : RELKINDS[on.kind],
+          on.kind,
+          on.kind === 'column' ? on.column : null,
+        ];
+      }),
       options,
     );
   }
@@ -342,6 +400,11 @@ class Application {
   }
 
   async #replace(statement: DeclaredStatement): Promise<void> {
+    if (statement.kind === 'comment') {
+      // A COMMENT replaces the text that its target had (ADR 0017).
+      await this.#make(statement);
+      return;
+    }
     const name = qualify(statement.object);
     switch (statement.kind) {
       case 'table':
@@ -361,8 +424,8 @@ class Application {
         await this.#query(`DROP INDEX ${name}`);
         break;
       case 'function':
-        await this.#query(`DROP FUNCTION ${name}`);
-        break;
+        await this.#function(statement);
+        return;
       case 'procedure':
         await this.#query(`DROP PROCEDURE ${name}`);
         break;
@@ -375,7 +438,7 @@ class Application {
 
   // The stale table, and each declared table that refers to one of them, so
   // no kept row refers to a row that is gone (rows: 'replace').
-  async #referring(table: DeclaredStatement): Promise<DeclaredStatement[]> {
+  async #referring(table: DeclaredObject): Promise<DeclaredObject[]> {
     const group = [table];
     for (let index = 0; index < group.length; index += 1) {
       const referred = group[index];
@@ -390,7 +453,7 @@ WHERE k.contype = 'f' AND k.confrelid = $1::pg_catalog.regclass AND k.conrelid <
       );
       for (const referrer of referrers) {
         const declaredTable = this.#statements.find(
-          (statement) =>
+          (statement): statement is DeclaredObject =>
             statement.kind === 'table' &&
             sameName(catalogName(referrer), statement.object),
         );
@@ -405,7 +468,7 @@ WHERE k.contype = 'f' AND k.confrelid = $1::pg_catalog.regclass AND k.conrelid <
 
   // Replaces (rows: 'replace') or rebuilds (rows: 'keep') each table of the
   // group, and makes again what depends on them (ADR 0012).
-  async #tables(group: readonly DeclaredStatement[]): Promise<void> {
+  async #tables(group: readonly DeclaredObject[]): Promise<void> {
     const captures = await this.#catalog(async () => {
       const read: Capture[] = [];
       for (const table of group) read.push(await this.#capture(table.object));
@@ -425,7 +488,7 @@ WHERE k.contype = 'f' AND k.confrelid = $1::pg_catalog.regclass AND k.conrelid <
       await this.#query(
         `ALTER TABLE ${qualify(table)} DROP CONSTRAINT ${quote(name)}`,
       );
-    const kept = new Map<DeclaredStatement, string>();
+    const kept = new Map<DeclaredObject, string>();
     if (this.#rows === 'keep')
       for (const [index, table] of group.entries()) {
         const capture = captures[index];
@@ -520,9 +583,9 @@ ORDER BY a.attnum`,
 
   // A stale view is dropped with the views that read it, made from its
   // statement, and the views that read it are made again.
-  async #view(view: DeclaredStatement): Promise<void> {
+  async #view(view: DeclaredObject): Promise<void> {
     const { views, triggers } = await this.#catalog(async () => ({
-      views: await this.#dependents(view.object),
+      views: await this.#dependents(view.object, 'relation'),
       triggers: await this.#triggers(view.object),
     }));
     await this.#query(
@@ -535,9 +598,25 @@ ORDER BY a.attnum`,
     await this.#views(views);
   }
 
+  // A stale function is dropped with the views that read it, made from its
+  // statement, and the views that read it are made again (ADR 0012,
+  // amendment of 2026-12-02).
+  async #function(routine: DeclaredObject): Promise<void> {
+    const views = await this.#catalog(() =>
+      this.#dependents(routine.object, 'function'),
+    );
+    if (views.length > 0)
+      await this.#query(
+        `DROP VIEW ${views.map(({ object }) => qualify(object)).join(', ')}`,
+      );
+    await this.#query(`DROP FUNCTION ${qualify(routine.object)}`);
+    await this.#make(routine);
+    await this.#views(views);
+  }
+
   // A stale sequence is made from its statement. With rows: 'keep', it keeps
   // its last value.
-  async #sequence(sequence: DeclaredStatement): Promise<void> {
+  async #sequence(sequence: DeclaredObject): Promise<void> {
     const name = qualify(sequence.object);
     const [last] =
       this.#rows === 'keep'
@@ -614,7 +693,7 @@ ORDER BY k.position`,
       [name],
     );
     return {
-      views: await this.#dependents(table),
+      views: await this.#dependents(table, 'relation'),
       foreignKeys: foreignKeys.map((row) => ({
         table: catalogName(row),
         name: String(row.constraint),
@@ -632,16 +711,22 @@ ORDER BY k.position`,
     };
   }
 
-  // The views that read the relation, and the views that read those, the
-  // views that others read first.
-  async #dependents(relation: CatalogName): Promise<View[]> {
+  // The views that read the relation or call the function, and the views
+  // that read those, the views that others read first.
+  async #dependents(
+    object: CatalogName,
+    of: 'relation' | 'function',
+  ): Promise<View[]> {
+    const first =
+      of === 'relation'
+        ? `d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.refobjid = $1::pg_catalog.regclass AND r.ev_class <> d.refobjid`
+        : `d.refclassid = 'pg_catalog.pg_proc'::pg_catalog.regclass AND d.refobjid = $1::pg_catalog.regproc`;
     const rows = await this.#query(
       `WITH RECURSIVE dependents (oid, depth) AS (
   SELECT r.ev_class, 1
   FROM pg_catalog.pg_depend AS d
   JOIN pg_catalog.pg_rewrite AS r ON r.oid = d.objid
-  WHERE d.classid = 'pg_catalog.pg_rewrite'::pg_catalog.regclass AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
-    AND d.refobjid = $1::pg_catalog.regclass AND r.ev_class <> d.refobjid
+  WHERE d.classid = 'pg_catalog.pg_rewrite'::pg_catalog.regclass AND ${first}
   UNION ALL
   SELECT r.ev_class, dependents.depth + 1
   FROM dependents
@@ -658,7 +743,7 @@ JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
 WHERE c.relkind = 'v'
 GROUP BY c.oid, n.nspname, c.relname
 ORDER BY max(dependents.depth), n.nspname, c.relname`,
-      [qualify(relation)],
+      [qualify(object)],
     );
     return rows.map((row) => ({
       object: catalogName(row),
@@ -697,7 +782,7 @@ WHERE t.tgrelid = $1::pg_catalog.regclass AND NOT t.tgisinternal ORDER BY t.tgna
     return result;
   }
 
-  #declares(kind: DeclaredStatement['kind'], object: CatalogName): boolean {
+  #declares(kind: DeclaredObject['kind'], object: CatalogName): boolean {
     return this.#statements.some(
       (statement) =>
         statement.kind === kind && sameName(statement.object, object),
@@ -709,9 +794,17 @@ WHERE t.tgrelid = $1::pg_catalog.regclass AND NOT t.tgisinternal ORDER BY t.tgna
     return `zukhruf_schema_drift_${this.#temporary}_${this.#renamed}`;
   }
 
+  // Makes the object, then runs each COMMENT of the declaration that
+  // describes it, since a made object has no comments (ADR 0017).
   async #make(statement: DeclaredStatement): Promise<void> {
     await this.#query(statement.statement);
     this.#made.add(statement);
+    if (statement.kind === 'comment') return;
+    for (const comment of this.#statements)
+      if (comment.kind === 'comment' && describes(comment, statement)) {
+        await this.#query(comment.statement);
+        this.#made.add(comment);
+      }
   }
 
   #query(
@@ -720,6 +813,15 @@ WHERE t.tgrelid = $1::pg_catalog.regclass AND NOT t.tgisinternal ORDER BY t.tgna
   ): Promise<readonly Record<string, unknown>[]> {
     return this.#session.query(sql, parameters, this.#queryOptions);
   }
+}
+
+// Whether the comment describes the object, or a column of it.
+function describes(comment: DeclaredComment, object: DeclaredObject): boolean {
+  const { on } = comment;
+  return on.kind === 'column'
+    ? (object.kind === 'table' || object.kind === 'view') &&
+        sameName(object.object, on.object)
+    : object.kind === on.kind && sameName(object.object, on.object);
 }
 
 function catalogName(row: Record<string, unknown>): CatalogName {

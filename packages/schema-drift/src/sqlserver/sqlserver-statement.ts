@@ -11,7 +11,7 @@ type Token = {
 /** A name of the catalog: its schema and its own name, as the statement writes them. */
 export type CatalogName = { readonly schema: string; readonly name: string };
 
-type Kind = Exclude<ObjectKind, 'virtual table' | 'trigger'>;
+type Kind = Exclude<ObjectKind, 'virtual table' | 'trigger' | 'comment'>;
 
 /** One element of a declaration, read: what it makes, and the checksum of its tokens. */
 export type DeclaredStatement =

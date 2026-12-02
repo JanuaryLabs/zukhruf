@@ -1,5 +1,7 @@
 # Keep rows rebuilds a stale table, and replace drops and makes each stale object
 
+Superseded in part on 2026-12-02 (#2625) for a stale function and for comments. A stale function is replaced with the views that call it ([ADR 0018](./0018-a-stale-function-is-replaced-with-the-views-that-call-it.md)). On Postgres, the declared comments of a rebuilt table and of each object made again come back ([ADR 0017](./0017-a-postgres-declaration-describes-its-objects-with-comment-statements-each-with-a-ledger-row-of-its-own.md)).
+
 > **Design accepted 2026-12-01.** Built on Postgres and SQL Server.
 
 Status: Accepted 2026-12-01 (backlog #2625).

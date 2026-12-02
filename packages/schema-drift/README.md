@@ -61,6 +61,7 @@ A warehouse that an older elt made with `CREATE TABLE IF NOT EXISTS` has the tab
 - The constructor refuses `IF NOT EXISTS`, as [sqlite-drift ADR 0004](./docs/adr/0004-a-statement-owns-the-objects-its-create-makes.md) does: it hides a stale object behind its name.
 - The constructor refuses a `CREATE SCHEMA` with `AUTHORIZATION` or with objects in it. The owner and the grants of a schema belong to the host.
 - On Postgres and SQL Server, the constructor refuses two functions or two procedures of one qualified name. The package does not declare overloads.
+- On Postgres, an element can also be `COMMENT ON <kind> <name> IS '<text>'`, which describes an object that an earlier statement makes. See [Describe the objects](#describe-the-objects) ([ADR 0017](./docs/adr/0017-a-postgres-declaration-describes-its-objects-with-comment-statements-each-with-a-ledger-row-of-its-own.md)).
 - The SQLite constructor keeps the `devDatabase` option of sqlite-drift: it opens the empty database in memory where the statements run once. `rows` moved from the constructor of sqlite-drift to `apply(database, { rows })` ([ADR 0007](./docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md), [ADR 0008](./docs/adr/0008-the-sqlite-path-keeps-the-design-of-sqlite-drift-and-adds-check-and-a-report-of-each-object.md)).
 
 ## Find the drift
@@ -120,9 +121,10 @@ A package calls `check` in its constructor or its `open`, and gives it the signa
 2. It takes the lock of the package, which the transaction owns, and reads the ledger again inside the lock ([ADR 0014](./docs/adr/0014-apply-takes-a-lock-that-its-transaction-owns-and-reads-the-ledger-again-inside-it.md)).
 3. It makes the ledger table when it is missing, after the declared schemas.
 4. It makes each missing object from its statement.
-5. It replaces each stale view, function, procedure and index: it drops the object and makes it from its statement. These objects keep no rows.
+5. It replaces each stale view, function, procedure and index: it drops the object and makes it from its statement. These objects keep no rows. The views that read a stale view or call a stale function are dropped first and made again after ([ADR 0018](./docs/adr/0018-a-stale-function-is-replaced-with-the-views-that-call-it.md)).
 6. It replaces or rebuilds each stale table, as `rows` says (see below), and each stale sequence.
-7. It writes the ledger row of each object that it made, with the checksum of its statement. The rows commit with the objects, or neither does.
+7. On Postgres, it runs the `COMMENT` statement of each missing or stale object comment, and of each comment whose object it made.
+8. It writes the ledger row of each object and each object comment that it made, with the checksum of its statement. The rows commit with the objects, or neither does.
 
 A stale schema does not occur: a declared schema has only its name, so it is missing or it fits. `apply` never drops a schema, because a drop takes each object in it.
 
@@ -135,6 +137,7 @@ With `rows: 'replace'`, `apply` drops a stale table and makes it from its statem
 - A declared index on the table is made from its statement. An index and a trigger that the declaration does not name are made again from their catalog definitions, as with `rows: 'keep'`.
 - A foreign key of a table that the declaration does not name is made again after the table. When that table has a row that refers to a row that is gone, `apply` fails with the error of the database, and the transaction rolls back.
 - A stale sequence is dropped and made from its statement. It starts again.
+- A stale function is dropped after the views that call it, and the views that read those. On SQL Server, only the schema-bound ones are dropped. After the function, they are made again: a declared view from its statement, any other view from its definition; on SQL Server, the others get `sp_refreshview`. A default, a `CHECK`, a computed column, an index expression or a trigger that calls the function still makes `apply` fail with the error of the database ([ADR 0018](./docs/adr/0018-a-stale-function-is-replaced-with-the-views-that-call-it.md)).
 
 ### Keep the rows
 
@@ -155,7 +158,35 @@ A stale sequence keeps its last value: `apply` reads it, makes the sequence from
 - A column that only the stored table has is gone, with its values. The declaration states this intent ([ADR 0013](./docs/adr/0013-a-column-that-the-declaration-drops-loses-its-data-as-the-declaration-states.md)).
 - `apply` does not find a renamed column. A new name reads as one column dropped and one column added. To keep the values, copy them with your own SQL before `apply`.
 - When a stored row does not fit the declared table (`NOT NULL`, `CHECK`, a foreign key, a type), `apply` fails with the error of the database, and the transaction rolls back.
-- The grants, the comments and the row-level security policies of a rebuilt table or a made-again view are gone. The host grants them again after `apply`.
+- The grants and the row-level security policies of a rebuilt table or a made-again view are gone. The host grants them again after `apply`. On Postgres, the declared object comments come back; the comments of an undeclared view that `apply` makes again from its definition are gone.
+
+## Describe the objects
+
+On Postgres, a declaration describes its objects with `COMMENT ON` statements, one element each, after the statement of the object ([ADR 0017](./docs/adr/0017-a-postgres-declaration-describes-its-objects-with-comment-statements-each-with-a-ledger-row-of-its-own.md)). Atlas keeps the same fact as the `comment` attribute of a table, a column and an index.
+
+```ts
+export const warehouse = new PostgresDeclaration(
+  [
+    'CREATE SCHEMA _warehouse',
+    "COMMENT ON SCHEMA _warehouse IS 'The tables that elt keeps.'",
+    `CREATE TABLE _warehouse.extraction_coverage (
+       stream text PRIMARY KEY,
+       target_schema text NOT NULL
+     )`,
+    "COMMENT ON TABLE _warehouse.extraction_coverage IS 'One row for each stream that elt extracts.'",
+    "COMMENT ON COLUMN _warehouse.extraction_coverage.target_schema IS 'The schema that the stream lands in.'",
+  ],
+  { ledgerSchema: '_warehouse' },
+);
+```
+
+- The kinds are `TABLE`, `VIEW`, `COLUMN`, `INDEX`, `SEQUENCE`, `FUNCTION`, `PROCEDURE` and `SCHEMA`. Each name carries its schema; a column is `<schema>.<table>.<column>`, and an index takes the schema of its table. A function or a procedure may give its arguments: `COMMENT ON FUNCTION app.twice(int) IS '…'`.
+- The text is a string or a dollar-quoted string. The constructor refuses `IS NULL`: to remove a description, remove its element and run `COMMENT … IS NULL` yourself, as you drop a removed object.
+- The constructor refuses a comment whose object no earlier statement makes, of the same kind and name, or a table or a view for a column. It refuses two comments on one target. A column that the table does not have fails at `apply`, with the error of Postgres.
+- Each comment has a ledger row of its own, of kind `comment`. The report names it by the kind and the name of its target: `{ name: 'column _warehouse.extraction_coverage.target_schema', kind: 'comment', drift: 'stale' }`.
+- A comment is missing when its object has no description, and stale when its text changed. `apply` runs its `COMMENT` statement again and does not touch the object, so a new description never rebuilds a table, also with `rows: 'keep'`.
+- Each time `apply` makes an object from its statement (new, replaced, rebuilt, or a declared index or view made again), it runs the comments of the object and its columns again, because Postgres drops a description with its object.
+- SQL Server and SQLite declarations do not describe their objects. SQL Server keeps descriptions as `MS_Description` extended properties; their support waits for backlog #6949. SQLite has no comments of objects.
 
 ## Compose another package's declaration
 
@@ -587,23 +618,23 @@ fits
 | `new SqliteDeclaration`                                       | Runs each statement once in the dev database, and keeps the text that SQLite stores for each declared object.                                                                                                                                                              |
 | `new PostgresDeclaration`, `new SqlServerDeclaration`         | Reads the kind and the qualified name of each statement from its head, and computes its checksum. Opens no connection.                                                                                                                                                     |
 | SQLite `drift`, `check`                                       | Reads `sqlite_schema` of the target.                                                                                                                                                                                                                                       |
-| Postgres `drift`, `check`                                     | One `SELECT` that joins the declared names and checksums (as parameters) to the catalog (`pg_class`, `pg_proc`, `pg_namespace`) and to the ledger. When the ledger table does not exist (`42P01`), one `SELECT` of the catalog.                                            |
+| Postgres `drift`, `check`                                     | One `SELECT` that joins the declared names and checksums (as parameters) to the catalog (`pg_class`, `pg_proc`, `pg_namespace`, `pg_attribute`, `pg_description`) and to the ledger. When the ledger table does not exist (`42P01`), one `SELECT` of the catalog.          |
 | SQL Server `drift`, `check`                                   | One `SELECT` that joins the declared names and checksums to `sys.objects`, `sys.indexes`, `sys.schemas`, `sys.sequences` and the ledger. When the ledger table does not exist (error 208), one `SELECT` of the catalog.                                                    |
 | SQLite `apply`                                                | A savepoint in the caller's transaction, or its own `BEGIN IMMEDIATE`. The steps of sqlite-drift.                                                                                                                                                                          |
-| Postgres `apply`                                              | `session.transaction`: `pg_advisory_xact_lock(<constant of the package>)`, the ledger read again, then `CREATE`, `DROP`, `ALTER … RENAME`, `INSERT … OVERRIDING SYSTEM VALUE SELECT`, `setval` and the ledger `INSERT … ON CONFLICT`.                                      |
+| Postgres `apply`                                              | `session.transaction`: `pg_advisory_xact_lock(<constant of the package>)`, the ledger read again, then `CREATE`, `COMMENT ON`, `DROP`, `ALTER … RENAME`, `INSERT … OVERRIDING SYSTEM VALUE SELECT`, `setval` and the ledger `INSERT … ON CONFLICT`.                        |
 | SQL Server `apply`                                            | `session.transaction` with `SET XACT_ABORT ON`: `sp_getapplock N'@zukhruf/schema-drift', 'Exclusive', @LockOwner = 'Transaction'`, the ledger read again, then `CREATE`, `DROP`, `sp_rename`, `SET IDENTITY_INSERT`, `sp_refreshview` and the ledger `MERGE`.              |
 | `signal` of Postgres and SQL Server `drift`, `check`, `apply` | Goes to each `session.query` as its third argument, so the host's driver stops the query. `apply` with an aborted signal rejects with its reason before `session.transaction`. A signal that aborts during `apply` rejects the next query, and the transaction rolls back. |
 
 ## The ledger
 
-On Postgres and SQL Server, `apply` keeps one row for each declared object that it made, in the table `zukhruf_schema_drift` ([ADR 0009](./docs/adr/0009-postgres-and-sql-server-compare-a-checksum-of-each-declared-statement-with-a-ledger-row-and-need-no-dev-database.md)).
+On Postgres and SQL Server, `apply` keeps one row for each declared object and each object comment that it made, in the table `zukhruf_schema_drift` ([ADR 0009](./docs/adr/0009-postgres-and-sql-server-compare-a-checksum-of-each-declared-statement-with-a-ledger-row-and-need-no-dev-database.md)).
 
-| Column       | Postgres      | SQL Server      | Holds                                          |
-| ------------ | ------------- | --------------- | ---------------------------------------------- |
-| `name`       | `text`        | `nvarchar(400)` | The qualified name of the object.              |
-| `kind`       | `text`        | `nvarchar(20)`  | `table`, `index`, `view`, and the other kinds. |
-| `checksum`   | `text`        | `char(64)`      | The SHA-256 of the tokens, in hex.             |
-| `applied_at` | `timestamptz` | `datetime2`     | When `apply` wrote the row.                    |
+| Column       | Postgres      | SQL Server      | Holds                                                                                                                  |
+| ------------ | ------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `name`       | `text`        | `nvarchar(400)` | The qualified name of the object. Of a comment: the kind and the qualified name of its target, `column app.runs.name`. |
+| `kind`       | `text`        | `nvarchar(20)`  | `table`, `index`, `view`, `comment`, and the other kinds.                                                              |
+| `checksum`   | `text`        | `char(64)`      | The SHA-256 of the tokens, in hex.                                                                                     |
+| `applied_at` | `timestamptz` | `datetime2`     | When `apply` wrote the row.                                                                                            |
 
 The key is `(kind, name)`. The table lives in the schema that `ledgerSchema` names: `public` on Postgres and `dbo` on SQL Server when there is no `ledgerSchema`. The package that exports the declaration names the schema, usually the schema of its own objects, so the host needs no grant on `public`. Two declarations can share one ledger table, because each row has the qualified name of its object.
 
@@ -617,7 +648,10 @@ The key is `(kind, name)`. The table lives in the schema that `ledgerSchema` nam
 | `A declaration does not use IF NOT EXISTS: …`                                       | A constructor found `IF NOT EXISTS`. On SQL Server, also a statement that starts with `IF`, such as `IF OBJECT_ID(…) IS NULL CREATE TABLE …`. On SQLite, the message of sqlite-drift: `An element of a declaration makes one object. …`.                               |
 | `A declared schema has only its name: …`                                            | A `CREATE SCHEMA` has `AUTHORIZATION` or objects in it.                                                                                                                                                                                                                |
 | `A statement of a declaration must close each …`                                    | The Postgres or SQL Server constructor found a string, a quoted name, a dollar-quoted body, a `[bracketed]` name or a comment that does not close.                                                                                                                     |
-| `A declaration names each object once: …`                                           | Two statements make objects of one kind and one qualified name, also two overloads of one function.                                                                                                                                                                    |
+| `A declaration names each object once: …`                                           | Two statements make objects of one kind and one qualified name, also two overloads of one function. On Postgres, also two comments on one target: `comment table app.runs`.                                                                                            |
+| `A comment of a declaration describes an object that an earlier statement makes: …` | The Postgres constructor found a comment whose object no earlier statement makes.                                                                                                                                                                                      |
+| `A comment of a declaration must be COMMENT ON, a kind …`                           | The Postgres constructor cannot read a comment: another kind, such as `TRIGGER`, or more than a text after `IS`.                                                                                                                                                       |
+| `A declared comment has a text: …`                                                  | The Postgres constructor found `COMMENT … IS NULL`.                                                                                                                                                                                                                    |
 | `apply needs rows: 'replace' or 'keep'. …` (`TypeError`)                            | A JavaScript caller gave `apply` no `rows`. TypeScript refuses the call. Nothing changes.                                                                                                                                                                              |
 | The error of SQLite                                                                 | `new SqliteDeclaration` fails when a statement does not run in the dev database.                                                                                                                                                                                       |
 | `The dev database must be empty. …`                                                 | `new SqliteDeclaration` fails when the dev database has an object.                                                                                                                                                                                                     |
@@ -640,14 +674,14 @@ The key is `(kind, name)`. The table lives in the schema that `ledgerSchema` nam
 - **It does not change objects online.** It runs in one transaction, so it does no `CREATE INDEX CONCURRENTLY` and no online rebuild. A rebuild locks the table until the commit.
 - **It does not see a hand edit on Postgres or SQL Server.** It sees only the checksum of the statement that it applied.
 - **It does not drop an object that the declaration does not name.** A removed statement leaves its object and its ledger row. Drop them with your own SQL.
-- **It does not keep grants, comments or policies.** The host grants again after `apply`.
+- **It does not keep grants, policies, or comments that it does not declare.** The host grants again after `apply`. On Postgres, the declaration describes its own objects ([ADR 0017](./docs/adr/0017-a-postgres-declaration-describes-its-objects-with-comment-statements-each-with-a-ledger-row-of-its-own.md)).
 - **It does not support MySQL or MariaDB yet.**
 
 What is in the package now, what comes later, and what never comes:
 
-| Now                                                                                                                                                                                                            | Later                                                                                                             | Never                                                                                |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Tables, indexes, views, sequences, functions, procedures and schemas on SQLite, Postgres and SQL Server (SQLite: also virtual tables and triggers). `drift`, `check`, `apply`. `rows: 'replace'` and `'keep'`. | Triggers, materialized views, types and enums, policies and grants on Postgres and SQL Server. MySQL and MariaDB. | Migration files. Renames. `ALTER` for each difference. A dev database in production. |
+| Now                                                                                                                                                                                                                                         | Later                                                                                                                                                     | Never                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Tables, indexes, views, sequences, functions, procedures and schemas on SQLite, Postgres and SQL Server (SQLite: also virtual tables and triggers). Object comments on Postgres. `drift`, `check`, `apply`. `rows: 'replace'` and `'keep'`. | Triggers, materialized views, types and enums, policies and grants on Postgres and SQL Server. `MS_Description` on SQL Server (#6949). MySQL and MariaDB. | Migration files. Renames. `ALTER` for each difference. A dev database in production. |
 
 ## Who uses it
 
@@ -679,6 +713,7 @@ zukhruf's own SQLite packages use `./sqlite`. `@zukhruf/checkpoint` already only
 | Compare the stored text with a copy in the dev database | Röthlisberger's SQLite migrator: it makes the declaration in memory and compares `sqlite_schema`.                                                                                                                                                                                                               |
 | Rebuild with a map of renamed columns                   | sqlite-utils `table.transform()`: it rebuilds a table with the 12 steps, keeps the rows, and takes a map of renamed columns. SQLite `rows: 'keep'` has no such map ([ADR 0003](./docs/adr/0003-keep-rows-rebuilds-a-table-and-keeps-its-references.md)).                                                        |
 | Find a declaration that changed                         | Android Room (`RoomConnectionManager.kt`): Room keeps a version number, and a hash of the declaration finds a number that a person forgot to raise ([ADR 0001](./docs/adr/0001-compare-the-text-that-sqlite-stores.md)).                                                                                        |
+| A description of an object                              | Atlas's `comment` attribute, applied alone with `COMMENT ON` when only it changes (`sql/postgres/migrate.go:361-370`). DacFx's `MS_Description` extended properties, published with `sp_addextendedproperty` and `sp_updateextendedproperty`.                                                                   |
 | Dev database                                            | Atlas's dev database, Prisma's shadow database. Only the SQLite path has one, in memory.                                                                                                                                                                                                                        |
 
 No package on npm does this work. Each candidate of the search on 2026-12-01 fails one requirement:
@@ -712,11 +747,12 @@ export type ObjectKind =
   | 'sequence'
   | 'function'
   | 'procedure'
-  | 'schema';
+  | 'schema'
+  | 'comment'; // Postgres only, for now
 
 /** One declared object that does not fit. */
 export type DriftedObject = {
-  /** Qualified on Postgres and SQL Server: '_warehouse.extraction_coverage'. An index on SQL Server: 'dbo.runs.runs_by_name'. */
+  /** Qualified on Postgres and SQL Server: '_warehouse.extraction_coverage'. An index on SQL Server: 'dbo.runs.runs_by_name'. A comment on Postgres: the kind of its target and its name, 'column _warehouse.extraction_coverage.stream'. */
   readonly name: string;
   readonly kind: ObjectKind;
   readonly drift: 'missing' | 'stale';
@@ -774,6 +810,7 @@ export type PostgresSession = {
   transaction(work: (session: PostgresSession) => Promise<void>): Promise<void>;
 };
 
+/** Each element is a CREATE statement, or a COMMENT ON statement that describes an object of an earlier element. */
 export class PostgresDeclaration {
   /** The statements as the caller gave them, in order, frozen. */
   readonly statements: readonly string[];
@@ -855,12 +892,14 @@ ADRs 0001 to 0005 are the decisions of `@zukhruf/sqlite-drift`, which moved into
 - [ADR 0008](./docs/adr/0008-the-sqlite-path-keeps-the-design-of-sqlite-drift-and-adds-check-and-a-report-of-each-object.md): the SQLite path keeps the design of sqlite-drift, and adds check and a report of each object.
 - [ADR 0009](./docs/adr/0009-postgres-and-sql-server-compare-a-checksum-of-each-declared-statement-with-a-ledger-row-and-need-no-dev-database.md): Postgres and SQL Server compare a checksum of each declared statement with a ledger row, and need no dev database.
 - [ADR 0010](./docs/adr/0010-a-checksum-covers-the-tokens-of-a-statement-and-comments-and-the-spaces-between-tokens-are-not-drift.md): a checksum covers the tokens of a statement, and comments and the spaces between tokens are not drift.
-- [ADR 0011](./docs/adr/0011-the-constructor-reads-the-kind-and-the-qualified-name-of-each-statement-from-its-head-and-refuses-one-it-cannot-read.md): the constructor reads the kind and the qualified name of each statement from its head, and refuses one it cannot read.
-- [ADR 0012](./docs/adr/0012-keep-rows-rebuilds-a-stale-table-and-replace-drops-and-makes-each-stale-object.md): keep rows rebuilds a stale table, and replace drops and makes each stale object.
+- [ADR 0011](./docs/adr/0011-the-constructor-reads-the-kind-and-the-qualified-name-of-each-statement-from-its-head-and-refuses-one-it-cannot-read.md): the constructor reads the kind and the qualified name of each statement from its head, and refuses one it cannot read (superseded in part by ADR 0017).
+- [ADR 0012](./docs/adr/0012-keep-rows-rebuilds-a-stale-table-and-replace-drops-and-makes-each-stale-object.md): keep rows rebuilds a stale table, and replace drops and makes each stale object (superseded in part by ADR 0017 and ADR 0018).
 - [ADR 0013](./docs/adr/0013-a-column-that-the-declaration-drops-loses-its-data-as-the-declaration-states.md): a column that the declaration drops loses its data, as the declaration states.
 - [ADR 0014](./docs/adr/0014-apply-takes-a-lock-that-its-transaction-owns-and-reads-the-ledger-again-inside-it.md): apply takes a lock that its transaction owns, and reads the ledger again inside it.
 - [ADR 0015](./docs/adr/0015-the-postgres-and-sql-server-paths-take-a-driver-free-session-a-fourth-copy-of-the-session-ports.md): the Postgres and SQL Server paths take a driver-free session, a fourth copy of the session ports.
 - [ADR 0016](./docs/adr/0016-the-package-owns-one-error-class-schemadrifterror-and-every-other-error-is-the-error-of-the-database.md): the package owns one error class, `SchemaDriftError`, and every other error is the error of the database.
+- [ADR 0017](./docs/adr/0017-a-postgres-declaration-describes-its-objects-with-comment-statements-each-with-a-ledger-row-of-its-own.md): a Postgres declaration describes its objects with COMMENT statements, each with a ledger row of its own.
+- [ADR 0018](./docs/adr/0018-a-stale-function-is-replaced-with-the-views-that-call-it.md): a stale function is replaced with the views that call it.
 
 ## Development
 
@@ -882,7 +921,7 @@ src/
   sqlite/sqlite-declaration.ts        SqliteDeclaration
   sqlite/sqlite-declaration.test.ts   the tests, on real SQLite files
   postgres.ts                         the ./postgres entry point
-  postgres/postgres-statement.ts      the tokens, the checksum and the head of a statement
+  postgres/postgres-statement.ts      the tokens, the checksum and the head of a statement or a comment
   postgres/postgres-declaration.ts    PostgresDeclaration, PostgresSession
   postgres/postgres-declaration.test.ts   the tests, on a real Postgres of @zukhruf/testing/postgres
   sqlserver.ts                        the ./sqlserver entry point

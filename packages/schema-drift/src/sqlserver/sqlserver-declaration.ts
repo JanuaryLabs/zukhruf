@@ -377,8 +377,8 @@ class Application {
         );
         break;
       case 'function':
-        await this.query(`DROP FUNCTION ${name}`);
-        break;
+        await this.#function(statement);
+        return;
       case 'procedure':
         await this.query(`DROP PROCEDURE ${name}`);
         break;
@@ -530,6 +530,17 @@ ORDER BY n.column_id`,
     await this.#views(views);
   }
 
+  // A stale function is dropped after the schema-bound views that call it,
+  // made from its statement, and the views that call it are made again or
+  // refreshed (ADR 0012, amendment of 2026-12-02).
+  async #function(routine: DeclaredStatement): Promise<void> {
+    const views = await this.#dependents(routine.object);
+    await this.#dropBound(views);
+    await this.query(`DROP FUNCTION ${qualify(routine.object)}`);
+    await this.#make(routine);
+    await this.#views(views);
+  }
+
   // A stale sequence is made from its statement. With rows: 'keep', it
   // keeps its last value: its next value follows the last one given.
   async #sequence(sequence: DeclaredStatement): Promise<void> {
@@ -666,8 +677,8 @@ ORDER BY ic.key_ordinal`,
     };
   }
 
-  // The views that read the object, and the views that read those, the
-  // views that others read first.
+  // The views that read the object or call it, and the views that read
+  // those, the views that others read first.
   async #dependents(object: CatalogName): Promise<View[]> {
     const rows = await this.query(
       `WITH dependents (id, depth) AS (
