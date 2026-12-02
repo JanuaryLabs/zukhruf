@@ -6,8 +6,8 @@ export class DockerError extends Error {
   }
 }
 
-/** The codes of a connection that did not open: no socket, a refusal, a denial of the socket. */
-const DIAL_FAILURES = new Set(['ENOENT', 'ECONNREFUSED', 'EACCES']);
+/** The codes of a connection that did not open: no socket, a refusal, a full queue on Linux, a denial of the socket. */
+const DIAL_FAILURES = new Set(['ENOENT', 'ECONNREFUSED', 'EAGAIN', 'EACCES']);
 
 /**
  * The connection failed before the engine answered. The message tells the two

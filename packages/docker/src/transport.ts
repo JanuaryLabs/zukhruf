@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import {
   Agent,
   type ClientRequest,
@@ -7,6 +8,10 @@ import {
 } from 'node:http';
 import { connect } from 'node:net';
 import type { Duplex } from 'node:stream';
+
+import { Backoff, type Clock, delay } from '@zukhruf/async';
+
+import { ClientDisposedError } from './errors.ts';
 
 /**
  * One connection to the engine. The keep-alive agent refs a connection that
@@ -41,6 +46,7 @@ export interface Dialer {
 const CONNECTION_FAILURES = new Set([
   'ENOENT',
   'ECONNREFUSED',
+  'EAGAIN',
   'EACCES',
   'EPIPE',
   'ECONNRESET',
@@ -52,27 +58,69 @@ export function isSocketFailure(error: unknown): boolean {
   return typeof code === 'string' && CONNECTION_FAILURES.has(code);
 }
 
-/** The connections to an engine through a Unix socket or a Windows named pipe. */
-export class SocketDialer implements Dialer {
-  readonly #kind: 'unix' | 'npipe';
+/**
+ * The codes of a connect to a Unix socket whose queue of connections that the
+ * engine did not accept yet is full. macOS refuses the connect (ECONNREFUSED,
+ * unp_connect of XNU); Linux gives EAGAIN to a connect that does not block,
+ * and Node's connects do not block (unix_stream_connect). A socket file with
+ * no listener also gives ECONNREFUSED.
+ */
+const FULL_QUEUE = new Set(['ECONNREFUSED', 'EAGAIN']);
+
+/** The longest time that a dial waits for a place in a full queue, from its first connect (ADR 0018). */
+const FULL_QUEUE_WAIT_MS = 250;
+
+/** The waits between the connects to a full queue: exponential, with full jitter, so the clients of one burst spread (ADR 0018). */
+const FULL_QUEUE_BACKOFF = new Backoff({
+  initial: 5,
+  multiplier: 2,
+  max: 40,
+  jitter: { kind: 'full' },
+});
+
+/**
+ * The connections to an engine through a Unix socket. A connect that finds
+ * the queue of the socket full connects again after a short wait, for at most
+ * FULL_QUEUE_WAIT_MS, as a connect that blocks waits on Linux. No request
+ * went out on a connect that failed, so no request goes twice.
+ */
+export class UnixSocketDialer implements Dialer {
   readonly #socketPath: string;
+  readonly #clock: Clock;
+  /** Aborts when the transport closes: a dial stops its connect and its wait. */
+  readonly #closed = new AbortController();
 
-  constructor(kind: 'unix' | 'npipe', socketPath: string) {
-    this.#kind = kind;
+  constructor(socketPath: string, clock: Clock) {
     this.#socketPath = socketPath;
+    this.#clock = clock;
   }
 
-  dial(): Connection {
-    return connect(this.#socketPath);
+  async dial(): Promise<Connection> {
+    const signal = this.#closed.signal;
+    const deadline = this.#clock.performance.now() + FULL_QUEUE_WAIT_MS;
+    for (let retries = 0; ; retries++) {
+      const socket = connect(this.#socketPath);
+      try {
+        await once(socket, 'connect', { signal });
+        return socket;
+      } catch (error) {
+        socket.destroy();
+        const wait = FULL_QUEUE_BACKOFF.duration(retries);
+        const code: unknown = Reflect.get(Object(error), 'code');
+        if (
+          typeof code !== 'string' ||
+          !FULL_QUEUE.has(code) ||
+          this.#clock.performance.now() + wait > deadline
+        ) {
+          throw error;
+        }
+        await delay(wait, { clock: this.#clock, signal });
+      }
+    }
   }
 
-  /**
-   * A Unix socket shuts down its write side. A named pipe has no shutdown of
-   * one side: the engine reads a message of zero bytes as the end, as
-   * CloseWrite of go-winio sends it.
-   */
+  /** A Unix socket shuts down its write side. */
   endInput(connection: Duplex): void {
-    if (this.#kind === 'npipe') connection.write(Buffer.alloc(0));
     connection.end();
   }
 
@@ -80,7 +128,43 @@ export class SocketDialer implements Dialer {
     return isSocketFailure(error);
   }
 
-  /** A socket needs nothing more than its own close. */
+  /** Stops each dial that waits. A socket needs nothing more than its own close. */
+  close(): Promise<void> {
+    this.#closed.abort(new ClientDisposedError());
+    return Promise.resolve();
+  }
+}
+
+/**
+ * The connections to an engine through a Windows named pipe. A connect to a
+ * busy pipe waits in libuv, up to 30 s (WaitNamedPipeW in
+ * pipe_connect_thread_proc of src/win/pipe.c), so the dialer does not wait.
+ */
+export class NamedPipeDialer implements Dialer {
+  readonly #pipePath: string;
+
+  constructor(pipePath: string) {
+    this.#pipePath = pipePath;
+  }
+
+  dial(): Connection {
+    return connect(this.#pipePath);
+  }
+
+  /**
+   * A named pipe has no shutdown of one side: the engine reads a message of
+   * zero bytes as the end, as CloseWrite of go-winio sends it.
+   */
+  endInput(connection: Duplex): void {
+    connection.write(Buffer.alloc(0));
+    connection.end();
+  }
+
+  isConnectionFailure(error: unknown): boolean {
+    return isSocketFailure(error);
+  }
+
+  /** A pipe needs nothing more than its own close. */
   close(): Promise<void> {
     return Promise.resolve();
   }
@@ -155,16 +239,27 @@ export class Transport {
     return this.#dialer.isConnectionFailure(error);
   }
 
-  /** Closes each connection, idle, in use or upgraded, then what they run on, and resolves when each one is closed. */
+  /**
+   * Closes each connection, idle, in use or upgraded, then what they run on,
+   * and resolves when each one is closed. A dial that opens while the
+   * connections close, such as one that waited for a full queue, gives a
+   * connection that the second pass closes: after the close of the dialer, no
+   * dial opens.
+   */
   async close(): Promise<void> {
-    const connections = [...this.#connections.values()];
     this.#agent.destroy();
+    await this.#closeConnections();
+    await this.#dialer.close();
+    await this.#closeConnections();
+  }
+
+  async #closeConnections(): Promise<void> {
     // A connection in the map has not emitted 'close', also when it is
     // destroyed: `closed` of a destroyed net.Socket is true before the event.
     // The wait is not once() of node:events, which rejects on the 'error' of
     // a connection that the client destroyed with the error of the disposal.
     await Promise.all(
-      connections.map((connection) => {
+      [...this.#connections.values()].map((connection) => {
         const closed = new Promise<void>((resolve) =>
           connection.once('close', () => resolve()),
         );
@@ -172,6 +267,5 @@ export class Transport {
         return closed;
       }),
     );
-    await this.#dialer.close();
   }
 }

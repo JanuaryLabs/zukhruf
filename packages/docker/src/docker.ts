@@ -18,7 +18,12 @@ import { NdjsonDecoder, ndjson } from './ndjson.ts';
 import { Networks } from './networks.ts';
 import type { CancelOptions, Filters } from './options.ts';
 import { SshDialer } from './ssh-engine.ts';
-import { SocketDialer, Transport } from './transport.ts';
+import {
+  type Dialer,
+  NamedPipeDialer,
+  Transport,
+  UnixSocketDialer,
+} from './transport.ts';
 import { Volumes } from './volumes.ts';
 
 function isEventMessage(value: unknown): value is EngineApi.EventMessage {
@@ -77,11 +82,19 @@ export class Docker implements AsyncDisposable {
     const { signal, clock } = options;
     const engine = await selectEngine(options);
     const parsed = parseHost(engine.host);
-    const transport = new Transport(
-      parsed.kind === 'ssh'
-        ? await SshDialer.connect(parsed, options)
-        : new SocketDialer(parsed.kind, parsed.socketPath),
-    );
+    let dialer: Dialer;
+    switch (parsed.kind) {
+      case 'ssh':
+        dialer = await SshDialer.connect(parsed, options);
+        break;
+      case 'unix':
+        dialer = new UnixSocketDialer(parsed.socketPath, clock);
+        break;
+      case 'npipe':
+        dialer = new NamedPipeDialer(parsed.socketPath);
+        break;
+    }
+    const transport = new Transport(dialer);
     try {
       const unversioned = new EngineClient(engine.host, transport);
       const ping = await unversioned.request('GET', '/_ping', { signal });
