@@ -8,7 +8,14 @@ import { test } from '@zukhruf/parameterized-test';
 import { Postgres } from '@zukhruf/testing/postgres';
 import { DimensionMismatchError } from '@zukhruf/vectors';
 
-import { type Metadata, ModelMismatchError, type QueryType } from '../index.ts';
+import {
+  FieldCollapse,
+  type Grouping,
+  type Metadata,
+  ModelMismatchError,
+  type QueryType,
+  type StoredPassage,
+} from '../index.ts';
 import {
   HnswSearch,
   PgvectorEmbeddingRetriever,
@@ -1685,4 +1692,256 @@ test('a topK of 0 in the call gives no passages and makes no call to the embeddi
     [[], []],
   );
   assert.equal(model.doEmbedCalls.length, 0);
+});
+
+// The strings of an array cell, as the store reads a text[] or a jsonb array.
+const strings = (value: unknown): readonly string[] => {
+  assert.ok(Array.isArray(value));
+  const elements: readonly unknown[] = value;
+  assert.ok(elements.every((element) => typeof element === 'string'));
+  return elements;
+};
+
+// The contract with a `tags` column of `type`, whose value for each row is
+// the SQL in `tags`, and its passage vectors, whose metadata reads the tags.
+// The column is platform setup: a store only reads metadata columns, and elt
+// copies each in the type of its source row.
+async function tagged(
+  pool: pg.Pool,
+  type: string,
+  rows: readonly (Row & { readonly tags: string })[],
+): Promise<
+  PostgresPassageVectors<{ readonly tags: readonly string[] | null }>
+> {
+  await contract(pool, rows);
+  await pool.query(`ALTER TABLE docs_passages ADD COLUMN tags ${type}`);
+  for (const row of rows) {
+    await pool.query(
+      `UPDATE docs_passages SET tags = ${row.tags} WHERE id = $1`,
+      [row.id],
+    );
+  }
+  return new PostgresPassageVectors({
+    store: new PostgresPassageStore({
+      session: session(pool),
+      passages: 'docs_passages',
+      metadata: (columns) => ({
+        tags: columns['tags'] === null ? null : strings(columns['tags']),
+      }),
+    }),
+    table: 'docs_passage_vectors',
+  });
+}
+
+void test.each(
+  [
+    { type: 'text[]', xy: `'{x,y}'`, x: `'{x}'`, z: `'{z}'` },
+    { type: 'jsonb', xy: `'["x","y"]'`, x: `'["x"]'`, z: `'["z"]'` },
+  ],
+  ({ type, xy, x, z }) =>
+    test(`under PgvectorExactSearch, a FieldCollapse on an array-typed field, a ${type} column, puts a passage in the group of each of its values, and a passage that heads several groups is one head that carries each value with the score of its best passage, so topK counts heads`, async () => {
+      // Arrange: m heads x and y; n is in x behind m; o heads z.
+      await using database = await server().database();
+      const pool = database.pool();
+      const vectors = await tagged(pool, type, [
+        { id: 'm', vector: [1, 0, 0, 0], tags: xy },
+        { id: 'n', vector: [1, 1, 0, 0], tags: x },
+        { id: 'o', vector: [0, 1, 0, 0], tags: z },
+      ]);
+      const retriever = new PgvectorEmbeddingRetriever({
+        search: new PgvectorExactSearch(vectors),
+        model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+        grouping: new FieldCollapse({ field: 'metadata.tags' }),
+      });
+
+      // Act
+      const heads = (await retriever.retrieve('rotate a key')).passages;
+      const one = (await retriever.retrieve('rotate a key', { topK: 1 }))
+        .passages;
+
+      // Assert
+      assert.deepEqual(
+        heads.map(({ passage, score, collapse }) => [
+          passage.id,
+          score,
+          collapse,
+        ]),
+        [
+          ['m', 1, { field: 'metadata.tags', values: ['x', 'y'] }],
+          ['o', 0, { field: 'metadata.tags', values: ['z'] }],
+        ],
+      );
+      assert.deepEqual(heads[0]?.passage.metadata, { tags: ['x', 'y'] });
+      assert.deepEqual(ids(one), ['m']);
+    }),
+);
+
+void test.each(
+  [
+    { type: 'text[]', empty: `'{}'`, nothing: 'NULL' },
+    { type: 'jsonb', empty: `'[]'`, nothing: `'null'` },
+  ],
+  ({ type, empty, nothing }) =>
+    test(`under PgvectorExactSearch, the passages without a value of a ${type} column, null, ${nothing} or an empty array, are one group under the null policy 'collapse', the default, and each its own group under 'expand' (ADR 0025)`, async () => {
+      // Arrange
+      await using database = await server().database();
+      const pool = database.pool();
+      const vectors = await tagged(pool, type, [
+        { id: 'a', vector: [1, 0, 0, 0], tags: 'NULL' },
+        { id: 'b', vector: [1, 1, 0, 0], tags: empty },
+        {
+          id: 'c',
+          vector: [0, 1, 0, 0],
+          tags: type === 'jsonb' ? `'["t"]'` : `'{t}'`,
+        },
+        { id: 'd', vector: [-1, 1, 0, 0], tags: nothing },
+      ]);
+      const grouped = (nullPolicy: 'collapse' | 'expand' | undefined) =>
+        new PgvectorEmbeddingRetriever({
+          search: new PgvectorExactSearch(vectors),
+          model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+          grouping: new FieldCollapse(
+            nullPolicy === undefined
+              ? { field: 'metadata.tags' }
+              : { field: 'metadata.tags', nullPolicy },
+          ),
+        });
+
+      // Act
+      const byDefault = (await grouped(undefined).retrieve('rotate a key'))
+        .passages;
+      const collapsed = (await grouped('collapse').retrieve('rotate a key'))
+        .passages;
+      const expanded = (await grouped('expand').retrieve('rotate a key'))
+        .passages;
+
+      // Assert
+      assert.deepEqual(
+        collapsed.map(({ passage, collapse }) => [passage.id, collapse.values]),
+        [
+          ['a', [null]],
+          ['c', ['t']],
+        ],
+      );
+      assert.deepEqual(byDefault, collapsed);
+      assert.deepEqual(
+        expanded.map(({ passage, collapse }) => [passage.id, collapse.values]),
+        [
+          ['a', [null]],
+          ['b', [null]],
+          ['c', ['t']],
+          ['d', [null]],
+        ],
+      );
+    }),
+);
+
+test('under PgvectorExactSearch, a batch groups the hits of each query apart, so topK counts the heads of each query, and a head gives its vector when the call asks', async () => {
+  // Arrange: sources A and B each hold two passages.
+  await using database = await server().database();
+  const pool = database.pool();
+  await contract(pool, [
+    { id: 'a1', source: 'A', seq: 0, vector: [1, 0, 0, 0] },
+    { id: 'a2', source: 'A', seq: 1, vector: [1, 1, 1, 1] },
+    { id: 'b1', source: 'B', seq: 0, vector: [0, 1, 0, 0] },
+    { id: 'b2', source: 'B', seq: 1, vector: [0, 1, 1, 0] },
+  ]);
+  const retriever = new PgvectorEmbeddingRetriever({
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
+    model: embeddingModel({ first: [1, 0, 0, 0], second: [0, 1, 0, 0] }),
+    grouping: new FieldCollapse({ field: 'source' }),
+  });
+
+  // Act
+  const [first, second] = await retriever.retrieveMany(['first', 'second'], {
+    topK: 2,
+    includeVectors: true,
+  });
+
+  // Assert
+  assert.deepEqual(
+    first?.passages.map(({ passage, score, vector, collapse }) => [
+      passage.id,
+      score,
+      vector,
+      collapse.values,
+    ]),
+    [
+      ['a1', 1, [1, 0, 0, 0], ['A']],
+      ['b1', 0, [0, 1, 0, 0], ['B']],
+    ],
+  );
+  assert.deepEqual(
+    second?.passages.map(({ passage, score }) => [passage.id, score]),
+    [
+      ['b1', 1],
+      ['a2', 0.5],
+    ],
+  );
+});
+
+test("under PgvectorExactSearch, a grouping that a host writes through GroupingSql runs in the search's statement: here each source's first passage heads it, with its own score", async () => {
+  // Arrange: in source A the passage at seq 0 is not the best.
+  await using database = await server().database();
+  const pool = database.pool();
+  await contract(pool, [
+    { id: 'a0', source: 'A', seq: 0, vector: [0, 1, 0, 0] },
+    { id: 'a1', source: 'A', seq: 1, vector: [1, 0, 0, 0] },
+    { id: 'b0', source: 'B', seq: 0, vector: [1, 1, 1, 1] },
+    { id: 'b1', source: 'B', seq: 1, vector: [-1, 0, 0, 0] },
+  ]);
+  const firstOfSource: Grouping<
+    StoredPassage,
+    'similarity',
+    { readonly field: 'source' }
+  > = {
+    heads: (hits, sql) => {
+      const [hit, first] = [sql.alias(), sql.alias()];
+      return sql.sql`
+        SELECT ${first}."query" AS "query", ${first}."id" AS "id", max(${first}."score") AS "score",
+          ${sql.collapse({ field: 'source', values: sql.collect(sql.sql`${first}."source"`, sql.sql`${first}."source"`) })} AS "collapse"
+        FROM (
+          SELECT ${sql.query(hit)} AS "query", ${sql.id(hit)} AS "id", ${sql.score(hit)} AS "score", ${sql.field(hit, 'source')} AS "source",
+            ROW_NUMBER() OVER (PARTITION BY ${sql.query(hit)}, ${sql.field(hit, 'source')} ORDER BY ${sql.field(hit, 'seq')}) AS "rank"
+          FROM (${hits}) ${hit}
+        ) ${first}
+        WHERE ${first}."rank" = ${sql.bind(1)}
+        GROUP BY ${first}."query", ${first}."id"`;
+    },
+  };
+  const retriever = new PgvectorEmbeddingRetriever({
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
+    model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+    grouping: firstOfSource,
+  });
+
+  // Act
+  const heads = (await retriever.retrieve('rotate a key')).passages;
+
+  // Assert
+  assert.deepEqual(
+    heads.map(({ passage, score, collapse }) => [passage.id, score, collapse]),
+    [
+      ['b0', 0.5, { field: 'source', values: ['B'] }],
+      ['a0', 0, { field: 'source', values: ['A'] }],
+    ],
+  );
 });

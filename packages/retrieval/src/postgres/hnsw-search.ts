@@ -27,7 +27,9 @@ import type { PostgresVectorSearch } from './postgres-vector-search.ts';
  * iterative index scan, so `topK` passages come back while fewer than
  * `hnsw.max_scan_tuples` vectors (20,000 by default) are visited; past that
  * budget a search gives fewer, with no error. A table without an HNSW index
- * gets the exact search of `PgvectorExactSearch`.
+ * gets the exact search of `PgvectorExactSearch`. It takes no grouping: the
+ * walk gives the nearest vectors, not every hit, so a retriever over it does
+ * not compile with one (ADR 0028).
  */
 export class HnswSearch<
   M extends Metadata = Metadata,
@@ -35,6 +37,9 @@ export class HnswSearch<
   readonly #relation: PassageVectorsRelation<M>;
 
   readonly vectors: PostgresPassageVectors<M>;
+
+  /** A type only, never set: it runs no grouping. */
+  declare readonly groupings?: (grouping: never) => void;
 
   constructor(vectors: PostgresPassageVectors<M>) {
     this.vectors = vectors;

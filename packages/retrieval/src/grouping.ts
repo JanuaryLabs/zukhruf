@@ -313,28 +313,31 @@ export class FieldCollapse<
         : sql.sql`, ${sql.collapseOf(row)} AS "collapse"`;
     const values = sql.collect(
       sql.sql`${r}."value"`,
-      sql.sql`${r}."group" DESC, ${r}."value"`,
+      sql.sql`${g}."score" DESC, ${r}."value"`,
     );
     const collapse = sql.collapse(
       this.#over === undefined
         ? { field, values }
         : { field, values, over: sql.sql`max(${r}."collapse")` },
     );
+    // A group is numbered within its query, so the group score joins back on
+    // equal numbers: a join on the value itself must match a null to a null,
+    // and Postgres runs such a join (`IS NOT DISTINCT FROM`) as a nested loop.
     return sql.sql`WITH ${keyed} AS MATERIALIZED (
         SELECT ${sql.query(row)} AS "query", ${sql.id(row)} AS "id", ${sql.score(row)} AS "score", ${value} AS "value", ${alone} AS "alone"${below}
         FROM (${input}) ${row} ${join}
       ),
-      ${grouped} AS MATERIALIZED (
-        SELECT ${k}."query", ${k}."value", ${k}."alone", ${this.#groupScore.aggregate(sql.score(k), sql)} AS "score"
+      ${ranked} AS MATERIALIZED (
+        SELECT ${k}.*, DENSE_RANK() OVER (PARTITION BY ${k}."query" ORDER BY ${k}."value", ${k}."alone") AS "group", ROW_NUMBER() OVER (PARTITION BY ${k}."query", ${k}."value", ${k}."alone" ORDER BY ${k}."score" DESC, ${k}."id") AS "rank"
         FROM ${keyed} ${k}
-        GROUP BY ${k}."query", ${k}."value", ${k}."alone"
       ),
-      ${ranked} AS (
-        SELECT ${k}.*, ${g}."score" AS "group", ROW_NUMBER() OVER (PARTITION BY ${k}."query", ${k}."value", ${k}."alone" ORDER BY ${k}."score" DESC, ${k}."id") AS "rank"
-        FROM ${keyed} ${k} JOIN ${grouped} ${g} ON ${g}."query" = ${k}."query" AND ${g}."value" IS ${k}."value" AND ${g}."alone" IS ${k}."alone"
+      ${grouped} AS MATERIALIZED (
+        SELECT ${k}."query", ${k}."group", ${this.#groupScore.aggregate(sql.score(k), sql)} AS "score"
+        FROM ${ranked} ${k}
+        GROUP BY ${k}."query", ${k}."group"
       )
-      SELECT ${r}."query" AS "query", ${r}."id" AS "id", max(${r}."group") AS "score", ${collapse} AS "collapse"
-      FROM ${ranked} ${r}
+      SELECT ${r}."query" AS "query", ${r}."id" AS "id", max(${g}."score") AS "score", ${collapse} AS "collapse"
+      FROM ${ranked} ${r} JOIN ${grouped} ${g} ON ${g}."query" = ${r}."query" AND ${g}."group" = ${r}."group"
       WHERE ${r}."rank" = 1
       GROUP BY ${r}."query", ${r}."id"`;
   };

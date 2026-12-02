@@ -754,13 +754,13 @@ c1 0.235 {"field":"source","values":["C"]}
 Each item of a grouped retriever is a head: the passage, the score of its group, and `collapse`, the field and the values the head stands for. A plain retriever's item has no `collapse`, and the types say so.
 
 - **The group score.** `MaxScore`, the default, is the score of the best passage. `SumScore` adds the scores of the group's passages (Dai and Callan's SumP), so a document with many good passages outranks one with a single better passage. A keyword score adds up and a similarity does not, so an embedding retriever does not take `SumScore`: it does not compile.
-- **A multi-valued field.** A field whose type is an array (`readonly string[]`, a JSON array in SQLite) puts a passage in the group of each of its values, as Vespa, Qdrant and Weaviate do. A passage that heads several groups is one head, and its `collapse.values` holds each value, best group first.
+- **A multi-valued field.** A field whose type is an array (`readonly string[]`, a JSON array in SQLite, an array or a `jsonb` array in Postgres) puts a passage in the group of each of its values, as Vespa, Qdrant and Weaviate do. A passage that heads several groups is one head, and its `collapse.values` holds each value, best group first.
 - **Passages without a value** (absent, null, or an empty array) are one group, or each its own with `nullPolicy: 'expand'`, as for `Collapse` ([ADR 0025](./docs/adr/0025-a-collapse-puts-the-passages-without-a-value-in-one-group-or-each-in-its-own-group.md)).
 - **A collapse over a collapse.** `over` collapses the heads of another grouping, as Solr chains collapse filters: `new FieldCollapse({ field: 'metadata.product', over: new FieldCollapse({ field: 'source', groupScore: new SumScore() }) })` ranks each source by its sum, then keeps the best source of each product. Only the first level takes a group score. Each head's `collapse` has an `over` with the values of the level below.
-- **A filter** selects passages before they are grouped. Under a grouping `CommonTermsMatch` counts groups, not passages: a term in more groups than `cutoffFrequency` is common. That count reads every passage that holds the term.
+- **A filter** selects passages before they are grouped. Under a grouping `CommonTermsMatch` and `DropMostFrequent` count groups, not passages: a term in more groups than `cutoffFrequency` is common, and `DropMostFrequent` drops a term while fewer groups than `dropTokensThreshold` match. That count reads every passage that holds the terms.
 - **A grouping of your own.** `Grouping` is a port: a host writes its `heads` through `GroupingSql`, whose holes take fragments only, so a value is always a parameter.
 
-`SqliteBM25Retriever` and `SqliteEmbeddingRetriever` take a grouping today. The grouping reads every match, so its statement costs more than one that keeps the best passages only: on the survey's corpus of 52,000 passages, a keyword search for a term in 11,836 of them took 33 ms grouped by source against 7 ms, and 55 ms on a multi-valued field.
+`SqliteBM25Retriever`, `SqliteEmbeddingRetriever`, `PgvectorKeywordRetriever` and a `PgvectorEmbeddingRetriever` over `PgvectorExactSearch` take a grouping today. Over `HnswSearch` a grouping does not compile: the walk of the index gives the nearest vectors, not every match. The grouping reads every match, so its statement costs more than one that keeps the best passages only: on the survey's corpus of 52,000 passages, a SQLite keyword search for a term in 11,836 of them took 33 ms grouped by source against 7 ms, and 55 ms on a multi-valued field. On Postgres a keyword search for a term in 12,049 of them took about 1.0 to 1.4 times the ungrouped search grouped by source and 1.3 to 2.4 times on a multi-valued field; the exact vector search took 2 times on a multi-valued field. An array or a `jsonb` array costs the same.
 
 ## Collapse by a field that only some passages have
 
@@ -1776,11 +1776,13 @@ class PostgresPassageStore<
 }
 class PgvectorEmbeddingRetriever<
   in out M extends Metadata = Metadata,
-> implements BatchRetriever<StoredPassage<M>, ScoredPassage<StoredPassage<M>>> {
+  G extends Grouping<StoredPassage<M>, 'similarity', GroupKeys> | undefined = undefined,
+> implements BatchRetriever<StoredPassage<M>, ItemOf<StoredPassage<M>, G>> {
   constructor(options: {
     readonly model: EmbeddingModel;
-    readonly search: PostgresVectorSearch<M>; // such as new PgvectorExactSearch(vectors)
+    readonly search: PostgresVectorSearch<M, NoInfer<NonNullable<G>>>; // such as new PgvectorExactSearch(vectors); one that runs G
     readonly scoreThreshold?: number; // keeps a score >= it, from -1 to 1; not finite is a RangeError
+    readonly grouping?: G; // topK counts heads; no SumScore, and no HnswSearch
   });
 }
 class PostgresPassageVectors<M extends Metadata = Metadata> {
@@ -1789,24 +1791,26 @@ class PostgresPassageVectors<M extends Metadata = Metadata> {
     readonly table: string; // the passage vectors (id, vector, model), in the schema of the store
   });
 }
-interface PostgresVectorSearch<M extends Metadata> {
+interface PostgresVectorSearch<M extends Metadata, in G = never> { // G: the groupings it runs
   readonly vectors: PostgresPassageVectors<M>; // the vectors it reads; a search of another engine does not fit
+  readonly groupings?: (grouping: G) => void; // a type only, never set
   storedIdentities(signal: AbortSignal | undefined): Promise<ModelIdentity[]>;
   search(
     vectors: readonly (readonly number[])[],
     identity: ModelIdentity,
     options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): Promise<ScoredPassage<StoredPassage<M>>[][]>; // one list per query vector, best first
+    grouping: G | undefined,
+  ): Promise<(ScoredPassage<StoredPassage<M>> | Head<ScoredPassage<StoredPassage<M>>, GroupKeys>)[][]>; // one list per query vector, best first; heads under a grouping
 }
 class PgvectorExactSearch<
   M extends Metadata = Metadata,
-> implements PostgresVectorSearch<M> {
-  constructor(vectors: PostgresPassageVectors<M>); // <=> over every vector, also beside an HNSW index
+> implements PostgresVectorSearch<M, Grouping<StoredPassage<M>, 'similarity', GroupKeys>> {
+  constructor(vectors: PostgresPassageVectors<M>); // <=> over every vector, also beside an HNSW index; groups every hit
 }
 class HnswSearch<
   M extends Metadata = Metadata,
 > implements PostgresVectorSearch<M> {
-  constructor(vectors: PostgresPassageVectors<M>); // ORDER BY <=> LIMIT, which an HNSW index serves; iterative scan in strict order
+  constructor(vectors: PostgresPassageVectors<M>); // ORDER BY <=> LIMIT, which an HNSW index serves; iterative scan in strict order; no grouping
 }
 class PostgresKeywordIndex<M extends Metadata = Metadata> {
   constructor(options: {
@@ -1818,12 +1822,16 @@ class PostgresKeywordIndex<M extends Metadata = Metadata> {
 type PostgresHits =
   | { readonly sql: string; readonly parameters: readonly unknown[] } // columns "id" and "score"; not ordered, cut or filtered
   | 'none'; // no row can match, so no statement runs
+interface PostgresCounts {
+  holding(query: string, atMost: number): Promise<number>; // units under the call's filter that hold the tsquery: passages, or heads under a grouping
+}
 interface PostgresMatch<M extends Metadata> {
   readonly index: PostgresKeywordIndex<M>; // the index it searches; a match of another engine does not fit
   hits(
     query: KeywordQuery,
-    options: Omit<RetrieveOptions<StoredPassage<M>>, 'topK'>, // DropMostFrequent counts under the filter
-  ): Promise<PostgresHits>; // the retriever filters, orders and cuts them
+    options: Omit<RetrieveOptions<StoredPassage<M>>, 'topK'>,
+    counts: PostgresCounts, // DropMostFrequent counts through it
+  ): Promise<PostgresHits>; // the retriever filters, groups, orders and cuts them
 }
 // no OR on Postgres
 class AllWords<M extends Metadata = Metadata> implements PostgresMatch<M> {
@@ -1834,17 +1842,17 @@ class DropMostFrequent<
 > implements PostgresMatch<M> {
   constructor(
     index: PostgresKeywordIndex<M>,
-    options?: { readonly dropTokensThreshold?: number }, // 10; not positive and finite is a RangeError
+    options?: { readonly dropTokensThreshold?: number }, // 10, passages or heads under a grouping; not positive and finite is a RangeError
   );
 }
 class PgvectorKeywordRetriever<
   in out M extends Metadata = Metadata,
-> implements Retriever<
-  QueryType,
-  StoredPassage<M>,
-  ScoredPassage<StoredPassage<M>>
-> {
-  constructor(options: { readonly matching: PostgresMatch<M> });
+  G extends Grouping<StoredPassage<M>, 'additive', GroupKeys> | undefined = undefined,
+> implements Retriever<QueryType, StoredPassage<M>, ItemOf<StoredPassage<M>, G>> {
+  constructor(options: {
+    readonly matching: PostgresMatch<M>;
+    readonly grouping?: G; // topK counts heads
+  });
 }
 
 // @zukhruf/retrieval/sqlserver
@@ -1974,6 +1982,7 @@ class SqlServerKeywordRetriever<
 - [ADR 0025](./docs/adr/0025-a-collapse-puts-the-passages-without-a-value-in-one-group-or-each-in-its-own-group.md): a collapse puts the passages without a value in one group, or each in its own group.
 - [ADR 0026](./docs/adr/0026-the-sql-server-embedding-retriever-holds-a-vector-search-exact-or-approximate.md): the SQL Server embedding retriever holds a vector search, exact or approximate.
 - [ADR 0027](./docs/adr/0027-a-keyword-retriever-holds-a-match-of-its-engine-over-its-keyword-index.md): a keyword retriever holds a match of its engine over its keyword index.
+- [ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md): field collapsing runs in the SQL of the engine, and topK counts groups.
 - [ADR 0029](./docs/adr/0029-a-fan-out-rejects-only-when-every-search-has-settled.md): a fan-out rejects only when every search has settled.
 
 ## Development

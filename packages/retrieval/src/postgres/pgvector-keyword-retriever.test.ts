@@ -7,7 +7,7 @@ import { test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 import { Postgres } from '@zukhruf/testing/postgres';
 
-import type { Metadata } from '../index.ts';
+import { FieldCollapse, type Metadata, SumScore } from '../index.ts';
 import {
   AllWords,
   DropMostFrequent,
@@ -1429,3 +1429,303 @@ test("a topK of 0 in the call gives no passages, as Elasticsearch's size 0", asy
   // Assert
   assert.deepEqual(result.passages, []);
 });
+
+// The value of Postgres's own ranking function for each passage that the
+// english text 'rotate' matches.
+const engineRanks = async (pool: pg.Pool): Promise<Map<string, number>> => {
+  const { rows } = await pool.query<{ id: string; rank: number }>(
+    `SELECT id, ts_rank_cd(keywords, plainto_tsquery('english', 'rotate')) AS rank FROM docs_passages WHERE keywords @@ plainto_tsquery('english', 'rotate')`,
+  );
+  return new Map(rows.map(({ id, rank }) => [id, rank]));
+};
+
+// The keyword index of the contract, over its passages, whose metadata is
+// read as is.
+const indexOver = (pool: pg.Pool) =>
+  new PostgresKeywordIndex({
+    store: new PostgresPassageStore({
+      session: session(pool),
+      passages: 'docs_passages',
+      metadata: (columns) => columns,
+    }),
+    column: 'keywords',
+  });
+
+test('under a FieldCollapse on source, topK counts sources, not passages: where the 4 best passages are of one source, a topK of 3 gives the best passage of each of 3 sources, with the score of that passage and the source it stands for (#6863)', async () => {
+  // Arrange: a1..a4 of source A outrank b1 and c1.
+  await using database = await server().database();
+  const pool = database.pool();
+  await contract(pool, [
+    { id: 'a1', source: 'A', text: 'rotate rotate rotate rotate rotate' },
+    { id: 'a2', source: 'A', text: 'rotate rotate rotate rotate' },
+    { id: 'a3', source: 'A', text: 'rotate rotate rotate' },
+    { id: 'a4', source: 'A', text: 'rotate rotate the key' },
+    { id: 'b1', source: 'B', text: 'rotate the signing key' },
+    { id: 'c1', source: 'C', text: 'rotate the signing key now' },
+  ]);
+  const index = indexOver(pool);
+  const plain = new PgvectorKeywordRetriever({ matching: new AllWords(index) });
+  const bySource = new PgvectorKeywordRetriever({
+    matching: new AllWords(index),
+    grouping: new FieldCollapse({ field: 'source' }),
+  });
+
+  // Act
+  const passages = (await plain.retrieve('rotate', { topK: 3 })).passages;
+  const heads = (await bySource.retrieve('rotate', { topK: 3 })).passages;
+
+  // Assert
+  assert.deepEqual(ids(passages), ['a1', 'a2', 'a3']);
+  const ranks = await engineRanks(pool);
+  assert.deepEqual(
+    heads.map(({ passage, score, collapse }) => [passage.id, score, collapse]),
+    [
+      ['a1', ranks.get('a1'), { field: 'source', values: ['A'] }],
+      ['b1', ranks.get('b1'), { field: 'source', values: ['B'] }],
+      ['c1', ranks.get('c1'), { field: 'source', values: ['C'] }],
+    ],
+  );
+  assert.deepEqual(heads[1]?.passage, {
+    id: 'b1',
+    text: 'rotate the signing key',
+    source: 'B',
+    seq: 0,
+    start: 0,
+    end: 22,
+    metadata: { product: null },
+  });
+});
+
+test('a SumScore ranks a source by the sum of the scores of its passages, so many good passages outrank one better passage, which MaxScore, the default, ranks first', async () => {
+  // Arrange: m1 is the best passage; source S has three that are each worse.
+  await using database = await server().database();
+  const pool = database.pool();
+  await contract(pool, [
+    { id: 'm1', source: 'M', text: 'rotate rotate the key' },
+    { id: 's1', source: 'S', text: 'rotate the key' },
+    { id: 's2', source: 'S', text: 'rotate the signing key' },
+    { id: 's3', source: 'S', text: 'rotate a new key' },
+  ]);
+  const index = indexOver(pool);
+  const byBest = new PgvectorKeywordRetriever({
+    matching: new AllWords(index),
+    grouping: new FieldCollapse({ field: 'source' }),
+  });
+  const bySum = new PgvectorKeywordRetriever({
+    matching: new AllWords(index),
+    grouping: new FieldCollapse({
+      field: 'source',
+      groupScore: new SumScore(),
+    }),
+  });
+
+  // Act
+  const best = (await byBest.retrieve('rotate')).passages;
+  const summed = (await bySum.retrieve('rotate')).passages;
+
+  // Assert
+  const ranks = await engineRanks(pool);
+  const rank = (id: string) => ranks.get(id) ?? Number.NaN;
+  assert.deepEqual(
+    best.map(({ passage, score }) => [passage.id, score]),
+    [
+      ['m1', rank('m1')],
+      ['s1', rank('s1')],
+    ],
+  );
+  assert.deepEqual(ids(summed), ['s1', 'm1']);
+  assert.ok(
+    Math.abs((summed[0]?.score ?? 0) - (rank('s1') + rank('s2') + rank('s3'))) <
+      1e-6,
+  );
+  assert.equal(summed[1]?.score, rank('m1'));
+});
+
+test('a FieldCollapse over another collapses the heads of the level below by their scores, and each head carries the value it stands for at each level', async () => {
+  // Arrange: sources S1 and S2 are of product p, S3 of product q. Under a
+  // sum S1 outranks S2, whose one passage is the best of all.
+  await using database = await server().database();
+  const pool = database.pool();
+  await contract(pool, [
+    { id: 's1a', source: 'S1', product: 'p', text: 'rotate rotate the key' },
+    { id: 's1b', source: 'S1', product: 'p', text: 'rotate rotate a key' },
+    { id: 's2a', source: 'S2', product: 'p', text: 'rotate rotate rotate' },
+    { id: 's3a', source: 'S3', product: 'q', text: 'rotate the signing key' },
+  ]);
+  const retriever = new PgvectorKeywordRetriever({
+    matching: new AllWords(indexOver(pool)),
+    grouping: new FieldCollapse({
+      field: 'metadata.product',
+      over: new FieldCollapse({ field: 'source', groupScore: new SumScore() }),
+    }),
+  });
+
+  // Act
+  const heads = (await retriever.retrieve('rotate')).passages;
+
+  // Assert
+  const ranks = await engineRanks(pool);
+  const rank = (id: string) => ranks.get(id) ?? Number.NaN;
+  assert.ok(rank('s2a') > rank('s1a'));
+  assert.ok(rank('s1a') + rank('s1b') > rank('s2a'));
+  assert.deepEqual(
+    heads.map(({ passage, collapse }) => [passage.id, collapse]),
+    [
+      [
+        's1a',
+        {
+          field: 'metadata.product',
+          values: ['p'],
+          over: { field: 'source', values: ['S1'] },
+        },
+      ],
+      [
+        's3a',
+        {
+          field: 'metadata.product',
+          values: ['q'],
+          over: { field: 'source', values: ['S3'] },
+        },
+      ],
+    ],
+  );
+  assert.ok(
+    Math.abs((heads[0]?.score ?? 0) - (rank('s1a') + rank('s1b'))) < 1e-6,
+  );
+});
+
+test('the filter selects the passages before they are grouped, so a passage that the filter drops heads no group and the next passage of its group heads it', async () => {
+  // Arrange
+  await using database = await server().database();
+  const pool = database.pool();
+  await contract(pool, [
+    { id: 'a1', source: 'A', product: 'old', text: 'rotate rotate rotate' },
+    { id: 'a2', source: 'A', product: 'new', text: 'rotate the key' },
+    { id: 'b1', source: 'B', product: 'new', text: 'rotate the signing key' },
+  ]);
+  const retriever = new PgvectorKeywordRetriever({
+    matching: new AllWords(indexOver(pool)),
+    grouping: new FieldCollapse({ field: 'source' }),
+  });
+
+  // Act
+  const heads = (
+    await retriever.retrieve('rotate', {
+      filter: { field: 'metadata.product', operator: '==', value: 'new' },
+    })
+  ).passages;
+
+  // Assert
+  assert.deepEqual(ids(heads), ['a2', 'b1']);
+});
+
+test('under a grouping DropMostFrequent counts groups, not passages: where AND matches 12 passages of one source, it keeps every word without a grouping and drops the most frequent word under a FieldCollapse on source', async () => {
+  // Arrange: 'rotate' is in 24 passages and 'key' in 15; AND matches the 12
+  // passages of S, one group.
+  await using database = await server().database();
+  const pool = database.pool();
+  const numbered = (prefix: string, count: number, text: string) =>
+    Array.from({ length: count }, (_, n) => ({
+      id: `${prefix}${String(n + 1).padStart(2, '0')}`,
+      source: prefix === 's' ? 'S' : `${prefix}${n + 1}`,
+      text,
+    }));
+  await contract(pool, [
+    ...numbered('s', 12, 'rotate the key'),
+    ...numbered('k', 3, 'signing key'),
+    ...numbered('r', 12, 'rotate logs'),
+  ]);
+  const index = indexOver(pool);
+  const plain = new PgvectorKeywordRetriever({
+    matching: new DropMostFrequent(index),
+  });
+  const bySource = new PgvectorKeywordRetriever({
+    matching: new DropMostFrequent(index),
+    grouping: new FieldCollapse({ field: 'source' }),
+  });
+
+  // Act
+  const passages = (await plain.retrieve('rotate key', { topK: 20 })).passages;
+  const heads = (await bySource.retrieve('rotate key', { topK: 20 })).passages;
+
+  // Assert: without 'rotate', the passages that hold 'key', S's first.
+  assert.deepEqual(
+    ids(passages),
+    Array.from({ length: 12 }, (_, n) => `s${String(n + 1).padStart(2, '0')}`),
+  );
+  assert.deepEqual(
+    heads.map(({ passage, collapse }) => [passage.id, collapse.values]),
+    [
+      ['s01', ['S']],
+      ['k01', ['k1']],
+      ['k02', ['k2']],
+      ['k03', ['k3']],
+    ],
+  );
+});
+
+// The strings of an array cell, as the store reads a text[] or a jsonb array.
+const strings = (value: unknown): readonly string[] => {
+  assert.ok(Array.isArray(value));
+  const elements: readonly unknown[] = value;
+  assert.ok(elements.every((element) => typeof element === 'string'));
+  return elements;
+};
+
+void test.each(
+  [
+    { type: 'text[]', h1: '{z,a}', z2: '{z}' },
+    { type: 'jsonb', h1: '["z","a"]', z2: '["z"]' },
+  ],
+  ({ type, h1, z2 }) =>
+    test(`a passage that heads several groups of a multi-valued field, a ${type} column, carries their values best group first, and the score of its best group`, async () => {
+      // Arrange: h1 is in groups z and a, z2 in z only, so under a sum z
+      // outranks a, and h1, the best passage, heads both.
+      await using database = await server().database();
+      const pool = database.pool();
+      await contract(pool, [
+        { id: 'h1', source: 'H', text: 'rotate rotate rotate' },
+        { id: 'z2', source: 'Z', text: 'rotate the key' },
+      ]);
+      // Platform setup: a store only reads metadata columns, and elt copies
+      // each in the type of its source row.
+      await pool.query(`ALTER TABLE docs_passages ADD COLUMN tags ${type}`);
+      await pool.query(
+        `UPDATE docs_passages SET tags = (CASE id WHEN 'h1' THEN $1 ELSE $2 END)::${type}`,
+        [h1, z2],
+      );
+      const retriever = new PgvectorKeywordRetriever({
+        matching: new AllWords(
+          new PostgresKeywordIndex({
+            store: new PostgresPassageStore({
+              session: session(pool),
+              passages: 'docs_passages',
+              metadata: (columns) => ({ tags: strings(columns['tags']) }),
+            }),
+            column: 'keywords',
+          }),
+        ),
+        grouping: new FieldCollapse({
+          field: 'metadata.tags',
+          groupScore: new SumScore(),
+        }),
+      });
+
+      // Act
+      const heads = (await retriever.retrieve('rotate')).passages;
+
+      // Assert
+      const ranks = await engineRanks(pool);
+      assert.deepEqual(
+        heads.map(({ passage, collapse }) => [passage.id, collapse]),
+        [['h1', { field: 'metadata.tags', values: ['z', 'a'] }]],
+      );
+      assert.deepEqual(heads[0]?.passage.metadata, { tags: ['z', 'a'] });
+      assert.ok(
+        Math.abs(
+          (heads[0]?.score ?? 0) -
+            ((ranks.get('h1') ?? 0) + (ranks.get('z2') ?? 0)),
+        ) < 1e-6,
+      );
+    }),
+);
