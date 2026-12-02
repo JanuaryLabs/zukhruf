@@ -1,4 +1,5 @@
 import { Latch } from './latch.ts';
+import { OutstandingDisposables } from './outstanding-disposables.ts';
 import { untilAborted } from './until-aborted.ts';
 import { type WaitOptions } from './wait-options.ts';
 
@@ -11,22 +12,18 @@ import { type WaitOptions } from './wait-options.ts';
  */
 export class WaitGroup {
   /** The tokens that their holders have not disposed yet, so a second dispose of one token counts nothing. */
-  readonly #tokens = new Set<Disposable>();
+  readonly #tokens = new OutstandingDisposables(() => {
+    if (this.#tokens.size === 0) {
+      this.#zero.open();
+      this.#zero = new Latch();
+    }
+  });
   /** Opens when the count next reaches zero. A new latch then takes its place for the waits after that zero. */
   #zero = new Latch();
 
   /** Counts one more work until the token is disposed: `using _work = group.add()`. */
   add(): Disposable {
-    const token: Disposable = {
-      [Symbol.dispose]: () => {
-        if (this.#tokens.delete(token) && this.#tokens.size === 0) {
-          this.#zero.open();
-          this.#zero = new Latch();
-        }
-      },
-    };
-    this.#tokens.add(token);
-    return token;
+    return this.#tokens.issue();
   }
 
   /**
