@@ -13,12 +13,22 @@ import { repository } from './testing/pre-commit-repository.ts';
 import { probeTarball } from './testing/probe-tarball.ts';
 
 // A step that reads the node_modules of the snapshot of the staged commit,
-// with packages: the version and the code of probe-dep, and what the install
-// script of scripted-dep saw.
+// with packages: the version and the code of probe-dep, what the install
+// script of scripted-dep saw, and the version of probe-dep that Node resolves
+// from each project folder of the snapshot.
 const showPackages = `import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { type Commit, Step, preCommit } from '@zukhruf/git-hooks';
 const read = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : null);
+const resolved = (project: string) => {
+  try {
+    const path = createRequire(join(project, 'package.json')).resolve('probe-dep/package.json');
+    return JSON.parse(readFileSync(path, 'utf8')).version;
+  } catch {
+    return null;
+  }
+};
 class Show extends Step<Commit> {
   readonly name = 'packages';
   async run(commit: Commit) {
@@ -30,6 +40,11 @@ class Show extends Step<Commit> {
       probe: probe === null ? null : JSON.parse(probe).version,
       code: read(join(modules, 'probe-dep/index.js')),
       seen: JSON.parse(read(join(modules, 'scripted-dep/seen.json')) ?? 'null'),
+      from: Object.fromEntries(
+        ['.', 'tool', 'packages/w']
+          .filter((project) => existsSync(join(snapshot.folder, project, 'package.json')))
+          .map((project) => [project, resolved(join(snapshot.folder, project))]),
+      ),
     }));
   }
 }
@@ -97,8 +112,121 @@ async function npmRepository(top: string) {
     );
     await npm(root, 'install', '--ignore-scripts');
   };
-  return { ...repo, tarball, install };
+  return { ...repo, tarball, install, npm };
 }
+
+// A project in `tool`, outside the workspaces of the root, with its own
+// package.json and package-lock.json that install probe-dep 2.0.0, installed
+// in the repo as its own install target does it.
+async function nestedProject(repo: Awaited<ReturnType<typeof npmRepository>>) {
+  await mkdir(join(repo.root, 'tool'));
+  await repo.write(
+    'tool/package.json',
+    `${JSON.stringify({
+      name: 'tool',
+      private: true,
+      dependencies: { 'probe-dep': repo.tarball.probe2 },
+    })}\n`,
+  );
+  await repo.npm(join(repo.root, 'tool'), 'install', '--ignore-scripts');
+}
+
+test('a project with its own lockfile outside the workspaces, whose installed packages match it, resolves the packages of its own install in the snapshot, and the root resolves its own', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await npmRepository(folder.path);
+  await repo.install({ 'probe-dep': repo.tarball.probe1 });
+  await nestedProject(repo);
+  await repo.git(
+    'add',
+    '.gitignore',
+    'package.json',
+    'package-lock.json',
+    'tool/package.json',
+    'tool/package-lock.json',
+  );
+
+  // Act
+  const result = await repo.commit('tool');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /installing/);
+  assert.deepEqual(shown(result.stderr).from, { '.': '1.0.0', tool: '2.0.0' });
+});
+
+test('a project with its own lockfile outside the workspaces, with no installed packages, gets an install of its lockfile, with a notice that names the lockfile, and resolves the packages of that install in the snapshot', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await npmRepository(folder.path);
+  await repo.install({ 'probe-dep': repo.tarball.probe1 });
+  await nestedProject(repo);
+  await repo.git(
+    'add',
+    '.gitignore',
+    'package.json',
+    'package-lock.json',
+    'tool/package.json',
+    'tool/package-lock.json',
+  );
+  await rm(join(repo.root, 'tool/node_modules'), { recursive: true });
+
+  // Act
+  const result = await repo.commit('tool');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^packages\s+the staged commit: the installed packages differ from tool\/package-lock\.json; installing it with npm ci \(first time for this lockfile\)$/m,
+  );
+  assert.doesNotMatch(result.stderr, installing);
+  assert.deepEqual(shown(result.stderr).from, { '.': '1.0.0', tool: '2.0.0' });
+});
+
+test('a workspace of the root with a lockfile of its own gets no install of that lockfile: it resolves the packages of the root install', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await npmRepository(folder.path);
+  await nestedProject(repo);
+  await mkdir(join(repo.root, 'packages/w'), { recursive: true });
+  await repo.write(
+    'packages/w/package.json',
+    `${JSON.stringify({
+      name: 'w',
+      private: true,
+      dependencies: { 'probe-dep': repo.tarball.probe1 },
+    })}\n`,
+  );
+  await repo.write(
+    'packages/w/package-lock.json',
+    await readFile(join(repo.root, 'tool/package-lock.json'), 'utf8'),
+  );
+  await repo.write(
+    'package.json',
+    `${JSON.stringify({ name: 'probe', private: true, workspaces: ['packages/*'] })}\n`,
+  );
+  await repo.npm(repo.root, 'install', '--ignore-scripts');
+  await repo.git(
+    'add',
+    '.gitignore',
+    'package.json',
+    'package-lock.json',
+    'packages/w/package.json',
+    'packages/w/package-lock.json',
+  );
+
+  // Act
+  const result = await repo.commit('workspace');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /installing/);
+  assert.deepEqual(shown(result.stderr).from, {
+    '.': '1.0.0',
+    'packages/w': '1.0.0',
+  });
+});
 
 test('npm in the install of the staged lockfile gets the tool environment: an install script of a dependency sees no GIT_INDEX_FILE, and the other variables of the hook', async () => {
   // Arrange

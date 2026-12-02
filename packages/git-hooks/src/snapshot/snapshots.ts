@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, normalize, posix } from 'node:path';
 
 import { Future, type WallClock, poll } from '@zukhruf/async';
 import { FileLock, TemporaryFiles } from '@zukhruf/fs';
@@ -9,6 +9,7 @@ import { type Git, gitIn } from '../git.ts';
 import { hasInstallDrift } from './drift.ts';
 import { installFor, leaseInstall } from './installs.ts';
 import { linkPackages } from './packages.ts';
+import { workspaceFolders } from './workspaces.ts';
 
 export class MissingLockfileError extends Error {
   constructor(commit: string) {
@@ -229,22 +230,41 @@ export class Snapshots implements AsyncDisposable {
 
   // Uses the packages that the repo installed when they match the lockfile
   // of the commit, and else an install of that lockfile in the state folder.
-  // The install, its prune and the lease on it happen under one lock, so a
-  // hook never deletes an install that a snapshot of another hook links to.
+  // Each other lockfile of the commit, of a project that is not a workspace,
+  // gets its packages in the same way, so its project loads what its own
+  // install loads.
   async #link(
     clone: Clone,
     name: string,
     resources: AsyncDisposableStack,
   ): Promise<void> {
-    const lockfile = join(clone.folder, 'package-lock.json');
-    if (!existsSync(lockfile)) throw new MissingLockfileError(name);
+    if (!existsSync(join(clone.folder, 'package-lock.json')))
+      throw new MissingLockfileError(name);
+    await this.#linkProject(clone, '', name, resources);
+    for (const project of await nestedProjects(clone))
+      await this.#linkProject(clone, project, name, resources);
+  }
+
+  // The packages of the project in `project`, a folder of the clone: the
+  // ones that the repo installed in the same folder, or an install of its
+  // lockfile. The install, its prune and the lease on it happen under one
+  // lock, so a hook never deletes an install that a snapshot of another hook
+  // links to.
+  async #linkProject(
+    clone: Clone,
+    project: string,
+    name: string,
+    resources: AsyncDisposableStack,
+  ): Promise<void> {
+    const snapshot = join(clone.folder, project);
+    const lockfile = posix.join(project, 'package-lock.json');
     if (
       !(await hasInstallDrift(
-        lockfile,
-        join(this.#root, 'node_modules/.package-lock.json'),
+        join(clone.folder, lockfile),
+        join(this.#root, project, 'node_modules/.package-lock.json'),
       ))
     )
-      return linkPackages(this.#root, clone.folder);
+      return linkPackages(join(this.#root, project), snapshot);
     const state = await stateFolder(this.#git);
     let installed: string;
     {
@@ -255,18 +275,44 @@ export class Snapshots implements AsyncDisposable {
       );
       installed = await installFor(
         state,
-        clone.folder,
+        snapshot,
         this.toolEnvironment,
         () =>
           this.#notice(
-            `${name}: the installed packages differ from package-lock.json; installing it with npm ci (first time for this lockfile)`,
+            `${name}: the installed packages differ from ${lockfile}; installing it with npm ci (first time for this lockfile)`,
           ),
         this.#clock,
       );
       resources.use(leaseInstall(installed, this.#clock));
     }
-    await linkPackages(installed, clone.folder);
+    await linkPackages(installed, snapshot);
   }
+}
+
+// The folders of the projects with a lockfile of their own: each folder of
+// the commit, other than the root, whose package-lock.json git tracks, that
+// has a package.json, and that is neither a workspace of the root nor in
+// node_modules. Paths are relative to the clone, with `/`, as git gives them.
+async function nestedProjects(clone: Clone): Promise<string[]> {
+  const workspaces = new Set(
+    (await workspaceFolders(clone.folder)).map(normalize),
+  );
+  const tracked = await gitIn(clone.folder, clone.environment)(
+    'ls-files',
+    '-z',
+    '--',
+    '*/package-lock.json',
+  );
+  return tracked
+    .split('\0')
+    .filter((path) => path !== '')
+    .map((path) => posix.dirname(path))
+    .filter(
+      (project) =>
+        !project.split('/').includes('node_modules') &&
+        !workspaces.has(normalize(project)) &&
+        existsSync(join(clone.folder, project, 'package.json')),
+    );
 }
 
 // Takes the lock on the file at `path`, and waits while another process
