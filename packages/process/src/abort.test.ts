@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { subscribe, unsubscribe } from 'node:diagnostics_channel';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -20,6 +19,7 @@ import {
   pidsIn,
   running,
 } from './testing/processes.ts';
+import { Spawns } from './testing/spawns.ts';
 
 const index = import.meta.resolve('./index.ts');
 
@@ -34,19 +34,16 @@ test('a run given an aborted signal rejects with its reason, and spawns no proce
     clock: globalThis,
     env: {},
   });
-  const spawned: unknown[] = [];
-  const onSpawn = (message: unknown) => spawned.push(message);
-  subscribe('child_process', onSpawn);
-  try {
-    // Act
-    const run = command.run({ signal: AbortSignal.abort(reason) });
+  using spawns = new Spawns();
 
-    // Assert
-    await assert.rejects(run, (error) => error === reason);
-    assert.deepEqual(spawned, []);
-  } finally {
-    unsubscribe('child_process', onSpawn);
-  }
+  // Act
+  const run = spawns.run(() =>
+    command.run({ signal: AbortSignal.abort(reason) }),
+  );
+
+  // Assert
+  await assert.rejects(run, (error) => error === reason);
+  assert.deepEqual(spawns.processes, []);
 });
 
 test('a run whose signal aborts while the run looks up its file rejects with its reason, and spawns no process', async () => {
@@ -57,62 +54,33 @@ test('a run whose signal aborts while the run looks up its file rejects with its
     clock: globalThis,
     env: {},
   });
-  const spawned: unknown[] = [];
-  const onSpawn = (message: unknown) => spawned.push(message);
-  subscribe('child_process', onSpawn);
-  try {
-    // Act: the lookup of the file awaits, so the abort lands in it.
-    const run = command.run({ signal: controller.signal });
-    controller.abort(reason);
+  using spawns = new Spawns();
 
-    // Assert
-    await assert.rejects(run, (error) => error === reason);
-    assert.deepEqual(spawned, []);
-  } finally {
-    unsubscribe('child_process', onSpawn);
-  }
+  // Act: the lookup of the file awaits, so the abort lands in it.
+  const run = spawns.run(() => command.run({ signal: controller.signal }));
+  controller.abort(reason);
+
+  // Assert
+  await assert.rejects(run, (error) => error === reason);
+  assert.deepEqual(spawns.processes, []);
 });
 
 test('a run whose signal aborts while the run spawns its process rejects with its reason, and the process is gone', async () => {
   // Arrange
   const reason = new Error('the caller gave up');
   const controller = new AbortController();
-  const spawned: ChildProcess[] = [];
-  const onSpawn = (message: unknown) => {
-    if (
-      typeof message === 'object' &&
-      message !== null &&
-      'process' in message &&
-      message.process instanceof ChildProcess
-    ) {
-      spawned.push(message.process);
-      // Act: the abort comes in the spawn, after the run found its file.
-      controller.abort(reason);
-    }
-  };
-  subscribe('child_process', onSpawn);
-  // The channel speaks before the pid exists, so the pids are read at the end.
-  const groups = () =>
-    spawned
-      .map((child) => child.pid)
-      .filter((pid): pid is number => pid !== undefined);
-  try {
-    const run = new Command(
-      process.execPath,
-      ['-e', 'setInterval(() => {}, 1000);'],
-      {
-        clock: globalThis,
-        env: {},
-      },
-    ).run({ signal: controller.signal });
+  // Act: the abort comes in the spawn, after the run found its file.
+  using spawns = new Spawns(() => controller.abort(reason));
+  const run = spawns.run(() =>
+    new Command(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], {
+      clock: globalThis,
+      env: {},
+    }).run({ signal: controller.signal }),
+  );
 
-    // Assert
-    await assert.rejects(run, (error) => error === reason);
-    assert.deepEqual(groups().map(groupExists), [false]);
-  } finally {
-    unsubscribe('child_process', onSpawn);
-    for (const pgid of groups()) killGroup(pgid);
-  }
+  // Assert
+  await assert.rejects(run, (error) => error === reason);
+  assert.deepEqual(spawns.pids.map(groupExists), [false]);
 });
 
 test('an abort during a run rejects with its reason only when no member of the process group is left, also a child that takes its time to end after SIGTERM', async (t) => {
