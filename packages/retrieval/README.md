@@ -754,13 +754,13 @@ c1 0.235 {"field":"source","values":["C"]}
 Each item of a grouped retriever is a head: the passage, the score of its group, and `collapse`, the field and the values the head stands for. A plain retriever's item has no `collapse`, and the types say so.
 
 - **The group score.** `MaxScore`, the default, is the score of the best passage. `SumScore` adds the scores of the group's passages (Dai and Callan's SumP), so a document with many good passages outranks one with a single better passage. A keyword score adds up and a similarity does not, so an embedding retriever does not take `SumScore`: it does not compile.
-- **A multi-valued field.** A field whose type is an array (`readonly string[]`, a JSON array in SQLite, an array or a `jsonb` array in Postgres) puts a passage in the group of each of its values, as Vespa, Qdrant and Weaviate do. A passage that heads several groups is one head, and its `collapse.values` holds each value, best group first.
+- **A multi-valued field.** A field whose type is an array (`readonly string[]`, a JSON array in SQLite, an array or a `jsonb` array in Postgres, a `json` array in SQL Server) puts a passage in the group of each of its values, as Vespa, Qdrant and Weaviate do. A passage that heads several groups is one head, and its `collapse.values` holds each value, best group first.
 - **Passages without a value** (absent, null, or an empty array) are one group, or each its own with `nullPolicy: 'expand'`, as for `Collapse` ([ADR 0025](./docs/adr/0025-a-collapse-puts-the-passages-without-a-value-in-one-group-or-each-in-its-own-group.md)).
 - **A collapse over a collapse.** `over` collapses the heads of another grouping, as Solr chains collapse filters: `new FieldCollapse({ field: 'metadata.product', over: new FieldCollapse({ field: 'source', groupScore: new SumScore() }) })` ranks each source by its sum, then keeps the best source of each product. Only the first level takes a group score. Each head's `collapse` has an `over` with the values of the level below.
 - **A filter** selects passages before they are grouped. Under a grouping `CommonTermsMatch` and `DropMostFrequent` count groups, not passages: a term in more groups than `cutoffFrequency` is common, and `DropMostFrequent` drops a term while fewer groups than `dropTokensThreshold` match. That count reads every passage that holds the terms.
 - **A grouping of your own.** `Grouping` is a port: a host writes its `heads` through `GroupingSql`, whose holes take fragments only, so a value is always a parameter.
 
-`SqliteBM25Retriever`, `SqliteEmbeddingRetriever`, `PgvectorKeywordRetriever` and a `PgvectorEmbeddingRetriever` over `PgvectorExactSearch` take a grouping today. Over `HnswSearch` a grouping does not compile: the walk of the index gives the nearest vectors, not every match. The grouping reads every match, so its statement costs more than one that keeps the best passages only: on the survey's corpus of 52,000 passages, a SQLite keyword search for a term in 11,836 of them took 33 ms grouped by source against 7 ms, and 55 ms on a multi-valued field. On Postgres a keyword search for a term in 12,049 of them took about 1.0 to 1.4 times the ungrouped search grouped by source and 1.3 to 2.4 times on a multi-valued field; the exact vector search took 2 times on a multi-valued field. An array or a `jsonb` array costs the same.
+`SqliteBM25Retriever`, `SqliteEmbeddingRetriever`, `PgvectorKeywordRetriever`, a `PgvectorEmbeddingRetriever` over `PgvectorExactSearch`, `SqlServerKeywordRetriever` and a `SqlServerEmbeddingRetriever` over `ExactSearch` take a grouping today. Over `HnswSearch` or `ApproximateSearch` a grouping does not compile: the walk of the index gives the nearest vectors, not every match. Under a grouping `FreeText` gets no `top_n_by_rank`, which would cut passages before they are grouped. A SQL Server group value keeps the JSON type that the passage gives the host, so a number and its text are two groups; text compares in binary and groups by its first 4,000 characters. The grouping names its columns in double quotes, so the SQL Server session runs with `QUOTED_IDENTIFIER ON`, as mssql does. The grouping reads every match, so its statement costs more than one that keeps the best passages only: on the survey's corpus of 52,000 passages, a SQLite keyword search for a term in 11,836 of them took 33 ms grouped by source against 7 ms, and 55 ms on a multi-valued field. On Postgres a keyword search for a term in 12,049 of them took about 1.0 to 1.4 times the ungrouped search grouped by source and 1.3 to 2.4 times on a multi-valued field; the exact vector search took 2 times on a multi-valued field. An array or a `jsonb` array costs the same. On SQL Server, over 20,000 passages, a keyword search for a term in 17,131 of them took 1.7 times the ungrouped search grouped by source and 3 times on a `json` array; the exact vector search took 1.0 times grouped by source and 1.4 times on a `json` array.
 
 ## Collapse by a field that only some passages have
 
@@ -1591,6 +1591,7 @@ interface GroupingSqlOf<in F extends string, out S extends ScoreScale = ScoreSca
   sql(text: TemplateStringsArray, ...holes: readonly Fragment[]): Fragment; // a string in a hole does not compile
   bind(value: string | number | null): Fragment; // a parameter
   alias(): Fragment; // a fresh name
+  with(relations: readonly (readonly [name: Fragment, relation: Fragment])[], body: Fragment): Fragment; // a WITH; SQL Server puts it at the head of the statement
   query(row: Fragment): Fragment;
   id(row: Fragment): Fragment;
   score(row: Fragment): ScoreColumn<S>;
@@ -1875,11 +1876,13 @@ class SqlServerPassageStore<
 }
 class SqlServerEmbeddingRetriever<
   in out M extends Metadata = Metadata,
-> implements BatchRetriever<StoredPassage<M>, ScoredPassage<StoredPassage<M>>> {
+  G extends Grouping<StoredPassage<M>, 'similarity', GroupKeys> | undefined = undefined,
+> implements BatchRetriever<StoredPassage<M>, ItemOf<StoredPassage<M>, G>> {
   constructor(options: {
     readonly model: EmbeddingModel;
-    readonly search: SqlServerVectorSearch<M>; // such as new ExactSearch(vectors)
+    readonly search: SqlServerVectorSearch<M, NoInfer<NonNullable<G>>>; // such as new ExactSearch(vectors); one that runs G
     readonly scoreThreshold?: number; // keeps a score >= it, from -1 to 1; not finite is a RangeError
+    readonly grouping?: G; // topK counts heads; no SumScore, and no ApproximateSearch
   });
 }
 class SqlServerPassageVectors<M extends Metadata = Metadata> {
@@ -1888,24 +1891,26 @@ class SqlServerPassageVectors<M extends Metadata = Metadata> {
     readonly table: string; // the passage vectors (id, vector, model), in the schema of the store
   });
 }
-interface SqlServerVectorSearch<M extends Metadata> {
+interface SqlServerVectorSearch<M extends Metadata, in G = never> { // G: the groupings it runs
   readonly vectors: SqlServerPassageVectors<M>; // the vectors it reads; a search of another engine does not fit
+  readonly groupings?: (grouping: G) => void; // a type only, never set
   storedIdentities(signal: AbortSignal | undefined): Promise<ModelIdentity[]>;
   search(
     vectors: readonly (readonly number[])[],
     identity: ModelIdentity,
     options: CheckedRetrieveOptions<StoredPassage<M>>,
-  ): Promise<ScoredPassage<StoredPassage<M>>[][]>; // one list per query vector, best first
+    grouping: G | undefined,
+  ): Promise<(ScoredPassage<StoredPassage<M>> | Head<ScoredPassage<StoredPassage<M>>, GroupKeys>)[][]>; // one list per query vector, best first; heads under a grouping
 }
 class ExactSearch<
   M extends Metadata = Metadata,
-> implements SqlServerVectorSearch<M> {
-  constructor(vectors: SqlServerPassageVectors<M>); // VECTOR_DISTANCE over every vector
+> implements SqlServerVectorSearch<M, Grouping<StoredPassage<M>, 'similarity', GroupKeys>> {
+  constructor(vectors: SqlServerPassageVectors<M>); // VECTOR_DISTANCE over every vector; groups every hit
 }
 class ApproximateSearch<
   M extends Metadata = Metadata,
 > implements SqlServerVectorSearch<M> {
-  constructor(vectors: SqlServerPassageVectors<M>); // VECTOR_SEARCH over a DiskANN index of version 3
+  constructor(vectors: SqlServerPassageVectors<M>); // VECTOR_SEARCH over a DiskANN index of version 3; no grouping
 }
 class SqlServerKeywordIndex<M extends Metadata = Metadata> {
   constructor(options: {
@@ -1923,7 +1928,7 @@ interface SqlServerMatch<M extends Metadata> {
   readonly index: SqlServerKeywordIndex<M>; // the index it searches; a match of another engine does not fit
   hits(
     query: KeywordQuery,
-    options: { readonly topK?: number }, // the hits may stop at the best topK; given only when the call has no filter
+    options: { readonly topK?: number }, // the hits may stop at the best topK; given only when the call has no filter and no grouping
   ): Promise<SqlServerHits>; // the retriever filters, orders and cuts them
 }
 class FreeText<M extends Metadata = Metadata> implements SqlServerMatch<M> {
@@ -1937,12 +1942,12 @@ class ContainsAny<M extends Metadata = Metadata> implements SqlServerMatch<M> {
 }
 class SqlServerKeywordRetriever<
   in out M extends Metadata = Metadata,
-> implements Retriever<
-  QueryType,
-  StoredPassage<M>,
-  ScoredPassage<StoredPassage<M>>
-> {
-  constructor(options: { readonly matching: SqlServerMatch<M> });
+  G extends Grouping<StoredPassage<M>, 'additive', GroupKeys> | undefined = undefined,
+> implements Retriever<QueryType, StoredPassage<M>, ItemOf<StoredPassage<M>, G>> {
+  constructor(options: {
+    readonly matching: SqlServerMatch<M>;
+    readonly grouping?: G; // topK counts heads
+  });
 }
 ```
 

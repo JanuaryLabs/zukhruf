@@ -347,6 +347,7 @@ test('an error of the engine other than the missing approximate search reaches t
     {
       topK: 10,
     },
+    undefined,
   );
 
   // Assert

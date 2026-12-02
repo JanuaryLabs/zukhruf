@@ -19,6 +19,7 @@ import {
 } from '../postgres.ts';
 import { ids } from '../testing/ids.ts';
 import { RecordingMetadata } from '../testing/recording-metadata.ts';
+import { strings } from '../testing/strings.ts';
 
 type Row = {
   readonly id: string;
@@ -1663,14 +1664,6 @@ test('under a grouping DropMostFrequent counts groups, not passages: where AND m
     ],
   );
 });
-
-// The strings of an array cell, as the store reads a text[] or a jsonb array.
-const strings = (value: unknown): readonly string[] => {
-  assert.ok(Array.isArray(value));
-  const elements: readonly unknown[] = value;
-  assert.ok(elements.every((element) => typeof element === 'string'));
-  return elements;
-};
 
 void test.each(
   [

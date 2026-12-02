@@ -6,6 +6,7 @@ import { test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
+import { FieldCollapse, SumScore } from '../index.ts';
 import {
   ContainsAll,
   ContainsAny,
@@ -17,6 +18,7 @@ import {
 } from '../sqlserver.ts';
 import { ids } from '../testing/ids.ts';
 import { RecordingMetadata } from '../testing/recording-metadata.ts';
+import { strings } from '../testing/strings.ts';
 
 type Row = {
   readonly id: string;
@@ -1719,5 +1721,381 @@ test(
 
     // Assert
     assert.deepEqual(result.passages, []);
+  },
+);
+
+// The RANK that SQL Server's own table function gives each passage that
+// `condition` matches.
+const engineRanks = async (
+  pool: mssql.ConnectionPool,
+  from: 'CONTAINSTABLE' | 'FREETEXTTABLE',
+  condition: string,
+): Promise<Map<string, number>> => {
+  const { recordset } = await pool
+    .request()
+    .input('condition', condition)
+    .query(
+      `SELECT [KEY] AS id, RANK AS rank FROM ${from}(docs_passages, text, @condition)`,
+    );
+  return new Map(
+    recordset.map(({ id, rank }) => [String(id), Number(rank)] as const),
+  );
+};
+
+// The keyword index of the contract, over its passages, whose metadata is
+// read as is.
+const indexOver = (pool: mssql.ConnectionPool) =>
+  new SqlServerKeywordIndex({
+    store: new SqlServerPassageStore({
+      session: session(pool),
+      passages: 'docs_passages',
+      metadata: (columns) => columns,
+    }),
+    table: 'docs_passages',
+  });
+
+test(
+  "under FreeText and a FieldCollapse on source, topK counts sources, not passages: where the 4 best passages are of one source, a topK of 3 gives the best passage of each of 3 sources, with the score of that passage and the source it stands for, as FREETEXTTABLE's top_n_by_rank does not cut the passages before they are grouped (#6863)",
+  { skip: emulation },
+  async (t) => {
+    // Arrange: a1..a4 of source A outrank b1 and c1.
+    await using database = await server().database();
+    const pool = await database.pool();
+    await contract(
+      pool,
+      [
+        { id: 'a1', source: 'A', text: 'rotate rotate rotate rotate rotate' },
+        { id: 'a2', source: 'A', text: 'rotate rotate rotate rotate' },
+        { id: 'a3', source: 'A', text: 'rotate rotate rotate' },
+        { id: 'a4', source: 'A', text: 'rotate rotate the key' },
+        { id: 'b1', source: 'B', text: 'rotate the signing key' },
+        { id: 'c1', source: 'C', text: 'rotate the signing key now' },
+      ],
+      t.signal,
+    );
+    const index = indexOver(pool);
+    const plain = new SqlServerKeywordRetriever({
+      matching: new FreeText(index),
+    });
+    const bySource = new SqlServerKeywordRetriever({
+      matching: new FreeText(index),
+      grouping: new FieldCollapse({ field: 'source' }),
+    });
+
+    // Act
+    const passages = (await plain.retrieve('rotate', { topK: 3 })).passages;
+    const heads = (await bySource.retrieve('rotate', { topK: 3 })).passages;
+
+    // Assert
+    assert.deepEqual(ids(passages), ['a1', 'a2', 'a3']);
+    const ranks = await engineRanks(pool, 'FREETEXTTABLE', 'rotate');
+    assert.ok((ranks.get('a4') ?? 0) > (ranks.get('b1') ?? 0));
+    assert.deepEqual(
+      heads.map(({ passage, score, collapse }) => [
+        passage.id,
+        score,
+        collapse,
+      ]),
+      [
+        ['a1', ranks.get('a1'), { field: 'source', values: ['A'] }],
+        ['b1', ranks.get('b1'), { field: 'source', values: ['B'] }],
+        ['c1', ranks.get('c1'), { field: 'source', values: ['C'] }],
+      ],
+    );
+    assert.deepEqual(heads[0]?.passage, {
+      id: 'a1',
+      text: 'rotate rotate rotate rotate rotate',
+      source: 'A',
+      seq: 0,
+      start: 0,
+      end: 34,
+      metadata: { product: null },
+    });
+  },
+);
+
+test(
+  'a SumScore ranks a source by the sum of the scores of its passages, so many good passages outrank one better passage, which MaxScore, the default, ranks first',
+  { skip: emulation },
+  async (t) => {
+    // Arrange: m1 is the best passage; source S has three that are each worse.
+    await using database = await server().database();
+    const pool = await database.pool();
+    await contract(
+      pool,
+      [
+        { id: 'm1', source: 'M', text: 'rotate rotate the key' },
+        { id: 's1', source: 'S', text: 'rotate the key' },
+        { id: 's2', source: 'S', text: 'rotate the signing key' },
+        { id: 's3', source: 'S', text: 'rotate a new key' },
+      ],
+      t.signal,
+    );
+    const index = indexOver(pool);
+    const byBest = new SqlServerKeywordRetriever({
+      matching: new ContainsAll(index),
+      grouping: new FieldCollapse({ field: 'source' }),
+    });
+    const bySum = new SqlServerKeywordRetriever({
+      matching: new ContainsAll(index),
+      grouping: new FieldCollapse({
+        field: 'source',
+        groupScore: new SumScore(),
+      }),
+    });
+
+    // Act
+    const best = (await byBest.retrieve('rotate')).passages;
+    const summed = (await bySum.retrieve('rotate')).passages;
+
+    // Assert
+    const ranks = await engineRanks(pool, 'CONTAINSTABLE', '"rotate"');
+    const rank = (id: string) => ranks.get(id) ?? Number.NaN;
+    assert.ok(rank('m1') > Math.max(rank('s1'), rank('s2'), rank('s3')));
+    assert.ok(rank('s1') + rank('s2') + rank('s3') > rank('m1'));
+    assert.deepEqual(
+      best.map(({ passage, score }) => [passage.id, score]),
+      [
+        ['m1', rank('m1')],
+        ['s1', rank('s1')],
+      ],
+    );
+    assert.deepEqual(
+      summed.map(({ passage, score }) => [passage.id, score]),
+      [
+        ['s1', rank('s1') + rank('s2') + rank('s3')],
+        ['m1', rank('m1')],
+      ],
+    );
+  },
+);
+
+test(
+  'a FieldCollapse over another collapses the heads of the level below by their scores, and each head carries the value it stands for at each level',
+  { skip: emulation },
+  async (t) => {
+    // Arrange: sources S1 and S2 are of product p, S3 of product q. Under a
+    // sum S1 outranks S2, whose one passage is the best of all.
+    await using database = await server().database();
+    const pool = await database.pool();
+    await contract(
+      pool,
+      [
+        { id: 's1a', source: 'S1', product: 'p', text: 'rotate rotate rotate' },
+        {
+          id: 's1b',
+          source: 'S1',
+          product: 'p',
+          text: 'rotate rotate the key',
+        },
+        {
+          id: 's2a',
+          source: 'S2',
+          product: 'p',
+          text: 'rotate rotate rotate rotate',
+        },
+        {
+          id: 's3a',
+          source: 'S3',
+          product: 'q',
+          text: 'rotate the signing key',
+        },
+      ],
+      t.signal,
+    );
+    const retriever = new SqlServerKeywordRetriever({
+      matching: new ContainsAll(indexOver(pool)),
+      grouping: new FieldCollapse({
+        field: 'metadata.product',
+        over: new FieldCollapse({
+          field: 'source',
+          groupScore: new SumScore(),
+        }),
+      }),
+    });
+
+    // Act
+    const heads = (await retriever.retrieve('rotate')).passages;
+
+    // Assert
+    const ranks = await engineRanks(pool, 'CONTAINSTABLE', '"rotate"');
+    const rank = (id: string) => ranks.get(id) ?? Number.NaN;
+    assert.ok(rank('s2a') > rank('s1a') && rank('s1a') > rank('s1b'));
+    assert.ok(rank('s1a') + rank('s1b') > rank('s2a'));
+    assert.deepEqual(
+      heads.map(({ passage, score, collapse }) => [
+        passage.id,
+        score,
+        collapse,
+      ]),
+      [
+        [
+          's1a',
+          rank('s1a') + rank('s1b'),
+          {
+            field: 'metadata.product',
+            values: ['p'],
+            over: { field: 'source', values: ['S1'] },
+          },
+        ],
+        [
+          's3a',
+          rank('s3a'),
+          {
+            field: 'metadata.product',
+            values: ['q'],
+            over: { field: 'source', values: ['S3'] },
+          },
+        ],
+      ],
+    );
+  },
+);
+
+test(
+  'the filter selects the passages before they are grouped, so a passage that the filter drops heads no group and the next passage of its group heads it',
+  { skip: emulation },
+  async (t) => {
+    // Arrange
+    await using database = await server().database();
+    const pool = await database.pool();
+    await contract(
+      pool,
+      [
+        { id: 'a1', source: 'A', product: 'old', text: 'rotate rotate rotate' },
+        { id: 'a2', source: 'A', product: 'new', text: 'rotate the key' },
+        {
+          id: 'b1',
+          source: 'B',
+          product: 'new',
+          text: 'rotate the signing key',
+        },
+      ],
+      t.signal,
+    );
+    const retriever = new SqlServerKeywordRetriever({
+      matching: new ContainsAll(indexOver(pool)),
+      grouping: new FieldCollapse({ field: 'source' }),
+    });
+
+    // Act
+    const heads = (
+      await retriever.retrieve('rotate', {
+        filter: { field: 'metadata.product', operator: '==', value: 'new' },
+      })
+    ).passages;
+
+    // Assert
+    assert.deepEqual(ids(heads).toSorted(), ['a2', 'b1']);
+  },
+);
+
+test(
+  'a passage that heads several groups of a multi-valued field, a json array column as elt writes one, carries their values best group first, and the score of its best group',
+  { skip: emulation },
+  async (t) => {
+    // Arrange: h1 is in groups z and a, z2 in z only, so under a sum z
+    // outranks a, and h1, the best passage, heads both.
+    await using database = await server().database();
+    const pool = await database.pool();
+    await contract(
+      pool,
+      [
+        { id: 'h1', source: 'H', text: 'rotate rotate rotate' },
+        { id: 'z2', source: 'Z', text: 'rotate the key' },
+      ],
+      t.signal,
+    );
+    // Platform setup: a store only reads metadata columns, and elt stores an
+    // array column as a json array.
+    await pool.request().batch(`ALTER TABLE docs_passages ADD tags json`);
+    await pool
+      .request()
+      .batch(
+        `UPDATE docs_passages SET tags = IIF(id = 'h1', '["z","a"]', '["z"]')`,
+      );
+    const retriever = new SqlServerKeywordRetriever({
+      matching: new ContainsAll(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => ({ tags: strings(columns['tags']) }),
+          }),
+          table: 'docs_passages',
+        }),
+      ),
+      grouping: new FieldCollapse({
+        field: 'metadata.tags',
+        groupScore: new SumScore(),
+      }),
+    });
+
+    // Act
+    const heads = (await retriever.retrieve('rotate')).passages;
+
+    // Assert
+    const ranks = await engineRanks(pool, 'CONTAINSTABLE', '"rotate"');
+    assert.deepEqual(
+      heads.map(({ passage, score, collapse }) => [
+        passage.id,
+        score,
+        collapse,
+      ]),
+      [
+        [
+          'h1',
+          (ranks.get('h1') ?? 0) + (ranks.get('z2') ?? 0),
+          { field: 'metadata.tags', values: ['z', 'a'] },
+        ],
+      ],
+    );
+    assert.deepEqual(heads[0]?.passage.metadata, { tags: ['z', 'a'] });
+  },
+);
+
+test(
+  'under a grouping, a query of no words gives no passages and runs no statement, and a topK of 0 gives no passages',
+  { skip: emulation },
+  async (t) => {
+    // Arrange
+    await using database = await server().database();
+    const pool = await database.pool();
+    await contract(
+      pool,
+      [{ id: 'k', source: 'K', text: 'rotate the signing key' }],
+      t.signal,
+    );
+    const statements: string[] = [];
+    const retriever = new SqlServerKeywordRetriever({
+      matching: new FreeText(
+        new SqlServerKeywordIndex({
+          store: new SqlServerPassageStore({
+            session: {
+              query: async (sql, parameters) => {
+                statements.push(sql);
+                return session(pool).query(sql, parameters);
+              },
+            },
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passages',
+        }),
+      ),
+      grouping: new FieldCollapse({ field: 'source' }),
+    });
+
+    // Act
+    const noWords = await retriever.retrieve('?!');
+    const ranForNoWords = statements.length;
+    const none = await retriever.retrieve('rotate', { topK: 0 });
+    const one = await retriever.retrieve('rotate', { topK: 1 });
+
+    // Assert
+    assert.deepEqual(noWords.passages, []);
+    assert.deepEqual(none.passages, []);
+    assert.deepEqual(ids(one.passages), ['k']);
+    assert.equal(ranForNoWords, 0);
   },
 );

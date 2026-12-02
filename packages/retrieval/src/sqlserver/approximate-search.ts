@@ -51,7 +51,9 @@ function refusesApproximate(error: unknown): boolean {
  * `topK` pass the filter (ADR 0026). Azure SQL Database, SQL database in
  * Microsoft Fabric and Azure SQL Managed Instance on the Always-up-to-date
  * policy have that index; on another engine the search rejects with
- * `ApproximateSearchUnavailableError`.
+ * `ApproximateSearchUnavailableError`. It takes no grouping: the walk gives
+ * the nearest vectors, not every hit, so a retriever over it does not compile
+ * with one (ADR 0028).
  */
 export class ApproximateSearch<
   M extends Metadata = Metadata,
@@ -59,6 +61,9 @@ export class ApproximateSearch<
   readonly #relation: PassageVectorsRelation<M>;
 
   readonly vectors: SqlServerPassageVectors<M>;
+
+  /** A type only, never set: it runs no grouping. */
+  declare readonly groupings?: (grouping: never) => void;
 
   constructor(vectors: SqlServerPassageVectors<M>) {
     this.vectors = vectors;

@@ -5,7 +5,9 @@ import {
   type ScoreColumn,
   type ScoreScale,
   fragment,
+  materialized,
   partsOf,
+  statementFragments,
 } from '../grouping.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
 import { identifier } from '../sql/identifier.ts';
@@ -31,20 +33,7 @@ const columnOf = (field: string): string =>
 export function postgresGroupingSql<M extends Metadata, S extends ScoreScale>(
   passages: string,
 ): GroupingSql<StoredPassage<M>, S> {
-  let aliases = 0;
-  const sql = (
-    text: TemplateStringsArray,
-    ...holes: readonly Fragment[]
-  ): Fragment =>
-    fragment(
-      text.flatMap((part, index) => {
-        const hole = holes[index];
-        return hole === undefined ? [part] : [part, ...partsOf(hole)];
-      }),
-    );
-  const bind = (value: string | number | null): Fragment =>
-    fragment([{ value }]);
-  const alias = (): Fragment => fragment([`"grouping_${++aliases}"`]);
+  const { sql, bind, alias } = statementFragments();
   const column = (row: Fragment, name: string): Fragment =>
     sql`${row}.${fragment([identifier(name)])}`;
   const relation = fragment([passages]);
@@ -54,6 +43,7 @@ export function postgresGroupingSql<M extends Metadata, S extends ScoreScale>(
     sql,
     bind,
     alias,
+    with: materialized,
     query: (row) => column(row, 'query'),
     id: (row) => column(row, 'id'),
     score: (row): ScoreColumn<S> => column(row, 'score'),

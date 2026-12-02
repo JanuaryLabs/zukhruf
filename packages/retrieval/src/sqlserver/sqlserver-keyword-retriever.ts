@@ -1,4 +1,5 @@
 import { callTopK } from '../count.ts';
+import type { GroupKeys, Grouping, Head, ItemOf } from '../grouping.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
 import { type QueryType, keywordQueryOf } from '../query-bundle.ts';
 import type { RetrievalResult } from '../retrieval-result.ts';
@@ -9,6 +10,7 @@ import { where } from '../sql/where.ts';
 import { binary } from './binary.ts';
 import { bind } from './bind.ts';
 import { dialect } from './dialect.ts';
+import { native, render, sqlServerGroupingSql } from './grouping-sql.ts';
 import { passage, passageJson } from './passage-row.ts';
 import { type FullTextIndex, indexOf } from './sqlserver-keyword-index.ts';
 import type { SqlServerMatch } from './sqlserver-match.ts';
@@ -22,22 +24,27 @@ import type { SqlServerMatch } from './sqlserver-match.ts';
  * keyword query of the bundle (ADR 0013) and hands it to its match, a
  * strategy over a `SqlServerKeywordIndex` (ADR 0027), which matches each
  * keyword of `keywords` as one phrase, or `query` when the bundle has none
- * (ADR 0018). The match gives its hits; the retriever filters them, orders
- * them best first, a tie to the smaller id in binary order, and cuts them to
- * `topK` (ADR 0028). It gives the passages with the metadata that the store
- * of the index reads (ADR 0015).
+ * (ADR 0018). The match gives its hits; the retriever filters them, groups
+ * them when it holds a grouping, orders them best first, a tie to the
+ * smaller id in binary order, and cuts them to `topK`, so under a grouping
+ * `topK` counts heads (ADR 0028). It gives the passages with the metadata
+ * that the store of the index reads (ADR 0015).
  */
 export class SqlServerKeywordRetriever<
   // `in out M`: TypeScript cannot measure M through the filter's mapped keys,
   // and a class method checks its parameters both ways (ADR 0015).
   in out M extends Metadata = Metadata,
+  G extends Grouping<StoredPassage<M>, 'additive', GroupKeys> | undefined =
+    undefined,
 > implements Retriever<
   QueryType,
   StoredPassage<M>,
-  ScoredPassage<StoredPassage<M>>
+  ItemOf<StoredPassage<M>, G>
 > {
   readonly #match: SqlServerMatch<M>;
   readonly #index: FullTextIndex<M>;
+  readonly #grouping:
+    Grouping<StoredPassage<M>, 'additive', GroupKeys> | undefined;
 
   constructor(options: {
     /**
@@ -45,19 +52,49 @@ export class SqlServerKeywordRetriever<
      * match holds: `FreeText`, `ContainsAll` or `ContainsAny`.
      */
     readonly matching: SqlServerMatch<M>;
+    /**
+     * Groups the hits into heads, such as a `FieldCollapse`, so `topK`
+     * counts heads and each item carries the groups it stands for. `RANK`
+     * adds up, so `SumScore` is a group score it takes (ADR 0028).
+     */
+    readonly grouping?: G;
   }) {
     this.#match = options.matching;
     this.#index = indexOf(options.matching.index);
+    this.#grouping = options.grouping;
   }
 
+  retrieve(
+    query: QueryType,
+    options?: RetrieveOptions<StoredPassage<M>>,
+  ): Promise<RetrievalResult<StoredPassage<M>, ItemOf<StoredPassage<M>, G>>>;
+  // The signature above gives the item of G: TypeScript cannot narrow a
+  // conditional type on a generic, so the implementation gives either item.
   async retrieve(
     query: QueryType,
     options: RetrieveOptions<StoredPassage<M>> = {},
   ): Promise<
-    RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>
+    RetrievalResult<
+      StoredPassage<M>,
+      | ScoredPassage<StoredPassage<M>>
+      | Head<ScoredPassage<StoredPassage<M>>, GroupKeys>
+    >
   > {
     const topK = callTopK(options.topK);
     options.signal?.throwIfAborted();
+    const grouping = this.#grouping;
+    return grouping === undefined
+      ? this.#scoredPassages(query, options, topK)
+      : this.#groupedHeads(query, options, topK, grouping);
+  }
+
+  async #scoredPassages(
+    query: QueryType,
+    options: RetrieveOptions<StoredPassage<M>>,
+    topK: number,
+  ): Promise<
+    RetrievalResult<StoredPassage<M>, ScoredPassage<StoredPassage<M>>>
+  > {
     // Under a filter the retriever drops hits after the join, so a cut
     // before it would give fewer than `topK` passages.
     const hits = await this.#match.hits(
@@ -84,6 +121,58 @@ export class SqlServerKeywordRetriever<
       passages: rows.map((cells) => ({
         passage: passage(cells['passage'], metadata),
         score: Number(cells['score']),
+      })),
+      failures: new Map(),
+    };
+  }
+
+  /**
+   * The search under a grouping: every hit, since `top_n_by_rank` would cut
+   * passages before they are grouped; the hits that the filter keeps are
+   * grouped into heads, which are ordered best first, a tie to the smaller
+   * id in binary order, and cut to `topK`, in one statement.
+   */
+  async #groupedHeads(
+    query: QueryType,
+    options: RetrieveOptions<StoredPassage<M>>,
+    topK: number,
+    grouping: Grouping<StoredPassage<M>, 'additive', GroupKeys>,
+  ): Promise<
+    RetrievalResult<
+      StoredPassage<M>,
+      Head<ScoredPassage<StoredPassage<M>>, GroupKeys>
+    >
+  > {
+    const hits = await this.#match.hits(keywordQueryOf(query), {});
+    if (hits === 'none') return { passages: [], failures: new Map() };
+    const { session, passages, metadata } = this.#index;
+    const parameters = { ...hits.parameters };
+    const filter = where(dialect, options.filter, parameters);
+    const sql = sqlServerGroupingSql<M, 'additive'>(passages);
+    const filtered = sql.sql`
+      SELECT 0 AS "query", p.[id] AS "id", h.[score] AS "score"
+      FROM (${native(hits.sql)}) h
+      JOIN ${native(passages)} p ON p.[id] = h.[id] ${native(binary)}
+      WHERE ${native(filter)}`;
+    const text = render(
+      sql.sql`
+      SELECT TOP (${sql.bind(topK)}) r.[score], r.[collapse], ${native(passageJson)} AS [passage]
+      FROM (${grouping.heads(filtered, sql)}) r
+      JOIN ${native(passages)} p ON p.[id] = r.[id] ${native(binary)}
+      ORDER BY r.[score] DESC, p.[id] ${native(binary)}`,
+      parameters,
+    );
+    options.signal?.throwIfAborted();
+    const rows = await session.query(
+      text,
+      parameters,
+      options.signal === undefined ? {} : { signal: options.signal },
+    );
+    return {
+      passages: rows.map((cells) => ({
+        passage: passage(cells['passage'], metadata),
+        score: Number(cells['score']),
+        collapse: JSON.parse(String(cells['collapse'])),
       })),
       failures: new Map(),
     };

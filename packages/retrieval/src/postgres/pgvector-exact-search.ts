@@ -1,7 +1,7 @@
 import { fromSql, toSql } from 'pgvector';
 
 import type { CheckedRetrieveOptions } from '../count.ts';
-import type { GroupKeys, Head } from '../grouping.ts';
+import type { GroupKeys, Head, SimilarityGrouping } from '../grouping.ts';
 import {
   type ModelIdentity,
   describe,
@@ -19,10 +19,7 @@ import {
   type PostgresPassageVectors,
   relationOf,
 } from './postgres-passage-vectors.ts';
-import type {
-  PostgresVectorSearch,
-  SimilarityGrouping,
-} from './postgres-vector-search.ts';
+import type { PostgresVectorSearch } from './postgres-vector-search.ts';
 
 /**
  * The exact search of pgvector: `<=>` compares the query with every passage

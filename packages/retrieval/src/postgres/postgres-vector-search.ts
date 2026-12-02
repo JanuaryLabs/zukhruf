@@ -38,10 +38,3 @@ export interface PostgresVectorSearch<M extends Metadata, in G = never> {
     )[][]
   >;
 }
-
-/** A grouping of cosine similarities over the passages of `M`: what an exact search groups. */
-export type SimilarityGrouping<M extends Metadata> = Grouping<
-  StoredPassage<M>,
-  'similarity',
-  GroupKeys
->;

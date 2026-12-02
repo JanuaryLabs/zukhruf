@@ -2,6 +2,7 @@ import { Vector } from '@zukhruf/vectors';
 import { fromSql, sqlType, toSql } from '@zukhruf/vectors/sqlserver';
 
 import type { CheckedRetrieveOptions } from '../count.ts';
+import type { GroupKeys, Head, SimilarityGrouping } from '../grouping.ts';
 import {
   type ModelIdentity,
   describe,
@@ -13,6 +14,7 @@ import { where } from '../sql/where.ts';
 import { binary } from './binary.ts';
 import { bind } from './bind.ts';
 import { dialect } from './dialect.ts';
+import { native, render, sqlServerGroupingSql } from './grouping-sql.ts';
 import { passage, passageJson } from './passage-row.ts';
 import {
   type PassageVectorsRelation,
@@ -25,14 +27,19 @@ import type { SqlServerVectorSearch } from './sqlserver-vector-search.ts';
  * The exact search of SQL Server: `VECTOR_DISTANCE` compares the query with
  * every passage vector of its model identity, uses no vector index and runs
  * on every engine with the `VECTOR` type (ADR 0003), as LangChain's SQL Server
- * store and Microsoft.Extensions.VectorData's Flat index kind do.
+ * store and Microsoft.Extensions.VectorData's Flat index kind do. It reads
+ * every hit, so it groups them exactly: under a grouping, `topK` counts heads
+ * (ADR 0028).
  */
 export class ExactSearch<
   M extends Metadata = Metadata,
-> implements SqlServerVectorSearch<M> {
+> implements SqlServerVectorSearch<M, SimilarityGrouping<M>> {
   readonly #relation: PassageVectorsRelation<M>;
 
   readonly vectors: SqlServerPassageVectors<M>;
+
+  /** A type only, never set: it runs every grouping of similarities. */
+  declare readonly groupings?: (grouping: SimilarityGrouping<M>) => void;
 
   constructor(vectors: SqlServerPassageVectors<M>) {
     this.vectors = vectors;
@@ -60,6 +67,22 @@ export class ExactSearch<
    * first, and breaks a tie of distance by the passage id in binary order.
    */
   async search(
+    vectors: readonly (readonly number[])[],
+    identity: ModelIdentity,
+    options: CheckedRetrieveOptions<StoredPassage<M>>,
+    grouping: SimilarityGrouping<M> | undefined,
+  ): Promise<
+    (
+      | ScoredPassage<StoredPassage<M>>
+      | Head<ScoredPassage<StoredPassage<M>>, GroupKeys>
+    )[][]
+  > {
+    return grouping === undefined
+      ? this.#search(vectors, identity, options)
+      : this.#heads(vectors, identity, options, grouping);
+  }
+
+  async #search(
     vectors: readonly (readonly number[])[],
     identity: ModelIdentity,
     options: CheckedRetrieveOptions<StoredPassage<M>>,
@@ -107,6 +130,85 @@ export class ExactSearch<
               ),
             }
           : {}),
+      });
+    }
+    return lists;
+  }
+
+  /**
+   * The search under a grouping: the hits of every query vector, each
+   * passage's `"query"`, `"id"` and similarity as `"score"`, from a scan of
+   * every vector of the identity, grouped into heads, which are ranked for
+   * each query, best first, a tie to the smaller id in binary order, and cut
+   * to `topK`, in one statement.
+   */
+  async #heads(
+    vectors: readonly (readonly number[])[],
+    identity: ModelIdentity,
+    options: CheckedRetrieveOptions<StoredPassage<M>>,
+    grouping: SimilarityGrouping<M>,
+  ): Promise<Head<ScoredPassage<StoredPassage<M>>, GroupKeys>[][]> {
+    const { session, passages, vectors: stored, metadata } = this.#relation;
+    const parameters: Record<string, unknown> = {};
+    const queries = bind(
+      parameters,
+      `[${vectors.map((vector) => toSql(Vector.from(vector))).join(',')}]`,
+    );
+    const model = bind(parameters, describe(identity));
+    const filter = where(dialect, options.filter, parameters);
+    // A CAST target cannot be a parameter; sqlType checks the dimensions.
+    const type = sqlType(Vector, identity.dimensions);
+    const sql = sqlServerGroupingSql<M, 'similarity'>(passages);
+    const asked = sql.alias();
+    const hits = sql.sql`
+      SELECT q.[query] AS "query", p.[id] AS "id", 1 - VECTOR_DISTANCE('cosine', v.[vector], q.[vector]) AS "score"
+      FROM ${asked} q CROSS JOIN ${native(stored)} v JOIN ${native(passages)} p ON p.[id] = v.[id] ${native(binary)}
+      WHERE v.[model] = ${native(model)} ${native(binary)} AND v.[vector] IS NOT NULL AND ${native(filter)}`;
+    const text = render(
+      sql.with(
+        [
+          [
+            asked,
+            sql.sql`
+        SELECT CONVERT(INT, j.[key]) AS [query], CAST(j.[value] AS ${native(type)}) AS [vector]
+        FROM OPENJSON(${native(queries)}) j`,
+          ],
+        ],
+        sql.sql`
+      SELECT r.[query], r.[score], r.[collapse], CAST(v.[vector] AS NVARCHAR(MAX)) AS [vector], ${native(passageJson)} AS [passage]
+      FROM (
+        SELECT h.*, ROW_NUMBER() OVER (PARTITION BY h.[query] ORDER BY h.[score] DESC, h.[id] ${native(binary)}) AS [rank]
+        FROM (${grouping.heads(hits, sql)}) h
+      ) r
+      JOIN ${native(passages)} p ON p.[id] = r.[id] ${native(binary)}
+      JOIN ${native(stored)} v ON v.[id] = p.[id] ${native(binary)} AND v.[model] = ${native(model)} ${native(binary)}
+      WHERE r.[rank] <= ${sql.bind(options.topK)}
+      ORDER BY r.[query], r.[rank]`,
+      ),
+      parameters,
+    );
+    const rows = await session.query(
+      text,
+      parameters,
+      options.signal === undefined ? {} : { signal: options.signal },
+    );
+    const lists = vectors.map(
+      (): Head<ScoredPassage<StoredPassage<M>>, GroupKeys>[] => [],
+    );
+    for (const cells of rows) {
+      const vector: { readonly vector?: readonly number[] } =
+        options.includeVectors === true
+          ? {
+              vector: Array.from(
+                fromSql(Vector, String(cells['vector'])).values,
+              ),
+            }
+          : {};
+      lists[Number(cells['query'])]?.push({
+        passage: passage(cells['passage'], metadata),
+        score: Number(cells['score']),
+        collapse: JSON.parse(String(cells['collapse'])),
+        ...vector,
       });
     }
     return lists;
