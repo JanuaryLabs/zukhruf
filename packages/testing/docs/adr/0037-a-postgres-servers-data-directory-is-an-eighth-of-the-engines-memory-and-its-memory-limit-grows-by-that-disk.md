@@ -1,5 +1,7 @@
 # A Postgres server's data directory is an eighth of the engine's memory, and its memory limit grows by that disk
 
+Superseded in part on 2026-12-02 (#6893) for the memory limit and for the MySQL family. The memory limit also grows by 8 MiB for each connection, and MySQL and MariaDB size their data directory by the same rule ([ADR 0042](./0042-a-database-server-takes-the-connections-that-an-eighth-of-the-engines-memory-holds-and-sql-server-gets-the-memory-of-its-default-workers.md)).
+
 Status: Accepted 2026-11-28 (backlog #6217). Ezz chose "From engine memory" in the dialog "How should @zukhruf/testing size a Postgres server's disk (tmpfs) and its memory limit?".
 
 A Postgres server kept its data directory, WAL included, on a tmpfs of a fixed 512 MB (#4940). The mutex Postgres contract file with its suites at the same time created and dropped 54 test databases on one shared server. The tmpfs filled from 39 MB to 493 MB in 6 s, and Postgres logged `PANIC: could not write to file "pg_wal/xlogtemp.447": No space left on device` and restarted every backend: 0 of 54 tests passed. On an 8 GB tmpfs, 54 of 54 passed, with a peak of 684 MB on the disk. The server's CPU was not the limit: 3 % on average at the 1-CPU limit of the testbed, 4 % at 8 CPUs.

@@ -48,6 +48,38 @@ test('a dedicated MariaDB server gives the official driver its requested databas
 
 const mariadbServer = new Mariadb({ environment: process.env });
 
+test("a shared server takes an eighth of the engine's memory as its data directory, at least 512 MiB, and that over 4 MiB as max_connections, at least 151, and its memory limit grows by both", async () => {
+  // Arrange
+  const { MemTotal = 0 } = await (await docker.client()).info();
+  const mebibytes = Math.max(512, Math.floor(MemTotal / 8 / 2 ** 20));
+  const connections = Math.max(151, Math.floor(MemTotal / 8 / (4 * 2 ** 20)));
+
+  // Act
+  await using database = await mariadbServer.database();
+
+  // Assert
+  const container = await (
+    await docker.client()
+  ).containers.find(database.containerId);
+  assert.ok(container, 'The shared server must have a container');
+  const { stdout } = await container.exec({
+    Cmd: ['df', '-kP', '/var/lib/mysql'],
+  });
+  const [row] = await database.query('SELECT @@max_connections AS n');
+  assert.deepEqual(
+    {
+      connections: Number(row?.n),
+      diskKib: Number(stdout.trim().split('\n').at(-1)?.split(/\s+/)[1]),
+      memory: (await container.inspect())?.HostConfig?.Memory,
+    },
+    {
+      connections,
+      diskKib: mebibytes * 1024,
+      memory: 1024 ** 3 + mebibytes * 2 ** 20 + connections * 4 * 2 ** 20,
+    },
+  );
+});
+
 /**
  * The sessions on the server of `observer` whose database is `name`, or only
  * those whose id is in `ids`, and whether the database `name` exists.

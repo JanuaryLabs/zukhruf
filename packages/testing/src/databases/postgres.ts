@@ -11,6 +11,7 @@ import {
   createSharedDatabase,
 } from './database-record.ts';
 import type { Database, DatabaseOptions } from './database.ts';
+import { engineShare } from './engine-share.ts';
 import { type OwnedPool, OwnedPools, disposablePool } from './owned-pools.ts';
 import { postgres } from './postgres-collector.ts';
 import {
@@ -51,10 +52,10 @@ interface DataMount {
   bytes: number | undefined;
 }
 
-/** The mounts, the flags, the memory limit and the disk of a server, from its data directory. */
+/** The mounts, the flags, the memory limit and the disk of a server, from its data directory and its connections. */
 interface ServerResources {
   mounts: Record<string, string>;
-  wal: string[];
+  flags: string[];
   memory: number;
   /** The bytes of the data directory: undefined for no fixed disk. */
   disk: number | undefined;
@@ -79,44 +80,68 @@ function dataMount(options: string): DataMount {
 }
 
 /**
- * The fixture's own data directory: an eighth of the engine's memory, at least
- * 512 MiB. 54 tests at once that each created and dropped a database wrote
- * 684 MB, more than 512 MB, so Postgres failed with "No space left on device"
- * (#6217). A tmpfs takes memory only for what is written, so the size is a
- * limit, not a reservation. An engine that cannot read its memory reports 0
- * (moby daemon/info.go), and the reference makes the field optional, so such
- * an engine gets the minimum.
+ * The fixture's own data directory: the engine's share, at least 512 MiB. 54
+ * tests at once that each created and dropped a database wrote 684 MB, more
+ * than 512 MB, so Postgres failed with "No space left on device" (#6217).
  */
-async function engineDataMount(docker: DockerTestbed): Promise<DataMount> {
-  const { MemTotal = 0 } = await (await docker.client()).info();
-  const mebibytes = Math.max(MIN_DATA_MIB, Math.floor(MemTotal / 8 / 2 ** 20));
+function engineDataMount(share: number): DataMount {
+  const mebibytes = Math.max(MIN_DATA_MIB, Math.floor(share / 2 ** 20));
   return { options: `rw,size=${mebibytes}m`, bytes: mebibytes * 2 ** 20 };
 }
 
 /**
- * The resources of a server whose data directory is `data`. WAL takes a
- * quarter of the disk, so the databases keep the rest. The 1 GB default was
- * twice the 512 MB disk: a load filled it before a checkpoint (#4940).
- * max_wal_size "is never a hard limit", so the rest is also its headroom; no
- * archiving, slot or wal_keep_size (default 0) keeps WAL past it, and the
- * min_wal_size default of 80 MB is under it
+ * The memory that the server's limit holds for each connection: twice the
+ * default work_mem of 4 MB, the limit of one hash (hash_mem_multiplier 2,
+ * https://www.postgresql.org/docs/current/runtime-config-resource.html). A
+ * backend that sorted 200 rows used 2.1 MiB of the container's anon memory,
+ * and one whose sort filled work_mem 4.9 MiB (600 backends at once, #6893).
+ */
+const CONNECTION_BYTES = 8 * 2 ** 20;
+
+/** Postgres's default max_connections, the fewest a server gets. */
+const MIN_CONNECTIONS = 100;
+
+/**
+ * The connections of a server: the engine's share over the memory of a
+ * connection, at least the default 100. Since 54d56c96 the runner starts every
+ * test of a file at once, and each test opens its own pool, so 30 tests of the
+ * semaphore contract met "sorry, too many clients already" at 100 (#6893). A
+ * slot costs about 53 KB of shared memory (shared_memory_size 150MB at 100,
+ * 197MB at 1000), which the base memory holds.
+ */
+function engineConnections(share: number): number {
+  return Math.max(MIN_CONNECTIONS, Math.floor(share / CONNECTION_BYTES));
+}
+
+/**
+ * The resources of a server whose data directory is `data` and that takes
+ * `connections` clients. WAL takes a quarter of the disk, so the databases
+ * keep the rest. The 1 GB default was twice the 512 MB disk: a load filled it
+ * before a checkpoint (#4940). max_wal_size "is never a hard limit", so the
+ * rest is also its headroom; no archiving, slot or wal_keep_size (default 0)
+ * keeps WAL past it, and the min_wal_size default of 80 MB is under it
  * (https://www.postgresql.org/docs/current/wal-configuration.html). A mount
  * with no fixed disk keeps the default. The pages of a tmpfs count in the
  * container's memory limit, so the limit is the testbed's default plus the
- * disk: a full disk is then "No space left on device", never an OOM kill.
+ * disk and the memory of the connections: a full disk is then "No space left
+ * on device", and a full server "too many clients", never an OOM kill.
  */
 function serverResources(
   data: DataMount,
   others: Record<string, string>,
+  connections: number,
 ): ServerResources {
   const { options, bytes } = data;
   return {
     mounts: { ...others, [DATA_DIRECTORY]: options },
-    wal:
-      bytes === undefined
+    flags: [
+      ...(bytes === undefined
         ? []
-        : ['-c', `max_wal_size=${Math.floor(bytes / 4 / 2 ** 20)}MB`],
-    memory: RESOURCES.Memory + (bytes ?? 0),
+        : ['-c', `max_wal_size=${Math.floor(bytes / 4 / 2 ** 20)}MB`]),
+      '-c',
+      `max_connections=${connections}`,
+    ],
+    memory: RESOURCES.Memory + (bytes ?? 0) + connections * CONNECTION_BYTES,
     disk: bytes,
   };
 }
@@ -129,7 +154,8 @@ export interface PostgresOptions extends DatabaseOptions {
    * server's own mount of /var/lib/postgresql (an eighth of the engine's
    * memory, at least 512 MiB), so a path the caller names replaces that
    * mount's options. max_wal_size is a quarter of the size= of the data
-   * directory's mount, and the server's memory limit is 1 GiB plus that size.
+   * directory's mount, and the server's memory limit is 1 GiB plus that size
+   * plus 8 MiB for each of its connections.
    */
   tmpFs?: Record<string, string>;
 }
@@ -208,7 +234,7 @@ export class Postgres {
   readonly #docker: DockerTestbed;
   readonly #runId: string | undefined;
   readonly #options;
-  /** The resources of this instance's servers; without a data directory in tmpFs, they come from the engine once. */
+  /** The resources of this instance's servers, from the engine once: its connections, and its data directory unless tmpFs names one. */
   readonly #resources: () => Promise<ServerResources>;
 
   constructor({
@@ -224,15 +250,16 @@ export class Postgres {
     this.#runId = readRun(environment)?.id;
     this.#options = { image, password, database, user, labels };
     const { [DATA_DIRECTORY]: named, ...others } = tmpFs ?? {};
-    if (named === undefined) {
-      this.#resources = pMemoize(async () =>
-        serverResources(await engineDataMount(this.#docker), others),
+    // The constructor refuses a size= that gives no max_wal_size.
+    const data = named === undefined ? undefined : dataMount(named);
+    this.#resources = pMemoize(async () => {
+      const share = await engineShare(this.#docker);
+      return serverResources(
+        data ?? engineDataMount(share),
+        others,
+        engineConnections(share),
       );
-    } else {
-      // The constructor refuses a size= that gives no max_wal_size.
-      const resources = serverResources(dataMount(named), others);
-      this.#resources = async () => resources;
-    }
+    });
   }
 
   /** Create an isolated database on the persistent shared server. */
@@ -389,7 +416,7 @@ export class Postgres {
     mode: 'serve' | 'reuse',
   ): Promise<ServiceContainer> {
     const { image, password, user, labels } = this.#options;
-    const { mounts, wal, memory } = await this.#resources();
+    const { mounts, flags, memory } = await this.#resources();
     return this.#docker[mode](
       {
         Image: image,
@@ -399,7 +426,7 @@ export class Postgres {
           `POSTGRES_DB=${database}`,
           `POSTGRES_USER=${user}`,
         ],
-        ...(wal.length > 0 && { Cmd: wal }),
+        Cmd: flags,
         HostConfig: {
           Tmpfs: mounts,
           Memory: memory,

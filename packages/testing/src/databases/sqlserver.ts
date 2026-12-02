@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 
 import sql from 'mssql';
+import pMemoize from 'p-memoize';
 
 import { Docker, ImageNotFoundError } from '@zukhruf/docker';
 
@@ -114,6 +115,68 @@ async function pulledBase(docker: Docker, base: string) {
   return image;
 }
 
+/** The server's tmpfs mount, the data directory with its databases and their logs. */
+const DATA_DIRECTORY = '/var/opt/mssql';
+
+/** The size of the data directory: a database the fixture creates takes about 17 MB of it (#6893). */
+const DISK_BYTES = 2 * 1024 ** 3;
+
+/**
+ * The memory between the server's own limit and the container's: Microsoft
+ * keeps 10 to 20 percent of the container for the processes beside SQL Server
+ * ("Headroom between SQL Server and container memory limits",
+ * https://learn.microsoft.com/en-us/sql/linux/configure/performance-best-practices-sql-server-memory).
+ */
+const HEADROOM_BYTES = 1024 ** 3;
+
+/** The memory of an idle server, in MiB: it used 700 MB of a 2048 MB limit and 949 MB of a 4096 MB limit (#6893). */
+const BASE_MIB = 1024;
+
+/**
+ * The memory of a worker thread and the session it serves, in MiB: 900
+ * sessions that each ran statements on a database of their test used 3.1 MiB
+ * each, 954 workers at once (#6893).
+ */
+const WORKER_MIB = 4;
+
+/**
+ * The worker threads that SQL Server 2017 and later give themselves on 64 bits
+ * with `max worker threads` 0, for the logical CPUs of the engine
+ * (https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/configure-the-max-worker-threads-server-configuration-option).
+ * The container has no CPU quota (ADR 0039), and Express counts the engine's
+ * CPUs here also when it schedules on 8: 960 workers on 32 CPUs (#6893).
+ */
+function defaultWorkers(cpus: number): number {
+  if (cpus <= 4) return 512;
+  return 512 + (cpus - 4) * (cpus <= 64 ? 16 : 32);
+}
+
+/** The memory limit of SQL Server and of its container. */
+interface ServerMemory {
+  limitMb: number;
+  container: number;
+}
+
+/**
+ * The memory of a server: enough for each worker that SQL Server gives itself
+ * on the engine's CPUs, so the workers run out before the memory does. With a
+ * limit of 2048 MB or less, SQL Server halves its default workers ("for
+ * machines with less than 2 GB of memory"): 256 workers at 2048 MB, 960 at
+ * 2049 MB, Express and Developer alike. At 256, 60 tests of 10 connections at
+ * once held every worker, and 37 of the 60 failed with "Failed to connect ...
+ * in 15000ms" while their logins waited for a worker (THREADPOOL); at 4096 MB
+ * all 60 passed, and 90 at once left 316 MB free (#6893). The pages of the
+ * tmpfs count in the container's limit, so it holds the server's limit, the
+ * headroom and the disk.
+ */
+function serverMemory(cpus: number): ServerMemory {
+  const limitMb = BASE_MIB + defaultWorkers(cpus) * WORKER_MIB;
+  return {
+    limitMb,
+    container: limitMb * 2 ** 20 + HEADROOM_BYTES + DISK_BYTES,
+  };
+}
+
 /**
  * The options of a pool of a handle: the handle names the database and the
  * user. The options name the rest, also the server and the port, so a test
@@ -210,6 +273,11 @@ export class SqlServer {
   readonly #docker: DockerTestbed;
   readonly #runId: string | undefined;
   readonly #options;
+  /** The memory of this instance's servers, from the engine's CPUs once. */
+  readonly #memory = pMemoize(async () => {
+    const { NCPU = 0 } = await (await this.#docker.client()).info();
+    return serverMemory(NCPU);
+  });
 
   constructor({
     environment,
@@ -346,8 +414,12 @@ export class SqlServer {
     }
   }
 
-  #acquire(image: string, mode: 'serve' | 'reuse'): Promise<ServiceContainer> {
+  async #acquire(
+    image: string,
+    mode: 'serve' | 'reuse',
+  ): Promise<ServiceContainer> {
     const { password, labels } = this.#options;
+    const { limitMb, container } = await this.#memory();
     return this.#docker[mode](
       {
         Image: image,
@@ -355,12 +427,12 @@ export class SqlServer {
         Env: [
           'ACCEPT_EULA=Y',
           `MSSQL_SA_PASSWORD=${password}`,
-          'MSSQL_MEMORY_LIMIT_MB=2048',
+          `MSSQL_MEMORY_LIMIT_MB=${limitMb}`,
           'MSSQL_PID=Express',
         ],
         HostConfig: {
-          Tmpfs: { '/var/opt/mssql': 'rw,size=2g,mode=1777' },
-          Memory: 3 * 1024 ** 3,
+          Tmpfs: { [DATA_DIRECTORY]: `rw,size=${DISK_BYTES},mode=1777` },
+          Memory: container,
           MemorySwappiness: 0,
         },
       },
