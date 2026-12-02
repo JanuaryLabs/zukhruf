@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { hash } from 'node:crypto';
-import { chmod, mkdir, readFile, readdir, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+// The default export is the module object itself; syncBuiltinESMExports copies
+// a function replaced on it to the named export that @zukhruf/fs imports.
+import fs, { existsSync } from 'node:fs';
+import { chmod, mkdir, readFile, stat } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -78,14 +82,34 @@ async function startOwner(path: string, work: string) {
 
 const digest = async (path: string) => hash('sha256', await readFile(path));
 
-// The copies in the temporary folder. Another process that takes a copy at
-// the same moment would show here too.
-const copies = async () =>
-  new Set(
-    (await readdir(tmpdir())).filter((name) =>
-      name.startsWith('zukhruf-snapshot-'),
-    ),
-  );
+const real = { mkdtempSync: fs.mkdtempSync };
+
+// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), and the
+// copies of all of them are in the one temporary folder. So mkdtempSync of
+// node:fs, which makes the folder of a copy, is replaced once, for the whole
+// process, by one that records the folder it made in the record of the
+// makingCopies scope it runs in, and nowhere outside any (#6308).
+const records = new AsyncLocalStorage<string[]>();
+Object.assign(fs, {
+  mkdtempSync: (...args: Parameters<typeof real.mkdtempSync>) => {
+    const folder = real.mkdtempSync(...args);
+    records.getStore()?.push(String(folder));
+    return folder;
+  },
+});
+syncBuiltinESMExports();
+
+/** Runs `scope` and records in `made` each folder made in it, and in each callback and promise started in it. */
+function makingCopies<T>(made: string[], scope: () => T): T {
+  return records.run(made, scope);
+}
+
+// The copies that `made` recorded and that are still on disk.
+const copies = (made: string[]) =>
+  made
+    .filter((folder) => existsSync(folder))
+    .map((folder) => basename(folder))
+    .filter((name) => name.startsWith('zukhruf-snapshot-'));
 
 const urls = (snapshot: Snapshot) =>
   snapshot.all('SELECT url FROM visits ORDER BY id').map(({ url }) => url);
@@ -206,12 +230,14 @@ test('while the owner commits without end, each snapshot reads one commit or fai
       owner.exec('COMMIT');
     }`,
   );
-  const before = await copies();
+  const made: string[] = [];
 
   for (let snapshots = 0; snapshots < 30; snapshots++) {
     let snapshot: Snapshot;
     try {
-      snapshot = await Snapshot.ofExclusiveOwner(path);
+      snapshot = await makingCopies(made, () =>
+        Snapshot.ofExclusiveOwner(path),
+      );
     } catch (error) {
       assert.ok(error instanceof DatabaseChangingError);
       assert.equal(error.path, path);
@@ -224,34 +250,33 @@ test('while the owner commits without end, each snapshot reads one commit or fai
     assert.equal(row?.url, String(row?.n));
   }
 
-  assert.deepEqual(
-    [...(await copies())].filter((name) => !before.has(name)),
-    [],
-  );
+  assert.deepEqual(copies(made), []);
 });
 
 test('a missing database is the UnavailableError of @zukhruf/sqlite-open, and leaves no copy', async () => {
   await using dir = await new TemporaryFiles().directory('exclusive-');
   const path = join(dir.path, 'missing', 'History');
-  const before = await copies();
+  const made: string[] = [];
 
-  await assert.rejects(Snapshot.ofExclusiveOwner(path), (error: unknown) => {
-    assert.ok(error instanceof UnavailableError);
-    assert.equal(error.path, path);
-    return true;
-  });
-  assert.deepEqual(
-    [...(await copies())].filter((name) => !before.has(name)),
-    [],
+  await assert.rejects(
+    makingCopies(made, () => Snapshot.ofExclusiveOwner(path)),
+    (error: unknown) => {
+      assert.ok(error instanceof UnavailableError);
+      assert.equal(error.path, path);
+      return true;
+    },
   );
+  assert.deepEqual(copies(made), []);
 });
 
 test('a layout without a required column names the database of the owner, and the snapshot removes its copy', async () => {
   await using dir = await new TemporaryFiles().directory('exclusive-');
   const path = join(dir.path, 'History');
   created(path);
-  const before = await copies();
-  const snapshot = await Snapshot.ofExclusiveOwner(path);
+  const made: string[] = [];
+  const snapshot = await makingCopies(made, () =>
+    Snapshot.ofExclusiveOwner(path),
+  );
 
   assert.throws(
     () => snapshot.requireColumns({ visits: ['url', 'visit_time'] }),
@@ -262,31 +287,24 @@ test('a layout without a required column names the database of the owner, and th
       return true;
     },
   );
-  assert.deepEqual(
-    [...(await copies())].filter((name) => !before.has(name)),
-    [],
-  );
+  assert.deepEqual(copies(made), []);
 });
 
 test('a disposed snapshot of an exclusive owner leaves no copy', async () => {
   await using dir = await new TemporaryFiles().directory('exclusive-');
   const path = join(dir.path, 'History');
   created(path);
-  const before = await copies();
+  const made: string[] = [];
 
   {
-    using snapshot = await Snapshot.ofExclusiveOwner(path);
-    assert.deepEqual(urls(snapshot), ['one', 'two']);
-    assert.equal(
-      [...(await copies())].filter((name) => !before.has(name)).length,
-      1,
+    using snapshot = await makingCopies(made, () =>
+      Snapshot.ofExclusiveOwner(path),
     );
+    assert.deepEqual(urls(snapshot), ['one', 'two']);
+    assert.equal(copies(made).length, 1);
   }
 
-  assert.deepEqual(
-    [...(await copies())].filter((name) => !before.has(name)),
-    [],
-  );
+  assert.deepEqual(copies(made), []);
 });
 
 test(
@@ -299,10 +317,10 @@ test(
     const path = join(folder, 'History');
     created(path);
     await chmod(folder, 0o000);
-    const before = await copies();
+    const made: string[] = [];
     try {
       await assert.rejects(
-        Snapshot.ofExclusiveOwner(path),
+        makingCopies(made, () => Snapshot.ofExclusiveOwner(path)),
         (error: unknown) => {
           assert.ok(error instanceof UnavailableError);
           assert.equal(error.path, path);
@@ -312,9 +330,6 @@ test(
     } finally {
       await chmod(folder, 0o700);
     }
-    assert.deepEqual(
-      [...(await copies())].filter((name) => !before.has(name)),
-      [],
-    );
+    assert.deepEqual(copies(made), []);
   },
 );
