@@ -849,6 +849,66 @@ describe('dependency checks', () => {
     assert.equal(JSON.parse(manifest).dependencies.pad, '1.3.0');
   });
 
+  void test.each(['left-pad', '@fx/left-pad'], (target) =>
+    test(`an npm: alias spec of ${target} whose range misses the installed version is reported with that version, and the fix keeps the alias`, async () => {
+      // Arrange: the root installs target 1.3.0 as pad, and greet declares pad as npm:<target>@^2.0.0.
+      await using workspace = await fixtureWorkspace(
+        workspaceFiles({
+          apps: { web: { build: VITE_BUILD } },
+          aliases: { pad: { name: target, version: '1.3.0' } },
+          greetDependencies: { pad: `npm:${target}@^2.0.0` },
+          greetSource: {
+            'index.ts': `import pad from 'pad';\nexport const greet = () => pad('hi', 5);\n`,
+          },
+        }),
+      );
+      await buildProjectGraph(workspace.root);
+
+      // Act
+      const findings = await lint(workspace.root, ['libs/greet/package.json']);
+      const manifest = await fixed(workspace.root, 'libs/greet/package.json');
+
+      // Assert
+      assert.deepEqual(
+        findings.map(({ ruleId, message }) => ({ ruleId, message })),
+        [
+          {
+            ruleId: 'manifest/dependency-checks',
+            message:
+              'The version specifier does not contain the installed version of "pad" package: 1.3.0.',
+          },
+        ],
+      );
+      assert.equal(
+        JSON.parse(manifest).dependencies.pad,
+        `npm:${target}@1.3.0`,
+      );
+    }),
+  );
+
+  void test.each(['npm:left-pad@^1.0.0', 'npm:left-pad'], (spec) =>
+    test(`an npm: alias spec ${spec} that names no range missing the installed version is not reported`, async () => {
+      // Arrange: the root installs left-pad 1.3.0 as pad.
+      await using workspace = await fixtureWorkspace(
+        workspaceFiles({
+          apps: { web: { build: VITE_BUILD } },
+          aliases: { pad: { name: 'left-pad', version: '1.3.0' } },
+          greetDependencies: { pad: spec },
+          greetSource: {
+            'index.ts': `import pad from 'pad';\nexport const greet = () => pad('hi', 5);\n`,
+          },
+        }),
+      );
+      await buildProjectGraph(workspace.root);
+
+      // Act
+      const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+      // Assert
+      assert.deepEqual(findings, []);
+    }),
+  );
+
   test('a range that holds the version a project installs from its own lockfile is not reported, though the root lockfile holds an older one', async () => {
     // Arrange: runner is outside the root workspaces and installs left-pad 1.4.0 from its own lockfile; the root installs 1.3.0.
     await using workspace = await fixtureWorkspace({
