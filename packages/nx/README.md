@@ -371,7 +371,7 @@ A glob that matches no file gives exit code 0. Thus a wrong narrowing passes wit
 A project with the tag `test:docker` starts Docker containers in its tests. zukhruf and deepagents already use this tag. The plugin adds two items to the `test` target of such a project:
 
 - `--test-global-setup=<path>`. The global setup of `@zukhruf/testing` makes one run of all the test processes, and it removes what a killed run leaves.
-- `--test-force-exit`. The teardown of the global setup is synchronous on purpose, so it runs also under `--test-force-exit` (`packages/testing/src/scripts/docker-global-setup.ts:99-104`).
+- `--test-force-exit`. The teardown of the global setup is synchronous on purpose, so it runs also under `--test-force-exit` (the comment of `globalTeardown` in `packages/testing/src/scripts/docker-global-setup.ts`).
 
 The test target of such a project is cached like each other test target, with the Docker engine in its key (see [What the test target runs](#what-the-test-target-runs) and [ADR 0023](./docs/adr/0023-the-test-target-is-cached-keyed-by-node-platform-cpu-and-docker-engine.md)).
 

@@ -95,7 +95,7 @@ Node's hook that starts a run before the test processes start. It does recovery 
 _Avoid_: Wrapper
 
 **Global teardown**:
-Node's hook that runs after the test processes of a run end. It is synchronous and makes no engine call: it removes the folder of the run's sockets in `/tmp`, and then the run's directory.
+Node's hook that runs after the test processes of a run end. It is synchronous and makes no engine call: on an SSH engine it blocks until the run's SSH connection has closed (ADR 0041), then it removes the folder of the run's sockets in `/tmp`, and then the run's directory.
 _Avoid_: Cleanup hook
 
 **Reaper**:
@@ -118,7 +118,7 @@ _Avoid_: Heartbeat (a heartbeat asks a question and waits for its answer), ping
 The `node --test` process that runs the global setup, starts the test processes and runs the global teardown.
 
 **Run's SSH connection**:
-The one SSH connection that the global setup holds for a run on an SSH engine and serves to the run's test processes, from the folder `/tmp/zukhruf-testing-<run id>/` (ADR 0024): `docker.sock` carries the Engine API, and `ssh.sock` is the control master for shells and forwards.
+The one SSH connection that a worker thread of the runner holds for a run on an SSH engine and serves to the run's test processes, from the folder `/tmp/zukhruf-testing-<run id>/` (ADR 0024): `docker.sock` carries the Engine API, and `ssh.sock` is the control master for shells and forwards. The global teardown makes the thread end it with an SSH disconnect and a FIN before the runner exits (ADR 0041).
 _Avoid_: Tunnel, forward record
 
 **Recovery**:

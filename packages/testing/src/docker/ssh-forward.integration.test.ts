@@ -16,6 +16,7 @@ import type { Environment } from '@zukhruf/ssh/config';
 
 import { waitFor } from '../async/wait-for.ts';
 import { engine } from '../testing/current-engine.ts';
+import { docker } from '../testing/engine-client.ts';
 import {
   library,
   runEnvironment,
@@ -23,6 +24,7 @@ import {
 } from '../testing/global-setup-run.ts';
 import { type Sshd, startSshd } from '../testing/sshd.ts';
 import { DockerHost, quote } from './host.ts';
+import { reaperName } from './reaper.ts';
 import { TEST_RUN_ID } from './run-records.ts';
 import type { ServiceContainer } from './service-container.ts';
 import { DockerTestbed } from './testbed.ts';
@@ -463,6 +465,140 @@ test(
     );
     assert.equal(dockerHost, `unix:///tmp/zukhruf-testing-${run}/docker.sock`);
     assert.equal(note, 'through the master');
+    assert.equal(existsSync(`/tmp/zukhruf-testing-${run}`), false);
+  },
+);
+
+/** This package's Docker global setup, as source text for the global setup of a runner of a test. */
+const packageSetup = JSON.stringify(
+  new URL('../scripts/docker-global-setup.ts', import.meta.url).href,
+);
+
+test(
+  'a runner on an ssh:// engine that force-exits while a keep-alive byte of its own reaper hold waits unread ends its SSH connection with a disconnect, not a reset, and its reaper goes',
+  { skip: noEngine },
+  async (t) => {
+    // Arrange: the runner holds its run's reaper itself, and its global
+    // teardown blocks its thread past the hold's keep-alive byte (one each
+    // 15 s), so the byte waits unread on the run's SSH connection when
+    // --test-force-exit ends the runner.
+    await using sshd = await startSshd({
+      config: [`SetEnv PATH=${dockerCli}:/usr/bin:/bin DOCKER_HOST=${engine}`],
+    });
+    await using directory = await new TemporaryFiles().directory('ssh-run-');
+    const runFile = join(directory.path, 'run');
+    const setup = join(directory.path, 'setup.ts');
+    await writeFile(
+      setup,
+      `
+      import { writeFileSync } from 'node:fs';
+      import { globalSetup as setup, globalTeardown as teardown } from ${packageSetup};
+      import { DockerTestbed } from ${library};
+      export async function globalSetup() {
+        await setup();
+        await new DockerTestbed({ environment: process.env }).defaults();
+        writeFileSync(${JSON.stringify(runFile)}, process.env.${TEST_RUN_ID});
+      }
+      let blocked = false;
+      export function globalTeardown() {
+        if (!blocked) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20_000);
+        blocked = true;
+        teardown();
+      }
+      `,
+    );
+    const file = join(directory.path, 'nothing.test.ts');
+    await writeFile(
+      file,
+      "import { test } from 'node:test';\ntest('nothing', () => {});\n",
+    );
+    const runner = new Command(
+      process.execPath,
+      ['--test', '--test-force-exit', `--test-global-setup=${setup}`, file],
+      {
+        env: {
+          ...runEnvironment(join(directory.path, 'state')),
+          // A selected context wins over DOCKER_HOST.
+          DOCKER_CONTEXT: undefined,
+          DOCKER_HOST: ENGINE_HOST,
+          PATH: `${(await reaching(sshd)).PATH}:${process.env.PATH}`,
+        },
+        clock: globalThis,
+      },
+    );
+
+    // Act
+    const ran = await runner.run({ signal: t.signal });
+
+    // Assert: sshd read an SSH disconnect, and its process of the connection
+    // exited; the end of the hold let the reaper remove itself.
+    assert.equal(ran.exitCode, 0, ran.stdout + ran.stderr);
+    await sshd.connectionsEnded({ signal: t.signal });
+    const log = await readFile(sshd.log, 'utf8');
+    assert.match(log, /Received disconnect from /);
+    assert.doesNotMatch(log, /Connection reset/);
+    const run = await readFile(runFile, 'utf8');
+    await waitFor(
+      async () =>
+        assert.equal(await docker.containers.find(reaperName(run)), undefined),
+      { signal: t.signal },
+    );
+  },
+);
+
+test(
+  'a runner whose engine host stopped answering still exits after its tests, and its teardown removes the run’s sockets',
+  { skip: noSshd },
+  async (t) => {
+    // Arrange: the endpoint names the engine socket, so the global setup
+    // calls no docker on the engine host; the test of the run ends once
+    // sshd is stopped, so the close of the run's SSH connection gets no
+    // answer. The test's limit is the bound on real time.
+    await using sshd = await startSshd();
+    await using directory = await new TemporaryFiles().directory('ssh-run-');
+    const ready = join(directory.path, 'ready');
+    const go = join(directory.path, 'go');
+    const file = join(directory.path, 'stopped.test.ts');
+    await writeFile(
+      file,
+      `
+      import { test } from 'node:test';
+      import { existsSync, writeFileSync } from 'node:fs';
+      import { setTimeout } from 'node:timers/promises';
+      test('the engine host stops answering', async () => {
+        writeFileSync(${JSON.stringify(ready)}, process.env.${TEST_RUN_ID});
+        while (!existsSync(${JSON.stringify(go)})) await setTimeout(50);
+      });
+      `,
+    );
+    const running = new Command(
+      process.execPath,
+      runnerArgs('--test-force-exit', file),
+      {
+        env: {
+          ...runEnvironment(join(directory.path, 'state')),
+          // A selected context wins over DOCKER_HOST.
+          DOCKER_CONTEXT: undefined,
+          DOCKER_HOST: `${ENGINE_HOST}/var/run/docker.sock`,
+          PATH: `${(await reaching(sshd)).PATH}:${process.env.PATH}`,
+        },
+        clock: globalThis,
+      },
+    ).run({ signal: t.signal });
+    const run = await Promise.race([
+      waitFor(() => readFile(ready, 'utf8'), { signal: t.signal }),
+      running.then((early) => {
+        throw new ExitError('node', early);
+      }),
+    ]);
+    sshd.kill('SIGSTOP');
+
+    // Act
+    await writeFile(go, '');
+    const ran = await running;
+
+    // Assert
+    assert.equal(ran.exitCode, 0, ran.stdout + ran.stderr);
     assert.equal(existsSync(`/tmp/zukhruf-testing-${run}`), false);
   },
 );
