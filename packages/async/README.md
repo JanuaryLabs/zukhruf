@@ -547,7 +547,7 @@ The service does not acquire anything again. To run work while this process hold
 
 ## Run works with a limit, and stop them all at the first failure, with an error group
 
-A caller runs many works, at most a number of them at once: for example 8 calls to a model, one for each article of a feed. When one work fails, the caller wants the other works to stop, no new work to start, and the failure. Today each place writes this by hand, with N workers on one cursor, an `AbortController` and `Promise.all` (`decision-scorer.ts:36-68` of relevance-filtering, `url-inspection.ts:48-113` and `computed-refresh.ts:443-475` of elt, `pro-mode.ts:74-92` of deepagents). One copy forgot the stop: after one worker of finetuning's `collect.ts:178` fails, the others keep taking jobs (#4540).
+A caller runs many works, at most a number of them at once: for example 8 calls to a model, one for each article of a feed. When one work fails, the caller wants the other works to stop, no new work to start, and the failure. Written by hand, this takes N workers on one cursor, an `AbortController` and `Promise.all`, and a copy can forget the stop: after one worker of finetuning's collector failed, the others kept taking jobs (#4540).
 
 An error group does it, after Go's `errgroup` with `WithContext` and `SetLimit`. `ErrGroup.run(options, body)` runs `body(group)`. The body starts works with `group.go(work)`. Each work gets the group's signal.
 
@@ -626,8 +626,6 @@ The probe of the #6930 paper (Node 26.13.1): items 0 to 5, a limit of 3, item 1 
 | `group.tryGo(work)`                                          | A group that outlives one call, as a Trio nursery passed around                                                            | Collecting every failure (elt ADR 0037): catch inside the work                                  |
 | `group.stop()` and `group.signal`                            |                                                                                                                            | Limits for each key, and priorities (p-queue)                                                   |
 | `ErrGroup.map(items, { limit, signal }, fn)`, in input order |                                                                                                                            | Limits across processes (`Semaphore` of `@zukhruf/mutex`), and worker threads (`@zukhruf/pool`) |
-
-After the release, these places move onto the group, each in its own backlog item: relevance-filtering's `DecisionScorer`, retrieval's `fanOut` (it then also waits on the caller's cancel, which reverses [retrieval ADR 0017](../retrieval/docs/adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md)), `#waitFor` of the mutex's `Semaphore`, elt's url inspection and computed refresh, deepagents' pro mode, and finetuning's `collect.ts` (#4540).
 
 ## Errors
 
