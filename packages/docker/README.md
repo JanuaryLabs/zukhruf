@@ -51,6 +51,8 @@ await using local = await Docker.connect({
 
 The package accepts `unix://`, `npipe://` and `ssh://` hosts. It refuses `tcp://` ([ADR 0003](./docs/adr/0003-the-package-leads-and-the-repositories-change.md) gives the reason).
 
+A `unix://` socket has a queue of the connections that the engine did not accept yet. When it is full, macOS refuses a connect (`ECONNREFUSED`) and Linux gives `EAGAIN`. The client then connects again after short waits on its `clock`, for at most 250 ms, and then fails with a `ConnectionFailedError`. Thus a burst of connects, such as many tests that start at once, waits for the engine to accept. The cost: a socket file with no listener, such as the one of a stopped Docker Desktop, also refuses, so it fails about 250 ms later. A socket that does not exist and a denied socket fail at once. No request goes twice: the wait comes before the request has a connection ([ADR 0018](./docs/adr/0018-a-connect-to-a-unix-socket-whose-queue-is-full-connects-again-for-at-most-a-quarter-second.md)).
+
 ## List the contexts
 
 `Docker.contexts()` reads the context store and gives each context with its host. The `default` context is in the list too. `current` marks the context that `Docker.connect()` selects with the same `environment` and no `context` or `host`.
@@ -95,7 +97,7 @@ An error has its own class when a caller does something different after it: star
 
 Each class extends a base class, so a broad catch still works. `DockerError` is the base of every error of the package. `DockerEngineError` is the base of every answer of the engine that is an error. It has `status` and `request` (the `method` and `path` of the request), and its `message` is the message of the engine. The base keeps the request apart in `request`, so `path` on `PathNotFoundError`, `NotAFileError` and `ReadOnlyPathError` is the path in the container. An error with no class of its own, such as an error in the progress of a pull, is a `DockerEngineError`.
 
-`ConnectionFailedError` has two messages, and its `cause` is the error of Node, of `@zukhruf/ssh` (`AuthenticationError`, `KeyError`, `RevokedError`, `OpenChannelError`) or of `ssh -G`. `Cannot connect to the engine at <host>.` means that the connection did not open. `Error during the connection to the engine at <host>.` means that the connection opened and then failed before the answer. Over SSH, a sentence after the message can name the step that failed ([SSH engines](#ssh-engines)).
+`ConnectionFailedError` has two messages, and its `cause` is the error of Node, of `@zukhruf/ssh` (`AuthenticationError`, `KeyError`, `RevokedError`, `OpenChannelError`) or of `ssh -G`. `Cannot connect to the engine at <host>.` means that the connection did not open, also after the wait for a full queue of a Unix socket ([Connect to the engine](#connect-to-the-engine)). `Error during the connection to the engine at <host>.` means that the connection opened and then failed before the answer. Over SSH, a sentence after the message can name the step that failed ([SSH engines](#ssh-engines)).
 
 A connection that is lost after the answer started is not a `ConnectionFailedError`, and it is not a `DockerError`. The call or the iteration rejects with the error of Node: the message `aborted` and the code `ECONNRESET` for a JSON answer and for a stream such as events, followed logs or the progress of a pull, and the error of the socket for an attach or an exec. The stream does not start again by itself: call the method again. The Go client of Moby has the same rule ([ADR 0011](./docs/adr/0011-only-a-failure-before-the-answer-is-a-connection-failure.md)).
 
@@ -1303,6 +1305,7 @@ Each call sends these requests of the Engine API:
 - [ADR 0015](./docs/adr/0015-an-ssh-engine-is-reached-through-zukhruf-ssh-in-the-node-process.md): an SSH engine is reached through @zukhruf/ssh in the Node process.
 - [ADR 0016](./docs/adr/0016-an-image-build-sends-a-tar-context-to-buildkit-through-the-engine-api-and-the-caller-pulls-each-base-image-first.md): an image build sends a tar context to BuildKit through the Engine API, and the caller pulls each base image first.
 - [ADR 0017](./docs/adr/0017-watch-opens-a-node-stream-of-events-at-the-engine-clock-before-its-request-so-it-loses-no-event-after-it-resolves.md): watch() opens a Node stream of events at the engine clock before its request, so it loses no event after it resolves.
+- [ADR 0018](./docs/adr/0018-a-connect-to-a-unix-socket-whose-queue-is-full-connects-again-for-at-most-a-quarter-second.md): a connect to a Unix socket whose queue is full connects again for at most a quarter second.
 
 **Copied code**
 

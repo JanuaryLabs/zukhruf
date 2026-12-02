@@ -1,5 +1,7 @@
 # Only a failure before the answer is a connection failure
 
+Superseded in part on 2026-12-02 (#6920) for the codes of a connection that did not open. `EAGAIN`, the full queue of a Unix socket on Linux, is one of them, and a Unix socket that refuses (`ECONNREFUSED`) or gives `EAGAIN` is a `ConnectionFailedError` only after the client connected again for at most 250 ms ([ADR 0018](./0018-a-connect-to-a-unix-socket-whose-queue-is-full-connects-again-for-at-most-a-quarter-second.md)).
+
 > 2026-11-18: over SSH ([ADR 0015](./0015-an-ssh-engine-is-reached-through-zukhruf-ssh-in-the-node-process.md)), no `ssh` exits: a failure before the answer is a failure of `@zukhruf/ssh` or of its channel, and its `cause` is that error, not the exit of `ssh`. The rule of this ADR stays.
 
 A connection to the engine can fail at four moments:
