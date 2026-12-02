@@ -1,5 +1,7 @@
 # A decision scorer keeps eight calls in flight, and a coalescing model asks about one article once
 
+Superseded in part on 2026-12-02 (#6959, commit f0b477e2) for how the calls run. The eight workers on one iterator are gone: the scorer runs its calls in `ErrGroup.map` of `@zukhruf/async` with a limit of 8, which reads the next article only when a place is free, so each article is still asked once. On a failed call and on the caller's abort the score now rejects only when every call it started has settled, as Go's errgroup and Python's TaskGroup do; before, it rejected while the aborted calls still ran. The rejection is the same: the error of the call, or the reason of the signal.
+
 The decision scorer asked the decision model about one article at a time. The news reader of context-compiler (#3430) makes one scorer for each interest ([ADR 0006](./0006-a-scorer-is-made-for-one-interest-and-its-inputs-rule-out-illegal-states.md)), and its first fill asks d1-2B about 1,129 reports for each of 2 interests. Two facts make this slow:
 
 - The llama.cpp server answers more than one call at a time. With `--parallel -1` (the default at b11960), it makes 4 slots with one unified KV cache. A scorer that sends one call at a time keeps 3 slots empty.
