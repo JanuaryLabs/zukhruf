@@ -2,6 +2,7 @@ import type { CheckedRetrieveOptions } from '../count.ts';
 import type { ModelIdentity } from '../model-identity.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
 import type { ScoredPassage } from '../scored-passage.ts';
+import type { SqlServerPassageVectors } from './sqlserver-passage-vectors.ts';
 
 /**
  * Strategy (GoF): one way to find, in SQL Server, the passages whose vectors
@@ -10,6 +11,8 @@ import type { ScoredPassage } from '../scored-passage.ts';
  * vector; `ApproximateSearch` walks a DiskANN index of version 3.
  */
 export interface SqlServerVectorSearch<M extends Metadata> {
+  /** The passage vectors that the search reads; a search of another engine reads another class, so the retriever refuses it. */
+  readonly vectors: SqlServerPassageVectors<M>;
   /** The model identities of the vectors that the search reads, in binary order of their text. */
   storedIdentities(signal: AbortSignal | undefined): Promise<ModelIdentity[]>;
   /**

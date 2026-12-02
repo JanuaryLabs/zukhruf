@@ -198,12 +198,16 @@ The query model openai/text-embedding-3-small is not the model of the stored vec
 
 On Postgres, the store takes a session: one `query(sql, parameters, { signal })` method over the driver of the host, with positional parameters, `$1` for the first. So the package imports no driver. "Cancel a search" shows a session that cancels its query when the signal aborts.
 
+The vector search is a strategy that the retriever holds, as on SQL Server. `PgvectorExactSearch` compares the query with every vector of its model identity and gives the exact nearest passages, also when the passage vectors have an HNSW index: it orders by `(vector <=> query) + 0`, which no index serves. `HnswSearch` sends `ORDER BY vector <=> query LIMIT topK`, which an HNSW index serves, and the planner walks the index when that is cheaper than reading every vector. It filters as it walks, with pgvector's iterative index scan in strict order, so `topK` passages come back until the walk has visited `hnsw.max_scan_tuples` vectors, 20,000 by default; past that budget it gives fewer, with no error. Two retrievers over one `PostgresPassageVectors` read the same relation ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
+
 ```ts
 import pg from 'pg';
 
 import {
   PgvectorEmbeddingRetriever,
+  PgvectorExactSearch,
   PostgresPassageStore,
+  PostgresPassageVectors,
 } from '@zukhruf/retrieval/postgres';
 
 const pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
@@ -216,9 +220,12 @@ const pgStore = new PostgresPassageStore({
   passages: 'docs_passages',
   metadata: Doc.parse,
 });
-const pgRetriever = new PgvectorEmbeddingRetriever({
+const pgVectors = new PostgresPassageVectors({
   store: pgStore,
-  vectors: 'docs_passage_vectors', // rag.docs_passage_vectors
+  table: 'docs_passage_vectors', // rag.docs_passage_vectors
+});
+const pgRetriever = new PgvectorEmbeddingRetriever({
+  search: new PgvectorExactSearch(pgVectors), // or new HnswSearch(pgVectors)
   model,
 });
 
@@ -1639,11 +1646,35 @@ class PgvectorEmbeddingRetriever<
   in out M extends Metadata = Metadata,
 > implements BatchRetriever<StoredPassage<M>, ScoredPassage<StoredPassage<M>>> {
   constructor(options: {
-    readonly store: PostgresPassageStore<M>;
-    readonly vectors: string;
     readonly model: EmbeddingModel;
+    readonly search: PostgresVectorSearch<M>; // such as new PgvectorExactSearch(vectors)
     readonly scoreThreshold?: number; // keeps a score >= it, from -1 to 1; not finite is a RangeError
   });
+}
+class PostgresPassageVectors<M extends Metadata = Metadata> {
+  constructor(options: {
+    readonly store: PostgresPassageStore<M>;
+    readonly table: string; // the passage vectors (id, vector, model), in the schema of the store
+  });
+}
+interface PostgresVectorSearch<M extends Metadata> {
+  readonly vectors: PostgresPassageVectors<M>; // the vectors it reads; a search of another engine does not fit
+  storedIdentities(signal: AbortSignal | undefined): Promise<ModelIdentity[]>;
+  search(
+    vectors: readonly (readonly number[])[],
+    identity: ModelIdentity,
+    options: CheckedRetrieveOptions<StoredPassage<M>>,
+  ): Promise<ScoredPassage<StoredPassage<M>>[][]>; // one list per query vector, best first
+}
+class PgvectorExactSearch<
+  M extends Metadata = Metadata,
+> implements PostgresVectorSearch<M> {
+  constructor(vectors: PostgresPassageVectors<M>); // <=> over every vector, also beside an HNSW index
+}
+class HnswSearch<
+  M extends Metadata = Metadata,
+> implements PostgresVectorSearch<M> {
+  constructor(vectors: PostgresPassageVectors<M>); // ORDER BY <=> LIMIT, which an HNSW index serves; iterative scan in strict order
 }
 class PostgresKeywordIndex<M extends Metadata = Metadata> {
   constructor(options: {
@@ -1718,6 +1749,7 @@ class SqlServerPassageVectors<M extends Metadata = Metadata> {
   });
 }
 interface SqlServerVectorSearch<M extends Metadata> {
+  readonly vectors: SqlServerPassageVectors<M>; // the vectors it reads; a search of another engine does not fit
   storedIdentities(signal: AbortSignal | undefined): Promise<ModelIdentity[]>;
   search(
     vectors: readonly (readonly number[])[],

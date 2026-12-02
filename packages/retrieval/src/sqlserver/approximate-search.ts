@@ -58,7 +58,10 @@ export class ApproximateSearch<
 > implements SqlServerVectorSearch<M> {
   readonly #relation: PassageVectorsRelation<M>;
 
+  readonly vectors: SqlServerPassageVectors<M>;
+
   constructor(vectors: SqlServerPassageVectors<M>) {
+    this.vectors = vectors;
     this.#relation = relationOf(vectors);
   }
 

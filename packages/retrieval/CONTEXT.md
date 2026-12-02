@@ -73,11 +73,11 @@ An engine retriever that embeds the query and ranks the passages by the cosine s
 _Avoid_: Vector search (the engine's search that an embedding retriever runs, ADR 0003), semantic search, dense retriever
 
 **Vector search**:
-The engine's search that an embedding retriever runs: the passages whose vectors are nearest to the query vectors. On SQL Server it is a strategy that the retriever holds, `SqlServerVectorSearch`, because the exact search (`VECTOR_DISTANCE`, `ExactSearch`) and the approximate search over a DiskANN index of version 3 (`VECTOR_SEARCH`, `ApproximateSearch`) are different SQL; on SQLite and Postgres the engine's SQL is one, and Postgres picks an HNSW index itself ([ADR 0026](./docs/adr/0026-the-sql-server-embedding-retriever-holds-a-vector-search-exact-or-approximate.md)).
+The engine's search that an embedding retriever runs: the passages whose vectors are nearest to the query vectors. On SQL Server and Postgres it is a strategy that the retriever holds, because the exact search and the approximate search over an index are different SQL: on SQL Server `SqlServerVectorSearch`, with `ExactSearch` (`VECTOR_DISTANCE`) and `ApproximateSearch` (`VECTOR_SEARCH` over a DiskANN index of version 3) ([ADR 0026](./docs/adr/0026-the-sql-server-embedding-retriever-holds-a-vector-search-exact-or-approximate.md)); on Postgres `PostgresVectorSearch`, with `PgvectorExactSearch` (every vector, also beside an HNSW index) and `HnswSearch` (the walk of an HNSW index) ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)). SQLite's one exact search is built into its retriever.
 _Avoid_: Search mode, index kind (Microsoft.Extensions.VectorData's name for the index, not the search)
 
 **Passage vectors**:
-The relation of the passage contract that holds `id, vector, model`, one row for each passage and model identity. On SQL Server, `SqlServerPassageVectors({ store, table })` names it once, and each vector search over it takes it.
+The relation of the passage contract that holds `id, vector, model`, one row for each passage and model identity. On SQL Server `SqlServerPassageVectors({ store, table })` and on Postgres `PostgresPassageVectors({ store, table })` name it once, and each vector search over it takes it.
 _Avoid_: Embeddings table, vector store
 
 **Keyword retriever**:

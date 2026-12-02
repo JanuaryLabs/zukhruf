@@ -10,8 +10,11 @@ import { DimensionMismatchError } from '@zukhruf/vectors';
 
 import { type Metadata, ModelMismatchError, type QueryType } from '../index.ts';
 import {
+  HnswSearch,
   PgvectorEmbeddingRetriever,
+  PgvectorExactSearch,
   PostgresPassageStore,
+  PostgresPassageVectors,
   type PostgresSession,
 } from '../postgres.ts';
 import { embeddingModel } from '../testing/embedding-model.ts';
@@ -89,12 +92,16 @@ test('the passages come best first, each with 1 - <=> as its score, and a tie go
     { id: 'e', vector: [-1, 1, 1, 1] },
   ]);
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
   });
 
@@ -142,12 +149,16 @@ test('a call gives 10 passages when it gives no topK, and topK passages when it 
     })),
   );
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: embeddingModel({ q: [1, 0, 0, 0] }),
   });
 
@@ -178,12 +189,16 @@ test('a query model of another provider or model id fails with ModelMismatchErro
   );
   const retriever = (query: MockEmbeddingModelV4 | string) =>
     new PgvectorEmbeddingRetriever({
-      store: new PostgresPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new PgvectorExactSearch(
+        new PostgresPassageVectors({
+          store: new PostgresPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: query,
     });
 
@@ -232,12 +247,16 @@ test('with two stored identities, ModelMismatchError names the first in the byte
     { id: 'b', vector: [1, 0, 0, 0], model: 'test/Mini (4 dimensions)' },
   ]);
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: embeddingModel(
       { q: [1, 0, 0, 0] },
       { provider: 'other', modelId: 'mini' },
@@ -266,17 +285,21 @@ test('a query vector of other dimensions fails with DimensionMismatchError after
   const query = embeddingModel({ q: [1, 0] });
   const sent: string[] = [];
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: {
-        query: (sql, parameters) => {
-          sent.push(sql);
-          return session(pool).query(sql, parameters);
-        },
-      },
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: {
+            query: (sql, parameters) => {
+              sent.push(sql);
+              return session(pool).query(sql, parameters);
+            },
+          },
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: query,
   });
 
@@ -311,12 +334,16 @@ test('a query compares only with the vectors of its own model identity when the 
     { id: 'other', vector: [1, 0], model: 'test/large (2 dimensions)' },
   ]);
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: embeddingModel({ q: [1, 0] }),
   });
 
@@ -336,24 +363,32 @@ test('a stored model that is not a model identity, and a string model id without
   ]);
   const query = embeddingModel({ q: [1, 0, 0, 0] });
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: query,
   });
 
   // Act
   const result = retriever.retrieve('q');
   const withoutProvider = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: 'mini',
   }).retrieve('q');
 
@@ -381,12 +416,16 @@ test('an empty vector table gives no passages and makes no model call', async ()
   await contract(pool, []);
   const query = embeddingModel({ q: [1, 0, 0, 0] });
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: query,
   });
 
@@ -409,12 +448,16 @@ test('retrieveMany of no queries gives no lists', async () => {
   await contract(pool, [{ id: 'x', vector: [1, 0, 0, 0] }]);
   const query = embeddingModel({});
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: query,
   });
 
@@ -437,12 +480,16 @@ test('includeVectors gives the stored vector of each passage, and no call gives 
     { id: 'b', vector: [0.5, -0.25, 1, 2] },
   ]);
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: embeddingModel({ q: [1, 0, 0, 0] }),
   });
 
@@ -482,17 +529,21 @@ test('retrieveMany embeds the queries in one model call, searches them in one SQ
   });
   const sent: string[] = [];
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: {
-        query: (sql, parameters) => {
-          sent.push(sql);
-          return session(pool).query(sql, parameters);
-        },
-      },
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: {
+            query: (sql, parameters) => {
+              sent.push(sql);
+              return session(pool).query(sql, parameters);
+            },
+          },
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: query,
   });
 
@@ -533,12 +584,16 @@ test('the texts of customEmbeddings are embedded in place of query, and two text
     'toward y': [0, 2, 0, 0],
   });
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: query,
   });
 
@@ -594,15 +649,19 @@ test('with an HNSW index, a search for an identity of few of the rows gives topK
   const client = await pool.connect();
   try {
     const retriever = new PgvectorEmbeddingRetriever({
-      store: new PostgresPassageStore({
-        session: {
-          query: async (sql, parameters) =>
-            (await client.query(sql, [...parameters])).rows,
-        },
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new HnswSearch(
+        new PostgresPassageVectors({
+          store: new PostgresPassageStore({
+            session: {
+              query: async (sql, parameters) =>
+                (await client.query(sql, [...parameters])).rows,
+            },
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel({ 'rotate a key': [1, 0, 0.5, 0] }),
     });
 
@@ -632,6 +691,73 @@ test('with an HNSW index, a search for an identity of few of the rows gives topK
   }
 });
 
+test("with an HNSW index, PgvectorExactSearch gives the exact topK, the passages of pgvector's exact search with the index turned off, where HnswSearch past its scan budget gives fewer", async () => {
+  // Arrange: elt's HNSW index on the vectors of 4,000 passages; 1 in 20 is
+  // of the queried identity, spread among the others by angle. The host's
+  // session sets pgvector's hnsw.max_scan_tuples to 1, as a table past the
+  // default budget of 20,000 vectors would: a walk of the index then stops
+  // after its first 40 vectors (hnsw.ef_search), about 2 of that identity.
+  await using database = await server().database();
+  const pool = database.pool();
+  await pool.query(`
+    CREATE EXTENSION IF NOT EXISTS vector;
+    CREATE TABLE docs_passages (id text PRIMARY KEY, source text NOT NULL, seq integer NOT NULL, start integer NOT NULL, "end" integer NOT NULL, text text NOT NULL);
+    CREATE TABLE docs_passage_vectors (id text PRIMARY KEY REFERENCES docs_passages (id), vector vector(4) NOT NULL, model text NOT NULL);
+    INSERT INTO docs_passages SELECT 'p' || i, 'doc-' || i, 0, 0, 1, 'x' FROM generate_series(1, 4000) i;
+    INSERT INTO docs_passage_vectors
+    SELECT 'p' || i, ARRAY[cos(i * 2.399963), sin(i * 2.399963), 0.5, 0]::vector(4),
+      CASE WHEN i % 20 = 0 THEN 'test/mini (4 dimensions)' ELSE 'test/other (4 dimensions)' END
+    FROM generate_series(1, 4000) i;
+    CREATE INDEX docs_passage_vectors_hnsw ON docs_passage_vectors USING hnsw (vector vector_cosine_ops);
+    ANALYZE docs_passages, docs_passage_vectors;
+  `);
+  const client = await pool.connect();
+  try {
+    await client.query('SET hnsw.max_scan_tuples = 1');
+    const vectors = new PostgresPassageVectors({
+      store: new PostgresPassageStore({
+        session: {
+          query: async (sql, parameters) =>
+            (await client.query(sql, [...parameters])).rows,
+        },
+        passages: 'docs_passages',
+        metadata: (columns) => columns,
+      }),
+      table: 'docs_passage_vectors',
+    });
+    const model = embeddingModel({ 'rotate a key': [1, 0, 0.5, 0] });
+    const exact = new PgvectorEmbeddingRetriever({
+      search: new PgvectorExactSearch(vectors),
+      model,
+    });
+    const hnsw = new PgvectorEmbeddingRetriever({
+      search: new HnswSearch(vectors),
+      model,
+    });
+
+    // Act
+    const exactIds = ids((await exact.retrieve('rotate a key')).passages);
+    const hnswIds = ids((await hnsw.retrieve('rotate a key')).passages);
+
+    // Assert: pgvector's README runs an exact search with the index turned
+    // off for the transaction.
+    await client.query('BEGIN');
+    await client.query('SET LOCAL enable_indexscan = off');
+    const { rows } = await client.query(
+      `SELECT id FROM docs_passage_vectors WHERE model = 'test/mini (4 dimensions)' ORDER BY vector <=> '[1,0,0.5,0]', id COLLATE "C" LIMIT 10`,
+    );
+    await client.query('COMMIT');
+    assert.equal(rows.length, 10);
+    assert.deepEqual(
+      exactIds,
+      rows.map(({ id }) => String(id)),
+    );
+    assert.ok(hnswIds.length < 10, `HnswSearch gave ${hnswIds.length}`);
+  } finally {
+    client.release();
+  }
+});
+
 test('an aborted call rejects with the reason of its signal, before the model call and after it', async () => {
   // Arrange
   await using database = await server().database();
@@ -650,12 +776,16 @@ test('an aborted call rejects with the reason of its signal, before the model ca
   });
   const retriever = (query: MockEmbeddingModelV4) =>
     new PgvectorEmbeddingRetriever({
-      store: new PostgresPassageStore({
-        session: session(pool),
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new PgvectorExactSearch(
+        new PostgresPassageVectors({
+          store: new PostgresPassageStore({
+            session: session(pool),
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: query,
     });
   const reason = new Error('cancelled');
@@ -718,12 +848,16 @@ test('each filter operator selects the passages it names, on passage fields and 
     },
   ]);
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: embeddingModel({ q: [1, 0, 0, 0] }),
   });
   const filtered = async (filter: Parameters<typeof retriever.retrieve>[1]) =>
@@ -815,12 +949,16 @@ test('AND, OR and NOT nest, NOT negates all its conditions, and a boolean value 
     { id: 'd', vector: [1, 0, 0, 0], product: 'consul', year: 1, draft: true },
   ]);
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: embeddingModel({ q: [1, 0, 0, 0] }),
   });
   const filtered = async (filter: Parameters<typeof retriever.retrieve>[1]) =>
@@ -891,12 +1029,16 @@ test('SQL in a filter field stays one column name, and SQL in a filter value sta
   const pool = database.pool();
   await contract(pool, [{ id: 'a', vector: [1, 0, 0, 0], product: 'vault' }]);
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: embeddingModel({ q: [1, 0, 0, 0] }),
   });
 
@@ -942,12 +1084,16 @@ test('a filter field that is not a passage field or a metadata column, a value S
   const pool = database.pool();
   await contract(pool, [{ id: 'a', vector: [1, 0, 0, 0] }]);
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: embeddingModel({ q: [1, 0, 0, 0] }),
   });
 
@@ -1002,12 +1148,16 @@ test('a metadata column keeps its name and value even when it has the name of a 
     INSERT INTO "docs vectors" VALUES ('a', '[1,0]', 'test/mini (2 dimensions)');
   `);
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs "passages"',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs "passages"',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs vectors',
+      }),
+    ),
     model: embeddingModel({ q: [1, 0] }),
   });
 
@@ -1043,8 +1193,12 @@ test('a store with a schema searches the passages and the passage vectors of tha
   `);
   const retriever = (store: PostgresPassageStore) =>
     new PgvectorEmbeddingRetriever({
-      store,
-      vectors: 'docs_passage_vectors',
+      search: new PgvectorExactSearch(
+        new PostgresPassageVectors({
+          store: store,
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel({ q: [1, 0, 0, 0] }),
     });
 
@@ -1105,8 +1259,12 @@ test('two stores on two databases, alive at once, each search the passages of th
   });
   const retriever = (store: PostgresPassageStore) =>
     new PgvectorEmbeddingRetriever({
-      store,
-      vectors: 'docs_passage_vectors',
+      search: new PgvectorExactSearch(
+        new PostgresPassageVectors({
+          store: store,
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: embeddingModel({ q: [1, 0, 0, 0] }),
     });
   const fromFirst = retriever(firstStore);
@@ -1165,8 +1323,12 @@ test('the metadata of each passage is what the metadata of its store reads from 
     metadata: metadata.read,
   });
   const retriever = new PgvectorEmbeddingRetriever({
-    store,
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: store,
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: embeddingModel({ a: [1, 0, 0, 0], b: [0, 1, 0, 0] }),
   });
 
@@ -1231,8 +1393,12 @@ test('an error that the metadata of a store throws for a row is the error of eac
     },
   });
   const retriever = new PgvectorEmbeddingRetriever({
-    store,
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: store,
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: embeddingModel({ a: [1, 0, 0, 0], b: [0, 1, 0, 0] }),
   });
 
@@ -1262,17 +1428,21 @@ test("retrieve and retrieveMany pass the call's signal to the session, for the s
   await contract(pool, [{ id: 'x', vector: [1, 0, 0, 0] }]);
   const signals: (AbortSignal | undefined)[] = [];
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: {
-        query: async (sql, parameters, options) => {
-          signals.push(options?.signal);
-          return (await pool.query(sql, [...parameters])).rows;
-        },
-      },
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: {
+            query: async (sql, parameters, options) => {
+              signals.push(options?.signal);
+              return (await pool.query(sql, [...parameters])).rows;
+            },
+          },
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: embeddingModel({ a: [1, 0, 0, 0], b: [0, 1, 0, 0] }),
   });
   const controller = new AbortController();
@@ -1316,12 +1486,16 @@ void test.each(
         { id: 'd', vector: [-1, 0, 0, 0] },
       ]);
       const retriever = new PgvectorEmbeddingRetriever({
-        store: new PostgresPassageStore({
-          session: session(pool),
-          passages: 'docs_passages',
-          metadata: (columns) => columns,
-        }),
-        vectors: 'docs_passage_vectors',
+        search: new PgvectorExactSearch(
+          new PostgresPassageVectors({
+            store: new PostgresPassageStore({
+              session: session(pool),
+              passages: 'docs_passages',
+              metadata: (columns) => columns,
+            }),
+            table: 'docs_passage_vectors',
+          }),
+        ),
         model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
         scoreThreshold: 0.5,
       });
@@ -1349,12 +1523,16 @@ test('without a scoreThreshold, a passage whose stored vector is zero reaches th
     { id: 'z', vector: [0, 0, 0, 0] },
   ]);
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
   });
 
@@ -1383,17 +1561,21 @@ void test.each(
       const statements: string[] = [];
       const model = embeddingModel({ 'rotate a key': [1, 0, 0, 0] });
       const retriever = new PgvectorEmbeddingRetriever({
-        store: new PostgresPassageStore({
-          session: {
-            query: async (sql) => {
-              statements.push(sql);
-              return [];
-            },
-          },
-          passages: 'docs_passages',
-          metadata: (columns) => columns,
-        }),
-        vectors: 'docs_passage_vectors',
+        search: new PgvectorExactSearch(
+          new PostgresPassageVectors({
+            store: new PostgresPassageStore({
+              session: {
+                query: async (sql) => {
+                  statements.push(sql);
+                  return [];
+                },
+              },
+              passages: 'docs_passages',
+              metadata: (columns) => columns,
+            }),
+            table: 'docs_passage_vectors',
+          }),
+        ),
         model,
       });
 
@@ -1436,17 +1618,21 @@ void test.each(
       const statements: string[] = [];
       const model = embeddingModel({ 'rotate a key': [1, 0, 0, 0] });
       const retriever = new PgvectorEmbeddingRetriever({
-        store: new PostgresPassageStore({
-          session: {
-            query: async (sql) => {
-              statements.push(sql);
-              return [];
-            },
-          },
-          passages: 'docs_passages',
-          metadata: (columns) => columns,
-        }),
-        vectors: 'docs_passage_vectors',
+        search: new PgvectorExactSearch(
+          new PostgresPassageVectors({
+            store: new PostgresPassageStore({
+              session: {
+                query: async (sql) => {
+                  statements.push(sql);
+                  return [];
+                },
+              },
+              passages: 'docs_passages',
+              metadata: (columns) => columns,
+            }),
+            table: 'docs_passage_vectors',
+          }),
+        ),
         model,
       });
       // Act: retrieveMany checks each query, not only the first.
@@ -1473,12 +1659,16 @@ test('a topK of 0 in the call gives no passages and makes no call to the embeddi
   const pool = database.pool();
   await contract(pool, [{ id: 'a', vector: [1, 0, 0, 0] }]);
   const retriever = new PgvectorEmbeddingRetriever({
-    store: new PostgresPassageStore({
-      session: session(pool),
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          session: session(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model,
   });
 

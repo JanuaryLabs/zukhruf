@@ -36,11 +36,14 @@ import {
 import {
   AllWords,
   DropMostFrequent,
+  HnswSearch,
   PgvectorEmbeddingRetriever,
+  PgvectorExactSearch,
   PgvectorKeywordRetriever,
   PostgresKeywordIndex,
   type PostgresMatch,
   PostgresPassageStore,
+  PostgresPassageVectors,
   type PostgresSession,
 } from '../dist/postgres.js';
 import {
@@ -455,8 +458,9 @@ export const typedMany: Promise<RetrievalResult<StoredPassage<Label>>[]> =
   embedding.retrieveMany(['q']);
 export const typedArticles: Of<StoredPassage<Article>> =
   new PgvectorEmbeddingRetriever({
-    store: articles,
-    vectors: 'article_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({ store: articles, table: 'article_vectors' }),
+    ),
     model: embeddings,
   }).retrieve('q');
 // The store's metadata is required: the bag is `(columns) => columns`.
@@ -754,6 +758,24 @@ export const postgresGivenSqlServerMatch = new PgvectorKeywordRetriever({
 export const sqlServerGivenPostgresMatch = new SqlServerKeywordRetriever({
   matching: new AllWords(articlesIndex), // TS2322
 });
+// Each engine's vector search names its own passage vectors class, so the
+// embedding retrievers refuse each other's searches.
+const documentVectors = new SqlServerPassageVectors({
+  store: documents,
+  table: 'document_vectors',
+});
+const articleVectors = new PostgresPassageVectors({
+  store: articles,
+  table: 'article_vectors',
+});
+export const postgresGivenSqlServerSearch = new PgvectorEmbeddingRetriever({
+  search: new ExactSearch(documentVectors), // TS2322
+  model: embeddings,
+});
+export const sqlServerGivenPostgresSearch = new SqlServerEmbeddingRetriever({
+  search: new HnswSearch(articleVectors), // TS2322
+  model: embeddings,
+});
 
 // A score threshold is an option of the object that knows the scale of its
 // scores: each embedding retriever, with the cosine similarity, and
@@ -767,8 +789,16 @@ export const thresholds = [
     scoreThreshold: 0.5,
   }),
   new PgvectorEmbeddingRetriever({
-    store: articles,
-    vectors: 'article_vectors',
+    search: new PgvectorExactSearch(
+      new PostgresPassageVectors({ store: articles, table: 'article_vectors' }),
+    ),
+    model: embeddings,
+    scoreThreshold: 0.5,
+  }),
+  new PgvectorEmbeddingRetriever({
+    search: new HnswSearch(
+      new PostgresPassageVectors({ store: articles, table: 'article_vectors' }),
+    ),
     model: embeddings,
     scoreThreshold: 0.5,
   }),
