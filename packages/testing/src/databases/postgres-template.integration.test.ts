@@ -3,9 +3,11 @@ import { randomUUID } from 'node:crypto';
 
 import pg from 'pg';
 
+import { untilAborted } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
+import { waitFor } from '../async/wait-for.ts';
 import { DockerTestbed } from '../docker/index.ts';
 import { TEST_RUN_LABEL, readRun } from '../docker/run-records.ts';
 import { VERIFICATION, removeScope } from '../testing/verification-scope.ts';
@@ -120,6 +122,63 @@ test('a build that throws while its own client is connected rejects database() w
     });
   } finally {
     for (const client of clients) await client.end();
+  }
+});
+
+test('a database() whose signal aborts while it waits for the build lock of its template rejects with the reason of the signal before that build ends (#6218)', async (t) => {
+  // Arrange: on a server of the test's own scope, a first call holds the
+  // build lock of the key until the waiter has settled, so a waiter that
+  // ignores its signal never settles.
+  const scope = randomUUID();
+  const events: string[] = [];
+  const building = Promise.withResolvers<PostgresDatabase>();
+  const settled = Promise.withResolvers<void>();
+  const template = scoped(scope).template({
+    key: randomUUID(),
+    async build(database) {
+      building.resolve(database);
+      await untilAborted(settled.promise, t.signal);
+      events.push('build ended');
+    },
+  });
+  const first = template.database();
+  try {
+    const observer = await untilAborted(building.promise, t.signal);
+    const controller = new AbortController();
+    const waiter = template.database({ signal: controller.signal }).then(
+      async (database) => {
+        await database.cleanup();
+        return 'resolved';
+      },
+      (error: unknown) => error,
+    );
+    await waitFor(
+      async () => {
+        const { rows } = await observer
+          .pool()
+          .query<{ n: number }>(
+            `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = 'postgres' AND wait_event_type = 'Lock' AND wait_event = 'advisory'`,
+          );
+        assert.equal(rows[0]?.n, 1);
+      },
+      { signal: t.signal },
+    );
+
+    // Act
+    controller.abort();
+    const outcome = await untilAborted(waiter, t.signal);
+    events.push('waiter settled');
+    settled.resolve();
+    await first;
+
+    // Assert
+    assert.deepEqual(events, ['waiter settled', 'build ended']);
+    assert.equal(outcome, controller.signal.reason);
+  } finally {
+    settled.resolve();
+    const database = await first.catch(() => undefined);
+    await database?.cleanup();
+    await removeScope(scope);
   }
 });
 

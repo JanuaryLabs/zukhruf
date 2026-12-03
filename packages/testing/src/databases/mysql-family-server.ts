@@ -1,5 +1,8 @@
 import pMemoize from 'p-memoize';
 
+import { untilAborted } from '@zukhruf/async';
+import type { CancelOptions } from '@zukhruf/docker';
+
 import { readRun } from '../docker/run-records.ts';
 import type { ServiceContainer } from '../docker/service-container.ts';
 import { DockerTestbed, RESOURCES } from '../docker/testbed.ts';
@@ -134,9 +137,11 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
     this.#options = { image, password, database, labels };
   }
 
-  /** Create an isolated database on the persistent shared server. */
-  async database(): Promise<MysqlFamilyDatabase<Pool, PoolOptions>> {
-    const container = await this.#acquire('app', 'reuse');
+  /** Create an isolated database on the persistent shared server. The signal ends each wait of the call. */
+  async database(
+    cancel: CancelOptions = {},
+  ): Promise<MysqlFamilyDatabase<Pool, PoolOptions>> {
+    const container = await this.#acquire('app', 'reuse', cancel);
     let database: SharedDatabase;
     try {
       database = await createSharedDatabase(
@@ -145,7 +150,8 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
         this.collector,
         container.container,
         this.#options.password,
-        (name) => this.#sql(container, `CREATE DATABASE \`${name}\``),
+        (name) => this.#sql(container, `CREATE DATABASE \`${name}\``, cancel),
+        cancel,
       );
     } catch (error) {
       await container.disconnect();
@@ -157,22 +163,26 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
     });
   }
 
-  /** Start a dedicated server; the returned handle owns its container. */
-  async start(): Promise<MysqlFamilyDatabase<Pool, PoolOptions>> {
+  /** Start a dedicated server; the returned handle owns its container. The signal ends each wait of the call. */
+  async start(
+    cancel: CancelOptions = {},
+  ): Promise<MysqlFamilyDatabase<Pool, PoolOptions>> {
     const { database } = this.#options;
-    const container = await this.#acquire(database, 'serve');
+    const container = await this.#acquire(database, 'serve', cancel);
     return this.#handle(container, database, () => container.cleanup());
   }
 
-  #sql(container: ServiceContainer, sql: string): Promise<string> {
+  #sql(
+    container: ServiceContainer,
+    sql: string,
+    cancel: CancelOptions,
+  ): Promise<string> {
     const { password } = this.#options;
-    return succeeded(container.container, [
-      this.collector.client,
-      `-u${user}`,
-      `-p${password}`,
-      '--execute',
-      sql,
-    ]);
+    return succeeded(
+      container.container,
+      [this.collector.client, `-u${user}`, `-p${password}`, '--execute', sql],
+      cancel,
+    );
   }
 
   async #query(
@@ -216,9 +226,13 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
   async #acquire(
     database: string,
     mode: 'serve' | 'reuse',
+    cancel: CancelOptions,
   ): Promise<ServiceContainer> {
     const { image, password, labels } = this.#options;
-    const { mounts, flags, memory } = await this.#resources();
+    const { mounts, flags, memory } = await untilAborted(
+      this.#resources(),
+      cancel.signal,
+    );
     return this.#docker[mode](
       {
         Image: image,
@@ -235,6 +249,7 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
       },
       {
         internalPort: 3306,
+        ...cancel,
         // The final server prints its port on its ready line, MySQL on the
         // line `ready for connections` and MariaDB on the `Version:` line
         // after it. The entrypoint's temporary initialization server prints

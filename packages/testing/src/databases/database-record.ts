@@ -1,4 +1,4 @@
-import type { Container } from '@zukhruf/docker';
+import type { CancelOptions, Container } from '@zukhruf/docker';
 
 import type { DockerTestbed } from '../docker/testbed.ts';
 import {
@@ -39,6 +39,9 @@ export interface SharedDatabase {
  * the server's id, not its fingerprint: a server that a later process starts
  * with the same fingerprint does not hold this database. A `create` that
  * rejects drops the database if it exists and removes the record, then rejects.
+ * The signal ends the waits before the write of the record, and `create`
+ * takes it itself. The create of the record takes none: an abort after the
+ * engine made it would leave it, and a `create` that rejects removes it.
  */
 export async function createSharedDatabase(
   testbed: DockerTestbed,
@@ -47,12 +50,13 @@ export async function createSharedDatabase(
   server: Container,
   credential: string,
   create: (name: string) => Promise<unknown>,
+  cancel: CancelOptions = {},
 ): Promise<SharedDatabase> {
   const name = databaseName(runId);
   const record =
     runId === undefined
       ? undefined
-      : await writeRecord(testbed, collector, server, name);
+      : await writeRecord(testbed, collector, server, name, cancel);
   const database: SharedDatabase = {
     name,
     async drop() {
@@ -76,9 +80,10 @@ async function writeRecord(
   collector: Collector,
   server: Container,
   name: string,
+  cancel: CancelOptions,
 ) {
-  const { Labels } = await testbed.defaults();
-  const client = await testbed.client();
+  const { Labels } = await testbed.defaults(cancel);
+  const client = await testbed.client(cancel);
   return client.volumes.create({
     Name: `zukhruf-testing-database-${name}`,
     Labels: {

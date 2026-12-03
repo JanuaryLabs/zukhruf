@@ -1,5 +1,10 @@
+import { addAbortListener } from 'node:events';
+
 import pMemoize from 'p-memoize';
 import pg from 'pg';
+
+import { untilAborted } from '@zukhruf/async';
+import type { CancelOptions } from '@zukhruf/docker';
 
 import { readRun } from '../docker/run-records.ts';
 import type { ServiceContainer } from '../docker/service-container.ts';
@@ -186,8 +191,12 @@ export interface PostgresTemplateOptions {
 
 /** A template database on the shared server: each `database()` is a clone of it. */
 export interface PostgresTemplate {
-  /** Clone the template into an isolated database; the first call on a server builds the template. */
-  database(): Promise<PostgresDatabase>;
+  /**
+   * Clone the template into an isolated database; the first call on a server
+   * builds the template. The signal ends each wait of the call, also the wait
+   * for the build lock, but not a `build` that runs.
+   */
+  database(options?: CancelOptions): Promise<PostgresDatabase>;
 }
 
 /**
@@ -262,9 +271,9 @@ export class Postgres {
     });
   }
 
-  /** Create an isolated database on the persistent shared server. */
-  async database(): Promise<PostgresDatabase> {
-    const container = await this.#acquire('postgres', 'reuse');
+  /** Create an isolated database on the persistent shared server. The signal ends each wait of the call. */
+  async database(cancel: CancelOptions = {}): Promise<PostgresDatabase> {
+    const container = await this.#acquire('postgres', 'reuse', cancel);
     let database: SharedDatabase;
     try {
       database = await createSharedDatabase(
@@ -273,7 +282,8 @@ export class Postgres {
         postgres,
         container.container,
         this.#options.user,
-        (name) => this.#sql(container, `CREATE DATABASE ${name}`),
+        (name) => this.#sql(container, `CREATE DATABASE ${name}`, cancel),
+        cancel,
       );
     } catch (error) {
       await container.disconnect();
@@ -285,10 +295,10 @@ export class Postgres {
     });
   }
 
-  /** Start a dedicated server; the returned handle owns its container. */
-  async start(): Promise<PostgresDatabase> {
+  /** Start a dedicated server; the returned handle owns its container. The signal ends each wait of the call. */
+  async start(cancel: CancelOptions = {}): Promise<PostgresDatabase> {
     const { database } = this.#options;
-    const container = await this.#acquire(database, 'serve');
+    const container = await this.#acquire(database, 'serve', cancel);
     return this.#handle(container, database, () => container.cleanup());
   }
 
@@ -301,16 +311,16 @@ export class Postgres {
     const { image, user } = this.#options;
     const name = templateName(key, image, user);
     return {
-      database: async () => {
-        const container = await this.#acquire('postgres', 'reuse');
+      database: async (cancel = {}) => {
+        const container = await this.#acquire('postgres', 'reuse', cancel);
         try {
           try {
-            return await this.#clone(container, name);
+            return await this.#clone(container, name, cancel);
           } catch (error) {
             if (!isUndefinedDatabase(error)) throw error;
           }
-          await this.#build(container, name, build);
-          return await this.#clone(container, name);
+          await this.#build(container, name, build, cancel);
+          return await this.#clone(container, name, cancel);
         } catch (error) {
           await container.disconnect();
           throw error;
@@ -322,6 +332,7 @@ export class Postgres {
   async #clone(
     container: ServiceContainer,
     template: string,
+    cancel: CancelOptions,
   ): Promise<PostgresDatabase> {
     const database = await createSharedDatabase(
       this.#docker,
@@ -330,9 +341,12 @@ export class Postgres {
       container.container,
       this.#options.user,
       (name) =>
-        this.#session(container, (session) =>
-          cloneTemplate(session, template, name),
+        this.#session(
+          container,
+          (session) => cloneTemplate(session, template, name),
+          cancel,
         ),
+      cancel,
     );
     return this.#handle(container, database.name, async () => {
       await database.drop();
@@ -345,42 +359,54 @@ export class Postgres {
     container: ServiceContainer,
     template: string,
     build: PostgresTemplateOptions['build'],
+    cancel: CancelOptions,
   ): Promise<void> {
-    await this.#session(container, async (session) => {
-      await lockTemplate(session, template);
-      if (await databaseExists(session, template)) return;
-      const database = await createSharedDatabase(
-        this.#docker,
-        this.#runId,
-        postgres,
-        container.container,
-        this.#options.user,
-        (name) => session.query(`CREATE DATABASE "${name}"`),
-      );
-      try {
-        const handle = this.#handle(container, database.name, async () => {});
+    await this.#session(
+      container,
+      async (session) => {
+        await lockTemplate(session, template);
+        if (await databaseExists(session, template)) return;
+        const database = await createSharedDatabase(
+          this.#docker,
+          this.#runId,
+          postgres,
+          container.container,
+          this.#options.user,
+          (name) => session.query(`CREATE DATABASE "${name}"`),
+          cancel,
+        );
         try {
-          await build(handle);
-        } finally {
-          await handle.cleanup();
+          const handle = this.#handle(container, database.name, async () => {});
+          try {
+            await build(handle);
+          } finally {
+            await handle.cleanup();
+          }
+          await publishTemplate(session, database.name, template);
+        } catch (error) {
+          await database.drop();
+          throw error;
         }
-        await publishTemplate(session, database.name, template);
-      } catch (error) {
-        await database.drop();
-        throw error;
-      }
-      await database.orphan();
-      const { disk } = await this.#resources();
-      if (disk !== undefined)
-        await evictTemplates(session, template, Math.floor(disk / 4));
-    });
+        await database.orphan();
+        const { disk } = await this.#resources();
+        if (disk !== undefined)
+          await evictTemplates(session, template, Math.floor(disk / 4));
+      },
+      cancel,
+    );
   }
 
-  /** Runs `use` on a session of the server's postgres database; the end of the session releases its advisory locks. */
+  /**
+   * Runs `use` on a session of the server's postgres database; the end of the
+   * session releases its advisory locks. pg takes no signal, so an abort ends
+   * the session, which ends its wait, and the call rejects with its reason.
+   */
   async #session<T>(
     container: ServiceContainer,
     use: (session: pg.Client) => Promise<T>,
+    { signal }: CancelOptions,
   ): Promise<T> {
+    signal?.throwIfAborted();
     const { user, password } = this.#options;
     const session = new pg.Client({
       host: container.host,
@@ -391,32 +417,48 @@ export class Postgres {
     });
     // A lost connection rejects the next query of the session.
     session.on('error', () => undefined);
-    await session.connect();
+    using _ending =
+      signal === undefined
+        ? undefined
+        : addAbortListener(signal, () => void session.end());
+    try {
+      await session.connect();
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw error;
+    }
     try {
       return await use(session);
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw error;
     } finally {
       await session.end();
     }
   }
 
-  #sql(container: ServiceContainer, sql: string): Promise<string> {
-    return succeeded(container.container, [
-      'psql',
-      '-U',
-      this.#options.user,
-      '-d',
-      'postgres',
-      '-c',
-      sql,
-    ]);
+  #sql(
+    container: ServiceContainer,
+    sql: string,
+    cancel: CancelOptions,
+  ): Promise<string> {
+    return succeeded(
+      container.container,
+      ['psql', '-U', this.#options.user, '-d', 'postgres', '-c', sql],
+      cancel,
+    );
   }
 
   async #acquire(
     database: string,
     mode: 'serve' | 'reuse',
+    cancel: CancelOptions,
   ): Promise<ServiceContainer> {
     const { image, password, user, labels } = this.#options;
-    const { mounts, flags, memory } = await this.#resources();
+    const { mounts, flags, memory } = await untilAborted(
+      this.#resources(),
+      cancel.signal,
+    );
     return this.#docker[mode](
       {
         Image: image,
@@ -435,6 +477,7 @@ export class Postgres {
       },
       {
         internalPort: 5432,
+        ...cancel,
         // The entrypoint's temporary initialization server prints the first
         // ready line and listens on its socket only; the final server prints
         // the second.

@@ -118,6 +118,7 @@ export class EngineLease implements AsyncDisposable {
     labels: Record<string, string>,
     options: CancelOptions & { name?: string } = {},
   ): Promise<EngineLease | undefined> {
+    const { signal } = options;
     let container: OwnedContainer;
     try {
       container = await docker.containers.create(
@@ -140,8 +141,9 @@ export class EngineLease implements AsyncDisposable {
     }
     try {
       // The attach comes before the start, so the lease never runs without it.
+      // The signal ends the take, not the lease: the attach holds it until its disposal.
       const attach = await container.attach({ stdin: true, ref: false });
-      await container.start();
+      await container.start(signal === undefined ? {} : { signal });
       return new EngineLease(container, attach);
     } catch (error) {
       if (error instanceof ContainerNotFoundError) return undefined;
