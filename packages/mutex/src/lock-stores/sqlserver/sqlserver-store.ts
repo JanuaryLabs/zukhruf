@@ -48,10 +48,10 @@ export interface SqlServerStoreOptions {
   /**
    * Milliseconds after its last renewal, on the server's clock, at which the
    * lease of a holder ends and another store can take the key. A holder whose
-   * renewals got no answer for this long, from when the statement of its last
-   * renewal that succeeded went to the server, stops: its signal aborts. It
-   * must be larger than two heartbeat intervals, so a renewal has more than
-   * one interval to answer. Default: 30,000.
+   * renewals failed or got no answer for this long, from when the statement
+   * of its last renewal that succeeded went to the server, stops: its signal
+   * aborts. It must be larger than two heartbeat intervals, so a renewal has
+   * more than one interval to answer. Default: 30,000.
    */
   leaseDuration?: number;
   /** The clock of the heartbeat and of the tries: `globalThis` in production, a fake clock in a test. */
@@ -381,45 +381,67 @@ class KeyLease {
 
   /**
    * Renews the row each interval. A renewal that touches no row means that
-   * another store took the key. The holder also stops when no renewal
-   * succeeded within the lease, counted from when the statement of the last
-   * renewal that succeeded went to the server: the server counts the lease
-   * from a time after that, on its own clock, so the holder stops before the
-   * lease can end. A renewal may take until then, as a renewal of etcd or
-   * Consul may take until the lease's TTL (ADR 0042).
+   * another store took the key, and the holder stops at once. A renewal that
+   * fails with an error is tried again each second, or each interval when
+   * that is shorter, as Consul's `RenewPeriodic` does (ADR 0044). The holder
+   * stops when no renewal succeeded within the lease, counted from when the
+   * statement of the last renewal that succeeded went to the server: the
+   * server counts the lease from a time after that, on its own clock, so the
+   * holder stops before the lease can end. A renewal may take until then, as
+   * a renewal of etcd or Consul may take until the lease's TTL (ADR 0042).
    */
   async #beat(started: number): Promise<void> {
     const interval = this.#heartbeatInterval;
+    const retry = Math.min(interval, 1_000);
     const clock = this.#clock;
     const done = this.#done.signal;
     let renewed = started;
+    let next = started + interval;
+    /** The error of the last renewal since the last one that succeeded. */
+    let failure: { cause: unknown } | undefined;
     try {
       for (;;) {
-        await delay(Math.max(renewed + interval - clock.performance.now(), 0), {
-          clock,
-          signal: done,
-        });
+        const deadline = renewed + this.#leaseDuration;
+        const now = clock.performance.now();
+        // A try that the deadline cut loses the lease now, not after a timer.
+        if (now < deadline) {
+          await delay(Math.max(Math.min(next, deadline) - now, 0), {
+            clock,
+            signal: done,
+          });
+        }
         const start = clock.performance.now();
-        const left = renewed + this.#leaseDuration - start;
+        const left = deadline - start;
         if (left <= 0) {
           throw new Error(
             `No renewal of ${JSON.stringify(this.#key)} succeeded within the lease of ${this.#leaseDuration} ms.`,
+            failure,
           );
         }
         using limit = timeout(left, { clock });
         let sent = start;
-        const [row] = await untilAborted(
-          this.#run(this.#statements.renew, this.#row, () => {
-            sent = clock.performance.now();
-          }),
-          AbortSignal.any([done, limit.signal]),
-        );
+        let row: Record<string, unknown> | undefined;
+        try {
+          [row] = await untilAborted(
+            this.#run(this.#statements.renew, this.#row, () => {
+              sent = clock.performance.now();
+            }),
+            AbortSignal.any([done, limit.signal]),
+          );
+        } catch (error) {
+          if (done.aborted) return;
+          failure = { cause: error };
+          next = clock.performance.now() + retry;
+          continue;
+        }
         if (row?.count !== 1) {
           throw new Error(
             `Another store took the key ${JSON.stringify(this.#key)}.`,
           );
         }
         renewed = sent;
+        next = renewed + interval;
+        failure = undefined;
       }
     } catch (cause) {
       if (!done.aborted) this.#lose(cause);

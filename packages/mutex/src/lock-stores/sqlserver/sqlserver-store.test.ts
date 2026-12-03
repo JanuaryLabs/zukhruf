@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
@@ -598,6 +599,199 @@ test('a holder whose renewals take longer than one heartbeat interval keeps its 
   } finally {
     session.close();
   }
+});
+
+/**
+ * The driver's own error of a connect to a port where nothing listens, as a
+ * session of a holder gets when it cannot reach its server.
+ */
+async function refusedConnect(server: Server): Promise<unknown> {
+  const listener = createServer();
+  await new Promise<void>((resolve) =>
+    listener.listen(0, '127.0.0.1', resolve),
+  );
+  const address = listener.address();
+  assert.ok(typeof address === 'object' && address !== null);
+  const { port } = address;
+  await new Promise((resolve) => listener.close(resolve));
+  return sqlServerSession({ ...server, host: '127.0.0.1', port }).then(
+    (session) => {
+      session.close();
+      assert.fail(`A connect to the closed port ${port} succeeded`);
+    },
+    (error: unknown) => error,
+  );
+}
+
+test('a holder whose renewal fails with an error keeps its lease, and its next try renews the row on the server and moves the end of the lease (#7017)', async (t) => {
+  // Arrange: the heartbeat runs on a clock that the test moves. After the
+  // grant, only the second try reaches the server: the first renewal and
+  // each try after the second fail as a connect to a server that is down, so
+  // only the second try can move the end of the lease.
+  await using fixture = await sqlServerFixture(process.env);
+  const server = serverAt(fixture.location);
+  const refused = await refusedConnect(server);
+  const clock = createClock();
+  let tries: number | undefined;
+  let answered = false;
+  const store = await sqlServerStoreOn(
+    async () => {
+      if (tries === undefined) return sqlServerSession(server);
+      tries += 1;
+      if (tries !== 2) throw refused;
+      const session = await sqlServerSession(server);
+      return {
+        query: async (text, parameters) => {
+          const rows = await session.query(text, parameters);
+          answered = true;
+          return rows;
+        },
+        on: (event, listener) => session.on(event, listener),
+        close: () => session.close(),
+      };
+    },
+    { heartbeatInterval, leaseDuration, clock },
+  );
+  const key = uniqueKey();
+  await using held = await store.acquire(key);
+  const [row] = await observe(
+    server,
+    'SELECT CONVERT(nvarchar(27), renewed, 121) AS renewed FROM dbo.zukhruf_mutex_leases WHERE name = CONVERT(binary(16), @name, 2)',
+    { name: leaseName(key) },
+  );
+  const granted = row?.renewed;
+  assert.ok(typeof granted === 'string');
+  tries = 0;
+
+  // Act: the first renewal fails, and the second try reaches the server
+  // before the lease of the grant ends.
+  await clock.tickAsync(heartbeatInterval);
+  assert.equal(tries, 1, 'The first renewal must have connected');
+  await clock.tickAsync(leaseDuration - heartbeatInterval - 1);
+  await waitFor(() => assert.ok(held.signal.aborted || answered), {
+    signal: t.signal,
+  });
+  const heldAfterTheRetry = !held.signal.aborted;
+  // The lease of the grant ends here.
+  await clock.tickAsync(2);
+
+  // Assert
+  assert.equal(heldAfterTheRetry, true, String(held.signal.reason));
+  const [now] = await observe(
+    server,
+    'SELECT CASE WHEN renewed > CAST(@granted AS datetime2) THEN 1 ELSE 0 END AS later FROM dbo.zukhruf_mutex_leases WHERE name = CONVERT(binary(16), @name, 2)',
+    { name: leaseName(key), granted },
+  );
+  assert.equal(now?.later, 1, 'The second try must renew the row');
+  assert.equal(
+    held.signal.aborted,
+    false,
+    `The second try must move the end of the lease: ${String(held.signal.reason)}`,
+  );
+});
+
+test('a holder whose renewals keep failing with an error keeps its lease until leaseDuration after its last renewal that succeeded, and then loses it with a cause that names the deadline over the last error (#7017)', async (t) => {
+  // Arrange: the heartbeat runs on a clock that the test moves. The grant
+  // and the first renewal reach the server; each connect after them fails
+  // as a connect to a server that is down.
+  await using fixture = await sqlServerFixture(process.env);
+  const server = serverAt(fixture.location);
+  const refused = await refusedConnect(server);
+  const clock = createClock();
+  let reachable = true;
+  let answered = 0;
+  let refusals = 0;
+  const store = await sqlServerStoreOn(
+    async () => {
+      if (!reachable) {
+        refusals += 1;
+        throw refused;
+      }
+      const session = await sqlServerSession(server);
+      return {
+        query: async (text, parameters) => {
+          const rows = await session.query(text, parameters);
+          answered += 1;
+          return rows;
+        },
+        on: (event, listener) => session.on(event, listener),
+        close: () => session.close(),
+      };
+    },
+    { heartbeatInterval, leaseDuration, clock },
+  );
+  await using held = await store.acquire(uniqueKey());
+  const grantedAnswers = answered;
+  await clock.tickAsync(heartbeatInterval);
+  await waitFor(() => assert.equal(answered, grantedAnswers + 1), {
+    signal: t.signal,
+  });
+  reachable = false;
+
+  // Act
+  await clock.tickAsync(leaseDuration - 1);
+  const heldBeforeTheDeadline = !held.signal.aborted;
+  const triesBeforeTheDeadline = refusals;
+  await clock.tickAsync(1);
+
+  // Assert
+  assert.equal(heldBeforeTheDeadline, true, String(held.signal.reason));
+  assert.ok(
+    triesBeforeTheDeadline >= 2,
+    `The holder must try a failed renewal again; it tried ${triesBeforeTheDeadline} times`,
+  );
+  assert.equal(
+    held.signal.aborted,
+    true,
+    'The holder must stop at its deadline',
+  );
+  const reason: unknown = held.signal.reason;
+  assert.ok(reason instanceof LeaseLostError);
+  assert.ok(Error.isError(reason.cause));
+  assert.match(
+    reason.cause.message,
+    new RegExp(`succeeded within the lease of ${leaseDuration} ms`),
+  );
+  assert.equal(reason.cause.cause, refused);
+  const triesAtTheLoss = refusals;
+  await clock.tickAsync(2 * heartbeatInterval);
+  assert.equal(
+    refusals,
+    triesAtTheLoss,
+    'A holder that lost its lease must not try to renew it',
+  );
+});
+
+test('a holder whose heartbeat interval is longer than a second tries a failed renewal again after one second, as Consul does (#7017)', async () => {
+  // Arrange: the heartbeat runs on a clock that the test moves; each
+  // connect after the grant fails as a connect to a server that is down.
+  await using fixture = await sqlServerFixture(process.env);
+  const server = serverAt(fixture.location);
+  const refused = await refusedConnect(server);
+  const clock = createClock();
+  let tries: number | undefined;
+  const store = await sqlServerStoreOn(
+    async () => {
+      if (tries === undefined) return sqlServerSession(server);
+      tries += 1;
+      throw refused;
+    },
+    { heartbeatInterval: 3_000, leaseDuration: 10_000, clock },
+  );
+  await using held = await store.acquire(uniqueKey());
+  tries = 0;
+  await clock.tickAsync(3_000);
+  assert.equal(tries, 1, 'The first renewal must have connected');
+
+  // Act
+  await clock.tickAsync(999);
+  const beforeASecond = tries;
+  await clock.tickAsync(1);
+
+  // Assert
+  assert.equal(beforeASecond, 1);
+  assert.equal(tries, 2, 'The second try must come one second after the first');
+  assert.equal(held.signal.aborted, false, String(held.signal.reason));
 });
 
 test('a holder whose heartbeat wakes after its lease ended sends no renewal, and loses its lease', async (t) => {
