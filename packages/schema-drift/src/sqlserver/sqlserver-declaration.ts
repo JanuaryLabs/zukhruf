@@ -39,16 +39,27 @@ const TYPES: Readonly<Record<DeclaredStatement['kind'], string>> = {
   sequence: ' SO ',
   function: ' FN IF TF FS FT ',
   procedure: ' P PC ',
+  trigger: ' TR TA ',
   index: '',
   schema: '',
 };
 
+// The DML trigger of the catalog that a row of d declares: its name in its
+// schema, on its table or view.
+const TRIGGER = `SELECT 1 FROM sys.triggers AS t JOIN sys.objects AS o ON o.object_id = t.object_id JOIN sys.schemas AS s ON s.schema_id = o.schema_id
+  WHERE s.name = d.[schema] AND t.name = d.name AND t.parent_id = OBJECT_ID(QUOTENAME(d.[schema]) + N'.' + QUOTENAME(d.[table]))`;
+
 // Whether the catalog lists the object of each row of d.
 const PRESENT = `CASE
   WHEN d.kind = N'schema' THEN CASE WHEN EXISTS (SELECT 1 FROM sys.schemas AS s WHERE s.name = d.name) THEN 1 ELSE 0 END
+  WHEN d.kind = N'trigger' THEN CASE WHEN EXISTS (${TRIGGER}) THEN 1 ELSE 0 END
   WHEN d.kind = N'index' THEN CASE WHEN EXISTS (SELECT 1 FROM sys.indexes AS i JOIN sys.objects AS o ON o.object_id = i.object_id JOIN sys.schemas AS s ON s.schema_id = o.schema_id WHERE s.name = d.[schema] AND o.name = d.[table] AND i.name = d.name) THEN 1 ELSE 0 END
   ELSE CASE WHEN EXISTS (SELECT 1 FROM sys.objects AS o JOIN sys.schemas AS s ON s.schema_id = o.schema_id WHERE s.name = d.[schema] AND o.name = d.name AND CHARINDEX(N' ' + RTRIM(o.type) + N' ', d.types) > 0) THEN 1 ELSE 0 END
 END`;
+
+// Whether a declared trigger is disabled: its statement makes it enabled, so
+// a disabled one is stale, as sqlpackage's IgnoreDmlTriggerState=False has it.
+const DISABLED = `CASE WHEN d.kind = N'trigger' AND EXISTS (${TRIGGER} AND t.is_disabled = 1) THEN 1 ELSE 0 END`;
 
 // The lock of the package, which the transaction owns (ADR 0014).
 const LOCK = `DECLARE @locked int;
@@ -78,14 +89,14 @@ function invalidObjectName(error: unknown): boolean {
 }
 
 /**
- * The tables, indexes, views, sequences, functions, procedures and schemas
- * that a package owns in a SQL Server database, by the CREATE statements that
- * make them, one statement for each object. The constructor reads the kind
- * and the qualified name of each statement from its head (ADR 0011), and the
- * checksum of its tokens (ADR 0010). `drift` compares each checksum with the
- * ledger row of its object (ADR 0009); `apply` makes each missing object and
- * replaces or rebuilds each stale one (ADR 0012), in one transaction with
- * XACT_ABORT on, under the lock of the package (ADR 0014).
+ * The tables, indexes, views, sequences, functions, procedures, triggers and
+ * schemas that a package owns in a SQL Server database, by the CREATE
+ * statements that make them, one statement for each object. The constructor
+ * reads the kind and the qualified name of each statement from its head (ADR
+ * 0011), and the checksum of its tokens (ADR 0010). `drift` compares each
+ * checksum with the ledger row of its object (ADR 0009); `apply` makes each
+ * missing object and replaces or rebuilds each stale one (ADR 0012), in one
+ * transaction with XACT_ABORT on, under the lock of the package (ADR 0014).
  */
 export class SqlServerDeclaration {
   /** The statements as the caller gave them, in order, frozen, so a package can compose another package's declaration into its own. */
@@ -101,11 +112,26 @@ export class SqlServerDeclaration {
     this.statements = Object.freeze([...statements]);
     const read = this.statements.map(declared);
     const keys = new Set<string>();
-    for (const { kind, qualified } of read) {
-      const key = `${kind} ${qualified}`;
+    for (const [index, statement] of read.entries()) {
+      const key = `${statement.kind} ${statement.qualified}`;
       if (keys.has(key))
         throw new Error(`A declaration names each object once: ${key}`);
       keys.add(key);
+      // A trigger comes after the table or the view that it is on, so apply
+      // makes them first.
+      if (
+        statement.kind === 'trigger' &&
+        !read
+          .slice(0, index)
+          .some(
+            (earlier) =>
+              (earlier.kind === 'table' || earlier.kind === 'view') &&
+              sameName(earlier.object, statement.table),
+          )
+      )
+        throw new Error(
+          `A trigger of a declaration is on a table or a view that an earlier statement makes: ${statement.statement}`,
+        );
     }
     this.#statements = read;
     this.#ledger = qualify({
@@ -217,14 +243,19 @@ WHEN NOT MATCHED THEN INSERT (name, kind, checksum) VALUES (d.name, d.kind, d.ch
         [`k${index}`, statement.kind],
         [`s${index}`, statement.object.schema],
         [`n${index}`, statement.object.name],
-        [`t${index}`, statement.kind === 'index' ? statement.table.name : ''],
+        [
+          `t${index}`,
+          statement.kind === 'index' || statement.kind === 'trigger'
+            ? statement.table.name
+            : '',
+        ],
         [`q${index}`, statement.qualified],
         [`y${index}`, TYPES[statement.kind]],
       ]),
     );
     const query = (ledger: boolean) =>
       session.query(
-        `${prefix}SELECT d.position, ${PRESENT} AS present, ${ledger ? 'l.checksum' : 'CAST(NULL AS char(64))'} AS recorded
+        `${prefix}SELECT d.position, ${PRESENT} AS present, ${DISABLED} AS disabled, ${ledger ? 'l.checksum' : 'CAST(NULL AS char(64))'} AS recorded
 FROM (VALUES ${values.join(', ')}) AS d (position, kind, [schema], name, [table], qualified, types)
 ${ledger ? `LEFT JOIN ${this.#ledger} AS l ON l.kind = d.kind AND l.name = d.qualified` : ''}
 ORDER BY d.position`,
@@ -240,7 +271,8 @@ ORDER BY d.position`,
   }
 
   // A declared schema has only its name, so it is missing or it fits. Each
-  // other object fits when it exists and its ledger row has its checksum.
+  // other object fits when it exists and its ledger row has its checksum, and
+  // a trigger when it is enabled too.
   #drifts(
     rows: readonly Record<string, unknown>[],
   ): ReadonlyMap<DeclaredStatement, ObjectDrift> {
@@ -251,7 +283,7 @@ ORDER BY d.position`,
       if (row.present !== 1) drifts.set(statement, 'missing');
       else if (
         statement.kind !== 'schema' &&
-        row.recorded !== statement.checksum
+        (row.recorded !== statement.checksum || row.disabled === 1)
       )
         drifts.set(statement, 'stale');
     }
@@ -287,6 +319,13 @@ type View = Module & {
   readonly schemaBound: boolean;
 };
 
+// The views that #dropBound drops.
+function droppedByBound(views: readonly View[]): CatalogName[] {
+  return views
+    .filter(({ schemaBound }) => schemaBound)
+    .map(({ object }) => object);
+}
+
 type Trigger = Module & {
   readonly object: CatalogName;
   readonly parent: CatalogName;
@@ -320,6 +359,10 @@ class Application {
   readonly #rows: Rows;
   readonly #queryOptions: SignalOption;
   readonly #made = new Set<DeclaredStatement>();
+  // The declared triggers that apply dropped with their table or their view.
+  // The run loop makes each at its own place, after the old table of a
+  // rebuild, which holds the trigger's name in the schema, is gone (#7060).
+  readonly #pending = new Set<DeclaredStatement>();
   readonly #temporary = randomBytes(6).toHex();
   #renamed = 0;
 
@@ -339,6 +382,10 @@ class Application {
 
   async run(): Promise<ReadonlySet<DeclaredStatement>> {
     for (const statement of this.#statements) {
+      if (this.#pending.has(statement)) {
+        await this.#make(statement);
+        continue;
+      }
       if (this.#made.has(statement)) continue;
       const drift = this.#drifts.get(statement);
       if (drift === 'missing') await this.#make(statement);
@@ -420,6 +467,9 @@ ORDER BY 1, 2, 3`,
       case 'procedure':
         await this.query(`DROP PROCEDURE ${name}`);
         break;
+      case 'trigger':
+        await this.query(`DROP TRIGGER ${name}`);
+        break;
       case 'schema':
         // A declared schema has only its name: it is missing or it fits.
         return;
@@ -469,6 +519,10 @@ WHERE k.referenced_object_id = OBJECT_ID(@table) AND k.parent_object_id <> k.ref
         ({ table }) => !group.some(({ object }) => sameName(table, object)),
       );
     await this.#dropBound(views);
+    this.#dropped([
+      ...droppedByBound(views),
+      ...group.map(({ object }) => object),
+    ]);
     for (const { table, name } of foreignKeys)
       await this.query(
         `ALTER TABLE ${qualify(table)} DROP CONSTRAINT ${quote(name)}`,
@@ -558,6 +612,7 @@ ORDER BY n.column_id`,
     const triggers = await this.#triggersOf(view.object);
     await this.#dropBound(views);
     await this.query(`DROP VIEW ${qualify(view.object)}`);
+    this.#dropped([...droppedByBound(views), view.object]);
     await this.#make(view);
     await this.#triggers(triggers);
     await this.#views(views);
@@ -569,6 +624,7 @@ ORDER BY n.column_id`,
   async #function(routine: DeclaredStatement): Promise<void> {
     const views = await this.#dependents(routine.object);
     await this.#dropBound(views);
+    this.#dropped(droppedByBound(views));
     await this.query(`DROP FUNCTION ${qualify(routine.object)}`);
     await this.#make(routine);
     await this.#views(views);
@@ -717,6 +773,20 @@ ORDER BY x.depth, s.name, v.name`,
     }));
   }
 
+  // The declared triggers on the relations that apply dropped or renamed
+  // away go with them; the run loop makes each one again.
+  #dropped(relations: readonly CatalogName[]): void {
+    for (const statement of this.#statements)
+      if (
+        statement.kind === 'trigger' &&
+        relations.some((relation) => sameName(relation, statement.table))
+      )
+        this.#pending.add(statement);
+  }
+
+  // The triggers on the object that the declaration does not declare: apply
+  // makes them again as they were. A declared trigger is made from its
+  // statement instead.
   async #triggersOf(object: CatalogName): Promise<Trigger[]> {
     const rows = await this.query(
       `SELECT s.name AS [schema], t.name, t.is_disabled AS disabled, m.definition,
@@ -729,12 +799,22 @@ WHERE t.parent_id = OBJECT_ID(@object)
 ORDER BY t.name`,
       { object: qualify(object) },
     );
-    return rows.map((row) => ({
-      object: catalogName(row),
-      parent: object,
-      disabled: row.disabled === true,
-      ...module(row),
-    }));
+    return rows.flatMap((row) => {
+      const trigger = catalogName(row);
+      return this.#statements.some(
+        (statement) =>
+          statement.kind === 'trigger' && sameName(statement.object, trigger),
+      )
+        ? []
+        : [
+            {
+              object: trigger,
+              parent: object,
+              disabled: row.disabled === true,
+              ...module(row),
+            },
+          ];
+    });
   }
 
   // Runs the text of a module of the catalog again, as its own batch and
@@ -780,6 +860,7 @@ EXEC sys.sp_executesql @definition;`,
       statement: statement.statement,
     });
     this.#made.add(statement);
+    this.#pending.delete(statement);
   }
 }
 

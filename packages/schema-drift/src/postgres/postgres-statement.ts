@@ -49,7 +49,23 @@ export type DeclaredComment = {
   readonly checksum: string;
 };
 
-export type DeclaredStatement = DeclaredObject | DeclaredComment;
+/** One element of a declaration that makes a trigger on a table or a view of the declaration, read. */
+export type DeclaredTrigger = {
+  readonly statement: string;
+  readonly kind: 'trigger';
+  /** The schema of its table, and its own name, which is unique only in its table. */
+  readonly object: CatalogName;
+  /** The table or the view of the trigger, from the head after ON. */
+  readonly table: CatalogName;
+  /** The function after EXECUTE FUNCTION or PROCEDURE, when the head names its schema. */
+  readonly function?: CatalogName;
+  /** The name of the report and the ledger: 'app.runs.runs_audited'. */
+  readonly qualified: string;
+  readonly checksum: string;
+};
+
+export type DeclaredStatement =
+  DeclaredObject | DeclaredTrigger | DeclaredComment;
 
 const OPERATOR = /[+\-*/<>=~!@#%^&|`?]/;
 const WORD_START = /[A-Za-z_\u0080-￿]/;
@@ -173,13 +189,14 @@ function checksum(found: readonly Token[]): string {
   return hash.digest('hex');
 }
 
-const KINDS = new Map<string, DeclaredObject['kind']>([
+const KINDS = new Map<string, DeclaredObject['kind'] | 'trigger'>([
   ['TABLE', 'table'],
   ['INDEX', 'index'],
   ['VIEW', 'view'],
   ['SEQUENCE', 'sequence'],
   ['FUNCTION', 'function'],
   ['PROCEDURE', 'procedure'],
+  ['TRIGGER', 'trigger'],
   ['SCHEMA', 'schema'],
 ]);
 
@@ -190,7 +207,7 @@ export function declared(statement: string): DeclaredStatement {
   let at = 0;
   const unreadable = (): never => {
     throw new Error(
-      `A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE or SCHEMA) and its name, or with COMMENT ON: ${statement}`,
+      `A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE, TRIGGER or SCHEMA) and its name, or with COMMENT ON: ${statement}`,
     );
   };
   const word = (offset = 0): string | undefined => {
@@ -258,8 +275,11 @@ export function declared(statement: string): DeclaredStatement {
       if (dot()) unreadableComment();
       on = { kind: 'column', object: { schema: first, name: second }, column };
     } else {
+      // COMMENT ON TRIGGER names its trigger with ON and its table, a grammar
+      // of its own, so a declaration does not describe a trigger.
       const kind = KINDS.get(targetKind ?? '');
-      if (kind === undefined || kind === 'schema') return unreadableComment();
+      if (kind === undefined || kind === 'schema' || kind === 'trigger')
+        return unreadableComment();
       on = { kind, object: qualifiedName() };
       if (
         (kind === 'function' || kind === 'procedure') &&
@@ -299,6 +319,48 @@ export function declared(statement: string): DeclaredStatement {
     };
   };
 
+  // CREATE TRIGGER <name> <timing and events> ON <schema>.<table> …: the
+  // trigger takes the schema of its table, and its name is unique only in
+  // that table. The table follows the first ON at depth 0: a column of
+  // UPDATE OF is never a bare ON, since ON is reserved.
+  const trigger = (sum: string): DeclaredTrigger => {
+    const name = identifier();
+    if (dot())
+      throw new Error(
+        `A trigger takes the schema of its table, so its name has none: ${statement}`,
+      );
+    let depth = 0;
+    while (depth > 0 || word() !== 'ON') {
+      const text = found[at]?.text;
+      if (text === undefined) return unreadable();
+      if (text === '(') depth += 1;
+      else if (text === ')') depth -= 1;
+      at += 1;
+    }
+    at += 1;
+    const table = qualifiedName();
+    let routine: CatalogName | undefined;
+    for (; at < found.length; at += 1)
+      if (
+        word() === 'EXECUTE' &&
+        ['FUNCTION', 'PROCEDURE'].includes(word(1) ?? '')
+      ) {
+        at += 2;
+        const first = identifier();
+        if (dot()) routine = { schema: first, name: identifier() };
+        break;
+      }
+    return {
+      statement,
+      kind: 'trigger',
+      object: { schema: table.schema, name },
+      table,
+      ...(routine === undefined ? {} : { function: routine }),
+      qualified: `${table.schema}.${table.name}.${name}`,
+      checksum: sum,
+    };
+  };
+
   const ifNotExists = (): void => {
     if (word() === 'IF' && word(1) === 'NOT' && word(2) === 'EXISTS')
       throw new Error(`A declaration does not use IF NOT EXISTS: ${statement}`);
@@ -308,11 +370,15 @@ export function declared(statement: string): DeclaredStatement {
   if (!take('CREATE')) unreadable();
   const orReplace = take('OR') ? take('REPLACE') || unreadable() : false;
   const unique = take('UNIQUE');
+  // A user's constraint trigger is a trigger too; Postgres refuses OR REPLACE
+  // for one.
+  const constraint = take('CONSTRAINT');
   const kind = KINDS.get(word() ?? '');
   if (kind === undefined) return unreadable();
   at += 1;
   if (unique && kind !== 'index') unreadable();
-  if (orReplace && !['view', 'function', 'procedure'].includes(kind))
+  if (constraint && (kind !== 'trigger' || orReplace)) unreadable();
+  if (orReplace && !['view', 'function', 'procedure', 'trigger'].includes(kind))
     unreadable();
   ifNotExists();
   const sum = checksum(found);
@@ -345,6 +411,7 @@ export function declared(statement: string): DeclaredStatement {
       checksum: sum,
     };
   }
+  if (kind === 'trigger') return trigger(sum);
   const object = qualifiedName();
   return {
     statement,

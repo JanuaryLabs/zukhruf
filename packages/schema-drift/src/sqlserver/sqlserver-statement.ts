@@ -11,13 +11,13 @@ type Token = {
 /** A name of the catalog: its schema and its own name, as the statement writes them. */
 export type CatalogName = { readonly schema: string; readonly name: string };
 
-type Kind = Exclude<ObjectKind, 'virtual table' | 'trigger' | 'comment'>;
+type Kind = Exclude<ObjectKind, 'virtual table' | 'comment'>;
 
 /** One element of a declaration, read: what it makes, and the checksum of its tokens. */
 export type DeclaredStatement =
   | {
       readonly statement: string;
-      readonly kind: Exclude<Kind, 'index' | 'table'>;
+      readonly kind: Exclude<Kind, 'index' | 'table' | 'trigger'>;
       readonly object: CatalogName;
       /** The qualified name of the report and the ledger: 'dbo.runs'. */
       readonly qualified: string;
@@ -41,6 +41,17 @@ export type DeclaredStatement =
       /** The qualified name of the report and the ledger: 'dbo.runs.runs_by_name'. */
       readonly qualified: string;
       /** The table of the index, from the head after ON. */
+      readonly table: CatalogName;
+      readonly checksum: string;
+    }
+  | {
+      readonly statement: string;
+      readonly kind: 'trigger';
+      /** The schema of its table, and its own name, which is unique in that schema. */
+      readonly object: CatalogName;
+      /** The qualified name of the report and the ledger: 'dbo.runs_audited'. */
+      readonly qualified: string;
+      /** The table or the view of the DML trigger, from the head after ON. */
       readonly table: CatalogName;
       readonly checksum: string;
     };
@@ -165,12 +176,18 @@ const KINDS = new Map<string, Kind>([
   ['FUNCTION', 'function'],
   ['PROCEDURE', 'procedure'],
   ['PROC', 'procedure'],
+  ['TRIGGER', 'trigger'],
   ['SCHEMA', 'schema'],
 ]);
 
-// The body of a function or a procedure runs to the end of its batch, so it
-// can hold statements of its own; each other kind is one statement.
-const MODULES: ReadonlySet<Kind> = new Set(['function', 'procedure']);
+// The body of a function, a procedure or a trigger runs to the end of its
+// batch, so it can hold statements of its own; each other kind is one
+// statement.
+const MODULES: ReadonlySet<Kind> = new Set([
+  'function',
+  'procedure',
+  'trigger',
+]);
 
 // Reads the kind and the qualified name from the head of a statement, and
 // refuses a head it cannot read (ADR 0011).
@@ -179,7 +196,7 @@ export function declared(statement: string): DeclaredStatement {
   let at = 0;
   const unreadable = (): never => {
     throw new Error(
-      `A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE or SCHEMA) and its name: ${statement}`,
+      `A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE, TRIGGER or SCHEMA) and its name: ${statement}`,
     );
   };
   const notExists = (): never => {
@@ -235,7 +252,7 @@ export function declared(statement: string): DeclaredStatement {
   if (kind === undefined) return unreadable();
   at += 1;
   if ((unique || clustering) && kind !== 'index') unreadable();
-  if (orAlter && !['view', 'function', 'procedure'].includes(kind))
+  if (orAlter && !['view', 'function', 'procedure', 'trigger'].includes(kind))
     unreadable();
   if (word() === 'IF' && word(1) === 'NOT' && word(2) === 'EXISTS') notExists();
   if (
@@ -275,6 +292,20 @@ export function declared(statement: string): DeclaredStatement {
   }
   const object = qualifiedName();
   const qualified = `${object.schema}.${object.name}`;
+  if (kind === 'trigger') {
+    // CREATE TRIGGER <schema>.<name> ON <schema>.<table or view>: a DML
+    // trigger, in the schema of its table (error 2108 otherwise). A DDL or
+    // a logon trigger, ON DATABASE or ON ALL SERVER, is not a schema object.
+    if (!take('ON')) unreadable();
+    if (word() === 'DATABASE' || word() === 'ALL')
+      throw new Error(
+        `A declared trigger is a DML trigger on a table or a view: ${statement}`,
+      );
+    const table = qualifiedName();
+    if (table.schema !== object.schema)
+      throw new Error(`A trigger is in the schema of its table: ${statement}`);
+    return { statement, kind, object, qualified, table, checksum: sum };
+  }
   if (kind === 'table') {
     // An index of the table, INDEX and its name, is one the table makes.
     const indexes: string[] = [];

@@ -2,6 +2,12 @@
 
 Superseded in part on 2026-12-02 (#2625) for the heads of Postgres. A Postgres element can also be `COMMENT ON <kind> <name> IS <text>`, which describes an object that an earlier statement makes ([ADR 0017](./0017-a-postgres-declaration-describes-its-objects-with-comment-statements-each-with-a-ledger-row-of-its-own.md)).
 
+Extended on 2026-12-03 (#7060, step a, session 793ccf57) with the trigger kind: a Postgres or SQL Server element can be the `CREATE TRIGGER` of a DML trigger on a table or a view that an earlier statement makes.
+
+- Postgres: `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER <name> … ON <schema>.<table> …`. The table follows the first `ON` at depth 0 (a column of `UPDATE OF` is never a bare `ON`, since `ON` is reserved). The name has no schema: the trigger takes its table's, and its name is unique only in that table, so its qualified name, the key of the report and the ledger, is `<schema>.<table>.<trigger>`. When the head names the function after `EXECUTE FUNCTION` or `EXECUTE PROCEDURE` with its schema, and the declaration declares that function, the function must come earlier. `CONSTRAINT` with `OR REPLACE` is refused, as Postgres refuses it. `COMMENT ON TRIGGER` stays refused: its grammar is `<name> ON <table>`.
+- SQL Server: `CREATE [OR ALTER] TRIGGER <schema>.<name> ON <schema>.<table or view> …`, in the schema of its table (error 2108 otherwise), with the qualified name `<schema>.<trigger>`. Its body runs to the end of its batch, as a function's does. `ON DATABASE` and `ON ALL SERVER` are refused: a DDL or a logon trigger is not a schema object, and sqlpackage keeps those apart too.
+- The checksum covers each token of the statement; a disabled trigger is stale (sqlpackage `IgnoreDmlTriggerState=False`). The README section "Declare a trigger" has the rules of `drift` and `apply`.
+
 > **Design accepted 2026-12-01.** Built on Postgres and SQL Server.
 
 Status: Accepted 2026-12-01 (backlog #2625).

@@ -309,7 +309,7 @@ test('the checksum of a statement: a space inside a number is drift, since a num
 });
 
 const UNREADABLE =
-  'A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE or SCHEMA) and its name, or with COMMENT ON: ';
+  'A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE, TRIGGER or SCHEMA) and its name, or with COMMENT ON: ';
 
 const UNREADABLE_COMMENT =
   'A comment of a declaration must be COMMENT ON, a kind (TABLE, VIEW, COLUMN, INDEX, SEQUENCE, FUNCTION, PROCEDURE or SCHEMA), its name with its schema, IS and a text: ';
@@ -394,7 +394,23 @@ void test.each(
     },
     {
       statement:
-        'CREATE TRIGGER t AFTER INSERT ON app.t FOR EACH ROW EXECUTE FUNCTION app.f()',
+        'CREATE TRIGGER app.t AFTER INSERT ON app.runs FOR EACH ROW EXECUTE FUNCTION app.f()',
+      message:
+        'A trigger takes the schema of its table, so its name has none: ',
+    },
+    {
+      statement:
+        'CREATE TRIGGER t AFTER INSERT ON runs FOR EACH ROW EXECUTE FUNCTION app.f()',
+      message: 'A declared object needs a schema in its name: ',
+    },
+    {
+      statement:
+        'CREATE TRIGGER t AFTER INSERT FOR EACH ROW EXECUTE FUNCTION app.f()',
+      message: UNREADABLE,
+    },
+    {
+      statement:
+        'CREATE OR REPLACE CONSTRAINT TRIGGER t AFTER INSERT ON app.runs FOR EACH ROW EXECUTE FUNCTION app.f()',
       message: UNREADABLE,
     },
     {
@@ -1513,4 +1529,315 @@ test('drift and check need only the query of the session: a session with no tran
 
   await table.check(reader);
   assert.equal((await table.drift(reader)).drift, 'fits');
+});
+
+// A table whose triggers write each event into app.audit: one for each row,
+// one for each statement over its transition table, a constraint trigger,
+// and one for each change of a column.
+const audited = [
+  'CREATE SCHEMA app',
+  'CREATE TABLE app.runs (id int PRIMARY KEY, name text NOT NULL)',
+  'CREATE TABLE app.audit (event text NOT NULL)',
+  "CREATE FUNCTION app.audit_row() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO app.audit VALUES (TG_ARGV[0] || ' ' || NEW.name); RETURN NEW; END $$",
+  "CREATE FUNCTION app.audit_rows() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO app.audit SELECT 'batch ' || count(*) FROM new_rows; RETURN NULL; END $$",
+  "CREATE TRIGGER runs_audited AFTER INSERT ON app.runs FOR EACH ROW EXECUTE FUNCTION app.audit_row('row')",
+  `CREATE TRIGGER runs_batched
+AFTER INSERT ON "app"."runs"
+REFERENCING NEW TABLE AS new_rows
+FOR EACH STATEMENT
+EXECUTE FUNCTION "app".audit_rows()`,
+  "CREATE CONSTRAINT TRIGGER runs_checked AFTER INSERT ON app.runs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION app.audit_row('deferred')",
+  "CREATE OR REPLACE TRIGGER runs_renamed AFTER UPDATE OF name ON app.runs FOR EACH ROW WHEN (OLD.name IS DISTINCT FROM NEW.name) EXECUTE FUNCTION app.audit_row('renamed')",
+] as const;
+
+async function audit(pool: Pool): Promise<unknown[]> {
+  return rows(pool, 'SELECT event FROM app.audit ORDER BY event');
+}
+
+test('a new database has none of the declared triggers, and apply makes each one with its ledger row, so check passes and each trigger fires', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const declaration = new PostgresDeclaration(audited, { ledgerSchema: 'app' });
+
+  const before = await declaration.drift(session(pool));
+  await declaration.apply(session(pool), { rows: 'replace' });
+  await declaration.check(session(pool));
+  await pool.query("INSERT INTO app.runs VALUES (1, 'a'), (2, 'b')");
+  await pool.query("UPDATE app.runs SET name = 'c' WHERE id = 2");
+
+  assert.deepEqual(before.objects.slice(5), [
+    { name: 'app.runs.runs_audited', kind: 'trigger', drift: 'missing' },
+    { name: 'app.runs.runs_batched', kind: 'trigger', drift: 'missing' },
+    { name: 'app.runs.runs_checked', kind: 'trigger', drift: 'missing' },
+    { name: 'app.runs.runs_renamed', kind: 'trigger', drift: 'missing' },
+  ]);
+  assert.deepEqual(
+    await rows(
+      pool,
+      "SELECT name, length(checksum) AS checksum FROM app.zukhruf_schema_drift WHERE kind = 'trigger' ORDER BY name",
+    ),
+    [
+      { name: 'app.runs.runs_audited', checksum: 64 },
+      { name: 'app.runs.runs_batched', checksum: 64 },
+      { name: 'app.runs.runs_checked', checksum: 64 },
+      { name: 'app.runs.runs_renamed', checksum: 64 },
+    ],
+  );
+  assert.deepEqual(await audit(pool), [
+    { event: 'batch 2' },
+    { event: 'deferred a' },
+    { event: 'deferred b' },
+    { event: 'renamed c' },
+    { event: 'row a' },
+    { event: 'row b' },
+  ]);
+});
+
+test('two declared triggers of one name on two tables are two objects: apply makes both, and each fits', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const declaration = new PostgresDeclaration([
+    ...audited.slice(0, 4),
+    'CREATE TABLE app.notes (id int PRIMARY KEY, name text NOT NULL)',
+    "CREATE TRIGGER audited AFTER INSERT ON app.runs FOR EACH ROW EXECUTE FUNCTION app.audit_row('run')",
+    "CREATE TRIGGER audited AFTER INSERT ON app.notes FOR EACH ROW EXECUTE FUNCTION app.audit_row('note')",
+  ]);
+
+  await declaration.apply(session(pool), { rows: 'replace' });
+  await pool.query(
+    "INSERT INTO app.runs VALUES (1, 'a'); INSERT INTO app.notes VALUES (1, 'b')",
+  );
+
+  assert.deepEqual(await declaration.drift(session(pool)), {
+    drift: 'fits',
+    objects: [],
+  });
+  assert.deepEqual(await audit(pool), [
+    { event: 'note b' },
+    { event: 'run a' },
+  ]);
+});
+
+test('a declared trigger whose name only another table holds is missing', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const declaration = new PostgresDeclaration([
+    ...audited.slice(0, 4),
+    'CREATE TABLE app.notes (id int PRIMARY KEY, name text NOT NULL)',
+    "CREATE TRIGGER audited AFTER INSERT ON app.notes FOR EACH ROW EXECUTE FUNCTION app.audit_row('note')",
+  ]);
+  await declaration.apply(session(pool), { rows: 'replace' });
+  await pool.query(`DROP TRIGGER audited ON app.notes;
+    CREATE TRIGGER audited AFTER INSERT ON app.runs FOR EACH ROW EXECUTE FUNCTION app.audit_row('run')`);
+
+  assert.deepEqual(await declaration.drift(session(pool)), {
+    drift: 'stale',
+    objects: [{ name: 'app.notes.audited', kind: 'trigger', drift: 'missing' }],
+  });
+});
+
+void test.each(
+  [
+    {
+      refused: 'a trigger before the table it is on',
+      statements: [
+        'CREATE SCHEMA app',
+        'CREATE FUNCTION app.f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$',
+        'CREATE TRIGGER t AFTER INSERT ON app.runs FOR EACH ROW EXECUTE FUNCTION app.f()',
+        'CREATE TABLE app.runs (id int)',
+      ],
+      message:
+        'A trigger of a declaration is on a table or a view that an earlier statement makes: CREATE TRIGGER t AFTER INSERT ON app.runs FOR EACH ROW EXECUTE FUNCTION app.f()',
+    },
+    {
+      refused: 'a trigger on a table that the declaration does not make',
+      statements: [
+        'CREATE FUNCTION app.f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$',
+        'CREATE TRIGGER t AFTER INSERT ON app.runs FOR EACH ROW EXECUTE FUNCTION app.f()',
+      ],
+      message:
+        'A trigger of a declaration is on a table or a view that an earlier statement makes: CREATE TRIGGER t AFTER INSERT ON app.runs FOR EACH ROW EXECUTE FUNCTION app.f()',
+    },
+    {
+      refused: 'a trigger before the declared function it executes',
+      statements: [
+        'CREATE TABLE app.runs (id int)',
+        'CREATE TRIGGER t AFTER INSERT ON app.runs FOR EACH ROW EXECUTE FUNCTION "app"."f"()',
+        'CREATE FUNCTION app.f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$',
+      ],
+      message:
+        'A trigger of a declaration executes a declared function that an earlier statement makes: CREATE TRIGGER t AFTER INSERT ON app.runs FOR EACH ROW EXECUTE FUNCTION "app"."f"()',
+    },
+  ] as const,
+  ({ refused, statements, message }) =>
+    test(`the constructor refuses ${refused}`, () => {
+      assert.throws(() => new PostgresDeclaration(statements), { message });
+    }),
+);
+
+test('a changed trigger statement makes only the trigger stale, and apply replaces it, so the new trigger fires', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await new PostgresDeclaration(audited).apply(session(pool), {
+    rows: 'replace',
+  });
+  const changed = new PostgresDeclaration(
+    audited.map((statement) => statement.replace("('row')", "('each')")),
+  );
+
+  const report = await changed.drift(session(pool));
+  await changed.apply(session(pool), { rows: 'keep' });
+  await pool.query("INSERT INTO app.runs VALUES (1, 'a')");
+
+  assert.deepEqual(report, {
+    drift: 'stale',
+    objects: [
+      { name: 'app.runs.runs_audited', kind: 'trigger', drift: 'stale' },
+    ],
+  });
+  assert.equal((await changed.drift(session(pool))).drift, 'fits');
+  assert.deepEqual(await audit(pool), [
+    { event: 'batch 1' },
+    { event: 'deferred a' },
+    { event: 'each a' },
+  ]);
+});
+
+test('a declared trigger that a person drops by hand is missing, one that a person disables is stale, and apply makes each fire again', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const declaration = new PostgresDeclaration(audited);
+  await declaration.apply(session(pool), { rows: 'replace' });
+  await pool.query(`DROP TRIGGER runs_batched ON app.runs;
+    ALTER TABLE app.runs DISABLE TRIGGER runs_audited`);
+
+  const report = await declaration.drift(session(pool));
+  await declaration.apply(session(pool), { rows: 'keep' });
+  await pool.query("INSERT INTO app.runs VALUES (1, 'a')");
+
+  assert.deepEqual(report, {
+    drift: 'stale',
+    objects: [
+      { name: 'app.runs.runs_audited', kind: 'trigger', drift: 'stale' },
+      { name: 'app.runs.runs_batched', kind: 'trigger', drift: 'missing' },
+    ],
+  });
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.deepEqual(await audit(pool), [
+    { event: 'batch 1' },
+    { event: 'deferred a' },
+    { event: 'row a' },
+  ]);
+});
+
+void test.each(['keep', 'replace'] as const, (rowsOption) =>
+  test(`a stale table that apply with rows ${rowsOption} makes again gets its declared triggers again, which do not fire for the rows that apply copies`, async () => {
+    await using db = await database();
+    const pool = db.pool();
+    await new PostgresDeclaration(audited).apply(session(pool), {
+      rows: 'replace',
+    });
+    // The deferred trigger fires when the INSERT commits, before the DELETE.
+    await pool.query("INSERT INTO app.runs VALUES (1, 'a')");
+    await pool.query('DELETE FROM app.audit');
+    const declaration = new PostgresDeclaration(
+      audited.map((statement) =>
+        statement.replace(
+          'name text NOT NULL)',
+          'name text NOT NULL, status text)',
+        ),
+      ),
+    );
+
+    await declaration.apply(session(pool), { rows: rowsOption });
+    const copied = await audit(pool);
+    await pool.query("INSERT INTO app.runs VALUES (2, 'b')");
+
+    assert.deepEqual(copied, []);
+    assert.deepEqual(await rows(pool, 'SELECT id FROM app.runs ORDER BY id'), [
+      ...(rowsOption === 'keep' ? [{ id: 1 }] : []),
+      { id: 2 },
+    ]);
+    assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+    assert.deepEqual(await audit(pool), [
+      { event: 'batch 1' },
+      { event: 'deferred b' },
+      { event: 'row b' },
+    ]);
+  }),
+);
+
+test('a stale function that a declared trigger and an undeclared trigger execute is replaced, and both triggers execute the new function', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await new PostgresDeclaration(audited).apply(session(pool), {
+    rows: 'replace',
+  });
+  await pool.query(`CREATE TABLE app.notes (id int PRIMARY KEY, name text NOT NULL);
+    CREATE TRIGGER notes_audited AFTER INSERT ON app.notes FOR EACH ROW EXECUTE FUNCTION app.audit_row('note')`);
+  const declaration = new PostgresDeclaration(
+    audited.map((statement) =>
+      statement.replace("TG_ARGV[0] || ' '", "'new ' || TG_ARGV[0] || ' '"),
+    ),
+  );
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+  await pool.query(
+    "INSERT INTO app.runs VALUES (1, 'a'); INSERT INTO app.notes VALUES (1, 'b')",
+  );
+
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.deepEqual(await audit(pool), [
+    { event: 'batch 1' },
+    { event: 'new deferred a' },
+    { event: 'new note b' },
+    { event: 'new row a' },
+  ]);
+});
+
+test('apply makes a trigger that a stale table drops at its own place in the declaration, after a function that it executes and that is missing', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await new PostgresDeclaration(audited.slice(0, 6)).apply(session(pool), {
+    rows: 'replace',
+  });
+  const declaration = new PostgresDeclaration([
+    'CREATE SCHEMA app',
+    'CREATE TABLE app.runs (id int PRIMARY KEY, name text NOT NULL, status text)',
+    'CREATE TABLE app.audit (event text NOT NULL)',
+    "CREATE FUNCTION app.audit_named() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO app.audit VALUES ('named ' || NEW.name); RETURN NEW; END $$",
+    'CREATE TRIGGER runs_audited AFTER INSERT ON app.runs FOR EACH ROW EXECUTE FUNCTION app.audit_named()',
+  ]);
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+  await pool.query("INSERT INTO app.runs VALUES (1, 'a')");
+
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.deepEqual(await audit(pool), [{ event: 'named a' }]);
+});
+
+test('a declared INSTEAD OF trigger on a stale view is made again after apply replaces the view', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const view = (columns: string) => [
+    'CREATE SCHEMA app',
+    'CREATE TABLE app.runs (id int PRIMARY KEY, name text NOT NULL)',
+    'CREATE FUNCTION app.insert_run() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO app.runs VALUES (NEW.id, NEW.name); RETURN NEW; END $$',
+    `CREATE VIEW app.run_names AS SELECT DISTINCT ${columns} FROM app.runs`,
+    'CREATE TRIGGER run_names_insert INSTEAD OF INSERT ON app.run_names FOR EACH ROW EXECUTE FUNCTION app.insert_run()',
+  ];
+  await new PostgresDeclaration(view('id, name')).apply(session(pool), {
+    rows: 'replace',
+  });
+  const declaration = new PostgresDeclaration(
+    view('id, name, upper(name) AS loud'),
+  );
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+  await pool.query("INSERT INTO app.run_names (id, name) VALUES (1, 'a')");
+
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.deepEqual(await rows(pool, 'SELECT loud FROM app.run_names'), [
+    { loud: 'A' },
+  ]);
 });
