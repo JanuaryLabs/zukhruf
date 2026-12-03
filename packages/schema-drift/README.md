@@ -435,7 +435,7 @@ Apply the declaration.
 
 - The qualified name of an index has its table: `_warehouse.extraction_coverage.extraction_coverage_target`. SQL Server keeps an index name unique only in its table.
 - The catalog compares names by the collation of the database, as SQL Server does.
-- `apply` runs each declared statement through `sp_executesql`, so `CREATE VIEW`, `CREATE FUNCTION`, `CREATE PROCEDURE` and `CREATE SCHEMA` each run as the only statement of their batch. The body of a function or a procedure can hold statements of its own, with `;` between them. Each other kind is one statement.
+- `apply` runs each declared statement through `sp_executesql`, so `CREATE VIEW`, `CREATE FUNCTION`, `CREATE PROCEDURE`, `CREATE TRIGGER` and `CREATE SCHEMA` each run as the only statement of their batch. The body of a function, a procedure or a trigger can hold statements of its own, with `;` between them. Each other kind is one statement.
 - The constructor refuses a `GO` on its own line, as two statements, and a statement that starts with `IF`, such as `IF OBJECT_ID(…) IS NULL CREATE TABLE …`, as `IF NOT EXISTS`: the guard hides a stale object behind its name.
 - `apply` starts each batch of its transaction with `SET XACT_ABORT ON`. A `SET` inside `sp_executesql` ends with it, and drivers such as mssql send each query with parameters through `sp_executesql`. Thus an error rolls the whole transaction back in the server. A session must then not roll back again: mssql refuses a second rollback with `EABORT` and hides the error of the database. The example listens for the `rollback` event of the transaction.
 - Inside the lock, `apply` reads the ledger with `XACT_ABORT` off: under it, error 208 of a missing ledger would end the transaction and its lock.
