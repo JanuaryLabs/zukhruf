@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { readJson, updateJson, writeJson } from '@nx/devkit';
+
+import { generatorTree } from '../../testing/generator-tree.ts';
+import libraryGenerator from './generator.ts';
+
+const options = {
+  importPath: '@acme/signals',
+  visibility: 'public',
+  description: 'Signals of a session.',
+} as const;
+
+test('a public Node library with the source condition first in its export map', async () => {
+  const tree = generatorTree();
+  updateJson(tree, 'package.json', (json) => ({ ...json, license: 'MIT' }));
+
+  await libraryGenerator(tree, { ...options, tags: 'layer:island, std:tool' });
+
+  assert.deepEqual(readJson(tree, 'packages/signals/package.json'), {
+    name: '@acme/signals',
+    version: '0.1.0',
+    description: 'Signals of a session.',
+    license: 'MIT',
+    type: 'module',
+    exports: {
+      './package.json': './package.json',
+      '.': {
+        '@acme/source': './src/index.ts',
+        types: './dist/index.d.ts',
+        import: './dist/index.js',
+        default: './dist/index.js',
+      },
+    },
+    files: ['dist', '!dist/spec/**', '!**/*.tsbuildinfo', '!**/*.test.*'],
+    publishConfig: { access: 'public' },
+  });
+  assert.equal(
+    Object.keys(
+      readJson(tree, 'packages/signals/package.json').exports['.'],
+    )[0],
+    '@acme/source',
+  );
+  assert.deepEqual(readJson(tree, 'packages/signals/project.json'), {
+    name: 'signals',
+    $schema: '../../node_modules/nx/schemas/project-schema.json',
+    sourceRoot: 'packages/signals/src',
+    projectType: 'library',
+    tags: ['layer:island', 'std:tool'],
+  });
+  assert.equal(
+    tree.read('packages/signals/src/index.ts', 'utf-8'),
+    'export {};\n',
+  );
+  assert.ok(
+    readJson(tree, 'tsconfig.json').references.some(
+      (reference: { path: string }) => reference.path === './packages/signals',
+    ),
+  );
+});
+
+test('on the bundler base of init, the library tsconfig resolves and emits as Node does', async () => {
+  const tree = generatorTree();
+
+  await libraryGenerator(tree, options);
+
+  assert.equal(
+    readJson(tree, 'tsconfig.base.json').compilerOptions.moduleResolution,
+    'Bundler',
+  );
+  assert.deepEqual(
+    readJson(tree, 'packages/signals/tsconfig.lib.json').compilerOptions,
+    {
+      module: 'NodeNext',
+      moduleResolution: 'NodeNext',
+      emitDeclarationOnly: false,
+      rewriteRelativeImportExtensions: true,
+      importHelpers: false,
+      types: ['node'],
+      rootDir: 'src',
+      outDir: 'dist',
+      tsBuildInfoFile: 'dist/tsconfig.lib.tsbuildinfo',
+    },
+  );
+  const spec = readJson(tree, 'packages/signals/tsconfig.spec.json');
+  assert.equal(spec.compilerOptions.module, 'NodeNext');
+  assert.equal(spec.compilerOptions.emitDeclarationOnly, true);
+  assert.equal(spec.compilerOptions.rewriteRelativeImportExtensions, false);
+  assert.deepEqual(spec.references, [{ path: './tsconfig.lib.json' }]);
+});
+
+test('on a NodeNext base, as in zukhruf and elt, the library tsconfig adds no compiler option', async () => {
+  const tree = generatorTree();
+  writeJson(tree, 'tsconfig.base.json', {
+    compilerOptions: {
+      module: 'NodeNext',
+      rewriteRelativeImportExtensions: true,
+      types: ['node'],
+    },
+  });
+
+  await libraryGenerator(tree, options);
+
+  assert.deepEqual(
+    readJson(tree, 'packages/signals/tsconfig.lib.json').compilerOptions,
+    {
+      rootDir: 'src',
+      outDir: 'dist',
+      tsBuildInfoFile: 'dist/tsconfig.lib.tsbuildinfo',
+    },
+  );
+});
+
+test('a private library is private and has no publishConfig', async () => {
+  const tree = generatorTree();
+
+  await libraryGenerator(tree, { ...options, visibility: 'private' });
+
+  const manifest = readJson(tree, 'packages/signals/package.json');
+  assert.equal(manifest.private, true);
+  assert.equal(manifest.publishConfig, undefined);
+});
+
+test('the folder of a package on paper keeps its README and its source', async () => {
+  const tree = generatorTree();
+  tree.write('packages/signals/README.md', '# On paper\n');
+  tree.write('packages/signals/src/index.ts', "export const a = 'a';\n");
+
+  await libraryGenerator(tree, options);
+
+  assert.equal(
+    tree.read('packages/signals/README.md', 'utf-8'),
+    '# On paper\n',
+  );
+  assert.equal(
+    tree.read('packages/signals/src/index.ts', 'utf-8'),
+    "export const a = 'a';\n",
+  );
+});
+
+test('a second run keeps the package as it is', async () => {
+  const tree = generatorTree();
+  await libraryGenerator(tree, options);
+  updateJson(tree, 'packages/signals/package.json', (json) => ({
+    ...json,
+    version: '0.8.0',
+  }));
+
+  await libraryGenerator(tree, options);
+
+  assert.equal(
+    readJson(tree, 'packages/signals/package.json').version,
+    '0.8.0',
+  );
+  assert.equal(
+    readJson(tree, 'tsconfig.json').references.filter(
+      (reference: { path: string }) => reference.path === './packages/signals',
+    ).length,
+    1,
+  );
+});
+
+test('a package name outside the workspace scope stops the generator', async () => {
+  const tree = generatorTree();
+
+  await assert.rejects(
+    libraryGenerator(tree, { ...options, importPath: '@other/signals' }),
+    /is not in the workspace scope @acme/,
+  );
+  assert.equal(tree.exists('packages/signals/package.json'), false);
+});
+
+test('a folder that holds another package stops the generator', async () => {
+  const tree = generatorTree();
+  writeJson(tree, 'packages/signals/package.json', { name: '@acme/other' });
+
+  await assert.rejects(
+    libraryGenerator(tree, options),
+    /packages\/signals already belongs to @acme\/other/,
+  );
+});

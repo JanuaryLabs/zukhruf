@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "ZukhrufNxLibrary",
+  "title": "Add a Node library package",
+  "type": "object",
+  "properties": {
+    "importPath": {
+      "type": "string",
+      "description": "The package name, in the workspace scope, for example @acme/signals.",
+      "$default": { "$source": "argv", "index": 0 },
+      "x-prompt": "What package name do consumers import?"
+    },
+    "visibility": {
+      "type": "string",
+      "enum": ["public", "private"],
+      "description": "public publishes the package to npm; private keeps it out of every release.",
+      "x-prompt": "Is the package public on npm or private?"
+    },
+    "description": {
+      "type": "string",
+      "description": "One sentence for the package.json description."
+    },
+    "directory": {
+      "type": "string",
+      "description": "The package folder. Defaults to packages/<name without the scope>.",
+      "alias": "dir"
+    },
+    "tags": {
+      "type": "string",
+      "description": "Nx project tags, separated by commas, for example layer:island,std:tool."
+    }
+  },
+  "required": ["importPath", "visibility", "description"],
+  "additionalProperties": false
+}

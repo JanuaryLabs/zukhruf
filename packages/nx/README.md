@@ -6,16 +6,16 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 
 ## Areas
 
-| Area             | Import path                | Status                                                                                                                                               |
-| ---------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| format           | `@zukhruf/nx/format`       | This README                                                                                                                                          |
-| test             | `@zukhruf/nx/test`         | This README                                                                                                                                          |
-| lint             | `@zukhruf/nx/lint`         | This README                                                                                                                                          |
-| portless         | `@zukhruf/nx/portless`     | Candidate (#3336): 14 projects in 3 repos                                                                                                            |
-| opentofu, prisma | `@zukhruf/nx/<area>`       | This README (#3339)                                                                                                                                  |
-| generators       | `@zukhruf/nx:<name>`       | This README: `preset` and `init` (#3337); `node-app`, `react-app`, `pair`, `ui-package` (#3338); `dokploy` (#4603); `prisma` (#4604); `auth` (#4719) |
-| migrations       | `nx migrate`               | This README (#4818)                                                                                                                                  |
-| release          | `@zukhruf/nx/release.json` | This README (#4677)                                                                                                                                  |
+| Area             | Import path                | Status                                                                                                                                                                  |
+| ---------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| format           | `@zukhruf/nx/format`       | This README                                                                                                                                                             |
+| test             | `@zukhruf/nx/test`         | This README                                                                                                                                                             |
+| lint             | `@zukhruf/nx/lint`         | This README                                                                                                                                                             |
+| portless         | `@zukhruf/nx/portless`     | Candidate (#3336): 14 projects in 3 repos                                                                                                                               |
+| opentofu, prisma | `@zukhruf/nx/<area>`       | This README (#3339)                                                                                                                                                     |
+| generators       | `@zukhruf/nx:<name>`       | This README: `preset` and `init` (#3337); `node-app`, `react-app`, `pair`, `ui-package` (#3338); `library` (#7184); `dokploy` (#4603); `prisma` (#4604); `auth` (#4719) |
+| migrations       | `nx migrate`               | This README (#4818)                                                                                                                                                     |
+| release          | `@zukhruf/nx/release.json` | This README (#4677)                                                                                                                                                     |
 
 The lint rules stay in `@zukhruf/eslint`. The `lint` area gives only the inputs of the `lint` target (#3335).
 
@@ -1167,7 +1167,7 @@ The `Tree` keeps a file mode, but it has no links:
 ### What the generators do not do
 
 - **They do not write CI, deploy or infra files.** The `dokploy` generator writes them (#4603).
-- **They do not write a NodeNext base.** The base is the one for bundled apps. zukhruf and elt run code from source with NodeNext, and they do not use the generators.
+- **They do not write a NodeNext base.** The base is the one for bundled apps. A Node library gets what Node needs in its own tsconfig from the `library` generator ([ADR 0028](./docs/adr/0028-the-library-generator-writes-a-node-package-whose-own-tsconfig-adds-what-node-needs.md)), as `@nx/js` does; the base stays as it is.
 - **They do not change an ESLint config that is already there.** factory splices the configs of `@zukhruf/eslint` into an existing `eslint.config.mjs`. No consumer needs that now: the generator writes the file in a new repo, and factory and whatisgoingon already have their config.
 - **They do not commit.** create-nx-workspace commits only in a new folder. In an existing repo, you make the first commit.
 - **They do not delete a file or a folder** that the standard does not own. Only `preset` deletes, and only what `nx new` and `nx g` wrote a moment before: keys of `package.json`, `apps/.gitkeep` and `libs/.gitkeep`.
@@ -1240,6 +1240,14 @@ curl -s http://localhost:3000/api/healthz   # {"status":"ok","sha":"<git rev-par
 npx nx g @zukhruf/nx:ui-package packages/ui --importPath @acme/ui
 ```
 
+### Add a Node library
+
+```sh
+npx nx g @zukhruf/nx:library @acme/signals --visibility=public --description="Signals of a session."
+```
+
+It writes `packages/signals` in the shape of zukhruf's packages, and keeps a `README.md` or `src/index.ts` that is already there, so a package whose API was put on paper first keeps its paper ([ADR 0028](./docs/adr/0028-the-library-generator-writes-a-node-package-whose-own-tsconfig-adds-what-node-needs.md)).
+
 ### Signature of the app generators
 
 ```ts
@@ -1265,6 +1273,15 @@ interface UiPackageOptions {
   directory: string; // under packages/, for example packages/ui
   importPath: string; // a scoped package name, for example @acme/ui
 }
+
+// @zukhruf/nx:library
+interface LibraryOptions {
+  importPath: string; // a package name in the workspace scope, for example @acme/signals
+  visibility: 'public' | 'private'; // public: publishConfig.access public; private: "private": true
+  description: string; // the package.json description
+  directory?: string; // packages/<name without the scope>
+  tags?: string; // Nx project tags, separated by commas
+}
 ```
 
 Each schema sets `additionalProperties: false`. The project name is the package name: `@<scope>/<last segment of directory>`, for example `@acme/backend`.
@@ -1277,6 +1294,7 @@ Each schema sets `additionalProperties: false`. The project name is the package 
 | `react-app`  | `index.html`, `src/main.tsx` (React Router 8 in data mode), `src/app/app.tsx` and its test, `src/styles.css` (Tailwind with the sync markers), `vite.config.ts` (the React Compiler, Tailwind, brotli and gzip, the portless and `/api` dev proxy, dev-server `allowedHosts` for `.localhost` and `.trycloudflare.com` (ADR 0010 decision 11), the `test` block), `tsconfig.app.json` writing to `out-tsc`, `tsconfig.spec.json`, `eslint.config.mjs` with `@zukhruf/eslint/react`, `react-router` and `tailwind`                                                                                                                                                                                                                                                                                                                                              | `@nx/react`, `@nx/vite`, `@nx/vitest` with `testMode: "run"`, Vite, Vitest, Testing Library, happy-dom, Tailwind, the 4 React lint plugins; `prettier-plugin-tailwindcss` in `.prettierrc`; the Tailwind sync generator in `sync` and in `build`, `dev`, `serve`; `generators["@nx/react"]`; the `test` default as it was |
 | `pair`       | in the web: `src/api.ts` and the client, `zod` and `fast-content-type-parse` in its manifest; in the api: `src/routes/ui.route.ts`, its mount in `app.ts` when `UI_ROOT` is set (the process exits at startup when `<UI_ROOT>/index.html` is missing), `UI_ROOT` (optional) in `env.ts`, and the Dockerfile again with the web build and `UI_ROOT=/app/<web>/dist`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | —                                                                                                                                                                                                                                                                                                                         |
 | `ui-package` | `package.json` with the `development` export of `src/index.ts`, `src/package-name.tsx` (a `PackageName` component), `vite.config.ts` (a library with `vite-plugin-dts`), the tsconfigs, `eslint.config.mjs` with `@zukhruf/eslint/react` and `tailwind`, `tests/public-api.test.mjs`, `tests/package-name.test.mjs` (renders `PackageName` in happy-dom under `node:test`; `@happy-dom/global-registrator` and `react-dom` in its `devDependencies`)                                                                                                                                                                                                                                                                                                                                                                                                           | the React root packages; `fsevents: false` in `allowScripts`                                                                                                                                                                                                                                                              |
+| `library`    | `package.json` (`type: module`; the export map with `@<scope>/source` → `./src/index.ts` first, then `types`, `import` and `default` in `dist`; `files`; the root `license`; `publishConfig.access: public` or `"private": true`), `project.json` (`projectType: library`, the tags), `tsconfig.json`, `tsconfig.lib.json` (`src` → `dist`, and on a base that is not already so: `module` and `moduleResolution` `NodeNext`, `emitDeclarationOnly: false`, `rewriteRelativeImportExtensions`, `importHelpers: false`, `types: ["node"]`), `tsconfig.spec.json`, `src/index.ts` when missing; the reference in the root `tsconfig.json`                                                                                                                                                                                                                        | none                                                                                                                                                                                                                                                                                                                      |
 
 The targets of a project are in the `nx` key of its `package.json`: the generators pass `useProjectJson: false` to Nx, and Nx 24 always registers its inference plugins, so the targets come from those plugins. `format`, `lint`, `test` (node) and `typecheck` come from the inference plugins; `node-app` writes `build` (one ESM esbuild bundle, each npm package external, with a `require` banner), `serve` (with `NODE_ENV=production`), `portless` (`<app>.<scope>`), `docker:build` and `docker:run`, and keeps `prune-lockfile` of `@nx/node`. `react-app` writes `portless`, `dev` and `serve` with `NODE_ENV=development` (Vite turns React Fast Refresh off under production), and the `test` target of the project (`NODE_ENV=test`, because production React has no `act()`; its `dependsOn` is the rule of `init`, ADR 0019).
 

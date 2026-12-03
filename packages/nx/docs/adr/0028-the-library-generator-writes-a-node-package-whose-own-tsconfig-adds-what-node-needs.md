@@ -1,0 +1,24 @@
+# The library generator writes a Node package whose own tsconfig adds what Node needs
+
+Status: Accepted 2026-12-04 by the owner (backlog #7184; #7094 closed by it).
+
+## Context
+
+The generators wrote apps (`node-app`, `react-app`), a UI package (`ui-package`) and a db package (`prisma`), but no Node library. On 2026-12-04, 83 library packages in zukhruf (40), elt (13), deepagents (12) and sdk-it (18) had each been made by copying a sibling by hand. neveragain, a repo of libraries only that the preset started on 2026-12-03, had no sibling to copy, and its rule is to fix a gap of the root files in this package, never by hand.
+
+`init` writes the base for bundled apps: `module: ESNext`, `moduleResolution: Bundler`, `emitDeclarationOnly`, `importHelpers`. A library is run by Node from its `dist`, so tsc must emit its JavaScript, resolve as Node does, and rewrite each `.ts` import to `.js`. zukhruf and elt put that in their base (`module: NodeNext`, `rewriteRelativeImportExtensions`, `types: ["node"]`). #7094 proposed an `init` option for such a base.
+
+`@nx/js` 24 solves the same need in each project: its `init` takes a `platform` (`node` gives a `nodenext` base, else `bundler`), and its `library` generator writes `moduleResolution: nodenext` into the library's own `tsconfig.lib.json`, with only the options that differ from the root base (`@nx/js` `library.js` `getCompilerOptions`, `getNeededCompilerOptionOverrides`).
+
+## Decision
+
+- `@zukhruf/nx:library` writes a Node library in the shape of zukhruf's newest packages (`@zukhruf/chaos`): `package.json` with `type: module`, an export map whose first condition is the workspace's source condition (`@<scope>/source`, the root package name), `files`, the root `license`, and `publishConfig.access: public` or `"private": true` from the required `visibility`; `project.json` with `projectType: library` and the given tags; `tsconfig.json`, `tsconfig.lib.json` (`src` → `dist`), `tsconfig.spec.json`; `src/index.ts` when missing; the reference in the root `tsconfig.json`.
+- The library's own tsconfigs add `module` and `moduleResolution` `NodeNext`, `emitDeclarationOnly: false`, `rewriteRelativeImportExtensions: true`, `importHelpers: false` and `types: ["node"]`, each only when the base does not already have it. On zukhruf's or elt's base they add nothing. The base of `init` stays as it is, so one repo can hold bundled apps and Node libraries.
+- It runs `init` first, and a second run keeps the package as it is. It keeps a `README.md` and a `src/index.ts` that are already in the folder, so a package whose API was put on paper first (lib-creator step 3) keeps its paper.
+- The package name must be in the workspace scope, and `visibility` and `description` have no default.
+
+## Considered options
+
+- **An `init` option for a NodeNext base (#7094).** Rejected: the whole repo would pick bundled or Node once, and a repo with both would need a second base. `@nx/js` keeps the choice in each library.
+- **Call `@nx/js:library` and reshape its output, as `ui-package` does with `@nx/react`.** Rejected: its output differs from zukhruf's shape in most files (a `README.md`, a sample function and test, its own tsconfig keys, `useProjectJson`), so the generator would delete more than it keeps.
+- **`importHelpers` left as the base has it.** Rejected: with JavaScript emitted, a helper import needs `tslib` in the package's dependencies, which the generator does not add.

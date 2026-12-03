@@ -30,6 +30,11 @@
       "schema": "./src/generators/ui-package/schema.json",
       "description": "Add a buildable React package with a Vite library build, types and a development export condition."
     },
+    "library": {
+      "implementation": "./dist/generators/library/generator.js",
+      "schema": "./src/generators/library/schema.json",
+      "description": "Add a Node library package: tsc builds src to dist, the export map lists the workspace's source condition first, and the package's own tsconfig adds what Node needs on top of the base."
+    },
     "prisma": {
       "implementation": "./dist/generators/prisma/generator.js",
       "schema": "./src/generators/prisma/schema.json",
