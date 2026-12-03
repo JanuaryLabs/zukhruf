@@ -413,7 +413,7 @@ Output:
 
 ## Combine searches
 
-`FusionRetriever` takes its retrievers by name, each with its weight: `retrievers: { [name]: { retriever, weight? } }`, as the `retrievers` of Elasticsearch's rrf and linear retrievers. It asks each retriever for `rankWindowSize` passages, fuses the lists on `Passage.id`, in the order of the names, and gives the best `topK`, each with its fused score ([ADR 0020](./docs/adr/0020-a-fusion-is-a-rank-fusion-or-a-score-fusion-over-ids-with-a-normalizer-for-each-list-and-a-combination.md), [ADR 0014](./docs/adr/0014-a-retrieve-call-answers-with-the-retrievers-that-answered-and-names-those-that-were-unavailable.md)). The fusion gets one input for each retriever, with its name and its weight. A weight is 1 when absent. A weight is a finite number of 0 or more, and at least one weight is above 0, as Haystack, Elasticsearch and LangChain require; else the `FusionRetriever` throws a `RangeError` that names the retriever when it is made ([ADR 0007](./docs/adr/0007-reciprocal-rank-fusion-is-the-default-fusion-with-k-60-and-ranks-from-1.md), the amendment of 2026-11-25). A weight of 0 gives its retriever no part in a score. A retriever that did not answer gives the fusion an empty list. A record of no retriever and a name that holds `:` do not compile; a record typed by `string` gets a `RangeError` for them at construction. `rankWindowSize` is the `topK` of the call when absent, and a `rankWindowSize` smaller than that `topK` is a `RangeError`. This program uses `keywords` of "Search by keywords".
+`FusionRetriever` takes its retrievers by name, each with its weight: `retrievers: { [name]: { retriever, weight? } }`, as the `retrievers` of Elasticsearch's rrf and linear retrievers. It asks each retriever for `rankWindowSize` passages, fuses the lists on `Passage.id`, or on the group when every retriever groups ([Fuse grouped searches](#fuse-grouped-searches)), in the order of the names, and gives the best `topK`, each with its fused score ([ADR 0020](./docs/adr/0020-a-fusion-is-a-rank-fusion-or-a-score-fusion-over-ids-with-a-normalizer-for-each-list-and-a-combination.md), [ADR 0014](./docs/adr/0014-a-retrieve-call-answers-with-the-retrievers-that-answered-and-names-those-that-were-unavailable.md)). The fusion gets one input for each retriever, with its name and its weight. A weight is 1 when absent. A weight is a finite number of 0 or more, and at least one weight is above 0, as Haystack, Elasticsearch and LangChain require; else the `FusionRetriever` throws a `RangeError` that names the retriever when it is made ([ADR 0007](./docs/adr/0007-reciprocal-rank-fusion-is-the-default-fusion-with-k-60-and-ranks-from-1.md), the amendment of 2026-11-25). A weight of 0 gives its retriever no part in a score. A retriever that did not answer gives the fusion an empty list. A record of no retriever and a name that holds `:` do not compile; a record typed by `string` gets a `RangeError` for them at construction. `rankWindowSize` is the `topK` of the call when absent, and a `rankWindowSize` smaller than that `topK` is a `RangeError`. This program uses `keywords` of "Search by keywords".
 
 ```ts
 import { FusionRetriever, ScoreFusion, minMax, sum } from '@zukhruf/retrieval';
@@ -848,6 +848,126 @@ library-hours-0 1.209 [] 0
 - **The cost.** The retriever cuts the heads to `topK`, then reads the members of those heads only, in the same statement, as Elasticsearch runs inner hits after the collapse. An `InnerHits` is the outermost grouping: a `FieldCollapse` or an `InnerHits` over it does not compile, since its level would drop the members. Against the same grouping without members, on the survey's corpus of 52,000 passages: on SQLite the keyword search took 1.7 times as long grouped by source and 2.4 times on a multi-valued field, and the exact vector search 1.3 and 1.8 times; on Postgres, with JIT off, the keyword search took 1.1 and 2.0 times and the exact vector search 1.9 and 2.1 times. With JIT on, the multi-valued keyword statement passes Postgres's JIT cost threshold and spends about 0.5 s compiling. SQL Server computes a CTE each time the statement reads it, so over 20,000 passages the keyword search took 2.7 times grouped by source and 4.4 times on a `json` array, and the exact vector search 2.7 and 3.6 times. `size: 0` costs no more than members.
 
 `SqliteBM25Retriever`, `SqliteEmbeddingRetriever`, `PgvectorKeywordRetriever`, a `PgvectorEmbeddingRetriever` over `PgvectorExactSearch`, `SqlServerKeywordRetriever` and a `SqlServerEmbeddingRetriever` over `ExactSearch` take a grouping today. `HnswSearch` and `ApproximateSearch` take one `FieldCollapse` scored by `MaxScore`, and their grouping is best effort, as Qdrant's group search is: see [An approximate grouped search](#an-approximate-grouped-search). Under a grouping `FreeText` gets no `top_n_by_rank`, which would cut passages before they are grouped. A SQL Server group value keeps the JSON type that the passage gives the host, so a number and its text are two groups; text compares in binary and groups by its first 4,000 characters. The grouping names its columns in double quotes, so the SQL Server session runs with `QUOTED_IDENTIFIER ON`, as mssql does. The grouping reads every match, so its statement costs more than one that keeps the best passages only: on the survey's corpus of 52,000 passages, a SQLite keyword search for a term in 11,836 of them took 33 ms grouped by source against 7 ms, and 55 ms on a multi-valued field. On Postgres a keyword search for a term in 12,049 of them took about 1.0 to 1.4 times the ungrouped search grouped by source and 1.3 to 2.4 times on a multi-valued field; the exact vector search took 2 times on a multi-valued field. An array or a `jsonb` array costs the same. On SQL Server, over 20,000 passages, a keyword search for a term in 17,131 of them took 1.7 times the ungrouped search grouped by source and 3 times on a `json` array; the exact vector search took 1.0 times grouped by source and 1.4 times on a `json` array.
+
+### Fuse grouped searches
+
+A fusion of passage lists can give one document twice: the keyword search's best chunk of a document is one passage, the vector search's another, and a fusion on `Passage.id` keeps both. When every retriever of a `FusionRetriever` groups on one field, the fusion fuses the groups instead, as OpenSearch's hybrid collapse with distinct groups scores each subquery's best document of a group and fuses the groups: the doc of the fusion is the group, and `topK` counts groups. Each group gets the head of the retriever that ranks it higher, of the first retriever in the record on a tie, with the fused score ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md), amendment S7).
+
+```ts
+import { DatabaseSync } from 'node:sqlite';
+
+import { MockEmbeddingModelV4 } from 'ai/test';
+
+import { FieldCollapse, FusionRetriever } from '@zukhruf/retrieval';
+import {
+  OrMatch,
+  SqliteBM25Retriever,
+  SqliteEmbeddingRetriever,
+  SqliteKeywordIndex,
+  SqlitePassageStore,
+} from '@zukhruf/retrieval/sqlite';
+import { Vector } from '@zukhruf/vectors';
+import { install, toSql } from '@zukhruf/vectors/sqlite';
+
+// A stand-in model, so that the program runs offline: the query is [1, 0].
+const model = new MockEmbeddingModelV4({
+  provider: 'toy',
+  modelId: 'two',
+  maxEmbeddingsPerCall: 100,
+  doEmbed: async ({ values }) => ({
+    embeddings: values.map(() => [1, 0]),
+    warnings: [],
+  }),
+});
+
+const database = new DatabaseSync(':memory:');
+install(database);
+database.exec(`
+  CREATE TABLE chunks (rowid INTEGER PRIMARY KEY, id TEXT UNIQUE, source TEXT, seq INTEGER, start INTEGER, "end" INTEGER, text TEXT);
+  CREATE VIRTUAL TABLE chunks_fts USING fts5(text, content = 'chunks', content_rowid = 'rowid');
+  CREATE TABLE chunk_vectors (id TEXT PRIMARY KEY, vector BLOB NOT NULL, model TEXT NOT NULL);
+`);
+const chunk = database.prepare(
+  `INSERT INTO chunks (id, source, seq, start, "end", text) VALUES (?, ?, ?, 0, 0, ?)`,
+);
+const vector = database.prepare(
+  `INSERT INTO chunk_vectors VALUES (?, ?, 'toy/two (2 dimensions)')`,
+);
+for (const [source, seq, text, embedding] of [
+  ['vault-guide', 0, 'rotate the key, rotate the key again', [0, 1]],
+  ['vault-guide', 1, 'plan the change before you start', [1, 1]],
+  ['mail-guide', 0, 'rotate the mail key', [-1, 1]],
+  ['mail-guide', 1, 'credentials of the mail server', [1, 0]],
+  ['backup-faq', 0, 'rotate the backups weekly', [-1, 0]],
+  ['backup-faq', 1, 'restore from the newest copy', [0, 1]],
+] as const) {
+  chunk.run(`${source}#${seq}`, source, seq, text);
+  vector.run(`${source}#${seq}`, toSql(Vector.from(embedding)));
+}
+database.exec(`INSERT INTO chunks_fts (chunks_fts) VALUES ('rebuild')`);
+
+const store = new SqlitePassageStore({
+  database,
+  passages: 'chunks',
+  metadata: (columns) => columns,
+});
+const index = new SqliteKeywordIndex({ store, table: 'chunks_fts' });
+const passages = new FusionRetriever({
+  retrievers: {
+    keywords: {
+      retriever: new SqliteBM25Retriever({ matching: new OrMatch(index) }),
+    },
+    meaning: {
+      retriever: new SqliteEmbeddingRetriever({
+        store,
+        vectors: 'chunk_vectors',
+        model,
+      }),
+    },
+  },
+});
+const bySource = new FieldCollapse({ field: 'source' });
+const documents = new FusionRetriever({
+  retrievers: {
+    keywords: {
+      retriever: new SqliteBM25Retriever({
+        matching: new OrMatch(index),
+        grouping: bySource,
+      }),
+    },
+    meaning: {
+      retriever: new SqliteEmbeddingRetriever({
+        store,
+        vectors: 'chunk_vectors',
+        model,
+        grouping: bySource,
+      }),
+    },
+  },
+});
+
+const top = await passages.retrieve('rotate key', { topK: 3 });
+console.log(top.passages.map(({ passage }) => passage.id));
+const heads = await documents.retrieve('rotate key', { topK: 3 });
+for (const { passage, score, collapse } of heads.passages) {
+  console.log(passage.id, score.toFixed(4), collapse.values);
+}
+```
+
+Output:
+
+```
+[ 'vault-guide#0', 'mail-guide#1', 'mail-guide#0' ]
+vault-guide#0 0.0325 [ 'vault-guide' ]
+mail-guide#1 0.0325 [ 'mail-guide' ]
+backup-faq#0 0.0317 [ 'backup-faq' ]
+```
+
+The fusion of passages gives `mail-guide` twice and no `backup-faq`. The fusion of groups gives three documents: the keyword search ranks `vault-guide` first, so its head is the keyword search's `vault-guide#0`; the vector search ranks `mail-guide` first, so its head is `mail-guide#1`; both rank `backup-faq` third, so its head is the keyword search's, the first in the record.
+
+- **Grouped and plain retrievers do not fuse.** A grouped retriever beside a plain one, retrievers grouped on different fields, a multi-valued outermost field, which has no one group to fuse on, and `nullPolicy: 'expand'`, whose passages without a value have no group, do not compile. A chain fuses on its outermost field.
+- **No members.** Grouped retrievers with `InnerHits` do not fuse: the members of a group would come from one retriever, ranked by its scores, where Elasticsearch and OpenSearch compute inner hits over the fused results. Fuse the heads, then read the members of the ones you keep.
+- **`UngroupRetriever`** gives a grouped retriever's heads as plain items, without `collapse` and `innerHits`, as dplyr's `ungroup()` keeps the rows and drops their grouping. A host that fuses grouped heads with plain passages, such as the heads of one source beside the passages of another, wraps the grouped retriever in it and fuses on `Passage.id`, where a document can come back more than once.
 
 ### An approximate grouped search
 

@@ -133,7 +133,7 @@ _Avoid_: Cutoff, similarity cutoff, minimum score
 ### Composition
 
 **Fusion**:
-The combination of several lists of ids into one scored list, best first: `Fusion<D>` with `fuse(inputs)`. It fuses ids, as Elasticsearch, OpenSearch and Qdrant do, and `FusionRetriever` gives each fused id its passage after. A fusion is a rank fusion or a score fusion ([ADR 0020](./docs/adr/0020-a-fusion-is-a-rank-fusion-or-a-score-fusion-over-ids-with-a-normalizer-for-each-list-and-a-combination.md)).
+The combination of several lists of ids into one scored list, best first: `Fusion<D>` with `fuse(inputs)`. It fuses ids, as Elasticsearch, OpenSearch and Qdrant do, and `FusionRetriever` gives each fused id its passage after; over grouped retrievers each doc is a group (group fusion). A fusion is a rank fusion or a score fusion ([ADR 0020](./docs/adr/0020-a-fusion-is-a-rank-fusion-or-a-score-fusion-over-ids-with-a-normalizer-for-each-list-and-a-combination.md)).
 _Avoid_: Hybrid search (one use of fusion), ensemble, join, merge
 
 **Fusion input**:
@@ -209,3 +209,11 @@ _Avoid_: Expand (Solr's component), children, sub-hits
 **Member**:
 A matched passage under a head other than the head: a passage of a group the head stands for, through every level of a chain, so under a chain the passages of each head below that the head collapsed. A member is a scored passage with its own score, best first in `innerHits.hits`.
 _Avoid_: Child, sibling, duplicate
+
+**Group fusion**:
+A fusion whose docs are groups: `FusionRetriever` over retrievers that all group on one single-valued outermost field, whose passages without a value make one group, fuses the groups, as OpenSearch's hybrid collapse with distinct groups, so `topK` counts groups. A group's id is the values of that field, and the group gets the head of the retriever that ranks it higher, the first in the record on a tie. Retrievers grouped on different fields, a multi-valued field, `nullPolicy: 'expand'` and `InnerHits` do not compile under it, nor does a grouped retriever beside a plain one ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md), amendment S7).
+_Avoid_: Distinct groups (OpenSearch's setting), hybrid collapse
+
+**Ungroup**:
+Giving the heads of a grouped retriever as plain items, without `collapse` and `innerHits`: `UngroupRetriever`, after dplyr's `ungroup()`. A fusion of its items and plain ones fuses on `Passage.id`, where a document can come back more than once.
+_Avoid_: Flatten, expand (Solr's members)
