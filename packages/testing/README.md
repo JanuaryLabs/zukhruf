@@ -54,17 +54,17 @@ test('a holder in another container', async () => {
 });
 ```
 
-| Member                                        | Gives                                                                                                                                                                                                                              | Returns                           |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `start(body, { name?, wait? })`               | A container this process owns. It stays after it stops, so its logs remain, until disposal removes it.                                                                                                                             | `OwnedContainer`                  |
-| `serve(body, { internalPort, name?, wait? })` | A dedicated server whose `internalPort` answers on `127.0.0.1` of this machine. Failure or disposal removes it.                                                                                                                    | `ServiceContainer`                |
-| `reuse(body, { internalPort, name?, wait? })` | One server per request on the engine, shared across processes, runs and versions of this package.                                                                                                                                  | `ServiceContainer`                |
-| `run(body, { name? })`                        | A container that runs to completion. It gives the output and the exit code, and removes the container. A non-zero exit code does not throw.                                                                                        | `ExecResult`                      |
-| `volume()`                                    | A named volume.                                                                                                                                                                                                                    | `OwnedVolume`                     |
-| `directory()`                                 | A directory on the engine's host, for bind mounts. It has `mkdir`, `writeFile`, `readFile`, `chmod` and `symlink`.                                                                                                                 | `DockerDirectory`                 |
-| `client()`                                    | The `@zukhruf/docker` client of the engine, for each other Engine API call, such as `info()` or `containers.find(id)`.                                                                                                             | `Docker` (from `@zukhruf/docker`) |
-| `image(tag, build)`                           | The image `tag` on the engine. When the engine has none, one process at a time holds the build lease of the tag and calls `build(docker)`, which must tag the image `tag`; the other processes wait for that lease and look again. | `void`                            |
-| `defaults()`                                  | The run's labels and the default resources, in the shape of a body: `{ Labels, HostConfig: { Memory, CpuShares } }`. In a run, it holds the run's reaper first.                                                                    |                                   |
+| Member                                                 | Gives                                                                                                                                                                                                                                          | Returns                           |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `start(body, { name?, wait? })`                        | A container this process owns. It stays after it stops, so its logs remain, until disposal removes it.                                                                                                                                         | `OwnedContainer`                  |
+| `serve(body, { internalPort, name?, wait?, signal? })` | A dedicated server whose `internalPort` answers on `127.0.0.1` of this machine. Failure or disposal removes it.                                                                                                                                | `ServiceContainer`                |
+| `reuse(body, { internalPort, name?, wait?, signal? })` | One server per request on the engine, shared across processes, runs and versions of this package.                                                                                                                                              | `ServiceContainer`                |
+| `run(body, { name? })`                                 | A container that runs to completion. It gives the output and the exit code, and removes the container. A non-zero exit code does not throw.                                                                                                    | `ExecResult`                      |
+| `volume()`                                             | A named volume.                                                                                                                                                                                                                                | `OwnedVolume`                     |
+| `directory()`                                          | A directory on the engine's host, for bind mounts. It has `mkdir`, `writeFile`, `readFile`, `chmod` and `symlink`.                                                                                                                             | `DockerDirectory`                 |
+| `client()`                                             | The `@zukhruf/docker` client of the engine, for each other Engine API call, such as `info()` or `containers.find(id)`.                                                                                                                         | `Docker` (from `@zukhruf/docker`) |
+| `image(tag, build, { signal? })`                       | The image `tag` on the engine. When the engine has none, one process at a time holds the build lease of the tag and calls `build(docker, { signal })`, which must tag the image `tag`; the other processes wait for that lease and look again. | `void`                            |
+| `defaults()`                                           | The run's labels and the default resources, in the shape of a body: `{ Labels, HostConfig: { Memory, CpuShares } }`. In a run, it holds the run's reaper first.                                                                                |                                   |
 
 The `body` is the body of a container create in the Engine API: `EngineApi.ContainerCreateRequest` of `@zukhruf/docker`. Write it with the fields of the Engine API, for example `Image`, `Cmd`, `Entrypoint`, `Env` (strings `KEY=value`), `Hostname`, `Labels`, and in `HostConfig`: `Binds`, `Tmpfs`, `Memory`, `NanoCpus`, `IpcMode` and `MemorySwappiness`. The testbed adds these values to each body before it creates the container:
 
@@ -187,6 +187,8 @@ Another Docker client can create containers for the run, for example a sandbox l
 ## Databases
 
 `Postgres`, `Mysql`, `Mariadb`, `SqlServer` and `ClickHouse` take the `environment`, such as `process.env`. The environment selects the engine and the run. Each instance makes its own `DockerTestbed` from it. Each `database()` call creates a fresh database on a shared server; disposal drops it. In a run, the name of the database has the run's id. When a test process is killed before its disposal, or a drop in disposal fails, the run's reaper drops the database (see [A killed run](#a-killed-run)). Outside a run, only disposal drops it. `start()` creates a dedicated server; disposal stops it.
+
+`database({ signal })` and `start({ signal })` take the signal of the test, and so does `database({ signal })` of a Postgres template. Its abort ends each wait of the call: the pull of an image, the leases of a shared server and of a build, the start of the server, its readiness and the statement that creates the database. The call then rejects with `signal.reason`, an `AbortError` for `t.signal`, and leaves no lease, container or connection of its own. Pass `{ signal: t.signal }`, so a call that waits on a slow engine fails at the test's limit with that error, not with a hung test ([ADR 0045](./docs/adr/0045-each-call-of-a-docker-backed-server-and-the-image-build-takes-the-callers-signal-and-each-wait-on-its-path-ends-at-its-abort.md)). `DockerTestbed.image()`, `serve()` and `reuse()` take the same option.
 
 ```ts
 import { Postgres } from '@zukhruf/testing/postgres';
@@ -660,12 +662,13 @@ function retryUntilReady<T>(
 ): Promise<T>;
 
 // @zukhruf/testing/docker
-// Container, OwnedContainer, OwnedVolume, ExecResult, Docker, EngineApi and
-// Environment are of @zukhruf/docker.
+// CancelOptions ({ signal?: AbortSignal }), Container, OwnedContainer,
+// OwnedVolume, ExecResult, Docker, EngineApi and Environment are of
+// @zukhruf/docker.
 interface DockerTestbedOptions {
   environment: Environment;
 }
-interface ServiceOptions {
+interface ServiceOptions extends CancelOptions {
   internalPort: number;
   name?: string;
   wait?: Wait<ServiceContainer>;
@@ -684,11 +687,11 @@ function forLogMessage(
 ): WaitStrategy<{ container: Container }>;
 class DockerTestbed {
   constructor({ environment }: DockerTestbedOptions);
-  defaults(): Promise<{
+  defaults(options?: CancelOptions): Promise<{
     Labels: Record<string, string>;
     HostConfig: { Memory: number; CpuShares: number };
   }>;
-  client(): Promise<Docker>;
+  client(options?: CancelOptions): Promise<Docker>;
   directory(): Promise<DockerDirectory>;
   volume(): Promise<OwnedVolume>;
   start(
@@ -709,7 +712,8 @@ class DockerTestbed {
   ): Promise<ExecResult>;
   image(
     tag: string,
-    build: (docker: Docker) => Promise<unknown>,
+    build: (docker: Docker, options: CancelOptions) => Promise<unknown>,
+    options?: CancelOptions,
   ): Promise<void>;
 }
 class ServiceContainer implements AsyncDisposable {
@@ -764,12 +768,12 @@ interface PostgresTemplateOptions {
   build(database: PostgresDatabase): Promise<void>; // once for each server and key
 }
 interface PostgresTemplate {
-  database(): Promise<PostgresDatabase>; // a clone; the first call on a server builds the template
+  database(options?: CancelOptions): Promise<PostgresDatabase>; // a clone; the first call on a server builds the template
 }
 class Postgres {
   constructor(options: PostgresOptions); // image 'postgres:18-alpine' by default
-  database(): Promise<PostgresDatabase>;
-  start(): Promise<PostgresDatabase>;
+  database(options?: CancelOptions): Promise<PostgresDatabase>;
+  start(options?: CancelOptions): Promise<PostgresDatabase>;
   template(options: PostgresTemplateOptions): PostgresTemplate;
 }
 function postgresPool(
@@ -791,8 +795,8 @@ type MysqlPool = Omit<mysql.Pool, 'end' | 'pool' | typeof Symbol.asyncDispose>;
 type MysqlDatabase = MysqlFamilyDatabase<MysqlPool, MysqlPoolOptions>;
 class Mysql {
   constructor(options: MysqlOptions); // image 'mysql:lts' by default
-  database(): Promise<MysqlDatabase>;
-  start(): Promise<MysqlDatabase>;
+  database(options?: CancelOptions): Promise<MysqlDatabase>;
+  start(options?: CancelOptions): Promise<MysqlDatabase>;
 }
 function mysqlPool(
   options: mysql.PoolOptions,
@@ -803,8 +807,8 @@ type MariadbPool = Omit<Pool, 'end' | typeof Symbol.asyncDispose>;
 type MariadbDatabase = MysqlFamilyDatabase<MariadbPool, MariadbPoolOptions>;
 class Mariadb {
   constructor(options: MariadbOptions); // image 'mariadb:lts' by default
-  database(): Promise<MariadbDatabase>;
-  start(): Promise<MariadbDatabase>;
+  database(options?: CancelOptions): Promise<MariadbDatabase>;
+  start(options?: CancelOptions): Promise<MariadbDatabase>;
 }
 function mariadbPool(
   config: PoolConfig,
@@ -834,14 +838,14 @@ interface SqlServerOptions extends DatabaseOptions {
 class SqlServer {
   static emulation(options: DockerTestbedOptions): Promise<string | false>; // why amd64 is emulated, or false
   constructor(options: SqlServerOptions); // image SQL_SERVER_FULL_IMAGE by default
-  database(): Promise<SqlServerDatabase>;
-  start(): Promise<SqlServerDatabase>;
+  database(options?: CancelOptions): Promise<SqlServerDatabase>;
+  start(options?: CancelOptions): Promise<SqlServerDatabase>;
 }
 
 // @zukhruf/testing/clickhouse
 class ClickHouse {
   constructor({ environment, image }: DockerTestbedOptions & { image: string });
-  start(): Promise<ServiceContainer>;
+  start(options?: CancelOptions): Promise<ServiceContainer>;
 }
 
 // @zukhruf/testing/sqlite
@@ -990,6 +994,7 @@ function globalTeardown(): void;
 - [ADR 0042](./docs/adr/0042-a-database-server-takes-the-connections-that-an-eighth-of-the-engines-memory-holds-and-sql-server-gets-the-memory-of-its-default-workers.md): a database server takes the connections that an eighth of the engine's memory holds, and SQL Server gets the memory of its default workers.
 - [ADR 0043](./docs/adr/0043-the-runs-ssh-connection-has-at-most-a-fixed-number-of-channel-opens-in-flight-and-a-permit-ends-with-its-open.md): the run's SSH connection has at most a fixed number of channel opens in flight, and a permit ends with its open.
 - [ADR 0044](./docs/adr/0044-the-create-database-statements-of-a-sql-server-wait-for-each-other-on-an-application-lock-in-master.md): the CREATE DATABASE statements of a SQL Server wait for each other on an application lock in master.
+- [ADR 0045](./docs/adr/0045-each-call-of-a-docker-backed-server-and-the-image-build-takes-the-callers-signal-and-each-wait-on-its-path-ends-at-its-abort.md): each call of a Docker-backed server, and the image build, takes the caller's signal, and each wait on its path ends at its abort.
 
 **Copied code**: [Code copied into this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 

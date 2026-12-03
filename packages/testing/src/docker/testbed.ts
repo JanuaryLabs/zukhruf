@@ -3,8 +3,9 @@ import { aborted } from 'node:util';
 
 import pMemoize from 'p-memoize';
 
-import { timeout } from '@zukhruf/async';
+import { timeout, untilAborted } from '@zukhruf/async';
 import {
+  type CancelOptions,
   ConnectionFailedError,
   type Container,
   ContainerNotFoundError,
@@ -35,7 +36,7 @@ import {
 import { ServiceContainer } from './service-container.ts';
 import type { Wait } from './wait-strategy.ts';
 
-export interface ServiceOptions {
+export interface ServiceOptions extends CancelOptions {
   /** The container's port that answers on 127.0.0.1 of this machine. */
   internalPort: number;
   /** Without it, the engine names a dedicated server; a shared server's name comes from its request. */
@@ -163,17 +164,18 @@ export class DockerTestbed {
    * before the labels exist, as a create does (ADR 0020, item 11). A
    * launcher that creates with these labels thus leaves nothing behind.
    */
-  async defaults(): Promise<{
+  async defaults({ signal }: CancelOptions = {}): Promise<{
     Labels: Record<string, string>;
     HostConfig: { Memory: number; CpuShares: number };
   }> {
-    if (this.#run !== undefined) await this.#reaper(await this.#engine());
+    if (this.#run !== undefined)
+      await this.#reaper(await untilAborted(this.#engine(), signal), signal);
     return this.#defaults();
   }
 
   /** The client of the engine that this instance's handles are on. */
-  async client(): Promise<Docker> {
-    return (await this.#engine()).client;
+  async client({ signal }: CancelOptions = {}): Promise<Docker> {
+    return (await untilAborted(this.#engine(), signal)).client;
   }
 
   /** A fixture directory on the engine's host. The reaper of its run removes it if this process dies first. */
@@ -220,6 +222,7 @@ export class DockerTestbed {
           await waitUntilReady(container, { container }, wait, signal, exited);
           return container;
         },
+        {},
       );
     } catch (error) {
       await using removal = new AsyncDisposableStack();
@@ -236,25 +239,39 @@ export class DockerTestbed {
     body: EngineApi.ContainerCreateRequest,
     options: ServiceOptions,
   ): Promise<ServiceContainer> {
-    const engine = await this.#engine();
+    const { signal } = options;
+    const cancel: CancelOptions = signal === undefined ? {} : { signal };
+    const engine = await untilAborted(this.#engine(), signal);
     const published = this.#published(this.#owned(body), options.internalPort);
-    const container = await this.#creating(engine, () =>
-      engine.client.containers.create(published, options),
+    // The create takes no signal: an abort after the engine made the
+    // container would leave it. The start that follows takes it, and a
+    // failed start removes the container.
+    const container = await this.#creating(
+      engine,
+      () =>
+        engine.client.containers.create(
+          published,
+          options.name === undefined ? {} : { name: options.name },
+        ),
+      cancel,
     );
     const remove = () => container.remove({ force: true, v: true });
     try {
       return await this.#ready(
         container,
-        () => this.#startOrRemove(container),
-        (signal, exited) =>
+        (cancel) => this.#startOrRemove(container, cancel),
+        (ready, exited) =>
           this.#answering(engine, container, options, remove, {
-            signal,
+            signal: ready,
             exited,
           }),
+        cancel,
       );
     } catch (error) {
       await using removal = new AsyncDisposableStack();
       removal.defer(remove);
+      // An abort is the caller's: it gets its own reason, not the output.
+      signal?.throwIfAborted();
       const output = await container.logs().then(
         (logs) => logs.output,
         (reading: unknown) => {
@@ -281,7 +298,9 @@ export class DockerTestbed {
     body: EngineApi.ContainerCreateRequest,
     options: ServiceOptions,
   ): Promise<ServiceContainer> {
-    const engine = await this.#engine();
+    const { signal } = options;
+    const cancel: CancelOptions = signal === undefined ? {} : { signal };
+    const engine = await untilAborted(this.#engine(), signal);
     const published = this.#published(
       { ...body, HostConfig: { ...RESOURCES, ...body.HostConfig } },
       options.internalPort,
@@ -297,33 +316,38 @@ export class DockerTestbed {
       ),
     );
     // Publish this process's lease, then read the sweep lease (ADR 0014).
-    await this.#processLease(engine, fingerprint);
+    await untilAborted(this.#processLease(engine, fingerprint), signal);
     await EngineLease.gone(engine.client, sweepLeaseName(fingerprint), {
       clock: globalThis,
+      ...cancel,
     });
     const name = options.name ?? `zukhruf-testing-${fingerprint}`;
     const shared: EngineApi.ContainerCreateRequest = {
       ...request,
       Labels: { ...request.Labels, [SERVER_LABEL]: fingerprint },
     };
-    const { container } = await this.#creating(engine, () =>
-      engine.client.containers.createOrGet(shared, { name }),
+    const { container } = await this.#creating(
+      engine,
+      () => engine.client.containers.createOrGet(shared, { name, ...cancel }),
+      cancel,
     );
-    const inspected = await container.inspect();
+    const inspected = await container.inspect(cancel);
     if (inspected.Config?.Labels?.[SERVER_LABEL] !== fingerprint)
       throw new Error(
         `Container ${name} does not match the shared test configuration`,
       );
     return this.#ready(
       container,
-      async () => {
-        if (inspected.State?.Status !== 'running') await container.start();
+      async (cancel) => {
+        if (inspected.State?.Status !== 'running')
+          await container.start(cancel);
       },
-      (signal, exited) =>
+      (ready, exited) =>
         this.#answering(engine, container, options, undefined, {
-          signal,
+          signal: ready,
           exited,
         }),
+      cancel,
     );
   }
 
@@ -344,30 +368,40 @@ export class DockerTestbed {
    * processes when it has none. The builder holds the build lease of the tag,
    * as a reaper holds the sweep lease of a server; another process waits until
    * that lease is gone, and looks again. `build` must tag the image `tag`.
+   * The signal ends each wait, also the build that `build` runs with it.
    */
   async image(
     tag: string,
-    build: (docker: Docker) => Promise<unknown>,
+    build: (docker: Docker, cancel: CancelOptions) => Promise<unknown>,
+    cancel: CancelOptions = {},
   ): Promise<void> {
-    const engine = await this.#engine();
+    const { signal } = cancel;
+    const engine = await untilAborted(this.#engine(), signal);
     const name = buildLeaseName(tag);
     for (;;) {
-      if ((await engine.client.images.inspect(tag)) !== undefined) return;
-      const lease = await this.#creating(engine, () =>
-        EngineLease.take(
-          engine.client,
-          { ...this.#defaults().Labels, [LEASE_LABEL]: 'build' },
-          { name },
-        ),
+      if ((await engine.client.images.inspect(tag, cancel)) !== undefined)
+        return;
+      const lease = await this.#creating(
+        engine,
+        () =>
+          EngineLease.take(
+            engine.client,
+            { ...this.#defaults().Labels, [LEASE_LABEL]: 'build' },
+            { name, ...cancel },
+          ),
+        cancel,
       );
       if (lease === undefined) {
-        await EngineLease.gone(engine.client, name, { clock: globalThis });
+        await EngineLease.gone(engine.client, name, {
+          clock: globalThis,
+          ...cancel,
+        });
         continue;
       }
       try {
         // Another process can have built it between the look and the lease.
-        if ((await engine.client.images.inspect(tag)) === undefined)
-          await build(engine.client);
+        if ((await engine.client.images.inspect(tag, cancel)) === undefined)
+          await build(engine.client, cancel);
         return;
       } finally {
         await lease[Symbol.asyncDispose]();
@@ -407,25 +441,36 @@ export class DockerTestbed {
    * Runs `create` after this process holds the reaper of its run, and pulls
    * a missing image before a second try, as `docker run` does.
    */
-  async #creating<T>(engine: Engine, create: () => Promise<T>): Promise<T> {
-    await this.#reaper(engine);
+  async #creating<T>(
+    engine: Engine,
+    create: () => Promise<T>,
+    cancel: CancelOptions = {},
+  ): Promise<T> {
+    await this.#reaper(engine, cancel.signal);
     try {
       return await create();
     } catch (error) {
       if (!(error instanceof ImageNotFoundError)) throw error;
-      await engine.client.images.pull(error.image);
+      await engine.client.images.pull(error.image, cancel);
       return await create();
     }
   }
 
-  /** Holds the reaper of this process's run on the engine, before this process creates anything there. */
-  async #reaper(engine: Engine): Promise<void> {
+  /**
+   * Holds the reaper of this process's run on the engine, before this process
+   * creates anything there. The hold is the process's, so the signal ends only
+   * this wait for it.
+   */
+  async #reaper(engine: Engine, signal?: AbortSignal): Promise<void> {
     const run = this.#run;
     if (run === undefined) return;
     const key = `${engine.client.host} ${run.id}`;
     const taken = reapers.get(key);
     if (taken !== undefined) {
-      await (await taken).held();
+      await untilAborted(
+        taken.then((hold) => hold.held()),
+        signal,
+      );
       return;
     }
     const taking = ReaperHold.take(
@@ -439,12 +484,15 @@ export class DockerTestbed {
     taking.catch(() => {
       if (reapers.get(key) === taking) reapers.delete(key);
     });
-    await taking;
+    await untilAborted(taking, signal);
   }
 
-  async #startOrRemove(container: OwnedContainer): Promise<void> {
+  async #startOrRemove(
+    container: OwnedContainer,
+    cancel: CancelOptions = {},
+  ): Promise<void> {
     try {
-      await container.start();
+      await container.start(cancel);
     } catch (error) {
       await using removal = new AsyncDisposableStack();
       removal.defer(() => container.remove({ force: true, v: true }));
@@ -457,12 +505,16 @@ export class DockerTestbed {
    * comes before the start, so the exit and the output of a container that
    * dies at once are not lost, also when AutoRemove removes it. A container
    * that exits first ends the wait and rejects with its exit code and output.
+   * An abort of the caller's signal ends the start and the wait, and rejects
+   * with its reason.
    */
   async #ready<Ready>(
     container: Container,
-    start: () => Promise<void>,
+    start: (cancel: CancelOptions) => Promise<void>,
     answer: (signal: AbortSignal, exited: Promise<never>) => Promise<Ready>,
+    cancel: CancelOptions,
   ): Promise<Ready> {
+    const { signal } = cancel;
     const watching = new AbortController();
     const attached = await container.attach({ signal: watching.signal });
     const exited = attached.collect().then(({ exitCode, output }) => {
@@ -470,10 +522,14 @@ export class DockerTestbed {
         `Container ${container.id} exited with code ${exitCode} before it was ready:\n${output}`,
       );
     });
+    const ready =
+      signal === undefined
+        ? watching.signal
+        : AbortSignal.any([watching.signal, signal]);
     try {
       return await Promise.race([
         exited,
-        start().then(() => answer(watching.signal, exited)),
+        start(cancel).then(() => answer(ready, exited)),
       ]);
     } finally {
       watching.abort();
@@ -578,6 +634,8 @@ async function waitUntilReady<Target>(
         `Container ${container.id} was not ready within ${limitMs} ms`,
         { cause: error },
       );
+    // A strategy can reject with an error of its own at the abort.
+    signal.throwIfAborted();
     throw error;
   }
 }

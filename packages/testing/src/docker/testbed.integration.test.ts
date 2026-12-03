@@ -6,7 +6,11 @@ import { aborted } from 'node:util';
 
 import pg from 'pg';
 
-import { ConnectionFailedError, Docker } from '@zukhruf/docker';
+import {
+  ConnectionFailedError,
+  ContainerNotFoundError,
+  Docker,
+} from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
@@ -14,6 +18,7 @@ import { retryUntilReady } from '../async/index.ts';
 import { engine, proxyless } from '../testing/current-engine.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
 import { library } from '../testing/global-setup-run.ts';
+import { LEASE_LABEL } from './engine-lease.ts';
 import { DockerTestbed, forLogMessage } from './index.ts';
 
 const image = 'alpine:latest';
@@ -493,6 +498,99 @@ test('two processes that need one absent image at once build it once, and the ot
       await client.images.remove(reference, { force: true });
   }
 });
+
+test(
+  'a caller that waits for an image another caller builds settles when its signal aborts, before that build ends (#6218)',
+  { skip: proxyless },
+  async (t) => {
+    // Arrange: the waiter reaches the engine through a proxy, which aborts
+    // the waiter's signal at its first look at the build lease after a wait
+    // for that lease to go. The builder holds its build until the waiter has
+    // settled, or until the waiter looks at the lease again after that abort,
+    // so a waiter that ignores its signal ends with that build. The looks are
+    // inspects: the proxy keeps an intercepted wait until the engine answers
+    // it, and its disposal waits for that answer.
+    const builder = new DockerTestbed({ environment: process.env });
+    const client = await builder.client();
+    await client.images.pull('busybox:1.37.0');
+    const scope = randomUUID();
+    const tag = `zukhruf-testing-build-verification:${scope}`;
+    await using proxy = await EngineProxy.start(engine);
+    const waiter = new DockerTestbed({
+      environment: {
+        ...process.env,
+        DOCKER_CONTEXT: undefined,
+        DOCKER_HOST: proxy.host,
+      },
+    });
+    const controller = new AbortController();
+    const ignored = Promise.withResolvers<void>();
+    proxy.intercept('GET', /^\/containers\/[^/]+\/json$/, async ({ path }) => {
+      const id = decodeURIComponent(path.split('/')[2] ?? '');
+      const lease = await client.containers
+        .find(id)
+        .then((found) => found?.inspect())
+        .catch((error: unknown) => {
+          // The lease went between the find and the inspect.
+          if (error instanceof ContainerNotFoundError) return undefined;
+          throw error;
+        });
+      if (lease?.Config?.Labels?.[LEASE_LABEL] !== 'build') return;
+      if (controller.signal.aborted) ignored.resolve();
+      else if (
+        proxy.requests.some(
+          (request) =>
+            request.method === 'POST' &&
+            request.path === `/containers/${lease.Id}/wait`,
+        )
+      )
+        controller.abort();
+    });
+    const events: string[] = [];
+    const started = Promise.withResolvers<void>();
+    const settled = Promise.withResolvers<void>();
+    const building = builder.image(tag, async (docker) => {
+      started.resolve();
+      await Promise.race([
+        settled.promise,
+        ignored.promise,
+        aborted(t.signal, docker),
+      ]);
+      await docker.images.build(
+        { files: [{ path: 'Dockerfile', data: 'FROM busybox:1.37.0\n' }] },
+        {
+          t: tag,
+          labels: { 'dev.zukhruf.testing.verification': scope },
+        },
+      );
+      events.push('build ended');
+    });
+    try {
+      await started.promise;
+
+      // Act
+      const outcome = await waiter
+        .image(tag, () => assert.fail('the waiter builds no image'), {
+          signal: controller.signal,
+        })
+        .then(
+          () => 'resolved',
+          (error: unknown) => (Error.isError(error) ? error.name : error),
+        );
+      events.push('waiter settled');
+      settled.resolve();
+      await building;
+
+      // Assert
+      assert.deepEqual(events, ['waiter settled', 'build ended']);
+      assert.equal(outcome, 'AbortError');
+    } finally {
+      settled.resolve();
+      await building.catch(() => undefined);
+      await client.images.remove(tag, { force: true });
+    }
+  },
+);
 
 test(
   'a test process of a run on an ssh:// engine starts no ssh process: its engine calls and an exec go through the run’s connection (ADR 0024)',

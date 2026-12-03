@@ -1,11 +1,16 @@
 import { hash } from 'node:crypto';
-import { once } from 'node:events';
+import { addAbortListener, once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 
 import sql from 'mssql';
 import pMemoize from 'p-memoize';
 
-import { Docker, ImageNotFoundError } from '@zukhruf/docker';
+import { untilAborted } from '@zukhruf/async';
+import {
+  type CancelOptions,
+  Docker,
+  ImageNotFoundError,
+} from '@zukhruf/docker';
 
 import { readRun } from '../docker/run-records.ts';
 import type { ServiceContainer } from '../docker/service-container.ts';
@@ -66,10 +71,14 @@ const FULL_TEXT_SEARCH_DOCKERFILE = new URL(
 async function fullTextSearchImage(
   testbed: DockerTestbed,
   base: string,
+  cancel: CancelOptions,
 ): Promise<string> {
-  const docker = await testbed.client();
-  const dockerfile = await readFile(FULL_TEXT_SEARCH_DOCKERFILE, 'utf8');
-  const version = (await pulledBase(docker, base)).Config?.Labels?.[
+  const docker = await testbed.client(cancel);
+  const dockerfile = await readFile(FULL_TEXT_SEARCH_DOCKERFILE, {
+    encoding: 'utf8',
+    ...cancel,
+  });
+  const version = (await pulledBase(docker, base, cancel)).Config?.Labels?.[
     VERSION_LABEL
   ];
   if (version === undefined)
@@ -82,19 +91,23 @@ async function fullTextSearchImage(
       `The image ${base} runs SQL Server ${version}: Full-Text Search is built only for 16 (2022) and 17 (2025)`,
     );
   const tag = `zukhruf-testing-sqlserver-fts:${version}-${hash('sha256', dockerfile).slice(0, 12)}`;
-  await testbed.image(tag, (client) =>
-    client.images.build(
-      { files: [{ path: 'Dockerfile', data: dockerfile }] },
-      {
-        t: tag,
-        buildargs: {
-          BASE: base,
-          SERVER_VERSION: version,
-          REPOSITORY: repository,
+  await testbed.image(
+    tag,
+    (client, building) =>
+      client.images.build(
+        { files: [{ path: 'Dockerfile', data: dockerfile }] },
+        {
+          t: tag,
+          buildargs: {
+            BASE: base,
+            SERVER_VERSION: version,
+            REPOSITORY: repository,
+          },
+          platform: PLATFORM,
+          ...building,
         },
-        platform: PLATFORM,
-      },
-    ),
+      ),
+    cancel,
   );
   return tag;
 }
@@ -107,12 +120,14 @@ async function fullTextSearchImage(
  * no presence check: the containerd store answers it for each platform of an
  * index, also with no content of that platform (ADR 0027).
  */
-async function pulledBase(docker: Docker, base: string) {
-  await docker.images.pull(base, { platform: PLATFORM }).catch((error) => {
-    // A base built on this engine is in no registry: the build uses it.
-    if (!(error instanceof ImageNotFoundError)) throw error;
-  });
-  const image = await docker.images.inspect(base);
+async function pulledBase(docker: Docker, base: string, cancel: CancelOptions) {
+  await docker.images
+    .pull(base, { platform: PLATFORM, ...cancel })
+    .catch((error: unknown) => {
+      // A base built on this engine is in no registry: the build uses it.
+      if (!(error instanceof ImageNotFoundError)) throw error;
+    });
+  const image = await docker.images.inspect(base, cancel);
   if (image === undefined)
     throw new Error(`The engine has no image ${base} after its pull`);
   return image;
@@ -315,10 +330,10 @@ export class SqlServer {
     return `the engine runs ${Architecture} and emulates the ${PLATFORM} of SQL Server, which Microsoft does not support`;
   }
 
-  /** Create an isolated database on the persistent shared server. */
-  async database(): Promise<SqlServerDatabase> {
-    const image = await this.#image();
-    const container = await this.#acquire(image, 'reuse');
+  /** Create an isolated database on the persistent shared server. The signal ends each wait of the call. */
+  async database(cancel: CancelOptions = {}): Promise<SqlServerDatabase> {
+    const image = await this.#image(cancel);
+    const container = await this.#acquire(image, 'reuse', cancel);
     try {
       const database = await createSharedDatabase(
         this.#docker,
@@ -326,7 +341,8 @@ export class SqlServer {
         sqlserver,
         container.container,
         this.#options.password,
-        (name) => this.#createDatabase(container, name),
+        (name) => this.#createDatabase(container, name, cancel),
+        cancel,
       );
       return this.#handle(container, image, database.name, async () => {
         try {
@@ -341,13 +357,13 @@ export class SqlServer {
     }
   }
 
-  /** Start a dedicated server; the returned handle owns its container. */
-  async start(): Promise<SqlServerDatabase> {
+  /** Start a dedicated server; the returned handle owns its container. The signal ends each wait of the call. */
+  async start(cancel: CancelOptions = {}): Promise<SqlServerDatabase> {
     const { database } = this.#options;
-    const image = await this.#image();
-    const container = await this.#acquire(image, 'serve');
+    const image = await this.#image(cancel);
+    const container = await this.#acquire(image, 'serve', cancel);
     try {
-      await this.#createDatabase(container, database);
+      await this.#createDatabase(container, database, cancel);
       return this.#handle(container, image, database, () =>
         container.cleanup(),
       );
@@ -358,10 +374,10 @@ export class SqlServer {
   }
 
   /** The image of the server: the `image` option, or the image with Full-Text Search built from it. */
-  #image(): Promise<string> {
+  #image(cancel: CancelOptions): Promise<string> {
     const { image, fullTextSearch } = this.#options;
     if (!fullTextSearch) return Promise.resolve(image);
-    return fullTextSearchImage(this.#docker, image);
+    return fullTextSearchImage(this.#docker, image, cancel);
   }
 
   #server({ host, port }: ServiceContainer): SqlServerServer {
@@ -376,12 +392,17 @@ export class SqlServer {
    * Answers when the server runs a statement. With Full-Text Search, a server
    * that has no full-text component fails: its image lacks it.
    */
-  async #ping(container: ServiceContainer, image: string): Promise<void> {
+  async #ping(
+    container: ServiceContainer,
+    image: string,
+    signal: AbortSignal,
+  ): Promise<void> {
     const pool = new sql.ConnectionPool(
       this.#connectionString(container, 'master'),
     );
     try {
       await pool.connect();
+      signal.throwIfAborted();
       await pool.request().query('SELECT 1');
       if (!this.#options.fullTextSearch) return;
       const { recordset } = await pool
@@ -404,24 +425,36 @@ export class SqlServer {
    * with error 1807. So the creates of a server wait for each other on an
    * application lock in master, which has no time limit, and one at a time
    * waits for model (ADR 0044). A CREATE that fails leaves the release to
-   * the end of the session.
+   * the end of the session. An abort cancels the batch, also its wait for
+   * the lock, and the call rejects with its reason.
    */
   async #createDatabase(
     container: ServiceContainer,
     database: string,
+    { signal }: CancelOptions,
   ): Promise<void> {
+    signal?.throwIfAborted();
     const pool = new sql.ConnectionPool(
       `${this.#connectionString(container, 'master')}Request Timeout=0;`,
     );
     await pool.connect();
     try {
-      await pool.request().query(
+      signal?.throwIfAborted();
+      const request = pool.request();
+      using _cancelling =
+        signal === undefined
+          ? undefined
+          : addAbortListener(signal, () => request.cancel());
+      await request.query(
         `DECLARE @locked int;
 EXEC @locked = sys.sp_getapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = -1;
 IF @locked < 0 THROW 50000, 'sp_getapplock did not grant the lock of CREATE DATABASE', 1;
 IF DB_ID(N'${database}') IS NULL CREATE DATABASE [${database}];
 EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 'Session';`,
       );
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw error;
     } finally {
       await pool.close();
     }
@@ -430,9 +463,13 @@ EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 
   async #acquire(
     image: string,
     mode: 'serve' | 'reuse',
+    cancel: CancelOptions,
   ): Promise<ServiceContainer> {
     const { password, labels } = this.#options;
-    const { limitMb, container } = await this.#memory();
+    const { limitMb, container } = await untilAborted(
+      this.#memory(),
+      cancel.signal,
+    );
     return this.#docker[mode](
       {
         Image: image,
@@ -451,12 +488,13 @@ EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 
       },
       {
         internalPort: 1433,
+        ...cancel,
         // SQL Server prints `SQL Server is now ready for client connections`
         // first, and `Recovery is complete` when its databases are up.
         wait: {
-          until: async (service, signal) => {
-            await forLogMessage('Recovery is complete')(service, signal);
-            await this.#ping(service, image);
+          until: async (service, ready) => {
+            await forLogMessage('Recovery is complete')(service, ready);
+            await this.#ping(service, image, ready);
           },
           timeout: 180_000,
         },

@@ -12,7 +12,7 @@ A resource that a test acquires and that cleans up when its scope ends: a contai
 _Avoid_: Helper, harness (for the resource itself)
 
 **Acquisition**:
-A call that creates a fixture and returns its handle.
+A call that creates a fixture and returns its handle. The caller's signal ends each wait of it, and the call then rejects with the signal's reason (ADR 0045).
 _Avoid_: Setup
 
 **Handle**:
