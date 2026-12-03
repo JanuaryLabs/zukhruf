@@ -98,7 +98,7 @@ Backlog #2899 is about this code. A third dialect with a pool is the time to mov
 **The helpers of the MariaDB and MySQL subjects (test helper).**
 
 - Places: `packages/mutex/src/testing/subjects/mariadb.ts` and `packages/mutex/src/testing/subjects/mysql.ts`.
-- Same: the steps of three blocks: the store with its disposal, the session of `silentlyReconnecting` over `silentlyReconnectingSession` (`src/testing/silently-reconnecting-session.ts`, which the Postgres subject also uses), and `watched` of `sessionControl`, each written for its own driver (`mariadb` here, `mysql2` there).
+- Same: the steps of three blocks: the store with its disposal, the session of `silentlyReconnecting` over `silentlyReconnectingSession` (`src/testing/silently-reconnecting-session.ts`, which the Postgres subject also uses), and `watched` of `sessionControl`, each written for its own driver (`mariadb` here, `mysql2` there); and `kill` of `silentlyReconnecting`, which waits until `information_schema.PROCESSLIST` no longer lists the killed connection, because the server frees its `GET_LOCK` locks only when the killed thread ends (#3053).
 - Differs: the imports, the fixture, and the pool of each driver. Each connect of the MariaDB subject sets `connectTimeout` (see the next entry); `mysql2` already waits 10 s.
 
 **The connect limit of a MariaDB test (test helper).**

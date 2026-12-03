@@ -145,7 +145,7 @@ function sessions<H extends Host>(
       try {
         // Act: the server ends the holder's connection, which frees the key, and another store takes the key.
         const lost = once(handle.signal, 'abort');
-        await reconnecting.kill();
+        await reconnecting.kill(t.signal);
         await reconnecting.reconnected;
         const heldAfterReconnect = !handle.signal.aborted;
         const lease = await other.store.tryAcquire(key);

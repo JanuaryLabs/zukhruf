@@ -251,10 +251,23 @@ export const sessionControl: SessionControl = {
     const admin = await adminOf(location);
     return {
       store,
-      async kill() {
-        await admin.query('SELECT pg_terminate_backend($1)', [
-          reconnecting.first.pid,
-        ]);
+      async kill(signal) {
+        const killed = reconnecting.first.pid;
+        await admin.query('SELECT pg_terminate_backend($1)', [killed]);
+        await waitFor(
+          async () => {
+            const { rows } = await admin.query<{ listed: number }>(
+              'SELECT count(*)::int AS listed FROM pg_catalog.pg_stat_activity WHERE pid = $1',
+              [killed],
+            );
+            assert.equal(
+              rows[0]?.listed,
+              0,
+              `The server still lists connection ${killed}`,
+            );
+          },
+          { signal },
+        );
       },
       reconnected: reconnecting.reconnected,
       resume: reconnecting.resume,

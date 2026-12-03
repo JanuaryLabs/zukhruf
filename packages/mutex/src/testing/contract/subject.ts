@@ -117,8 +117,12 @@ export interface Watched extends AsyncDisposable {
 /** A store over one session that hides the end of its connection and connects again. */
 export interface Reconnecting extends AsyncDisposable {
   readonly store: LockStore;
-  /** Ends the session's connection from another session. */
-  kill(): Promise<void>;
+  /**
+   * Ends the session's connection from another session, and resolves once
+   * the server no longer lists that connection: a server marks a connection
+   * killed at once, and ends it, with what it holds, a moment later (#3053).
+   */
+  kill(signal: AbortSignal): Promise<void>;
   /** Resolves when the new connection is up. */
   readonly reconnected: Promise<void>;
   /** Lets the queries on the new connection run. */
