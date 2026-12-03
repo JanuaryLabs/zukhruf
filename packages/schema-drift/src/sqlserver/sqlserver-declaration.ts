@@ -189,11 +189,11 @@ export class SqlServerDeclaration {
         rows,
         queryOptions,
       );
-      // The indexes on the declared tables that the declaration does not
-      // name go first, with each rows option, as sqlpackage drops them
-      // (DropIndexesNotInSource; ADR 0002). A rebuild then has none to carry.
-      // An undeclared trigger stays until #7060 step c: a host may keep its
-      // own trigger on a declared table until it declares it.
+      // The indexes on the declared tables and the triggers on the declared
+      // tables and views that the declaration does not name go first, with
+      // each rows option, as sqlpackage drops them (DropIndexesNotInSource,
+      // DropDmlTriggersNotInSource; ADR 0002). A rebuild then has none to
+      // carry.
       await application.dropUndeclared();
       if (drifts.size === 0) return;
       const made = await application.run();
@@ -326,12 +326,6 @@ function droppedByBound(views: readonly View[]): CatalogName[] {
     .map(({ object }) => object);
 }
 
-type Trigger = Module & {
-  readonly object: CatalogName;
-  readonly parent: CatalogName;
-  readonly disabled: boolean;
-};
-
 type ForeignKey = {
   readonly table: CatalogName;
   readonly name: string;
@@ -344,7 +338,6 @@ type Capture = {
   readonly views: readonly View[];
   readonly foreignKeys: readonly ForeignKey[];
   readonly constraints: readonly string[];
-  readonly triggers: readonly Trigger[];
   readonly key: readonly string[];
 };
 
@@ -394,10 +387,39 @@ class Application {
     return this.#made;
   }
 
-  // Drops each index on a declared table that the declaration does not name.
-  // The index of a PRIMARY KEY or a UNIQUE constraint, and an index that the
-  // CREATE TABLE names, are the table's.
+  // Drops each index on a declared table and each DML trigger on a declared
+  // table or view that the declaration does not name. The index of a PRIMARY
+  // KEY or a UNIQUE constraint, and an index that the CREATE TABLE names, are
+  // the table's. A trigger that SQL Server ships stays, and a DDL trigger is
+  // on no table.
   async dropUndeclared(): Promise<void> {
+    const triggers = await this.query(
+      `SELECT d.[schema], d.name AS [table], t.name
+FROM OPENJSON(@relations) WITH ([schema] sysname '$[0]', name sysname '$[1]') AS d
+JOIN sys.triggers AS t ON t.parent_class = 1 AND t.parent_id = OBJECT_ID(QUOTENAME(d.[schema]) + N'.' + QUOTENAME(d.name))
+WHERE t.is_ms_shipped = 0
+ORDER BY 1, 2, 3`,
+      {
+        relations: JSON.stringify(
+          this.#statements
+            .filter(({ kind }) => kind === 'table' || kind === 'view')
+            .map(({ object }) => [object.schema, object.name]),
+        ),
+      },
+    );
+    for (const row of triggers) {
+      const table = { schema: String(row.schema), name: String(row.table) };
+      const trigger = { schema: table.schema, name: String(row.name) };
+      if (
+        !this.#statements.some(
+          (statement) =>
+            statement.kind === 'trigger' &&
+            sameName(statement.object, trigger) &&
+            sameName(statement.table, table),
+        )
+      )
+        await this.query(`DROP TRIGGER ${qualify(trigger)}`);
+    }
     const tables = this.#statements.filter(
       (statement) => statement.kind === 'table',
     );
@@ -562,7 +584,6 @@ WHERE k.referenced_object_id = OBJECT_ID(@table) AND k.parent_object_id <> k.ref
           sameName(statement.table, table.object)
         )
           await this.#make(statement);
-      await this.#triggers(captures[index]?.triggers ?? []);
     }
     for (const { table, name, definition, disabled } of foreignKeys) {
       await this.query(
@@ -609,12 +630,10 @@ ORDER BY n.column_id`,
   // refreshed.
   async #view(view: DeclaredStatement): Promise<void> {
     const views = await this.#dependents(view.object);
-    const triggers = await this.#triggersOf(view.object);
     await this.#dropBound(views);
     await this.query(`DROP VIEW ${qualify(view.object)}`);
     this.#dropped([...droppedByBound(views), view.object]);
     await this.#make(view);
-    await this.#triggers(triggers);
     await this.#views(views);
   }
 
@@ -681,16 +700,6 @@ EXEC sys.sp_executesql @restart;`,
     }
   }
 
-  async #triggers(triggers: readonly Trigger[]): Promise<void> {
-    for (const trigger of triggers) {
-      await this.#module(trigger);
-      if (trigger.disabled)
-        await this.query(
-          `DISABLE TRIGGER ${qualify(trigger.object)} ON ${qualify(trigger.parent)}`,
-        );
-    }
-  }
-
   async #capture(table: CatalogName): Promise<Capture> {
     const name = qualify(table);
     const foreignKeys = await this.query(
@@ -735,7 +744,6 @@ ORDER BY ic.key_ordinal`,
         };
       }),
       constraints: constraints.map(({ name }) => String(name)),
-      triggers: await this.#triggersOf(table),
       key: key.map(({ name }) => String(name)),
     };
   }
@@ -782,39 +790,6 @@ ORDER BY x.depth, s.name, v.name`,
         relations.some((relation) => sameName(relation, statement.table))
       )
         this.#pending.add(statement);
-  }
-
-  // The triggers on the object that the declaration does not declare: apply
-  // makes them again as they were. A declared trigger is made from its
-  // statement instead.
-  async #triggersOf(object: CatalogName): Promise<Trigger[]> {
-    const rows = await this.query(
-      `SELECT s.name AS [schema], t.name, t.is_disabled AS disabled, m.definition,
-  m.uses_ansi_nulls AS ansi_nulls, m.uses_quoted_identifier AS quoted_identifier
-FROM sys.triggers AS t
-JOIN sys.objects AS o ON o.object_id = t.object_id
-JOIN sys.schemas AS s ON s.schema_id = o.schema_id
-JOIN sys.sql_modules AS m ON m.object_id = t.object_id
-WHERE t.parent_id = OBJECT_ID(@object)
-ORDER BY t.name`,
-      { object: qualify(object) },
-    );
-    return rows.flatMap((row) => {
-      const trigger = catalogName(row);
-      return this.#statements.some(
-        (statement) =>
-          statement.kind === 'trigger' && sameName(statement.object, trigger),
-      )
-        ? []
-        : [
-            {
-              object: trigger,
-              parent: object,
-              disabled: row.disabled === true,
-              ...module(row),
-            },
-          ];
-    });
   }
 
   // Runs the text of a module of the catalog again, as its own batch and

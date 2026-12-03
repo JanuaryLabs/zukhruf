@@ -222,11 +222,10 @@ export class PostgresDeclaration {
       const ledger = found?.ledger === true;
       const read = await this.#read(transaction, ledger, queryOptions);
       const drifts = this.#drifts(read);
-      // The indexes on the declared tables that the declaration does not name
-      // go first, with each rows option, as sqlpackage, Atlas and Prisma drop
-      // them (ADR 0002). A rebuild then has none to carry. An undeclared
-      // trigger stays until #7060 step c: a host may keep its own trigger on a
-      // declared table until it declares it.
+      // The indexes on the declared tables and the triggers on the declared
+      // tables and views that the declaration does not name go first, with
+      // each rows option, as sqlpackage, Atlas and Prisma drop them (ADR
+      // 0002). A rebuild then has none to carry.
       for (const sql of await this.#undeclared(transaction, queryOptions))
         await transaction.query(sql, [], queryOptions);
       if (drifts.size === 0) return;
@@ -312,20 +311,29 @@ ORDER BY d.position`,
     );
   }
 
-  // The DROP of each index on a declared table that the declaration does not
-  // name. The index of a PRIMARY KEY, a UNIQUE or an EXCLUDE is its
-  // constraint's, which the CREATE TABLE makes. An index that a partition has
-  // from its parent goes with the parent's.
+  // The DROP of each index on a declared table and each trigger on a
+  // declared table or view that the declaration does not name. The index of
+  // a PRIMARY KEY, a UNIQUE or an EXCLUDE is its constraint's, which the
+  // CREATE TABLE makes. An internal trigger is a foreign key's or a
+  // deferrable constraint's. An index or a trigger that a partition has from
+  // its parent goes with the parent's.
   async #undeclared(
     session: Pick<PostgresSession, 'query'>,
     options: SignalOption,
   ): Promise<string[]> {
-    const tables = this.#statements.filter(
-      (statement): statement is DeclaredObject => statement.kind === 'table',
+    const relations = this.#statements.filter(
+      (statement): statement is DeclaredObject =>
+        statement.kind === 'table' || statement.kind === 'view',
     );
-    if (tables.length === 0) return [];
-    const found = await session.query(
-      `WITH d (schema, name) AS (SELECT * FROM ROWS FROM (pg_catalog.unnest($1::text[]), pg_catalog.unnest($2::text[])))
+    if (relations.length === 0) return [];
+    const declared = `WITH d (schema, name, relkinds) AS (SELECT * FROM ROWS FROM (pg_catalog.unnest($1::text[]), pg_catalog.unnest($2::text[]), pg_catalog.unnest($3::text[])))`;
+    const parameters = [
+      relations.map(({ object }) => object.schema),
+      relations.map(({ object }) => object.name),
+      relations.map(({ kind }) => RELKINDS[kind]),
+    ];
+    const indexes = await session.query(
+      `${declared}
 SELECT n.nspname AS schema, c.relname AS name
 FROM d
 JOIN pg_catalog.pg_namespace AS n ON n.nspname = d.schema
@@ -335,21 +343,44 @@ JOIN pg_catalog.pg_class AS c ON c.oid = i.indexrelid
 WHERE NOT EXISTS (SELECT FROM pg_catalog.pg_constraint AS k WHERE k.conindid = i.indexrelid AND k.conrelid = i.indrelid)
   AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits AS h WHERE h.inhrelid = i.indexrelid)
 ORDER BY 1, 2`,
-      [
-        tables.map(({ object }) => object.schema),
-        tables.map(({ object }) => object.name),
-      ],
+      parameters,
       options,
     );
-    return found.flatMap((row) => {
-      const object = catalogName(row);
-      return this.#statements.some(
-        (statement) =>
-          statement.kind === 'index' && sameName(statement.object, object),
-      )
-        ? []
-        : [`DROP INDEX ${qualify(object)}`];
-    });
+    const triggers = await session.query(
+      `${declared}
+SELECT n.nspname AS schema, c.relname AS name, g.tgname AS trigger
+FROM d
+JOIN pg_catalog.pg_namespace AS n ON n.nspname = d.schema
+JOIN pg_catalog.pg_class AS c ON c.relnamespace = n.oid AND c.relname = d.name AND pg_catalog.strpos(d.relkinds, c.relkind::text) > 0
+JOIN pg_catalog.pg_trigger AS g ON g.tgrelid = c.oid
+WHERE NOT g.tgisinternal AND g.tgparentid = 0
+ORDER BY 1, 2, 3`,
+      parameters,
+      options,
+    );
+    return [
+      ...indexes.flatMap((row) => {
+        const object = catalogName(row);
+        return this.#statements.some(
+          (statement) =>
+            statement.kind === 'index' && sameName(statement.object, object),
+        )
+          ? []
+          : [`DROP INDEX ${qualify(object)}`];
+      }),
+      ...triggers.flatMap((row) => {
+        const table = catalogName(row);
+        const name = String(row.trigger);
+        return this.#statements.some(
+          (statement) =>
+            statement.kind === 'trigger' &&
+            sameName(statement.table, table) &&
+            statement.object.name === name,
+        )
+          ? []
+          : [`DROP TRIGGER ${quote(name)} ON ${qualify(table)}`];
+      }),
+    ];
   }
 
   // A declared schema has only its name, so it is missing or it fits. Each
@@ -406,7 +437,6 @@ type Capture = {
   readonly foreignKeys: readonly ForeignKey[];
   readonly indexes: readonly CatalogName[];
   readonly sequences: readonly CatalogName[];
-  readonly triggers: readonly string[];
   readonly columns: readonly string[];
   readonly key: readonly string[];
 };
@@ -602,8 +632,6 @@ WHERE k.contype = 'f' AND k.confrelid = $1::pg_catalog.regclass AND k.conrelid <
           sameName(statement.table, table.object)
         )
           await this.#make(statement);
-      for (const trigger of captures[index]?.triggers ?? [])
-        await this.#query(trigger);
     }
     for (const { table, name, definition } of foreignKeys)
       await this.#query(
@@ -649,15 +677,13 @@ ORDER BY a.attnum`,
   // A stale view is dropped with the views that read it, made from its
   // statement, and the views that read it are made again.
   async #view(view: DeclaredObject): Promise<void> {
-    const { views, triggers } = await this.#catalog(async () => ({
-      views: await this.#dependents(view.object, 'relation'),
-      triggers: await this.#triggers(view.object),
-    }));
+    const views = await this.#catalog(() =>
+      this.#dependents(view.object, 'relation'),
+    );
     const dropped = [...views.map(({ object }) => object), view.object];
     await this.#query(`DROP VIEW ${dropped.map(qualify).join(', ')}`);
     this.#dropped(dropped);
     await this.#make(view);
-    for (const trigger of triggers) await this.#query(trigger);
     await this.#views(views);
   }
 
@@ -820,7 +846,6 @@ ORDER BY k.position`,
       })),
       indexes: indexes.map(catalogName),
       sequences: sequences.map(catalogName),
-      triggers: await this.#triggers(table),
       columns: columns.map(({ name }) => String(name)),
       key: key.map(({ name }) => String(name)),
     };
@@ -869,22 +894,6 @@ ORDER BY max(dependents.depth), n.nspname, c.relname`,
           ? row.options
           : null,
     }));
-  }
-
-  // The definitions of the triggers on the relation that the declaration does
-  // not declare: apply makes them again as they were. A declared trigger is
-  // made from its statement instead.
-  async #triggers(relation: CatalogName): Promise<string[]> {
-    const rows = await this.#query(
-      `SELECT t.tgname AS name, pg_catalog.pg_get_triggerdef(t.oid) AS definition FROM pg_catalog.pg_trigger AS t
-WHERE t.tgrelid = $1::pg_catalog.regclass AND NOT t.tgisinternal ORDER BY t.tgname`,
-      [qualify(relation)],
-    );
-    return rows.flatMap(({ name, definition }) =>
-      this.#declaredTrigger(relation, String(name)) === undefined
-        ? [String(definition)]
-        : [],
-    );
   }
 
   // Reads definitions with only pg_catalog on the search path, so each name

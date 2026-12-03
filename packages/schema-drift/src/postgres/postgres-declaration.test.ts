@@ -582,7 +582,7 @@ test('after apply with rows keep, the names that the database gives are those of
   ]);
 });
 
-test('apply with rows keep makes again an undeclared view, a trigger and a foreign key of an undeclared table, and not an index on the table that the declaration does not name', async () => {
+test('apply with rows keep makes again an undeclared view and a foreign key of an undeclared table, and not an index or a trigger on the table that the declaration does not name', async () => {
   await using db = await database();
   const pool = db.pool();
   await new PostgresDeclaration([
@@ -607,16 +607,11 @@ test('apply with rows keep makes again an undeclared view, a trigger and a forei
     await rows(pool, 'SELECT name FROM public.loud_run_names ORDER BY name'),
     [{ name: 'HOURLY' }, { name: 'NIGHTLY' }],
   );
-  assert.deepEqual(await rows(pool, 'SELECT name FROM public.written'), [
-    { name: 'hourly' },
-  ]);
-  assert.deepEqual(
-    await rows(
-      pool,
-      "SELECT indexname FROM pg_indexes WHERE tablename = 'runs' ORDER BY indexname",
-    ),
-    [{ indexname: 'runs_pkey' }],
-  );
+  assert.deepEqual(await rows(pool, 'SELECT name FROM public.written'), []);
+  assert.deepEqual(await attached(pool, 'runs'), {
+    indexes: [{ name: 'runs_pkey' }],
+    triggers: [],
+  });
   await assert.rejects(pool.query('INSERT INTO public.cases VALUES (9)'), {
     code: '23503',
     constraint: 'cases_run',
@@ -643,10 +638,15 @@ const chats = [
 ] as const;
 
 void test.each(['keep', 'replace'] as const, (rowsOption) =>
-  test(`apply with rows ${rowsOption} drops an index that a person made on a declared table, keeps a trigger on it and the rows, and the drift fits`, async () => {
+  test(`apply with rows ${rowsOption} drops an index and a trigger that a person made on a declared table, keeps the declared trigger and the rows, and the drift fits`, async () => {
     await using db = await database();
     const pool = db.pool();
-    const declaration = new PostgresDeclaration(chats);
+    const declaration = new PostgresDeclaration([
+      ...chats,
+      'CREATE TABLE public.written ("userId" text)',
+      'CREATE FUNCTION public.remember() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO public.written VALUES (NEW."userId"); RETURN NEW; END $$',
+      'CREATE TRIGGER chats_written AFTER INSERT ON public.chats FOR EACH ROW EXECUTE FUNCTION public.remember()',
+    ]);
     await declaration.apply(session(pool), { rows: 'replace' });
     await pool.query(`INSERT INTO public.chats VALUES (1, 'a'), (2, 'b');
       CREATE INDEX "idx_old_chats_userId" ON public.chats ("userId");
@@ -654,21 +654,113 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
       CREATE TRIGGER chats_refused BEFORE INSERT ON public.chats FOR EACH ROW EXECUTE FUNCTION public.refuse()`);
 
     await declaration.apply(session(pool), { rows: rowsOption });
+    await pool.query("INSERT INTO public.chats VALUES (3, 'c')");
 
     assert.deepEqual(await attached(pool, 'chats'), {
       indexes: [{ name: 'chats_pkey' }, { name: 'idx_chats_userId' }],
-      triggers: [{ name: 'chats_refused' }],
+      triggers: [{ name: 'chats_written' }],
     });
     assert.deepEqual(
       await rows(pool, 'SELECT id, "userId" FROM public.chats ORDER BY id'),
       [
         { id: 1, userId: 'a' },
         { id: 2, userId: 'b' },
+        { id: 3, userId: 'c' },
       ],
+    );
+    assert.deepEqual(await rows(pool, 'SELECT "userId" FROM public.written'), [
+      { userId: 'a' },
+      { userId: 'b' },
+      { userId: 'c' },
+    ]);
+    assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  }),
+);
+
+void test.each(['keep', 'replace'] as const, (rowsOption) =>
+  test(`apply with rows ${rowsOption} drops a trigger that a person made on a declared view, and one with the name of a declared trigger on another declared table`, async () => {
+    await using db = await database();
+    const pool = db.pool();
+    const declaration = new PostgresDeclaration([
+      ...chats,
+      'CREATE TABLE public.notes (id int PRIMARY KEY)',
+      'CREATE VIEW public.chat_users AS SELECT DISTINCT id, "userId" FROM public.chats',
+      "CREATE FUNCTION public.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'refused'; END $$",
+      'CREATE TRIGGER refused BEFORE INSERT ON public.notes FOR EACH ROW WHEN (NEW.id < 0) EXECUTE FUNCTION public.refuse()',
+    ]);
+    await declaration.apply(session(pool), { rows: 'replace' });
+    await pool.query(`CREATE FUNCTION public.insert_chat() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO public.chats VALUES (NEW.id, NEW."userId"); RETURN NEW; END $$;
+      CREATE TRIGGER chat_users_insert INSTEAD OF INSERT ON public.chat_users FOR EACH ROW EXECUTE FUNCTION public.insert_chat();
+      CREATE TRIGGER refused BEFORE INSERT ON public.chats FOR EACH ROW EXECUTE FUNCTION public.refuse()`);
+
+    await declaration.apply(session(pool), { rows: rowsOption });
+
+    assert.deepEqual(
+      await rows(
+        pool,
+        "SELECT tgrelid::regclass::text AS relation, tgname AS name FROM pg_trigger WHERE tgrelid IN ('public.chats'::regclass, 'public.notes'::regclass, 'public.chat_users'::regclass) AND NOT tgisinternal ORDER BY 1, 2",
+      ),
+      [{ relation: 'notes', name: 'refused' }],
+    );
+    await assert.rejects(
+      pool.query("INSERT INTO public.chat_users VALUES (1, 'a')"),
+      { message: /cannot insert into view "chat_users"/ },
     );
     assert.equal((await declaration.drift(session(pool))).drift, 'fits');
   }),
 );
+
+test('apply keeps the internal triggers of a foreign key and of a deferrable unique constraint between declared tables, so both still enforce', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const declaration = new PostgresDeclaration([
+    'CREATE TABLE public.users (id int PRIMARY KEY)',
+    'CREATE TABLE public.chats (id int PRIMARY KEY, "userId" int NOT NULL REFERENCES public.users (id), code text UNIQUE DEFERRABLE)',
+  ]);
+  await declaration.apply(session(pool), { rows: 'replace' });
+  const internal = () =>
+    rows(
+      pool,
+      "SELECT count(*)::int AS count FROM pg_trigger WHERE tgrelid IN ('public.users'::regclass, 'public.chats'::regclass) AND tgisinternal",
+    );
+  const before = await internal();
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(await internal(), before);
+  await assert.rejects(
+    pool.query("INSERT INTO public.chats VALUES (1, 9, 'a')"),
+    {
+      code: '23503',
+    },
+  );
+  await pool.query('INSERT INTO public.users VALUES (9)');
+  await assert.rejects(
+    pool.query("INSERT INTO public.chats VALUES (1, 9, 'a'), (2, 9, 'a')"),
+    { code: '23505' },
+  );
+});
+
+test('apply keeps the trigger that a partition of a declared table gets from its declared trigger', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const declaration = new PostgresDeclaration([
+    'CREATE TABLE public.events (id int NOT NULL, at date NOT NULL) PARTITION BY RANGE (at)',
+    "CREATE TABLE public.events_2026 PARTITION OF public.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
+    'CREATE TABLE public.written (id int)',
+    'CREATE FUNCTION public.remember() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO public.written VALUES (NEW.id); RETURN NEW; END $$',
+    'CREATE TRIGGER events_written AFTER INSERT ON public.events FOR EACH ROW EXECUTE FUNCTION public.remember()',
+  ]);
+  await declaration.apply(session(pool), { rows: 'replace' });
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+  await pool.query("INSERT INTO public.events VALUES (1, '2026-06-01')");
+
+  assert.deepEqual(await rows(pool, 'SELECT id FROM public.written'), [
+    { id: 1 },
+  ]);
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+});
 
 test('apply keeps an index and a trigger on a table that the declaration does not name, and a view on a declared table', async () => {
   await using db = await database();

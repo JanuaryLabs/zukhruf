@@ -542,7 +542,7 @@ test('after apply with rows keep, the constraint names are those of a new databa
   );
 });
 
-test('apply with rows keep makes again an undeclared view, a schema-bound view, a trigger and a foreign key of an undeclared table, and not an index on the table that the declaration does not name', async () => {
+test('apply with rows keep makes again an undeclared view, a schema-bound view and a foreign key of an undeclared table, and not an index or a trigger on the table that the declaration does not name', async () => {
   await using db = await database();
   const pool = await db.pool();
   await new SqlServerDeclaration([
@@ -582,13 +582,12 @@ test('apply with rows keep makes again an undeclared view, a schema-bound view, 
       { id: 2, status: 'due' },
     ],
   );
-  assert.deepEqual(await rows(pool, 'SELECT name FROM dbo.written'), [
-    { name: 'hourly' },
-  ]);
+  assert.deepEqual(await rows(pool, 'SELECT name FROM dbo.written'), []);
   assert.deepEqual(
     await rows(
       pool,
-      `SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.runs') AND is_primary_key = 0 AND type > 0`,
+      `SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.runs') AND is_primary_key = 0 AND type > 0
+       UNION ALL SELECT name FROM sys.triggers WHERE parent_id = OBJECT_ID(N'dbo.runs')`,
     ),
     [],
   );
@@ -598,7 +597,7 @@ test('apply with rows keep makes again an undeclared view, a schema-bound view, 
   });
 });
 
-test('apply with rows keep makes a disabled trigger and a disabled foreign key of an undeclared table again disabled', async () => {
+test('apply with rows keep makes a disabled foreign key of an undeclared table again disabled', async () => {
   await using db = await database();
   const pool = await db.pool();
   await new SqlServerDeclaration([
@@ -609,11 +608,6 @@ test('apply with rows keep makes a disabled trigger and a disabled foreign key o
     `CREATE TABLE dbo.cases (run int NOT NULL CONSTRAINT cases_run REFERENCES dbo.runs (id));
      ALTER TABLE dbo.cases NOCHECK CONSTRAINT cases_run;`,
   );
-  await rows(
-    pool,
-    "CREATE TRIGGER dbo.runs_refused ON dbo.runs AFTER INSERT AS THROW 50000, N'refused', 1",
-  );
-  await rows(pool, 'DISABLE TRIGGER dbo.runs_refused ON dbo.runs');
 
   await new SqlServerDeclaration([
     'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(10))',
@@ -622,10 +616,9 @@ test('apply with rows keep makes a disabled trigger and a disabled foreign key o
   assert.deepEqual(
     await rows(
       pool,
-      `SELECT (SELECT is_disabled FROM sys.triggers WHERE name = N'runs_refused') AS [trigger],
-         (SELECT is_disabled FROM sys.foreign_keys WHERE name = N'cases_run') AS foreign_key`,
+      `SELECT is_disabled AS foreign_key FROM sys.foreign_keys WHERE name = N'cases_run'`,
     ),
-    [{ trigger: true, foreign_key: true }],
+    [{ foreign_key: true }],
   );
 });
 
@@ -649,10 +642,14 @@ const chats = [
 ] as const;
 
 void test.each(['keep', 'replace'] as const, (rowsOption) =>
-  test(`apply with rows ${rowsOption} drops an index that a person made on a declared table, keeps a trigger on it and the rows, and the drift fits`, async () => {
+  test(`apply with rows ${rowsOption} drops an index and a trigger that a person made on a declared table, keeps the declared trigger and the rows, and the drift fits`, async () => {
     await using db = await database();
     const pool = await db.pool();
-    const declaration = new SqlServerDeclaration(chats);
+    const declaration = new SqlServerDeclaration([
+      ...chats,
+      'CREATE TABLE dbo.written (userId nvarchar(100))',
+      'CREATE TRIGGER dbo.chats_written ON dbo.chats AFTER INSERT AS INSERT INTO dbo.written SELECT userId FROM inserted',
+    ]);
     await declaration.apply(session(pool), { rows: 'replace' });
     await rows(
       pool,
@@ -665,17 +662,59 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
     );
 
     await declaration.apply(session(pool), { rows: rowsOption });
+    await rows(pool, "INSERT INTO dbo.chats VALUES (3, N'c')");
 
     assert.deepEqual(await attached(pool, 'dbo.chats'), {
       indexes: [{ name: 'chats_pkey' }, { name: 'idx_chats_userId' }],
-      triggers: [{ name: 'chats_refused' }],
+      triggers: [{ name: 'chats_written' }],
     });
     assert.deepEqual(
       await rows(pool, 'SELECT id, userId FROM dbo.chats ORDER BY id'),
       [
         { id: 1, userId: 'a' },
         { id: 2, userId: 'b' },
+        { id: 3, userId: 'c' },
       ],
+    );
+    assert.deepEqual(
+      await rows(pool, 'SELECT userId FROM dbo.written ORDER BY userId'),
+      [{ userId: 'a' }, { userId: 'b' }, { userId: 'c' }],
+    );
+    assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  }),
+);
+
+void test.each(['keep', 'replace'] as const, (rowsOption) =>
+  test(`apply with rows ${rowsOption} drops a trigger that a person made on a declared view, and a declared trigger's name on another declared table, which it then makes on its own`, async () => {
+    await using db = await database();
+    const pool = await db.pool();
+    const declaration = new SqlServerDeclaration([
+      ...chats,
+      'CREATE TABLE dbo.notes (id int PRIMARY KEY)',
+      'CREATE VIEW dbo.chat_users AS SELECT DISTINCT id, userId FROM dbo.chats',
+      "CREATE TRIGGER dbo.refused ON dbo.notes AFTER INSERT AS IF EXISTS (SELECT 1 FROM inserted WHERE id < 0) THROW 50000, N'refused', 1",
+    ]);
+    await declaration.apply(session(pool), { rows: 'replace' });
+    await rows(
+      pool,
+      `DROP TRIGGER dbo.refused;
+       EXEC (N'CREATE TRIGGER dbo.refused ON dbo.chats AFTER INSERT AS THROW 50000, N''refused'', 1');
+       EXEC (N'CREATE TRIGGER dbo.chat_users_insert ON dbo.chat_users INSTEAD OF INSERT AS INSERT INTO dbo.chats SELECT id, userId FROM inserted');`,
+    );
+
+    await declaration.apply(session(pool), { rows: rowsOption });
+
+    assert.deepEqual(
+      await rows(
+        pool,
+        `SELECT OBJECT_NAME(parent_id) AS relation, name FROM sys.triggers
+         WHERE parent_id IN (OBJECT_ID(N'dbo.chats'), OBJECT_ID(N'dbo.notes'), OBJECT_ID(N'dbo.chat_users')) ORDER BY 1, 2`,
+      ),
+      [{ relation: 'notes', name: 'refused' }],
+    );
+    await assert.rejects(
+      rows(pool, "INSERT INTO dbo.chat_users VALUES (1, N'a')"),
+      { message: /DISTINCT/ },
     );
     assert.equal((await declaration.drift(session(pool))).drift, 'fits');
   }),
