@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-03 (backlog #7062).
 
+Changed in part on 2026-12-03 (#7062): a run with `--test-randomize` or `--test-random-seed` is one run of every test, and the state waits for the next run. Node refuses a random order beside `--test-rerun-failures` (`ERR_INVALID_ARG_VALUE`, v26.13.1), so with b4fc73ed every randomized run of a test target failed before its first test. Of the 15 test flags probed beside `--test-rerun-failures`, only these two are refused.
+
 Decision-makers: the owner, who asked for a search over Node's own test flags before any package of our own (2026-12-03: "try a combination of them and see if actually there is a way to fix this without having us to hand roll another package yet"), then chose this design in `@zukhruf/nx` over a new package `@zukhruf/test-runner`, a state for every project over a state that a repo turns on, and a refusal of `--test-rerun-failures` over passing it to Node (2026-12-03); the zukhruf session c0ef1e38, which ran the search and found the key fault of the blank suite.
 
 While you fix a red project, each run waits for every test again, also the ones that passed. Node has one feature for this, `--test-rerun-failures=<file>`: it keeps the tests that passed and runs only the others. Alone it gives a false green. Probes on Node v26.13.1:

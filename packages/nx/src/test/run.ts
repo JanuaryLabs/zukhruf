@@ -192,12 +192,20 @@ async function failedFirst(kept: string): Promise<End> {
   }
 }
 
+// Node refuses a random order beside a rerun state (ERR_INVALID_ARG_VALUE,
+// v26.13.1), so a run in a random order runs every test once, and the state
+// waits for the next run.
+const randomized = others.some((word) =>
+  /^--test-random(?:ize|-seed)(?:=|$)/.test(word),
+);
 const refused = others.find((word) =>
   /^--test-rerun-failures(?:=|$)/.test(word),
 );
 if (refused === undefined) {
   const end =
-    state === undefined ? await nodeTest([]) : await failedFirst(state);
+    state === undefined || randomized
+      ? await nodeTest([])
+      : await failedFirst(state);
   if (end.signal === undefined) {
     process.exitCode = end.exitCode;
   } else {
