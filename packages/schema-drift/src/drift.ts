@@ -18,7 +18,7 @@ export type ObjectKind =
 
 /** One declared object that does not fit. */
 export type DriftedObject = {
-  /** Qualified on Postgres and SQL Server: '_warehouse.extraction_coverage'. An index on SQL Server: 'dbo.runs.runs_by_name'. A comment on Postgres: the kind of its target and its name, 'column _warehouse.extraction_coverage.stream'. */
+  /** Qualified on Postgres and SQL Server: '_warehouse.extraction_coverage'. An index on SQL Server: 'dbo.runs.runs_by_name'. A trigger on Postgres: 'app.runs.runs_audited'; on SQL Server: 'dbo.runs_audited'. A comment on Postgres: the kind of its target and its name, 'column _warehouse.extraction_coverage.stream'. */
   readonly name: string;
   readonly kind: ObjectKind;
   readonly drift: 'missing' | 'stale';

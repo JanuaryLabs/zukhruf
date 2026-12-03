@@ -302,7 +302,7 @@ void test.each(
 );
 
 const UNREADABLE =
-  'A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE or SCHEMA) and its name: ';
+  'A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE, TRIGGER or SCHEMA) and its name: ';
 
 void test.each(
   [
@@ -321,9 +321,23 @@ void test.each(
       message: 'A declaration does not use IF NOT EXISTS: ',
     },
     {
+      statement: 'CREATE TRIGGER t_written ON app.t AFTER INSERT AS SELECT 1',
+      message: 'A declared object needs a schema in its name: ',
+    },
+    {
       statement:
-        'CREATE TRIGGER app.t_written ON app.t AFTER INSERT AS SELECT 1',
-      message: UNREADABLE,
+        'CREATE TRIGGER other.t_written ON app.t AFTER INSERT AS SELECT 1',
+      message: 'A trigger is in the schema of its table: ',
+    },
+    {
+      statement:
+        'CREATE TRIGGER app.t_ddl ON DATABASE AFTER CREATE_TABLE AS SELECT 1',
+      message: 'A declared trigger is a DML trigger on a table or a view: ',
+    },
+    {
+      statement:
+        'CREATE TRIGGER app.t_logon ON ALL SERVER FOR LOGON AS SELECT 1',
+      message: 'A declared trigger is a DML trigger on a table or a view: ',
     },
     {
       statement: 'INSERT INTO app.t VALUES (1)',
@@ -1187,4 +1201,219 @@ test('drift and check need only the query of the session: a session with no tran
 
   await table.check(reader);
   assert.equal((await table.drift(reader)).drift, 'fits');
+});
+
+// A table whose triggers write each event into app.audit: one AFTER INSERT
+// with a body of several statements, and one AFTER UPDATE.
+const audited = [
+  'CREATE SCHEMA app',
+  'CREATE TABLE app.runs (id int PRIMARY KEY, name nvarchar(100) NOT NULL)',
+  'CREATE TABLE app.audit (event nvarchar(200) NOT NULL)',
+  `CREATE TRIGGER app.runs_audited ON app.runs AFTER INSERT AS
+BEGIN
+  SET NOCOUNT ON;
+  INSERT INTO app.audit (event) SELECT N'row ' + name FROM inserted;
+END;`,
+  `CREATE OR ALTER TRIGGER [app].[runs_renamed] ON [app].[runs] AFTER UPDATE AS
+BEGIN
+  SET NOCOUNT ON;
+  INSERT INTO app.audit (event) SELECT N'renamed ' + name FROM inserted;
+END`,
+] as const;
+
+async function audit(pool: Pool): Promise<unknown[]> {
+  return rows(pool, 'SELECT event FROM app.audit ORDER BY event');
+}
+
+test('a new database has none of the declared triggers, and apply makes each one with its ledger row, so check passes and each trigger fires', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  const declaration = new SqlServerDeclaration(audited, {
+    ledgerSchema: 'app',
+  });
+
+  const before = await declaration.drift(session(pool));
+  await declaration.apply(session(pool), { rows: 'replace' });
+  await declaration.check(session(pool));
+  await rows(pool, "INSERT INTO app.runs VALUES (1, N'a'), (2, N'b')");
+  await rows(pool, "UPDATE app.runs SET name = N'c' WHERE id = 2");
+
+  assert.deepEqual(before.objects.slice(3), [
+    { name: 'app.runs_audited', kind: 'trigger', drift: 'missing' },
+    { name: 'app.runs_renamed', kind: 'trigger', drift: 'missing' },
+  ]);
+  assert.deepEqual(
+    await rows(
+      pool,
+      "SELECT name, LEN(checksum) AS checksum FROM app.zukhruf_schema_drift WHERE kind = N'trigger' ORDER BY name",
+    ),
+    [
+      { name: 'app.runs_audited', checksum: 64 },
+      { name: 'app.runs_renamed', checksum: 64 },
+    ],
+  );
+  assert.deepEqual(await audit(pool), [
+    { event: 'renamed c' },
+    { event: 'row a' },
+    { event: 'row b' },
+  ]);
+});
+
+test('a declared trigger whose name another table holds in its schema is missing', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  const declaration = new SqlServerDeclaration(audited);
+  await declaration.apply(session(pool), { rows: 'replace' });
+  await rows(
+    pool,
+    `DROP TRIGGER app.runs_audited;
+     CREATE TABLE app.notes (id int);`,
+  );
+  await rows(
+    pool,
+    'CREATE TRIGGER app.runs_audited ON app.notes AFTER INSERT AS SELECT 1',
+  );
+
+  assert.deepEqual(await declaration.drift(session(pool)), {
+    drift: 'stale',
+    objects: [{ name: 'app.runs_audited', kind: 'trigger', drift: 'missing' }],
+  });
+});
+
+void test.each(
+  [
+    {
+      refused: 'a trigger before the table it is on',
+      statements: [
+        'CREATE TRIGGER app.t ON app.runs AFTER INSERT AS SELECT 1',
+        'CREATE TABLE app.runs (id int)',
+      ],
+    },
+    {
+      refused: 'a trigger on a table that the declaration does not make',
+      statements: ['CREATE TRIGGER app.t ON app.runs AFTER INSERT AS SELECT 1'],
+    },
+  ] as const,
+  ({ refused, statements }) =>
+    test(`the constructor refuses ${refused}`, () => {
+      assert.throws(() => new SqlServerDeclaration(statements), {
+        message:
+          'A trigger of a declaration is on a table or a view that an earlier statement makes: CREATE TRIGGER app.t ON app.runs AFTER INSERT AS SELECT 1',
+      });
+    }),
+);
+
+test('a changed trigger statement makes only the trigger stale, and apply replaces it, so the new trigger fires', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  await new SqlServerDeclaration(audited).apply(session(pool), {
+    rows: 'replace',
+  });
+  const changed = new SqlServerDeclaration(
+    audited.map((statement) => statement.replace("N'row '", "N'each '")),
+  );
+
+  const report = await changed.drift(session(pool));
+  await changed.apply(session(pool), { rows: 'keep' });
+  await rows(pool, "INSERT INTO app.runs VALUES (1, N'a')");
+
+  assert.deepEqual(report, {
+    drift: 'stale',
+    objects: [{ name: 'app.runs_audited', kind: 'trigger', drift: 'stale' }],
+  });
+  assert.equal((await changed.drift(session(pool))).drift, 'fits');
+  assert.deepEqual(await audit(pool), [{ event: 'each a' }]);
+});
+
+test('a declared trigger that a person drops by hand is missing, one that a person disables is stale, and apply makes each fire again', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  const declaration = new SqlServerDeclaration(audited);
+  await declaration.apply(session(pool), { rows: 'replace' });
+  await rows(
+    pool,
+    `DROP TRIGGER app.runs_renamed;
+     DISABLE TRIGGER app.runs_audited ON app.runs;`,
+  );
+
+  const report = await declaration.drift(session(pool));
+  await declaration.apply(session(pool), { rows: 'keep' });
+  await rows(pool, "INSERT INTO app.runs VALUES (1, N'a')");
+  await rows(pool, "UPDATE app.runs SET name = N'b'");
+
+  assert.deepEqual(report, {
+    drift: 'stale',
+    objects: [
+      { name: 'app.runs_audited', kind: 'trigger', drift: 'stale' },
+      { name: 'app.runs_renamed', kind: 'trigger', drift: 'missing' },
+    ],
+  });
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.deepEqual(await audit(pool), [
+    { event: 'renamed b' },
+    { event: 'row a' },
+  ]);
+});
+
+void test.each(['keep', 'replace'] as const, (rowsOption) =>
+  test(`a stale table that apply with rows ${rowsOption} makes again gets its declared triggers again, which do not fire for the rows that apply copies`, async () => {
+    await using db = await database();
+    const pool = await db.pool();
+    await new SqlServerDeclaration(audited).apply(session(pool), {
+      rows: 'replace',
+    });
+    await rows(
+      pool,
+      "INSERT INTO app.runs VALUES (1, N'a'); DELETE FROM app.audit;",
+    );
+    const declaration = new SqlServerDeclaration(
+      audited.map((statement) =>
+        statement.replace(
+          'name nvarchar(100) NOT NULL)',
+          'name nvarchar(100) NOT NULL, status nvarchar(10))',
+        ),
+      ),
+    );
+
+    await declaration.apply(session(pool), { rows: rowsOption });
+    const copied = await audit(pool);
+    await rows(pool, "INSERT INTO app.runs (id, name) VALUES (2, N'b')");
+
+    assert.deepEqual(copied, []);
+    assert.deepEqual(await rows(pool, 'SELECT id FROM app.runs ORDER BY id'), [
+      ...(rowsOption === 'keep' ? [{ id: 1 }] : []),
+      { id: 2 },
+    ]);
+    assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+    assert.deepEqual(await audit(pool), [{ event: 'row b' }]);
+  }),
+);
+
+test('a declared INSTEAD OF trigger on a stale view is made again after apply replaces the view', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  const view = (columns: string) => [
+    'CREATE SCHEMA app',
+    'CREATE TABLE app.runs (id int PRIMARY KEY, name nvarchar(100) NOT NULL)',
+    `CREATE VIEW app.run_names AS SELECT DISTINCT ${columns} FROM app.runs`,
+    `CREATE TRIGGER app.run_names_insert ON app.run_names INSTEAD OF INSERT AS
+BEGIN
+  SET NOCOUNT ON;
+  INSERT INTO app.runs (id, name) SELECT id, name FROM inserted;
+END`,
+  ];
+  await new SqlServerDeclaration(view('id, name')).apply(session(pool), {
+    rows: 'replace',
+  });
+  const declaration = new SqlServerDeclaration(
+    view('id, name, UPPER(name) AS loud'),
+  );
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+  await rows(pool, "INSERT INTO app.run_names (id, name) VALUES (1, N'a')");
+
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.deepEqual(await rows(pool, 'SELECT loud FROM app.run_names'), [
+    { loud: 'A' },
+  ]);
 });

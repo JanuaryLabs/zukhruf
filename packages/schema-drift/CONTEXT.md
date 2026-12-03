@@ -21,7 +21,7 @@ One string of the `statements` of a declaration. It holds one statement, and the
 _Avoid_: Statement (the statement is the SQL that an element holds), entry, changeset (a Liquibase changeset is a change, not a shape)
 
 **Object**:
-A thing that a CREATE statement makes in a database and that the catalog lists. On SQLite: a table, a virtual table, an index, a view or a trigger. On Postgres and SQL Server: a table, an index, a view, a sequence, a function, a procedure or a schema.
+A thing that a CREATE statement makes in a database and that the catalog lists. On SQLite: a table, a virtual table, an index, a view or a trigger. On Postgres and SQL Server: a table, an index, a view, a sequence, a function, a procedure, a DML trigger or a schema.
 _Avoid_: Relation (a relation is a table or a view only), entity
 
 **Kind**:

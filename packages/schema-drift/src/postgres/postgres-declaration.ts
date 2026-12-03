@@ -7,6 +7,7 @@ import {
   type DeclaredComment,
   type DeclaredObject,
   type DeclaredStatement,
+  type DeclaredTrigger,
   declared,
 } from './postgres-statement.ts';
 
@@ -38,20 +39,25 @@ const LOCK = '5259718222000423873';
 const LEDGER = 'zukhruf_schema_drift';
 
 // The relkind of pg_class that each kind of relation has.
-const RELKINDS: Readonly<Record<DeclaredObject['kind'], string>> = {
+const RELKINDS: Readonly<
+  Record<DeclaredObject['kind'] | DeclaredTrigger['kind'], string>
+> = {
   table: 'rp',
   index: 'iI',
   view: 'v',
   sequence: 'S',
   function: '',
   procedure: '',
+  trigger: '',
   schema: '',
 };
 
 // The types of the columns of the VALUES list of #read: position, then kind,
-// schema, name, qualified, relkinds, target and attribute.
+// schema, name, qualified, relkinds, target, attribute and the table of a
+// trigger.
 const DECLARED_COLUMN_TYPES = [
   'int',
+  'text',
   'text',
   'text',
   'text',
@@ -64,8 +70,14 @@ const DECLARED_COLUMN_TYPES = [
 // The relkinds whose columns a declaration describes: a table or a view.
 const COLUMN_RELKINDS = 'rpv';
 
+// The triggers of the catalog that a row of d declares. An internal trigger
+// is the one of a foreign key or of a deferred constraint.
+const TRIGGER = `SELECT FROM pg_catalog.pg_trigger AS t JOIN pg_catalog.pg_class AS c ON c.oid = t.tgrelid JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+  WHERE n.nspname = d.schema AND c.relname = d.table AND t.tgname = d.name AND NOT t.tgisinternal`;
+
 // Whether the catalog lists the object of each row of d.
 const PRESENT = `CASE d.kind
+  WHEN 'trigger' THEN EXISTS (${TRIGGER})
   WHEN 'schema' THEN EXISTS (SELECT FROM pg_catalog.pg_namespace AS n WHERE n.nspname = d.name)
   WHEN 'function' THEN EXISTS (SELECT FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace WHERE n.nspname = d.schema AND p.proname = d.name AND p.prokind = 'f')
   WHEN 'procedure' THEN EXISTS (SELECT FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace WHERE n.nspname = d.schema AND p.proname = d.name AND p.prokind = 'p')
@@ -80,6 +92,10 @@ const PRESENT = `CASE d.kind
     WHERE n.nspname = d.schema AND c.relname = d.name AND pg_catalog.strpos(d.relkinds, c.relkind::text) > 0 AND (d.attribute IS NULL) = (a.attnum IS NULL)))
   ELSE EXISTS (SELECT FROM pg_catalog.pg_class AS c JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace WHERE n.nspname = d.schema AND c.relname = d.name AND pg_catalog.strpos(d.relkinds, c.relkind::text) > 0)
 END`;
+
+// Whether a declared trigger is disabled: its statement makes it enabled, so
+// a disabled one is stale, as sqlpackage's IgnoreDmlTriggerState=False has it.
+const DISABLED = `d.kind = 'trigger' AND EXISTS (${TRIGGER} AND t.tgenabled = 'D')`;
 
 function quote(identifier: string): string {
   return `"${identifier.replaceAll('"', '""')}"`;
@@ -104,14 +120,14 @@ function undefinedTable(error: unknown): boolean {
 }
 
 /**
- * The tables, indexes, views, sequences, functions, procedures and schemas
- * that a package owns in a Postgres database, by the CREATE statements that
- * make them, one statement for each object. The constructor reads the kind
- * and the qualified name of each statement from its head (ADR 0011), and the
- * checksum of its tokens (ADR 0010). `drift` compares each checksum with the
- * ledger row of its object (ADR 0009); `apply` makes each missing object and
- * replaces or rebuilds each stale one (ADR 0012), in one transaction under the
- * lock of the package (ADR 0014).
+ * The tables, indexes, views, sequences, functions, procedures, triggers and
+ * schemas that a package owns in a Postgres database, by the CREATE
+ * statements that make them, one statement for each object. The constructor
+ * reads the kind and the qualified name of each statement from its head (ADR
+ * 0011), and the checksum of its tokens (ADR 0010). `drift` compares each
+ * checksum with the ledger row of its object (ADR 0009); `apply` makes each
+ * missing object and replaces or rebuilds each stale one (ADR 0012), in one
+ * transaction under the lock of the package (ADR 0014).
  */
 export class PostgresDeclaration {
   /** The statements as the caller gave them, in order, frozen, so a package can compose another package's declaration into its own. */
@@ -144,6 +160,7 @@ export class PostgresDeclaration {
         throw new Error(
           `A comment of a declaration describes an object that an earlier statement makes: ${statement.statement}`,
         );
+      if (statement.kind === 'trigger') ordered(statement, read, index);
     }
     this.#statements = read;
     this.#ledger = `${quote(options?.ledgerSchema ?? 'public')}.${quote(LEDGER)}`;
@@ -260,8 +277,8 @@ export class PostgresDeclaration {
       return `(${placeholders.join(', ')})`;
     });
     return session.query(
-      `SELECT d.position, ${PRESENT} AS present, ${ledger ? 'l.checksum' : 'NULL::text'} AS recorded
-FROM (VALUES ${values.join(', ')}) AS d (position, kind, schema, name, qualified, relkinds, target, attribute)
+      `SELECT d.position, ${PRESENT} AS present, ${DISABLED} AS disabled, ${ledger ? 'l.checksum' : 'NULL::text'} AS recorded
+FROM (VALUES ${values.join(', ')}) AS d (position, kind, schema, name, qualified, relkinds, target, attribute, "table")
 ${ledger ? `LEFT JOIN ${this.#ledger} AS l ON l.kind = d.kind AND l.name = d.qualified` : ''}
 ORDER BY d.position`,
       this.#statements.flatMap((statement, index) => {
@@ -275,6 +292,7 @@ ORDER BY d.position`,
             RELKINDS[statement.kind],
             null,
             null,
+            statement.kind === 'trigger' ? statement.table.name : null,
           ];
         const { on } = statement;
         return [
@@ -286,6 +304,7 @@ ORDER BY d.position`,
           on.kind === 'column' ? COLUMN_RELKINDS : RELKINDS[on.kind],
           on.kind,
           on.kind === 'column' ? on.column : null,
+          null,
         ];
       }),
       options,
@@ -333,7 +352,8 @@ ORDER BY 1, 2`,
   }
 
   // A declared schema has only its name, so it is missing or it fits. Each
-  // other object fits when it exists and its ledger row has its checksum.
+  // other object fits when it exists and its ledger row has its checksum, and
+  // a trigger when it is enabled too.
   #drifts(
     rows: readonly Record<string, unknown>[],
   ): ReadonlyMap<DeclaredStatement, ObjectDrift> {
@@ -344,7 +364,7 @@ ORDER BY 1, 2`,
       if (row.present !== true) drifts.set(statement, 'missing');
       else if (
         statement.kind !== 'schema' &&
-        row.recorded !== statement.checksum
+        (row.recorded !== statement.checksum || row.disabled === true)
       )
         drifts.set(statement, 'stale');
     }
@@ -400,6 +420,10 @@ class Application {
   readonly #rows: Rows;
   readonly #queryOptions: SignalOption;
   readonly #made = new Set<DeclaredStatement>();
+  // The declared triggers that apply dropped with their table, their view or
+  // the function that they execute. The run loop makes each at its own place,
+  // after what it needs (#7060).
+  readonly #pending = new Set<DeclaredTrigger>();
   readonly #temporary = randomBytes(6).toHex();
   #renamed = 0;
 
@@ -419,11 +443,18 @@ class Application {
 
   async run(): Promise<ReadonlySet<DeclaredStatement>> {
     for (const statement of this.#statements) {
+      if (statement.kind === 'trigger' && this.#pending.has(statement)) {
+        await this.#make(statement);
+        continue;
+      }
       if (this.#made.has(statement)) continue;
       const drift = this.#drifts.get(statement);
       if (drift === 'missing') await this.#make(statement);
       else if (drift === 'stale') await this.#replace(statement);
     }
+    // A trigger that executes a function by a name with no schema may come
+    // before it, and so before the place where apply dropped it.
+    for (const trigger of this.#pending) await this.#make(trigger);
     return this.#made;
   }
 
@@ -456,6 +487,11 @@ class Application {
         return;
       case 'procedure':
         await this.#query(`DROP PROCEDURE ${name}`);
+        break;
+      case 'trigger':
+        await this.#query(
+          `DROP TRIGGER ${quote(statement.object.name)} ON ${qualify(statement.table)}`,
+        );
         break;
       case 'schema':
         // A declared schema has only its name: it is missing or it fits.
@@ -512,6 +548,10 @@ WHERE k.contype = 'f' AND k.confrelid = $1::pg_catalog.regclass AND k.conrelid <
       await this.#query(
         `DROP VIEW ${views.map(({ object }) => qualify(object)).join(', ')}`,
       );
+    this.#dropped([
+      ...views.map(({ object }) => object),
+      ...group.map(({ object }) => object),
+    ]);
     for (const { table, name } of foreignKeys)
       await this.#query(
         `ALTER TABLE ${qualify(table)} DROP CONSTRAINT ${quote(name)}`,
@@ -612,29 +652,85 @@ ORDER BY a.attnum`,
       views: await this.#dependents(view.object, 'relation'),
       triggers: await this.#triggers(view.object),
     }));
-    await this.#query(
-      `DROP VIEW ${[...views.map(({ object }) => object), view.object]
-        .map(qualify)
-        .join(', ')}`,
-    );
+    const dropped = [...views.map(({ object }) => object), view.object];
+    await this.#query(`DROP VIEW ${dropped.map(qualify).join(', ')}`);
+    this.#dropped(dropped);
     await this.#make(view);
     for (const trigger of triggers) await this.#query(trigger);
     await this.#views(views);
   }
 
-  // A stale function is dropped with the views that read it, made from its
-  // statement, and the views that read it are made again (ADR 0018).
+  // A stale function is dropped with the views that read it and the
+  // triggers that execute it, made from its statement, and the views and the
+  // triggers are made again (ADR 0018): a declared trigger at its own place,
+  // any other from its definition.
   async #function(routine: DeclaredObject): Promise<void> {
-    const views = await this.#catalog(() =>
-      this.#dependents(routine.object, 'function'),
-    );
+    const { views, triggers } = await this.#catalog(async () => ({
+      views: await this.#dependents(routine.object, 'function'),
+      triggers: await this.#executing(routine.object),
+    }));
+    for (const trigger of triggers) {
+      await this.#query(
+        `DROP TRIGGER ${quote(trigger.name)} ON ${qualify(trigger.table)}`,
+      );
+      const statement = this.#declaredTrigger(trigger.table, trigger.name);
+      if (statement !== undefined) this.#pending.add(statement);
+    }
     if (views.length > 0)
       await this.#query(
         `DROP VIEW ${views.map(({ object }) => qualify(object)).join(', ')}`,
       );
+    this.#dropped(views.map(({ object }) => object));
     await this.#query(`DROP FUNCTION ${qualify(routine.object)}`);
     await this.#make(routine);
     await this.#views(views);
+    for (const trigger of triggers)
+      if (this.#declaredTrigger(trigger.table, trigger.name) === undefined)
+        await this.#query(trigger.definition);
+  }
+
+  // The triggers that execute the function, with their tables and their
+  // definitions. An internal trigger executes a function of the catalog.
+  async #executing(
+    routine: CatalogName,
+  ): Promise<{ table: CatalogName; name: string; definition: string }[]> {
+    const rows = await this.#query(
+      `SELECT n.nspname AS schema, c.relname AS name, t.tgname AS trigger, pg_catalog.pg_get_triggerdef(t.oid) AS definition
+FROM pg_catalog.pg_trigger AS t
+JOIN pg_catalog.pg_class AS c ON c.oid = t.tgrelid
+JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+WHERE t.tgfoid = $1::pg_catalog.regproc AND NOT t.tgisinternal
+ORDER BY n.nspname, c.relname, t.tgname`,
+      [qualify(routine)],
+    );
+    return rows.map((row) => ({
+      table: catalogName(row),
+      name: String(row.trigger),
+      definition: String(row.definition),
+    }));
+  }
+
+  // The declared triggers on the relations that apply dropped or renamed
+  // away go with them; the run loop makes each one again.
+  #dropped(relations: readonly CatalogName[]): void {
+    for (const statement of this.#statements)
+      if (
+        statement.kind === 'trigger' &&
+        relations.some((relation) => sameName(relation, statement.table))
+      )
+        this.#pending.add(statement);
+  }
+
+  #declaredTrigger(
+    table: CatalogName,
+    name: string,
+  ): DeclaredTrigger | undefined {
+    return this.#statements.find(
+      (statement): statement is DeclaredTrigger =>
+        statement.kind === 'trigger' &&
+        sameName(statement.table, table) &&
+        statement.object.name === name,
+    );
   }
 
   // A stale sequence is made from its statement. With rows: 'keep', it keeps
@@ -774,13 +870,20 @@ ORDER BY max(dependents.depth), n.nspname, c.relname`,
     }));
   }
 
+  // The definitions of the triggers on the relation that the declaration does
+  // not declare: apply makes them again as they were. A declared trigger is
+  // made from its statement instead.
   async #triggers(relation: CatalogName): Promise<string[]> {
     const rows = await this.#query(
-      `SELECT pg_catalog.pg_get_triggerdef(t.oid) AS definition FROM pg_catalog.pg_trigger AS t
+      `SELECT t.tgname AS name, pg_catalog.pg_get_triggerdef(t.oid) AS definition FROM pg_catalog.pg_trigger AS t
 WHERE t.tgrelid = $1::pg_catalog.regclass AND NOT t.tgisinternal ORDER BY t.tgname`,
       [qualify(relation)],
     );
-    return rows.map(({ definition }) => String(definition));
+    return rows.flatMap(({ name, definition }) =>
+      this.#declaredTrigger(relation, String(name)) === undefined
+        ? [String(definition)]
+        : [],
+    );
   }
 
   // Reads definitions with only pg_catalog on the search path, so each name
@@ -810,6 +913,7 @@ WHERE t.tgrelid = $1::pg_catalog.regclass AND NOT t.tgisinternal ORDER BY t.tgna
   async #make(statement: DeclaredStatement): Promise<void> {
     await this.#query(statement.statement);
     this.#made.add(statement);
+    if (statement.kind === 'trigger') this.#pending.delete(statement);
     if (statement.kind === 'comment') return;
     for (const comment of this.#statements)
       if (comment.kind === 'comment' && describes(comment, statement)) {
@@ -826,8 +930,38 @@ WHERE t.tgrelid = $1::pg_catalog.regclass AND NOT t.tgisinternal ORDER BY t.tgna
   }
 }
 
+// A trigger comes after the table or the view that it is on, and after the
+// declared function that it executes, so apply makes them first.
+function ordered(
+  trigger: DeclaredTrigger,
+  read: readonly DeclaredStatement[],
+  index: number,
+): void {
+  const earlier = read.slice(0, index);
+  if (
+    !earlier.some(
+      (statement) =>
+        (statement.kind === 'table' || statement.kind === 'view') &&
+        sameName(statement.object, trigger.table),
+    )
+  )
+    throw new Error(
+      `A trigger of a declaration is on a table or a view that an earlier statement makes: ${trigger.statement}`,
+    );
+  const routine = trigger.function;
+  const executes = (statement: DeclaredStatement) =>
+    statement.kind === 'function' && sameName(routine, statement.object);
+  if (routine !== undefined && read.some(executes) && !earlier.some(executes))
+    throw new Error(
+      `A trigger of a declaration executes a declared function that an earlier statement makes: ${trigger.statement}`,
+    );
+}
+
 // Whether the comment describes the object, or a column of it.
-function describes(comment: DeclaredComment, object: DeclaredObject): boolean {
+function describes(
+  comment: DeclaredComment,
+  object: DeclaredObject | DeclaredTrigger,
+): boolean {
   const { on } = comment;
   return on.kind === 'column'
     ? (object.kind === 'table' || object.kind === 'view') &&
