@@ -1267,7 +1267,9 @@ exec sleep 3600`,
         globalThis,
       ),
       {
-        message: `The hold of the reaper ${reaperName(run)} was not ready within its readiness bound of ${readiness} ms`,
+        message: new RegExp(
+          `^The hold of the reaper ${reaperName(run)} was not ready within its readiness bound of ${readiness} ms: the end of the closing reaper was still pending after \\d+ ms \\(before it: the wait for the hold \\d+ ms, the find of the reaper \\d+ ms, the inspect of the reaper \\d+ ms, the exec of HOLD in the reaper \\d+ ms, the answer of the reaper \\d+ ms\\)$`,
+        ),
       },
     );
   });
@@ -1322,7 +1324,7 @@ exec sleep 3600`,
       clock.tick(readiness / 2);
 
       await assert.rejects(within(joined, t.signal, 'the end of held()'), {
-        message: `The hold of the reaper ${reaperName(run)} was not ready within its readiness bound of ${readiness} ms`,
+        message: `The hold of the reaper ${reaperName(run)} was not ready within its readiness bound of ${readiness} ms: the exec of HOLD in the reaper was still pending after ${readiness} ms (before it: the wait for the hold 0 ms, the find of the reaper 0 ms, the inspect of the reaper 0 ms)`,
       });
     },
   );
@@ -1388,13 +1390,13 @@ exec sleep 3600`,
 
       await within(wait.left, t.signal, 'the client leaving that wait');
       await assert.rejects(taking, {
-        message: `The hold of the reaper ${reaperName(run)} was not ready within its readiness bound of ${readiness} ms`,
+        message: `The hold of the reaper ${reaperName(run)} was not ready within its readiness bound of ${readiness} ms: the end of the closing reaper was still pending after ${readiness} ms (before it: the wait for the hold 0 ms, the find of the reaper 0 ms, the inspect of the reaper 0 ms, the exec of HOLD in the reaper 0 ms, the answer of the reaper 0 ms)`,
       });
     },
   );
 
   test(
-    'a hold whose create of the reaper gets no answer ends that create at the readiness bound: its client leaves the request in flight',
+    'a hold whose create of the creator lease of the reaper gets no answer ends that create at the readiness bound: its client leaves the request in flight',
     { skip: proxyless },
     async (t) => {
       const run = randomUUID();
@@ -1432,7 +1434,7 @@ exec sleep 3600`,
 
       await within(create.left, t.signal, 'the client leaving the create');
       await assert.rejects(taking, {
-        message: `The hold of the reaper ${reaperName(run)} was not ready within its readiness bound of ${readiness} ms`,
+        message: `The hold of the reaper ${reaperName(run)} was not ready within its readiness bound of ${readiness} ms: the creator lease of the reaper was still pending after ${readiness} ms (before it: the wait for the hold 0 ms, the find of the reaper 0 ms)`,
       });
     },
   );

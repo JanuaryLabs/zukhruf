@@ -743,11 +743,14 @@ async function running(
   clock: Clock,
   socket: string,
   signal: AbortSignal,
+  steps: HoldSteps,
 ): Promise<RunningReaper | undefined> {
   const name = reaperName(runId);
   await using creation = new AsyncDisposableStack();
+  steps.begin('the find of the reaper');
   let reaper = await docker.containers.find(name, { signal });
   if (reaper === undefined) {
+    steps.begin('the creator lease of the reaper');
     const lease = creation.use(await creatorLease(docker, runId, signal));
     const request = reaperRequest(
       runId,
@@ -757,13 +760,16 @@ async function running(
       lease.id,
     );
     try {
+      steps.begin('the create of the reaper');
       ({ container: reaper } = await docker.containers.createOrGet(request, {
         name,
         signal,
       }));
     } catch (error) {
       if (!(error instanceof ImageNotFoundError)) throw error;
+      steps.begin(`the pull of the image ${error.image}`);
       await docker.images.pull(error.image, { signal });
+      steps.begin('the create of the reaper');
       ({ container: reaper } = await docker.containers.createOrGet(request, {
         name,
         signal,
@@ -773,16 +779,19 @@ async function running(
   let state: string | undefined;
   let source: string | undefined;
   try {
+    steps.begin('the inspect of the reaper');
     const inspected = await reaper.inspect({ signal });
     state = inspected.State?.Status;
     source = inspected.Config?.Labels?.[SOCKET_LABEL];
     if (state === 'created') {
+      steps.begin('the start of the reaper');
       await reaper.start({ signal });
       state = 'running';
     }
     // A reaper that the engine starts again after a kill or a restart of the
     // engine is `restarting` until it runs: it is not closing (#4508).
-    if (state === 'restarting')
+    if (state === 'restarting') {
+      steps.begin('the restart of the reaper');
       state = await poll(
         async () => {
           const status = (await reaper.inspect({ signal })).State?.Status;
@@ -790,6 +799,7 @@ async function running(
         },
         { interval: settings.interval, signal, clock, ref: false },
       );
+    }
   } catch (error) {
     if (error instanceof ContainerNotFoundError) return undefined;
     throw error;
@@ -802,9 +812,13 @@ async function running(
       release: () => lease.disposeAsync(),
     };
   }
-  if (state === 'exited' || state === 'dead')
+  if (state === 'exited' || state === 'dead') {
+    steps.begin('the removal of the ended reaper');
     await reaper.remove({ force: true, signal });
-  else await closed(docker, reaper, settings, clock, signal);
+  } else {
+    steps.begin('the end of the closing reaper');
+    await closed(docker, reaper, settings, clock, signal);
+  }
   return undefined;
 }
 
@@ -882,6 +896,7 @@ async function answer(
   clock: Clock,
   sources: readonly string[],
   signal: AbortSignal,
+  steps: HoldSteps,
 ): Promise<Answer> {
   const results = new Map<string, string>();
   for (;;) {
@@ -904,6 +919,7 @@ async function answer(
         clock,
         socket,
         signal,
+        steps,
       );
     } catch (error) {
       if (!(error instanceof BindSourceNotFoundError)) throw error;
@@ -913,7 +929,7 @@ async function answer(
     if (reaper === undefined) return { kind: 'ended' };
     let reply;
     try {
-      reply = await ask(reaper.container, signal);
+      reply = await ask(reaper.container, signal, steps);
     } finally {
       await reaper.release();
     }
@@ -958,6 +974,7 @@ async function answer(
 async function ask(
   reaper: Container,
   signal: AbortSignal,
+  steps: HoldSteps,
 ): Promise<
   | {
       line: string;
@@ -968,6 +985,7 @@ async function ask(
 > {
   let holder;
   try {
+    steps.begin('the exec of HOLD in the reaper');
     holder = await reaper.spawn(
       { Cmd: HOLD },
       { stdin: true, ref: false, signal },
@@ -982,6 +1000,7 @@ async function ask(
     throw error;
   }
   const output = holder[Symbol.asyncIterator]();
+  steps.begin('the answer of the reaper');
   const line = await firstLine(output);
   return line === undefined ? undefined : { line, holder, output };
 }
@@ -990,31 +1009,70 @@ async function ask(
  * Runs `hold`, a hold of the reaper of `runId`, within its readiness bound
  * (ADR 0020, item 15). The waits of a hold keep no process running, as its
  * exec does not; the timer of the bound does, unless `ref` is false. Past the
- * bound, the signal of the hold aborts with an error that names the reaper
- * and the bound: each call to the engine of the hold stops, and the hold
- * rejects with that error, also for each caller that joined it.
+ * bound, the signal of the hold aborts with an error that names the reaper,
+ * the bound and the step of the hold that was still pending (`HoldSteps`):
+ * each call to the engine of the hold stops, and the hold rejects with that
+ * error, also for each caller that joined it.
  */
 async function whileHeld(
-  hold: (signal: AbortSignal) => Promise<void>,
+  hold: (signal: AbortSignal, steps: HoldSteps) => Promise<void>,
   runId: string,
   settings: ReaperSettings,
   clock: Clock,
   ref: boolean,
 ): Promise<void> {
   using limit = timeout(settings.readiness, { clock, ref });
+  const steps = new HoldSteps(clock);
   const bound = new AbortController();
   limit.signal.addEventListener(
     'abort',
     () =>
       bound.abort(
         new Error(
-          `The hold of the reaper ${reaperName(runId)} was not ready within its readiness bound of ${settings.readiness} ms`,
+          `The hold of the reaper ${reaperName(runId)} was not ready within its readiness bound of ${settings.readiness} ms: ${steps.describe()}`,
           { cause: limit.signal.reason },
         ),
       ),
     { once: true },
   );
-  await untilAborted(hold(bound.signal), bound.signal);
+  await untilAborted(hold(bound.signal, steps), bound.signal);
+}
+
+/**
+ * The steps of a hold, each from its begin on the clock of the hold. The
+ * error of a hold past its readiness bound names the step that was still
+ * pending and the time of each step before it, so a failure tells an engine
+ * that answers slowly from a reaper that is gone or an image that is pulled
+ * (#5062).
+ */
+class HoldSteps {
+  readonly #clock: Clock;
+  readonly #done: string[] = [];
+  #current: { name: string; began: number };
+
+  constructor(clock: Clock) {
+    this.#clock = clock;
+    this.#current = {
+      name: 'the wait for the hold',
+      began: clock.performance.now(),
+    };
+  }
+
+  /** Ends the step that runs, and begins `name`. */
+  begin(name: string): void {
+    const now = this.#clock.performance.now();
+    this.#done.push(
+      `${this.#current.name} ${Math.round(now - this.#current.began)} ms`,
+    );
+    this.#current = { name, began: now };
+  }
+
+  describe(): string {
+    const pending = `${this.#current.name} was still pending after ${Math.round(this.#clock.performance.now() - this.#current.began)} ms`;
+    return this.#done.length === 0
+      ? pending
+      : `${pending} (before it: ${this.#done.join(', ')})`;
+  }
 }
 
 /**
@@ -1076,7 +1134,7 @@ export class ReaperHold {
    */
   async held(): Promise<void> {
     await whileHeld(
-      (signal) => this.#hold(signal),
+      (signal, steps) => this.#hold(signal, steps),
       this.#runId,
       this.#settings,
       this.#clock,
@@ -1090,7 +1148,7 @@ export class ReaperHold {
    * the signal of the call that started it.
    */
   readonly #hold = pMemoize(
-    async (signal: AbortSignal): Promise<void> => {
+    async (signal: AbortSignal, steps: HoldSteps): Promise<void> => {
       const { retries } = this.#settings;
       for (let attempt = 0; attempt <= retries; attempt++) {
         const reply = await answer(
@@ -1101,6 +1159,7 @@ export class ReaperHold {
           this.#clock,
           this.#sources,
           signal,
+          steps,
         );
         if (reply.kind === 'ended') continue;
         const { socket } = reply;
@@ -1112,6 +1171,7 @@ export class ReaperHold {
           void this.#watch(reply.output);
           return;
         }
+        steps.begin('the end of the closing reaper');
         await closed(
           this.#docker,
           reply.reaper,
@@ -1141,7 +1201,7 @@ export class ReaperHold {
       async () => {
         try {
           await whileHeld(
-            (signal) => this.#hold(signal),
+            (signal, steps) => this.#hold(signal, steps),
             this.#runId,
             this.#settings,
             this.#clock,
