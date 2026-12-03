@@ -95,3 +95,32 @@ An interception now answers and records only the requests of the async context t
 | Interceptions of its own, all of them closed                                                     | None: the request passes through, as it does once no interception of the process is open |
 
 Ezz's choice "Every open one records all" still holds for the interceptions that one test opens, such as the interception of a helper and the interception of the test. Ezz chose the change of scope on 2026-12-01 ("Fix Msw now"). The tests of `src/msw/msw.integration.test.ts` that start with "two tests that run at the same time" confirm it, with the tests of a closed neighbour and of a context made before the interception.
+
+## Amendment, 2026-12-03 (backlog #7116)
+
+Decision-makers: the elt session that found the failure, which Ezz gave #7116 on 2026-12-03; it chose the rule from the git grep below and the #6881 case.
+
+The first row of the table above gave a request from a context with no store every open interception. A test that opens no interception has no store either. On 2026-12-03, in elt's `listing-reader.test.ts`, such a test requested its own `HttpServer` at `http://127.0.0.1:<port>` while a test beside it had an interception open. The network failed the request with the strict error ("Cannot bypass a request when using the "error" strategy"). The test then waited for its server forever, and the elt Linux CI job ran to GitHub's 6-hour limit (elt #6924). A wildcard handler of the other test, such as `http.get('*/robots.txt', ...)`, would also answer and record the request.
+
+### Decision
+
+A request from a context with no store, to a loopback host (`localhost`, `127.0.0.0/8` or `::1`), passes through before the handlers of every interception. No interception records it, and `server.events` does not emit it. The passthrough handler of the IPC origin now does both jobs: it passes each request that passes by the interceptions (`passesBy` in `src/msw/msw.ts`).
+
+| Store of the request's context | Answer and record                                                                                    |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| None, to a loopback host       | None: the request passes through                                                                     |
+| None, to any other host        | Each open interception, the newer one first, as before. A request to a real host fails by the guard. |
+
+The two rows of a context with interceptions of its own do not change.
+
+### Consequences
+
+- A test that opens no interception reaches its own local server while other tests have interceptions open.
+- A server that a test started before its interception, and that requests a loopback URL, reaches it without a handler. No interception records the request.
+- The "context made before the interception" case of #6881 keeps working for each host that is not a loopback host.
+- No msw handler for a `localhost` or `127.0.0.1` URL exists in zukhruf, elt or context-compiler (git grep, 2026-12-03), so no consumer loses an answer.
+
+### Confirmation
+
+- "a test that opens no interception gets the answer of its own local server while a test that runs beside it has an interception open, and the other test records nothing" passes. With the loopback rule removed in memory, it fails twice: the request got `intercepted`, the answer of the other test's handler, and the other test's `requests` held it.
+- "a request from a context made before the interception, such as a client started earlier, gets the answer of the open interception, and requests records it" still passes.

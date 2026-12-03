@@ -26,7 +26,7 @@ export type MswServer = Pick<
 export interface MswInterception extends AsyncDisposable {
   /** For `server.use()` in a part of the test, and for `server.events`. */
   server: MswServer;
-  /** A clone of each request of its scope while it is open, in the order of arrival: the requests of the async context that opened it, and of a context made before any interception (#6881). */
+  /** A clone of each request of its scope while it is open, in the order of arrival: the requests of the async context that opened it, and of a context made before any interception to a host that is not a loopback host (#6881, #7116). */
   requests: Request[];
   /** Close the interception, and wait until each connection that the close closed has closed. Rejects with a `NetConnectNotAllowedError` when the interception refused a connection. */
   cleanup: () => Promise<void>;
@@ -65,20 +65,46 @@ notLoopback.addSubnet('fc00::', 7, 'ipv6');
 /** The origin of each HTTP request over a Unix socket or a Windows named pipe: the socket interceptor of @mswjs/interceptors 0.45.12 takes these connections too, and gives them the URL http://localhost/ (#5555). */
 const ipcOrigin = 'http://localhost';
 
-/** Each HTTP request to the IPC origin passes through, before the handlers of the interceptions, so the engine requests of the Docker fixtures reach the engine. */
-const ipcPassthrough = http.all(`${ipcOrigin}/*`, () => passthrough());
+/** The loopback addresses: `127.0.0.0/8` and `::1`. */
+const loopback = new BlockList();
+loopback.addSubnet('127.0.0.0', 8, 'ipv4');
+loopback.addAddress('::1', 'ipv6');
 
 /** The interceptions that were opened in the async context: a test's own, from the call of `intercept()` on. */
 const openedHere = new AsyncLocalStorage<readonly Open[]>();
+
+/**
+ * A request that passes by the interceptions: no interception answers or
+ * records it. Each request to the IPC origin, so the engine requests of the
+ * Docker fixtures reach the engine (#5555). And each request to a loopback
+ * host (`localhost`, `127.0.0.0/8`, `::1`) from a context with no store, such
+ * as a test that opened no interception and requests its own local server
+ * while another test that runs at the same time has one open (#7116).
+ */
+function passesBy(request: Request): boolean {
+  const url = new URL(request.url);
+  if (url.origin === ipcOrigin) return true;
+  if (openedHere.getStore() !== undefined) return false;
+  if (url.hostname === 'localhost') return true;
+  const address = url.hostname.replace(/^\[(.*)\]$/, '$1');
+  return loopback.check(address, 'ipv4') || loopback.check(address, 'ipv6');
+}
+
+/** Each request that passes by the interceptions passes through, before the handlers of the interceptions. */
+const passBy = http.all(
+  ({ request }) => passesBy(request),
+  () => passthrough(),
+);
 
 /**
  * The open interceptions that answer and record a request of the current
  * async context: the ones its own test opened, so tests that run at the same
  * time (ADR 0026 of @zukhruf/nx) do not answer or record each other's
  * requests (#6881). A context that opened none, such as a server started
- * before the interception, gets every open interception. A context whose own
- * interceptions are all closed gets none: its requests reach the network, as
- * they do once no interception of the process is open.
+ * before the interception, gets every open interception, except for a request
+ * to a loopback host, which passes by them all (`passesBy`, #7116). A context
+ * whose own interceptions are all closed gets none: its requests reach the
+ * network, as they do once no interception of the process is open.
  */
 function scopeOf(open: readonly Open[]): readonly Open[] {
   const own = openedHere.getStore();
@@ -89,7 +115,7 @@ function scopeOf(open: readonly Open[]): readonly Open[] {
 /** Each HTTP request of a context whose own interceptions are all closed. */
 const closedPassthrough = http.all('*', () => passthrough());
 
-/** The handlers of each interception in the scope of the request, the newest interception first, after the passthrough of the IPC origin. */
+/** The handlers of each interception in the scope of the request, the newest interception first, after the passthrough of each request that passes by the interceptions. */
 class OpenHandlers extends HandlersController {
   readonly #open: readonly Open[];
 
@@ -101,7 +127,7 @@ class OpenHandlers extends HandlersController {
   protected getState() {
     const scope = scopeOf(this.#open);
     return this.getInitialState([
-      ipcPassthrough,
+      passBy,
       ...(scope.length === 0
         ? [closedPassthrough]
         : scope
@@ -141,12 +167,7 @@ class Interceptions {
       context: { quiet: true },
     });
     this.#network.events.on('*', (event) => {
-      if (
-        'request' in event &&
-        new URL(event.request.url).origin === ipcOrigin
-      ) {
-        return;
-      }
+      if ('request' in event && passesBy(event.request)) return;
       for (const { server } of scopeOf(this.#open)) {
         server.events.emit(event);
       }
@@ -216,7 +237,7 @@ class Interceptions {
   }
 }
 
-/** Each acquisition adds its handlers to the msw network of the process. The network answers a request with the handlers of the open interceptions of its async context and fails each request that none of them answers; a request whose own interceptions are all closed passes through (#6881). Each connection to an address that is not a loopback address fails from the first acquisition on. */
+/** Each acquisition adds its handlers to the msw network of the process. The network answers a request with the handlers of the open interceptions of its async context and fails each request that none of them answers; a request whose own interceptions are all closed passes through (#6881), and so does a request to a loopback host from a context that opened none (#7116). Each connection to an address that is not a loopback address fails from the first acquisition on. */
 export class Msw {
   intercept(...initialHandlers: AnyHandler[]): MswInterception {
     const handlers = new InMemoryHandlersController(initialHandlers);

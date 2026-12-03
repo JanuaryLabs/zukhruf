@@ -431,6 +431,41 @@ test(
   },
 );
 
+test(
+  'a test that opens no interception gets the answer of its own local server while a test that runs beside it has an interception open, and the other test records nothing',
+  { concurrency: true },
+  async (t) => {
+    const bothReady = barrier(2);
+    const asked = Promise.withResolvers<void>();
+
+    await Promise.all([
+      t.test('intercepts', async () => {
+        await using interception = new Msw().intercept(
+          http.get('*/robots.txt', () => HttpResponse.text('intercepted')),
+        );
+        await bothReady();
+        await asked.promise;
+
+        assert.deepEqual(interception.requests, []);
+      }),
+      t.test('serves', async () => {
+        try {
+          await using local = await new HttpServer((_request, response) => {
+            response.end('local');
+          }).serve(new TcpEndpoint());
+          await bothReady();
+
+          const response = await fetch(`${local.origin}/robots.txt`);
+
+          assert.equal(await response.text(), 'local');
+        } finally {
+          asked.resolve();
+        }
+      }),
+    ]);
+  },
+);
+
 test('a request from a context made before the interception, such as a client started earlier, gets the answer of the open interception, and requests records it', async () => {
   const msw = import.meta.resolve('./msw.ts');
 
