@@ -16,6 +16,10 @@ _Avoid_: Schema (alone: in Postgres and SQL Server, a schema is a namespace of o
 The CREATE statements of the objects that one package owns in a database, in the order to make them. The package exports it, and the host applies it. Declarative schema management is the industry term for this way of work (Atlas).
 _Avoid_: Schema (see above), migration, layout, version
 
+**Name** (of a declaration):
+On Postgres and SQL Server: the required `name` of a declaration, `'<npm package>/<declaration>'`, such as `'@zukhruf/checkpoint/postgres'`. The package gives it, never the host, so it is the same on every host and deploy. It is the owner of the declaration's ledger rows. Helm's release name and kubectl's ApplySet id do the same work.
+_Avoid_: Id, key, release (the host picks a Helm release name; the package picks this one)
+
 **Element**:
 One string of the `statements` of a declaration. It holds one statement, and the statement makes one declared object, or on Postgres describes one (an object comment). A closing semicolon and comments after the statement are permitted.
 _Avoid_: Statement (the statement is the SQL that an element holds), entry, changeset (a Liquibase changeset is a change, not a shape)
@@ -95,6 +99,14 @@ _Avoid_: History table (it keeps no history), change log, migrations table
 **Ledger row**:
 The row of one object in the ledger.
 _Avoid_: Record, entry
+
+**Owner**:
+The `name` of the declaration that a ledger row belongs to, in the column `owner`. One row, so one owner, for each object in a ledger. `apply` refuses an object that another owner holds, and drops an object that its owner no longer names. A row that a version before the owner wrote has none until a declaration that names its object claims it. A declaration that composes another's statements owns them.
+_Avoid_: Creator, author, part-of (kubectl's label for the same fact)
+
+**Removed object**:
+An object whose ledger row the declaration's `name` owns and whose statement the declaration no longer has. `apply` drops it (a schema only loses its row); with `rows: 'keep'`, a removed table with rows makes `apply` throw `SchemaDriftError` with the drift `removed`.
+_Avoid_: Orphan (an orphan has no owner), leftover, stale (a stale object is still declared)
 
 ### Apply
 

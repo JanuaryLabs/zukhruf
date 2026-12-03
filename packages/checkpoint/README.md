@@ -68,7 +68,7 @@ await PostgresCheckpointStore.declaration('copy').apply(session, {
 const store = await PostgresCheckpointStore.open({ session, schema: 'copy' });
 ```
 
-- `SqliteCheckpointStore.declaration` is a `SqliteDeclaration`. `PostgresCheckpointStore.declaration(schema)` and `SqlServerCheckpointStore.declaration(schema)` give the declaration of the tables in one schema, with the ledger of schema-drift in the same schema. The schema defaults to `public` and `dbo`, as in `open`. The host makes the schema: the declaration does not declare it.
+- `SqliteCheckpointStore.declaration` is a `SqliteDeclaration`. `PostgresCheckpointStore.declaration(schema)` and `SqlServerCheckpointStore.declaration(schema)` give the declaration of the tables in one schema, with the ledger of schema-drift in the same schema. The schema defaults to `public` and `dbo`, as in `open`. The host makes the schema: the declaration does not declare it. Their schema-drift `name` is `@zukhruf/checkpoint/postgres` and `@zukhruf/checkpoint/sqlserver`: a declaration that composes their `statements` (elt's warehouse) owns the tables under its own name instead.
 - `rows` is the host's choice. Give `'keep'`: a checkpoint is progress, and a store with no checkpoints reads each stream again from its start. A newer version of the package that changes a table then keeps the columns that both shapes have.
 - `new SqliteCheckpointStore({ database })` and `open` throw `SchemaDriftError` of `@zukhruf/schema-drift` when a table is missing or stale. Its `objects` names each table. The next step is the host's: apply the declaration.
 - Tables that an earlier version of the package made have no ledger row on Postgres and SQL Server, so `open` names them as stale. Apply once with `rows: 'keep'`.

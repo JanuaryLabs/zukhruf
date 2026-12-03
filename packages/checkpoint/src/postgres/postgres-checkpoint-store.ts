@@ -65,7 +65,7 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
         `CREATE TABLE ${identifier(schema)}.zukhruf_checkpoints (id bytea PRIMARY KEY, consumer_group text NOT NULL, stream text NOT NULL, partition text NOT NULL, group_id bytea NOT NULL, stream_id bytea NOT NULL, epoch bigint NOT NULL, checkpoint_id bigint, version integer, position text)`,
         `CREATE TABLE ${identifier(schema)}.zukhruf_checkpoint_states (id bytea NOT NULL, state_id bytea NOT NULL, key_id bytea NOT NULL, key text NOT NULL, version integer NOT NULL, value text NOT NULL, PRIMARY KEY (id, state_id, key_id))`,
       ],
-      { ledgerSchema: schema },
+      { name: '@zukhruf/checkpoint/postgres', ledgerSchema: schema },
     );
   }
 

@@ -1,5 +1,7 @@
 # The package owns one error class, SchemaDriftError, and every other error is the error of the database
 
+Amended on 2026-12-03 (#7069 S2): `apply` with `rows: 'keep'` throws `SchemaDriftError` too, before any change, when a table that the declaration no longer names and that its `name` owns has rows ([ADR 0002](./0002-a-stale-object-replaces-the-whole-declaration.md)). Each entry of `objects` is then `{ name, kind: 'table', drift: 'removed', rows }` (the type `RemovedTable`), and the message ends with "Move the rows, or apply with rows: 'replace'." instead of "Apply the declaration.": its next step is a move of data or a choice of `rows`, as Prisma's `warning_check.rs` asks before a drop of a table with rows. One error carries either list, never both: the constructor of `SchemaDriftError` takes one of them. The Postgres and SQL Server constructors throw `TypeError` for a missing, empty or longer than 400 characters `name`, as `apply` does for a missing `rows`, and `apply` throws `Error` naming each object whose ledger row another `name` owns, as point 3 decides for a fault of code; Helm's `checkOwnership` refuses an object of another release the same way.
+
 > **Design accepted 2026-12-01.** Built on Postgres and SQL Server.
 
 Status: Accepted 2026-12-01 (backlog #2625).
