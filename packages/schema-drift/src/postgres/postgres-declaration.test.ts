@@ -120,6 +120,63 @@ test('a new database stores none of a declaration, and apply makes each object a
   );
 });
 
+test('apply on a database with no ledger succeeds through a session whose transaction ends on any failed query, as those of pg-boss and postgres.js do', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  // The fromPglite adapter of pg-boss rolls the transaction back before it
+  // rethrows a failed query, and sql.begin of postgres.js rethrows a failed
+  // query at the end of the transaction, even one the work caught (#7010).
+  const ending: PostgresSession = {
+    query: async (sql, parameters) =>
+      (await pool.query(sql, [...parameters])).rows,
+    transaction: async (work) => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const inner: PostgresSession = {
+          query: async (sql, parameters) => {
+            try {
+              return (await client.query(sql, [...parameters])).rows;
+            } catch (error) {
+              await client.query('ROLLBACK');
+              throw error;
+            }
+          },
+          transaction: async (nested) => nested(inner),
+        };
+        await work(inner);
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+  };
+  const declaration = new PostgresDeclaration([
+    'CREATE TABLE public.jobs (id bigint PRIMARY KEY, name text NOT NULL)',
+    'CREATE INDEX jobs_by_name ON public.jobs (name)',
+  ]);
+
+  await declaration.apply(ending, { rows: 'replace' });
+
+  assert.deepEqual(
+    await rows(
+      pool,
+      'SELECT kind, name FROM public.zukhruf_schema_drift ORDER BY kind, name',
+    ),
+    [
+      { kind: 'index', name: 'public.jobs_by_name' },
+      { kind: 'table', name: 'public.jobs' },
+    ],
+  );
+  assert.deepEqual(await declaration.drift(ending), {
+    drift: 'fits',
+    objects: [],
+  });
+});
+
 test('a table that older code made with IF NOT EXISTS has no ledger row, so it is stale, and check throws SchemaDriftError naming each object', async () => {
   await using db = await database();
   const pool = db.pool();

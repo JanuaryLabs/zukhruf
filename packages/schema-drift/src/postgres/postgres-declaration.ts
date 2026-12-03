@@ -16,6 +16,8 @@ export type SignalOption = { readonly signal?: AbortSignal };
  * The port through which the declaration sends its SQL: the host writes it
  * over its own driver. The parameters are positional, `$1` for the first.
  * `transaction(work)` runs the work on one connection in one transaction.
+ * The work never goes on after a failed query, so the session may end the
+ * transaction on any failed query (#7010).
  * A copy of the PostgresSession of @zukhruf/checkpoint
  * (docs/copied-session-ports.md).
  */
@@ -190,32 +192,18 @@ export class PostgresDeclaration {
         [],
         queryOptions,
       );
-      // The read inside the lock: a failed query would end the transaction,
-      // so the try of the ledger runs in a savepoint.
-      await transaction.query(
-        'SAVEPOINT zukhruf_schema_drift',
-        [],
+      // The read inside the lock asks the catalog whether the ledger exists,
+      // where drift tries the ledger and catches 42P01. A session may end
+      // the transaction on any failed query, even one that the work catches
+      // in a savepoint: the fromPglite adapter of pg-boss rolls it back, and
+      // sql.begin of postgres.js rethrows the error at its end (#7010).
+      const [found] = await transaction.query(
+        'SELECT pg_catalog.to_regclass($1) IS NOT NULL AS ledger',
+        [this.#ledger],
         queryOptions,
       );
-      let read: readonly Record<string, unknown>[];
-      let ledger = true;
-      try {
-        read = await this.#read(transaction, true, queryOptions);
-        await transaction.query(
-          'RELEASE SAVEPOINT zukhruf_schema_drift',
-          [],
-          queryOptions,
-        );
-      } catch (error) {
-        if (!undefinedTable(error)) throw error;
-        await transaction.query(
-          'ROLLBACK TO SAVEPOINT zukhruf_schema_drift',
-          [],
-          queryOptions,
-        );
-        read = await this.#read(transaction, false, queryOptions);
-        ledger = false;
-      }
+      const ledger = found?.ledger === true;
+      const read = await this.#read(transaction, ledger, queryOptions);
       const drifts = this.#drifts(read);
       if (drifts.size === 0) return;
       const made = await new Application(

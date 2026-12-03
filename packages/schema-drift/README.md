@@ -215,7 +215,7 @@ export const warehouse = new PostgresDeclaration(
 
 ## Work on Postgres
 
-`@zukhruf/schema-drift/postgres` imports no driver. The host gives a `PostgresSession` over its own driver. The example writes one over node-postgres, makes the table as an older elt did, and repairs it.
+`@zukhruf/schema-drift/postgres` imports no driver. The host gives a `PostgresSession` over its own driver. The work that `apply` gives to `transaction(work)` never goes on after a failed query: it asks the catalog whether the ledger exists, and does not try it. Thus a session may end the transaction on any failed query, as the `fromPglite` adapter of pg-boss and `sql.begin` of postgres.js do. The example writes one over node-postgres, makes the table as an older elt did, and repairs it.
 
 ```ts
 import pg from 'pg';
@@ -613,17 +613,17 @@ fits
 
 ## What each call does in the database
 
-| Call                                                          | What happens underneath                                                                                                                                                                                                                                                    |
-| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new SqliteDeclaration`                                       | Runs each statement once in the dev database, and keeps the text that SQLite stores for each declared object.                                                                                                                                                              |
-| `new PostgresDeclaration`, `new SqlServerDeclaration`         | Reads the kind and the qualified name of each statement from its head, and computes its checksum. Opens no connection.                                                                                                                                                     |
-| SQLite `drift`, `check`                                       | Reads `sqlite_schema` of the target.                                                                                                                                                                                                                                       |
-| Postgres `drift`, `check`                                     | One `SELECT` that joins the declared names and checksums (as parameters) to the catalog (`pg_class`, `pg_proc`, `pg_namespace`, `pg_attribute`, `pg_description`) and to the ledger. When the ledger table does not exist (`42P01`), one `SELECT` of the catalog.          |
-| SQL Server `drift`, `check`                                   | One `SELECT` that joins the declared names and checksums to `sys.objects`, `sys.indexes`, `sys.schemas`, `sys.sequences` and the ledger. When the ledger table does not exist (error 208), one `SELECT` of the catalog.                                                    |
-| SQLite `apply`                                                | A savepoint in the caller's transaction, or its own `BEGIN IMMEDIATE`. The steps of sqlite-drift.                                                                                                                                                                          |
-| Postgres `apply`                                              | `session.transaction`: `pg_advisory_xact_lock(<constant of the package>)`, the ledger read again, then `CREATE`, `COMMENT ON`, `DROP`, `ALTER … RENAME`, `INSERT … OVERRIDING SYSTEM VALUE SELECT`, `setval` and the ledger `INSERT … ON CONFLICT`.                        |
-| SQL Server `apply`                                            | `session.transaction` with `SET XACT_ABORT ON`: `sp_getapplock N'@zukhruf/schema-drift', 'Exclusive', @LockOwner = 'Transaction'`, the ledger read again, then `CREATE`, `DROP`, `sp_rename`, `SET IDENTITY_INSERT`, `sp_refreshview` and the ledger `MERGE`.              |
-| `signal` of Postgres and SQL Server `drift`, `check`, `apply` | Goes to each `session.query` as its third argument, so the host's driver stops the query. `apply` with an aborted signal rejects with its reason before `session.transaction`. A signal that aborts during `apply` rejects the next query, and the transaction rolls back. |
+| Call                                                          | What happens underneath                                                                                                                                                                                                                                                          |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new SqliteDeclaration`                                       | Runs each statement once in the dev database, and keeps the text that SQLite stores for each declared object.                                                                                                                                                                    |
+| `new PostgresDeclaration`, `new SqlServerDeclaration`         | Reads the kind and the qualified name of each statement from its head, and computes its checksum. Opens no connection.                                                                                                                                                           |
+| SQLite `drift`, `check`                                       | Reads `sqlite_schema` of the target.                                                                                                                                                                                                                                             |
+| Postgres `drift`, `check`                                     | One `SELECT` that joins the declared names and checksums (as parameters) to the catalog (`pg_class`, `pg_proc`, `pg_namespace`, `pg_attribute`, `pg_description`) and to the ledger. When the ledger table does not exist (`42P01`), one `SELECT` of the catalog.                |
+| SQL Server `drift`, `check`                                   | One `SELECT` that joins the declared names and checksums to `sys.objects`, `sys.indexes`, `sys.schemas`, `sys.sequences` and the ledger. When the ledger table does not exist (error 208), one `SELECT` of the catalog.                                                          |
+| SQLite `apply`                                                | A savepoint in the caller's transaction, or its own `BEGIN IMMEDIATE`. The steps of sqlite-drift.                                                                                                                                                                                |
+| Postgres `apply`                                              | `session.transaction`: `pg_advisory_xact_lock(<constant of the package>)`, `to_regclass` of the ledger, the ledger read again, then `CREATE`, `COMMENT ON`, `DROP`, `ALTER … RENAME`, `INSERT … OVERRIDING SYSTEM VALUE SELECT`, `setval` and the ledger `INSERT … ON CONFLICT`. |
+| SQL Server `apply`                                            | `session.transaction` with `SET XACT_ABORT ON`: `sp_getapplock N'@zukhruf/schema-drift', 'Exclusive', @LockOwner = 'Transaction'`, the ledger read again, then `CREATE`, `DROP`, `sp_rename`, `SET IDENTITY_INSERT`, `sp_refreshview` and the ledger `MERGE`.                    |
+| `signal` of Postgres and SQL Server `drift`, `check`, `apply` | Goes to each `session.query` as its third argument, so the host's driver stops the query. `apply` with an aborted signal rejects with its reason before `session.transaction`. A signal that aborts during `apply` rejects the next query, and the transaction rolls back.       |
 
 ## The ledger
 
@@ -799,6 +799,8 @@ export type SignalOption = { readonly signal?: AbortSignal };
  * The port through which the declaration sends its SQL: the host writes it
  * over its own driver. The parameters are positional, `$1` for the first.
  * `transaction(work)` runs the work on one connection in one transaction.
+ * The work never goes on after a failed query, so the session may end the
+ * transaction on any failed query (#7010).
  * A copy of the PostgresSession of @zukhruf/checkpoint (docs/copied-session-ports.md).
  */
 export type PostgresSession = {
