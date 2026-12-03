@@ -22,3 +22,7 @@ The generators wrote apps (`node-app`, `react-app`), a UI package (`ui-package`)
 - **An `init` option for a NodeNext base (#7094).** Rejected: the whole repo would pick bundled or Node once, and a repo with both would need a second base. `@nx/js` keeps the choice in each library.
 - **Call `@nx/js:library` and reshape its output, as `ui-package` does with `@nx/react`.** Rejected: its output differs from zukhruf's shape in most files (a `README.md`, a sample function and test, its own tsconfig keys, `useProjectJson`), so the generator would delete more than it keeps.
 - **`importHelpers` left as the base has it.** Rejected: with JavaScript emitted, a helper import needs `tslib` in the package's dependencies, which the generator does not add.
+
+## Status 2026-12-04, after the first consumer
+
+The first run in a real repo (neveragain, `@neveragain/signals` on 0.8.338) found two gaps that the tests on a virtual tree did not: the library tsconfig named `types: ["node"]` with no `@types/node` installed (TS2688), and a public package had no `repository`, which `@zukhruf/eslint` `manifest/provenance-repository` refuses because npm provenance needs it. The generator now adds `@types/node` to the root `devDependencies` when it adds `types: ["node"]` (the version of `node-app`; a version that is there stays), and gives a public package `repository` with its `directory` from the root `repository`; a public package in a workspace with no root `repository` stops the generator with what to add.

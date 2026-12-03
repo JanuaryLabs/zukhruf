@@ -1,6 +1,7 @@
 import {
   type GeneratorCallback,
   type Tree,
+  addDependenciesToPackageJson,
   formatFiles,
   installPackagesTask,
   readJson,
@@ -11,6 +12,7 @@ import {
 
 import { appDirectory } from '../app-directory.ts';
 import initGenerator from '../init/generator.ts';
+import { appPackageVersions as versions } from '../versions.ts';
 import { workspaceScope } from '../workspace-scope.ts';
 import {
   libraryTsconfig,
@@ -35,6 +37,7 @@ export interface LibraryOptions {
 interface PackageJson {
   name?: string;
   license?: string;
+  repository?: string | { url?: string };
 }
 
 interface Tsconfig {
@@ -87,12 +90,33 @@ export default async function libraryGenerator(
     return initTask;
   }
 
-  const { license } = readJson<PackageJson>(tree, 'package.json');
+  const root = readJson<PackageJson>(tree, 'package.json');
+  const { license } = root;
+  const repositoryUrl =
+    typeof root.repository === 'string'
+      ? root.repository
+      : root.repository?.url;
+  // npm provenance refuses a publish whose repository.url is not the
+  // repository of the workflow (@zukhruf/eslint manifest/provenance-repository).
+  if (options.visibility === 'public' && repositoryUrl === undefined) {
+    throw new Error(
+      `A public package needs the repository of the workspace. Add "repository": { "type": "git", "url": "https://github.com/<owner>/<repo>" } to the root package.json, and run the generator again.`,
+    );
+  }
   writeJson(tree, packageJsonPath, {
     name: options.importPath,
     version: '0.1.0',
     description: options.description,
     ...(license === undefined ? {} : { license }),
+    ...(options.visibility === 'public' && repositoryUrl !== undefined
+      ? {
+          repository: {
+            type: 'git',
+            url: repositoryUrl,
+            directory: projectRoot,
+          },
+        }
+      : {}),
     ...(options.visibility === 'private' ? { private: true } : {}),
     type: 'module',
     exports: {
@@ -113,6 +137,18 @@ export default async function libraryGenerator(
   const base =
     readJson<Tsconfig>(tree, 'tsconfig.base.json').compilerOptions ?? {};
   const overrides = overridesOf(base);
+  // `types: ["node"]` needs @types/node, as node-app adds it; a version that
+  // is there stays.
+  const typesTask =
+    'types' in overrides
+      ? addDependenciesToPackageJson(
+          tree,
+          {},
+          { '@types/node': versions['@types/node'] },
+          'package.json',
+          true,
+        )
+      : () => undefined;
   writeJson(tree, `${projectRoot}/tsconfig.json`, rootTsconfig(rootOffset));
   writeJson(
     tree,
@@ -149,5 +185,7 @@ export default async function libraryGenerator(
   });
 
   await formatFiles(tree);
-  return runTasksInSerial(initTask, () => installPackagesTask(tree, true));
+  return runTasksInSerial(initTask, typesTask, () =>
+    installPackagesTask(tree, true),
+  );
 }

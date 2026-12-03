@@ -12,8 +12,17 @@ const options = {
   description: 'Signals of a session.',
 } as const;
 
-test('a public Node library with the source condition first in its export map', async () => {
+function workspace() {
   const tree = generatorTree();
+  updateJson(tree, 'package.json', (json) => ({
+    ...json,
+    repository: { type: 'git', url: 'https://github.com/acme/source' },
+  }));
+  return tree;
+}
+
+test('a public Node library with the source condition first in its export map', async () => {
+  const tree = workspace();
   updateJson(tree, 'package.json', (json) => ({ ...json, license: 'MIT' }));
 
   await libraryGenerator(tree, { ...options, tags: 'layer:island, std:tool' });
@@ -23,6 +32,11 @@ test('a public Node library with the source condition first in its export map', 
     version: '0.1.0',
     description: 'Signals of a session.',
     license: 'MIT',
+    repository: {
+      type: 'git',
+      url: 'https://github.com/acme/source',
+      directory: 'packages/signals',
+    },
     type: 'module',
     exports: {
       './package.json': './package.json',
@@ -61,7 +75,7 @@ test('a public Node library with the source condition first in its export map', 
 });
 
 test('on the bundler base of init, the library tsconfig resolves and emits as Node does', async () => {
-  const tree = generatorTree();
+  const tree = workspace();
 
   await libraryGenerator(tree, options);
 
@@ -91,7 +105,7 @@ test('on the bundler base of init, the library tsconfig resolves and emits as No
 });
 
 test('on a NodeNext base, as in zukhruf and elt, the library tsconfig adds no compiler option', async () => {
-  const tree = generatorTree();
+  const tree = workspace();
   writeJson(tree, 'tsconfig.base.json', {
     compilerOptions: {
       module: 'NodeNext',
@@ -113,7 +127,7 @@ test('on a NodeNext base, as in zukhruf and elt, the library tsconfig adds no co
 });
 
 test('a private library is private and has no publishConfig', async () => {
-  const tree = generatorTree();
+  const tree = workspace();
 
   await libraryGenerator(tree, { ...options, visibility: 'private' });
 
@@ -123,7 +137,7 @@ test('a private library is private and has no publishConfig', async () => {
 });
 
 test('the folder of a package on paper keeps its README and its source', async () => {
-  const tree = generatorTree();
+  const tree = workspace();
   tree.write('packages/signals/README.md', '# On paper\n');
   tree.write('packages/signals/src/index.ts', "export const a = 'a';\n");
 
@@ -140,7 +154,7 @@ test('the folder of a package on paper keeps its README and its source', async (
 });
 
 test('a second run keeps the package as it is', async () => {
-  const tree = generatorTree();
+  const tree = workspace();
   await libraryGenerator(tree, options);
   updateJson(tree, 'packages/signals/package.json', (json) => ({
     ...json,
@@ -162,7 +176,7 @@ test('a second run keeps the package as it is', async () => {
 });
 
 test('a package name outside the workspace scope stops the generator', async () => {
-  const tree = generatorTree();
+  const tree = workspace();
 
   await assert.rejects(
     libraryGenerator(tree, { ...options, importPath: '@other/signals' }),
@@ -172,11 +186,53 @@ test('a package name outside the workspace scope stops the generator', async () 
 });
 
 test('a folder that holds another package stops the generator', async () => {
-  const tree = generatorTree();
+  const tree = workspace();
   writeJson(tree, 'packages/signals/package.json', { name: '@acme/other' });
 
   await assert.rejects(
     libraryGenerator(tree, options),
     /packages\/signals already belongs to @acme\/other/,
+  );
+});
+
+test('on the bundler base, the library adds @types/node to the root for types node, and keeps a version that is there', async () => {
+  const fresh = workspace();
+  const pinned = workspace();
+  updateJson(pinned, 'package.json', (json) => ({
+    ...json,
+    devDependencies: { ...json.devDependencies, '@types/node': '25.0.0' },
+  }));
+
+  await libraryGenerator(fresh, options);
+  await libraryGenerator(pinned, options);
+
+  assert.match(
+    readJson(fresh, 'package.json').devDependencies['@types/node'],
+    /^\^?\d+\.\d+\.\d+$/,
+  );
+  assert.equal(
+    readJson(pinned, 'package.json').devDependencies['@types/node'],
+    '25.0.0',
+  );
+});
+
+test('a public library in a workspace with no repository stops the generator', async () => {
+  const tree = generatorTree();
+
+  await assert.rejects(
+    libraryGenerator(tree, options),
+    /A public package needs the repository of the workspace/,
+  );
+  assert.equal(tree.exists('packages/signals/package.json'), false);
+});
+
+test('a private library needs no repository', async () => {
+  const tree = generatorTree();
+
+  await libraryGenerator(tree, { ...options, visibility: 'private' });
+
+  assert.equal(
+    readJson(tree, 'packages/signals/package.json').repository,
+    undefined,
   );
 });
