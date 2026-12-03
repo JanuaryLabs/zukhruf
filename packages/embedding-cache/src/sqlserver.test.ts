@@ -85,42 +85,36 @@ test('a hit from the SQL Server store gives exactly the numbers that the model g
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  const pool = await new mssql.ConnectionPool(
-    database.connectionString,
-  ).connect();
-  try {
-    const numbers = [
-      0.1,
-      1 / 3,
-      -1e-300,
-      123456.789,
-      -0,
-      Infinity,
-      -Infinity,
-      5e-324,
-      NaN,
-    ];
-    const fake = model({ a: numbers });
-    const cached = wrapEmbeddingModel({
-      model: fake,
-      middleware: embeddingCacheMiddleware({
-        store: await applied(pool, 'dbo.embedding_cache'),
-      }),
-    });
-    await embedMany({ model: cached, values: ['a'] });
+  const pool = await database.pool();
+  const numbers = [
+    0.1,
+    1 / 3,
+    -1e-300,
+    123456.789,
+    -0,
+    Infinity,
+    -Infinity,
+    5e-324,
+    NaN,
+  ];
+  const fake = model({ a: numbers });
+  const cached = wrapEmbeddingModel({
+    model: fake,
+    middleware: embeddingCacheMiddleware({
+      store: await applied(pool, 'dbo.embedding_cache'),
+    }),
+  });
+  await embedMany({ model: cached, values: ['a'] });
 
-    // Act
-    const { embeddings } = await embedMany({ model: cached, values: ['a'] });
+  // Act
+  const { embeddings } = await embedMany({ model: cached, values: ['a'] });
 
-    // Assert
-    assert.deepEqual(
-      fake.doEmbedCalls.map(({ values }) => values),
-      [['a']],
-    );
-    assert.deepEqual(embeddings, [numbers]);
-  } finally {
-    await pool.close();
-  }
+  // Assert
+  assert.deepEqual(
+    fake.doEmbedCalls.map(({ values }) => values),
+    [['a']],
+  );
+  assert.deepEqual(embeddings, [numbers]);
 });
 
 test('open on a database with no table throws SchemaDriftError that names it as missing, and makes no table', async () => {
@@ -128,31 +122,25 @@ test('open on a database with no table throws SchemaDriftError that names it as 
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  const pool = await new mssql.ConnectionPool(
-    database.connectionString,
-  ).connect();
-  try {
-    // Act
-    const opened = SqlServerEmbeddingCacheStore.open({
-      session: session(pool),
-      table: 'dbo.embedding_cache',
-    });
+  const pool = await database.pool();
+  // Act
+  const opened = SqlServerEmbeddingCacheStore.open({
+    session: session(pool),
+    table: 'dbo.embedding_cache',
+  });
 
-    // Assert
-    await assert.rejects(opened, (error) => {
-      assert.ok(error instanceof SchemaDriftError);
-      assert.deepEqual(error.objects, [
-        { name: 'dbo.embedding_cache', kind: 'table', drift: 'missing' },
-      ]);
-      return true;
-    });
-    assert.deepEqual(
-      (await pool.request().query('SELECT name FROM sys.tables')).recordset,
-      [],
-    );
-  } finally {
-    await pool.close();
-  }
+  // Assert
+  await assert.rejects(opened, (error) => {
+    assert.ok(error instanceof SchemaDriftError);
+    assert.deepEqual(error.objects, [
+      { name: 'dbo.embedding_cache', kind: 'table', drift: 'missing' },
+    ]);
+    return true;
+  });
+  assert.deepEqual(
+    (await pool.request().query('SELECT name FROM sys.tables')).recordset,
+    [],
+  );
 });
 
 test('open on the table that an earlier version made throws SchemaDriftError that names it as stale, and keeps its entries after the host applies with rows keep', async () => {
@@ -160,41 +148,35 @@ test('open on the table that an earlier version made throws SchemaDriftError tha
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  const pool = await new mssql.ConnectionPool(
-    database.connectionString,
-  ).connect();
-  try {
-    // The DDL of the earlier store: the same shape, and no ledger row.
-    const k = 'e'.repeat(64);
-    await pool.request().query(
-      `CREATE TABLE [dbo].[embedding_cache] ([key] VARCHAR(64) NOT NULL PRIMARY KEY, vector VARBINARY(MAX) NOT NULL);
-       INSERT INTO dbo.embedding_cache ([key], vector) VALUES ('${k}', 0x000000000000F03F);`,
-    );
-    const open = () =>
-      SqlServerEmbeddingCacheStore.open({
-        session: session(pool),
-        table: 'dbo.embedding_cache',
-      });
-    await assert.rejects(open(), (error) => {
-      assert.ok(error instanceof SchemaDriftError);
-      assert.deepEqual(error.objects, [
-        { name: 'dbo.embedding_cache', kind: 'table', drift: 'stale' },
-      ]);
-      return true;
+  const pool = await database.pool();
+  // The DDL of the earlier store: the same shape, and no ledger row.
+  const k = 'e'.repeat(64);
+  await pool.request().query(
+    `CREATE TABLE [dbo].[embedding_cache] ([key] VARCHAR(64) NOT NULL PRIMARY KEY, vector VARBINARY(MAX) NOT NULL);
+     INSERT INTO dbo.embedding_cache ([key], vector) VALUES ('${k}', 0x000000000000F03F);`,
+  );
+  const open = () =>
+    SqlServerEmbeddingCacheStore.open({
+      session: session(pool),
+      table: 'dbo.embedding_cache',
     });
+  await assert.rejects(open(), (error) => {
+    assert.ok(error instanceof SchemaDriftError);
+    assert.deepEqual(error.objects, [
+      { name: 'dbo.embedding_cache', kind: 'table', drift: 'stale' },
+    ]);
+    return true;
+  });
 
-    // Act
-    await SqlServerEmbeddingCacheStore.declaration('dbo.embedding_cache').apply(
-      session(pool),
-      { rows: 'keep' },
-    );
-    const store = await open();
+  // Act
+  await SqlServerEmbeddingCacheStore.declaration('dbo.embedding_cache').apply(
+    session(pool),
+    { rows: 'keep' },
+  );
+  const store = await open();
 
-    // Assert
-    assert.deepEqual(await store.get([k]), new Map([[k, [1]]]));
-  } finally {
-    await pool.close();
-  }
+  // Assert
+  assert.deepEqual(await store.get([k]), new Map([[k, [1]]]));
 });
 
 test('the declaration of a table in another schema makes the table and the ledger in that schema, and the store reads and writes it there', async () => {
@@ -202,41 +184,35 @@ test('the declaration of a table in another schema makes the table and the ledge
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  const pool = await new mssql.ConnectionPool(
-    database.connectionString,
-  ).connect();
-  try {
-    await pool.request().query('CREATE SCHEMA cache');
-    const store = await applied(pool, 'cache.embedding_cache');
-    // A key of the middleware is a sha256 in hex, 64 characters.
-    const k = 'c'.repeat(64);
+  const pool = await database.pool();
+  await pool.request().query('CREATE SCHEMA cache');
+  const store = await applied(pool, 'cache.embedding_cache');
+  // A key of the middleware is a sha256 in hex, 64 characters.
+  const k = 'c'.repeat(64);
 
-    // Act
-    await store.set(new Map([[k, [1, 0]]]));
+  // Act
+  await store.set(new Map([[k, [1, 0]]]));
 
-    // Assert
-    assert.deepEqual(await store.get([k]), new Map([[k, [1, 0]]]));
-    const tables = await pool
-      .request()
-      .query<{ name: string }>(
-        "SELECT SCHEMA_NAME(schema_id) + N'.' + name AS name FROM sys.tables ORDER BY name",
-      );
-    assert.deepEqual(
-      tables.recordset.map(({ name }) => name),
-      ['cache.embedding_cache', 'cache.zukhruf_schema_drift'],
+  // Assert
+  assert.deepEqual(await store.get([k]), new Map([[k, [1, 0]]]));
+  const tables = await pool
+    .request()
+    .query<{ name: string }>(
+      "SELECT SCHEMA_NAME(schema_id) + N'.' + name AS name FROM sys.tables ORDER BY name",
     );
-    const columns = await pool.request().query(`
-      SELECT COLUMN_NAME AS name, DATA_TYPE AS type, CHARACTER_MAXIMUM_LENGTH AS length, IS_NULLABLE AS nullable
-      FROM INFORMATION_SCHEMA.COLUMNS
-      WHERE TABLE_SCHEMA = 'cache' AND TABLE_NAME = 'embedding_cache'
-      ORDER BY ORDINAL_POSITION`);
-    assert.deepEqual(columns.recordset, [
-      { name: 'key', type: 'varchar', length: 64, nullable: 'NO' },
-      { name: 'vector', type: 'varbinary', length: -1, nullable: 'NO' },
-    ]);
-  } finally {
-    await pool.close();
-  }
+  assert.deepEqual(
+    tables.recordset.map(({ name }) => name),
+    ['cache.embedding_cache', 'cache.zukhruf_schema_drift'],
+  );
+  const columns = await pool.request().query(`
+    SELECT COLUMN_NAME AS name, DATA_TYPE AS type, CHARACTER_MAXIMUM_LENGTH AS length, IS_NULLABLE AS nullable
+    FROM INFORMATION_SCHEMA.COLUMNS
+    WHERE TABLE_SCHEMA = 'cache' AND TABLE_NAME = 'embedding_cache'
+    ORDER BY ORDINAL_POSITION`);
+  assert.deepEqual(columns.recordset, [
+    { name: 'key', type: 'varchar', length: 64, nullable: 'NO' },
+    { name: 'vector', type: 'varbinary', length: -1, nullable: 'NO' },
+  ]);
 });
 
 test('open gives its signal to the queries of its check, so a driver that honors the signal stops it', async () => {
@@ -266,38 +242,32 @@ test('a new SQL Server store on the same database reads the entries of an earlie
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  const pool = await new mssql.ConnectionPool(
-    database.connectionString,
-  ).connect();
-  try {
-    await embedMany({
-      model: wrapEmbeddingModel({
-        model: model({ a: [0.1, 0.2] }),
-        middleware: embeddingCacheMiddleware({
-          store: await applied(pool, 'dbo.embedding_cache'),
-        }),
+  const pool = await database.pool();
+  await embedMany({
+    model: wrapEmbeddingModel({
+      model: model({ a: [0.1, 0.2] }),
+      middleware: embeddingCacheMiddleware({
+        store: await applied(pool, 'dbo.embedding_cache'),
       }),
-      values: ['a'],
-    });
-    const later = model({});
+    }),
+    values: ['a'],
+  });
+  const later = model({});
 
-    // Act
-    const { embeddings } = await embedMany({
-      model: wrapEmbeddingModel({
-        model: later,
-        middleware: embeddingCacheMiddleware({
-          store: await applied(pool, 'dbo.embedding_cache'),
-        }),
+  // Act
+  const { embeddings } = await embedMany({
+    model: wrapEmbeddingModel({
+      model: later,
+      middleware: embeddingCacheMiddleware({
+        store: await applied(pool, 'dbo.embedding_cache'),
       }),
-      values: ['a'],
-    });
+    }),
+    values: ['a'],
+  });
 
-    // Assert
-    assert.deepEqual(embeddings, [[0.1, 0.2]]);
-    assert.equal(later.doEmbedCalls.length, 0);
-  } finally {
-    await pool.close();
-  }
+  // Assert
+  assert.deepEqual(embeddings, [[0.1, 0.2]]);
+  assert.equal(later.doEmbedCalls.length, 0);
 });
 
 test('a reserved word such as order works as the table name of the SQL Server store', async () => {
@@ -305,28 +275,22 @@ test('a reserved word such as order works as the table name of the SQL Server st
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  const pool = await new mssql.ConnectionPool(
-    database.connectionString,
-  ).connect();
-  try {
-    const fake = model({ a: [1, 0] });
-    const cached = wrapEmbeddingModel({
-      model: fake,
-      middleware: embeddingCacheMiddleware({
-        store: await applied(pool, 'dbo.order'),
-      }),
-    });
-    await embedMany({ model: cached, values: ['a'] });
+  const pool = await database.pool();
+  const fake = model({ a: [1, 0] });
+  const cached = wrapEmbeddingModel({
+    model: fake,
+    middleware: embeddingCacheMiddleware({
+      store: await applied(pool, 'dbo.order'),
+    }),
+  });
+  await embedMany({ model: cached, values: ['a'] });
 
-    // Act
-    const { embeddings } = await embedMany({ model: cached, values: ['a'] });
+  // Act
+  const { embeddings } = await embedMany({ model: cached, values: ['a'] });
 
-    // Assert
-    assert.deepEqual(embeddings, [[1, 0]]);
-    assert.equal(fake.doEmbedCalls.length, 1);
-  } finally {
-    await pool.close();
-  }
+  // Assert
+  assert.deepEqual(embeddings, [[1, 0]]);
+  assert.equal(fake.doEmbedCalls.length, 1);
 });
 
 test('the SQL Server store keeps the first vector that it got for a key', async () => {
@@ -334,23 +298,17 @@ test('the SQL Server store keeps the first vector that it got for a key', async 
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  const pool = await new mssql.ConnectionPool(
-    database.connectionString,
-  ).connect();
-  try {
-    const store = await applied(pool, 'dbo.embedding_cache');
-    // A key of the middleware is a sha256 in hex, 64 characters.
-    const k = 'f'.repeat(64);
-    await store.set(new Map([[k, [1, 0]]]));
+  const pool = await database.pool();
+  const store = await applied(pool, 'dbo.embedding_cache');
+  // A key of the middleware is a sha256 in hex, 64 characters.
+  const k = 'f'.repeat(64);
+  await store.set(new Map([[k, [1, 0]]]));
 
-    // Act
-    await store.set(new Map([[k, [0, 1]]]));
+  // Act
+  await store.set(new Map([[k, [0, 1]]]));
 
-    // Assert
-    assert.deepEqual(await store.get([k]), new Map([[k, [1, 0]]]));
-  } finally {
-    await pool.close();
-  }
+  // Assert
+  assert.deepEqual(await store.get([k]), new Map([[k, [1, 0]]]));
 });
 
 test('the declaration and open refuse a table name that is not a schema and a name, and send no SQL', async () => {
@@ -386,19 +344,13 @@ test('a short key round-trips through the SQL Server store and is found by the s
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  const pool = await new mssql.ConnectionPool(
-    database.connectionString,
-  ).connect();
-  try {
-    const store = await applied(pool, 'dbo.embedding_cache');
-    await store.set(new Map([['k', [1, 0]]]));
+  const pool = await database.pool();
+  const store = await applied(pool, 'dbo.embedding_cache');
+  await store.set(new Map([['k', [1, 0]]]));
 
-    // Act
-    const found = await store.get(['k']);
+  // Act
+  const found = await store.get(['k']);
 
-    // Assert
-    assert.deepEqual(found, new Map([['k', [1, 0]]]));
-  } finally {
-    await pool.close();
-  }
+  // Assert
+  assert.deepEqual(found, new Map([['k', [1, 0]]]));
 });
