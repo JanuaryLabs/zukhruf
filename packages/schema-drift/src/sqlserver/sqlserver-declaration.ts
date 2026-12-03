@@ -1,6 +1,11 @@
 import { randomBytes } from 'node:crypto';
 
-import type { DriftReport, DriftedObject, Rows } from '../drift.ts';
+import type {
+  DriftReport,
+  DriftedObject,
+  RemovedTable,
+  Rows,
+} from '../drift.ts';
 import { SchemaDriftError } from '../schema-drift-error.ts';
 import {
   type CatalogName,
@@ -66,6 +71,41 @@ const LOCK = `DECLARE @locked int;
 EXEC @locked = sys.sp_getapplock @Resource = N'@zukhruf/schema-drift', @LockMode = 'Exclusive', @LockOwner = 'Transaction';
 IF @locked < 0 THROW 51000, N'apply could not take the lock of @zukhruf/schema-drift.', 1;`;
 
+// A ledger row that the declaration owns and no longer names, with the
+// names of its object as the catalog has them, or null when the catalog does
+// not list it.
+type Removed = {
+  readonly kind: string;
+  readonly name: string;
+  readonly object: CatalogName | null;
+  /** The table of an index. */
+  readonly table: string | null;
+};
+
+// The types of sys.objects of each kind that a ledger row names.
+const LEDGER_TYPES = `CASE l.kind ${Object.entries(TYPES)
+  .filter(([, types]) => types !== '')
+  .map(([kind, types]) => `WHEN N'${kind}' THEN N'${types}'`)
+  .join(' ')} ELSE N'' END`;
+
+// The ledger rows that the declaration owns (@owner) and does not name
+// (@named), each with its object in the catalog.
+const REMOVED = (
+  ledger: string,
+) => `SELECT l.kind, l.name, x.[schema], x.object, x.[table]
+FROM ${ledger} AS l
+OUTER APPLY (SELECT TOP (1) c.[schema], c.object, c.[table] FROM (
+  SELECT s.name AS [schema], o.name AS object, CAST(NULL AS sysname) AS [table]
+  FROM sys.objects AS o JOIN sys.schemas AS s ON s.schema_id = o.schema_id
+  WHERE s.name + N'.' + o.name = l.name AND CHARINDEX(N' ' + RTRIM(o.type) + N' ', ${LEDGER_TYPES}) > 0
+  UNION ALL
+  SELECT s.name, i.name, o.name
+  FROM sys.indexes AS i JOIN sys.objects AS o ON o.object_id = i.object_id JOIN sys.schemas AS s ON s.schema_id = o.schema_id
+  WHERE l.kind = N'index' AND s.name + N'.' + o.name + N'.' + i.name = l.name
+) AS c) AS x
+WHERE l.owner = @owner AND NOT EXISTS (SELECT 1 FROM OPENJSON(@named) WITH (kind nvarchar(20) '$[0]', name nvarchar(400) '$[1]') AS d WHERE d.kind = l.kind AND d.name = l.name)
+ORDER BY l.kind, l.name`;
+
 function quote(identifier: string): string {
   return `[${identifier.replaceAll(']', ']]')}]`;
 }
@@ -103,12 +143,20 @@ export class SqlServerDeclaration {
   readonly statements: readonly string[];
   readonly #statements: readonly DeclaredStatement[];
   readonly #ledger: string;
+  readonly #name: string;
 
-  /** ledgerSchema is the schema of the ledger table. Default: 'dbo'. */
+  /**
+   * name owns each object of the declaration in the ledger: the package
+   * gives it, '<npm package>/<declaration>', the same on every host. apply
+   * refuses an object that another name owns, and drops each object that its
+   * name owns and no longer names (ADR 0002). ledgerSchema is the schema of
+   * the ledger table. Default: 'dbo'.
+   */
   constructor(
     statements: readonly string[],
-    options?: { readonly ledgerSchema?: string },
+    options: { readonly name: string; readonly ledgerSchema?: string },
   ) {
+    this.#name = declarationName(options);
     this.statements = Object.freeze([...statements]);
     const read = this.statements.map(declared);
     const keys = new Set<string>();
@@ -135,7 +183,7 @@ export class SqlServerDeclaration {
     }
     this.#statements = read;
     this.#ledger = qualify({
-      schema: options?.ledgerSchema ?? 'dbo',
+      schema: options.ledgerSchema ?? 'dbo',
       name: LEDGER,
     });
   }
@@ -145,9 +193,14 @@ export class SqlServerDeclaration {
     session: Pick<SqlServerSession, 'query'>,
     options: SignalOption = {},
   ): Promise<DriftReport> {
-    return this.#report(
-      this.#drifts((await this.#read(session, options)).rows),
-    );
+    let rows: readonly Record<string, unknown>[];
+    try {
+      rows = await this.#read(session, 'checksum', options);
+    } catch (error) {
+      if (!invalidObjectName(error)) throw error;
+      rows = await this.#read(session, 'none', options);
+    }
+    return this.#report(this.#drifts(rows));
   }
 
   /** Throws SchemaDriftError when the drift is not 'fits'. A package calls it when it opens (ADR 0007). */
@@ -173,15 +226,33 @@ export class SqlServerDeclaration {
     // stops apply before it begins one.
     options.signal?.throwIfAborted();
     await session.transaction(async (transaction) => {
-      await transaction.query(`SET XACT_ABORT ON;\n${LOCK}`, {}, queryOptions);
-      // The read inside the lock runs with XACT_ABORT off: under it, the
-      // error of a missing ledger would end the transaction and the lock.
+      // The lock's batch asks the catalog whether the ledger exists, and
+      // whether it has the owner of each row, where drift tries the ledger
+      // and catches 208.
+      const [found] = await transaction.query(
+        `SET XACT_ABORT ON;
+${LOCK}
+SELECT CASE WHEN OBJECT_ID(@ledger, N'U') IS NULL THEN 0 ELSE 1 END AS ledger, CASE WHEN COL_LENGTH(@ledger, N'owner') IS NULL THEN 0 ELSE 1 END AS owner;`,
+        { ledger: this.#ledger },
+        queryOptions,
+      );
+      const ledger = found?.ledger === 1;
+      // A ledger that a version before the owner wrote gets the column; its
+      // rows have none until a declaration that names them claims them. The
+      // read that names the column compiles after it, in its own batch.
+      if (ledger && found?.owner !== 1)
+        await transaction.query(
+          `SET XACT_ABORT ON;\nALTER TABLE ${this.#ledger} ADD owner nvarchar(400) NULL;`,
+          {},
+          queryOptions,
+        );
       const read = await this.#read(
         transaction,
+        ledger ? 'owner' : 'none',
         queryOptions,
-        'SET XACT_ABORT OFF;\n',
       );
-      const drifts = this.#drifts(read.rows);
+      this.#refuseOthers(read);
+      const drifts = new Map(this.#drifts(read));
       const application = new Application(
         transaction,
         this.#statements,
@@ -189,50 +260,123 @@ export class SqlServerDeclaration {
         rows,
         queryOptions,
       );
-      // The indexes on the declared tables and the triggers on the declared
-      // tables and views that the declaration does not name go first, with
-      // each rows option, as sqlpackage drops them (DropIndexesNotInSource,
-      // DropDmlTriggersNotInSource; ADR 0002). A rebuild then has none to
-      // carry.
-      await application.dropUndeclared();
-      if (drifts.size === 0) return;
-      const made = await application.run();
-      if (!read.ledger)
-        await application.query(
-          `CREATE TABLE ${this.#ledger} (name nvarchar(400) NOT NULL, kind nvarchar(20) NOT NULL, checksum char(64) NOT NULL, applied_at datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), PRIMARY KEY (kind, name))`,
-        );
-      const written = this.#statements.filter((statement) =>
-        made.has(statement),
+      const named = JSON.stringify(
+        this.#statements.map(({ kind, qualified }) => [kind, qualified]),
       );
-      await application.query(
-        `MERGE ${this.#ledger} WITH (HOLDLOCK) AS l
+      let others = new Set<string>();
+      if (ledger) {
+        // Each object that the name owns and the declaration no longer names
+        // goes, with its ledger row (ADR 0002).
+        await application.remove(
+          (
+            await application.query(REMOVED(this.#ledger), {
+              owner: this.#name,
+              named,
+            })
+          ).map((row): Removed => ({
+            kind: String(row.kind),
+            name: String(row.name),
+            object:
+              row.schema === null
+                ? null
+                : { schema: String(row.schema), name: String(row.object) },
+            table: row.table === null ? null : String(row.table),
+          })),
+        );
+        await application.query(
+          `DELETE l FROM ${this.#ledger} AS l WHERE l.owner = @owner AND NOT EXISTS (SELECT 1 FROM OPENJSON(@named) WITH (kind nvarchar(20) '$[0]', name nvarchar(400) '$[1]') AS d WHERE d.kind = l.kind AND d.name = l.name)`,
+          { owner: this.#name, named },
+        );
+        others = new Set(
+          (
+            await application.query(
+              `SELECT kind, name FROM ${this.#ledger} WHERE owner <> @owner AND kind IN (N'index', N'trigger')`,
+              { owner: this.#name },
+            )
+          ).map(({ kind, name }) => `${String(kind)} ${String(name)}`),
+        );
+      }
+      // The indexes on the declared tables and the triggers on the declared
+      // tables and views that the declaration does not name go next, with
+      // each rows option, as sqlpackage drops them (DropIndexesNotInSource,
+      // DropDmlTriggersNotInSource; ADR 0002), but not one that another
+      // declaration owns. A rebuild then has none to carry.
+      const undeclared = await application.dropUndeclared(others);
+      if (ledger) {
+        // The ledger row of a dropped one, which an older version wrote.
+        if (undeclared.length > 0)
+          await application.query(
+            `DELETE l FROM ${this.#ledger} AS l WHERE l.owner IS NULL AND EXISTS (SELECT 1 FROM OPENJSON(@dropped) WITH (kind nvarchar(20) '$[0]', name nvarchar(400) '$[1]') AS d WHERE d.kind = l.kind AND d.name = l.name)`,
+            { dropped: JSON.stringify(undeclared) },
+          );
+        // The name claims each row of its objects that an older version
+        // wrote, though nothing drifted.
+        await application.query(
+          `UPDATE l SET owner = @owner FROM ${this.#ledger} AS l WHERE l.owner IS NULL AND EXISTS (SELECT 1 FROM OPENJSON(@named) WITH (kind nvarchar(20) '$[0]', name nvarchar(400) '$[1]') AS d WHERE d.kind = l.kind AND d.name = l.name)`,
+          { owner: this.#name, named },
+        );
+      }
+      if (drifts.size > 0) {
+        const made = await application.run();
+        if (!ledger)
+          await application.query(
+            `CREATE TABLE ${this.#ledger} (name nvarchar(400) NOT NULL, kind nvarchar(20) NOT NULL, checksum char(64) NOT NULL, applied_at datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), owner nvarchar(400) NULL, PRIMARY KEY (kind, name))`,
+          );
+        const written = this.#statements.filter((statement) =>
+          made.has(statement),
+        );
+        await application.query(
+          `MERGE ${this.#ledger} WITH (HOLDLOCK) AS l
 USING (VALUES ${written.map((_, index) => `(@n${index}, @k${index}, @c${index})`).join(', ')}) AS d (name, kind, checksum)
 ON l.kind = d.kind AND l.name = d.name
-WHEN MATCHED THEN UPDATE SET checksum = d.checksum, applied_at = SYSUTCDATETIME()
-WHEN NOT MATCHED THEN INSERT (name, kind, checksum) VALUES (d.name, d.kind, d.checksum);`,
-        Object.fromEntries(
-          written.flatMap(({ qualified, kind, checksum }, index) => [
-            [`n${index}`, qualified],
-            [`k${index}`, kind],
-            [`c${index}`, checksum],
-          ]),
-        ),
-      );
+WHEN MATCHED THEN UPDATE SET checksum = d.checksum, applied_at = SYSUTCDATETIME(), owner = @owner
+WHEN NOT MATCHED THEN INSERT (name, kind, checksum, owner) VALUES (d.name, d.kind, d.checksum, @owner);`,
+          {
+            owner: this.#name,
+            ...Object.fromEntries(
+              written.flatMap(({ qualified, kind, checksum }, index) => [
+                [`n${index}`, qualified],
+                [`k${index}`, kind],
+                [`c${index}`, checksum],
+              ]),
+            ),
+          },
+        );
+      }
+      // A view that is not schema-bound and read a dropped object is
+      // refreshed last, after run made what it reads; one that still reads a
+      // dropped object fails with the error of the database.
+      await application.refresh();
     });
   }
 
+  // apply refuses, before any change, a declared object whose ledger row
+  // another declaration owns, as Helm refuses an object of another release.
+  #refuseOthers(rows: readonly Record<string, unknown>[]): void {
+    const others = rows.flatMap((row) => {
+      const statement = this.#statements[Number(row.position)];
+      return statement === undefined ||
+        row.owner === null ||
+        row.owner === this.#name
+        ? []
+        : [
+            `${statement.qualified} (${statement.kind}) belongs to '${String(row.owner)}'`,
+          ];
+    });
+    if (others.length > 0)
+      throw new Error(
+        `An object of the declaration belongs to another declaration: ${others.join(', ')}.`,
+      );
+  }
+
   // One query: the declared objects, whether the catalog lists each one, and
-  // the checksum of its ledger row. When the ledger table does not exist
-  // (error 208), one query of the catalog alone (ADR 0009).
+  // the checksum and the owner of its ledger row when the ledger is read.
   async #read(
     session: Pick<SqlServerSession, 'query'>,
+    ledger: 'none' | 'checksum' | 'owner',
     options: SignalOption,
-    prefix = '',
-  ): Promise<{
-    readonly rows: readonly Record<string, unknown>[];
-    readonly ledger: boolean;
-  }> {
-    if (this.#statements.length === 0) return { rows: [], ledger: true };
+  ): Promise<readonly Record<string, unknown>[]> {
+    if (this.#statements.length === 0) return [];
     const values = this.#statements.map(
       (_, index) =>
         `(@i${index}, @k${index}, @s${index}, @n${index}, @t${index}, @q${index}, @y${index})`,
@@ -253,21 +397,14 @@ WHEN NOT MATCHED THEN INSERT (name, kind, checksum) VALUES (d.name, d.kind, d.ch
         [`y${index}`, TYPES[statement.kind]],
       ]),
     );
-    const query = (ledger: boolean) =>
-      session.query(
-        `${prefix}SELECT d.position, ${PRESENT} AS present, ${DISABLED} AS disabled, ${ledger ? 'l.checksum' : 'CAST(NULL AS char(64))'} AS recorded
+    return session.query(
+      `SELECT d.position, ${PRESENT} AS present, ${DISABLED} AS disabled, ${ledger === 'none' ? 'CAST(NULL AS char(64))' : 'l.checksum'} AS recorded, ${ledger === 'owner' ? 'l.owner' : 'CAST(NULL AS nvarchar(400))'} AS owner
 FROM (VALUES ${values.join(', ')}) AS d (position, kind, [schema], name, [table], qualified, types)
-${ledger ? `LEFT JOIN ${this.#ledger} AS l ON l.kind = d.kind AND l.name = d.qualified` : ''}
+${ledger === 'none' ? '' : `LEFT JOIN ${this.#ledger} AS l ON l.kind = d.kind AND l.name = d.qualified`}
 ORDER BY d.position`,
-        parameters,
-        options,
-      );
-    try {
-      return { rows: await query(true), ledger: true };
-    } catch (error) {
-      if (!invalidObjectName(error)) throw error;
-      return { rows: await query(false), ledger: false };
-    }
+      parameters,
+      options,
+    );
   }
 
   // A declared schema has only its name, so it is missing or it fits. Each
@@ -348,10 +485,13 @@ type Capture = {
 class Application {
   readonly #session: SqlServerSession;
   readonly #statements: readonly DeclaredStatement[];
-  readonly #drifts: ReadonlyMap<DeclaredStatement, ObjectDrift>;
+  readonly #drifts: Map<DeclaredStatement, ObjectDrift>;
   readonly #rows: Rows;
   readonly #queryOptions: SignalOption;
   readonly #made = new Set<DeclaredStatement>();
+  // The views that are not schema-bound and read an object that remove
+  // dropped: refresh runs sp_refreshview on each.
+  readonly #stale: View[] = [];
   // The declared triggers that apply dropped with their table or their view.
   // The run loop makes each at its own place, after the old table of a
   // rebuild, which holds the trigger's name in the schema, is gone (#7060).
@@ -362,7 +502,7 @@ class Application {
   constructor(
     session: SqlServerSession,
     statements: readonly DeclaredStatement[],
-    drifts: ReadonlyMap<DeclaredStatement, ObjectDrift>,
+    drifts: Map<DeclaredStatement, ObjectDrift>,
     rows: Rows,
     queryOptions: SignalOption,
   ) {
@@ -392,7 +532,10 @@ class Application {
   // KEY or a UNIQUE constraint, and an index that the CREATE TABLE names, are
   // the table's. A trigger that SQL Server ships stays, and a DDL trigger is
   // on no table.
-  async dropUndeclared(): Promise<void> {
+  async dropUndeclared(
+    others: ReadonlySet<string>,
+  ): Promise<(readonly [kind: string, qualified: string])[]> {
+    const dropped: (readonly [kind: string, qualified: string])[] = [];
     const triggers = await this.query(
       `SELECT d.[schema], d.name AS [table], t.name
 FROM OPENJSON(@relations) WITH ([schema] sysname '$[0]', name sysname '$[1]') AS d
@@ -410,20 +553,24 @@ ORDER BY 1, 2, 3`,
     for (const row of triggers) {
       const table = { schema: String(row.schema), name: String(row.table) };
       const trigger = { schema: table.schema, name: String(row.name) };
+      const qualified = `${trigger.schema}.${trigger.name}`;
       if (
+        !others.has(`trigger ${qualified}`) &&
         !this.#statements.some(
           (statement) =>
             statement.kind === 'trigger' &&
             sameName(statement.object, trigger) &&
             sameName(statement.table, table),
         )
-      )
+      ) {
         await this.query(`DROP TRIGGER ${qualify(trigger)}`);
+        dropped.push(['trigger', qualified]);
+      }
     }
     const tables = this.#statements.filter(
       (statement) => statement.kind === 'table',
     );
-    if (tables.length === 0) return;
+    if (tables.length === 0) return dropped;
     const found = await this.query(
       `SELECT d.[schema], d.name AS [table], i.name
 FROM OPENJSON(@tables) WITH ([schema] sysname '$[0]', name sysname '$[1]') AS d
@@ -439,16 +586,134 @@ ORDER BY 1, 2, 3`,
     for (const row of found) {
       const table = { schema: String(row.schema), name: String(row.table) };
       const name = String(row.name);
+      const qualified = `${table.schema}.${table.name}.${name}`;
       if (
+        !others.has(`index ${qualified}`) &&
         !this.#declaresIndex(table, name) &&
         !tables.some(
           (statement) =>
             sameName(statement.object, table) &&
             statement.indexes.includes(name),
         )
-      )
+      ) {
         await this.query(`DROP INDEX ${quote(name)} ON ${qualify(table)}`);
+        dropped.push(['index', qualified]);
+      }
     }
+    return dropped;
+  }
+
+  // Drops each object that the declaration owns and no longer names (ADR
+  // 0002). With rows: 'keep', a table with rows makes apply refuse first. A
+  // schema stays. A declared schema-bound view that reads a dropped object
+  // goes first, and run makes it from its statement; a view that is not
+  // schema-bound gets refresh. Any other object that depends on one makes
+  // the DROP fail with the error of the database.
+  async remove(removed: readonly Removed[]): Promise<void> {
+    const present = (kind: string) =>
+      removed.flatMap(({ kind: rowKind, object, table }) =>
+        rowKind === kind && object !== null ? [{ object, table }] : [],
+      );
+    const tables = present('table').map(({ object }) => object);
+    if (this.#rows === 'keep') {
+      const full: RemovedTable[] = [];
+      for (const table of tables) {
+        // The lock keeps the table as counted until the transaction ends.
+        const [counted] = await this.query(
+          `SELECT COUNT_BIG(*) AS [rows] FROM ${qualify(table)} WITH (TABLOCKX, HOLDLOCK)`,
+        );
+        const rows = Number(counted?.rows);
+        if (rows > 0)
+          full.push({
+            name: `${table.schema}.${table.name}`,
+            kind: 'table',
+            drift: 'removed',
+            rows,
+          });
+      }
+      if (full.length > 0) throw new SchemaDriftError(full);
+    }
+    const views = present('view').map(({ object }) => object);
+    const functions = present('function').map(({ object }) => object);
+    const gone = [...tables, ...views, ...functions];
+    const read: View[] = [];
+    for (const object of gone) read.push(...(await this.#dependents(object)));
+    const dependents = merged(read).filter(
+      ({ object }) =>
+        !gone.some((removedObject) => sameName(removedObject, object)),
+    );
+    const bound = dependents.filter(
+      ({ object, schemaBound }) =>
+        schemaBound &&
+        this.#statements.some(
+          (statement) =>
+            statement.kind === 'view' && sameName(statement.object, object),
+        ),
+    );
+    for (const view of bound) {
+      const statement = this.#statements.find(
+        (candidate) =>
+          candidate.kind === 'view' && sameName(candidate.object, view.object),
+      );
+      if (statement !== undefined) this.#drifts.set(statement, 'missing');
+    }
+    this.#dropped(bound.map(({ object }) => object));
+    this.#stale.push(...dependents.filter(({ schemaBound }) => !schemaBound));
+    for (const { object } of present('trigger'))
+      await this.query(`DROP TRIGGER ${qualify(object)}`);
+    for (const view of bound.toReversed())
+      await this.query(`DROP VIEW ${qualify(view.object)}`);
+    for (const view of await this.#ordered(views))
+      await this.query(`DROP VIEW ${qualify(view)}`);
+    for (const { object, table } of present('index'))
+      if (table !== null)
+        await this.query(
+          `DROP INDEX ${quote(object.name)} ON ${qualify({ schema: object.schema, name: table })}`,
+        );
+    for (const table of await this.#ordered(tables))
+      await this.query(`DROP TABLE ${qualify(table)}`);
+    // A function that a dropped table's default or check calls goes after
+    // the table.
+    for (const routine of await this.#ordered(functions))
+      await this.query(`DROP FUNCTION ${qualify(routine)}`);
+    for (const { object } of present('procedure'))
+      await this.query(`DROP PROCEDURE ${qualify(object)}`);
+    for (const { object } of present('sequence'))
+      await this.query(`DROP SEQUENCE ${qualify(object)}`);
+  }
+
+  // Runs sp_refreshview on each view that read an object that remove
+  // dropped and that is not schema-bound.
+  async refresh(): Promise<void> {
+    for (const view of this.#stale)
+      await this.query('EXEC sys.sp_refreshview @name', {
+        name: qualify(view.object),
+      });
+  }
+
+  // The objects, each that refers to another of them first: a view that
+  // reads another, a table whose foreign key refers to another.
+  async #ordered(objects: readonly CatalogName[]): Promise<CatalogName[]> {
+    if (objects.length < 2) return [...objects];
+    const edges = await this.query(
+      `SELECT CONVERT(int, r.[key]) AS referencing, CONVERT(int, t.[key]) AS referenced
+FROM OPENJSON(@objects) AS r JOIN OPENJSON(@objects) AS t ON r.[key] <> t.[key]
+WHERE EXISTS (SELECT 1 FROM sys.sql_expression_dependencies AS d WHERE d.referencing_id = OBJECT_ID(r.value) AND d.referenced_id = OBJECT_ID(t.value))
+  OR EXISTS (SELECT 1 FROM sys.foreign_keys AS k WHERE k.parent_object_id = OBJECT_ID(r.value) AND k.referenced_object_id = OBJECT_ID(t.value))`,
+      { objects: JSON.stringify(objects.map(qualify)) },
+    );
+    const order: CatalogName[] = [];
+    const visited = new Set<number>();
+    const visit = (index: number): void => {
+      if (visited.has(index)) return;
+      visited.add(index);
+      for (const { referencing, referenced } of edges)
+        if (referenced === index) visit(Number(referencing));
+      const object = objects[index];
+      if (object !== undefined) order.push(object);
+    };
+    for (const index of objects.keys()) visit(index);
+    return order;
   }
 
   query(
@@ -837,6 +1102,16 @@ EXEC sys.sp_executesql @definition;`,
     this.#made.add(statement);
     this.#pending.delete(statement);
   }
+}
+
+// The name of a declaration, which a JavaScript caller can leave out.
+function declarationName(options: { readonly name: string } | undefined) {
+  const name: unknown = options?.name;
+  if (typeof name !== 'string' || name.length === 0 || name.length > 400)
+    throw new TypeError(
+      `A declaration needs a name of 1 to 400 characters: '<npm package>/<declaration>'. It got ${String(name)}.`,
+    );
+  return name;
 }
 
 function catalogName(row: Record<string, unknown>): CatalogName {

@@ -38,7 +38,10 @@ export class SqlServerEmbeddingCacheStore implements EmbeddingCacheStore {
       [
         `CREATE TABLE ${quoted} ([key] VARCHAR(64) NOT NULL PRIMARY KEY, vector VARBINARY(MAX) NOT NULL)`,
       ],
-      { ledgerSchema: schema },
+      {
+        name: `@zukhruf/embedding-cache/sqlserver:${table}`,
+        ledgerSchema: schema,
+      },
     );
   }
 

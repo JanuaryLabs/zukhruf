@@ -57,7 +57,7 @@ const tokensIn = (schema: string) =>
 const declaration = (schema: string) =>
   new PostgresDeclaration(
     [`CREATE SEQUENCE ${tokensIn(schema)} AS bigint CACHE 1`],
-    { ledgerSchema: schema },
+    { name: '@zukhruf/mutex/postgres-store', ledgerSchema: schema },
   );
 
 /** The session of the store as schema-drift's check reads through it: the rows, and a query that stops when the signal aborts. */

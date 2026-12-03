@@ -64,7 +64,7 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
         `CREATE TABLE ${identifier(schema)}.zukhruf_checkpoints (id binary(32) NOT NULL PRIMARY KEY, consumer_group nvarchar(max) NOT NULL, stream nvarchar(max) NOT NULL, partition nvarchar(max) NOT NULL, group_id binary(32) NOT NULL, stream_id binary(32) NOT NULL, epoch bigint NOT NULL, checkpoint_id bigint NULL, version int NULL, position nvarchar(max) NULL)`,
         `CREATE TABLE ${identifier(schema)}.zukhruf_checkpoint_states (id binary(32) NOT NULL, state_id binary(32) NOT NULL, key_id binary(32) NOT NULL, [key] nvarchar(max) NOT NULL, version int NOT NULL, value nvarchar(max) NOT NULL, PRIMARY KEY (id, state_id, key_id))`,
       ],
-      { ledgerSchema: schema },
+      { name: '@zukhruf/checkpoint/sqlserver', ledgerSchema: schema },
     );
   }
 

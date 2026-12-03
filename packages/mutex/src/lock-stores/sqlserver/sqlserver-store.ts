@@ -80,7 +80,7 @@ const declaration = (schema: string) => {
       `CREATE TABLE ${table} (name binary(16) NOT NULL PRIMARY KEY, holder uniqueidentifier NULL, token bigint NOT NULL, renewed datetime2 NOT NULL, duration int NOT NULL)`,
       `CREATE SEQUENCE ${sequence} AS bigint START WITH 1 NO CACHE`,
     ],
-    { ledgerSchema: schema },
+    { name: '@zukhruf/mutex/sqlserver-store', ledgerSchema: schema },
   );
 };
 

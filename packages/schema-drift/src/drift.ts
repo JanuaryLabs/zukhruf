@@ -24,6 +24,15 @@ export type DriftedObject = {
   readonly drift: 'missing' | 'stale';
 };
 
+/** A table that apply would drop, since the declaration no longer names it, and that has rows (ADR 0016). */
+export type RemovedTable = {
+  /** Qualified, as the ledger names it: '_warehouse.archive'. */
+  readonly name: string;
+  readonly kind: 'table';
+  readonly drift: 'removed';
+  readonly rows: number;
+};
+
 export type DriftReport = {
   readonly drift: Drift;
   /** Each missing or stale object, in the order of the declaration. Empty when drift is 'fits'. */

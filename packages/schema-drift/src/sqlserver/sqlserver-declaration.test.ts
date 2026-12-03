@@ -66,7 +66,7 @@ test('a new database stores none of a declaration, and apply makes each object a
       'CREATE SCHEMA [App Data]',
       'CREATE TABLE [App Data]."Mixed" (a int)',
     ],
-    { ledgerSchema: 'app' },
+    { name: 'test', ledgerSchema: 'app' },
   );
 
   const before = await declaration.drift(session(pool));
@@ -120,10 +120,13 @@ test('a table that older code made behind a guard has no ledger row, so it is st
     pool,
     "IF OBJECT_ID(N'dbo.extraction_coverage', N'U') IS NULL CREATE TABLE dbo.extraction_coverage (stream nvarchar(200) PRIMARY KEY, target_schema nvarchar(200) NOT NULL)",
   );
-  const declaration = new SqlServerDeclaration([
-    'CREATE TABLE dbo.extraction_coverage (stream nvarchar(200) PRIMARY KEY, target_schema nvarchar(200) NOT NULL)',
-    'CREATE INDEX extraction_coverage_target ON dbo.extraction_coverage (target_schema)',
-  ]);
+  const declaration = new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.extraction_coverage (stream nvarchar(200) PRIMARY KEY, target_schema nvarchar(200) NOT NULL)',
+      'CREATE INDEX extraction_coverage_target ON dbo.extraction_coverage (target_schema)',
+    ],
+    { name: 'test' },
+  );
 
   await assert.rejects(declaration.check(session(pool)), (error) => {
     assert.ok(error instanceof SchemaDriftError);
@@ -166,7 +169,7 @@ test('apply with rows keep repairs a warehouse that an older version made: the r
          reloading bit NOT NULL DEFAULT 0
        )`,
     ],
-    { ledgerSchema: '_warehouse' },
+    { name: 'test', ledgerSchema: '_warehouse' },
   );
 
   await warehouse.apply(session(pool), { rows: 'keep' });
@@ -187,15 +190,21 @@ test('apply with rows keep repairs a warehouse that an older version made: the r
 test('a changed statement makes its object stale, and the other objects still fit', async () => {
   await using db = await database();
   const pool = await db.pool();
-  await new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
-    'CREATE INDEX runs_id ON dbo.runs (id)',
-  ]).apply(session(pool), { rows: 'replace' });
+  await new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
+      'CREATE INDEX runs_id ON dbo.runs (id)',
+    ],
+    { name: 'test' },
+  ).apply(session(pool), { rows: 'replace' });
 
-  const report = await new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100))',
-    'CREATE INDEX runs_id ON dbo.runs (id)',
-  ]).drift(session(pool));
+  const report = await new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100))',
+      'CREATE INDEX runs_id ON dbo.runs (id)',
+    ],
+    { name: 'test' },
+  ).drift(session(pool));
 
   assert.deepEqual(report, {
     drift: 'stale',
@@ -206,10 +215,13 @@ test('a changed statement makes its object stale, and the other objects still fi
 test('an applied object that a person drops by hand is missing, though its ledger row stays', async () => {
   await using db = await database();
   const pool = await db.pool();
-  const declaration = new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
-    'CREATE INDEX runs_id ON dbo.runs (id)',
-  ]);
+  const declaration = new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
+      'CREATE INDEX runs_id ON dbo.runs (id)',
+    ],
+    { name: 'test' },
+  );
   await declaration.apply(session(pool), { rows: 'replace' });
   await rows(pool, 'DROP INDEX runs_id ON dbo.runs');
 
@@ -222,9 +234,10 @@ test('an applied object that a person drops by hand is missing, though its ledge
 test('a change that a person makes by hand after apply is not seen: the drift stays fits', async () => {
   await using db = await database();
   const pool = await db.pool();
-  const declaration = new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
-  ]);
+  const declaration = new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
+    { name: 'test' },
+  );
   await declaration.apply(session(pool), { rows: 'replace' });
   await rows(pool, 'ALTER TABLE dbo.runs ADD note nvarchar(100)');
 
@@ -285,14 +298,16 @@ void test.each(
     test(`the checksum of a statement: ${row.change} is ${row.drift.length === 0 ? 'not drift' : 'drift'}`, async () => {
       await using db = await database();
       const pool = await db.pool();
-      await new SqlServerDeclaration(notes).apply(session(pool), {
-        rows: 'replace',
-      });
+      await new SqlServerDeclaration(notes, { name: 'test' }).apply(
+        session(pool),
+        {
+          rows: 'replace',
+        },
+      );
 
-      const report = await new SqlServerDeclaration([
-        notes[0],
-        row.table,
-      ]).drift(session(pool));
+      const report = await new SqlServerDeclaration([notes[0], row.table], {
+        name: 'test',
+      }).drift(session(pool));
 
       assert.deepEqual(report, {
         drift: row.drift.length === 0 ? 'fits' : 'stale',
@@ -403,19 +418,22 @@ void test.each(
   ] as const,
   ({ statement, message }) =>
     test(`the constructor refuses ${statement}, and names the element`, () => {
-      assert.throws(() => new SqlServerDeclaration([statement]), {
-        message: `${message}${statement}`,
-      });
+      assert.throws(
+        () => new SqlServerDeclaration([statement], { name: 'test' }),
+        {
+          message: `${message}${statement}`,
+        },
+      );
     }),
 );
 
 test('the constructor refuses two procedures of one qualified name', () => {
   assert.throws(
     () =>
-      new SqlServerDeclaration([
-        'CREATE PROCEDURE app.p AS SELECT 1',
-        'CREATE PROC app.p AS SELECT 2',
-      ]),
+      new SqlServerDeclaration(
+        ['CREATE PROCEDURE app.p AS SELECT 1', 'CREATE PROC app.p AS SELECT 2'],
+        { name: 'test' },
+      ),
     { message: 'A declaration names each object once: procedure app.p' },
   );
 });
@@ -423,11 +441,14 @@ test('the constructor refuses two procedures of one qualified name', () => {
 test('apply with rows replace drops the rows of a stale table and of the declared table that refers to it, and the undeclared views on it read the new table', async () => {
   await using db = await database();
   const pool = await db.pool();
-  await new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
-    'CREATE TABLE dbo.cases (run int NOT NULL REFERENCES dbo.runs (id))',
-    'CREATE TABLE dbo.notes (text nvarchar(100))',
-  ]).apply(session(pool), { rows: 'replace' });
+  await new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
+      'CREATE TABLE dbo.cases (run int NOT NULL REFERENCES dbo.runs (id))',
+      'CREATE TABLE dbo.notes (text nvarchar(100))',
+    ],
+    { name: 'test' },
+  ).apply(session(pool), { rows: 'replace' });
   await rows(
     pool,
     `INSERT INTO dbo.runs VALUES (1);
@@ -439,11 +460,14 @@ test('apply with rows replace drops the rows of a stale table and of the declare
     pool,
     'CREATE VIEW dbo.bound_run_ids WITH SCHEMABINDING AS SELECT id FROM dbo.runs',
   );
-  const declaration = new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100))',
-    'CREATE TABLE dbo.cases (run int NOT NULL REFERENCES dbo.runs (id))',
-    'CREATE TABLE dbo.notes (text nvarchar(100))',
-  ]);
+  const declaration = new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100))',
+      'CREATE TABLE dbo.cases (run int NOT NULL REFERENCES dbo.runs (id))',
+      'CREATE TABLE dbo.notes (text nvarchar(100))',
+    ],
+    { name: 'test' },
+  );
 
   await declaration.apply(session(pool), { rows: 'replace' });
   await rows(pool, "INSERT INTO dbo.runs VALUES (7, N'new')");
@@ -463,14 +487,20 @@ test('apply with rows replace drops the rows of a stale table and of the declare
 test('apply with rows keep makes a declared index of a rebuilt table again, so the declaration fits', async () => {
   await using db = await database();
   const pool = await db.pool();
-  await new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100))',
-    'CREATE INDEX runs_by_name ON dbo.runs (name)',
-  ]).apply(session(pool), { rows: 'replace' });
-  const declaration = new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100), status nvarchar(10))',
-    'CREATE INDEX runs_by_name ON dbo.runs (name)',
-  ]);
+  await new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100))',
+      'CREATE INDEX runs_by_name ON dbo.runs (name)',
+    ],
+    { name: 'test' },
+  ).apply(session(pool), { rows: 'replace' });
+  const declaration = new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100), status nvarchar(10))',
+      'CREATE INDEX runs_by_name ON dbo.runs (name)',
+    ],
+    { name: 'test' },
+  );
 
   await declaration.apply(session(pool), { rows: 'keep' });
 
@@ -483,17 +513,23 @@ test('apply with rows keep makes a declared index of a rebuilt table again, so t
 test('apply with rows keep copies the columns that both tables have: a column that the declaration drops loses its values, and a new one gets its default', async () => {
   await using db = await database();
   const pool = await db.pool();
-  await new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100) NOT NULL, legacy nvarchar(100))',
-  ]).apply(session(pool), { rows: 'replace' });
+  await new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100) NOT NULL, legacy nvarchar(100))',
+    ],
+    { name: 'test' },
+  ).apply(session(pool), { rows: 'replace' });
   await rows(
     pool,
     "INSERT INTO dbo.runs VALUES (2, N'nightly', N'old'), (1, N'hourly', N'old')",
   );
 
-  await new SqlServerDeclaration([
-    "CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100) NOT NULL, status nvarchar(20) NOT NULL DEFAULT N'done')",
-  ]).apply(session(pool), { rows: 'keep' });
+  await new SqlServerDeclaration(
+    [
+      "CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100) NOT NULL, status nvarchar(20) NOT NULL DEFAULT N'done')",
+    ],
+    { name: 'test' },
+  ).apply(session(pool), { rows: 'keep' });
 
   assert.deepEqual(await rows(pool, 'SELECT * FROM dbo.runs ORDER BY id'), [
     { id: 1, name: 'hourly', status: 'done' },
@@ -506,14 +542,18 @@ test('after apply with rows keep, the constraint names are those of a new databa
   const pool = await db.pool();
   const statement =
     "CREATE TABLE dbo.runs (id int IDENTITY CONSTRAINT runs_key PRIMARY KEY, code nvarchar(10) CONSTRAINT runs_code UNIQUE, status nvarchar(10) CONSTRAINT runs_status DEFAULT N'done', size int CHECK (size > 0), parent int CONSTRAINT runs_parent REFERENCES dbo.runs (id))";
-  await new SqlServerDeclaration([statement]).apply(session(pool), {
-    rows: 'replace',
-  });
+  await new SqlServerDeclaration([statement], { name: 'test' }).apply(
+    session(pool),
+    {
+      rows: 'replace',
+    },
+  );
   await rows(pool, "INSERT INTO dbo.runs (code, size) VALUES (N'a', 1)");
 
-  await new SqlServerDeclaration([
-    `${statement.slice(0, -1)}, name nvarchar(10))`,
-  ]).apply(session(pool), { rows: 'keep' });
+  await new SqlServerDeclaration(
+    [`${statement.slice(0, -1)}, name nvarchar(10))`],
+    { name: 'test' },
+  ).apply(session(pool), { rows: 'keep' });
 
   assert.deepEqual(
     await rows(
@@ -545,9 +585,10 @@ test('after apply with rows keep, the constraint names are those of a new databa
 test('apply with rows keep makes again an undeclared view, a schema-bound view and a foreign key of an undeclared table, and not an index or a trigger on the table that the declaration does not name', async () => {
   await using db = await database();
   const pool = await db.pool();
-  await new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100) NOT NULL)',
-  ]).apply(session(pool), { rows: 'replace' });
+  await new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100) NOT NULL)'],
+    { name: 'test' },
+  ).apply(session(pool), { rows: 'replace' });
   await rows(
     pool,
     `INSERT INTO dbo.runs VALUES (1, N'nightly');
@@ -566,9 +607,12 @@ test('apply with rows keep makes again an undeclared view, a schema-bound view a
     'CREATE TRIGGER dbo.runs_written ON dbo.runs AFTER INSERT AS INSERT INTO dbo.written SELECT name FROM inserted',
   );
 
-  await new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100) NOT NULL, status nvarchar(20))',
-  ]).apply(session(pool), { rows: 'keep' });
+  await new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100) NOT NULL, status nvarchar(20))',
+    ],
+    { name: 'test' },
+  ).apply(session(pool), { rows: 'keep' });
 
   await rows(pool, "INSERT INTO dbo.runs VALUES (2, N'hourly', N'due')");
   assert.deepEqual(
@@ -600,18 +644,20 @@ test('apply with rows keep makes again an undeclared view, a schema-bound view a
 test('apply with rows keep makes a disabled foreign key of an undeclared table again disabled', async () => {
   await using db = await database();
   const pool = await db.pool();
-  await new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
-  ]).apply(session(pool), { rows: 'replace' });
+  await new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
+    { name: 'test' },
+  ).apply(session(pool), { rows: 'replace' });
   await rows(
     pool,
     `CREATE TABLE dbo.cases (run int NOT NULL CONSTRAINT cases_run REFERENCES dbo.runs (id));
      ALTER TABLE dbo.cases NOCHECK CONSTRAINT cases_run;`,
   );
 
-  await new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(10))',
-  ]).apply(session(pool), { rows: 'keep' });
+  await new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(10))'],
+    { name: 'test' },
+  ).apply(session(pool), { rows: 'keep' });
 
   assert.deepEqual(
     await rows(
@@ -645,11 +691,14 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
   test(`apply with rows ${rowsOption} drops an index and a trigger that a person made on a declared table, keeps the declared trigger and the rows, and the drift fits`, async () => {
     await using db = await database();
     const pool = await db.pool();
-    const declaration = new SqlServerDeclaration([
-      ...chats,
-      'CREATE TABLE dbo.written (userId nvarchar(100))',
-      'CREATE TRIGGER dbo.chats_written ON dbo.chats AFTER INSERT AS INSERT INTO dbo.written SELECT userId FROM inserted',
-    ]);
+    const declaration = new SqlServerDeclaration(
+      [
+        ...chats,
+        'CREATE TABLE dbo.written (userId nvarchar(100))',
+        'CREATE TRIGGER dbo.chats_written ON dbo.chats AFTER INSERT AS INSERT INTO dbo.written SELECT userId FROM inserted',
+      ],
+      { name: 'test' },
+    );
     await declaration.apply(session(pool), { rows: 'replace' });
     await rows(
       pool,
@@ -688,12 +737,15 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
   test(`apply with rows ${rowsOption} drops a trigger that a person made on a declared view, and a declared trigger's name on another declared table, which it then makes on its own`, async () => {
     await using db = await database();
     const pool = await db.pool();
-    const declaration = new SqlServerDeclaration([
-      ...chats,
-      'CREATE TABLE dbo.notes (id int PRIMARY KEY)',
-      'CREATE VIEW dbo.chat_users AS SELECT DISTINCT id, userId FROM dbo.chats',
-      "CREATE TRIGGER dbo.refused ON dbo.notes AFTER INSERT AS IF EXISTS (SELECT 1 FROM inserted WHERE id < 0) THROW 50000, N'refused', 1",
-    ]);
+    const declaration = new SqlServerDeclaration(
+      [
+        ...chats,
+        'CREATE TABLE dbo.notes (id int PRIMARY KEY)',
+        'CREATE VIEW dbo.chat_users AS SELECT DISTINCT id, userId FROM dbo.chats',
+        "CREATE TRIGGER dbo.refused ON dbo.notes AFTER INSERT AS IF EXISTS (SELECT 1 FROM inserted WHERE id < 0) THROW 50000, N'refused', 1",
+      ],
+      { name: 'test' },
+    );
     await declaration.apply(session(pool), { rows: 'replace' });
     await rows(
       pool,
@@ -723,7 +775,7 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
 test('apply keeps an index and a trigger on a table that the declaration does not name, and a view on a declared table', async () => {
   await using db = await database();
   const pool = await db.pool();
-  const declaration = new SqlServerDeclaration(chats);
+  const declaration = new SqlServerDeclaration(chats, { name: 'test' });
   await declaration.apply(session(pool), { rows: 'replace' });
   await rows(
     pool,
@@ -755,10 +807,13 @@ test('apply keeps an index and a trigger on a table that the declaration does no
 test('apply keeps the constraints that the CREATE TABLE of a declared table makes, their indexes, and an index that it names, when it drops an index that a person made', async () => {
   await using db = await database();
   const pool = await db.pool();
-  const declaration = new SqlServerDeclaration([
-    'CREATE TABLE dbo.users (id int CONSTRAINT users_pkey PRIMARY KEY)',
-    'CREATE TABLE dbo.chats (id int CONSTRAINT chats_pkey PRIMARY KEY, userId int NOT NULL CONSTRAINT chats_user REFERENCES dbo.users (id), code nvarchar(20) CONSTRAINT chats_code UNIQUE, CONSTRAINT positive CHECK (id > 0), INDEX chats_by_code_user (code, userId))',
-  ]);
+  const declaration = new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.users (id int CONSTRAINT users_pkey PRIMARY KEY)',
+      'CREATE TABLE dbo.chats (id int CONSTRAINT chats_pkey PRIMARY KEY, userId int NOT NULL CONSTRAINT chats_user REFERENCES dbo.users (id), code nvarchar(20) CONSTRAINT chats_code UNIQUE, CONSTRAINT positive CHECK (id > 0), INDEX chats_by_code_user (code, userId))',
+    ],
+    { name: 'test' },
+  );
   await declaration.apply(session(pool), { rows: 'replace' });
   await rows(pool, 'CREATE INDEX chats_by_user ON dbo.chats (userId)');
 
@@ -789,18 +844,24 @@ test('apply keeps the constraints that the CREATE TABLE of a declared table make
 test('apply with rows keep keeps the stored identity values, and the next insert gets a larger id', async () => {
   await using db = await database();
   const pool = await db.pool();
-  await new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int IDENTITY PRIMARY KEY, name nvarchar(10) NOT NULL)',
-  ]).apply(session(pool), { rows: 'replace' });
+  await new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int IDENTITY PRIMARY KEY, name nvarchar(10) NOT NULL)',
+    ],
+    { name: 'test' },
+  ).apply(session(pool), { rows: 'replace' });
   await rows(
     pool,
     `INSERT INTO dbo.runs (name) VALUES (N'a'), (N'b'), (N'c');
      DELETE FROM dbo.runs WHERE name = N'a'`,
   );
 
-  await new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int IDENTITY PRIMARY KEY, name nvarchar(10) NOT NULL, status nvarchar(10))',
-  ]).apply(session(pool), { rows: 'keep' });
+  await new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int IDENTITY PRIMARY KEY, name nvarchar(10) NOT NULL, status nvarchar(10))',
+    ],
+    { name: 'test' },
+  ).apply(session(pool), { rows: 'keep' });
   await rows(pool, "INSERT INTO dbo.runs (name) VALUES (N'd')");
 
   assert.deepEqual(
@@ -822,15 +883,17 @@ void test.each(
     test(`a stale sequence applied with rows ${row.rows} gives ${row.next} next`, async () => {
       await using db = await database();
       const pool = await db.pool();
-      await new SqlServerDeclaration([
-        'CREATE SEQUENCE dbo.numbers AS bigint START WITH 1',
-      ]).apply(session(pool), { rows: 'replace' });
+      await new SqlServerDeclaration(
+        ['CREATE SEQUENCE dbo.numbers AS bigint START WITH 1'],
+        { name: 'test' },
+      ).apply(session(pool), { rows: 'replace' });
       for (let draw = 0; draw < 5; draw += 1)
         await rows(pool, 'SELECT NEXT VALUE FOR dbo.numbers AS value');
 
-      await new SqlServerDeclaration([
-        'CREATE SEQUENCE dbo.numbers AS bigint START WITH 1 INCREMENT BY 2',
-      ]).apply(session(pool), { rows: row.rows });
+      await new SqlServerDeclaration(
+        ['CREATE SEQUENCE dbo.numbers AS bigint START WITH 1 INCREMENT BY 2'],
+        { name: 'test' },
+      ).apply(session(pool), { rows: row.rows });
 
       assert.deepEqual(
         await rows(
@@ -845,20 +908,26 @@ void test.each(
 test('a stale view, function and procedure are made from their new statements, and a schema-bound view on the view reads the new one', async () => {
   await using db = await database();
   const pool = await db.pool();
-  await new SqlServerDeclaration([
-    'CREATE VIEW dbo.answer WITH SCHEMABINDING AS SELECT 1 AS value',
-    'CREATE FUNCTION dbo.twice(@a int) RETURNS int AS BEGIN RETURN @a * 2; END',
-    'CREATE PROCEDURE dbo.say AS SELECT 1 AS said',
-  ]).apply(session(pool), { rows: 'replace' });
+  await new SqlServerDeclaration(
+    [
+      'CREATE VIEW dbo.answer WITH SCHEMABINDING AS SELECT 1 AS value',
+      'CREATE FUNCTION dbo.twice(@a int) RETURNS int AS BEGIN RETURN @a * 2; END',
+      'CREATE PROCEDURE dbo.say AS SELECT 1 AS said',
+    ],
+    { name: 'test' },
+  ).apply(session(pool), { rows: 'replace' });
   await rows(
     pool,
     'CREATE VIEW dbo.answers WITH SCHEMABINDING AS SELECT value FROM dbo.answer',
   );
-  const declaration = new SqlServerDeclaration([
-    'CREATE VIEW dbo.answer WITH SCHEMABINDING AS SELECT 42 AS value',
-    'CREATE FUNCTION dbo.twice(@a int) RETURNS int AS BEGIN RETURN @a + @a + 1; END',
-    'CREATE PROCEDURE dbo.say AS SELECT 2 AS said',
-  ]);
+  const declaration = new SqlServerDeclaration(
+    [
+      'CREATE VIEW dbo.answer WITH SCHEMABINDING AS SELECT 42 AS value',
+      'CREATE FUNCTION dbo.twice(@a int) RETURNS int AS BEGIN RETURN @a + @a + 1; END',
+      'CREATE PROCEDURE dbo.say AS SELECT 2 AS said',
+    ],
+    { name: 'test' },
+  );
 
   await declaration.apply(session(pool), { rows: 'keep' });
 
@@ -876,14 +945,18 @@ test('a stale view, function and procedure are made from their new statements, a
 test('a stored row that does not fit the declared table makes apply fail with the error of the database, and the database stays as it was', async () => {
   await using db = await database();
   const pool = await db.pool();
-  await new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(10))',
-  ]).apply(session(pool), { rows: 'replace' });
+  await new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(10))'],
+    { name: 'test' },
+  ).apply(session(pool), { rows: 'replace' });
   await rows(pool, 'INSERT INTO dbo.runs VALUES (1, NULL)');
-  const declaration = new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(10) NOT NULL)',
-    'CREATE INDEX runs_by_name ON dbo.runs (name)',
-  ]);
+  const declaration = new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(10) NOT NULL)',
+      'CREATE INDEX runs_by_name ON dbo.runs (name)',
+    ],
+    { name: 'test' },
+  );
 
   await assert.rejects(declaration.apply(session(pool), { rows: 'keep' }), {
     number: 515,
@@ -915,9 +988,10 @@ test('two applies at the same time on a stale database end with one rebuild and 
     `CREATE TRIGGER count_made ON DATABASE FOR CREATE_TABLE AS
        INSERT INTO dbo.made VALUES (EVENTDATA().value('(/EVENT_INSTANCE/ObjectName)[1]', 'nvarchar(100)'))`,
   );
-  const declaration = new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(10))',
-  ]);
+  const declaration = new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(10))'],
+    { name: 'test' },
+  );
 
   await Promise.all([
     declaration.apply(session(pool), { rows: 'keep' }),
@@ -938,9 +1012,10 @@ test('two applies at the same time on a stale database end with one rebuild and 
 test('apply with no rows throws TypeError and changes nothing', async () => {
   await using db = await database();
   const pool = await db.pool();
-  const declaration = new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
-  ]);
+  const declaration = new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
+    { name: 'test' },
+  );
 
   await assert.rejects(
     // @ts-expect-error -- a JavaScript caller can leave rows out.
@@ -970,9 +1045,10 @@ async function holdTheLock(pool: Pool) {
 test('apply waits while another transaction holds the lock of the package', async (t) => {
   await using db = await database();
   const pool = await db.pool();
-  const declaration = new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
-  ]);
+  const declaration = new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
+    { name: 'test' },
+  );
   let applied: Promise<void>;
   {
     await using _held = await holdTheLock(pool);
@@ -1000,9 +1076,10 @@ test('check does not wait while another transaction holds the lock of the packag
   await using db = await database();
   const pool = await db.pool();
   await using _held = await holdTheLock(pool);
-  const declaration = new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
-  ]);
+  const declaration = new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
+    { name: 'test' },
+  );
   // A check that waited would fail with the timeout of its request instead
   // of holding the test open.
   const checking = await db.pool({ requestTimeout: 2000 });
@@ -1090,9 +1167,10 @@ void test.each(
       await using db = await database();
       const pool = await db.pool();
       const host = honoring(pool);
-      const declaration = new SqlServerDeclaration([
-        'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
-      ]);
+      const declaration = new SqlServerDeclaration(
+        ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
+        { name: 'test' },
+      );
       const reason = new Error('the host stops');
 
       await assert.rejects(
@@ -1114,10 +1192,13 @@ test('a signal that aborts while apply makes the objects rejects apply with its 
   const host = honoring(pool, (sql) => {
     if (sql.includes('sys.sp_executesql')) controller.abort(reason);
   });
-  const declaration = new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
-    'CREATE TABLE dbo.steps (id int PRIMARY KEY)',
-  ]);
+  const declaration = new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
+      'CREATE TABLE dbo.steps (id int PRIMARY KEY)',
+    ],
+    { name: 'test' },
+  );
 
   await assert.rejects(
     declaration.apply(host.session, {
@@ -1135,16 +1216,22 @@ test('drift, check and apply give their signal to each query they send: the appl
   const pool = await db.pool();
   const host = honoring(pool);
   const { signal } = new AbortController();
-  const made = new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
-    'CREATE INDEX runs_by_id ON dbo.runs (id)',
-    'CREATE VIEW dbo.run_ids AS SELECT id FROM dbo.runs',
-  ]);
-  const changed = new SqlServerDeclaration([
-    'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100) NULL)',
-    'CREATE INDEX runs_by_id ON dbo.runs (id)',
-    'CREATE VIEW dbo.run_ids AS SELECT id FROM dbo.runs',
-  ]);
+  const made = new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
+      'CREATE INDEX runs_by_id ON dbo.runs (id)',
+      'CREATE VIEW dbo.run_ids AS SELECT id FROM dbo.runs',
+    ],
+    { name: 'test' },
+  );
+  const changed = new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100) NULL)',
+      'CREATE INDEX runs_by_id ON dbo.runs (id)',
+      'CREATE VIEW dbo.run_ids AS SELECT id FROM dbo.runs',
+    ],
+    { name: 'test' },
+  );
 
   await made.drift(host.session, { signal });
   await made.apply(host.session, { rows: 'replace', signal });
@@ -1161,7 +1248,7 @@ test('statements are the statements the caller gave, in order, in a frozen copy'
     'CREATE TABLE app.runs (id int PRIMARY KEY)',
     'CREATE INDEX runs_by_id ON app.runs (id)',
   ];
-  const declaration = new SqlServerDeclaration(given);
+  const declaration = new SqlServerDeclaration(given, { name: 'test' });
 
   given.push('CREATE TABLE app.later (id int)');
 
@@ -1178,20 +1265,21 @@ test('statements are the statements the caller gave, in order, in a frozen copy'
 });
 
 test('a declaration that composes two declarations of one object is refused by the constructor', () => {
-  const store = new SqlServerDeclaration([
-    'CREATE TABLE app.checkpoints (id nvarchar(100) PRIMARY KEY)',
-  ]);
-  const other = new SqlServerDeclaration([
-    'CREATE TABLE app.checkpoints (id int PRIMARY KEY)',
-  ]);
+  const store = new SqlServerDeclaration(
+    ['CREATE TABLE app.checkpoints (id nvarchar(100) PRIMARY KEY)'],
+    { name: 'test' },
+  );
+  const other = new SqlServerDeclaration(
+    ['CREATE TABLE app.checkpoints (id int PRIMARY KEY)'],
+    { name: 'test' },
+  );
 
   assert.throws(
     () =>
-      new SqlServerDeclaration([
-        'CREATE SCHEMA app',
-        ...store.statements,
-        ...other.statements,
-      ]),
+      new SqlServerDeclaration(
+        ['CREATE SCHEMA app', ...store.statements, ...other.statements],
+        { name: 'test' },
+      ),
     { message: 'A declaration names each object once: table app.checkpoints' },
   );
 });
@@ -1211,9 +1299,12 @@ test('a stale function that a schema-bound view calls is replaced, and the views
     pool,
     'CREATE VIEW dbo.loud_versions AS SELECT UPPER(version) AS version FROM dbo.versions',
   );
-  const declaration = new SqlServerDeclaration([
-    "CREATE FUNCTION dbo.version() RETURNS nvarchar(10) WITH SCHEMABINDING AS BEGIN RETURN N'new'; END",
-  ]);
+  const declaration = new SqlServerDeclaration(
+    [
+      "CREATE FUNCTION dbo.version() RETURNS nvarchar(10) WITH SCHEMABINDING AS BEGIN RETURN N'new'; END",
+    ],
+    { name: 'test' },
+  );
 
   await declaration.apply(session(pool), { rows: 'keep' });
 
@@ -1230,9 +1321,10 @@ test('a stale function that a schema-bound view calls is replaced, and the views
 test('drift and check need only the query of the session: a session with no transaction checks the tables that apply made', async () => {
   await using db = await database();
   const pool = await db.pool();
-  const table = new SqlServerDeclaration([
-    'CREATE TABLE dbo.notes (id int PRIMARY KEY)',
-  ]);
+  const table = new SqlServerDeclaration(
+    ['CREATE TABLE dbo.notes (id int PRIMARY KEY)'],
+    { name: 'test' },
+  );
   await table.apply(session(pool), { rows: 'keep' });
   const reader: Pick<SqlServerSession, 'query'> = {
     query: session(pool).query,
@@ -1268,6 +1360,7 @@ test('a new database has none of the declared triggers, and apply makes each one
   await using db = await database();
   const pool = await db.pool();
   const declaration = new SqlServerDeclaration(audited, {
+    name: 'test',
     ledgerSchema: 'app',
   });
 
@@ -1301,7 +1394,7 @@ test('a new database has none of the declared triggers, and apply makes each one
 test('a declared trigger whose name another table holds in its schema is missing', async () => {
   await using db = await database();
   const pool = await db.pool();
-  const declaration = new SqlServerDeclaration(audited);
+  const declaration = new SqlServerDeclaration(audited, { name: 'test' });
   await declaration.apply(session(pool), { rows: 'replace' });
   await rows(
     pool,
@@ -1335,21 +1428,28 @@ void test.each(
   ] as const,
   ({ refused, statements }) =>
     test(`the constructor refuses ${refused}`, () => {
-      assert.throws(() => new SqlServerDeclaration(statements), {
-        message:
-          'A trigger of a declaration is on a table or a view that an earlier statement makes: CREATE TRIGGER app.t ON app.runs AFTER INSERT AS SELECT 1',
-      });
+      assert.throws(
+        () => new SqlServerDeclaration(statements, { name: 'test' }),
+        {
+          message:
+            'A trigger of a declaration is on a table or a view that an earlier statement makes: CREATE TRIGGER app.t ON app.runs AFTER INSERT AS SELECT 1',
+        },
+      );
     }),
 );
 
 test('a changed trigger statement makes only the trigger stale, and apply replaces it, so the new trigger fires', async () => {
   await using db = await database();
   const pool = await db.pool();
-  await new SqlServerDeclaration(audited).apply(session(pool), {
-    rows: 'replace',
-  });
+  await new SqlServerDeclaration(audited, { name: 'test' }).apply(
+    session(pool),
+    {
+      rows: 'replace',
+    },
+  );
   const changed = new SqlServerDeclaration(
     audited.map((statement) => statement.replace("N'row '", "N'each '")),
+    { name: 'test' },
   );
 
   const report = await changed.drift(session(pool));
@@ -1367,7 +1467,7 @@ test('a changed trigger statement makes only the trigger stale, and apply replac
 test('a declared trigger that a person drops by hand is missing, one that a person disables is stale, and apply makes each fire again', async () => {
   await using db = await database();
   const pool = await db.pool();
-  const declaration = new SqlServerDeclaration(audited);
+  const declaration = new SqlServerDeclaration(audited, { name: 'test' });
   await declaration.apply(session(pool), { rows: 'replace' });
   await rows(
     pool,
@@ -1398,9 +1498,12 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
   test(`a stale table that apply with rows ${rowsOption} makes again gets its declared triggers again, which do not fire for the rows that apply copies`, async () => {
     await using db = await database();
     const pool = await db.pool();
-    await new SqlServerDeclaration(audited).apply(session(pool), {
-      rows: 'replace',
-    });
+    await new SqlServerDeclaration(audited, { name: 'test' }).apply(
+      session(pool),
+      {
+        rows: 'replace',
+      },
+    );
     await rows(
       pool,
       "INSERT INTO app.runs VALUES (1, N'a'); DELETE FROM app.audit;",
@@ -1412,6 +1515,7 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
           'name nvarchar(100) NOT NULL, status nvarchar(10))',
         ),
       ),
+      { name: 'test' },
     );
 
     await declaration.apply(session(pool), { rows: rowsOption });
@@ -1441,11 +1545,15 @@ BEGIN
   INSERT INTO app.runs (id, name) SELECT id, name FROM inserted;
 END`,
   ];
-  await new SqlServerDeclaration(view('id, name')).apply(session(pool), {
-    rows: 'replace',
-  });
+  await new SqlServerDeclaration(view('id, name'), { name: 'test' }).apply(
+    session(pool),
+    {
+      rows: 'replace',
+    },
+  );
   const declaration = new SqlServerDeclaration(
     view('id, name, UPPER(name) AS loud'),
+    { name: 'test' },
   );
 
   await declaration.apply(session(pool), { rows: 'keep' });
@@ -1454,5 +1562,398 @@ END`,
   assert.equal((await declaration.drift(session(pool))).drift, 'fits');
   assert.deepEqual(await rows(pool, 'SELECT loud FROM app.run_names'), [
     { loud: 'A' },
+  ]);
+});
+
+// The ledger of the schema dbo: each row's kind, name and owner.
+async function ledger(pool: Pool): Promise<unknown[]> {
+  return rows(
+    pool,
+    'SELECT kind, name, owner FROM dbo.zukhruf_schema_drift ORDER BY kind, name',
+  );
+}
+
+// The objects of the schema dbo that a statement names, and the indexes of
+// its tables, but not the ledger.
+async function objects(pool: Pool): Promise<unknown[]> {
+  return rows(
+    pool,
+    `SELECT o.name, RTRIM(o.type) AS type FROM sys.objects AS o
+     WHERE o.schema_id = SCHEMA_ID(N'dbo') AND o.is_ms_shipped = 0 AND o.type NOT IN ('PK', 'D', 'UQ', 'C', 'F') AND o.name <> N'zukhruf_schema_drift'
+     UNION ALL
+     SELECT o.name + N'.' + i.name, N'I' FROM sys.indexes AS i JOIN sys.objects AS o ON o.object_id = i.object_id
+     WHERE o.schema_id = SCHEMA_ID(N'dbo') AND o.type = 'U' AND i.type > 0 AND i.is_primary_key = 0 AND o.name <> N'zukhruf_schema_drift'
+     ORDER BY 1`,
+  );
+}
+
+void test.each(
+  [
+    { given: 'no options', options: undefined },
+    { given: 'no name', options: { ledgerSchema: 'dbo' } },
+    { given: 'an empty name', options: { name: '' } },
+    { given: 'a name of 401 characters', options: { name: 'a'.repeat(401) } },
+  ],
+  ({ given, options }) =>
+    test(`the constructor throws TypeError for a declaration with ${given}`, () => {
+      const statements = ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'];
+
+      assert.throws(
+        () => {
+          // @ts-expect-error -- a JavaScript caller can leave name out.
+          return new SqlServerDeclaration(statements, options);
+        },
+        {
+          name: 'TypeError',
+          message: `A declaration needs a name of 1 to 400 characters: '<npm package>/<declaration>'. It got ${String(options?.name)}.`,
+        },
+      );
+    }),
+);
+
+test('the constructor takes a name of 400 characters', () => {
+  const declaration = new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
+    {
+      name: 'a'.repeat(400),
+    },
+  );
+
+  assert.equal(declaration.statements.length, 1);
+});
+
+test('an apply adds the owner to a ledger that an older version wrote and claims its rows, though nothing drifted', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  const declaration = new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
+      'CREATE INDEX runs_by_id ON dbo.runs (id)',
+    ],
+    { name: '@zukhruf/runs/sqlserver' },
+  );
+  await declaration.apply(session(pool), { rows: 'replace' });
+  // The ledger as a version before the owner wrote it: no operation of this
+  // version makes it.
+  await rows(pool, 'ALTER TABLE dbo.zukhruf_schema_drift DROP COLUMN owner');
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(await ledger(pool), [
+    {
+      kind: 'index',
+      name: 'dbo.runs.runs_by_id',
+      owner: '@zukhruf/runs/sqlserver',
+    },
+    { kind: 'table', name: 'dbo.runs', owner: '@zukhruf/runs/sqlserver' },
+  ]);
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+});
+
+test('an apply drops an index that an older version made and its ledger row, which has no owner, when the declaration no longer names it', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  await new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(50))',
+      'CREATE INDEX runs_by_name ON dbo.runs (name)',
+    ],
+    { name: 'runs' },
+  ).apply(session(pool), { rows: 'replace' });
+  // The ledger as a version before the owner wrote it.
+  await rows(pool, 'ALTER TABLE dbo.zukhruf_schema_drift DROP COLUMN owner');
+  const declaration = new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(50))'],
+    { name: 'runs' },
+  );
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(await objects(pool), [{ name: 'runs', type: 'U' }]);
+  assert.deepEqual(await ledger(pool), [
+    { kind: 'table', name: 'dbo.runs', owner: 'runs' },
+  ]);
+});
+
+test('apply refuses a declaration that names an object of another declaration, and changes nothing', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  await new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
+    { name: '@zukhruf/runs/sqlserver' },
+  ).apply(session(pool), { rows: 'replace' });
+  const other = new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.notes (id int PRIMARY KEY)',
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
+    ],
+    { name: '@zukhruf/notes/sqlserver' },
+  );
+
+  await assert.rejects(other.apply(session(pool), { rows: 'replace' }), {
+    name: 'Error',
+    message:
+      "An object of the declaration belongs to another declaration: dbo.runs (table) belongs to '@zukhruf/runs/sqlserver'.",
+  });
+  assert.deepEqual(
+    await rows(pool, "SELECT OBJECT_ID(N'dbo.notes') AS notes"),
+    [{ notes: null }],
+  );
+  assert.deepEqual(await ledger(pool), [
+    { kind: 'table', name: 'dbo.runs', owner: '@zukhruf/runs/sqlserver' },
+  ]);
+});
+
+test('apply with rows keep drops each object that the declaration no longer names: a view, a function, a procedure, a sequence, an index, a trigger and an empty table, and keeps the rows of the tables it names', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  const runs = 'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(50))';
+  await new SqlServerDeclaration(
+    [
+      runs,
+      'CREATE INDEX runs_by_name ON dbo.runs (name)',
+      'CREATE TABLE dbo.archive (id int PRIMARY KEY)',
+      'CREATE VIEW dbo.run_names AS SELECT name FROM dbo.runs',
+      'CREATE VIEW dbo.bound_names WITH SCHEMABINDING AS SELECT name FROM dbo.runs',
+      'CREATE SEQUENCE dbo.numbers AS bigint START WITH 1',
+      'CREATE FUNCTION dbo.twice(@a int) RETURNS int AS BEGIN RETURN @a * 2; END',
+      'CREATE PROCEDURE dbo.forget AS BEGIN SET NOCOUNT ON; DELETE FROM dbo.archive; END',
+      "CREATE TRIGGER dbo.runs_refused ON dbo.runs AFTER DELETE AS BEGIN THROW 51000, 'refused', 1; END",
+    ],
+    { name: 'runs' },
+  ).apply(session(pool), { rows: 'replace' });
+  await rows(pool, "INSERT INTO dbo.runs VALUES (1, N'a')");
+  const declaration = new SqlServerDeclaration([runs], { name: 'runs' });
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(await objects(pool), [{ name: 'runs', type: 'U' }]);
+  assert.deepEqual(await rows(pool, 'SELECT id, name FROM dbo.runs'), [
+    { id: 1, name: 'a' },
+  ]);
+  assert.deepEqual(await ledger(pool), [
+    { kind: 'table', name: 'dbo.runs', owner: 'runs' },
+  ]);
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+});
+
+test('apply with rows keep refuses a removed table that has rows with SchemaDriftError naming the table and its rows, and changes nothing', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  await new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
+      'CREATE TABLE dbo.archive (id int PRIMARY KEY)',
+      'CREATE VIEW dbo.archived AS SELECT id FROM dbo.archive',
+    ],
+    { name: 'runs' },
+  ).apply(session(pool), { rows: 'replace' });
+  await rows(pool, 'INSERT INTO dbo.archive VALUES (1), (2)');
+  const declaration = new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
+    { name: 'runs' },
+  );
+  const before = await ledger(pool);
+
+  const error = await declaration.apply(session(pool), { rows: 'keep' }).then(
+    () => undefined,
+    (rejected: unknown) => rejected,
+  );
+
+  assert.ok(error instanceof SchemaDriftError);
+  assert.deepEqual(error.objects, [
+    { name: 'dbo.archive', kind: 'table', drift: 'removed', rows: 2 },
+  ]);
+  assert.equal(
+    error.message,
+    [
+      'The database does not store the declaration as declared:',
+      '  dbo.archive (table) is removed and has 2 rows.',
+      "Move the rows, or apply with rows: 'replace'.",
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    await rows(pool, 'SELECT id FROM dbo.archived ORDER BY id'),
+    [{ id: 1 }, { id: 2 }],
+  );
+  assert.deepEqual(await ledger(pool), before);
+});
+
+test('apply with rows replace drops a removed table that has rows, and the removed table that refers to it', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  await new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
+      'CREATE TABLE dbo.archive (id int PRIMARY KEY)',
+      'CREATE TABLE dbo.archive_notes (id int PRIMARY KEY, archived int REFERENCES dbo.archive (id))',
+    ],
+    { name: 'runs' },
+  ).apply(session(pool), { rows: 'replace' });
+  await rows(
+    pool,
+    'INSERT INTO dbo.runs VALUES (1); INSERT INTO dbo.archive VALUES (1); INSERT INTO dbo.archive_notes VALUES (1, 1)',
+  );
+  const declaration = new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
+    { name: 'runs' },
+  );
+
+  await declaration.apply(session(pool), { rows: 'replace' });
+
+  assert.deepEqual(await objects(pool), [{ name: 'runs', type: 'U' }]);
+  assert.deepEqual(await rows(pool, 'SELECT id FROM dbo.runs'), [{ id: 1 }]);
+  assert.deepEqual(await ledger(pool), [
+    { kind: 'table', name: 'dbo.runs', owner: 'runs' },
+  ]);
+});
+
+test('apply never drops a schema that the declaration no longer names: it forgets its ledger row', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  await new SqlServerDeclaration(
+    ['CREATE SCHEMA app', 'CREATE TABLE app.runs (id int PRIMARY KEY)'],
+    { name: 'runs' },
+  ).apply(session(pool), { rows: 'replace' });
+  const declaration = new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
+    { name: 'runs' },
+  );
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(
+    await rows(
+      pool,
+      "SELECT CASE WHEN SCHEMA_ID(N'app') IS NULL THEN 0 ELSE 1 END AS app, OBJECT_ID(N'app.runs') AS runs",
+    ),
+    [{ app: 1, runs: null }],
+  );
+  assert.deepEqual(await ledger(pool), [
+    { kind: 'table', name: 'dbo.runs', owner: 'runs' },
+  ]);
+});
+
+test('apply drops a removed table after the declared schema-bound view that read it, and makes the view from its new statement', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  await new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.old_runs (id int PRIMARY KEY)',
+      'CREATE VIEW dbo.run_ids WITH SCHEMABINDING AS SELECT id FROM dbo.old_runs',
+      'CREATE VIEW dbo.all_ids AS SELECT id FROM dbo.old_runs',
+    ],
+    { name: 'runs' },
+  ).apply(session(pool), { rows: 'replace' });
+  const declaration = new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
+      'CREATE VIEW dbo.run_ids WITH SCHEMABINDING AS SELECT id FROM dbo.runs',
+      'CREATE VIEW dbo.all_ids AS SELECT id FROM dbo.runs',
+    ],
+    { name: 'runs' },
+  );
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+  await rows(pool, 'INSERT INTO dbo.runs VALUES (7)');
+
+  assert.deepEqual(await rows(pool, 'SELECT id FROM dbo.run_ids'), [{ id: 7 }]);
+  assert.deepEqual(await rows(pool, 'SELECT id FROM dbo.all_ids'), [{ id: 7 }]);
+  assert.deepEqual(
+    await rows(pool, "SELECT OBJECT_ID(N'dbo.old_runs') AS old"),
+    [{ old: null }],
+  );
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+});
+
+test('a view that no declaration names on a removed table makes apply fail with the error of the database, and the database stays as it was', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  await new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
+      'CREATE TABLE dbo.archive (id int PRIMARY KEY)',
+    ],
+    { name: 'runs' },
+  ).apply(session(pool), { rows: 'replace' });
+  await rows(pool, 'CREATE VIEW dbo.archived AS SELECT id FROM dbo.archive');
+  const declaration = new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
+    { name: 'runs' },
+  );
+  const before = await ledger(pool);
+
+  await assert.rejects(declaration.apply(session(pool), { rows: 'keep' }), {
+    number: 208,
+  });
+  assert.deepEqual(
+    await rows(
+      pool,
+      "SELECT OBJECT_NAME(OBJECT_ID(N'dbo.archive')) AS archive",
+    ),
+    [{ archive: 'archive' }],
+  );
+  assert.deepEqual(await ledger(pool), before);
+});
+
+test("a declaration that composes another package's statements owns them under its own name: the other declaration's apply refuses them, and the composite drops them when it stops naming them", async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  const store = new SqlServerDeclaration(
+    ['CREATE TABLE dbo.checkpoints (id nvarchar(50) PRIMARY KEY)'],
+    { name: '@zukhruf/checkpoint/sqlserver' },
+  );
+  const warehouse = new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY)', ...store.statements],
+    { name: '@elt/warehouse/sqlserver' },
+  );
+
+  await warehouse.apply(session(pool), { rows: 'replace' });
+
+  assert.deepEqual(await ledger(pool), [
+    {
+      kind: 'table',
+      name: 'dbo.checkpoints',
+      owner: '@elt/warehouse/sqlserver',
+    },
+    { kind: 'table', name: 'dbo.runs', owner: '@elt/warehouse/sqlserver' },
+  ]);
+  await store.check(session(pool));
+  await assert.rejects(store.apply(session(pool), { rows: 'replace' }), {
+    message:
+      "An object of the declaration belongs to another declaration: dbo.checkpoints (table) belongs to '@elt/warehouse/sqlserver'.",
+  });
+
+  await new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
+    { name: '@elt/warehouse/sqlserver' },
+  ).apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(
+    await rows(pool, "SELECT OBJECT_ID(N'dbo.checkpoints') AS checkpoints"),
+    [{ checkpoints: null }],
+  );
+});
+
+test('apply keeps an index that another declaration owns on a declared table', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  const chats = new SqlServerDeclaration(
+    ['CREATE TABLE dbo.chats (id int PRIMARY KEY, userId nvarchar(50))'],
+    { name: 'chats' },
+  );
+  const search = new SqlServerDeclaration(
+    ['CREATE INDEX chats_by_user ON dbo.chats (userId)'],
+    { name: 'search' },
+  );
+  await chats.apply(session(pool), { rows: 'replace' });
+  await search.apply(session(pool), { rows: 'replace' });
+
+  await chats.apply(session(pool), { rows: 'keep' });
+
+  await search.check(session(pool));
+  assert.deepEqual(await ledger(pool), [
+    { kind: 'index', name: 'dbo.chats.chats_by_user', owner: 'search' },
+    { kind: 'table', name: 'dbo.chats', owner: 'chats' },
   ]);
 });
