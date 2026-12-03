@@ -155,10 +155,17 @@ type Connected = Awaited<ReturnType<typeof sqlServerSession>>;
  * thread whose store is idle can exit; a session whose query failed closes.
  * A new connection for each statement took 0.6 to 1.3 s over a link of about
  * 80 ms, more than a renewal has (#5973).
+ *
+ * After `close`, `connect` rejects, and a connect in flight closes its
+ * connection when it lands: no session of a closed host may sit in the
+ * database that the fixture drops next, or the drop fails with Msg 3702
+ * (#6760). A connection that ended never goes back to the idle ones.
  */
 function sessionsOf(server: Server) {
   const idle: { connected: Connected; timer: NodeJS.Timeout }[] = [];
   const open = new Set<Connected>();
+  const refused = () =>
+    new Error(`The sessions of ${server.database} are closed.`);
   const lend = (connected: Connected): SqlServerSession => {
     // The phases of one loan, each with what its close does: a lent session
     // goes back to the pool, a broken one closes, a returned one does nothing.
@@ -171,6 +178,7 @@ function sessionsOf(server: Server) {
     };
     const lent = {
       close: () => {
+        if (!open.has(connected)) return;
         const timer = setTimeout(() => {
           const index = idle.findIndex(
             (entry) => entry.connected === connected,
@@ -200,8 +208,18 @@ function sessionsOf(server: Server) {
       },
     };
   };
-  return {
-    async connect(): Promise<SqlServerSession> {
+  // The phases of the sessions, each with what a connect and a connection
+  // that lands do: an accepting one lends, a closed one refuses and closes.
+  const closed = {
+    connect: (): Promise<SqlServerSession> => Promise.reject(refused()),
+    landed: (connected: Connected): SqlServerSession => {
+      connected.close();
+      throw refused();
+    },
+    close: () => {},
+  };
+  const accepting = {
+    connect: async (): Promise<SqlServerSession> => {
       const entry = idle.pop();
       if (entry !== undefined) {
         clearTimeout(entry.timer);
@@ -210,14 +228,28 @@ function sessionsOf(server: Server) {
       const connected = await sqlServerSession(server);
       // A driver can emit `error` after the close, and an `error` with no listener stops the process.
       connected.on('error', () => {});
+      return state.landed(connected);
+    },
+    landed: (connected: Connected): SqlServerSession => {
+      connected.on('end', () => {
+        open.delete(connected);
+        const index = idle.findIndex((entry) => entry.connected === connected);
+        if (index !== -1) clearTimeout(idle.splice(index, 1)[0]!.timer);
+      });
       open.add(connected);
       return lend(connected);
     },
-    close(): void {
+    close: () => {
+      state = closed;
       for (const entry of idle.splice(0)) clearTimeout(entry.timer);
       for (const connected of open) connected.close();
       open.clear();
     },
+  };
+  let state: typeof accepting | typeof closed = accepting;
+  return {
+    connect: (): Promise<SqlServerSession> => state.connect(),
+    close: (): void => state.close(),
   };
 }
 

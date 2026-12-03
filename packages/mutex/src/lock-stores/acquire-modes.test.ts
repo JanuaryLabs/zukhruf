@@ -112,6 +112,10 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
       const attempt = mutex.acquire('report:daily', async () => 'report', {
         mode: Modes.skipIfBusy({ waitAtMost: 100, clock }),
       });
+      // A body that fails first leaves the attempt at the server while the
+      // fixture drops the database: its rejection must not take the place of
+      // the body's error (#6760).
+      attempt.catch(() => {});
       // The lock store answered that the key is busy, so the limit runs.
       await waitFor(() => assert.equal(clock.countTimers(), 1), {
         signal: t.signal,
@@ -135,6 +139,10 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
         mode: Modes.skipIfBusy({ waitAtMost: 50, clock: globalThis }),
       });
       const waiter = mutex.acquire('report:daily', async () => 'report');
+      // A body that fails after the release leaves the waiter at the server
+      // through the teardown: its rejection must not take the place of the
+      // body's error (#6760).
+      waiter.catch(() => {});
 
       // Act
       await holder.release();
@@ -190,6 +198,9 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
         { signal: cancel.signal },
       );
       const next = mutex.acquire('report:daily', async () => 'next');
+      // The finally sends `next` to the server just before the teardown, so a
+      // body that fails first must not lose its error to `next`'s (#6760).
+      next.catch(() => {});
 
       try {
         assert.equal(
