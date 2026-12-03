@@ -21,7 +21,7 @@ import { Client } from './index.ts';
 // An app bundle whose main executable is a clone of this Node binary. A
 // script would run as /bin/sh, and macOS refuses to launch a copy of an Apple
 // binary such as /bin/sleep outside its path (launch constraints, macOS 13).
-async function app(folder: string): Promise<string> {
+async function app(folder: string): Promise<void> {
   await mkdir(join(folder, 'Contents', 'MacOS'), { recursive: true });
   await copyFile(
     process.execPath,
@@ -41,7 +41,17 @@ async function app(folder: string): Promise<string> {
 </dict></plist>
 `,
   );
-  return join(folder, 'Contents', 'MacOS', 'probe');
+}
+
+// The pid that a process of the app wrote to `file`. The app writes its own
+// pid, since a pgrep of its executable can print more than one line, and the
+// number of two lines is NaN. Until the app writes it, the read fails with an
+// error that names the file, and a wait that ends without a pid carries that
+// error as its cause (#5838).
+async function started(file: string): Promise<number> {
+  const pid = Number(await readFile(file, 'utf8'));
+  assert.ok(Number.isInteger(pid) && pid > 0, `${file} holds no pid`);
+  return pid;
 }
 
 describe('the client of a process', () => {
@@ -113,8 +123,10 @@ describe('the client of a process', () => {
       test(`${row.case} that LaunchServices opens is its own client, a bundle`, async (t) => {
         // Arrange
         await using scratch = await new TemporaryFiles().directory('tcc-');
-        const bundle = join(await realpath(scratch.path), ...row.folders);
-        const executable = await app(bundle);
+        const folder = await realpath(scratch.path);
+        const bundle = join(folder, ...row.folders);
+        await app(bundle);
+        const pidFile = join(folder, 'app.pid');
         const open = await new Command(
           '/usr/bin/open',
           [
@@ -123,26 +135,17 @@ describe('the client of a process', () => {
             bundle,
             '--args',
             '--eval',
-            'setTimeout(() => {}, 600_000)',
+            `require('node:fs').writeFileSync(process.argv[1], String(process.pid));
+setTimeout(() => {}, 600_000);`,
+            pidFile,
           ],
           { env: process.env, clock: globalThis },
         ).run();
         if (open.exitCode !== 0) throw new ExitError('open', open);
-        const pid = await waitFor(
-          async () => {
-            const found = await new Command(
-              '/usr/bin/pgrep',
-              ['-f', executable],
-              {
-                env: process.env,
-                clock: globalThis,
-              },
-            ).run();
-            if (found.exitCode !== 0) throw new ExitError('pgrep', found);
-            return Number(found.stdout.trim());
-          },
-          { signal: t.signal, interval: 100 },
-        );
+        const pid = await waitFor(() => started(pidFile), {
+          signal: t.signal,
+          interval: 100,
+        });
 
         try {
           // Act
@@ -160,12 +163,14 @@ describe('the client of a process', () => {
   );
 
   test('a process that an app starts has the app as its client', async (t) => {
-    // Arrange: the app starts /bin/sleep and writes its pid to a file.
+    // Arrange: the app starts /bin/sleep and writes its own pid and the
+    // child's to files.
     await using scratch = await new TemporaryFiles().directory('tcc-');
     const folder = await realpath(scratch.path);
     const bundle = join(folder, 'Probe.app');
-    const executable = await app(bundle);
-    const pidFile = join(folder, 'child.pid');
+    await app(bundle);
+    const appPidFile = join(folder, 'app.pid');
+    const childPidFile = join(folder, 'child.pid');
     const open = await new Command(
       '/usr/bin/open',
       [
@@ -175,32 +180,23 @@ describe('the client of a process', () => {
         '--args',
         '--eval',
         `const child = require('node:child_process').spawn('/bin/sleep', ['600'], { stdio: 'ignore' });
-require('node:fs').writeFileSync(process.argv[1], String(child.pid));
+require('node:fs').writeFileSync(process.argv[1], String(process.pid));
+require('node:fs').writeFileSync(process.argv[2], String(child.pid));
 setTimeout(() => {}, 600_000);`,
-        pidFile,
+        appPidFile,
+        childPidFile,
       ],
       { env: process.env, clock: globalThis },
     ).run();
     if (open.exitCode !== 0) throw new ExitError('open', open);
-    const parent = await waitFor(
-      async () => {
-        const found = await new Command('/usr/bin/pgrep', ['-f', executable], {
-          env: process.env,
-          clock: globalThis,
-        }).run();
-        if (found.exitCode !== 0) throw new ExitError('pgrep', found);
-        return Number(found.stdout.trim());
-      },
-      { signal: t.signal, interval: 100 },
-    );
-    const child = await waitFor(
-      async () => {
-        const pid = Number(await readFile(pidFile, 'utf8'));
-        assert.ok(pid > 0);
-        return pid;
-      },
-      { signal: t.signal, interval: 100 },
-    );
+    const parent = await waitFor(() => started(appPidFile), {
+      signal: t.signal,
+      interval: 100,
+    });
+    const child = await waitFor(() => started(childPidFile), {
+      signal: t.signal,
+      interval: 100,
+    });
 
     try {
       // Act
