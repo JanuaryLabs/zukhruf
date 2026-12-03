@@ -192,8 +192,8 @@ export class SqlServerDeclaration {
       // The indexes on the declared tables that the declaration does not
       // name go first, with each rows option, as sqlpackage drops them
       // (DropIndexesNotInSource; ADR 0002). A rebuild then has none to carry.
-      // A declaration cannot declare a trigger yet (#7060), so each trigger
-      // stays.
+      // An undeclared trigger stays until #7060 step c: a host may keep its
+      // own trigger on a declared table until it declares it.
       await application.dropUndeclared();
       if (drifts.size === 0) return;
       const made = await application.run();
