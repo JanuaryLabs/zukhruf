@@ -468,27 +468,25 @@ void test.each(isolations, ({ snapshot, isolation }) =>
     const server = serverAt(fixture.location);
     if (snapshot) await readCommittedSnapshot(server);
     const stores = await Promise.all(
-      Array.from({ length: 8 }, () => storeOver(server)),
+      Array.from({ length: 8 }, () =>
+        storeOver(server, globalThis, lastingLease),
+      ),
     );
     const holders: number[] = [];
 
-    // Act: on a loaded machine a holder can lose its lease before the last
-    // store tries, and that store then takes the key by right, so each round
-    // counts the holders whose lease runs when a grant comes.
+    // Act: no holder's lease ends during its round, even when a grant's
+    // answer comes late on a loaded machine (#7131), so each round counts
+    // every grant.
     for (let round = 0; round < 20; round++) {
       const key = uniqueKey();
       const handles: LockHandle[] = [];
-      let most = 0;
       await Promise.all(
         stores.map(async (store) => {
           const handle = await store.tryAcquire(key);
-          if (!handle) return;
-          handles.push(handle);
-          const live = handles.filter((held) => !held.signal.aborted).length;
-          most = Math.max(most, live);
+          if (handle) handles.push(handle);
         }),
       );
-      holders.push(most);
+      holders.push(handles.length);
       for (const handle of handles) await handle[Symbol.asyncDispose]();
     }
 
@@ -508,29 +506,30 @@ void test.each(isolations, ({ snapshot, isolation }) =>
     const server = serverAt(fixture.location);
     if (snapshot) await readCommittedSnapshot(server);
     const stores = await Promise.all(
-      Array.from({ length: 8 }, () => storeOver(server)),
+      Array.from({ length: 8 }, () =>
+        storeOver(server, globalThis, lastingLease),
+      ),
     );
     const holders: number[] = [];
 
-    // Act: on a loaded machine a holder can lose its lease before the last
-    // store tries, and that store then takes the key by right, so each round
-    // counts the holders whose lease runs when a grant comes (#6791).
+    // Act: no holder's lease ends during its round, even when a grant's
+    // answer comes late on a loaded machine (#7131), so each round counts
+    // every grant.
     for (let round = 0; round < 20; round++) {
       const key = uniqueKey();
-      const first = await (await storeOver(server)).acquire(key);
+      const first = await (
+        await storeOver(server, globalThis, lastingLease)
+      ).acquire(key);
       await first[Symbol.asyncDispose]();
+      assert.equal(first.signal.aborted, false, String(first.signal.reason));
       const handles: LockHandle[] = [];
-      let most = 0;
       await Promise.all(
         stores.map(async (store) => {
           const handle = await store.tryAcquire(key);
-          if (!handle) return;
-          handles.push(handle);
-          const live = handles.filter((held) => !held.signal.aborted).length;
-          most = Math.max(most, live);
+          if (handle) handles.push(handle);
         }),
       );
-      holders.push(most);
+      holders.push(handles.length);
       for (const handle of handles) await handle[Symbol.asyncDispose]();
     }
 
