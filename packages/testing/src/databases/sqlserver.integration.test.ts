@@ -223,41 +223,84 @@ test("while a session holds model past mssql's 15 s request timeout, a burst of 
     environment: process.env,
     labels: { [VERIFICATION]: scope },
   });
+  // Each step names itself in the test's output and in its failure, since a wait of one step can last until the test's limit.
+  const step = async <T>(name: string, run: () => Promise<T>): Promise<T> => {
+    t.diagnostic(name);
+    try {
+      return await run();
+    } catch (error) {
+      throw new Error(`The step "${name}" failed`, { cause: error });
+    }
+  };
   try {
-    await using observer = await scoped.database();
+    await using observer = await step('create the observer', () =>
+      scoped.database({ signal: t.signal }),
+    );
     const observing = await observer.pool();
-    const holder = await new sql.ConnectionPool({
-      server: observer.host,
-      port: observer.port,
-      user: observer.user,
-      password: observer.password,
-      database: 'model',
-      options: { encrypt: false, trustServerCertificate: true },
-    }).connect();
-    // A connected pool keeps its session only once a request has run on it.
-    await holder.request().query('SELECT 1');
+    const holder = await step('hold a session in model', async () => {
+      const pool = await new sql.ConnectionPool({
+        server: observer.host,
+        port: observer.port,
+        user: observer.user,
+        password: observer.password,
+        database: 'model',
+        options: { encrypt: false, trustServerCertificate: true },
+      }).connect();
+      // A connected pool keeps its session only once a request has run on it.
+      await pool.request().query('SELECT 1');
+      return pool;
+    });
     const size = 5;
-    let settled: PromiseSettledResult<SqlServerDatabase>[] = [];
+    let burst: Promise<SqlServerDatabase>[] = [];
     try {
       // Act
       const started = performance.now();
-      const burst = Promise.allSettled(
-        Array.from({ length: size }, () => scoped.database()),
+      burst = Array.from({ length: size }, () =>
+        scoped.database({ signal: t.signal }),
       );
-      const waits = await waitFor(
+      // A create that rejects leaves fewer than `size` sessions to wait, so its rejection ends the wait. The poll then stops, and its last check ends before the observer closes its pool.
+      const polling = new AbortController();
+      let checking: Promise<unknown> = Promise.resolve();
+      const count = async () => {
+        const { recordset } = await observing.request().query<{
+          waits: number;
+          model: number;
+        }>("SELECT COUNT(DISTINCT request_session_id) AS waits, COUNT(DISTINCT CASE WHEN resource_type = 'DATABASE' AND resource_database_id = DB_ID('model') THEN request_session_id END) AS model FROM sys.dm_tran_locks WHERE request_status = 'WAIT'");
+        assert.equal(recordset[0]?.waits, size);
+        return recordset[0];
+      };
+      const waits = await step(
+        `wait until the ${size} creates wait for locks`,
         async () => {
-          const { recordset } = await observing.request().query<{
-            waits: number;
-            model: number;
-          }>("SELECT COUNT(DISTINCT request_session_id) AS waits, COUNT(DISTINCT CASE WHEN resource_type = 'DATABASE' AND resource_database_id = DB_ID('model') THEN request_session_id END) AS model FROM sys.dm_tran_locks WHERE request_status = 'WAIT'");
-          assert.equal(recordset[0]?.waits, size);
-          return recordset[0];
+          try {
+            return await Promise.race([
+              waitFor(
+                () => {
+                  const counted = count();
+                  checking = counted;
+                  return counted;
+                },
+                { signal: AbortSignal.any([t.signal, polling.signal]) },
+              ),
+              Promise.all(burst).then(() => {
+                throw new Error(
+                  `Each create of the burst ended before ${size} sessions waited`,
+                );
+              }),
+            ]);
+          } finally {
+            polling.abort();
+            await checking.catch(() => undefined);
+          }
         },
-        { signal: t.signal },
       );
-      await setTimeout(17_000 - (performance.now() - started));
+      await step("hold model past mssql's request timeout", () =>
+        setTimeout(17_000 - (performance.now() - started)),
+      );
       await holder.close();
-      settled = await burst;
+      const settled = await step('settle the burst', () =>
+        Promise.allSettled(burst),
+      );
 
       // Assert
       assert.deepEqual(
@@ -275,7 +318,7 @@ test("while a session holds model past mssql's 15 s request timeout, a burst of 
     } finally {
       await holder.close();
       await Promise.all(
-        settled.flatMap((result) =>
+        (await Promise.allSettled(burst)).flatMap((result) =>
           result.status === 'fulfilled' ? [result.value.cleanup()] : [],
         ),
       );
