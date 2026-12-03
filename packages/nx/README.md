@@ -384,7 +384,7 @@ The target gives `run.js` the word `--failed-first="<state>"`. The state is `{wo
 1. The first run gets a copy of the state, so it runs only the tests that did not pass.
 2. When the first run passes, the second run gets a state of only the tests, not the suites, that passed in the first run. Node skips every test of a suite that passed, so a state with a suite in it would skip a broken test beside a fixed one.
 
-A run with a state prints two spec summaries. The summary and the JUnit report of each run list every test, also the ones that it skipped, as passed, so `test-results.xml` is whole. A state that is not one Node wrote counts as no state. Two runs of one project at the same time use copies of their own, so they change only the order of each other.
+A run with a state prints two spec summaries. The summary and the JUnit report of each run list every test, also the ones that it skipped, as passed, so `test-results.xml` is whole. A state that is not one Node wrote counts as no state. A run with `--test-randomize` or `--test-random-seed` is one run of every test, because Node refuses a random order beside a rerun state, and the state waits for the next run. Two runs of one project at the same time use copies of their own, so they change only the order of each other.
 
 `run.js` refuses `--test-rerun-failures` from you, and exits with code 2. Alone, Node keys a test by its file, line and column, so a test that you edit or move can take the pass of another test, and the run passes without running it.
 

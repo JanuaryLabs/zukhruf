@@ -642,6 +642,49 @@ void test.each(
 );
 
 void test.each(
+  [['--test-randomize'], ['--test-random-seed=42']] as const,
+  ([random]) =>
+    test(`with --failed-first, a run with ${random} runs every test once, and the run after it still starts with the tests that failed`, async (t) => {
+      await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+      await mkdir(join(folder.path, 'src'));
+      const ran = join(folder.path, 'ran');
+      const verdicts = join(folder.path, 'verdicts.json');
+      await writeFile(
+        join(folder.path, 'src/one.test.mjs'),
+        verdictTests(
+          ran,
+          verdicts,
+          "test('a', verdict('a')); test('b', verdict('b'));",
+        ),
+      );
+      const words = [
+        `--failed-first=${join(folder.path, 'state/failed-first.json')}`,
+        '--selection=src/**/*.test.mjs',
+      ];
+      await writeFile(verdicts, JSON.stringify({ a: 'red' }));
+      await runIn(folder.path, words, t.signal);
+      await writeFile(verdicts, JSON.stringify({}));
+      await writeFile(ran, '');
+
+      const randomized = await runIn(folder.path, [random, ...words], t.signal);
+      const randomizedStarted = await started(ran);
+      await writeFile(ran, '');
+      const next = await runIn(folder.path, words, t.signal);
+
+      assert.deepEqual(
+        randomized.end,
+        { exitCode: 0 },
+        randomized.lines.join('\n'),
+      );
+      assert.deepEqual(randomizedStarted.toSorted(), ['a', 'b']);
+      assert.equal(summaries(randomized.lines), 1, randomized.lines.join('\n'));
+      assert.deepEqual(next.end, { exitCode: 0 }, next.lines.join('\n'));
+      assert.equal((await started(ran))[0], 'a', next.lines.join('\n'));
+      assert.equal(summaries(next.lines), 2, next.lines.join('\n'));
+    }),
+);
+
+void test.each(
   [
     ['--test-rerun-failures=<file>', ['--test-rerun-failures=state.json']],
     ['--test-rerun-failures <file>', ['--test-rerun-failures', 'state.json']],
