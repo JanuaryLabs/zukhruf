@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-30 (backlog #6677).
 
+Changed in part on 2026-12-03 (#7054): in a workspace that holds the runner as its own source, as zukhruf holds this package, the key also holds the files of the runner: `run`, `concurrent-tests`, `concurrent-node-test` and `test-file`, as `{workspaceRoot}/…` file inputs. No project of a test depends on them, so before this an edit of the runner, such as 54d56c96 or 4a7a22db, replayed the cached results of every other test target. In `node_modules` the lockfile keys them already, and Nx hashes no file outside the workspace, so the plugin adds them only inside the workspace.
+
 Status, 2026-12-01 (#6775): the decision holds. The Confirmation's proof setup changed: since ad06096a, `src/testing/workspace.ts` gives nx the test run's `NODE_OPTIONS` in every run, not two variables of the mutant only in a proof run, because the write-test prover now carries its mutant in `NODE_OPTIONS` alone (agent-plugin 138ef89).
 
 Decision-makers: the owner, who chose "in the plugin, for every repo" (2026-11-30), and who chose in 03ae010f to cache the tests that use Docker too; the zukhruf session d5422351, which measured the cost and probed the key.

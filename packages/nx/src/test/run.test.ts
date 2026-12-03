@@ -374,3 +374,304 @@ void test('a failing test fails the run with exit code 1, and the failure names 
   assert.deepEqual(end, { exitCode: 1 }, lines.join('\n'));
   assert.ok(lines.includes('test at src/bad.test.mjs:3:1'), lines.join('\n'));
 });
+
+// A test file whose tests each write their name to `ran` as they start, and
+// fail while `verdicts` holds "red" for their name.
+const verdictTests = (ran: string, verdicts: string, declarations: string) =>
+  [
+    "import { appendFileSync, readFileSync } from 'node:fs';",
+    "import { describe, test } from 'node:test';",
+    'const verdict = (name) => () => {',
+    `  appendFileSync(${JSON.stringify(ran)}, name + '\\n');`,
+    `  if (JSON.parse(readFileSync(${JSON.stringify(verdicts)}, 'utf8'))[name] === 'red') throw new Error(name + ' is red');`,
+    '};',
+    declarations,
+    '',
+  ].join('\n');
+
+const started = async (ran: string) =>
+  (await readFile(ran, 'utf8')).split('\n').filter(Boolean);
+
+// Each test process of a run prints one summary.
+const summaries = (lines: string[]) =>
+  lines.filter((line) => line.startsWith('ℹ tests ')).length;
+
+void test.each(
+  [
+    [
+      'top-level tests, which the runner puts in one suite',
+      (tests: string) => tests,
+    ],
+    [
+      'the tests of a describe',
+      (tests: string) => `describe('group', () => { ${tests} });`,
+    ],
+  ] as const,
+  ([shape, declare]) =>
+    test(`with --failed-first, a test that breaks beside a test that the run fixes fails the run: ${shape}`, async (t) => {
+      await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+      await mkdir(join(folder.path, 'src'));
+      const ran = join(folder.path, 'ran');
+      const verdicts = join(folder.path, 'verdicts.json');
+      await writeFile(
+        join(folder.path, 'src/pair.test.mjs'),
+        verdictTests(
+          ran,
+          verdicts,
+          declare(
+            "test('fixed', verdict('fixed')); test('broken', verdict('broken'));",
+          ),
+        ),
+      );
+      const words = [
+        `--failed-first=${join(folder.path, 'state/failed-first.json')}`,
+        '--selection=src/**/*.test.mjs',
+      ];
+      await writeFile(verdicts, JSON.stringify({ fixed: 'red' }));
+      const red = await runIn(folder.path, words, t.signal);
+      await writeFile(verdicts, JSON.stringify({ broken: 'red' }));
+      await writeFile(ran, '');
+
+      const { end, lines } = await runIn(folder.path, words, t.signal);
+
+      assert.deepEqual(red.end, { exitCode: 1 }, red.lines.join('\n'));
+      assert.deepEqual(end, { exitCode: 1 }, lines.join('\n'));
+      assert.deepEqual(
+        (await started(ran)).toSorted(),
+        ['broken', 'fixed'],
+        lines.join('\n'),
+      );
+    }),
+);
+
+void test('with --failed-first, a run after a red run runs only the tests that did not pass, and a red run keeps the ones it fixed for the next run', async (t) => {
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+  await mkdir(join(folder.path, 'src'));
+  const ran = join(folder.path, 'ran');
+  const verdicts = join(folder.path, 'verdicts.json');
+  await writeFile(
+    join(folder.path, 'src/one.test.mjs'),
+    verdictTests(
+      ran,
+      verdicts,
+      "test('a', verdict('a')); test('b', verdict('b'));",
+    ),
+  );
+  await writeFile(
+    join(folder.path, 'src/two.test.mjs'),
+    verdictTests(ran, verdicts, "test('c', verdict('c'));"),
+  );
+  const words = [
+    `--failed-first=${join(folder.path, 'state/failed-first.json')}`,
+    '--selection=src/**/*.test.mjs',
+  ];
+  await writeFile(verdicts, JSON.stringify({ a: 'red', c: 'red' }));
+  const first = await runIn(folder.path, words, t.signal);
+  await writeFile(ran, '');
+  const second = await runIn(folder.path, words, t.signal);
+  const secondStarted = await started(ran);
+  await writeFile(verdicts, JSON.stringify({ c: 'red' }));
+  await writeFile(ran, '');
+  const third = await runIn(folder.path, words, t.signal);
+  const thirdStarted = await started(ran);
+  await writeFile(ran, '');
+
+  const fourth = await runIn(folder.path, words, t.signal);
+
+  assert.deepEqual(first.end, { exitCode: 1 }, first.lines.join('\n'));
+  assert.deepEqual(second.end, { exitCode: 1 }, second.lines.join('\n'));
+  assert.deepEqual(
+    secondStarted.toSorted(),
+    ['a', 'c'],
+    second.lines.join('\n'),
+  );
+  assert.deepEqual(third.end, { exitCode: 1 }, third.lines.join('\n'));
+  assert.deepEqual(thirdStarted.toSorted(), ['a', 'c'], third.lines.join('\n'));
+  assert.deepEqual(fourth.end, { exitCode: 1 }, fourth.lines.join('\n'));
+  assert.deepEqual(await started(ran), ['c'], fourth.lines.join('\n'));
+  assert.equal(summaries(fourth.lines), 1, fourth.lines.join('\n'));
+});
+
+void test('with --failed-first, a run after a red run whose failed test passes now runs it first and then every other test once, and passes', async (t) => {
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+  await mkdir(join(folder.path, 'src'));
+  const ran = join(folder.path, 'ran');
+  const verdicts = join(folder.path, 'verdicts.json');
+  await writeFile(
+    join(folder.path, 'src/one.test.mjs'),
+    verdictTests(
+      ran,
+      verdicts,
+      "test('a', verdict('a')); test('b', verdict('b'));",
+    ),
+  );
+  await writeFile(
+    join(folder.path, 'src/two.test.mjs'),
+    verdictTests(ran, verdicts, "test('c', verdict('c'));"),
+  );
+  const words = [
+    `--failed-first=${join(folder.path, 'state/failed-first.json')}`,
+    '--selection=src/**/*.test.mjs',
+  ];
+  await writeFile(verdicts, JSON.stringify({ a: 'red' }));
+  await runIn(folder.path, words, t.signal);
+  await writeFile(verdicts, JSON.stringify({}));
+  await writeFile(ran, '');
+
+  const { end, lines } = await runIn(folder.path, words, t.signal);
+
+  assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+  const order = await started(ran);
+  assert.equal(order[0], 'a', lines.join('\n'));
+  assert.deepEqual(order.toSorted(), ['a', 'b', 'c'], lines.join('\n'));
+  assert.equal(summaries(lines), 2, lines.join('\n'));
+});
+
+void test('with --failed-first, a test that fails after the failed tests pass runs first in the next run', async (t) => {
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+  await mkdir(join(folder.path, 'src'));
+  const ran = join(folder.path, 'ran');
+  const verdicts = join(folder.path, 'verdicts.json');
+  await writeFile(
+    join(folder.path, 'src/one.test.mjs'),
+    verdictTests(
+      ran,
+      verdicts,
+      "test('a', verdict('a')); test('b', verdict('b'));",
+    ),
+  );
+  await writeFile(
+    join(folder.path, 'src/two.test.mjs'),
+    verdictTests(ran, verdicts, "test('c', verdict('c'));"),
+  );
+  const words = [
+    `--failed-first=${join(folder.path, 'state/failed-first.json')}`,
+    '--selection=src/**/*.test.mjs',
+  ];
+  await writeFile(verdicts, JSON.stringify({ a: 'red' }));
+  await runIn(folder.path, words, t.signal);
+  await writeFile(verdicts, JSON.stringify({ c: 'red' }));
+  const second = await runIn(folder.path, words, t.signal);
+  await writeFile(ran, '');
+
+  const third = await runIn(folder.path, words, t.signal);
+
+  assert.deepEqual(second.end, { exitCode: 1 }, second.lines.join('\n'));
+  assert.deepEqual(third.end, { exitCode: 1 }, third.lines.join('\n'));
+  assert.deepEqual(await started(ran), ['c'], third.lines.join('\n'));
+});
+
+void test('with --failed-first, the run after a green run is one run of every test', async (t) => {
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+  await mkdir(join(folder.path, 'src'));
+  const ran = join(folder.path, 'ran');
+  const verdicts = join(folder.path, 'verdicts.json');
+  await writeFile(
+    join(folder.path, 'src/one.test.mjs'),
+    verdictTests(
+      ran,
+      verdicts,
+      "test('a', verdict('a')); test('b', verdict('b'));",
+    ),
+  );
+  await writeFile(
+    join(folder.path, 'src/two.test.mjs'),
+    verdictTests(ran, verdicts, "test('c', verdict('c'));"),
+  );
+  const words = [
+    `--failed-first=${join(folder.path, 'state/failed-first.json')}`,
+    '--selection=src/**/*.test.mjs',
+  ];
+  await writeFile(verdicts, JSON.stringify({ a: 'red' }));
+  await runIn(folder.path, words, t.signal);
+  await writeFile(verdicts, JSON.stringify({}));
+  const green = await runIn(folder.path, words, t.signal);
+  await writeFile(ran, '');
+
+  const { end, lines } = await runIn(folder.path, words, t.signal);
+
+  assert.deepEqual(green.end, { exitCode: 0 }, green.lines.join('\n'));
+  assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+  assert.deepEqual((await started(ran)).toSorted(), ['a', 'b', 'c']);
+  assert.equal(summaries(lines), 1, lines.join('\n'));
+});
+
+void test.each(
+  [
+    ['text that is not JSON', 'not json'],
+    ['JSON that is not a list of attempts', '{ "a": 1 }'],
+    ['an attempt whose entries are not passes', '[{ "x.test.mjs:1:1": 1 }]'],
+    [
+      'an entry with no list of children',
+      '[{ "x.test.mjs:1:1": { "passed_on_attempt": 0 } }]',
+    ],
+    [
+      'an entry whose attempt is not a number',
+      '[{ "x.test.mjs:1:1": { "passed_on_attempt": "0", "children": [] } }]',
+    ],
+  ] as const,
+  ([kind, content]) =>
+    test(`with --failed-first, a state file of ${kind} counts as no state: the run runs every test once`, async (t) => {
+      await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+      await mkdir(join(folder.path, 'src'));
+      await mkdir(join(folder.path, 'state'));
+      const ran = join(folder.path, 'ran');
+      const verdicts = join(folder.path, 'verdicts.json');
+      await writeFile(
+        join(folder.path, 'src/one.test.mjs'),
+        verdictTests(
+          ran,
+          verdicts,
+          "test('a', verdict('a')); test('b', verdict('b'));",
+        ),
+      );
+      await writeFile(verdicts, JSON.stringify({}));
+      const state = join(folder.path, 'state/failed-first.json');
+      await writeFile(state, content);
+
+      const { end, lines } = await runIn(
+        folder.path,
+        [`--failed-first=${state}`, '--selection=src/**/*.test.mjs'],
+        t.signal,
+      );
+
+      assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+      assert.deepEqual((await started(ran)).toSorted(), ['a', 'b']);
+      assert.equal(summaries(lines), 1, lines.join('\n'));
+    }),
+);
+
+void test.each(
+  [
+    ['--test-rerun-failures=<file>', ['--test-rerun-failures=state.json']],
+    ['--test-rerun-failures <file>', ['--test-rerun-failures', 'state.json']],
+  ] as const,
+  ([form, words]) =>
+    test(`${form} from the caller ends the run with exit code 2 before any test runs, and names --failed-first`, async (t) => {
+      await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+      await mkdir(join(folder.path, 'src'));
+      const ran = join(folder.path, 'ran');
+      const verdicts = join(folder.path, 'verdicts.json');
+      await writeFile(
+        join(folder.path, 'src/one.test.mjs'),
+        verdictTests(ran, verdicts, "test('a', verdict('a'));"),
+      );
+      await writeFile(verdicts, JSON.stringify({}));
+      await writeFile(ran, '');
+
+      await using run = await new Command(
+        process.execPath,
+        [runner, '--test', ...words, '--selection=src/**/*.test.mjs'],
+        {
+          cwd: folder.path,
+          env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+          clock: globalThis,
+        },
+      ).start({ signal: t.signal });
+      await Array.fromAsync(run.lines());
+
+      assert.deepEqual(await run.ended, { exitCode: 2 });
+      assert.match(run.stderrTail(), /--failed-first=<file>/);
+      assert.deepEqual(await started(ran), []);
+    }),
+);

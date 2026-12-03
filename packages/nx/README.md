@@ -292,20 +292,20 @@ The 2026-10-29 audit of the 7 repos measured the effect. The rule matches each `
 
 ### What the test target runs
 
-| Part        | Value                                                                                                                                                                                                                           |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Command     | `node "<run.js>" --test --no-warnings --test-timeout=<timeout> <flags> --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results.xml --selection="<glob>"… {args}` |
-| `cwd`       | `{projectRoot}`                                                                                                                                                                                                                 |
-| `outputs`   | `["{projectRoot}/test-results.xml"]`                                                                                                                                                                                            |
-| `cache`     | `true`                                                                                                                                                                                                                          |
-| `inputs`    | `["default", "^default", { "runtime": "node -p process.version+process.platform+process.arch" }, { "env": "DOCKER_CONTEXT" }, { "env": "DOCKER_HOST" }]`                                                                        |
-| `dependsOn` | `["^build"]`                                                                                                                                                                                                                    |
+| Part        | Value                                                                                                                                                                                                                                                    |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Command     | `node "<run.js>" --test --no-warnings --failed-first="<state>" --test-timeout=<timeout> <flags> --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results.xml --selection="<glob>"… {args}` |
+| `cwd`       | `{projectRoot}`                                                                                                                                                                                                                                          |
+| `outputs`   | `["{projectRoot}/test-results.xml"]`                                                                                                                                                                                                                     |
+| `cache`     | `true`                                                                                                                                                                                                                                                   |
+| `inputs`    | `["default", "^default", { "runtime": "node -p process.version+process.platform+process.arch" }, { "env": "DOCKER_CONTEXT" }, { "env": "DOCKER_HOST" }]`, and in zukhruf the files of the runner                                                         |
+| `dependsOn` | `["^build"]`                                                                                                                                                                                                                                             |
 
 - `--no-warnings`: 5 of the 7 repos use it.
 - `--test-timeout`: the default is 300 s. `@zukhruf/testing` starts a shared database server the first time that a test calls `database()`, and it sets a time limit for each cold start: Postgres 60 s, MySQL and MariaDB 90 s, SQL Server 180 s. In a run, the first call of a test process also holds the reaper of the run, with a readiness bound of 60 s. One test can pay both in a row, so its own time limit must be longer than their sum. 300 s is the hold, 60 s, plus the slowest server, SQL Server 180 s, plus 60 s for the work of the test. The old default, 60 s, stopped a test before the readiness bound: on 2026-10-30 a MySQL test of text2sql and the SQL Server tests of deepagents stopped at 60 s. When `@zukhruf/testing` changes a readiness bound, change this default with it. A repo that wants a shorter limit sets the `timeout` option. One project sets `--test-timeout` in its `args`. No time limit is drift. See [ADR 0004](./docs/adr/0004-node-test-target-from-test-files.md).
 - Two reporters: `spec` to the terminal and `junit` to `test-results.xml`. zukhruf, deepagents and text2sql use both.
 - `^build`: a test imports the built output of the packages that the project depends on. factory, whatisgoingon and text2sql test from the source, so `^build` is sufficient for them. A repo whose tests also need the project's own `build` adds it (see [Prerequisites of the test area](#prerequisites-of-the-test-area)).
-- Cached: the key is the files of the project and of its dependencies, the Node version, the platform, the CPU type and the Docker engine (`DOCKER_CONTEXT`, `DOCKER_HOST`). Nx puts neither the platform nor the CPU type in a key, so without them a shared cache serves a macOS pass to a Linux run. The key relies on the ignore line `test-results.xml` that `init` writes: Nx hashes no ignored file. A repo turns the cache off with `"cache": false` in `targetDefaults.test`, which comes after the plugin. These are not in the key: an engine that `docker context use` selects, a floating image tag that moves, and a test that reads the network, another variable or the clock. A run that proves a change uses `--skip-nx-cache`. See [ADR 0023](./docs/adr/0023-the-test-target-is-cached-keyed-by-node-platform-cpu-and-docker-engine.md).
+- Cached: the key is the files of the project and of its dependencies, the Node version, the platform, the CPU type and the Docker engine (`DOCKER_CONTEXT`, `DOCKER_HOST`). Nx puts neither the platform nor the CPU type in a key, so without them a shared cache serves a macOS pass to a Linux run. The key relies on the ignore line `test-results.xml` that `init` writes: Nx hashes no ignored file. A repo turns the cache off with `"cache": false` in `targetDefaults.test`, which comes after the plugin. These are not in the key: an engine that `docker context use` selects, a floating image tag that moves, and a test that reads the network, another variable or the clock. In a workspace that holds the runner as its own source, as zukhruf does, the key also holds the files of the runner, so an edit of the runner runs every test target again (#7054). A run that proves a change uses `--skip-nx-cache`. See [ADR 0023](./docs/adr/0023-the-test-target-is-cached-keyed-by-node-platform-cpu-and-docker-engine.md).
 
 The base command has no `--test-force-exit` and no `--experimental-test-module-mocks`. Only Docker tests and tests with open handles need `--test-force-exit`. Only deepagents and the text2sql electron app use module mocks. A repo adds these flags with the `flags` option. One project adds them in its own `args` (see [Override the test target of a project](#override-the-test-target-of-a-project)).
 
@@ -365,6 +365,30 @@ A flag can come before or after the files. `run.js` puts the files after all the
 The selection is in the command, not in `args`, because `--args` replaces `args`. Then `--args=--test-name-pattern=login` would leave Node with no file, and Node's own default pattern would run `test/helpers/*` too.
 
 A glob that matches no file gives exit code 0. Thus a wrong narrowing passes with no test.
+
+### Run the tests that failed first
+
+After a red run, the next run of the target starts with the tests that did not pass. When they still fail, the run ends there. When they pass, the run goes on with every other test. Each test runs once, so a green run ran every test.
+
+```sh
+nx run mutex:test   # red
+nx run mutex:test   # the failed tests run first and fail again: the run ends after them
+nx run mutex:test   # they pass: every other test runs next, each once
+nx run mutex:test   # the last run was green: one run of every test
+```
+
+The target gives `run.js` the word `--failed-first="<state>"`. The state is `{workspaceRoot}/node_modules/.cache/@zukhruf/nx/test/<project root>/failed-first.json`, one for each project, outside every project, so it is no input of a test target and no file of a commit. It holds the tests that passed in the last red run. A green run deletes it.
+
+`run.js` uses Node's own `--test-rerun-failures` in two runs:
+
+1. The first run gets a copy of the state, so it runs only the tests that did not pass.
+2. When the first run passes, the second run gets a state of only the tests, not the suites, that passed in the first run. Node skips every test of a suite that passed, so a state with a suite in it would skip a broken test beside a fixed one.
+
+A run with a state prints two spec summaries. The summary and the JUnit report of each run list every test, also the ones that it skipped, as passed, so `test-results.xml` is whole. A state that is not one Node wrote counts as no state. Two runs of one project at the same time use copies of their own, so they change only the order of each other.
+
+`run.js` refuses `--test-rerun-failures` from you, and exits with code 2. Alone, Node keys a test by its file, line and column, so a test that you edit or move can take the pass of another test, and the run passes without running it.
+
+See [ADR 0027](./docs/adr/0027-the-test-runner-runs-the-tests-that-failed-in-the-last-run-first-then-the-rest-each-test-once.md).
 
 ### Docker tests
 
@@ -1623,6 +1647,8 @@ The decisions are in [ADR 0011](./docs/adr/0011-the-dokploy-generator-writes-the
 - [ADR 0023](./docs/adr/0023-the-test-target-is-cached-keyed-by-node-platform-cpu-and-docker-engine.md): the test target is cached, keyed by the Node version, the platform, the CPU type and the Docker engine.
 - [ADR 0024](./docs/adr/0024-the-local-nx-cache-is-capped-at-1-gb.md): the local Nx cache is capped at 1 GB.
 - [ADR 0025](./docs/adr/0025-a-migration-and-the-dokploy-template-wire-ci-to-the-shared-nx-remote-cache.md): a migration and the dokploy template wire CI to the shared Nx remote cache.
+- [ADR 0026](./docs/adr/0026-the-test-runner-starts-every-file-at-once-and-runs-the-tests-of-a-file-at-the-same-time.md): the test runner starts every file at once and runs the tests of a file at the same time.
+- [ADR 0027](./docs/adr/0027-the-test-runner-runs-the-tests-that-failed-in-the-last-run-first-then-the-rest-each-test-once.md): the test runner runs the tests that failed in the last run first, then the rest, each test once.
 
 **Copied code**
 

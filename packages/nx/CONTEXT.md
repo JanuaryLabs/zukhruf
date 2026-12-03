@@ -48,6 +48,10 @@ _Avoid_: Unit target, node test target, `test:node` (that is an old tag)
 The files that the test target runs, as the `--selection="<glob>"` words of its command. By default it is one glob for each top-level folder that has test files, for example `"src/**/*.test.ts"`, and a glob with no `**` for test files directly in the project root. A word after `--` or in `--args` that names test files replaces it. A Node flag, for example `--test-name-pattern`, keeps it, before or after the files.
 _Avoid_: Test pattern (Node's default pattern is a different thing), filter
 
+**Failed-first state**:
+The file where the test target keeps, for one project, the tests that passed in its last red run, so that the next run starts with the others. It lives under `node_modules/.cache/@zukhruf/nx/test`, and a green run deletes it (ADR 0027).
+_Avoid_: Rerun state (Node's word for the file of its own `--test-rerun-failures`), cache (a cache gives a result without a run)
+
 **Docker test**:
 A test that starts containers through `@zukhruf/testing`. Its project has the tag `test:docker`. Its test target also gets the global setup and `--test-force-exit`, and it is cached like each other test target, with the Docker engine in its key.
 _Avoid_: Integration test (not all integration tests use Docker), container test

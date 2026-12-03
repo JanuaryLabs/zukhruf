@@ -89,8 +89,19 @@ class Batch implements Phase {
         inside.run(true, declaration);
       }
     };
+    // The suite takes the column after its first test's, inside the name that
+    // the test's call starts with, where no other call starts. At one shared
+    // location, --test-rerun-failures keys the suite and its first test in
+    // the order they are built when it reads a state, and in the order they
+    // report when it writes one, so the suite would take the test's pass and
+    // skip every test of the file (Node v26.13.1, lib/internal/test_runner/
+    // test.js:805-813 and reporter/rerun.js; ADR 0027).
+    const own =
+      site === undefined
+        ? undefined
+        : { ...site, columnNumber: site.columnNumber + 1 };
     void Promise.resolve(
-      callFrom(site, real.describe, [' ', { concurrency }, declare]),
+      callFrom(own, real.describe, [' ', { concurrency }, declare]),
     ).then(() => {
       for (const resolve of this.#waiting) resolve();
     });
