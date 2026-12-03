@@ -328,6 +328,123 @@ test("while a session holds model past mssql's 15 s request timeout, a burst of 
   }
 });
 
+/** The rejection of `promise`, which must reject. */
+const rejection = (promise: Promise<unknown>): Promise<unknown> =>
+  promise.then(
+    () => assert.fail('The call must reject'),
+    (error: unknown) => error,
+  );
+
+test('a connection to a dedicated SQL Server whose container died after start() resolved rejects with the exit code and the last lines of the output of its container, with the error of the connection as its cause', async (t) => {
+  // Arrange
+  await using server = await new SqlServer({
+    environment: process.env,
+  }).start({ signal: t.signal });
+  const container = await (
+    await docker.client()
+  ).containers.find(server.containerId);
+  assert.ok(container, 'The dedicated server must have a container');
+  await container.kill();
+  await container.wait({ signal: t.signal });
+  // The whole output must be longer than the 100 lines that the error keeps.
+  assert.ok((await container.logs()).output.split('\n').length > 100);
+  const { output } = await container.logs({ tail: 100 });
+
+  // Act
+  const error = await rejection(server.pool());
+
+  // Assert
+  assert.ok(Error.isError(error));
+  assert.equal(
+    error.message,
+    `A connection to container ${server.containerId} failed. The container exited with code 137. The last lines of its output:\n${output}`,
+  );
+  assert.ok(error.cause instanceof sql.ConnectionError);
+});
+
+test("a database() whose CREATE DATABASE connection the running shared server refuses after its readiness rejects with the container's state and the last lines of its output, with the error of the connection as its cause", async (t) => {
+  // Arrange: a shared server of this test's own scope, and a logon trigger that refuses the third login of mssql after it exists. connect() of mssql logs in twice, once for a test connection that it closes and once for the connection of its first request, so the readiness query of the next database() makes the first two logins and its CREATE DATABASE connection the third. A sequence counts them, since the refusal rolls back a write to a table.
+  const scope = randomUUID();
+  const scoped = new SqlServer({
+    environment: process.env,
+    labels: { [VERIFICATION]: scope },
+  });
+  try {
+    let containerId: string;
+    {
+      await using armed = await scoped.database({ signal: t.signal });
+      containerId = armed.containerId;
+      const pool = await armed.pool();
+      await pool
+        .request()
+        .batch('USE master; CREATE SEQUENCE dbo.mssql_logins START WITH 1;');
+      await pool.request()
+        .batch(`CREATE TRIGGER refuse_third_mssql_login ON ALL SERVER FOR LOGON AS
+BEGIN
+  IF APP_NAME() = N'node-mssql'
+  BEGIN
+    DECLARE @login bigint = NEXT VALUE FOR master.dbo.mssql_logins;
+    IF @login = 3 ROLLBACK;
+  END
+END`);
+    }
+
+    // Act
+    const error = await rejection(scoped.database({ signal: t.signal }));
+
+    // Assert
+    assert.ok(Error.isError(error));
+    const newline = error.message.indexOf('\n');
+    assert.deepEqual(
+      {
+        facts: error.message.slice(0, newline),
+        refused: error.message
+          .slice(newline + 1)
+          .includes("Logon failed for login 'sa' due to trigger execution."),
+      },
+      {
+        facts: `A connection to container ${containerId} failed. The container is running. The last lines of its output:`,
+        refused: true,
+      },
+    );
+    assert.ok(error.cause instanceof sql.ConnectionError);
+  } finally {
+    await removeScope(scope);
+  }
+});
+
+test('a connection to a shared SQL Server that its engine removed after it died rejects with that removal, with the error of the connection as its cause', async (t) => {
+  // Arrange: a shared server of this test's own scope; the engine removes a shared server when it stops.
+  const scope = randomUUID();
+  const scoped = new SqlServer({
+    environment: process.env,
+    labels: { [VERIFICATION]: scope },
+  });
+  try {
+    await using database = await scoped.database({ signal: t.signal });
+    const container = await (
+      await docker.client()
+    ).containers.find(database.containerId);
+    assert.ok(container, 'The shared server must have a container');
+    const removed = container.wait({ condition: 'removed', signal: t.signal });
+    await container.kill();
+    await removed;
+
+    // Act
+    const error = await rejection(database.pool());
+
+    // Assert
+    assert.ok(Error.isError(error));
+    assert.equal(
+      error.message,
+      `A connection to container ${database.containerId} failed. The engine removed the container.`,
+    );
+    assert.ok(error.cause instanceof sql.ConnectionError);
+  } finally {
+    await removeScope(scope);
+  }
+});
+
 // Compile-only assertions: deliberately invalid calls must never execute.
 async function checkTypes(database: SqlServerDatabase) {
   // A store that takes a ConnectionPool, and tests instanceof, takes it.

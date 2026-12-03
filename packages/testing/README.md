@@ -386,6 +386,15 @@ Step 2 of the disposal: it closes each connection that is checked out now (tedio
 
 Each CREATE DATABASE of `SqlServer` first takes an application lock in master (`sp_getapplock`, owned by its session, with no time limit), so the creates of one server wait for each other there, and only one at a time waits for the exclusive lock on `model`. SQL Server fails a CREATE that waits about 20 s for that lock with error 1807, and a starved server's queue of creates can take longer than that ([ADR 0044](./docs/adr/0044-the-create-database-statements-of-a-sql-server-wait-for-each-other-on-an-application-lock-in-master.md)).
 
+A connection that fails after the server was ready, in `start()`, `database()` or `pool()` of a handle, rejects with the state of the container and the last 100 lines of its output. The `cause` of the error is the error of the connection, such as mssql's `ConnectionError`:
+
+```text
+A connection to container be70d49cdb1b… failed. The container exited with code 137. The last lines of its output:
+2026-12-03 19:33:42.45 spid62      Parallel redo is shutdown for database 'testdb' with worker pool size [2].
+```
+
+A container that runs says "The container is running." The engine removes a shared server when it stops, so the error of a shared server that stopped says only "The engine removed the container." ([ADR 0046](./docs/adr/0046-a-connection-to-a-sql-server-that-fails-after-its-readiness-rejects-with-the-state-and-the-last-lines-of-the-output-of-its-container.md)).
+
 ##### Run SQL Server with Full-Text Search
 
 Microsoft's images have no Full-Text Search, so `CONTAINSTABLE` and `FREETEXTTABLE` fail on them. With `fullTextSearch: true`, the fixture runs an image that it builds on the engine from `image`: the plain image with the package `mssql-server-fts` of the same version ([ADR 0027](./docs/adr/0027-a-sql-server-with-full-text-search-runs-an-image-that-the-fixture-builds-on-the-engine-from-the-plain-image.md)). It works for SQL Server 2022 and 2025, and a 2025 server keeps `VECTOR` and `VECTOR_DISTANCE`.
@@ -995,6 +1004,7 @@ function globalTeardown(): void;
 - [ADR 0043](./docs/adr/0043-the-runs-ssh-connection-has-at-most-a-fixed-number-of-channel-opens-in-flight-and-a-permit-ends-with-its-open.md): the run's SSH connection has at most a fixed number of channel opens in flight, and a permit ends with its open.
 - [ADR 0044](./docs/adr/0044-the-create-database-statements-of-a-sql-server-wait-for-each-other-on-an-application-lock-in-master.md): the CREATE DATABASE statements of a SQL Server wait for each other on an application lock in master.
 - [ADR 0045](./docs/adr/0045-each-call-of-a-docker-backed-server-and-the-image-build-takes-the-callers-signal-and-each-wait-on-its-path-ends-at-its-abort.md): each call of a Docker-backed server, and the image build, takes the caller's signal, and each wait on its path ends at its abort.
+- [ADR 0046](./docs/adr/0046-a-connection-to-a-sql-server-that-fails-after-its-readiness-rejects-with-the-state-and-the-last-lines-of-the-output-of-its-container.md): a connection to a SQL Server that fails after its readiness rejects with the state and the last lines of the output of its container.
 
 **Copied code**: [Code copied into this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 
