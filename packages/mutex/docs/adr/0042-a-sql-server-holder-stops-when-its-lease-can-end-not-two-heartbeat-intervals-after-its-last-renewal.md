@@ -1,5 +1,7 @@
 # A SQL Server holder stops when its lease can end, not two heartbeat intervals after its last renewal
 
+Superseded in part on 2026-12-03 (#7017) for a renewal that fails with an error. The holder tries such a renewal again each second, or each `heartbeatInterval` when that is shorter, and loses its lease only at this ADR's deadline ([ADR 0044](./0044-a-sql-server-holder-tries-a-failed-renewal-again-until-its-lease-can-end.md)).
+
 Status: Accepted 2026-12-02 (backlog #5973).
 
 Decision-makers: the zukhruf session of #5973 (a subagent of the #6308 sweep) decided from the measurements and the leaders below. No split was left to the owner.

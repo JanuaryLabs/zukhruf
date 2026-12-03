@@ -78,8 +78,9 @@ Start with the [project README](../README.md). The glossary is in [CONTEXT.md](.
 39. [A permit is a handle that its holder gives back](./adr/0039-a-permit-is-a-handle-that-its-holder-gives-back.md)
 40. [A weighted acquire takes its permits at the head of the line](./adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md)
 41. [A semaphore takes only a mutex over a lock store that grants in first-come order](./adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md)
-42. [A SQL Server holder stops when its lease can end, not two heartbeat intervals after its last renewal](./adr/0042-a-sql-server-holder-stops-when-its-lease-can-end-not-two-heartbeat-intervals-after-its-last-renewal.md)
+42. [A SQL Server holder stops when its lease can end, not two heartbeat intervals after its last renewal](./adr/0042-a-sql-server-holder-stops-when-its-lease-can-end-not-two-heartbeat-intervals-after-its-last-renewal.md) (superseded in part by ADR 0044)
 43. [A database lock store checks its objects when it opens, and the host installs them](./adr/0043-a-database-lock-store-checks-its-objects-when-it-opens-and-the-host-installs-them.md)
+44. [A SQL Server holder tries a failed renewal again until its lease can end](./adr/0044-a-sql-server-holder-tries-a-failed-renewal-again-until-its-lease-can-end.md)
 
 ## Copied code
 

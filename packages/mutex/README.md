@@ -496,8 +496,9 @@ class LockServerWarning extends Error {
 - [ADR 0039](./docs/adr/0039-a-permit-is-a-handle-that-its-holder-gives-back.md): a permit is a handle that its holder gives back.
 - [ADR 0040](./docs/adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md): a weighted acquire takes its permits at the head of the line.
 - [ADR 0041](./docs/adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md): a semaphore takes only a mutex over a lock store that grants in first-come order.
-- [ADR 0042](./docs/adr/0042-a-sql-server-holder-stops-when-its-lease-can-end-not-two-heartbeat-intervals-after-its-last-renewal.md): a SQL Server holder stops when its lease can end, not two heartbeat intervals after its last renewal.
+- [ADR 0042](./docs/adr/0042-a-sql-server-holder-stops-when-its-lease-can-end-not-two-heartbeat-intervals-after-its-last-renewal.md): a SQL Server holder stops when its lease can end, not two heartbeat intervals after its last renewal (superseded in part by ADR 0044).
 - [ADR 0043](./docs/adr/0043-a-database-lock-store-checks-its-objects-when-it-opens-and-the-host-installs-them.md): a database lock store checks its objects when it opens, and the host installs them.
+- [ADR 0044](./docs/adr/0044-a-sql-server-holder-tries-a-failed-renewal-again-until-its-lease-can-end.md): a SQL Server holder tries a failed renewal again until its lease can end.
 
 **Copied code**: [Code that is in two places](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 
