@@ -263,6 +263,7 @@ jobs:
       # cache key of the project, and no run of it hits the cache (nx ADR 0023,
       # #7101). The list before the run keeps out what the setup steps wrote.
       - name: List the files that git sees before the tests
+        id: tree-before
         run: git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-before"
 
       # The plan job reads this profile in the next runs: keep the artifact
@@ -274,7 +275,9 @@ jobs:
           SHARD: ${{ matrix.shard }}
           NX_PROFILE: .nx/nx-profile.json
 
+      # Also after a red test run: a failing test can leave a file too.
       - name: Check that the tests left the tree as git had it
+        if: ${{ !cancelled() && steps.tree-before.outcome == 'success' }}
         run: |
           git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-after"
           if ! diff "$RUNNER_TEMP/tree-before" "$RUNNER_TEMP/tree-after"; then
@@ -336,6 +339,7 @@ jobs:
 
       # As in the test job: a run leaves the tree as git had it (#7101).
       - name: List the files that git sees before the run
+        id: tree-before
         run: git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-before"
 
       - name: Lint, type check, test and build what changed
@@ -343,7 +347,9 @@ jobs:
         env:
           NX_PROFILE: .nx/nx-profile.json
 
+      # Also after a red run: a failing test can leave a file too.
       - name: Check that the run left the tree as git had it
+        if: ${{ !cancelled() && steps.tree-before.outcome == 'success' }}
         run: |
           git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-after"
           if ! diff "$RUNNER_TEMP/tree-before" "$RUNNER_TEMP/tree-after"; then
