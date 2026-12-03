@@ -1,5 +1,7 @@
 # The engine runs in a thread of its own, and the handlers stay on the host
 
+Amended on 2026-12-03 (#7034): the first test of the Confirmation checks an order, not a duration ("runs the host's timers while a send waits for another process's write lock"). Another process holds the write lock, and when a 200 ms timer of the host fires, the lock is still held and the send has not settled; then the lock frees and the send completes. The 50 ms timer under 100 ms late failed on a loaded machine with no fault in the code (1481 ms late under 12 CPU spinners, and 396 ms with the host in a process of its own). A synchronous wait for the lock on the host's thread inside `send` fails the new test, whether it waits until the lock frees or gives up with `SQLITE_BUSY` (42f3bad0).
+
 Status: Accepted 2026-11-28 (backlog #4984).
 
 Decision-makers: Ezz, on the placement ("sqlite-queue + notify": each engine package owns its off-thread form) and on the name ("...Thread"); the zukhruf session mutex-91 from the evidence for the rest (paper v2, `~/.claude/plans/4984/paper-v2.md`).
