@@ -223,14 +223,17 @@ function sessionsOf(server: Server) {
 
 /**
  * The store over sessions of its own. A waiter tries each 500 ms, and the key
- * of a killed holder is free 2 s after its last renewal.
+ * of a killed holder is free 10 s after its last renewal. The lease outlasts
+ * the stall of a starved holder: on a Mac at load 83-99 a holder's event loop
+ * stopped for 2.1-4.3 s, and a lease of 2 s lost its key there as on CI's
+ * runner (#5973).
  */
 async function pooledStore(location: string) {
   const sessions = sessionsOf(serverAt(location));
   try {
     const store = await sqlServerStoreOn(() => sessions.connect(), {
       heartbeatInterval: 500,
-      leaseDuration: 2_000,
+      leaseDuration: 10_000,
       clock: globalThis,
     });
     return { store, close: () => sessions.close() };
