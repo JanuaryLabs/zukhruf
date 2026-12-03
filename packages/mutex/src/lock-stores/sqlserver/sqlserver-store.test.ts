@@ -38,12 +38,21 @@ import {
 
 const heartbeatInterval = 200;
 const leaseDuration = 1_000;
+/**
+ * A lease that no stall of a loaded runner reaches, for a holder whose lease
+ * must not end during its test (#7108).
+ */
+const lastingLease = 30_000;
 
 /** A store over the fixture's database whose heartbeat and tries run on `clock`. */
-const storeOver = (server: Server, clock: Clock = globalThis) =>
+const storeOver = (
+  server: Server,
+  clock: Clock = globalThis,
+  lease = leaseDuration,
+) =>
   sqlServerStoreOn(() => sqlServerSession(server), {
     heartbeatInterval,
-    leaseDuration,
+    leaseDuration: lease,
     clock,
   });
 
@@ -64,13 +73,15 @@ async function observe(
 /**
  * A holder whose heartbeat runs on a clock that the test never moves, so it
  * never renews, and a store on the real clock that takes the key once the
- * lease ended.
+ * lease ended, and keeps it for a lease no stall of the test reaches.
  */
 async function takenOver(server: Server, signal: AbortSignal) {
   const clock = createClock();
   const key = uniqueKey();
   const held = await (await storeOver(server, clock)).acquire(key);
-  const taken = await (await storeOver(server)).acquire(key, { signal });
+  const taken = await (
+    await storeOver(server, globalThis, lastingLease)
+  ).acquire(key, { signal });
   return { key, clock, held, taken };
 }
 
@@ -423,13 +434,18 @@ test('the release of a holder whose key another store took leaves the key with t
   await held[Symbol.asyncDispose]();
 
   // Assert
-  const third = await (await storeOver(server)).tryAcquire(key);
+  const third = await (
+    await storeOver(server, globalThis, lastingLease)
+  ).tryAcquire(key);
   await using _third = third;
   assert.equal(
     third,
     undefined,
     'A late release must not free the key of the new holder',
   );
+  const reason: unknown = held.signal.reason;
+  assert.ok(reason instanceof LeaseLostError);
+  assert.match(String(reason.cause), /before the release/);
 });
 
 /** Sets read committed snapshot, the default of Azure SQL Database, on the database of `server`. */
