@@ -1704,6 +1704,30 @@ test('apply refuses a declaration that names an object of another declaration, a
   ]);
 });
 
+test('apply takes a schema that another declaration made, as several Helm releases install into one namespace, and each declaration fits', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  const runs = new SqlServerDeclaration(
+    ['CREATE SCHEMA app', 'CREATE TABLE app.runs (id int PRIMARY KEY)'],
+    { name: '@zukhruf/runs/sqlserver' },
+  );
+  const notes = new SqlServerDeclaration(
+    ['CREATE SCHEMA app', 'CREATE TABLE app.notes (id int PRIMARY KEY)'],
+    { name: '@zukhruf/notes/sqlserver' },
+  );
+  await runs.apply(session(pool), { rows: 'replace' });
+
+  await notes.apply(session(pool), { rows: 'replace' });
+
+  await runs.check(session(pool));
+  await notes.check(session(pool));
+  assert.deepEqual(await ledger(pool), [
+    { kind: 'schema', name: 'app', owner: '@zukhruf/runs/sqlserver' },
+    { kind: 'table', name: 'app.notes', owner: '@zukhruf/notes/sqlserver' },
+    { kind: 'table', name: 'app.runs', owner: '@zukhruf/runs/sqlserver' },
+  ]);
+});
+
 test('apply with rows keep drops each object that the declaration no longer names: a view, a function, a procedure, a sequence, an index, a trigger and an empty table, and keeps the rows of the tables it names', async () => {
   await using db = await database();
   const pool = await db.pool();
