@@ -8,6 +8,8 @@ import pMemoize from 'p-memoize';
 import { untilAborted } from '@zukhruf/async';
 import {
   type CancelOptions,
+  type Container,
+  ContainerNotFoundError,
   Docker,
   ImageNotFoundError,
 } from '@zukhruf/docker';
@@ -224,6 +226,47 @@ export interface SqlServerDatabase extends Database {
   pool(options?: SqlServerPoolOptions): Promise<sql.ConnectionPool>;
 }
 
+/**
+ * The lines of output that the error of a failed connection carries: the
+ * end of the output, where a server that stops writes its last lines. A
+ * shared server runs for hours, so its whole output is too long for an error.
+ */
+const OUTPUT_LINES = 100;
+
+/**
+ * The error of a connection to the server that failed after its readiness:
+ * the state of the container and the last lines of its output, with the
+ * error of the connection as its cause (ADR 0046). The engine removes a
+ * shared server when it stops, so its state and output are gone then.
+ */
+async function failedConnection(
+  container: Container,
+  error: unknown,
+  cancel: CancelOptions,
+): Promise<Error> {
+  const facts = await Promise.all([
+    container.inspect(cancel),
+    container.logs({ tail: OUTPUT_LINES, ...cancel }),
+  ]).catch((reading: unknown) => {
+    if (reading instanceof ContainerNotFoundError) return undefined;
+    throw reading;
+  });
+  const failed = `A connection to container ${container.id} failed`;
+  if (facts === undefined)
+    return new Error(`${failed}. The engine removed the container.`, {
+      cause: error,
+    });
+  const [{ State }, { output }] = facts;
+  const state =
+    State?.Status === 'exited'
+      ? `exited with code ${State.ExitCode}`
+      : `is ${State?.Status}`;
+  return new Error(
+    `${failed}. The container ${state}. The last lines of its output:\n${output}`,
+    { cause: error },
+  );
+}
+
 /** A tedious connection of a pool, as tarn gives it. */
 type PoolConnection = Parameters<sql.ConnectionPool['pool']['release']>[0];
 
@@ -426,18 +469,25 @@ export class SqlServer {
    * application lock in master, which has no time limit, and one at a time
    * waits for model (ADR 0044). A CREATE that fails leaves the release to
    * the end of the session. An abort cancels the batch, also its wait for
-   * the lock, and the call rejects with its reason.
+   * the lock, and the call rejects with its reason. A connect that fails
+   * rejects with the state and the output of the container (ADR 0046).
    */
   async #createDatabase(
     container: ServiceContainer,
     database: string,
-    { signal }: CancelOptions,
+    cancel: CancelOptions,
   ): Promise<void> {
+    const { signal } = cancel;
     signal?.throwIfAborted();
     const pool = new sql.ConnectionPool(
       `${this.#connectionString(container, 'master')}Request Timeout=0;`,
     );
-    await pool.connect();
+    try {
+      await pool.connect();
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw await failedConnection(container.container, error, cancel);
+    }
     try {
       signal?.throwIfAborted();
       const request = pool.request();
@@ -523,8 +573,8 @@ EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 
       host,
       port,
       // async: once the disposal started, the promise rejects.
-      pool: async (options) =>
-        pools.add(() =>
+      pool: async (options) => {
+        const connected = pools.add(() =>
           owned({
             server: host,
             port,
@@ -539,7 +589,13 @@ EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 
             user,
             password,
           }),
-        ),
+        );
+        try {
+          return await connected;
+        } catch (error) {
+          throw await failedConnection(container.container, error, {});
+        }
+      },
       cleanup,
       [Symbol.asyncDispose]: cleanup,
     };
