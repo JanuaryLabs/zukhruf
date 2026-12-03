@@ -1,10 +1,12 @@
 import { ErrGroup } from '@zukhruf/async';
 
+import type { FilterFields } from './filter.ts';
 import { fusePassages } from './fuse-passages.ts';
 import { checkWeights } from './fuse.ts';
 import type { Fusion, RankedDoc } from './fusion.ts';
+import type { NullPolicyOf } from './grouping.ts';
 import { NoRetrieverAnsweredError } from './no-retriever-answered-error.ts';
-import type { Passage } from './passage.ts';
+import type { Passage, StoredPassage } from './passage.ts';
 import type { QueryType } from './query-bundle.ts';
 import { RankFusion } from './rank-fusion.ts';
 import { RankWindow } from './rank-window.ts';
@@ -40,6 +42,57 @@ type Gives<P extends Passage, I> = {
   ) => Promise<RetrievalResult<P, RankedPassage<P> & I>>;
 };
 
+/** The `collapse` cell of a head of a grouping, as a fusion reads it. */
+type HeadOf = {
+  readonly collapse: {
+    readonly field: string;
+    readonly values: readonly unknown[];
+  };
+};
+
+/**
+ * What each retriever's item adds to the common item `I`: nothing when `I`
+ * is a head, and no `collapse` cell when `I` is plain, so a head does not
+ * hide among plain items, whose common item would be plain.
+ */
+type Kind<I> = [I] extends [HeadOf] ? unknown : { readonly collapse?: never };
+
+type IsUnion<T, U = T> = T extends unknown
+  ? [U] extends [T]
+    ? false
+    : true
+  : never;
+
+/**
+ * Why heads of the item `I` do not fuse, or `unknown`: a group is one value
+ * of one field, so the heads of every retriever are grouped on the same
+ * single-valued outermost field, whose passages without a value make one
+ * group, and carry no members, which the fusion could not merge (ADR 0028,
+ * amendment S7). A plain item fuses on its passage id.
+ */
+type Fuses<I> = [I] extends [
+  HeadOf & { readonly passage: infer P extends StoredPassage },
+]
+  ? true extends IsUnion<I['collapse']['field']>
+    ? { readonly 'the retrievers group on different fields': never }
+    : I['collapse']['field'] extends keyof FilterFields<P>
+      ? FilterFields<P>[I['collapse']['field']] extends
+          readonly unknown[] | null | undefined
+        ? {
+            readonly 'a multi-valued field has no one group to fuse on': never;
+          }
+        : 'expand' extends NullPolicyOf<I['collapse']>
+          ? {
+              readonly 'passages without a value, each its own group, have no group to fuse on': never;
+            }
+          : I extends { readonly innerHits: unknown }
+            ? {
+                readonly 'the members of a group come from one retriever: fuse heads without InnerHits': never;
+              }
+            : unknown
+      : { readonly 'the retrievers group on different fields': never }
+  : unknown;
+
 /** A retriever of the fusion by its name, with its weight. */
 type Weighted<
   Q extends QueryType,
@@ -47,7 +100,7 @@ type Weighted<
   I extends RankedPassage<P>,
   F,
 > = {
-  readonly retriever: Retriever<Q, P, I & F>;
+  readonly retriever: Retriever<Q, P, I & F & Kind<I>>;
   /** 1 when absent, as Elasticsearch's rrf `weight` and MongoDB's `weights`. A finite number of 0 or more, and at least one retriever's is above 0 (ADR 0007, amendment 2026-11-25). */
   readonly weight?: number;
 };
@@ -147,7 +200,8 @@ export class FusionRetriever<
       Record<K, { readonly retriever: Gives<P, I> }>
     > &
       Readonly<Record<K, Weighted<Q, NoInfer<P>, NoInfer<I>, NoInfer<F>>>> &
-      Names<K>;
+      Names<K> &
+      Fuses<NoInfer<I>>;
     /** `new RankFusion()` when absent: reciprocal rank fusion, k 60, ranks from 1. */
     readonly fusion?: Fusion<RankedDoc & F>;
     /**

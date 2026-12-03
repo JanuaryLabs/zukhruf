@@ -37,7 +37,7 @@ test('a consumer imports each subpath by its package name, and the package depen
       vectorMissing: new VectorMissingError('p').name,
       passageGap: new PassageGapError('s', 1, 2).name,
       approximateSearchUnavailable: new ApproximateSearchUnavailableError({ cause: new Error('102') }).name,
-      retrievers: [core.EmbeddingRerankRetriever, core.FusionRetriever, core.HydeRetriever, core.MultiQueryRetriever, core.RerankRetriever].map((type) => type.name),
+      retrievers: [core.EmbeddingRerankRetriever, core.FusionRetriever, core.HydeRetriever, core.MultiQueryRetriever, core.RerankRetriever, core.UngroupRetriever].map((type) => type.name),
       fusions: [core.RankFusion, core.ScoreFusion].map((type) => type.name),
       strategies: [core.arithmeticMean, core.distributionBased, core.max, core.minMax, core.none, core.reciprocalRank, core.sum].map((strategy) => strategy.name),
       groupings: [core.FieldCollapse, core.InnerHits, core.MaxScore, core.SumScore].map((type) => type.name),
@@ -63,6 +63,7 @@ test('a consumer imports each subpath by its package name, and the package depen
       'HydeRetriever',
       'MultiQueryRetriever',
       'RerankRetriever',
+      'UngroupRetriever',
     ],
     fusions: ['RankFusion', 'ScoreFusion'],
     strategies: [

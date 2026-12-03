@@ -10,6 +10,7 @@ import { Vector } from '@zukhruf/vectors';
 import { install, toSql } from '@zukhruf/vectors/sqlite';
 
 import {
+  FieldCollapse,
   type Fusion,
   type FusionInput,
   FusionRetriever,
@@ -27,6 +28,7 @@ import {
   type ScoreDoc,
   ScoreFusion,
   type ScoredPassage,
+  UngroupRetriever,
   distributionBased,
   max,
   minMax,
@@ -36,6 +38,7 @@ import {
 import {
   AndMatch,
   CommonTermsMatch,
+  OrMatch,
   SqliteBM25Retriever,
   SqliteEmbeddingRetriever,
   SqliteKeywordIndex,
@@ -1143,3 +1146,216 @@ void test.each(
       );
     }),
 );
+
+// Three products, grouped by metadata.product. The keyword search ranks the
+// groups A (a2), B (b1), C (c1); the vector search, cosines to [1, 0, 0, 0],
+// ranks B (b2, 1), A (a1, 0.71), C (c2, 0). So the two searches head A and B
+// with different passages, rank each of A and B first once, and both rank C
+// third with different heads (#5789, paper.md section 4).
+const products: readonly Row[] = [
+  { id: 'a1', text: 'unrelated words', vector: [1, 1, 0, 0], product: 'A' },
+  { id: 'a2', text: 'rotate key key key', vector: [0, 1, 0, 0], product: 'A' },
+  {
+    id: 'b1',
+    text: 'rotate the signing key',
+    vector: [0, 0, 1, 0],
+    product: 'B',
+  },
+  { id: 'b2', text: 'nothing here', vector: [1, 0, 0, 0], product: 'B' },
+  { id: 'c1', text: 'rotate once', vector: [-1, 0, 0, 0], product: 'C' },
+  { id: 'c2', text: 'other words', vector: [0, 0, 0, 1], product: 'C' },
+];
+
+test('a fusion of retrievers grouped on one field fuses the groups: topK distinct groups, each headed by the passage of the retriever that ranks the group higher, of the first retriever in the record on a tie, with the fused score of the group (#5789)', async () => {
+  // Arrange
+  using database = contract(products);
+  const store = new SqlitePassageStore({
+    database,
+    passages: 'docs_passages',
+    metadata: (columns) => columns,
+  });
+  const byProduct = new FieldCollapse({ field: 'metadata.product' });
+  const retriever = new FusionRetriever({
+    retrievers: {
+      keywords: {
+        retriever: new SqliteBM25Retriever({
+          matching: new OrMatch(
+            new SqliteKeywordIndex({ store, table: 'docs_passages_fts' }),
+          ),
+          grouping: byProduct,
+        }),
+      },
+      meaning: {
+        retriever: new SqliteEmbeddingRetriever({
+          store,
+          vectors: 'docs_passage_vectors',
+          model: model([]),
+          grouping: byProduct,
+        }),
+      },
+    },
+  });
+
+  // Act
+  const results = (await retriever.retrieve('rotate key', { topK: 3 }))
+    .passages;
+
+  // Assert: A and B each rank first once and second once; C third in both.
+  assert.deepEqual(
+    results.map(({ passage, score, collapse }) => [
+      passage.id,
+      score,
+      collapse.values,
+    ]),
+    [
+      ['a2', 1 / 61 + 1 / 62, ['A']],
+      ['b2', 1 / 62 + 1 / 61, ['B']],
+      ['c1', 2 / 63, ['C']],
+    ],
+  );
+});
+
+test("a fused head carries the vector of its own passage, which another retriever may give, never the vector of another retriever's head of its group (#5789)", async () => {
+  // Arrange: d1 heads D in both searches.
+  using database = contract([
+    ...products,
+    { id: 'd1', text: 'rotate key', vector: [2, 1, 0, 0], product: 'D' },
+  ]);
+  const store = new SqlitePassageStore({
+    database,
+    passages: 'docs_passages',
+    metadata: (columns) => columns,
+  });
+  const byProduct = new FieldCollapse({ field: 'metadata.product' });
+  const retriever = new FusionRetriever({
+    retrievers: {
+      keywords: {
+        retriever: new SqliteBM25Retriever({
+          matching: new OrMatch(
+            new SqliteKeywordIndex({ store, table: 'docs_passages_fts' }),
+          ),
+          grouping: byProduct,
+        }),
+      },
+      meaning: {
+        retriever: new SqliteEmbeddingRetriever({
+          store,
+          vectors: 'docs_passage_vectors',
+          model: model([]),
+          grouping: byProduct,
+        }),
+      },
+    },
+  });
+
+  // Act
+  const results = (
+    await retriever.retrieve('rotate key', { topK: 4, includeVectors: true })
+  ).passages;
+
+  // Assert: the keyword search gives no vectors and heads A, C and D (d1
+  // ranks first or second, as high as the vector search ranks D); the vector
+  // search heads A with a1 and C with c2, so a2 and c1 have none, and d1 has
+  // the vector that the vector search gives for it.
+  assert.deepEqual(
+    results
+      .map(({ passage, vector }) => [passage.id, vector])
+      .toSorted(([a], [b]) => String(a).localeCompare(String(b))),
+    [
+      ['a2', undefined],
+      ['b2', [1, 0, 0, 0]],
+      ['c1', undefined],
+      ['d1', [2, 1, 0, 0]],
+    ],
+  );
+});
+
+test('UngroupRetriever gives the heads of a grouped retriever as plain items, without their groups and with the vectors the call asks for, so they fuse beside a plain retriever on the passage id, where a group can come back more than once (#5789)', async () => {
+  // Arrange
+  using database = contract(products);
+  const store = new SqlitePassageStore({
+    database,
+    passages: 'docs_passages',
+    metadata: (columns) => columns,
+  });
+  const retriever = new FusionRetriever({
+    retrievers: {
+      keywords: {
+        retriever: new SqliteBM25Retriever({
+          matching: new OrMatch(
+            new SqliteKeywordIndex({ store, table: 'docs_passages_fts' }),
+          ),
+        }),
+      },
+      meaning: {
+        retriever: new UngroupRetriever({
+          retriever: new SqliteEmbeddingRetriever({
+            store,
+            vectors: 'docs_passage_vectors',
+            model: model([]),
+            grouping: new FieldCollapse({ field: 'metadata.product' }),
+          }),
+        }),
+      },
+    },
+  });
+
+  // Act
+  const results = (
+    await retriever.retrieve('rotate key', { topK: 6, includeVectors: true })
+  ).passages;
+
+  // Assert: keywords [a2, b1, c1], without vectors; meaning heads [b2, a1,
+  // c2], with theirs.
+  assert.deepEqual(
+    results.map((item) => [
+      item.passage.id,
+      item.score,
+      item.vector,
+      Object.keys(item).toSorted(),
+    ]),
+    [
+      ['a2', 1 / 61, undefined, ['passage', 'score']],
+      ['b2', 1 / 61, [1, 0, 0, 0], ['passage', 'score', 'vector']],
+      ['b1', 1 / 62, undefined, ['passage', 'score']],
+      ['a1', 1 / 62, [1, 1, 0, 0], ['passage', 'score', 'vector']],
+      ['c1', 1 / 63, undefined, ['passage', 'score']],
+      ['c2', 1 / 63, [0, 0, 0, 1], ['passage', 'score', 'vector']],
+    ],
+  );
+});
+
+test('UngroupRetriever passes the failures of its retriever up unchanged (#5789)', async () => {
+  // Arrange
+  using database = contract(products);
+  const meaning = new SqliteEmbeddingRetriever({
+    store: new SqlitePassageStore({
+      database,
+      passages: 'docs_passages',
+      metadata: (columns) => columns,
+    }),
+    vectors: 'docs_passage_vectors',
+    model: model([]),
+    grouping: new FieldCollapse({ field: 'metadata.product' }),
+  });
+  type Head = Awaited<ReturnType<typeof meaning.retrieve>>['passages'][number];
+  const down = new RetrieverUnavailableError('web search answered HTTP 503');
+  const web: Retriever<string, Head['passage'], Head> = {
+    retrieve: () => Promise.reject(down),
+  };
+  const retriever = new UngroupRetriever({
+    retriever: new FusionRetriever({
+      retrievers: { meaning: { retriever: meaning }, web: { retriever: web } },
+    }),
+  });
+
+  // Act
+  const result = await retriever.retrieve('rotate key', { topK: 3 });
+
+  // Assert
+  assert.deepEqual(
+    result.passages.map(({ passage }) => passage.id),
+    ['b2', 'a1', 'c2'],
+  );
+  assert.deepEqual(result.failures, new Map([['web', down]]));
+});

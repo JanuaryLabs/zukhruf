@@ -267,6 +267,7 @@ export type MembersShape = 'hits' | 'total';
  */
 export type GroupKeys = {
   readonly field: string;
+  readonly nullPolicy?: NullPolicy;
   readonly over?: GroupKeys;
   readonly innerHits?: MembersShape;
 };
@@ -319,15 +320,18 @@ type Below<F extends string, S extends ScoreScale, K extends GroupKeys> = {
   readonly keys?: (scale: S) => K;
 };
 
-type Level<F extends string> = {
+/**
+ * What the passages without a value (absent or null) make: `'collapse'` puts
+ * them in one group, `'expand'` makes each its own group, as Solr's
+ * `nullPolicy` (ADR 0025).
+ */
+export type NullPolicy = 'collapse' | 'expand';
+
+type Level<F extends string, N extends NullPolicy = NullPolicy> = {
   /** The key: a passage field or `metadata.<key>`, as in a filter. An array-typed field (`readonly string[]`) puts a passage in the group of each of its values. */
   readonly field: F;
-  /**
-   * The passages without a value (absent or null): `'collapse'` (when
-   * absent) puts them in one group, `'expand'` makes each its own group, as
-   * Solr's `nullPolicy` (ADR 0025).
-   */
-  readonly nullPolicy?: 'collapse' | 'expand';
+  /** `'collapse'` when absent. */
+  readonly nullPolicy?: N;
 };
 
 /** A grouping of cosine similarities over the passages of `M`: what an exact search groups. */
@@ -350,7 +354,8 @@ export type ApproximateGrouping<M extends Metadata> = FieldCollapse<
   'similarity',
   undefined,
   never,
-  MaxScore
+  MaxScore,
+  NullPolicy
 >;
 
 /**
@@ -365,7 +370,8 @@ export type FieldCollapseOptions<
   Over extends LevelKeys | undefined,
   B extends string,
   Score extends GroupScore<S> = GroupScore<S>,
-> = Level<F> &
+  N extends NullPolicy = NullPolicy,
+> = Level<F, N> &
   (
     | {
         /** How a group is scored: `MaxScore` when absent. */
@@ -379,13 +385,14 @@ export type FieldCollapseOptions<
       }
   );
 
-/** The fields the heads of a FieldCollapse carry: its own, then those of the grouping it collapses. */
+/** The fields the heads of a FieldCollapse carry, with its null policy: its own, then those of the grouping it collapses. */
 type KeysOf<
   F extends string,
   Over extends LevelKeys | undefined,
+  N extends NullPolicy,
 > = Over extends LevelKeys
-  ? { readonly field: F; readonly over: Over }
-  : { readonly field: F };
+  ? { readonly field: F; readonly nullPolicy: N; readonly over: Over }
+  : { readonly field: F; readonly nullPolicy: N };
 
 /**
  * Field collapsing on one stored field (Elasticsearch `collapse`, Solr's
@@ -403,8 +410,8 @@ type KeysOf<
  * It holds no passage type: an engine retriever checks the fields against
  * its passages, so a field the passages lack does not compile there, as a
  * Collapse does in `postprocess`. `F` is its field, `S` the scale it takes,
- * `Over` the fields the heads below carry, and `B` the fields the grouping
- * below reads.
+ * `Over` the fields the heads below carry, `B` the fields the grouping
+ * below reads, and `N` its null policy, which a fusion reads (ADR 0028).
  */
 export class FieldCollapse<
   const F extends string,
@@ -412,21 +419,22 @@ export class FieldCollapse<
   Over extends LevelKeys | undefined = undefined,
   B extends string = never,
   Score extends GroupScore<S> = MaxScore,
+  const N extends NullPolicy = 'collapse',
 > {
   /** The key. */
   readonly field: F;
   /** What a passage without a value makes: one group, or a group of its own. */
-  readonly nullPolicy: 'collapse' | 'expand';
+  readonly nullPolicy: NullPolicy;
   readonly #groupScore: GroupScore<S>;
   readonly #over: Below<B, S, NonNullable<Over>> | undefined;
 
   /** A type only, never set: the scale it takes and the fields its heads carry. */
-  declare readonly keys?: (scale: S) => KeysOf<F, Over>;
+  declare readonly keys?: (scale: S) => KeysOf<F, Over, N>;
 
   /** A type only, never set: how a group is scored, which an approximate search reads (ADR 0028). */
   declare readonly groupScore?: Score;
 
-  constructor(options: FieldCollapseOptions<F, S, Over, B, Score>) {
+  constructor(options: FieldCollapseOptions<F, S, Over, B, Score, N>) {
     this.field = options.field;
     this.nullPolicy = options.nullPolicy ?? 'collapse';
     this.#groupScore = options.groupScore ?? new MaxScore();
@@ -821,13 +829,30 @@ export type GroupValue<
         : FilterFields<P>[F]
   : never;
 
-/** The `collapse` of a head: the field, the values the head stands for, and the same of the level below. */
+declare const nulls: unique symbol;
+
+/**
+ * The `collapse` of a head: the field, the values the head stands for, and
+ * the same of the level below. Its null policy is a type only, which a
+ * fusion reads: as a value of the cell, it would change every head.
+ */
 export type Collapsed<P extends StoredPassage, K extends GroupKeys> = {
   readonly field: K['field'];
   readonly values: readonly GroupValue<P, K['field']>[];
+  readonly [nulls]?: K['nullPolicy'];
 } & (K extends { readonly over: infer O extends GroupKeys }
   ? { readonly over: Collapsed<P, O> }
   : unknown);
+
+/**
+ * The null policy of a `collapse` cell, which only its type holds; `unknown`
+ * for a cell that does not say. Not exported from the package.
+ */
+export type NullPolicyOf<C> = C extends {
+  readonly [nulls]?: infer N;
+}
+  ? Exclude<N, undefined>
+  : never;
 
 /** What a head carries of its members, by the shape of an `InnerHits`; nothing without one. */
 export type InnerHitsOf<

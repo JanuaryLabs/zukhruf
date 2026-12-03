@@ -16,6 +16,7 @@ import {
   type Grouping,
   type GroupingSql,
   type GroupingSqlOf,
+  type Head,
   InnerHits,
   LongContextReorder,
   MaxScore,
@@ -40,6 +41,7 @@ import {
   type ScoredPassage,
   type StoredPassage,
   SumScore,
+  UngroupRetriever,
   minMax,
   sum,
 } from '../dist/index.js';
@@ -1192,3 +1194,148 @@ export const noSuchMemberField = new SqliteBM25Retriever({ matching: new OrMatch
 export const approximateMembers = new SqlServerEmbeddingRetriever({ search: new ApproximateSearch(taggedDocumentVectors), model: embeddings, grouping: new InnerHits({ over: oneOfSource }) }); // TS2375
 // prettier-ignore
 export const hnswMembers = new PgvectorEmbeddingRetriever({ search: new HnswSearch(taggedVectors), model: embeddings, grouping: new InnerHits({ over: oneOfSource }) }); // TS2375
+// A fusion of grouped retrievers (ADR 0028, amendment S7) fuses on the group
+// when every retriever groups on one single-valued outermost field whose
+// passages without a value make one group, and carries no members; plain
+// retrievers fuse on the passage id; neither mixes with the other, and
+// UngroupRetriever turns heads into plain items for a fusion beside plain
+// retrievers.
+const wordsBySource = new SqliteBM25Retriever({
+  matching: new OrMatch(taggedIndex),
+  grouping: oneOfSource,
+});
+const meaningBySource = new SqliteEmbeddingRetriever({
+  store: tagged,
+  vectors: 'v',
+  model: embeddings,
+  grouping: oneOfSource,
+});
+const plainWords = new SqliteBM25Retriever({
+  matching: new OrMatch(taggedIndex),
+});
+const plainMeaning = new SqliteEmbeddingRetriever({
+  store: tagged,
+  vectors: 'v',
+  model: embeddings,
+});
+const byLangOverSource = new FieldCollapse({
+  field: 'metadata.lang',
+  over: oneOfSource,
+});
+export const fusedGroups = async () => {
+  const head = (
+    await new FusionRetriever({
+      retrievers: {
+        words: { retriever: wordsBySource },
+        meaning: { retriever: meaningBySource },
+      },
+    }).retrieve('q')
+  ).passages[0];
+  const sources: readonly string[] | undefined = head?.collapse.values;
+  const chained = (
+    await new FusionRetriever({
+      retrievers: {
+        words: {
+          retriever: new SqliteBM25Retriever({
+            matching: new OrMatch(taggedIndex),
+            grouping: byLangOverSource,
+          }),
+        },
+        meaning: {
+          retriever: new SqliteEmbeddingRetriever({
+            store: tagged,
+            vectors: 'v',
+            model: embeddings,
+            grouping: byLangOverSource,
+          }),
+        },
+      },
+    }).retrieve('q')
+  ).passages[0]?.collapse.over.values;
+  return { sources, chained };
+};
+// prettier-ignore
+export const plainBesideGrouped = new FusionRetriever({ retrievers: { words: { retriever: plainWords }, meaning: { retriever: meaningBySource } } }); // TS2322
+// prettier-ignore
+export const groupedBesidePlain = new FusionRetriever({ retrievers: { words: { retriever: wordsBySource }, meaning: { retriever: plainMeaning } } }); // TS2322
+// prettier-ignore
+export const twoFields = new FusionRetriever({ retrievers: { words: { retriever: wordsBySource }, meaning: { retriever: new SqliteEmbeddingRetriever({ store: tagged, vectors: 'v', model: embeddings, grouping: new FieldCollapse({ field: 'metadata.lang' }) }) } } }); // TS2322
+// prettier-ignore
+export const multiValued = new FusionRetriever({ retrievers: { words: { retriever: new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: new FieldCollapse({ field: 'metadata.tags' }) }) }, meaning: { retriever: new SqliteEmbeddingRetriever({ store: tagged, vectors: 'v', model: embeddings, grouping: new FieldCollapse({ field: 'metadata.tags' }) }) } } }); // TS2322
+const expandLang = new FieldCollapse({
+  field: 'metadata.lang',
+  nullPolicy: 'expand',
+});
+// prettier-ignore
+export const expandedNulls = new FusionRetriever({ retrievers: { words: { retriever: new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: expandLang }) }, meaning: { retriever: new SqliteEmbeddingRetriever({ store: tagged, vectors: 'v', model: embeddings, grouping: expandLang }) } } }); // TS2322
+const collapseLang = new FieldCollapse({
+  field: 'metadata.lang',
+  nullPolicy: 'collapse',
+});
+export const collapsedNulls = new FusionRetriever({
+  retrievers: {
+    words: {
+      retriever: new SqliteBM25Retriever({
+        matching: new OrMatch(taggedIndex),
+        grouping: collapseLang,
+      }),
+    },
+    meaning: {
+      retriever: new SqliteEmbeddingRetriever({
+        store: tagged,
+        vectors: 'v',
+        model: embeddings,
+        grouping: collapseLang,
+      }),
+    },
+  },
+});
+// prettier-ignore
+export const fusedMembers = new FusionRetriever({ retrievers: { words: { retriever: membersOfSource }, meaning: { retriever: new SqliteEmbeddingRetriever({ store: tagged, vectors: 'v', model: embeddings, grouping: new InnerHits({ over: oneOfSource }) }) } } }); // TS2322
+type SourceOrLangHead =
+  | Head<
+      ScoredPassage<StoredPassage<Tagged>>,
+      { readonly field: 'source'; readonly nullPolicy: 'collapse' }
+    >
+  | Head<
+      ScoredPassage<StoredPassage<Tagged>>,
+      { readonly field: 'metadata.lang'; readonly nullPolicy: 'collapse' }
+    >;
+declare const sourceOrLang: Retriever<
+  string,
+  StoredPassage<Tagged>,
+  SourceOrLangHead
+>;
+// prettier-ignore
+export const namedTwoFields = new FusionRetriever({ retrievers: { words: { retriever: sourceOrLang }, meaning: { retriever: sourceOrLang } } }); // TS2322
+declare const plainOrHead: Retriever<
+  string,
+  StoredPassage<Tagged>,
+  | ScoredPassage<StoredPassage<Tagged>>
+  | Head<
+      ScoredPassage<StoredPassage<Tagged>>,
+      { readonly field: 'source'; readonly nullPolicy: 'collapse' }
+    >
+>;
+export const namedPlainOrHead = new FusionRetriever({
+  retrievers: {
+    words: { retriever: plainOrHead }, // TS2322
+    meaning: { retriever: plainOrHead }, // TS2322
+  },
+});
+const ungroupedMeaning = new UngroupRetriever({ retriever: meaningBySource });
+export const ungroupedBesidePlain = async () => {
+  const item = (
+    await new FusionRetriever({
+      retrievers: {
+        words: { retriever: plainWords },
+        meaning: { retriever: ungroupedMeaning },
+      },
+    }).retrieve('q')
+  ).passages[0];
+  const score: number | undefined = item?.score;
+  void item?.collapse; // TS2339
+  return score;
+};
+// prettier-ignore
+export const ungroupPlain = new UngroupRetriever({ retriever: plainWords }); // TS2322

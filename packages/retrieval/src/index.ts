@@ -25,6 +25,7 @@ export type {
   ItemOf,
   LevelKeys,
   MembersShape,
+  NullPolicy,
   ScoreColumn,
   ScoreScale,
 } from './grouping.ts';
@@ -60,4 +61,6 @@ export type { Retriever } from './retriever.ts';
 export { RetrieverUnavailableError } from './retriever-unavailable-error.ts';
 export { ScoreFusion } from './score-fusion.ts';
 export type { Rescored, ScoredPassage } from './scored-passage.ts';
+export { UngroupRetriever } from './ungroup-retriever.ts';
+export type { Ungrouped } from './ungroup-retriever.ts';
 export { VectorMissingError } from './vector-missing-error.ts';
