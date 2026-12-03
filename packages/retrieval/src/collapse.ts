@@ -49,6 +49,10 @@ type Arguments<P extends Passage, F extends string> = [P] extends [
  * from sources where only some passages carry the field keeps every
  * passage without it (ADR 0025).
  *
+ * It serves lists that no engine holds: a live source, a host retriever over
+ * an API, a fusion of mixed sources. An engine retriever collapses stored
+ * passages in its SQL with a `FieldCollapse` (ADR 0028).
+ *
  * In a `PostprocessingRetriever` it runs on the rank window, so a window
  * that one value fills leaves fewer passages than the call's `topK`, and the
  * call gives that short list, as OpenSearch's collapse processor gives fewer
