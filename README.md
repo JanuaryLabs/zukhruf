@@ -85,7 +85,7 @@ npx nx run copy-check:check    # each copy in the test files has a line in a cop
 
 ## Change a package and a repo that uses it
 
-To change a package and a repo that uses it together, push the package: a push to `main` releases it (see [Release](#release)). Then install the published version in the other repo:
+To change a package and a repo that uses it together, push the package: a push to `main` releases it (see [Release](#release)), and do not wait for the release. When the other repo's pre-push hook runs the `NewestRelease` step of [`@zukhruf/git-hooks`](packages/git-hooks/README.md) (agent-plugin and meddit do), its next push moves every `@zukhruf` pin and lockfile to the newest release as a commit of its own and stops once; push again. In a repo without that step, install the published version by hand:
 
 ```sh
 npm view @zukhruf/<package> version         # the newest version on npm
