@@ -69,34 +69,44 @@ async function incrementFromFourThreads<H extends Host>(
 			});
 		}
 	`;
-  const exits = [1, 2, 3].map(() =>
-    once(
-      startThread(
-        sharing,
-        host,
-        threadSource(sharing.module, location, body),
-        shared,
-      ),
-      'exit',
+  const workers = [1, 2, 3].map(() =>
+    startThread(
+      sharing,
+      host,
+      threadSource(sharing.module, location, body),
+      shared,
     ),
   );
-  await mutex.acquire('warm-up', async () => {});
-  for (
-    let ready = Atomics.load(shared, 3);
-    ready < 3;
-    ready = Atomics.load(shared, 3)
-  )
-    await Atomics.waitAsync(shared, 3, ready).value;
-  Atomics.store(shared, 4, 1);
-  Atomics.notify(shared, 4);
-  for (let i = 0; i < rounds; i++) await mutex.acquire('counter', increment);
-  const codes = (await Promise.all(exits)).map(([code]: unknown[]) => code);
-  return {
-    counter: shared[0],
-    overlaps: shared[2],
-    expected: 4 * rounds,
-    codes,
-  };
+  const exits = workers.map((worker) => {
+    const exit = once(worker, 'exit');
+    // A worker that fails after this thread failed rejects its exit with no
+    // one to await it: that rejection must not take the place of this
+    // thread's error (#6760).
+    exit.catch(() => {});
+    return exit;
+  });
+  try {
+    await mutex.acquire('warm-up', async () => {});
+    for (
+      let ready = Atomics.load(shared, 3);
+      ready < 3;
+      ready = Atomics.load(shared, 3)
+    )
+      await Atomics.waitAsync(shared, 3, ready).value;
+    Atomics.store(shared, 4, 1);
+    Atomics.notify(shared, 4);
+    for (let i = 0; i < rounds; i++) await mutex.acquire('counter', increment);
+    const codes = (await Promise.all(exits)).map(([code]: unknown[]) => code);
+    return {
+      counter: shared[0],
+      overlaps: shared[2],
+      expected: 4 * rounds,
+      codes,
+    };
+  } finally {
+    // The workers stop before the fixture drops the database they use.
+    await Promise.all(workers.map((worker) => worker.terminate()));
+  }
 }
 
 /** A store whose worker threads share its locks. */
