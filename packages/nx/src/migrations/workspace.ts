@@ -59,6 +59,21 @@ export function hasPlugin(tree: Tree, plugin: string): boolean {
   return plugins.some((entry) => pluginName(entry) === plugin);
 }
 
+/** The plugins that init writes, all three since its first version (e35fc327). */
+const initPlugins = [
+  '@zukhruf/nx/lint',
+  '@zukhruf/nx/format',
+  '@zukhruf/nx/test',
+];
+
+/**
+ * Whether init wrote the repo's nx.json: it registers the three plugins of
+ * init. A migration that brings a change of init to nx.json runs only there.
+ */
+export function ranInit(tree: Tree): boolean {
+  return initPlugins.every((plugin) => hasPlugin(tree, plugin));
+}
+
 const SOURCE = /\.[cm]?[jt]sx?$/;
 
 /** Each source file under `directory` that Git does not ignore, `.ts`, `.tsx`, `.js`, `.mjs` and the like. */
