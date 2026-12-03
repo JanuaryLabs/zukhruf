@@ -13,8 +13,9 @@ import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { it } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
-import { open, sqliteResultCode } from '@zukhruf/sqlite-open';
+import { SQLITE_BUSY, open, sqliteResultCode } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
+import { Sqlite } from '@zukhruf/testing/sqlite';
 
 import {
   DatabaseError,
@@ -142,11 +143,15 @@ async function startHost(
 }
 
 describe('SqliteJobQueueThread', () => {
-  // #4984: node:sqlite is synchronous, so on the main thread a send that
-  // waits for the write lock (open.ts busy_timeout) stops every timer of the
-  // host until the lock frees.
-  it("keeps the host's timers on time while a send waits for another connection's write lock", async (t) => {
-    // Arrange: the test's own connection holds the write lock.
+  // #4984: node:sqlite is synchronous, so a send that waited for the write
+  // lock on the host's thread would stop every timer of the host until the
+  // lock frees. The other process lets the lock go only after a timer of the
+  // host has fired, so a host that waits for the lock sees the lock gone (at
+  // the holder's own end) or its send settled, by the time its timer runs.
+  // An order, not a duration: the tests that run beside this one (@zukhruf/nx
+  // ADR 0026) and the load of the machine only delay the timer (#7034).
+  it("runs the host's timers while a send waits for another process's write lock", async (t) => {
+    // Arrange: another process holds the write lock, for 60 s at most.
     await using dir = await new TemporaryFiles().directory('sqlite-queue-');
     const path = join(dir.path, 'queue.db');
     {
@@ -160,34 +165,38 @@ describe('SqliteJobQueueThread', () => {
     });
     await queue.start();
     await queue.createQueue('jobs');
-    const holder = open(path);
-    let latest = performance.now();
-    let worstDrift = 0;
-    const interval = setInterval(() => {
-      const now = performance.now();
-      worstDrift = Math.max(worstDrift, now - latest - 50);
-      latest = now;
-    }, 50);
-    try {
-      holder.exec('BEGIN IMMEDIATE');
+    using writer = open(path, { timeout: 0 });
+    const lockHeld = () => {
+      try {
+        writer.exec('BEGIN IMMEDIATE');
+      } catch (error) {
+        if (sqliteResultCode(error)?.code === SQLITE_BUSY) return true;
+        throw error;
+      }
+      writer.exec('ROLLBACK');
+      return false;
+    };
+    await using lock = await new Sqlite().writeLock(path, 60_000);
 
-      // Act: the send waits for the lock, which frees after 2 s.
-      const sent = queue.send('jobs', { n: 1 });
-      await delay(2000);
-      holder.exec('COMMIT');
-      const id = await untilAborted(sent, t.signal);
+    // Act: a timer of the host is due while the send waits for the lock.
+    let sendSettled = false;
+    const fired = delay(200).then(() => ({
+      lockHeld: lockHeld(),
+      sendSettled,
+    }));
+    const sent = queue.send('jobs', { n: 1 });
+    const settled = () => {
+      sendSettled = true;
+    };
+    sent.then(settled, settled);
+    const atTimer = await untilAborted(fired, t.signal);
+    await lock[Symbol.asyncDispose]();
+    const id = await untilAborted(sent, t.signal);
 
-      // Assert
-      assert.ok(
-        worstDrift < 100,
-        `A 50 ms timer of the host ran ${Math.round(worstDrift)} ms late`,
-      );
-      const [job] = await queue.findJobs('jobs', { id: id ?? '' });
-      assert.deepEqual(job?.data, { n: 1 });
-    } finally {
-      clearInterval(interval);
-      holder.close();
-    }
+    // Assert
+    assert.deepEqual(atTimer, { lockHeld: true, sendSettled: false });
+    const [job] = await queue.findJobs('jobs', { id: id ?? '' });
+    assert.deepEqual(job?.data, { n: 1 });
   });
 
   describe('when its thread runs out of memory', () => {
