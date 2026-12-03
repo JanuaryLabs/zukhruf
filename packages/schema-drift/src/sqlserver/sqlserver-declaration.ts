@@ -6,6 +6,7 @@ import type {
   RemovedTable,
   Rows,
 } from '../drift.ts';
+import { declarationName, refuseOthers } from '../ownership.ts';
 import { SchemaDriftError } from '../schema-drift-error.ts';
 import {
   type CatalogName,
@@ -258,7 +259,21 @@ SELECT CASE WHEN OBJECT_ID(@ledger, N'U') IS NULL THEN 0 ELSE 1 END AS ledger, C
         ledger ? 'owner' : 'none',
         queryOptions,
       );
-      this.#refuseOthers(read);
+      refuseOthers(
+        this.#name,
+        read.flatMap((row) => {
+          const statement = this.#statements[Number(row.position)];
+          return statement === undefined
+            ? []
+            : [
+                {
+                  qualified: statement.qualified,
+                  kind: statement.kind,
+                  owner: row.owner,
+                },
+              ];
+        }),
+      );
       const drifts = new Map(this.#drifts(read));
       const application = new Application(
         transaction,
@@ -335,28 +350,6 @@ WHEN NOT MATCHED THEN INSERT (name, kind, checksum, owner) VALUES (d.name, d.kin
       // dropped object fails with the error of the database.
       await application.refresh();
     });
-  }
-
-  // apply refuses, before any change, a declared object whose ledger row
-  // another declaration owns, as Helm refuses an object of another release.
-  // A schema holds the objects of several declarations, as a namespace holds
-  // several releases, so any declaration may name it.
-  #refuseOthers(rows: readonly Record<string, unknown>[]): void {
-    const others = rows.flatMap((row) => {
-      const statement = this.#statements[Number(row.position)];
-      return statement === undefined ||
-        statement.kind === 'schema' ||
-        row.owner === null ||
-        row.owner === this.#name
-        ? []
-        : [
-            `${statement.qualified} (${statement.kind}) belongs to '${String(row.owner)}'`,
-          ];
-    });
-    if (others.length > 0)
-      throw new Error(
-        `An object of the declaration belongs to another declaration: ${others.join(', ')}.`,
-      );
   }
 
   // One query: the declared objects, whether the catalog lists each one, and
@@ -1087,16 +1080,6 @@ EXEC sys.sp_executesql @definition;`,
     this.#made.add(statement);
     this.#pending.delete(statement);
   }
-}
-
-// The name of a declaration, which a JavaScript caller can leave out.
-function declarationName(options: { readonly name: string } | undefined) {
-  const name: unknown = options?.name;
-  if (typeof name !== 'string' || name.length === 0 || name.length > 400)
-    throw new TypeError(
-      `A declaration needs a name of 1 to 400 characters: '<npm package>/<declaration>'. It got ${String(name)}.`,
-    );
-  return name;
 }
 
 function catalogName(row: Record<string, unknown>): CatalogName {
