@@ -40,6 +40,9 @@ const PLATFORM = 'linux/amd64';
 /** The architectures that an engine reports in its `Architecture` when it runs amd64 natively. */
 const NATIVE_ARCHITECTURES = new Set(['x86_64', 'amd64']);
 
+/** The application lock in master that each CREATE DATABASE of a server takes first. */
+const CREATE_DATABASE_LOCK = '@zukhruf/testing CREATE DATABASE';
+
 /** The label of Microsoft's image that holds the version of its server. */
 const VERSION_LABEL = 'com.microsoft.version';
 
@@ -395,20 +398,30 @@ export class SqlServer {
     }
   }
 
+  /**
+   * SQL Server copies model into a new database under an exclusive lock on
+   * model, and a CREATE DATABASE that waits about 20 s for that lock fails
+   * with error 1807. So the creates of a server wait for each other on an
+   * application lock in master, which has no time limit, and one at a time
+   * waits for model (ADR 0044). A CREATE that fails leaves the release to
+   * the end of the session.
+   */
   async #createDatabase(
     container: ServiceContainer,
     database: string,
   ): Promise<void> {
     const pool = new sql.ConnectionPool(
-      this.#connectionString(container, 'master'),
+      `${this.#connectionString(container, 'master')}Request Timeout=0;`,
     );
     await pool.connect();
     try {
-      await pool
-        .request()
-        .query(
-          `IF NOT EXISTS (SELECT * FROM sys.databases WHERE name = '${database}') CREATE DATABASE [${database}]`,
-        );
+      await pool.request().query(
+        `DECLARE @locked int;
+EXEC @locked = sys.sp_getapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = -1;
+IF @locked < 0 THROW 50000, 'sp_getapplock did not grant the lock of CREATE DATABASE', 1;
+IF DB_ID(N'${database}') IS NULL CREATE DATABASE [${database}];
+EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 'Session';`,
+      );
     } finally {
       await pool.close();
     }

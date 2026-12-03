@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 
-import type sql from 'mssql';
+import sql from 'mssql';
 
 import { Latency, Proxy } from '@zukhruf/chaos';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 
 import { waitFor } from '../async/wait-for.ts';
 import { DockerTestbed } from '../docker/index.ts';
+import { VERIFICATION, removeScope } from '../testing/verification-scope.ts';
 import { SqlServer, type SqlServerDatabase } from './sqlserver.ts';
 
 const sqlServer = new SqlServer({ environment: process.env });
@@ -211,6 +214,75 @@ test('a dedicated SQL Server closes the pools of its handle before it removes it
     watched.connections.map((connection) => connection.closed),
     [true, true, true],
   );
+});
+
+test("while a session holds model past mssql's 15 s request timeout, a burst of databases on one shared server waits with one CREATE DATABASE in the queue of model's lock, and each database is created once model is free", async (t) => {
+  // Arrange: a shared server of this test's own scope, and a session in model. SQL Server copies model into each new database under an exclusive lock on model, and a CREATE DATABASE that waits about 20 s for that lock fails with error 1807.
+  const scope = randomUUID();
+  const scoped = new SqlServer({
+    environment: process.env,
+    labels: { [VERIFICATION]: scope },
+  });
+  try {
+    await using observer = await scoped.database();
+    const observing = await observer.pool();
+    const holder = await new sql.ConnectionPool({
+      server: observer.host,
+      port: observer.port,
+      user: observer.user,
+      password: observer.password,
+      database: 'model',
+      options: { encrypt: false, trustServerCertificate: true },
+    }).connect();
+    // A connected pool keeps its session only once a request has run on it.
+    await holder.request().query('SELECT 1');
+    const size = 5;
+    let settled: PromiseSettledResult<SqlServerDatabase>[] = [];
+    try {
+      // Act
+      const started = performance.now();
+      const burst = Promise.allSettled(
+        Array.from({ length: size }, () => scoped.database()),
+      );
+      const waits = await waitFor(
+        async () => {
+          const { recordset } = await observing.request().query<{
+            waits: number;
+            model: number;
+          }>("SELECT COUNT(DISTINCT request_session_id) AS waits, COUNT(DISTINCT CASE WHEN resource_type = 'DATABASE' AND resource_database_id = DB_ID('model') THEN request_session_id END) AS model FROM sys.dm_tran_locks WHERE request_status = 'WAIT'");
+          assert.equal(recordset[0]?.waits, size);
+          return recordset[0];
+        },
+        { signal: t.signal },
+      );
+      await setTimeout(17_000 - (performance.now() - started));
+      await holder.close();
+      settled = await burst;
+
+      // Assert
+      assert.deepEqual(
+        {
+          ...waits,
+          rejected: settled.flatMap((result) =>
+            result.status === 'rejected' ? [String(result.reason)] : [],
+          ),
+        },
+        { waits: size, model: 1, rejected: [] },
+      );
+      for (const result of settled)
+        if (result.status === 'fulfilled')
+          assert.equal(await exists(observer, result.value.database), true);
+    } finally {
+      await holder.close();
+      await Promise.all(
+        settled.flatMap((result) =>
+          result.status === 'fulfilled' ? [result.value.cleanup()] : [],
+        ),
+      );
+    }
+  } finally {
+    await removeScope(scope);
+  }
 });
 
 // Compile-only assertions: deliberately invalid calls must never execute.

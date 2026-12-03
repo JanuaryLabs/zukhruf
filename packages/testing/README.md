@@ -382,6 +382,8 @@ test('counts the items', async (t) => {
 
 Step 2 of the disposal: it closes each connection that is checked out now (tedious `close()`, then waits for its `end`), gives it back to the pool, and then closes the pool. tarn reports a connection that it gives out only after mssql validated it, so the disposal also closes each connection that tarn reports while the pool closes. `close()` of mssql resolves once the socket of each connection has closed, but it waits with no limit for a connection that is checked out, so those close first. A test may close a pool itself: a second `close()` joins a close that runs, and resolves at once after one. SQL Server has no helper for a pool without a handle: no test of the three repositories needs one.
 
+Each CREATE DATABASE of `SqlServer` first takes an application lock in master (`sp_getapplock`, owned by its session, with no time limit), so the creates of one server wait for each other there, and only one at a time waits for the exclusive lock on `model`. SQL Server fails a CREATE that waits about 20 s for that lock with error 1807, and a starved server's queue of creates can take longer than that ([ADR 0044](./docs/adr/0044-the-create-database-statements-of-a-sql-server-wait-for-each-other-on-an-application-lock-in-master.md)).
+
 ##### Run SQL Server with Full-Text Search
 
 Microsoft's images have no Full-Text Search, so `CONTAINSTABLE` and `FREETEXTTABLE` fail on them. With `fullTextSearch: true`, the fixture runs an image that it builds on the engine from `image`: the plain image with the package `mssql-server-fts` of the same version ([ADR 0027](./docs/adr/0027-a-sql-server-with-full-text-search-runs-an-image-that-the-fixture-builds-on-the-engine-from-the-plain-image.md)). It works for SQL Server 2022 and 2025, and a 2025 server keeps `VECTOR` and `VECTOR_DISTANCE`.
@@ -987,6 +989,7 @@ function globalTeardown(): void;
 - [ADR 0041](./docs/adr/0041-the-runs-ssh-connection-lives-in-a-worker-thread-and-the-synchronous-global-teardown-closes-it-before-the-runner-exits.md): the run's SSH connection lives in a worker thread, and the synchronous global teardown closes it before the runner exits.
 - [ADR 0042](./docs/adr/0042-a-database-server-takes-the-connections-that-an-eighth-of-the-engines-memory-holds-and-sql-server-gets-the-memory-of-its-default-workers.md): a database server takes the connections that an eighth of the engine's memory holds, and SQL Server gets the memory of its default workers.
 - [ADR 0043](./docs/adr/0043-the-runs-ssh-connection-has-at-most-a-fixed-number-of-channel-opens-in-flight-and-a-permit-ends-with-its-open.md): the run's SSH connection has at most a fixed number of channel opens in flight, and a permit ends with its open.
+- [ADR 0044](./docs/adr/0044-the-create-database-statements-of-a-sql-server-wait-for-each-other-on-an-application-lock-in-master.md): the CREATE DATABASE statements of a SQL Server wait for each other on an application lock in master.
 
 **Copied code**: [Code copied into this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 
