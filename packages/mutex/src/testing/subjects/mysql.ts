@@ -185,8 +185,23 @@ export const sessionControl: SessionControl = {
     const admin = await mysql.createConnection(server);
     return {
       store: storeOn(async () => session, heartbeatInterval, globalThis),
-      async kill() {
-        await admin.query(`KILL ${reconnecting.first.threadId}`);
+      async kill(signal) {
+        const killed = reconnecting.first.threadId;
+        await admin.query(`KILL ${killed}`);
+        await waitFor(
+          async () => {
+            const [rows] = await admin.query<mysql.RowDataPacket[]>(
+              'SELECT COUNT(*) AS listed FROM information_schema.PROCESSLIST WHERE ID = ?',
+              [killed],
+            );
+            assert.equal(
+              Number(rows[0]?.['listed']),
+              0,
+              `The server still lists connection ${killed}`,
+            );
+          },
+          { signal },
+        );
       },
       reconnected: reconnecting.reconnected,
       resume: reconnecting.resume,
