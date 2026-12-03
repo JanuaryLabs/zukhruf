@@ -5,6 +5,7 @@ import { setTimeout } from 'node:timers/promises';
 
 import { packTar, unpackTar } from 'modern-tar';
 
+import { Lock } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
@@ -43,14 +44,25 @@ const MULTI_PLATFORM = 'hello-world:linux';
  * pull of another platform moves the tag, and after a removal of the tag while
  * another tag of the repository names that image. Two runs at once on one
  * engine share the name: the first to finish removes it under the other.
+ * In one run, the tests of this file run at the same time (nx ADR 0026), and
+ * a pull of one platform moves the name under a test that reads another, or
+ * the disposal of one test removes it under the next (#7090). So the tests
+ * that use the name take turns on it, from the first pull to the disposal.
  */
-async function multiPlatformPulls(docker: Docker): Promise<
+const multiPlatformTurn = new Lock();
+async function multiPlatformPulls(
+  docker: Docker,
+  signal: AbortSignal,
+): Promise<
   AsyncDisposable & {
     pull(platform: string): Promise<void>;
   }
 > {
+  using turn = new DisposableStack();
+  turn.use(await multiPlatformTurn.acquire({ signal }));
   const existed = (await docker.images.inspect(MULTI_PLATFORM)) !== undefined;
   const added = new Set<string>();
+  const held = turn.move();
   return {
     async pull(platform) {
       const before = new Set(
@@ -63,9 +75,13 @@ async function multiPlatformPulls(docker: Docker): Promise<
       }
     },
     async [Symbol.asyncDispose]() {
-      if (existed) return;
-      for (const digest of added) await docker.images.remove(digest);
-      await docker.images.remove(MULTI_PLATFORM);
+      try {
+        if (existed) return;
+        for (const digest of added) await docker.images.remove(digest);
+        await docker.images.remove(MULTI_PLATFORM);
+      } finally {
+        held.dispose();
+      }
     },
   };
 }
@@ -757,7 +773,7 @@ describe('docker.images', () => {
       }),
   );
 
-  test('save() with a platform gives only the content of that platform of a multi-platform image', async () => {
+  test('save() with a platform gives only the content of that platform of a multi-platform image', async (t) => {
     // Arrange: a tag for each platform. The containerd image store keeps both
     // platforms under each tag; the classic image store keeps one platform per tag.
     await using docker = await Docker.connect({
@@ -766,7 +782,7 @@ describe('docker.images', () => {
     });
     const run = randomUUID();
     const tags = [`zukhruf-test-${run}:amd64`, `zukhruf-test-${run}:arm64`];
-    await using multiPlatform = await multiPlatformPulls(docker);
+    await using multiPlatform = await multiPlatformPulls(docker, t.signal);
     try {
       for (const [index, platform] of [AMD64, ARM64].entries()) {
         await multiPlatform.pull(`linux/${platform.architecture}`);
@@ -789,7 +805,7 @@ describe('docker.images', () => {
     }
   });
 
-  test('inspect() with a platform gives that platform of a multi-platform image, or UnsupportedEngineError below API 1.49', async () => {
+  test('inspect() with a platform gives that platform of a multi-platform image, or UnsupportedEngineError below API 1.49', async (t) => {
     // Arrange
     await using docker = await Docker.connect({
       clock: globalThis,
@@ -797,7 +813,7 @@ describe('docker.images', () => {
     });
     const run = randomUUID();
     const tags = [`zukhruf-test-${run}:amd64`, `zukhruf-test-${run}:arm64`];
-    await using multiPlatform = await multiPlatformPulls(docker);
+    await using multiPlatform = await multiPlatformPulls(docker, t.signal);
     try {
       for (const [index, platform] of [AMD64, ARM64].entries()) {
         await multiPlatform.pull(`linux/${platform.architecture}`);
@@ -834,7 +850,7 @@ describe('docker.images', () => {
     }
   });
 
-  test('load() with a platform that the archive does not have loads no image', async () => {
+  test('load() with a platform that the archive does not have loads no image', async (t) => {
     // Arrange: an archive of the amd64 platform only, under a name of this run.
     await using docker = await Docker.connect({
       clock: globalThis,
@@ -842,7 +858,7 @@ describe('docker.images', () => {
     });
     const run = randomUUID();
     const name = `zukhruf-test-${run}:amd64`;
-    await using multiPlatform = await multiPlatformPulls(docker);
+    await using multiPlatform = await multiPlatformPulls(docker, t.signal);
     try {
       await multiPlatform.pull('linux/amd64');
       await docker.images.tag(MULTI_PLATFORM, name);
