@@ -128,12 +128,21 @@ type Removed = {
 // The relkinds of pg_class of each kind that a ledger row names.
 const LEDGER_RELKINDS = `CASE l.kind WHEN 'table' THEN 'rp' WHEN 'index' THEN 'iI' WHEN 'view' THEN 'v' WHEN 'sequence' THEN 'S' END`;
 
-// The ledger rows that the declaration owns ($1) and does not name ($2 the
-// kinds, $3 the names), each with its object in the catalog.
-const REMOVED = (
-  ledger: string,
-) => `SELECT l.kind, l.name, x.schema, x.object, x."table"
-FROM ${ledger} AS l
+// The declared objects as rows of (kind, name): $2 the kinds, $3 the names.
+const NAMED = `SELECT * FROM ROWS FROM (pg_catalog.unnest($2::text[]), pg_catalog.unnest($3::text[]))`;
+
+// One statement for the ledger rows of the declaration ($1): it deletes the
+// rows that the declaration owns and does not name, and gives each with its
+// object in the catalog; and it claims the rows of its objects that an older
+// version wrote, with no owner, though nothing drifted.
+const REMOVED = (ledger: string) => `WITH deleted AS (
+  DELETE FROM ${ledger} AS l WHERE l.owner = $1 AND (l.kind, l.name) NOT IN (${NAMED})
+  RETURNING l.kind, l.name
+), claimed AS (
+  UPDATE ${ledger} AS l SET owner = $1 WHERE l.owner IS NULL AND (l.kind, l.name) IN (${NAMED})
+)
+SELECT l.kind, l.name, x.schema, x.object, x."table"
+FROM deleted AS l
 LEFT JOIN LATERAL (
   SELECT n.nspname AS schema, c.relname AS object, NULL::name AS "table"
   FROM pg_catalog.pg_class AS c JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
@@ -148,7 +157,6 @@ LEFT JOIN LATERAL (
   WHERE l.kind = 'trigger' AND pg_catalog.concat_ws('.', n.nspname, c.relname, t.tgname) = l.name AND NOT t.tgisinternal
   LIMIT 1
 ) AS x ON true
-WHERE l.owner = $1 AND (l.kind, l.name) NOT IN (SELECT * FROM ROWS FROM (pg_catalog.unnest($2::text[]), pg_catalog.unnest($3::text[])))
 ORDER BY l.kind, l.name`;
 
 // The error of a query that names a table that does not exist.
@@ -298,8 +306,7 @@ FROM (SELECT pg_catalog.to_regclass($1) AS oid) AS r`,
         this.#statements.map(({ kind }) => kind),
         this.#statements.map(({ qualified }) => qualified),
       ];
-      let others = new Set<string>();
-      if (ledger) {
+      if (ledger)
         // Each object that the name owns and the declaration no longer names
         // goes, with its ledger row (ADR 0002).
         await application.remove(
@@ -322,21 +329,6 @@ FROM (SELECT pg_catalog.to_regclass($1) AS oid) AS r`,
                 : { schema: String(row.schema), name: String(row.table) },
           })),
         );
-        await transaction.query(
-          `DELETE FROM ${this.#ledger} WHERE owner = $1 AND (kind, name) NOT IN (SELECT * FROM ROWS FROM (pg_catalog.unnest($2::text[]), pg_catalog.unnest($3::text[])))`,
-          [this.#name, ...named],
-          queryOptions,
-        );
-        others = new Set(
-          (
-            await transaction.query(
-              `SELECT kind, name FROM ${this.#ledger} WHERE owner <> $1 AND kind IN ('index', 'trigger')`,
-              [this.#name],
-              queryOptions,
-            )
-          ).map(({ kind, name }) => `${String(kind)} ${String(name)}`),
-        );
-      }
       // The indexes on the declared tables and the triggers on the declared
       // tables and views that the declaration does not name go next, with
       // each rows option, as sqlpackage, Atlas and Prisma drop them (ADR
@@ -344,30 +336,21 @@ FROM (SELECT pg_catalog.to_regclass($1) AS oid) AS r`,
       // none to carry.
       const undeclared = await this.#undeclared(
         transaction,
-        others,
+        ledger,
         queryOptions,
       );
       for (const { sql } of undeclared)
         await transaction.query(sql, [], queryOptions);
-      if (ledger) {
-        // The ledger row of a dropped one, which an older version wrote.
-        if (undeclared.length > 0)
-          await transaction.query(
-            `DELETE FROM ${this.#ledger} WHERE owner IS NULL AND (kind, name) IN (SELECT * FROM ROWS FROM (pg_catalog.unnest($1::text[]), pg_catalog.unnest($2::text[])))`,
-            [
-              undeclared.map(({ kind }) => kind),
-              undeclared.map(({ qualified }) => qualified),
-            ],
-            queryOptions,
-          );
-        // The name claims each row of its objects that an older version
-        // wrote, though nothing drifted.
+      // The ledger row of a dropped one, which an older version wrote.
+      if (ledger && undeclared.length > 0)
         await transaction.query(
-          `UPDATE ${this.#ledger} SET owner = $1 WHERE owner IS NULL AND (kind, name) IN (SELECT * FROM ROWS FROM (pg_catalog.unnest($2::text[]), pg_catalog.unnest($3::text[])))`,
-          [this.#name, ...named],
+          `DELETE FROM ${this.#ledger} WHERE owner IS NULL AND (kind, name) IN (SELECT * FROM ROWS FROM (pg_catalog.unnest($1::text[]), pg_catalog.unnest($2::text[])))`,
+          [
+            undeclared.map(({ kind }) => kind),
+            undeclared.map(({ qualified }) => qualified),
+          ],
           queryOptions,
         );
-      }
       if (drifts.size === 0) return;
       const made = await application.run();
       if (!ledger)
@@ -470,10 +453,11 @@ ORDER BY d.position`,
   // a PRIMARY KEY, a UNIQUE or an EXCLUDE is its constraint's, which the
   // CREATE TABLE makes. An internal trigger is a foreign key's or a
   // deferrable constraint's. An index or a trigger that a partition has from
-  // its parent goes with the parent's.
+  // its parent goes with the parent's. One that another declaration owns in
+  // the ledger stays. One query reads both.
   async #undeclared(
     session: Pick<PostgresSession, 'query'>,
-    others: ReadonlySet<string>,
+    ledger: boolean,
     options: SignalOption,
   ): Promise<{ sql: string; kind: string; qualified: string }[]> {
     const relations = this.#statements.filter(
@@ -486,42 +470,41 @@ ORDER BY d.position`,
       relations.map(({ object }) => object.schema),
       relations.map(({ object }) => object.name),
       relations.map(({ kind }) => RELKINDS[kind]),
+      ...(ledger ? [this.#name] : []),
     ];
-    const indexes = await session.query(
+    const others = (kind: string, name: string) =>
+      ledger
+        ? `\n  AND NOT EXISTS (SELECT FROM ${this.#ledger} AS o WHERE o.owner <> $4 AND o.kind = '${kind}' AND o.name = ${name})`
+        : '';
+    const found = await session.query(
       `${declared}
-SELECT n.nspname AS schema, c.relname AS name
+SELECT 'index' AS kind, n.nspname AS schema, c.relname AS name, NULL::name AS trigger
 FROM d
 JOIN pg_catalog.pg_namespace AS n ON n.nspname = d.schema
 JOIN pg_catalog.pg_class AS t ON t.relnamespace = n.oid AND t.relname = d.name AND t.relkind IN ('r', 'p')
 JOIN pg_catalog.pg_index AS i ON i.indrelid = t.oid
 JOIN pg_catalog.pg_class AS c ON c.oid = i.indexrelid
 WHERE NOT EXISTS (SELECT FROM pg_catalog.pg_constraint AS k WHERE k.conindid = i.indexrelid AND k.conrelid = i.indrelid)
-  AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits AS h WHERE h.inhrelid = i.indexrelid)
-ORDER BY 1, 2`,
-      parameters,
-      options,
-    );
-    const triggers = await session.query(
-      `${declared}
-SELECT n.nspname AS schema, c.relname AS name, g.tgname AS trigger
+  AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits AS h WHERE h.inhrelid = i.indexrelid)${others('index', "pg_catalog.concat_ws('.', n.nspname, c.relname)")}
+UNION ALL
+SELECT 'trigger', n.nspname, c.relname, g.tgname
 FROM d
 JOIN pg_catalog.pg_namespace AS n ON n.nspname = d.schema
 JOIN pg_catalog.pg_class AS c ON c.relnamespace = n.oid AND c.relname = d.name AND pg_catalog.strpos(d.relkinds, c.relkind::text) > 0
 JOIN pg_catalog.pg_trigger AS g ON g.tgrelid = c.oid
-WHERE NOT g.tgisinternal AND g.tgparentid = 0
-ORDER BY 1, 2, 3`,
+WHERE NOT g.tgisinternal AND g.tgparentid = 0${others('trigger', "pg_catalog.concat_ws('.', n.nspname, c.relname, g.tgname)")}
+ORDER BY 1, 2, 3, 4`,
       parameters,
       options,
     );
-    return [
-      ...indexes.flatMap((row) => {
-        const object = catalogName(row);
+    return found.flatMap((row) => {
+      const object = catalogName(row);
+      if (row.kind === 'index') {
         const qualified = `${object.schema}.${object.name}`;
-        return others.has(`index ${qualified}`) ||
-          this.#statements.some(
-            (statement) =>
-              statement.kind === 'index' && sameName(statement.object, object),
-          )
+        return this.#statements.some(
+          (statement) =>
+            statement.kind === 'index' && sameName(statement.object, object),
+        )
           ? []
           : [
               {
@@ -530,28 +513,24 @@ ORDER BY 1, 2, 3`,
                 qualified,
               },
             ];
-      }),
-      ...triggers.flatMap((row) => {
-        const table = catalogName(row);
-        const name = String(row.trigger);
-        const qualified = `${table.schema}.${table.name}.${name}`;
-        return others.has(`trigger ${qualified}`) ||
-          this.#statements.some(
-            (statement) =>
-              statement.kind === 'trigger' &&
-              sameName(statement.table, table) &&
-              statement.object.name === name,
-          )
-          ? []
-          : [
-              {
-                sql: `DROP TRIGGER ${quote(name)} ON ${qualify(table)}`,
-                kind: 'trigger',
-                qualified,
-              },
-            ];
-      }),
-    ];
+      }
+      const name = String(row.trigger);
+      const qualified = `${object.schema}.${object.name}.${name}`;
+      return this.#statements.some(
+        (statement) =>
+          statement.kind === 'trigger' &&
+          sameName(statement.table, object) &&
+          statement.object.name === name,
+      )
+        ? []
+        : [
+            {
+              sql: `DROP TRIGGER ${quote(name)} ON ${qualify(object)}`,
+              kind: 'trigger',
+              qualified,
+            },
+          ];
+    });
   }
 
   // A declared schema has only its name, so it is missing or it fits. Each
@@ -701,17 +680,20 @@ class Application {
     const views = present('view').map(({ object }) => object);
     const functions = present('function').map(({ object }) => object);
     const gone = [...tables, ...views, ...functions];
-    const dependents = await this.#catalog(async () => {
-      const read: View[] = [];
-      for (const relation of [...tables, ...views])
-        read.push(...(await this.#dependents(relation, 'relation')));
-      for (const routine of functions)
-        read.push(...(await this.#dependents(routine, 'function')));
-      const triggers: { table: CatalogName; name: string }[] = [];
-      for (const routine of functions)
-        triggers.push(...(await this.#executing(routine)));
-      return { views: read, triggers };
-    });
+    const dependents =
+      gone.length === 0
+        ? { views: [], triggers: [] }
+        : await this.#catalog(async () => {
+            const read: View[] = [];
+            for (const relation of [...tables, ...views])
+              read.push(...(await this.#dependents(relation, 'relation')));
+            for (const routine of functions)
+              read.push(...(await this.#dependents(routine, 'function')));
+            const triggers: { table: CatalogName; name: string }[] = [];
+            for (const routine of functions)
+              triggers.push(...(await this.#executing(routine)));
+            return { views: read, triggers };
+          });
     for (const trigger of dependents.triggers) {
       const statement = this.#declaredTrigger(trigger.table, trigger.name);
       if (statement === undefined) continue;
