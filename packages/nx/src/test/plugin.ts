@@ -48,9 +48,11 @@ const inputs: TargetConfiguration['inputs'] = [
   { env: 'DOCKER_HOST' },
 ];
 
-// The files that a test target runs to run its tests. In a workspace that
-// holds them as its own source, as zukhruf holds this package, no project of
-// a test depends on them, so they join the key of each test target. In
+// The files that a test target runs to run its tests: the runner's own files
+// and the packages of the workspace that its package needs at run time, which
+// the runner loads by their source. In a workspace that holds them as its own
+// source, as zukhruf holds this package and @zukhruf/process, no project of a
+// test depends on them, so they join the key of each test target. In
 // node_modules the lockfile keys them already, and Nx hashes no file outside
 // the workspace (#7054).
 const runnerFiles = [
@@ -59,19 +61,72 @@ const runnerFiles = [
     join(import.meta.dirname, `${name}${extname(import.meta.filename)}`),
   ),
 ];
-function runnerInputs(workspaceRoot: string) {
-  const folder = relative(workspaceRoot, import.meta.dirname);
-  if (
+const inWorkspace = (workspaceRoot: string, path: string) => {
+  const folder = relative(workspaceRoot, path);
+  return !(
     folder.startsWith('..') ||
     isAbsolute(folder) ||
     folder.split(sep).includes('node_modules')
-  ) {
+  );
+};
+const posix = (workspaceRoot: string, path: string) =>
+  relative(workspaceRoot, path).split(sep).join('/');
+// createNodes runs in every Nx command of the workspace, so an unreadable
+// manifest or a dependency that does not resolve is left out instead of
+// failing the graph.
+function resolveManifest(name: string, from: string) {
+  try {
+    const found = findPackageJSON(name, pathToFileURL(from));
+    return found === undefined ? undefined : realpathSync(found);
+  } catch {
+    return undefined;
+  }
+}
+function runtimeWorkspacePackages(workspaceRoot: string) {
+  const own = findPackageJSON(pathToFileURL(import.meta.filename));
+  if (own === undefined) {
     return [];
   }
-  return runnerFiles.map(
-    (file) =>
-      `{workspaceRoot}/${relative(workspaceRoot, file).split(sep).join('/')}`,
-  );
+  const ownManifest = realpathSync(own);
+  const seen = new Set([dirname(ownManifest)]);
+  const roots: string[] = [];
+  const walk = (manifest: string) => {
+    let dependencies: Record<string, string>;
+    try {
+      ({ dependencies = {} } = JSON.parse(readFileSync(manifest, 'utf8')));
+    } catch {
+      return;
+    }
+    for (const name of Object.keys(dependencies)) {
+      const dependencyManifest = resolveManifest(name, manifest);
+      if (dependencyManifest === undefined) {
+        continue;
+      }
+      const root = dirname(dependencyManifest);
+      if (inWorkspace(workspaceRoot, root) && !seen.has(root)) {
+        seen.add(root);
+        roots.push(root);
+        walk(dependencyManifest);
+      }
+    }
+  };
+  walk(ownManifest);
+  return roots;
+}
+function runnerInputs(workspaceRoot: string) {
+  if (!inWorkspace(workspaceRoot, import.meta.dirname)) {
+    return [];
+  }
+  return [
+    ...runnerFiles.map(
+      (file) => `{workspaceRoot}/${posix(workspaceRoot, file)}`,
+    ),
+    // A test file of a dependency is no part of what the runner loads.
+    ...runtimeWorkspacePackages(workspaceRoot).flatMap((root) => {
+      const folder = `{workspaceRoot}/${posix(workspaceRoot, root)}`;
+      return [`${folder}/**/*`, `!${folder}/**/*.test.{ts,mts,cts,js,mjs}`];
+    }),
+  ];
 }
 
 /**
@@ -116,6 +171,7 @@ export const createNodes: CreateNodes<TestOptions> = [
         owned.set(root, [...(owned.get(root) ?? []), relative(root, file)]);
       }
     }
+    const runner = runnerInputs(context.workspaceRoot);
     const vitestRoots = new Set(
       files
         .filter((file) => vitestConfig.test(basename(file)))
@@ -173,7 +229,7 @@ export const createNodes: CreateNodes<TestOptions> = [
           options: { command, cwd: '{projectRoot}' },
           outputs: ['{projectRoot}/test-results.xml'],
           cache: true,
-          inputs: [...inputs, ...runnerInputs(context.workspaceRoot)],
+          inputs: [...inputs, ...runner],
           dependsOn: ['^build'],
         };
         return { projects: { [root]: { targets: { test } } } };
