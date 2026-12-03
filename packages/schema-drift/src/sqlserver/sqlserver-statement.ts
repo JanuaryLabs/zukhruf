@@ -17,10 +17,20 @@ type Kind = Exclude<ObjectKind, 'virtual table' | 'trigger' | 'comment'>;
 export type DeclaredStatement =
   | {
       readonly statement: string;
-      readonly kind: Exclude<Kind, 'index'>;
+      readonly kind: Exclude<Kind, 'index' | 'table'>;
       readonly object: CatalogName;
       /** The qualified name of the report and the ledger: 'dbo.runs'. */
       readonly qualified: string;
+      readonly checksum: string;
+    }
+  | {
+      readonly statement: string;
+      readonly kind: 'table';
+      readonly object: CatalogName;
+      /** The qualified name of the report and the ledger: 'dbo.runs'. */
+      readonly qualified: string;
+      /** The names of the indexes that the CREATE TABLE makes with INDEX <name>. */
+      readonly indexes: readonly string[];
       readonly checksum: string;
     }
   | {
@@ -264,11 +274,16 @@ export function declared(statement: string): DeclaredStatement {
     };
   }
   const object = qualifiedName();
-  return {
-    statement,
-    kind,
-    object,
-    qualified: `${object.schema}.${object.name}`,
-    checksum: sum,
-  };
+  const qualified = `${object.schema}.${object.name}`;
+  if (kind === 'table') {
+    // An index of the table, INDEX and its name, is one the table makes.
+    const indexes: string[] = [];
+    for (; at < found.length; at += 1)
+      if (word() === 'INDEX') {
+        at += 1;
+        indexes.push(identifier());
+      }
+    return { statement, kind, object, qualified, indexes, checksum: sum };
+  }
+  return { statement, kind, object, qualified, checksum: sum };
 }

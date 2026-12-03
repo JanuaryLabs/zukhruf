@@ -111,7 +111,7 @@ A package calls `check` in its constructor or its `open`, and gives it the signa
 
 ## Apply a declaration
 
-`apply` makes the database store each object of the declaration as declared. It does nothing when the drift is `fits`. It does not drop an object that the declaration does not name.
+`apply` makes the database store each object of the declaration as declared. It drops each index on a declared table that the declaration does not name, with each `rows` option, as sqlpackage (`DropIndexesNotInSource`), Atlas and Prisma drop them. On SQLite it drops each such trigger too. A Postgres or SQL Server declaration cannot declare a trigger yet (#7060), so there `apply` keeps every trigger, and a rebuild makes the triggers of the table again. An index that the `CREATE TABLE` makes (a primary key, a unique constraint, an `INDEX` that a SQL Server `CREATE TABLE` names) is the table's own and stays. To keep an index of its own on a declared table, a host declares it in a declaration that composes the package's ([ADR 0002](./docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md)). An object on a table that the declaration does not name stays, and so does a view or a table that the declaration does not name. `apply` does nothing more when the drift is `fits`. `drift` and `check` do not report the indexes and triggers that `apply` drops.
 
 **SQLite** keeps the `apply` of sqlite-drift: with `rows: 'replace'`, one stale object replaces the whole declaration; with `rows: 'keep'`, each stale table is rebuilt from its declared text ([sqlite-drift ADR 0002](./docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md), [ADR 0003](./docs/adr/0003-keep-rows-rebuilds-a-table-and-keeps-its-references.md)).
 
@@ -119,12 +119,13 @@ A package calls `check` in its constructor or its `open`, and gives it the signa
 
 1. `apply` opens one transaction on the session. On SQL Server it runs `SET XACT_ABORT ON` and `BEGIN TRANSACTION`.
 2. It takes the lock of the package, which the transaction owns, and reads the ledger again inside the lock ([ADR 0014](./docs/adr/0014-apply-takes-a-lock-that-its-transaction-owns-and-reads-the-ledger-again-inside-it.md)).
-3. It makes the ledger table when it is missing, after the declared schemas.
-4. It makes each missing object from its statement.
-5. It replaces each stale view, function, procedure and index: it drops the object and makes it from its statement. These objects keep no rows. The views that read a stale view or call a stale function are dropped first and made again after ([ADR 0018](./docs/adr/0018-a-stale-function-is-replaced-with-the-views-that-call-it.md)).
-6. It replaces or rebuilds each stale table, as `rows` says (see below), and each stale sequence.
-7. On Postgres, it runs the `COMMENT` statement of each missing or stale object comment, and of each comment whose object it made.
-8. It writes the ledger row of each object and each object comment that it made, with the checksum of its statement. The rows commit with the objects, or neither does.
+3. It drops each index on a declared table that the declaration does not name. It keeps the triggers: a declaration cannot declare one yet (#7060).
+4. It makes the ledger table when it is missing, after the declared schemas.
+5. It makes each missing object from its statement.
+6. It replaces each stale view, function, procedure and index: it drops the object and makes it from its statement. These objects keep no rows. The views that read a stale view or call a stale function are dropped first and made again after ([ADR 0018](./docs/adr/0018-a-stale-function-is-replaced-with-the-views-that-call-it.md)).
+7. It replaces or rebuilds each stale table, as `rows` says (see below), and each stale sequence.
+8. On Postgres, it runs the `COMMENT` statement of each missing or stale object comment, and of each comment whose object it made.
+9. It writes the ledger row of each object and each object comment that it made, with the checksum of its statement. The rows commit with the objects, or neither does.
 
 A stale schema does not occur: a declared schema has only its name, so it is missing or it fits. `apply` never drops a schema, because a drop takes each object in it.
 
@@ -134,7 +135,7 @@ With `rows: 'replace'`, `apply` drops a stale table and makes it from its statem
 
 - A declared table that refers to the replaced table is replaced too, so no kept row refers to a row that is gone.
 - A view that depends on the table is dropped first, and made again after it: a declared view from its statement, any other view from its definition that `apply` read before the drop.
-- A declared index on the table is made from its statement. An index and a trigger that the declaration does not name are made again from their catalog definitions, as with `rows: 'keep'`.
+- A declared index on the table is made from its statement. An index that the declaration does not name was dropped before, and is not made again. The triggers of the table are made again from their catalog definitions, as with `rows: 'keep'`.
 - A foreign key of a table that the declaration does not name is made again after the table. When that table has a row that refers to a row that is gone, `apply` fails with the error of the database, and the transaction rolls back.
 - A stale sequence is dropped and made from its statement. It starts again.
 - A stale function is dropped after the views that call it, and the views that read those. On SQL Server, only the schema-bound ones are dropped. After the function, they are made again: a declared view from its statement, any other view from its definition; on SQL Server, the others get `sp_refreshview`. A default, a `CHECK`, a computed column, an index expression or a trigger that calls the function still makes `apply` fail with the error of the database ([ADR 0018](./docs/adr/0018-a-stale-function-is-replaced-with-the-views-that-call-it.md)).
@@ -143,13 +144,13 @@ With `rows: 'replace'`, `apply` drops a stale table and makes it from its statem
 
 With `rows: 'keep'`, `apply` rebuilds each stale table and keeps its rows. This is the table rebuild of DacFx ([its publish script](https://learn.microsoft.com/en-us/sql/tools/sqlpackage/sqlpackage-publish)), with the old table renamed away first, as SQLite rebuilds a table ([sqlite-drift ADR 0003](./docs/adr/0003-keep-rows-rebuilds-a-table-and-keeps-its-references.md)):
 
-1. It reads, from the catalog of the target, the views that depend on the table, the foreign keys that refer to it, and the indexes and triggers on it that the declaration does not name.
+1. It reads, from the catalog of the target, the views that depend on the table, the foreign keys that refer to it, and the triggers on it.
 2. It drops those views and foreign keys.
 3. It renames the stored table to a temporary name, and renames its constraints, its indexes and its owned sequences away too. The declared names are then free.
 4. It makes the table from its statement, under its declared name. Each name that the database gives (`<table>_pkey`, `<table>_<column>_seq`) is the name that a new database gives.
 5. It copies the columns that both tables have, read from the catalog of the target, by name, in the order of the primary key. It writes the stored values of an identity column: `OVERRIDING SYSTEM VALUE` on Postgres, `SET IDENTITY_INSERT … ON` on SQL Server. It does not copy a column that the database computes (generated, computed, `rowversion`).
 6. On Postgres, it sets the sequence of each identity or `serial` column to the largest copied value (`setval`). SQL Server moves the identity on its own when it inserts a larger value.
-7. It drops the old table, and makes again the indexes and triggers of step 1 from their catalog definitions.
+7. It drops the old table, makes each declared index on the table from its statement, and makes again the triggers of step 1 from their catalog definitions. An index that the declaration does not name was dropped before the rebuild, and is not made again.
 8. It makes again the foreign keys and the views of step 1: a declared view from its statement, any other view from its definition. On SQL Server, it runs `sp_refreshview` on each view that is not schema-bound and that refers to the table.
 
 A stale sequence keeps its last value: `apply` reads it, makes the sequence from its statement, and sets the value again.
@@ -427,7 +428,6 @@ Apply the declaration.
 
 - `apply` renames the old table away with `sp_rename`, and renames away each of its constraints (primary key, unique, default, check, foreign key), also those that SQL Server named. A constraint name is unique in its schema; an index name is unique only in its table, so the indexes of the old table keep their names.
 - SQL Server refuses to rename or drop a table that a schema-bound view reads (errors 15336, 3729). `apply` drops the schema-bound views that read the table, and makes them again after it: a declared view from its statement, any other view from `sys.sql_modules`, with the `ANSI_NULLS` and `QUOTED_IDENTIFIER` that it was made under. A view that is not schema-bound stays, and `apply` runs `sp_refreshview` on it, so a `SELECT *` view sees the declared columns.
-- It makes again the clustered and nonclustered indexes that the declaration does not name, with `UNIQUE`, `DESC`, `INCLUDE` and the filter, from `sys.indexes` and `sys.index_columns`. Their options (fill factor, compression, partitions) are not made again. A columnstore, XML or spatial index is not made again.
 - It makes again the triggers of the table from `sys.sql_modules`, and the foreign keys of other tables `WITH CHECK`, with their `ON DELETE` and `ON UPDATE`. A trigger or a foreign key that was disabled is disabled again.
 - It copies with `SET IDENTITY_INSERT … ON` when the declared table has an identity column that both tables have. It does not copy a computed column, a `rowversion` column or a column of a temporal period.
 - A stale sequence with `rows: 'keep'` restarts at its `last_used_value` plus the increment of the declared sequence. A sequence that never gave a value starts at the `START WITH` of its statement.
@@ -496,11 +496,11 @@ Apply the declaration.
 
 ### Apply on SQLite
 
-- `apply(database, { rows })` does nothing when the drift is `fits`.
+- `apply(database, { rows })` drops each index and trigger on a declared table that the declaration does not name, with each `rows` option. An index of a `PRIMARY KEY` or a `UNIQUE` (`sqlite_autoindex_*`, origin `pk` or `u` in `pragma_index_list`) is the table's own and stays. Then it does nothing more when the drift is `fits`.
 - When no stored object is stale, `apply` makes each missing object, and the other objects keep their rows.
 - With `rows: 'replace'`, when one stored object is stale, `apply` replaces every object of the declaration, and their rows are gone. [ADR 0002](./docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md) tells why.
 - With `rows: 'keep'`, `apply` rebuilds each stale table and keeps its rows. See [Keep the rows on SQLite](#keep-the-rows-on-sqlite).
-- `apply` does not drop an object that the declaration does not name.
+- `apply` does not drop a table or a view that the declaration does not name, nor an index or a trigger on such a table.
 - A trigger can read a table that is not its own table. SQLite does not examine the body of a trigger at `CREATE`, so a change to one table can break a trigger on another table. Before the change, `apply` records which tables with triggers compile a `DELETE`, an `INSERT` and an `UPDATE`. It finds these tables in `sqlite_schema`, also the tables that the declaration does not name. After the change, it compiles these statements again, and runs no row. When a table compiled them before and does not compile them now, `apply` fails with the error of SQLite. This check is the same with `rows: 'replace'` and `rows: 'keep'`. A trigger that did not compile before does not make `apply` fail.
 - In a transaction of the caller, `apply` works in a savepoint, and a rollback of the caller removes its changes. With no transaction, `apply` writes in its own `BEGIN IMMEDIATE` transaction. [`@zukhruf/sqlite-transaction`](../sqlite/transaction) does this work, so when SQLite ends the transaction itself, `apply` throws the original error.
 
@@ -511,7 +511,7 @@ With `rows: 'keep'`, `apply` keeps the rows of each stale table. It replaces a s
 1. It renames the stored table to a temporary name, with `PRAGMA legacy_alter_table` on. Thus the references of other tables, views and triggers stay on the name of the table.
 2. It makes the table from its declared text, so SQLite stores the declared text.
 3. It copies the columns that both tables have, by name. SQLite takes names that are different only in ASCII case as one name. When both tables have a rowid, it also copies the rowid of each row. A copied `INTEGER PRIMARY KEY` column keeps its own values. When the declared table has `AUTOINCREMENT`, it keeps the largest id that the old table gave, so the id of a deleted row is not given again.
-4. It drops the old table, and makes again the indexes and triggers on the table that the declaration does not name.
+4. It drops the old table. The declared indexes and triggers on the table are made when `apply` makes the missing objects; the others were dropped before the rebuild.
 5. It runs `PRAGMA foreign_key_check`. When a kept row breaks a foreign key, `apply` fails.
 6. After it makes the missing objects, it compiles a `DELETE`, an `INSERT` and an `UPDATE` of each rebuilt table, and runs no row. SQLite does not examine the body of a trigger at `CREATE`. It examines the body when it compiles a statement that fires the trigger. When a trigger on the table names a dropped column, `apply` fails with the error of SQLite. The check of the triggers on other tables comes after this step. See [Apply on SQLite](#apply-on-sqlite).
 7. It compiles each view. Before the rebuilds, it records which views compile. When a view compiled before and does not compile now, `apply` fails. A view that did not compile before does not make `apply` fail.
@@ -673,7 +673,7 @@ The key is `(kind, name)`. The table lives in the schema that `ledgerSchema` nam
 - **It does not change an object in place.** It does no `ALTER` for each difference, as Atlas, pg-schema-diff, EF Core and Prisma do. A diff needs a dev database or a reader of the catalog that knows every clause of every engine ([ADR 0009](./docs/adr/0009-postgres-and-sql-server-compare-a-checksum-of-each-declared-statement-with-a-ledger-row-and-need-no-dev-database.md)).
 - **It does not change objects online.** It runs in one transaction, so it does no `CREATE INDEX CONCURRENTLY` and no online rebuild. A rebuild locks the table until the commit.
 - **It does not see a hand edit on Postgres or SQL Server.** It sees only the checksum of the statement that it applied.
-- **It does not drop an object that the declaration does not name.** A removed statement leaves its object and its ledger row. Drop them with your own SQL.
+- **It does not drop an object that the declaration no longer names, except an index on a declared table (and on SQLite a trigger on one).** A removed statement of a table, a view, a function, a procedure or a sequence leaves its object and its ledger row. Drop them with your own SQL.
 - **It does not keep grants, policies, or comments that it does not declare.** The host grants again after `apply`. On Postgres, the declaration describes its own objects ([ADR 0017](./docs/adr/0017-a-postgres-declaration-describes-its-objects-with-comment-statements-each-with-a-ledger-row-of-its-own.md)).
 - **It does not support MySQL or MariaDB yet.**
 
