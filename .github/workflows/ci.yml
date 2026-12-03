@@ -258,6 +258,13 @@ jobs:
       - name: Wait for the disk, Zig and OpenTofu
         wait-all:
 
+      # A test run leaves the tree as git had it: a file that a test writes and
+      # git does not ignore is an input of its project, so it changes the next
+      # cache key of the project, and no run of it hits the cache (nx ADR 0023,
+      # #7101). The list before the run keeps out what the setup steps wrote.
+      - name: List the files that git sees before the tests
+        run: git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-before"
+
       # The plan job reads this profile in the next runs: keep the artifact
       # name test-<machine>.
       - name: Test this machine's projects
@@ -266,6 +273,14 @@ jobs:
           PROJECTS: ${{ matrix.projects }}
           SHARD: ${{ matrix.shard }}
           NX_PROFILE: .nx/nx-profile.json
+
+      - name: Check that the tests left the tree as git had it
+        run: |
+          git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-after"
+          if ! diff "$RUNNER_TEMP/tree-before" "$RUNNER_TEMP/tree-after"; then
+            echo "::error::The tests wrote or changed the files above, which git does not ignore, so each run changes the cache key of their project (#7101)."
+            exit 1
+          fi
 
       - name: Keep the task profile and test results
         if: always()
@@ -319,10 +334,22 @@ jobs:
       - name: Wait for Zig
         wait: zig
 
+      # As in the test job: a run leaves the tree as git had it (#7101).
+      - name: List the files that git sees before the run
+        run: git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-before"
+
       - name: Lint, type check, test and build what changed
         run: npx nx affected -t lint typecheck test test-network build --exclude='*,!tag:platform:darwin'
         env:
           NX_PROFILE: .nx/nx-profile.json
+
+      - name: Check that the run left the tree as git had it
+        run: |
+          git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-after"
+          if ! diff "$RUNNER_TEMP/tree-before" "$RUNNER_TEMP/tree-after"; then
+            echo "::error::The run wrote or changed the files above, which git does not ignore, so each run changes the cache key of their project (#7101)."
+            exit 1
+          fi
 
       - name: Keep the task profile and test results
         if: always()
