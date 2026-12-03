@@ -155,9 +155,9 @@ export class SqlServerDeclaration {
   /**
    * name owns each object of the declaration in the ledger: the package
    * gives it, '<npm package>/<declaration>', the same on every host. apply
-   * refuses an object that another name owns, and drops each object that its
-   * name owns and no longer names (ADR 0002). ledgerSchema is the schema of
-   * the ledger table. Default: 'dbo'.
+   * refuses an object other than a schema that another name owns, and drops
+   * each object that its name owns and no longer names (ADR 0002).
+   * ledgerSchema is the schema of the ledger table. Default: 'dbo'.
    */
   constructor(
     statements: readonly string[],
