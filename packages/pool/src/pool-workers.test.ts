@@ -79,6 +79,56 @@ function onStatfs<T>(statfs: Statfs, scope: () => T): T {
   return mounts.run(statfs, scope);
 }
 
+const queueMethods = [
+  'send',
+  'getQueues',
+  'findJobs',
+  'cancel',
+  'getQueueStats',
+  'fetch',
+  'stop',
+] as const;
+
+type QueueMethod = (typeof queueMethods)[number];
+
+// The methods of the store's queue that tests fake, as the store answers
+// them. A fake that reaches the store calls one of these, since the prototype
+// leads back to the replacement.
+const realQueue = {
+  send: SqliteJobQueueThread.prototype.send,
+  getQueues: SqliteJobQueueThread.prototype.getQueues,
+  findJobs: SqliteJobQueueThread.prototype.findJobs,
+  cancel: SqliteJobQueueThread.prototype.cancel,
+  getQueueStats: SqliteJobQueueThread.prototype.getQueueStats,
+  fetch: SqliteJobQueueThread.prototype.fetch,
+  stop: SqliteJobQueueThread.prototype.stop,
+} satisfies Record<QueueMethod, unknown>;
+
+type QueueFakes = Partial<
+  Record<
+    QueueMethod,
+    (this: SqliteJobQueueThread, ...args: never[]) => Promise<unknown>
+  >
+>;
+
+// As statfs: each method of realQueue is replaced once, for the whole
+// process, by one that calls the fake of the onQueue scope it runs in, or the
+// real method outside any.
+const queueFakes = new AsyncLocalStorage<QueueFakes>();
+for (const method of queueMethods) {
+  const real = realQueue[method];
+  Object.assign(SqliteJobQueueThread.prototype, {
+    [method](this: SqliteJobQueueThread, ...args: unknown[]): unknown {
+      return Reflect.apply(queueFakes.getStore()?.[method] ?? real, this, args);
+    },
+  });
+}
+
+/** Runs `scope` with `fakes`: they answer the calls of the store's queue that `scope` makes, and each callback and promise started in it. */
+function onQueue<T>(fakes: QueueFakes, scope: () => T): T {
+  return queueFakes.run(fakes, scope);
+}
+
 // The queue of the kind that each host builds: "echo", revision 1.
 const queue = 'echo.r1';
 
@@ -4242,44 +4292,17 @@ describe(
     });
 
     test('a job that a Pool starts while the owner reads the store starts on a free worker, on a clock that stands still', async (t) => {
-      await using folder = await new TemporaryFiles().directory('pool-');
-      const store = join(folder.path, 'store.sqlite');
-      const clock = attachable(createClock(Date.now()));
-      const held = new Latch();
-      const ran: string[] = [];
-      class Holding extends EchoWorker {
-        override async run(text: string): Promise<string> {
-          ran.push(text);
-          if (text === 'a') await held.wait();
-          return super.run(text);
-        }
-      }
-      await using owner = lendingOn(clock, store, {
-        size: new Fixed(2),
-        startup: new Parallel(),
-        eviction: new NoEviction(),
-        create: () => {
-          const worker = new Holding();
-          worker.release();
-          return worker;
-        },
-      });
-      await using pool = new Pool({ kind: echo(), store, clock });
-      await owner.ready();
       // The owner's first fetch that finds a job gives it back only when the
       // test lets it, as a store on a slow disk does.
       const reading = new Latch();
       const answer = new Latch();
       let holding = true;
-      const fetch = SqliteJobQueueThread.prototype.fetch;
-      t.mock.method(
-        SqliteJobQueueThread.prototype,
-        'fetch',
-        async function (
+      const fakes: QueueFakes = {
+        async fetch(
           this: SqliteJobQueueThread,
           ...args: Parameters<SqliteJobQueueThread['fetch']>
         ) {
-          const jobs = await fetch.apply(this, args);
+          const jobs = await realQueue.fetch.apply(this, args);
           if (holding && jobs.length > 0) {
             holding = false;
             reading.open();
@@ -4287,24 +4310,52 @@ describe(
           }
           return jobs;
         },
-      );
-      try {
-        await pool.start('a');
-        await untilAborted(reading.wait(), t.signal);
-
-        // The news of b reaches the owner while its fetch of a is out.
-        await pool.start('b');
-        await setTimeout(100);
-        answer.open();
-
-        await waitFor(() => assert.deepEqual(ran, ['a', 'b']), {
-          signal: t.signal,
-          interval: 10,
+      };
+      // The owner's fetch loop starts in the scope, so its fetches reach the
+      // fake.
+      await onQueue(fakes, async () => {
+        await using folder = await new TemporaryFiles().directory('pool-');
+        const store = join(folder.path, 'store.sqlite');
+        const clock = attachable(createClock(Date.now()));
+        const held = new Latch();
+        const ran: string[] = [];
+        class Holding extends EchoWorker {
+          override async run(text: string): Promise<string> {
+            ran.push(text);
+            if (text === 'a') await held.wait();
+            return super.run(text);
+          }
+        }
+        await using owner = lendingOn(clock, store, {
+          size: new Fixed(2),
+          startup: new Parallel(),
+          eviction: new NoEviction(),
+          create: () => {
+            const worker = new Holding();
+            worker.release();
+            return worker;
+          },
         });
-      } finally {
-        answer.open();
-        held.open();
-      }
+        await using pool = new Pool({ kind: echo(), store, clock });
+        await owner.ready();
+        try {
+          await pool.start('a');
+          await untilAborted(reading.wait(), t.signal);
+
+          // The news of b reaches the owner while its fetch of a is out.
+          await pool.start('b');
+          await setTimeout(100);
+          answer.open();
+
+          await waitFor(() => assert.deepEqual(ran, ['a', 'b']), {
+            signal: t.signal,
+            interval: 10,
+          });
+        } finally {
+          answer.open();
+          held.open();
+        }
+      });
     });
 
     test('a result that reads its job before the output still gets the output told during its read, on a clock that stands still', async (t) => {
@@ -4341,15 +4392,12 @@ describe(
       const reading = new Latch();
       const answer = new Latch();
       let holding = true;
-      const findJobs = SqliteJobQueueThread.prototype.findJobs;
-      t.mock.method(
-        SqliteJobQueueThread.prototype,
-        'findJobs',
-        async function (
+      const fakes: QueueFakes = {
+        async findJobs(
           this: SqliteJobQueueThread,
           ...args: Parameters<SqliteJobQueueThread['findJobs']>
         ) {
-          const jobs = await findJobs.apply(this, args);
+          const jobs = await realQueue.findJobs.apply(this, args);
           if (holding && args[1]?.id === started.id) {
             holding = false;
             reading.open();
@@ -4357,9 +4405,9 @@ describe(
           }
           return jobs;
         },
-      );
+      };
       try {
-        const output = started.result();
+        const output = onQueue(fakes, () => started.result());
         await untilAborted(reading.wait(), t.signal);
 
         // The output is told while the result's read of the running job is
@@ -4476,10 +4524,6 @@ describe('A Pool host while another connection holds the write lock of the store
 });
 
 // A disposal that comes while the store has not answered a call of the Pool.
-// Each test mocks a method of SqliteJobQueueThread.prototype, which every
-// test of the process shares, and a test that ends restores the method that
-// it found: these tests run one at a time, so none restores the mock of
-// another.
 describe('Pool disposed while the store has not answered', () => {
   test('disposing a Pool while the store has not answered the sends of its runs cancels their jobs, and the runs end with DisposedError', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
@@ -4492,15 +4536,12 @@ describe('Pool disposed while the store has not answered', () => {
     let held = 0;
     const sent = new Latch();
     const answer = new Latch();
-    const send = SqliteJobQueueThread.prototype.send;
-    t.mock.method(
-      SqliteJobQueueThread.prototype,
-      'send',
-      async function (
+    const fakes: QueueFakes = {
+      async send(
         this: SqliteJobQueueThread,
         ...args: Parameters<SqliteJobQueueThread['send']>
       ) {
-        const id = await send.apply(this, args);
+        const id = await realQueue.send.apply(this, args);
         const [, data] = args;
         if (
           typeof data === 'object' &&
@@ -4513,22 +4554,24 @@ describe('Pool disposed while the store has not answered', () => {
         }
         return id;
       },
-    );
+    };
     try {
-      const ended = Promise.all(
-        inputs.map((input) => assert.rejects(pool.run(input), DisposedError)),
-      );
-      await untilAborted(sent.wait(), t.signal);
+      await onQueue(fakes, async () => {
+        const ended = Promise.all(
+          inputs.map((input) => assert.rejects(pool.run(input), DisposedError)),
+        );
+        await untilAborted(sent.wait(), t.signal);
 
-      const disposed = pool[Symbol.asyncDispose]();
-      answer.open();
-      await disposed;
+        const disposed = pool[Symbol.asyncDispose]();
+        answer.open();
+        await disposed;
 
-      await ended;
-      assert.deepEqual(
-        (await sending.jobs.findJobs(queue)).map(({ state }) => state),
-        ['cancelled', 'cancelled'],
-      );
+        await ended;
+        assert.deepEqual(
+          (await sending.jobs.findJobs(queue)).map(({ state }) => state),
+          ['cancelled', 'cancelled'],
+        );
+      });
     } finally {
       answer.open();
       await pool[Symbol.asyncDispose]();
@@ -4546,11 +4589,8 @@ describe('Pool disposed while the store has not answered', () => {
     // failing disk does.
     const sent = new Latch();
     const answer = new Latch();
-    const send = SqliteJobQueueThread.prototype.send;
-    t.mock.method(
-      SqliteJobQueueThread.prototype,
-      'send',
-      async function (
+    const fakes: QueueFakes = {
+      async send(
         this: SqliteJobQueueThread,
         ...args: Parameters<SqliteJobQueueThread['send']>
       ) {
@@ -4565,19 +4605,21 @@ describe('Pool disposed while the store has not answered', () => {
           await answer.wait();
           throw failure;
         }
-        return send.apply(this, args);
+        return realQueue.send.apply(this, args);
       },
-    );
+    };
     try {
-      const ended = assert.rejects(pool.run(input), failure);
-      await untilAborted(sent.wait(), t.signal);
+      await onQueue(fakes, async () => {
+        const ended = assert.rejects(pool.run(input), failure);
+        await untilAborted(sent.wait(), t.signal);
 
-      const disposed = pool[Symbol.asyncDispose]();
-      answer.open();
-      await disposed;
+        const disposed = pool[Symbol.asyncDispose]();
+        answer.open();
+        await disposed;
 
-      await ended;
-      assert.deepEqual(await sending.jobs.findJobs(queue), []);
+        await ended;
+        assert.deepEqual(await sending.jobs.findJobs(queue), []);
+      });
     } finally {
       answer.open();
       await pool[Symbol.asyncDispose]();
@@ -4590,23 +4632,25 @@ describe('Pool disposed while the store has not answered', () => {
     const pool = new Pool({ kind: echo(), store, clock: globalThis });
     await using sending = await sender(store);
     const input = randomUUID();
-    const { held, answer } = holdAnswers(t, 'send', ([, data]) =>
+    const { held, answer, fakes } = holdAnswers('send', ([, data]) =>
       isDeepStrictEqual(data, { input }),
     );
     try {
-      const ended = assert.rejects(pool.start(input), DisposedError);
-      await untilAborted(held.wait(), t.signal);
+      await onQueue(fakes, async () => {
+        const ended = assert.rejects(pool.start(input), DisposedError);
+        await untilAborted(held.wait(), t.signal);
 
-      const disposed = pool[Symbol.asyncDispose]();
-      answer.open();
-      await disposed;
+        const disposed = pool[Symbol.asyncDispose]();
+        answer.open();
+        await disposed;
 
-      await ended;
-      assert.deepEqual(
-        (await sending.jobs.findJobs(queue)).map(({ state }) => state),
-        ['created'],
-      );
-      await assert.rejects(pool.start('late'), DisposedError);
+        await ended;
+        assert.deepEqual(
+          (await sending.jobs.findJobs(queue)).map(({ state }) => state),
+          ['created'],
+        );
+        await assert.rejects(pool.start('late'), DisposedError);
+      });
     } finally {
       answer.open();
       await pool[Symbol.asyncDispose]();
@@ -4625,26 +4669,29 @@ describe('Pool disposed while the store has not answered', () => {
     const input = { id: randomUUID() };
     const first = await pool.start(input);
     // The second send meets the job of the key.
-    const { held, answer, stopped } = holdAnswers(t, 'send', ([, data]) =>
+    const { held, answer, stopped, fakes } = holdAnswers('send', ([, data]) =>
       isDeepStrictEqual(data, { input }),
     );
     try {
-      const ended = assert.rejects(pool.start(input), DisposedError);
-      await untilAborted(held.wait(), t.signal);
+      await onQueue(fakes, async () => {
+        const ended = assert.rejects(pool.start(input), DisposedError);
+        await untilAborted(held.wait(), t.signal);
 
-      const disposed = pool[Symbol.asyncDispose]();
-      assert.equal(await storeAfter(stopped, t.signal), 'open');
-      answer.open();
-      await disposed;
+        const disposed = pool[Symbol.asyncDispose]();
+        assert.equal(await storeAfter(stopped, t.signal), 'open');
+        answer.open();
+        await disposed;
+        await untilAborted(stopped.wait(), t.signal);
 
-      await ended;
-      assert.deepEqual(
-        (await sending.jobs.findJobs(queue)).map(({ id, state }) => ({
-          id,
-          state,
-        })),
-        [{ id: first.id, state: 'created' }],
-      );
+        await ended;
+        assert.deepEqual(
+          (await sending.jobs.findJobs(queue)).map(({ id, state }) => ({
+            id,
+            state,
+          })),
+          [{ id: first.id, state: 'created' }],
+        );
+      });
     } finally {
       answer.open();
       await pool[Symbol.asyncDispose]();
@@ -4664,8 +4711,7 @@ describe('Pool disposed while the store has not answered', () => {
     const pool = new Pool({ kind, store, clock: globalThis });
     await using sending = await sender(store);
     // The read of the revisions of the kind.
-    const { held, answer } = holdAnswers(
-      t,
+    const { held, answer, fakes } = holdAnswers(
       'getQueues',
       ([, options]) =>
         typeof options === 'object' &&
@@ -4674,15 +4720,17 @@ describe('Pool disposed while the store has not answered', () => {
         String(options.after).startsWith(`${kind.name}.`),
     );
     try {
-      const ended = assert.rejects(pool.start('late'), DisposedError);
-      await untilAborted(held.wait(), t.signal);
+      await onQueue(fakes, async () => {
+        const ended = assert.rejects(pool.start('late'), DisposedError);
+        await untilAborted(held.wait(), t.signal);
 
-      const disposed = pool[Symbol.asyncDispose]();
-      answer.open();
-      await disposed;
+        const disposed = pool[Symbol.asyncDispose]();
+        answer.open();
+        await disposed;
 
-      await ended;
-      assert.deepEqual(await sending.jobs.findJobs(kind.queue), []);
+        await ended;
+        assert.deepEqual(await sending.jobs.findJobs(kind.queue), []);
+      });
     } finally {
       answer.open();
       await pool[Symbol.asyncDispose]();
@@ -4706,8 +4754,7 @@ describe('Pool disposed while the store has not answered', () => {
     await owner.ready();
     const handle = await pool.start('done');
     assert.equal(await handle.result(), 'done');
-    const { held, answer, stopped } = holdAnswers(
-      t,
+    const { held, answer, stopped, fakes } = holdAnswers(
       'findJobs',
       ([, options]) =>
         typeof options === 'object' &&
@@ -4716,16 +4763,19 @@ describe('Pool disposed while the store has not answered', () => {
         options.id === handle.id,
     );
     try {
-      const ended = assert.rejects(handle.result(), DisposedError);
-      await untilAborted(held.wait(), t.signal);
+      await onQueue(fakes, async () => {
+        const ended = assert.rejects(handle.result(), DisposedError);
+        await untilAborted(held.wait(), t.signal);
 
-      const disposed = pool[Symbol.asyncDispose]();
-      assert.equal(await storeAfter(stopped, t.signal), 'open');
-      answer.open();
-      await disposed;
+        const disposed = pool[Symbol.asyncDispose]();
+        assert.equal(await storeAfter(stopped, t.signal), 'open');
+        answer.open();
+        await disposed;
+        await untilAborted(stopped.wait(), t.signal);
 
-      await ended;
-      await assert.rejects(handle.result(), DisposedError);
+        await ended;
+        await assert.rejects(handle.result(), DisposedError);
+      });
     } finally {
       answer.open();
       await pool[Symbol.asyncDispose]();
@@ -4737,22 +4787,24 @@ describe('Pool disposed while the store has not answered', () => {
     const store = join(folder.path, 'store.sqlite');
     const pool = new Pool({ kind: echo(), store, clock: globalThis });
     const handle = await pool.start('cancelled');
-    const { held, answer, stopped } = holdAnswers(
-      t,
+    const { held, answer, stopped, fakes } = holdAnswers(
       'cancel',
       ([, id]) => id === handle.id,
     );
     try {
-      const ended = assert.rejects(handle.cancel(), DisposedError);
-      await untilAborted(held.wait(), t.signal);
+      await onQueue(fakes, async () => {
+        const ended = assert.rejects(handle.cancel(), DisposedError);
+        await untilAborted(held.wait(), t.signal);
 
-      const disposed = pool[Symbol.asyncDispose]();
-      assert.equal(await storeAfter(stopped, t.signal), 'open');
-      answer.open();
-      await disposed;
+        const disposed = pool[Symbol.asyncDispose]();
+        assert.equal(await storeAfter(stopped, t.signal), 'open');
+        answer.open();
+        await disposed;
+        await untilAborted(stopped.wait(), t.signal);
 
-      await ended;
-      await assert.rejects(handle.cancel(), DisposedError);
+        await ended;
+        await assert.rejects(handle.cancel(), DisposedError);
+      });
     } finally {
       answer.open();
       await pool[Symbol.asyncDispose]();
@@ -4763,22 +4815,24 @@ describe('Pool disposed while the store has not answered', () => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     const pool = new Pool({ kind: echo(), store, clock: globalThis });
-    const { held, answer, stopped } = holdAnswers(
-      t,
+    const { held, answer, stopped, fakes } = holdAnswers(
       'getQueueStats',
       ([name]) => name === queue,
     );
     try {
-      const ended = assert.rejects(pool.stats(), DisposedError);
-      await untilAborted(held.wait(), t.signal);
+      await onQueue(fakes, async () => {
+        const ended = assert.rejects(pool.stats(), DisposedError);
+        await untilAborted(held.wait(), t.signal);
 
-      const disposed = pool[Symbol.asyncDispose]();
-      assert.equal(await storeAfter(stopped, t.signal), 'open');
-      answer.open();
-      await disposed;
+        const disposed = pool[Symbol.asyncDispose]();
+        assert.equal(await storeAfter(stopped, t.signal), 'open');
+        answer.open();
+        await disposed;
+        await untilAborted(stopped.wait(), t.signal);
 
-      await ended;
-      await assert.rejects(pool.stats(), DisposedError);
+        await ended;
+        await assert.rejects(pool.stats(), DisposedError);
+      });
     } finally {
       answer.open();
       await pool[Symbol.asyncDispose]();
@@ -4788,13 +4842,12 @@ describe('Pool disposed while the store has not answered', () => {
 
 /**
  * Holds each answer of the store's queue to a call of `method` that `holds`
- * picks: the call runs in the store, and its answer comes back only once
- * `answer` opens, as from a store on a slow disk. `held` opens at the first
- * held answer, and `stopped` at the stop of a queue whose answer it held,
- * which is the close of the pool's store.
+ * picks, in the onQueue scope of `fakes`: the call runs in the store, and its
+ * answer comes back only once `answer` opens, as from a store on a slow disk.
+ * `held` opens at the first held answer, and `stopped` at the stop of a queue
+ * whose answer it held, which is the close of the pool's store.
  */
 function holdAnswers(
-  t: TestContext,
   method: 'send' | 'getQueues' | 'findJobs' | 'cancel' | 'getQueueStats',
   holds: (args: unknown[]) => boolean,
 ) {
@@ -4802,33 +4855,29 @@ function holdAnswers(
   const answer = new Latch();
   const stopped = new Latch();
   const queues = new WeakSet<SqliteJobQueueThread>();
-  const call = SqliteJobQueueThread.prototype[method];
-  t.mock.method(
-    SqliteJobQueueThread.prototype,
-    method,
-    async function (this: SqliteJobQueueThread, ...args: unknown[]) {
-      const answered: unknown = await Reflect.apply(call, this, args);
-      if (holds(args)) {
-        queues.add(this);
-        held.open();
-        await answer.wait();
-      }
-      return answered;
-    },
-  );
-  const stop = SqliteJobQueueThread.prototype.stop;
-  t.mock.method(
-    SqliteJobQueueThread.prototype,
-    'stop',
-    async function (
+  const call = realQueue[method];
+  const fakes: QueueFakes = {
+    async stop(
       this: SqliteJobQueueThread,
       ...args: Parameters<SqliteJobQueueThread['stop']>
     ) {
-      await stop.apply(this, args);
+      await realQueue.stop.apply(this, args);
       if (queues.has(this)) stopped.open();
     },
-  );
-  return { held, answer, stopped };
+  };
+  fakes[method] = async function (
+    this: SqliteJobQueueThread,
+    ...args: unknown[]
+  ) {
+    const answered: unknown = await Reflect.apply(call, this, args);
+    if (holds(args)) {
+      queues.add(this);
+      held.open();
+      await answer.wait();
+    }
+    return answered;
+  };
+  return { held, answer, stopped, fakes };
 }
 
 /** Whether the store of a held answer stopped within 500 ms. */
