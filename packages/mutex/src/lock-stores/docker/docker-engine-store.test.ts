@@ -1128,7 +1128,7 @@ const killedHolderSource = (statePath: string) => `
 	import { subject as store } from ${JSON.stringify(new URL('../../testing/subjects/docker-engine.ts', import.meta.url).href)};
 	test('holds a key until its process is killed', async () => {
 		const fixture = await store.fixture(process.env);
-		await new Mutex(store.open(fixture.location).store).acquire('report:daily', async () => {
+		await new Mutex((await store.open(fixture.location)).store).acquire('report:daily', async () => {
 			writeFileSync(${JSON.stringify(statePath)}, fixture.location);
 			process.kill(process.pid, 'SIGKILL');
 		});
