@@ -1,5 +1,7 @@
 # Postgres and SQL Server compare a checksum of each declared statement with a ledger row, and need no dev database
 
+Amended on 2026-12-03 (#7010): on Postgres, `apply` does not try the ledger inside its transaction. It asks the catalog whether the ledger table exists (`to_regclass` of its qualified name) and reads with the ledger or without it. A session may end its transaction on any failed query, also one that the work catches in a savepoint: the `fromPglite` adapter of pg-boss rolls the transaction back before it rethrows, and `sql.begin` of postgres.js rethrows the error at the end of the transaction. `drift` and `check` run outside a transaction, so they still try the ledger and catch only `42P01`, as point 3 decides.
+
 > **Design accepted 2026-12-01.** Built on Postgres and SQL Server.
 
 Status: Accepted 2026-12-01 (backlog #2625).
