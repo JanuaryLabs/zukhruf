@@ -88,12 +88,20 @@ const LEDGER_TYPES = `CASE l.kind ${Object.entries(TYPES)
   .map(([kind, types]) => `WHEN N'${kind}' THEN N'${types}'`)
   .join(' ')} ELSE N'' END`;
 
-// The ledger rows that the declaration owns (@owner) and does not name
-// (@named), each with its object in the catalog.
+// The declared objects as rows of (kind, name), from @named.
+const NAMED = `SELECT 1 FROM OPENJSON(@named) WITH (kind nvarchar(20) '$[0]', name nvarchar(400) '$[1]') AS d WHERE d.kind = l.kind AND d.name = l.name`;
+
+// One batch for the ledger rows of the declaration (@owner): it deletes the
+// rows that the declaration owns and does not name, and gives each with its
+// object in the catalog; and it claims the rows of its objects that an older
+// version wrote, with no owner, though nothing drifted.
 const REMOVED = (
   ledger: string,
-) => `SELECT l.kind, l.name, x.[schema], x.object, x.[table]
-FROM ${ledger} AS l
+) => `DECLARE @deleted TABLE (kind nvarchar(20) NOT NULL, name nvarchar(400) NOT NULL);
+DELETE l OUTPUT deleted.kind, deleted.name INTO @deleted FROM ${ledger} AS l WHERE l.owner = @owner AND NOT EXISTS (${NAMED});
+UPDATE l SET owner = @owner FROM ${ledger} AS l WHERE l.owner IS NULL AND EXISTS (${NAMED});
+SELECT l.kind, l.name, x.[schema], x.object, x.[table]
+FROM @deleted AS l
 OUTER APPLY (SELECT TOP (1) c.[schema], c.object, c.[table] FROM (
   SELECT s.name AS [schema], o.name AS object, CAST(NULL AS sysname) AS [table]
   FROM sys.objects AS o JOIN sys.schemas AS s ON s.schema_id = o.schema_id
@@ -103,7 +111,6 @@ OUTER APPLY (SELECT TOP (1) c.[schema], c.object, c.[table] FROM (
   FROM sys.indexes AS i JOIN sys.objects AS o ON o.object_id = i.object_id JOIN sys.schemas AS s ON s.schema_id = o.schema_id
   WHERE l.kind = N'index' AND s.name + N'.' + o.name + N'.' + i.name = l.name
 ) AS c) AS x
-WHERE l.owner = @owner AND NOT EXISTS (SELECT 1 FROM OPENJSON(@named) WITH (kind nvarchar(20) '$[0]', name nvarchar(400) '$[1]') AS d WHERE d.kind = l.kind AND d.name = l.name)
 ORDER BY l.kind, l.name`;
 
 function quote(identifier: string): string {
@@ -263,8 +270,7 @@ SELECT CASE WHEN OBJECT_ID(@ledger, N'U') IS NULL THEN 0 ELSE 1 END AS ledger, C
       const named = JSON.stringify(
         this.#statements.map(({ kind, qualified }) => [kind, qualified]),
       );
-      let others = new Set<string>();
-      if (ledger) {
+      if (ledger)
         // Each object that the name owns and the declaration no longer names
         // goes, with its ledger row (ADR 0002).
         await application.remove(
@@ -283,39 +289,20 @@ SELECT CASE WHEN OBJECT_ID(@ledger, N'U') IS NULL THEN 0 ELSE 1 END AS ledger, C
             table: row.table === null ? null : String(row.table),
           })),
         );
-        await application.query(
-          `DELETE l FROM ${this.#ledger} AS l WHERE l.owner = @owner AND NOT EXISTS (SELECT 1 FROM OPENJSON(@named) WITH (kind nvarchar(20) '$[0]', name nvarchar(400) '$[1]') AS d WHERE d.kind = l.kind AND d.name = l.name)`,
-          { owner: this.#name, named },
-        );
-        others = new Set(
-          (
-            await application.query(
-              `SELECT kind, name FROM ${this.#ledger} WHERE owner <> @owner AND kind IN (N'index', N'trigger')`,
-              { owner: this.#name },
-            )
-          ).map(({ kind, name }) => `${String(kind)} ${String(name)}`),
-        );
-      }
       // The indexes on the declared tables and the triggers on the declared
       // tables and views that the declaration does not name go next, with
       // each rows option, as sqlpackage drops them (DropIndexesNotInSource,
       // DropDmlTriggersNotInSource; ADR 0002), but not one that another
       // declaration owns. A rebuild then has none to carry.
-      const undeclared = await application.dropUndeclared(others);
-      if (ledger) {
-        // The ledger row of a dropped one, which an older version wrote.
-        if (undeclared.length > 0)
-          await application.query(
-            `DELETE l FROM ${this.#ledger} AS l WHERE l.owner IS NULL AND EXISTS (SELECT 1 FROM OPENJSON(@dropped) WITH (kind nvarchar(20) '$[0]', name nvarchar(400) '$[1]') AS d WHERE d.kind = l.kind AND d.name = l.name)`,
-            { dropped: JSON.stringify(undeclared) },
-          );
-        // The name claims each row of its objects that an older version
-        // wrote, though nothing drifted.
+      const undeclared = await application.dropUndeclared(
+        ledger ? { ledger: this.#ledger, owner: this.#name } : undefined,
+      );
+      // The ledger row of a dropped one, which an older version wrote.
+      if (ledger && undeclared.length > 0)
         await application.query(
-          `UPDATE l SET owner = @owner FROM ${this.#ledger} AS l WHERE l.owner IS NULL AND EXISTS (SELECT 1 FROM OPENJSON(@named) WITH (kind nvarchar(20) '$[0]', name nvarchar(400) '$[1]') AS d WHERE d.kind = l.kind AND d.name = l.name)`,
-          { owner: this.#name, named },
+          `DELETE l FROM ${this.#ledger} AS l WHERE l.owner IS NULL AND EXISTS (SELECT 1 FROM OPENJSON(@dropped) WITH (kind nvarchar(20) '$[0]', name nvarchar(400) '$[1]') AS d WHERE d.kind = l.kind AND d.name = l.name)`,
+          { dropped: JSON.stringify(undeclared) },
         );
-      }
       if (drifts.size > 0) {
         const made = await application.run();
         if (!ledger)
@@ -528,67 +515,62 @@ class Application {
   }
 
   // Drops each index on a declared table and each DML trigger on a declared
-  // table or view that the declaration does not name. The index of a PRIMARY
-  // KEY or a UNIQUE constraint, and an index that the CREATE TABLE names, are
-  // the table's. A trigger that SQL Server ships stays, and a DDL trigger is
-  // on no table.
+  // table or view that the declaration does not name, the triggers first. The
+  // index of a PRIMARY KEY or a UNIQUE constraint, and an index that the
+  // CREATE TABLE names, are the table's. A trigger that SQL Server ships
+  // stays, and a DDL trigger is on no table. One that another declaration
+  // owns in the ledger stays. One query reads both.
   async dropUndeclared(
-    others: ReadonlySet<string>,
+    ledger: { readonly ledger: string; readonly owner: string } | undefined,
   ): Promise<(readonly [kind: string, qualified: string])[]> {
-    const dropped: (readonly [kind: string, qualified: string])[] = [];
-    const triggers = await this.query(
-      `SELECT d.[schema], d.name AS [table], t.name
+    const others = (kind: string, name: string) =>
+      ledger === undefined
+        ? ''
+        : `\n  AND NOT EXISTS (SELECT 1 FROM ${ledger.ledger} AS o WHERE o.owner <> @owner AND o.kind = N'${kind}' AND o.name = ${name})`;
+    const tables = this.#statements.filter(
+      (statement) => statement.kind === 'table',
+    );
+    const found = await this.query(
+      `SELECT 0 AS [order], N'trigger' AS kind, d.[schema], d.name AS [table], t.name
 FROM OPENJSON(@relations) WITH ([schema] sysname '$[0]', name sysname '$[1]') AS d
 JOIN sys.triggers AS t ON t.parent_class = 1 AND t.parent_id = OBJECT_ID(QUOTENAME(d.[schema]) + N'.' + QUOTENAME(d.name))
-WHERE t.is_ms_shipped = 0
-ORDER BY 1, 2, 3`,
+WHERE t.is_ms_shipped = 0${others('trigger', "d.[schema] + N'.' + t.name")}
+UNION ALL
+SELECT 1, N'index', d.[schema], d.name, i.name
+FROM OPENJSON(@tables) WITH ([schema] sysname '$[0]', name sysname '$[1]') AS d
+JOIN sys.indexes AS i ON i.object_id = OBJECT_ID(QUOTENAME(d.[schema]) + N'.' + QUOTENAME(d.name), N'U')
+WHERE i.type > 0 AND i.is_primary_key = 0 AND i.is_unique_constraint = 0 AND i.is_hypothetical = 0${others('index', "d.[schema] + N'.' + d.name + N'.' + i.name")}
+ORDER BY 1, 3, 4, 5`,
       {
         relations: JSON.stringify(
           this.#statements
             .filter(({ kind }) => kind === 'table' || kind === 'view')
             .map(({ object }) => [object.schema, object.name]),
         ),
-      },
-    );
-    for (const row of triggers) {
-      const table = { schema: String(row.schema), name: String(row.table) };
-      const trigger = { schema: table.schema, name: String(row.name) };
-      const qualified = `${trigger.schema}.${trigger.name}`;
-      if (
-        !others.has(`trigger ${qualified}`) &&
-        !this.#statements.some(
-          (statement) =>
-            statement.kind === 'trigger' &&
-            sameName(statement.object, trigger) &&
-            sameName(statement.table, table),
-        )
-      ) {
-        await this.query(`DROP TRIGGER ${qualify(trigger)}`);
-        dropped.push(['trigger', qualified]);
-      }
-    }
-    const tables = this.#statements.filter(
-      (statement) => statement.kind === 'table',
-    );
-    if (tables.length === 0) return dropped;
-    const found = await this.query(
-      `SELECT d.[schema], d.name AS [table], i.name
-FROM OPENJSON(@tables) WITH ([schema] sysname '$[0]', name sysname '$[1]') AS d
-JOIN sys.indexes AS i ON i.object_id = OBJECT_ID(QUOTENAME(d.[schema]) + N'.' + QUOTENAME(d.name), N'U')
-WHERE i.type > 0 AND i.is_primary_key = 0 AND i.is_unique_constraint = 0 AND i.is_hypothetical = 0
-ORDER BY 1, 2, 3`,
-      {
         tables: JSON.stringify(
           tables.map(({ object }) => [object.schema, object.name]),
         ),
+        ...(ledger === undefined ? {} : { owner: ledger.owner }),
       },
     );
+    const dropped: (readonly [kind: string, qualified: string])[] = [];
     for (const row of found) {
       const table = { schema: String(row.schema), name: String(row.table) };
       const name = String(row.name);
-      const qualified = `${table.schema}.${table.name}.${name}`;
-      if (
-        !others.has(`index ${qualified}`) &&
+      if (row.kind === 'trigger') {
+        const trigger = { schema: table.schema, name };
+        if (
+          !this.#statements.some(
+            (statement) =>
+              statement.kind === 'trigger' &&
+              sameName(statement.object, trigger) &&
+              sameName(statement.table, table),
+          )
+        ) {
+          await this.query(`DROP TRIGGER ${qualify(trigger)}`);
+          dropped.push(['trigger', `${trigger.schema}.${trigger.name}`]);
+        }
+      } else if (
         !this.#declaresIndex(table, name) &&
         !tables.some(
           (statement) =>
@@ -597,7 +579,7 @@ ORDER BY 1, 2, 3`,
         )
       ) {
         await this.query(`DROP INDEX ${quote(name)} ON ${qualify(table)}`);
-        dropped.push(['index', qualified]);
+        dropped.push(['index', `${table.schema}.${table.name}.${name}`]);
       }
     }
     return dropped;

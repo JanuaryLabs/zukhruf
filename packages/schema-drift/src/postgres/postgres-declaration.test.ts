@@ -2513,3 +2513,100 @@ test('apply keeps an index that another declaration owns on a declared table', a
     { kind: 'table', name: 'public.chats', owner: 'chats' },
   ]);
 });
+
+// The session counts each query that it sends, in the transaction too.
+function counting(inner: PostgresSession): {
+  session: PostgresSession;
+  queries: () => number;
+} {
+  let sent = 0;
+  const wrap = (wrapped: PostgresSession): PostgresSession => ({
+    query: (sql, parameters, options) => {
+      sent += 1;
+      return wrapped.query(sql, parameters, options);
+    },
+    transaction: (work) => wrapped.transaction((t) => work(wrap(t))),
+  });
+  return { session: wrap(inner), queries: () => sent };
+}
+
+// A declaration of a schema with its tables, an index on each, a view, a
+// function, a trigger and a comment; with stale, the first table has a
+// column more.
+function tables(schema: string, count: number, stale = false) {
+  return new PostgresDeclaration(
+    [
+      `CREATE SCHEMA ${schema}`,
+      ...Array.from({ length: count }, (_, index) => [
+        `CREATE TABLE ${schema}.t${index} (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL${stale && index === 0 ? ', extra int' : ''})`,
+        `CREATE INDEX t${index}_name ON ${schema}.t${index} (name)`,
+      ]).flat(),
+      `CREATE VIEW ${schema}.names AS SELECT name FROM ${schema}.t0`,
+      `CREATE FUNCTION ${schema}.touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$`,
+      `CREATE TRIGGER t0_touch BEFORE INSERT ON ${schema}.t0 FOR EACH ROW EXECUTE FUNCTION ${schema}.touch()`,
+      `COMMENT ON TABLE ${schema}.t0 IS 'the first'`,
+    ],
+    { name: `test/${schema}` },
+  );
+}
+
+// The queries of the call, through the counting session.
+async function sent(
+  pool: Pool,
+  call: (session: PostgresSession) => Promise<unknown>,
+): Promise<number> {
+  const { session: wrapped, queries } = counting(session(pool));
+  await call(wrapped);
+  return queries();
+}
+
+test('drift sends two queries to a new database, check and drift one and apply five to a fitting one, for 2 declared tables as for 12', async () => {
+  const counts = [];
+
+  for (const [schema, count] of [
+    ['few', 2],
+    ['many', 12],
+  ] as const) {
+    await using db = await database();
+    const pool = db.pool();
+    const declaration = tables(schema, count);
+    const fresh = await sent(pool, (s) => declaration.drift(s));
+    await declaration.apply(session(pool), { rows: 'replace' });
+    counts.push({
+      fresh,
+      check: await sent(pool, (s) => declaration.check(s)),
+      drift: await sent(pool, (s) => declaration.drift(s)),
+      apply: await sent(pool, (s) => declaration.apply(s, { rows: 'keep' })),
+    });
+  }
+
+  assert.deepEqual(counts, [
+    { fresh: 2, check: 1, drift: 1, apply: 5 },
+    { fresh: 2, check: 1, drift: 1, apply: 5 },
+  ]);
+});
+
+test('apply of one stale table sends as many queries for 12 declared tables as for 2', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const counts = [];
+
+  for (const [schema, count] of [
+    ['few', 2],
+    ['many', 12],
+  ] as const) {
+    await tables(schema, count).apply(session(pool), { rows: 'replace' });
+    await pool.query(`INSERT INTO ${schema}.t0 (name) VALUES ('kept')`);
+    counts.push({
+      keep: await sent(pool, (s) =>
+        tables(schema, count, true).apply(s, { rows: 'keep' }),
+      ),
+      replace: await sent(pool, (s) =>
+        tables(schema, count).apply(s, { rows: 'replace' }),
+      ),
+    });
+  }
+
+  assert.deepEqual(counts[1], counts[0]);
+  assert.deepEqual(await rows(pool, 'SELECT name FROM many.t0'), []);
+});
