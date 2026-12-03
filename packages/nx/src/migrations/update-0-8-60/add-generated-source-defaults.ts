@@ -18,16 +18,9 @@ import {
 } from '../../generators/init/nx-json.ts';
 import {
   type ProjectManifest,
-  hasPlugin,
+  ranInit,
   updateJsonIfChanged,
 } from '../workspace.ts';
-
-/** The plugins that init writes, all three since its first version (e35fc327). */
-const initPlugins = [
-  '@zukhruf/nx/lint',
-  '@zukhruf/nx/format',
-  '@zukhruf/nx/test',
-];
 
 /**
  * #5219, ADR 0019: a task that reads generated code runs its generator first
@@ -40,7 +33,7 @@ const initPlugins = [
 export default async function addGeneratedSourceDefaultsMigration(
   tree: Tree,
 ): Promise<void> {
-  if (!initPlugins.every((plugin) => hasPlugin(tree, plugin))) return;
+  if (!ranInit(tree)) return;
   updateJsonIfChanged<NxJsonConfiguration>(
     tree,
     'nx.json',

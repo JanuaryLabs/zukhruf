@@ -12,10 +12,7 @@ The workspace root is an Nx project when its `package.json` has an `nx` key or i
 **`src/generators/node-app/files.ts` (`scriptsTsconfig`, `include: ['sdk-it.config.ts']`) → `src/generators/prisma/files.ts` (`scriptsTsconfig`, `include: ['prisma.config.ts']`).**
 A node-app and a db package each type-check a config file outside `src` with a `tsconfig.scripts.json` that writes to `out-tsc/scripts` (ADR 0022). The two differ only in the file they include. The `type-check-config-files` migration imports both, so it is no third copy. A third generator that writes one extracts the function, with the file as its parameter (#5649).
 
-## A repo ran init
-
-**`src/migrations/update-0-8-60/add-generated-source-defaults.ts` (`initPlugins`) → `src/migrations/update-0-8-252/add-max-cache-size.ts` (`initPlugins`).**
-A migration that brings a change of `init` to `nx.json` runs only in a repo whose `nx.json` lists the three plugins of `init`: `@zukhruf/nx/lint`, `@zukhruf/nx/format` and `@zukhruf/nx/test`. The two copies are the same. A third migration that needs the check extracts it into `src/migrations/workspace.ts` (#6698).
+## Copies shared with other packages
 
 **The move of a pin to a new version, in its own style.** `PIN` and the pin loop of `src/migrations/update-0-8-117/move-zukhruf-pins-in-project-manifests.ts` are copied in `packages/git-hooks/src/newest-release.ts` (`movedPins`; its ledger, `packages/git-hooks/docs/copied-from-nx.md`, has the entry): an exact, `^` or `~` pin moves to the new version in its own style, and another spec and a peer range stay. Until a third place needs it (#7026), a fix in one copy goes into the other.
 
