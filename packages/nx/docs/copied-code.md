@@ -33,3 +33,8 @@ copy-check's near-copy check finds these pairs alike (#6122). Each builds the wo
 
 - Places: `src/lint/plugin.test.ts` and `src/format/plugin.test.ts`.
 - Same: the code.
+
+## The probe of a workspace that holds the runner as its own source
+
+**`src/test/plugin.test.ts`, the test 'in a workspace that holds the runner as its own source, an edit of the runner runs the tests again instead of replaying them' → the `test.each` 'in a workspace that holds the runner as its own source, around the workspace packages of the runner's package' of the same file.**
+Both copy the plugin, its runner files and `project-roots.ts` under `tools/nx/src/test` of a probe workspace, and count the runs of `a:test` in `runs`. The second also writes workspace packages and the links that npm makes to them. A third test that needs the runner as source moves the copy into one helper of the test file.

@@ -193,6 +193,94 @@ test('in a workspace that holds the runner as its own source, an edit of the run
   assert.equal(await probe.read('runs'), 'ran\nran\n');
 });
 
+void test.each(
+  [
+    [
+      'an edit of a source file of a package that it needs at run time through another runs the tests again instead of replaying them',
+      'packages/dep-b/src/index.ts',
+      'ran\nran\n',
+    ],
+    [
+      'an edit of a test file of that package replays them',
+      'packages/dep-b/src/index.test.ts',
+      'ran\n',
+    ],
+    [
+      'an edit of a package that one of its dependencies needs only in development replays them',
+      'packages/dev/src/index.ts',
+      'ran\n',
+    ],
+  ] as const,
+  ([claim, edited, runs]) =>
+    test(`in a workspace that holds the runner as its own source, around the workspace packages of the runner's package: ${claim}`, async (t) => {
+      const source = async (path: string) =>
+        readFile(join(import.meta.dirname, path), 'utf8');
+      const copies = Object.fromEntries(
+        await Promise.all(
+          [
+            'plugin',
+            'run',
+            'concurrent-tests',
+            'concurrent-node-test',
+            'test-file',
+          ].map(async (name) => [
+            `tools/nx/src/test/${name}.ts`,
+            await source(`${name}.ts`),
+          ]),
+        ),
+      );
+      const dependency = (
+        name: string,
+        dependencies: object,
+        devDependencies: object = {},
+      ) =>
+        `${JSON.stringify({ name, version: '0.0.0', dependencies, devDependencies })}\n`;
+      const files: Record<string, string> = {
+        ...copies,
+        'tools/nx/src/project-roots.ts': await source('../project-roots.ts'),
+        'tools/nx/package.json': dependency('runner', { 'dep-a': '*' }),
+        'packages/dep-a/package.json': dependency(
+          'dep-a',
+          { 'dep-b': '*' },
+          { dev: '*' },
+        ),
+        'packages/dev/package.json': dependency('dev', {}),
+        'packages/dev/src/index.ts': 'export const value = 1;\n',
+        'packages/dep-b/package.json': dependency('dep-b', {}),
+        'packages/dep-b/src/index.ts': 'export const value = 1;\n',
+        'packages/dep-b/src/index.test.ts': passing('value'),
+        '.gitignore': 'test-results.xml\nruns\n',
+        'packages/a/package.json': packageJson('a'),
+        'packages/a/src/x.test.ts':
+          "import { appendFileSync } from 'node:fs';\nimport { test } from 'node:test';\ntest('x', () => appendFileSync('../../runs', 'ran\\n'));\n",
+      };
+      await using probe = await temporaryWorkspace<TestTarget>({
+        files,
+        plugins: ['./tools/nx/src/test/plugin.ts'],
+        links: ['nx', 'vite', '@nx/devkit', '@zukhruf/process'],
+        packages: {},
+        signal: t.signal,
+      });
+      // The links that npm makes for the packages of its workspaces.
+      for (const name of ['dep-a', 'dep-b', 'dev']) {
+        await symlink(
+          join('..', 'packages', name),
+          join(probe.path, 'node_modules', name),
+        );
+      }
+      const first = await probe.nx('run', 'a:test');
+      const replayed = await probe.nx('run', 'a:test');
+      await probe.write(edited, `${files[edited]}// An edit.\n`);
+
+      const after = await probe.nx('run', 'a:test');
+
+      assert.equal(first.exitCode, 0, first.output);
+      assert.equal(replayed.exitCode, 0, replayed.output);
+      assert.equal(after.exitCode, 0, after.output);
+      assert.equal(await probe.read('runs'), runs);
+    }),
+);
+
 test('the source plugin runs its source script with the source condition of zukhruf', async (t) => {
   const sourcePlugin = join(import.meta.dirname, 'plugin.ts');
   await using probe = await workspace(
