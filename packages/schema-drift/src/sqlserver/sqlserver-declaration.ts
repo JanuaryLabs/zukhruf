@@ -339,10 +339,13 @@ WHEN NOT MATCHED THEN INSERT (name, kind, checksum, owner) VALUES (d.name, d.kin
 
   // apply refuses, before any change, a declared object whose ledger row
   // another declaration owns, as Helm refuses an object of another release.
+  // A schema holds the objects of several declarations, as a namespace holds
+  // several releases, so any declaration may name it.
   #refuseOthers(rows: readonly Record<string, unknown>[]): void {
     const others = rows.flatMap((row) => {
       const statement = this.#statements[Number(row.position)];
       return statement === undefined ||
+        statement.kind === 'schema' ||
         row.owner === null ||
         row.owner === this.#name
         ? []
