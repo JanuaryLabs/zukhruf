@@ -160,11 +160,11 @@ The Rule of Three asks to extract the code below. It is not extracted yet. Until
 
 The maintainer chose the copies over a shared helper on 2026-11-20, and again on 2026-11-24 ("Inline now, file the helper"). On 2026-11-24 he chose a class for each type over a helper: "I don't like the warning abstraction. instead of we should have own class that each place does like process.emitWarning(new class)". A fix to the shape goes into each class.
 
-**The warnings that a test hears (test helper), copied from `@zukhruf/sqlite-queue`.** Four places in three packages: `WarningsHeardHere` and `hearers` in `packages/mutex/src/mutex/acquire-modes.test.ts` (#7033), in `packages/sqlite/queue/src/testing/warnings-heard-here.ts` (the source, a3df9bd7), and in `packages/election/src/leader-election.test.ts` and `packages/election/src/leader-selector.test.ts` (094c81c3).
+**The warnings that a test hears (test helper), copied from `@zukhruf/sqlite-queue`.** Five places in three packages: `WarningsHeardHere` and `hearers` in `packages/mutex/src/mutex/acquire-modes.test.ts` (#7033) and `packages/mutex/src/mutex-election.test.ts` (its three tests of election warnings, which hung to their 300 s timeout when each replaced `process.emitWarning` for the whole process and the tests of the file ran at the same time), in `packages/sqlite/queue/src/testing/warnings-heard-here.ts` (the source, a3df9bd7), and in `packages/election/src/leader-election.test.ts` and `packages/election/src/leader-selector.test.ts` (094c81c3).
 
 - Same: the body, byte for byte: a test hears only the `'warning'` events whose `process.emitWarning` ran in its own async context, since the tests of a file run at the same time and a replaced `process.emitWarning` would take the warnings of the tests beside it.
 - Differs: this copy and the election copies are a `const` of their file, not an export, because a package exports no test support.
-- Why it stays: Ezz ruled on 2026-12-02 that no shared test API goes into `@zukhruf/testing` for these tests, and test helpers stay copied across packages. In this package it is one place. A fix in one copy goes into each, and the commit names all four files.
+- Why it stays: Ezz ruled on 2026-12-02 that no shared test API goes into `@zukhruf/testing` for these tests, and test helpers stay copied across packages. In this package it is two places, `acquire-modes.test.ts` and `mutex-election.test.ts`: strike 2 inside the package, so a third place in mutex moves it into one test file of the package (#7089). A fix in one copy goes into each, and the commit names all five files.
 
 ## Moved to `@zukhruf/rpc`
 
