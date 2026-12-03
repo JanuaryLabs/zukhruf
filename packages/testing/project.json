@@ -7,6 +7,7 @@
   "targets": {
     "build": {
       "command": "tsc --build tsconfig.lib.json && node --eval \"require('node:fs').copyFileSync('src/databases/sqlserver-full-text-search.Dockerfile', 'dist/databases/sqlserver-full-text-search.Dockerfile')\"",
+      "cache": true,
       "options": {
         "cwd": "packages/testing"
       },

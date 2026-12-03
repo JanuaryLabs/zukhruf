@@ -7,11 +7,21 @@
   "targets": {
     "check": {
       "executor": "nx:run-commands",
-      "cache": false,
+      "cache": true,
       "options": {
         "command": "node tools/copy-check/src/main.ts"
       },
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build"],
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/**/docs/copied-*.md",
+        "{workspaceRoot}/**/*.test.*",
+        "{workspaceRoot}/**/*.spec.*",
+        "{workspaceRoot}/**/src/testing/**",
+        "{workspaceRoot}/**/package.json",
+        "{workspaceRoot}/**/project.json"
+      ]
     }
   }
 }

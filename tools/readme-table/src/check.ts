@@ -1,3 +1,7 @@
+// The check target is not cached (project.json "cache": false): it reads the
+// git index (git show :README.md, git ls-files), and Nx keys a task on the
+// files of the working tree, so a cached pass could answer for an index that
+// the key never saw (#7102).
 import { join } from 'node:path';
 
 import {
