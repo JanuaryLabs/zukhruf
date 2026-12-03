@@ -76,15 +76,22 @@ export class SqliteDeclaration {
   // a table only after nothing refers to its rows. Rows 'keep' makes each stale
   // object again, and moves the rows of a stale table into the new one (ADR
   // 0003). Works inside the caller's transaction, or in a write of its own.
-  // Objects the declaration does not name stay. The host gives rows each time
-  // it applies, because it knows whether its rows can be made again (ADR 0007).
+  // Each index and trigger on a declared table that the declaration does not
+  // name is dropped, with each rows option, as sqlpackage, Atlas and Prisma
+  // drop them (ADR 0002); an object on any other table stays. The host gives
+  // rows each time it applies, because it knows whether its rows can be made
+  // again (ADR 0007).
   apply(database: DatabaseSync, options: { readonly rows: Rows }): void {
     const { rows } = options;
     if (rows !== 'replace' && rows !== 'keep')
       throw new TypeError(
         `apply needs rows: 'replace' or 'keep'. It has no default. It got ${String(rows)}.`,
       );
-    if (this.drift(database).drift === 'fits') return;
+    if (
+      this.drift(database).drift === 'fits' &&
+      this.#undeclared(database).length === 0
+    )
+      return;
     if (rows === 'keep')
       for (const { object, found } of this.#stale(database))
         if (virtual(object) || virtual(found))
@@ -107,6 +114,8 @@ export class SqliteDeclaration {
       transaction(
         database,
         () => {
+          for (const object of this.#undeclared(database))
+            drop(database, object);
           const stale = this.#stale(database);
           const triggered = writable(database);
           if (rows === 'keep') {
@@ -144,6 +153,35 @@ export class SqliteDeclaration {
           referenced(database, found.name),
       )
     );
+  }
+
+  // The indexes and triggers on the declared tables that the declaration does
+  // not name. An index that the CREATE TABLE makes for a PRIMARY KEY or a
+  // UNIQUE has no SQL in sqlite_schema, so it is never one of them.
+  #undeclared(database: DatabaseSync): SchemaObject[] {
+    const tables = new Set(
+      this.#objects
+        .filter(({ type }) => type === 'table')
+        .map(({ name }) => name.toLowerCase()),
+    );
+    const declared = new Set(
+      this.#objects.map(({ name }) => name.toLowerCase()),
+    );
+    return database
+      .prepare(
+        `SELECT "type", "name", "sql", "tbl_name" FROM sqlite_schema WHERE "type" IN ('index', 'trigger') AND "sql" IS NOT NULL`,
+      )
+      .all()
+      .filter(
+        ({ name, tbl_name }) =>
+          tables.has(String(tbl_name).toLowerCase()) &&
+          !declared.has(String(name).toLowerCase()),
+      )
+      .map(({ type, name, sql }) => ({
+        type: String(type),
+        name: String(name),
+        sql: String(sql),
+      }));
   }
 
   #create(database: DatabaseSync): void {
@@ -195,23 +233,13 @@ export class SqliteDeclaration {
   // rename leaves the references of other tables, views and triggers to the
   // name. A column only the declaration has gets its default, and a column
   // only the stored table has is discarded. The indexes and triggers on the
-  // table go with the old table, so those the declaration does not name are
-  // made again here, and the others when apply makes the missing objects.
+  // table go with the old table, and apply makes the declared ones again when
+  // it makes the missing objects.
   #rebuild(
     database: DatabaseSync,
     object: SchemaObject,
     found: SchemaObject,
   ): void {
-    const declared = new Set(
-      this.#objects.map(({ name }) => name.toLowerCase()),
-    );
-    const undeclared = database
-      .prepare(
-        `SELECT "name", "sql" FROM sqlite_schema WHERE lower("tbl_name") = lower(?) AND "type" IN ('index', 'trigger') AND "sql" IS NOT NULL`,
-      )
-      .all(found.name)
-      .filter(({ name }) => !declared.has(String(name).toLowerCase()))
-      .map(({ sql }) => String(sql));
     const old = `${found.name}_${randomUUID().replaceAll('-', '')}`;
     database.exec(`ALTER TABLE ${quote(found.name)} RENAME TO ${quote(old)}`);
     // The sqlite_sequence row of the table follows the rename.
@@ -250,7 +278,6 @@ export class SqliteDeclaration {
         .run(object.name, counter);
     }
     database.exec(`DROP TABLE ${quote(old)}`);
-    for (const sql of undeclared) database.exec(sql);
   }
 }
 

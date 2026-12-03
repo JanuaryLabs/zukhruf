@@ -566,7 +566,7 @@ test('after apply with rows keep, the names that the database gives are those of
   ]);
 });
 
-test('apply with rows keep makes again an undeclared view, an undeclared index, a trigger and a foreign key of an undeclared table', async () => {
+test('apply with rows keep makes again an undeclared view, a trigger and a foreign key of an undeclared table, and not an index on the table that the declaration does not name', async () => {
   await using db = await database();
   const pool = db.pool();
   await new PostgresDeclaration([
@@ -599,11 +599,112 @@ test('apply with rows keep makes again an undeclared view, an undeclared index, 
       pool,
       "SELECT indexname FROM pg_indexes WHERE tablename = 'runs' ORDER BY indexname",
     ),
-    [{ indexname: 'runs_by_name' }, { indexname: 'runs_pkey' }],
+    [{ indexname: 'runs_pkey' }],
   );
   await assert.rejects(pool.query('INSERT INTO public.cases VALUES (9)'), {
     code: '23503',
     constraint: 'cases_run',
+  });
+});
+
+// The indexes and the triggers of a table, as the catalog names them.
+async function attached(pool: Pool, table: string): Promise<unknown> {
+  return {
+    indexes: await rows(
+      pool,
+      `SELECT indexname AS name FROM pg_indexes WHERE schemaname = 'public' AND tablename = '${table}' ORDER BY indexname`,
+    ),
+    triggers: await rows(
+      pool,
+      `SELECT tgname AS name FROM pg_trigger WHERE tgrelid = 'public.${table}'::regclass AND NOT tgisinternal ORDER BY tgname`,
+    ),
+  };
+}
+
+const chats = [
+  'CREATE TABLE public.chats (id int PRIMARY KEY, "userId" text NOT NULL)',
+  'CREATE INDEX "idx_chats_userId" ON public.chats ("userId")',
+] as const;
+
+void test.each(['keep', 'replace'] as const, (rowsOption) =>
+  test(`apply with rows ${rowsOption} drops an index that a person made on a declared table, keeps a trigger on it and the rows, and the drift fits`, async () => {
+    await using db = await database();
+    const pool = db.pool();
+    const declaration = new PostgresDeclaration(chats);
+    await declaration.apply(session(pool), { rows: 'replace' });
+    await pool.query(`INSERT INTO public.chats VALUES (1, 'a'), (2, 'b');
+      CREATE INDEX "idx_old_chats_userId" ON public.chats ("userId");
+      CREATE FUNCTION public.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'refused'; END $$;
+      CREATE TRIGGER chats_refused BEFORE INSERT ON public.chats FOR EACH ROW EXECUTE FUNCTION public.refuse()`);
+
+    await declaration.apply(session(pool), { rows: rowsOption });
+
+    assert.deepEqual(await attached(pool, 'chats'), {
+      indexes: [{ name: 'chats_pkey' }, { name: 'idx_chats_userId' }],
+      triggers: [{ name: 'chats_refused' }],
+    });
+    assert.deepEqual(
+      await rows(pool, 'SELECT id, "userId" FROM public.chats ORDER BY id'),
+      [
+        { id: 1, userId: 'a' },
+        { id: 2, userId: 'b' },
+      ],
+    );
+    assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  }),
+);
+
+test('apply keeps an index and a trigger on a table that the declaration does not name, and a view on a declared table', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const declaration = new PostgresDeclaration(chats);
+  await declaration.apply(session(pool), { rows: 'replace' });
+  await pool.query(`CREATE TABLE public.notes (id int PRIMARY KEY, body text);
+    CREATE INDEX notes_by_body ON public.notes (body);
+    CREATE FUNCTION public.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'refused'; END $$;
+    CREATE TRIGGER notes_refused BEFORE INSERT ON public.notes FOR EACH ROW EXECUTE FUNCTION public.refuse();
+    CREATE VIEW public.chat_users AS SELECT "userId" FROM public.chats;
+    CREATE INDEX "idx_old_chats_userId" ON public.chats ("userId")`);
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(await attached(pool, 'notes'), {
+    indexes: [{ name: 'notes_by_body' }, { name: 'notes_pkey' }],
+    triggers: [{ name: 'notes_refused' }],
+  });
+  assert.deepEqual(
+    await rows(pool, "SELECT to_regclass('public.chat_users')::text AS view"),
+    [{ view: 'chat_users' }],
+  );
+});
+
+test('apply keeps the constraints that the CREATE TABLE of a declared table makes, and their indexes, when it drops an index that a person made', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const declaration = new PostgresDeclaration([
+    'CREATE TABLE public.users (id int PRIMARY KEY)',
+    'CREATE TABLE public.chats (id int PRIMARY KEY, "userId" int NOT NULL REFERENCES public.users (id), code text UNIQUE, CONSTRAINT positive CHECK (id > 0))',
+  ]);
+  await declaration.apply(session(pool), { rows: 'replace' });
+  await pool.query('CREATE INDEX chats_by_user ON public.chats ("userId")');
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(
+    await rows(
+      pool,
+      "SELECT conname AS name, contype AS type FROM pg_constraint WHERE conrelid = 'public.chats'::regclass AND contype <> 'n' ORDER BY conname",
+    ),
+    [
+      { name: 'chats_code_key', type: 'u' },
+      { name: 'chats_pkey', type: 'p' },
+      { name: 'chats_userId_fkey', type: 'f' },
+      { name: 'positive', type: 'c' },
+    ],
+  );
+  assert.deepEqual(await attached(pool, 'chats'), {
+    indexes: [{ name: 'chats_code_key' }, { name: 'chats_pkey' }],
+    triggers: [],
   });
 });
 

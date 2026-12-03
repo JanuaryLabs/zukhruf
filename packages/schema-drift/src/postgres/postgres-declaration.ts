@@ -205,6 +205,12 @@ export class PostgresDeclaration {
       const ledger = found?.ledger === true;
       const read = await this.#read(transaction, ledger, queryOptions);
       const drifts = this.#drifts(read);
+      // The indexes on the declared tables that the declaration does not name
+      // go first, with each rows option, as sqlpackage, Atlas and Prisma drop
+      // them (ADR 0002). A rebuild then has none to carry. A declaration
+      // cannot declare a trigger yet (#7060), so each trigger stays.
+      for (const sql of await this.#undeclared(transaction, queryOptions))
+        await transaction.query(sql, [], queryOptions);
       if (drifts.size === 0) return;
       const made = await new Application(
         transaction,
@@ -286,6 +292,46 @@ ORDER BY d.position`,
     );
   }
 
+  // The DROP of each index on a declared table that the declaration does not
+  // name. The index of a PRIMARY KEY, a UNIQUE or an EXCLUDE is its
+  // constraint's, which the CREATE TABLE makes. An index that a partition has
+  // from its parent goes with the parent's.
+  async #undeclared(
+    session: Pick<PostgresSession, 'query'>,
+    options: SignalOption,
+  ): Promise<string[]> {
+    const tables = this.#statements.filter(
+      (statement): statement is DeclaredObject => statement.kind === 'table',
+    );
+    if (tables.length === 0) return [];
+    const found = await session.query(
+      `WITH d (schema, name) AS (SELECT * FROM ROWS FROM (pg_catalog.unnest($1::text[]), pg_catalog.unnest($2::text[])))
+SELECT n.nspname AS schema, c.relname AS name
+FROM d
+JOIN pg_catalog.pg_namespace AS n ON n.nspname = d.schema
+JOIN pg_catalog.pg_class AS t ON t.relnamespace = n.oid AND t.relname = d.name AND t.relkind IN ('r', 'p')
+JOIN pg_catalog.pg_index AS i ON i.indrelid = t.oid
+JOIN pg_catalog.pg_class AS c ON c.oid = i.indexrelid
+WHERE NOT EXISTS (SELECT FROM pg_catalog.pg_constraint AS k WHERE k.conindid = i.indexrelid AND k.conrelid = i.indrelid)
+  AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits AS h WHERE h.inhrelid = i.indexrelid)
+ORDER BY 1, 2`,
+      [
+        tables.map(({ object }) => object.schema),
+        tables.map(({ object }) => object.name),
+      ],
+      options,
+    );
+    return found.flatMap((row) => {
+      const object = catalogName(row);
+      return this.#statements.some(
+        (statement) =>
+          statement.kind === 'index' && sameName(statement.object, object),
+      )
+        ? []
+        : [`DROP INDEX ${qualify(object)}`];
+    });
+  }
+
   // A declared schema has only its name, so it is missing or it fits. Each
   // other object fits when it exists and its ledger row has its checksum.
   #drifts(
@@ -333,17 +379,11 @@ type ForeignKey = {
   readonly definition: string;
 };
 
-type Index = {
-  readonly object: CatalogName;
-  readonly definition: string;
-  readonly constraint: boolean;
-};
-
 // What the catalog has on one table before apply drops it or renames it away.
 type Capture = {
   readonly views: readonly View[];
   readonly foreignKeys: readonly ForeignKey[];
-  readonly indexes: readonly Index[];
+  readonly indexes: readonly CatalogName[];
   readonly sequences: readonly CatalogName[];
   readonly triggers: readonly string[];
   readonly columns: readonly string[];
@@ -487,9 +527,9 @@ WHERE k.contype = 'f' AND k.confrelid = $1::pg_catalog.regclass AND k.conrelid <
         await this.#query(
           `ALTER TABLE ${qualify(table.object)} RENAME TO ${quote(old)}`,
         );
-        for (const { object } of capture.indexes)
+        for (const index of capture.indexes)
           await this.#query(
-            `ALTER INDEX ${qualify(object)} RENAME TO ${quote(this.#away())}`,
+            `ALTER INDEX ${qualify(index)} RENAME TO ${quote(this.#away())}`,
           );
         for (const sequence of capture.sequences)
           await this.#query(
@@ -515,18 +555,14 @@ WHERE k.contype = 'f' AND k.confrelid = $1::pg_catalog.regclass AND k.conrelid <
       );
     }
     for (const [index, table] of group.entries()) {
-      const capture = captures[index];
-      if (capture === undefined) continue;
       for (const statement of this.#statements)
         if (
           statement.kind === 'index' &&
           sameName(statement.table, table.object)
         )
           await this.#make(statement);
-      for (const index of capture.indexes)
-        if (!index.constraint && !this.#declares('index', index.object))
-          await this.#query(index.definition);
-      for (const trigger of capture.triggers) await this.#query(trigger);
+      for (const trigger of captures[index]?.triggers ?? [])
+        await this.#query(trigger);
     }
     for (const { table, name, definition } of foreignKeys)
       await this.#query(
@@ -647,8 +683,7 @@ ORDER BY n.nspname, c.relname, k.conname`,
       [name],
     );
     const indexes = await this.#query(
-      `SELECT n.nspname AS schema, c.relname AS name, pg_catalog.pg_get_indexdef(i.indexrelid) AS definition,
-  EXISTS (SELECT FROM pg_catalog.pg_constraint AS k WHERE k.conindid = i.indexrelid AND k.conrelid = i.indrelid) AS constraint
+      `SELECT n.nspname AS schema, c.relname AS name
 FROM pg_catalog.pg_index AS i
 JOIN pg_catalog.pg_class AS c ON c.oid = i.indexrelid
 JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
@@ -686,11 +721,7 @@ ORDER BY k.position`,
         name: String(row.constraint),
         definition: String(row.definition),
       })),
-      indexes: indexes.map((row) => ({
-        object: catalogName(row),
-        definition: String(row.definition),
-        constraint: row.constraint === true,
-      })),
+      indexes: indexes.map(catalogName),
       sequences: sequences.map(catalogName),
       triggers: await this.#triggers(table),
       columns: columns.map(({ name }) => String(name)),
@@ -767,13 +798,6 @@ WHERE t.tgrelid = $1::pg_catalog.regclass AND NOT t.tgisinternal ORDER BY t.tgna
       String(path?.path),
     ]);
     return result;
-  }
-
-  #declares(kind: DeclaredObject['kind'], object: CatalogName): boolean {
-    return this.#statements.some(
-      (statement) =>
-        statement.kind === kind && sameName(statement.object, object),
-    );
   }
 
   #away(): string {

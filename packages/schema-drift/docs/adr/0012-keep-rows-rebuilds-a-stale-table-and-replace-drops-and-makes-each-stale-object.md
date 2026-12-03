@@ -1,5 +1,7 @@
 # Keep rows rebuilds a stale table, and replace drops and makes each stale object
 
+Superseded in part on 2026-12-03 (#7069): `apply` drops the indexes on a declared table that the declaration does not name before it rebuilds or replaces the table, so a rebuild makes none of them again. It still makes the triggers of the table again: a declaration cannot declare a trigger yet (#7060) ([ADR 0002](./0002-a-stale-object-replaces-the-whole-declaration.md)).
+
 Superseded in part on 2026-12-02 (#2625) for a stale function and for comments. A stale function is replaced with the views that call it ([ADR 0018](./0018-a-stale-function-is-replaced-with-the-views-that-call-it.md)). On Postgres, the declared comments of a rebuilt table and of each object made again come back ([ADR 0017](./0017-a-postgres-declaration-describes-its-objects-with-comment-statements-each-with-a-ledger-row-of-its-own.md)).
 
 > **Design accepted 2026-12-01.** Built on Postgres and SQL Server.

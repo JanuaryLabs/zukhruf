@@ -156,7 +156,6 @@ export class SqlServerDeclaration {
         'SET XACT_ABORT OFF;\n',
       );
       const drifts = this.#drifts(read.rows);
-      if (drifts.size === 0) return;
       const application = new Application(
         transaction,
         this.#statements,
@@ -164,6 +163,13 @@ export class SqlServerDeclaration {
         rows,
         queryOptions,
       );
+      // The indexes on the declared tables that the declaration does not
+      // name go first, with each rows option, as sqlpackage drops them
+      // (DropIndexesNotInSource; ADR 0002). A rebuild then has none to carry.
+      // A declaration cannot declare a trigger yet (#7060), so each trigger
+      // stays.
+      await application.dropUndeclared();
+      if (drifts.size === 0) return;
       const made = await application.run();
       if (!read.ledger)
         await application.query(
@@ -294,13 +300,10 @@ type ForeignKey = {
   readonly disabled: boolean;
 };
 
-type Index = { readonly name: string; readonly definition: string };
-
 // What the catalog has on one table before apply drops it or renames it away.
 type Capture = {
   readonly views: readonly View[];
   readonly foreignKeys: readonly ForeignKey[];
-  readonly indexes: readonly Index[];
   readonly constraints: readonly string[];
   readonly triggers: readonly Trigger[];
   readonly key: readonly string[];
@@ -342,6 +345,41 @@ class Application {
       else if (drift === 'stale') await this.#replace(statement);
     }
     return this.#made;
+  }
+
+  // Drops each index on a declared table that the declaration does not name.
+  // The index of a PRIMARY KEY or a UNIQUE constraint, and an index that the
+  // CREATE TABLE names, are the table's.
+  async dropUndeclared(): Promise<void> {
+    const tables = this.#statements.filter(
+      (statement) => statement.kind === 'table',
+    );
+    if (tables.length === 0) return;
+    const found = await this.query(
+      `SELECT d.[schema], d.name AS [table], i.name
+FROM OPENJSON(@tables) WITH ([schema] sysname '$[0]', name sysname '$[1]') AS d
+JOIN sys.indexes AS i ON i.object_id = OBJECT_ID(QUOTENAME(d.[schema]) + N'.' + QUOTENAME(d.name), N'U')
+WHERE i.type > 0 AND i.is_primary_key = 0 AND i.is_unique_constraint = 0 AND i.is_hypothetical = 0
+ORDER BY 1, 2, 3`,
+      {
+        tables: JSON.stringify(
+          tables.map(({ object }) => [object.schema, object.name]),
+        ),
+      },
+    );
+    for (const row of found) {
+      const table = { schema: String(row.schema), name: String(row.table) };
+      const name = String(row.name);
+      if (
+        !this.#declaresIndex(table, name) &&
+        !tables.some(
+          (statement) =>
+            sameName(statement.object, table) &&
+            statement.indexes.includes(name),
+        )
+      )
+        await this.query(`DROP INDEX ${quote(name)} ON ${qualify(table)}`);
+    }
   }
 
   query(
@@ -464,18 +502,13 @@ WHERE k.referenced_object_id = OBJECT_ID(@table) AND k.parent_object_id <> k.ref
       await this.query(`DROP TABLE ${qualify(old)}`);
     }
     for (const [index, table] of group.entries()) {
-      const capture = captures[index];
-      if (capture === undefined) continue;
       for (const statement of this.#statements)
         if (
           statement.kind === 'index' &&
           sameName(statement.table, table.object)
         )
           await this.#make(statement);
-      for (const index of capture.indexes)
-        if (!this.#declaresIndex(table.object, index.name))
-          await this.query(index.definition);
-      await this.#triggers(capture.triggers);
+      await this.#triggers(captures[index]?.triggers ?? []);
     }
     for (const { table, name, definition, disabled } of foreignKeys) {
       await this.query(
@@ -618,16 +651,6 @@ WHERE k.referenced_object_id = OBJECT_ID(@table) AND k.parent_object_id <> k.ref
 ORDER BY s.name, o.name, k.name, fc.constraint_column_id`,
       { table: name },
     );
-    const indexes = await this.query(
-      `SELECT i.name, i.is_unique AS [unique], i.type_desc AS type, i.filter_definition AS filter,
-  c.name AS [column], ic.is_descending_key AS descending, ic.is_included_column AS included
-FROM sys.indexes AS i
-JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
-JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-WHERE i.object_id = OBJECT_ID(@table) AND i.type IN (1, 2) AND i.is_primary_key = 0 AND i.is_unique_constraint = 0 AND i.is_hypothetical = 0
-ORDER BY i.index_id, ic.is_included_column, ic.key_ordinal, ic.index_column_id`,
-      { table: name },
-    );
     const constraints = await this.query(
       `SELECT name FROM sys.objects WHERE parent_object_id = OBJECT_ID(@table) AND type IN ('PK', 'UQ', 'D', 'C', 'F', 'EC') ORDER BY name`,
       { table: name },
@@ -653,22 +676,6 @@ ORDER BY ic.key_ordinal`,
           name: String(first?.constraint),
           disabled: first?.disabled === true,
           definition: `FOREIGN KEY (${columns.map(({ column }) => quote(String(column))).join(', ')}) REFERENCES ${name} (${columns.map(({ referenced }) => quote(String(referenced))).join(', ')}) ON DELETE ${action(first?.on_delete)} ON UPDATE ${action(first?.on_update)}`,
-        };
-      }),
-      indexes: grouped(indexes, ({ name }) => String(name)).map((columns) => {
-        const [first] = columns;
-        const keys = columns
-          .filter(({ included }) => included !== true)
-          .map(
-            ({ column, descending }) =>
-              `${quote(String(column))} ${descending === true ? 'DESC' : 'ASC'}`,
-          );
-        const included = columns
-          .filter(({ included }) => included === true)
-          .map(({ column }) => quote(String(column)));
-        return {
-          name: String(first?.name),
-          definition: `CREATE ${first?.unique === true ? 'UNIQUE ' : ''}${String(first?.type)} INDEX ${quote(String(first?.name))} ON ${name} (${keys.join(', ')})${included.length > 0 ? ` INCLUDE (${included.join(', ')})` : ''}${typeof first?.filter === 'string' ? ` WHERE ${first.filter}` : ''}`,
         };
       }),
       constraints: constraints.map(({ name }) => String(name)),

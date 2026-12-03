@@ -528,7 +528,7 @@ test('after apply with rows keep, the constraint names are those of a new databa
   );
 });
 
-test('apply with rows keep makes again an undeclared view, a schema-bound view, an undeclared index, a trigger and a foreign key of an undeclared table', async () => {
+test('apply with rows keep makes again an undeclared view, a schema-bound view, a trigger and a foreign key of an undeclared table, and not an index on the table that the declaration does not name', async () => {
   await using db = await database();
   const pool = await db.pool();
   await new SqlServerDeclaration([
@@ -574,11 +574,9 @@ test('apply with rows keep makes again an undeclared view, a schema-bound view, 
   assert.deepEqual(
     await rows(
       pool,
-      `SELECT i.name, i.has_filter AS filtered, COUNT(*) AS columns FROM sys.indexes AS i
-       JOIN sys.index_columns AS c ON c.object_id = i.object_id AND c.index_id = i.index_id
-       WHERE i.object_id = OBJECT_ID(N'dbo.runs') AND i.is_primary_key = 0 GROUP BY i.name, i.has_filter`,
+      `SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.runs') AND is_primary_key = 0 AND type > 0`,
     ),
-    [{ name: 'runs_by_name', filtered: true, columns: 2 }],
+    [],
   );
   await assert.rejects(rows(pool, 'INSERT INTO dbo.cases VALUES (9)'), {
     number: 547,
@@ -615,6 +613,124 @@ test('apply with rows keep makes a disabled trigger and a disabled foreign key o
     ),
     [{ trigger: true, foreign_key: true }],
   );
+});
+
+// The indexes and the DML triggers of a table, as the catalog names them.
+async function attached(pool: Pool, table: string): Promise<unknown> {
+  return {
+    indexes: await rows(
+      pool,
+      `SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(N'${table}') AND type > 0 ORDER BY name`,
+    ),
+    triggers: await rows(
+      pool,
+      `SELECT name FROM sys.triggers WHERE parent_id = OBJECT_ID(N'${table}') ORDER BY name`,
+    ),
+  };
+}
+
+const chats = [
+  'CREATE TABLE dbo.chats (id int CONSTRAINT chats_pkey PRIMARY KEY, userId nvarchar(100) NOT NULL)',
+  'CREATE INDEX idx_chats_userId ON dbo.chats (userId)',
+] as const;
+
+void test.each(['keep', 'replace'] as const, (rowsOption) =>
+  test(`apply with rows ${rowsOption} drops an index that a person made on a declared table, keeps a trigger on it and the rows, and the drift fits`, async () => {
+    await using db = await database();
+    const pool = await db.pool();
+    const declaration = new SqlServerDeclaration(chats);
+    await declaration.apply(session(pool), { rows: 'replace' });
+    await rows(
+      pool,
+      `INSERT INTO dbo.chats VALUES (1, N'a'), (2, N'b');
+       CREATE INDEX idx_old_chats_userId ON dbo.chats (userId);`,
+    );
+    await rows(
+      pool,
+      "CREATE TRIGGER dbo.chats_refused ON dbo.chats AFTER INSERT AS THROW 50000, N'refused', 1",
+    );
+
+    await declaration.apply(session(pool), { rows: rowsOption });
+
+    assert.deepEqual(await attached(pool, 'dbo.chats'), {
+      indexes: [{ name: 'chats_pkey' }, { name: 'idx_chats_userId' }],
+      triggers: [{ name: 'chats_refused' }],
+    });
+    assert.deepEqual(
+      await rows(pool, 'SELECT id, userId FROM dbo.chats ORDER BY id'),
+      [
+        { id: 1, userId: 'a' },
+        { id: 2, userId: 'b' },
+      ],
+    );
+    assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  }),
+);
+
+test('apply keeps an index and a trigger on a table that the declaration does not name, and a view on a declared table', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  const declaration = new SqlServerDeclaration(chats);
+  await declaration.apply(session(pool), { rows: 'replace' });
+  await rows(
+    pool,
+    `CREATE TABLE dbo.notes (id int CONSTRAINT notes_pkey PRIMARY KEY, body nvarchar(100));
+     CREATE INDEX notes_by_body ON dbo.notes (body);
+     CREATE INDEX idx_old_chats_userId ON dbo.chats (userId);`,
+  );
+  await rows(
+    pool,
+    "CREATE TRIGGER dbo.notes_refused ON dbo.notes AFTER INSERT AS THROW 50000, N'refused', 1",
+  );
+  await rows(
+    pool,
+    'CREATE VIEW dbo.chat_users AS SELECT userId FROM dbo.chats',
+  );
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(await attached(pool, 'dbo.notes'), {
+    indexes: [{ name: 'notes_by_body' }, { name: 'notes_pkey' }],
+    triggers: [{ name: 'notes_refused' }],
+  });
+  assert.deepEqual(
+    await rows(pool, "SELECT name FROM sys.views WHERE name = N'chat_users'"),
+    [{ name: 'chat_users' }],
+  );
+});
+
+test('apply keeps the constraints that the CREATE TABLE of a declared table makes, their indexes, and an index that it names, when it drops an index that a person made', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  const declaration = new SqlServerDeclaration([
+    'CREATE TABLE dbo.users (id int CONSTRAINT users_pkey PRIMARY KEY)',
+    'CREATE TABLE dbo.chats (id int CONSTRAINT chats_pkey PRIMARY KEY, userId int NOT NULL CONSTRAINT chats_user REFERENCES dbo.users (id), code nvarchar(20) CONSTRAINT chats_code UNIQUE, CONSTRAINT positive CHECK (id > 0), INDEX chats_by_code_user (code, userId))',
+  ]);
+  await declaration.apply(session(pool), { rows: 'replace' });
+  await rows(pool, 'CREATE INDEX chats_by_user ON dbo.chats (userId)');
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(
+    await rows(
+      pool,
+      "SELECT name, RTRIM(type) AS type FROM sys.objects WHERE parent_object_id = OBJECT_ID(N'dbo.chats') ORDER BY name",
+    ),
+    [
+      { name: 'chats_code', type: 'UQ' },
+      { name: 'chats_pkey', type: 'PK' },
+      { name: 'chats_user', type: 'F' },
+      { name: 'positive', type: 'C' },
+    ],
+  );
+  assert.deepEqual(await attached(pool, 'dbo.chats'), {
+    indexes: [
+      { name: 'chats_by_code_user' },
+      { name: 'chats_code' },
+      { name: 'chats_pkey' },
+    ],
+    triggers: [],
+  });
 });
 
 test('apply with rows keep keeps the stored identity values, and the next insert gets a larger id', async () => {

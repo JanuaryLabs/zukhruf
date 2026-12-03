@@ -1,5 +1,7 @@
 # Keep rows rebuilds a table and keeps its references
 
+Superseded in part on 2026-12-03 (#7069): `apply` drops the indexes and triggers on a declared table that the declaration does not name before it rebuilds the table, so a rebuild makes none of them again ([ADR 0002](./0002-a-stale-object-replaces-the-whole-declaration.md)).
+
 [ADR 0002](./0002-a-stale-object-replaces-the-whole-declaration.md) lets `apply` replace every object of a stale declaration, and the rows are gone. Six callers in other repositories must keep their rows. Each one has its own code that makes a stored table fit its declaration and keeps the rows. Three of these copies have bugs. One copy deletes the rows of child tables through an `ON DELETE CASCADE`. Thus `new Declaration(statements, { rows })` takes `rows: 'keep'`, and `apply` then rebuilds each stale table. `rows` has no default, so no caller loses rows because it forgot an option.
 
 SQLite cannot change a CHECK, a type or a constraint in place. "Making Other Kinds Of Table Schema Changes" on [the ALTER TABLE page](https://www.sqlite.org/lang_altertable.html) gives 12 steps: turn foreign keys off, start a transaction, make a new table `X_next`, copy the rows, drop `X`, rename `X_next` to `X`, make the indexes, triggers and views again, run `PRAGMA foreign_key_check`, commit, and turn foreign keys on.

@@ -399,7 +399,7 @@ test("apply inside the caller's transaction is undone when the caller rolls back
   assert.equal(declaration.drift(database).drift, 'stale');
 });
 
-test('apply leaves every object the declaration does not name', async () => {
+test('apply leaves every table the declaration does not name, with its rows', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));
   database.exec(`CREATE TABLE events (at TEXT) STRICT;
@@ -600,7 +600,7 @@ test('with rows keep, kept rows that break a foreign key of the new declaration 
   assert.equal(count(database, 'cases'), 1);
 });
 
-test('with rows keep, the indexes, triggers and views on a rebuilt table that the declaration does not name stay and work', async () => {
+test('with rows keep, a rebuilt table loses the indexes and triggers that the declaration does not name, and a view on it stays and works', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));
   database.exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT;
@@ -621,20 +621,94 @@ test('with rows keep, the indexes, triggers and views on a rebuilt table that th
     stored(database)
       .filter(({ type }) => type !== 'table')
       .map(({ name }) => name),
-    ['named', 'runs_at', 'runs_logged', 'runs_name'],
+    ['named', 'runs_at'],
   );
-  database.exec("INSERT INTO runs (id, name) VALUES (2, 'second')");
-  assert.deepEqual(rows(database, 'SELECT * FROM log ORDER BY id'), [
-    { id: 1 },
-    { id: 2 },
-  ]);
+  database.exec("INSERT INTO runs (id, name) VALUES (2, 'first')");
+  assert.deepEqual(rows(database, 'SELECT * FROM log'), [{ id: 1 }]);
   assert.deepEqual(rows(database, 'SELECT name FROM named ORDER BY name'), [
     { name: 'first' },
-    { name: 'second' },
+    { name: 'first' },
   ]);
-  assert.throws(
-    () => database.exec("INSERT INTO runs (id, name) VALUES (3, 'first')"),
-    /UNIQUE constraint failed: runs\.name/,
+});
+
+const chats = [
+  'CREATE TABLE chats (id INTEGER PRIMARY KEY, userId TEXT NOT NULL) STRICT',
+  'CREATE INDEX idx_chats_userId ON chats (userId)',
+] as const;
+
+void test.each(['keep', 'replace'] as const, (kept) =>
+  test(`apply with rows ${kept} drops an index and a trigger that a person made on a declared table, keeps the rows, and the drift fits`, async () => {
+    await using scratch = await new TemporaryFiles().directory('drift-');
+    using database = open(join(scratch.path, 'data.sqlite'));
+    const declaration = new SqliteDeclaration(chats);
+    declaration.apply(database, { rows: 'replace' });
+    database.exec(`INSERT INTO chats VALUES (1, 'a'), (2, 'b');
+      CREATE INDEX idx_old_chats_userId ON chats (userId);
+      CREATE TRIGGER chats_refused BEFORE INSERT ON chats BEGIN SELECT RAISE(ABORT, 'refused'); END`);
+
+    declaration.apply(database, { rows: kept });
+
+    assert.deepEqual(
+      stored(database).map(({ type, name }) => ({ type, name })),
+      [
+        { type: 'table', name: 'chats' },
+        { type: 'index', name: 'idx_chats_userId' },
+      ],
+    );
+    assert.deepEqual(rows(database, 'SELECT * FROM chats ORDER BY id'), [
+      { id: 1, userId: 'a' },
+      { id: 2, userId: 'b' },
+    ]);
+    assert.equal(declaration.drift(database).drift, 'fits');
+  }),
+);
+
+test('apply keeps an index and a trigger on a table that the declaration does not name, and a view on a declared table', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const declaration = new SqliteDeclaration(chats);
+  declaration.apply(database, { rows: 'replace' });
+  database.exec(`CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT) STRICT;
+    CREATE INDEX notes_by_body ON notes (body);
+    CREATE TRIGGER notes_refused BEFORE INSERT ON notes BEGIN SELECT RAISE(ABORT, 'refused'); END;
+    CREATE VIEW chat_users AS SELECT userId FROM chats;
+    CREATE INDEX idx_old_chats_userId ON chats (userId)`);
+
+  declaration.apply(database, { rows: 'keep' });
+
+  assert.deepEqual(
+    stored(database)
+      .filter(({ name }) => name !== 'chats' && name !== 'idx_chats_userId')
+      .map(({ type, name }) => ({ type, name })),
+    [
+      { type: 'view', name: 'chat_users' },
+      { type: 'table', name: 'notes' },
+      { type: 'index', name: 'notes_by_body' },
+      { type: 'trigger', name: 'notes_refused' },
+    ],
+  );
+});
+
+test('apply keeps the indexes that the CREATE TABLE of a declared table makes, when it drops an index that a person made', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const declaration = new SqliteDeclaration([
+    'CREATE TABLE chats (id TEXT PRIMARY KEY, code TEXT UNIQUE, userId TEXT) STRICT',
+  ]);
+  declaration.apply(database, { rows: 'replace' });
+  database.exec('CREATE INDEX chats_by_user ON chats (userId)');
+
+  declaration.apply(database, { rows: 'keep' });
+
+  assert.deepEqual(
+    rows(
+      database,
+      "SELECT name, origin FROM pragma_index_list('chats') ORDER BY name",
+    ),
+    [
+      { name: 'sqlite_autoindex_chats_1', origin: 'pk' },
+      { name: 'sqlite_autoindex_chats_2', origin: 'u' },
+    ],
   );
 });
 
@@ -674,7 +748,7 @@ test("with rows keep, a table that refers to itself counts as referenced inside 
   }
 });
 
-test('with rows keep, a trigger on a rebuilt table that names a dropped column fails apply with the error of SQLite, and the table and its rows stay as they were', async () => {
+test('with rows keep, a declared trigger on a rebuilt table that names a dropped column fails apply with the error of SQLite, and the table and its rows stay as they were', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));
   database.exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY, note TEXT) STRICT;
@@ -684,6 +758,7 @@ test('with rows keep, a trigger on a rebuilt table that names a dropped column f
   const before = stored(database);
   const declaration = new SqliteDeclaration([
     'CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT',
+    'CREATE TRIGGER runs_gone AFTER DELETE ON runs BEGIN INSERT INTO log VALUES (old.note); END',
   ]);
 
   assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
@@ -722,7 +797,7 @@ test('with rows keep, a view that names a dropped column of a rebuilt table fail
   ]);
 });
 
-test('with rows keep, the triggers and views on a rebuilt table that do not name a dropped column work after apply', async () => {
+test('with rows keep, the declared triggers and the views on a rebuilt table that do not name a dropped column work after apply', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));
   database.exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT, note TEXT) STRICT;
@@ -734,6 +809,9 @@ test('with rows keep, the triggers and views on a rebuilt table that do not name
     INSERT INTO runs VALUES (1, 'first', 'gone')`);
   const declaration = new SqliteDeclaration([
     'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
+    "CREATE TRIGGER runs_added AFTER INSERT ON runs BEGIN INSERT INTO log VALUES ('insert', new.id); END",
+    "CREATE TRIGGER runs_named AFTER UPDATE OF name ON runs BEGIN INSERT INTO log VALUES ('update', new.id); END",
+    "CREATE TRIGGER runs_gone AFTER DELETE ON runs BEGIN INSERT INTO log VALUES ('delete', old.id); END",
   ]);
 
   declaration.apply(database, { rows: 'keep' });
