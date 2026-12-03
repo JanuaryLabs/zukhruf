@@ -101,7 +101,7 @@ The row of one object in the ledger.
 _Avoid_: Record, entry
 
 **Owner**:
-The `name` of the declaration that a ledger row belongs to, in the column `owner`. One row, so one owner, for each object in a ledger. `apply` refuses an object that another owner holds, and drops an object that its owner no longer names. A row that a version before the owner wrote has none until a declaration that names its object claims it. A declaration that composes another's statements owns them.
+The `name` of the declaration that a ledger row belongs to, in the column `owner`. One row, so one owner, for each object in a ledger. `apply` refuses an object that another owner holds, except a schema, which holds the objects of several declarations and keeps the owner whose `apply` made it, and drops an object that its owner no longer names. A row that a version before the owner wrote has none until a declaration that names its object claims it. A declaration that composes another's statements owns them.
 _Avoid_: Creator, author, part-of (kubectl's label for the same fact)
 
 **Removed object**:
