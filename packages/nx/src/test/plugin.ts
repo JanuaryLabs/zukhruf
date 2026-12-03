@@ -1,6 +1,14 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire, findPackageJSON } from 'node:module';
-import { basename, dirname, extname, join, relative } from 'node:path';
+import {
+  basename,
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  relative,
+  sep,
+} from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import {
@@ -39,6 +47,32 @@ const inputs: TargetConfiguration['inputs'] = [
   { env: 'DOCKER_CONTEXT' },
   { env: 'DOCKER_HOST' },
 ];
+
+// The files that a test target runs to run its tests. In a workspace that
+// holds them as its own source, as zukhruf holds this package, no project of
+// a test depends on them, so they join the key of each test target. In
+// node_modules the lockfile keys them already, and Nx hashes no file outside
+// the workspace (#7054).
+const runnerFiles = [
+  run,
+  ...['concurrent-tests', 'concurrent-node-test', 'test-file'].map((name) =>
+    join(import.meta.dirname, `${name}${extname(import.meta.filename)}`),
+  ),
+];
+function runnerInputs(workspaceRoot: string) {
+  const folder = relative(workspaceRoot, import.meta.dirname);
+  if (
+    folder.startsWith('..') ||
+    isAbsolute(folder) ||
+    folder.split(sep).includes('node_modules')
+  ) {
+    return [];
+  }
+  return runnerFiles.map(
+    (file) =>
+      `{workspaceRoot}/${relative(workspaceRoot, file).split(sep).join('/')}`,
+  );
+}
 
 /**
  * Gives the `test` target, a `node --test` run, to each project root that
@@ -108,8 +142,17 @@ export const createNodes: CreateNodes<TestOptions> = [
           root,
           new Set(configFiles),
         ).includes('test:docker');
+        const projectRoot = join(context.workspaceRoot, root);
+        // Outside every project, so the state is no input of a test target
+        // and no file of a commit (ADR 0027).
+        const failedFirst = join(
+          context.workspaceRoot,
+          'node_modules/.cache/@zukhruf/nx/test',
+          root,
+          'failed-first.json',
+        );
         const command = [
-          `${node} "${relative(join(context.workspaceRoot, root), run)}" --test --no-warnings`,
+          `${node} "${relative(projectRoot, run)}" --test --no-warnings --failed-first="${relative(projectRoot, failedFirst)}"`,
           `--test-timeout=${timeout}`,
           ...new Set([
             ...flags,
@@ -130,7 +173,7 @@ export const createNodes: CreateNodes<TestOptions> = [
           options: { command, cwd: '{projectRoot}' },
           outputs: ['{projectRoot}/test-results.xml'],
           cache: true,
-          inputs,
+          inputs: [...inputs, ...runnerInputs(context.workspaceRoot)],
           dependsOn: ['^build'],
         };
         return { projects: { [root]: { targets: { test } } } };

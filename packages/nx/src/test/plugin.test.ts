@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, realpath, symlink } from 'node:fs/promises';
+import { mkdir, readFile, readdir, realpath, symlink } from 'node:fs/promises';
 import { dirname, extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
@@ -45,9 +46,10 @@ const passing = (name: string) =>
 const reporters =
   '--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results.xml';
 
-// The script that the command runs, written relative to the project root.
+// The script that the command runs and the state of its failed tests, written
+// relative to the project root.
 const runner = (workspaceRoot: string, root: string) =>
-  `node "${relative(join(workspaceRoot, root), join(dirname(pluginEntry), `run${extname(pluginEntry)}`))}" --test --no-warnings`;
+  `node "${relative(join(workspaceRoot, root), join(dirname(pluginEntry), `run${extname(pluginEntry)}`))}" --test --no-warnings --failed-first="${'../'.repeat(root.split('/').length)}node_modules/.cache/@zukhruf/nx/test/${root}/failed-first.json"`;
 
 // The key of every test target (ADR 0023).
 const testInputs = [
@@ -143,6 +145,54 @@ test('a second run of tests whose inputs did not change replays their result ins
   assert.equal(await probe.read('runs'), 'ran\n');
 });
 
+test('in a workspace that holds the runner as its own source, an edit of the runner runs the tests again instead of replaying them', async (t) => {
+  // The plugin and its runner as zukhruf holds them: source files of the
+  // workspace, which no project of a test depends on.
+  const source = async (path: string) =>
+    readFile(join(import.meta.dirname, path), 'utf8');
+  const copies = Object.fromEntries(
+    await Promise.all(
+      [
+        'plugin',
+        'run',
+        'concurrent-tests',
+        'concurrent-node-test',
+        'test-file',
+      ].map(async (name) => [
+        `tools/nx/src/test/${name}.ts`,
+        await source(`${name}.ts`),
+      ]),
+    ),
+  );
+  await using probe = await temporaryWorkspace<TestTarget>({
+    files: {
+      ...copies,
+      'tools/nx/src/project-roots.ts': await source('../project-roots.ts'),
+      '.gitignore': 'test-results.xml\nruns\n',
+      'packages/a/package.json': packageJson('a'),
+      'packages/a/src/x.test.ts':
+        "import { appendFileSync } from 'node:fs';\nimport { test } from 'node:test';\ntest('x', () => appendFileSync('../../runs', 'ran\\n'));\n",
+    },
+    plugins: ['./tools/nx/src/test/plugin.ts'],
+    links: ['nx', 'vite', '@nx/devkit', '@zukhruf/process'],
+    packages: {},
+    signal: t.signal,
+  });
+  const first = await probe.nx('run', 'a:test');
+  const replayed = await probe.nx('run', 'a:test');
+  await probe.write(
+    'tools/nx/src/test/run.ts',
+    `${copies['tools/nx/src/test/run.ts']}\n// An edit of the runner.\n`,
+  );
+
+  const edited = await probe.nx('run', 'a:test');
+
+  assert.equal(first.exitCode, 0, first.output);
+  assert.equal(replayed.exitCode, 0, replayed.output);
+  assert.equal(edited.exitCode, 0, edited.output);
+  assert.equal(await probe.read('runs'), 'ran\nran\n');
+});
+
 test('the source plugin runs its source script with the source condition of zukhruf', async (t) => {
   const sourcePlugin = join(import.meta.dirname, 'plugin.ts');
   await using probe = await workspace(
@@ -158,7 +208,7 @@ test('the source plugin runs its source script with the source condition of zukh
 
   assert.equal(
     targets['test']?.options.command,
-    `node --conditions=@zukhruf/source "${relative(join(probe.path, 'packages/a'), join(import.meta.dirname, 'run.ts'))}" --test --no-warnings --test-timeout=300000 ${reporters} --selection="src/**/*.test.ts" {args}`,
+    `node --conditions=@zukhruf/source "${relative(join(probe.path, 'packages/a'), join(import.meta.dirname, 'run.ts'))}" --test --no-warnings --failed-first="../../node_modules/.cache/@zukhruf/nx/test/packages/a/failed-first.json" --test-timeout=300000 ${reporters} --selection="src/**/*.test.ts" {args}`,
   );
 });
 
@@ -436,6 +486,41 @@ test('a flag before a file after -- selects by name in that file only', async (t
 
   assert.equal(run.exitCode, 0, run.output);
   assert.deepEqual(testCases(report), ['login']);
+});
+
+test('a red run keeps its failure for the next run of its own project, outside the files of the project', async (t) => {
+  await using probe = await workspace(t.signal, {
+    'packages/a/package.json': packageJson('a'),
+    'packages/a/src/x.test.ts':
+      "import { test } from 'node:test';\ntest('x', () => { throw new Error('red'); });\n",
+    'packages/a/src/y.test.ts': passing('y'),
+    'packages/b/package.json': packageJson('b'),
+    'packages/b/src/z.test.ts': passing('z'),
+  });
+  // Each test process of a run prints one summary.
+  const summaries = (output: string) =>
+    stripVTControlCharacters(output).match(/^ℹ tests \d+$/gm)?.length;
+
+  const red = await probe.nx('run', 'a:test');
+  const files = await readdir(join(probe.path, 'packages/a'), {
+    recursive: true,
+  });
+  const other = await probe.nx('run', 'b:test');
+  await probe.write('packages/a/src/x.test.ts', passing('x'));
+  const fixed = await probe.nx('run', 'a:test');
+
+  assert.notEqual(red.exitCode, 0, red.output);
+  assert.deepEqual(files.toSorted(), [
+    'package.json',
+    'src',
+    'src/x.test.ts',
+    'src/y.test.ts',
+    'test-results.xml',
+  ]);
+  assert.equal(other.exitCode, 0, other.output);
+  assert.equal(summaries(other.output), 1, other.output);
+  assert.equal(fixed.exitCode, 0, fixed.output);
+  assert.equal(summaries(fixed.output), 2, fixed.output);
 });
 
 void test.each(
