@@ -116,15 +116,37 @@ test('SQLite write locks expire while the caller waits in a synchronous write', 
   const sqlite = new Sqlite();
   await using database = await sqlite.database();
   database.connection.exec('CREATE TABLE records (value INTEGER)');
-  await using lock = await sqlite.writeLock(database.path, 200);
-  assert.throws(
-    () => database.connection.exec('INSERT INTO records VALUES (1)'),
-    /database is locked/,
-  );
+  database.connection.exec('PRAGMA busy_timeout = 30000');
+  using probe = new DatabaseSync(database.path, { timeout: 0 });
+  const SQLITE_BUSY = 5;
+  const lockHeld = () => {
+    try {
+      probe.exec('BEGIN IMMEDIATE');
+    } catch (error) {
+      if (
+        Error.isError(error) &&
+        'errcode' in error &&
+        error.errcode === SQLITE_BUSY
+      )
+        return true;
+      throw error;
+    }
+    probe.exec('ROLLBACK');
+    return false;
+  };
+  await using lock = await sqlite.writeLock(database.path, 2_000);
 
-  database.connection.exec('PRAGMA busy_timeout = 5000');
+  // Act: an order, not a duration (#7065). The probe and the write are one
+  // synchronous step, so the write starts right after the probe found the
+  // lock held, and it succeeds only once the holder ends the lock by itself.
+  // The 2 s hold only has to outlast the resume from writeLock to the probe.
+  // That a write is refused while the lock is held is the other write lock
+  // tests' claim.
+  const heldBeforeWrite = lockHeld();
   database.connection.exec('INSERT INTO records VALUES (2)');
 
+  // Assert
+  assert.equal(heldBeforeWrite, true);
   assert.equal(
     database.connection.prepare('SELECT value FROM records').get()?.value,
     2,
