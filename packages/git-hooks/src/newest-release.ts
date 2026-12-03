@@ -105,6 +105,18 @@ export class NewestRelease extends Step<Push> {
       return this.pass(
         `${this.#scope} packages are at ${[...new Set(newest.versions.values())].join(', ')}`,
       );
+    // npm rewrites the lockfile in a snapshot outside the repo, where a link
+    // to another checkout does not resolve, so the bump would drop each such
+    // link: context-compiler lost its 29 @eltjs links in two bump commits on
+    // 2026-12-03 (ADR 0007).
+    const linked = await outsideLinked(snapshot.folder, behind);
+    if (linked.length > 0)
+      return this.skip(
+        [
+          `skipped: ${this.#scope} packages are behind, but these lockfiles link packages from another checkout, which a bump in a snapshot would drop; bump them by hand:`,
+          ...linked.map((line) => `  ${line}`),
+        ].join('\n'),
+      );
     // The newest versions of the packages that are behind.
     const versions = [
       ...new Set(
@@ -334,4 +346,24 @@ function firstLine(text: string): string {
       .map((line) => line.trim())
       .find((line) => line !== '') ?? ''
   );
+}
+
+// Each lockfile of the folders that links a package to a folder outside the
+// repo, with its first link, as `NoOutsideLinks` reads them.
+async function outsideLinked(
+  root: string,
+  folders: readonly string[],
+): Promise<string[]> {
+  const linked: string[] = [];
+  for (const folder of folders) {
+    const links = Lockfile.parse(
+      await readFile(join(root, folder, 'package-lock.json'), 'utf8'),
+    ).outsideLinks();
+    const [first] = links;
+    if (first !== undefined)
+      linked.push(
+        `${posix.join(folder, 'package-lock.json')}: ${links.length} ${links.length === 1 ? 'link' : 'links'}, such as ${first.name} → ${first.target}`,
+      );
+  }
+  return linked;
 }

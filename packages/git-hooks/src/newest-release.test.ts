@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
-import { mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -103,17 +103,21 @@ async function registry(
 // @zukhruf/x 1.0.0, @zukhruf/y 1.0.0 and `carrier`, a third party that
 // depends on @zukhruf/y ^1.0.0; it can release @zukhruf/x 1.1.0, whose
 // dependencies are `next`, and @zukhruf/y 1.1.0. With `carrier`, the root
-// also depends on carrier 1.0.0. `onInstall` runs at each request of an
+// also depends on carrier 1.0.0. With `linkedOutside`, the root also depends
+// on `outside`, a folder beside the repo (`file:../outside`), which npm records
+// as a link outside the repo. `onInstall` runs at each request of an
 // `npm install`.
 async function releasedRepository(
   top: string,
   {
     next = {},
     carrier = false,
+    linkedOutside = false,
     onInstall = async () => {},
   }: {
     readonly next?: Readonly<Record<string, string>>;
     readonly carrier?: boolean;
+    readonly linkedOutside?: boolean;
     readonly onInstall?: () => Promise<void>;
   } = {},
 ) {
@@ -181,6 +185,7 @@ async function releasedRepository(
         dependencies: {
           '@zukhruf/x': '^1.0.0',
           ...(carrier ? { carrier: '1.0.0' } : {}),
+          ...(linkedOutside ? { outside: 'file:../outside' } : {}),
         },
       },
       null,
@@ -195,6 +200,13 @@ async function releasedRepository(
       2,
     )}\n`,
   );
+  if (linkedOutside) {
+    await mkdir(join(top, 'outside'));
+    await writeFile(
+      join(top, 'outside/package.json'),
+      JSON.stringify({ name: 'outside', version: '1.0.0' }),
+    );
+  }
   await npm('.', 'install');
   await npm('tool', 'install');
   await repo.commit('first');
@@ -483,4 +495,28 @@ test('a package of the scope that a third party brings in moves to the newest ve
   );
   assert.equal(await repo.locked(bump, 'package-lock.json'), '1.0.0');
   assert.equal(await repo.git('status', '--porcelain'), '');
+});
+
+test('a lockfile that links a package from another checkout skips the step and writes nothing, because a bump in a snapshot would drop the link', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, { linkedOutside: true });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+  const lockfile = await readFile(join(repo.root, 'package-lock.json'), 'utf8');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+skipped: @zukhruf packages are behind, but these lockfiles link packages from another checkout, which a bump in a snapshot would drop; bump them by hand:\n\s+package-lock\.json: 1 link, such as outside → \.\.\/outside$/m,
+  );
+  assert.equal(await repo.remoteHead(), repo.local);
+  assert.equal(
+    await readFile(join(repo.root, 'package-lock.json'), 'utf8'),
+    lockfile,
+  );
 });

@@ -530,6 +530,12 @@ The step never stops a push for a reason outside the push. It skips, writes noth
   ```
 
 - When the push does not send the branch that HEAD is on, at HEAD, or when HEAD is on no branch.
+- When a lockfile that the bump would rewrite links a package from another checkout (`file:../<folder>`, `npm link`), such as context-compiler's `@eltjs` links to elt. npm rewrites the lockfile in a snapshot outside the repo, where that link does not resolve, so the bump would drop it:
+
+  ```text
+  bump      skipped: @zukhruf packages are behind, but these lockfiles link packages from another checkout, which a bump in a snapshot would drop; bump them by hand:
+              package-lock.json: 29 links, such as @eltjs/chunking → ../elt/packages/chunking
+  ```
 
 Any other failure of `npm install` or `npm update` stops the push, with the output of npm. This step writes to the repo and runs npm with the tool environment through `Push`, as an exception to the rule that a step never writes the working tree ([ADR 0007](./docs/adr/0007-a-pre-push-step-brings-the-repo-to-the-newest-release-of-a-scope.md)).
 
