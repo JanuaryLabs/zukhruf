@@ -1378,8 +1378,7 @@ describe(
 // These tests run real pools of real worker processes on a fake clock: each
 // job waits on the clock, so a window of two seconds takes no real time, and
 // the time of each job is exact. Each sizing reads a plain computer, not the
-// process, so the tests run at the same time. The test after them runs six
-// pools at once, so it runs alone.
+// process, so the tests run at the same time.
 //
 // In each test the jobs share an engine of a few units, as Vision workers
 // share the Neural Engine: a job past the units waits for one, while the other
@@ -1936,7 +1935,7 @@ void describe('an owner whose sizing keeps learning', () => {
   });
 });
 
-// Six owners on one clock, as six processes read one time, so they run alone.
+// Six owners on one clock, as six processes read one time.
 describe('PoolWorkers of six owners on one clock', () => {
   void test.each(
     [
@@ -2893,9 +2892,10 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     created[2]!.kill();
     await created[2]!.exited();
     await runFor(clock, 999);
-    assert.equal(owner.stats.starting, 0, 'the owner still waits at 999 ms');
+    assert.equal(holds(owner), 0, 'the owner still waits at 999 ms');
+    // The last settle of runFor waits in real time, so the worker may be warm.
     await runFor(clock, 1);
-    assert.equal(owner.stats.starting, 1, 'the owner starts at 1 s, not 2 s');
+    assert.equal(holds(owner), 1, 'the owner starts at 1 s, not 2 s');
   });
 });
 
@@ -6047,9 +6047,47 @@ async function runFor(clock: FakeClock, ms: number): Promise<void> {
   const end = clock.now + ms;
   while (clock.now < end) {
     await clock.settle();
-    await clock.tickAsync(Math.min(10, end - clock.now));
+    await step(clock, end);
   }
   await clock.settle();
+}
+
+// The handles that stay open while no I/O is in flight: a request of the
+// event loop (a read or write of a file, a connect) is in flight.
+const OPEN = new Set([
+  'PipeWrap',
+  'ProcessWrap',
+  'TCPWrap',
+  'TTYWrap',
+  'SignalWrap',
+  'MessagePort',
+  'Timeout',
+  'Immediate',
+]);
+
+/**
+ * One move of 10 ms, at most to `end`, once the caller found the store's
+ * threads quiet. When no I/O of this thread is in flight either, the moves
+ * before the first that holds a timer fire nothing and nothing happens in
+ * real time meanwhile, so the clock makes them in one jump: an hour of idle
+ * workers is a few thousand moves, not 360,000. A timer then fires at its own
+ * time, and the move ends where its 10 ms move would end.
+ */
+async function step(clock: FakeClock, end: number): Promise<void> {
+  const from = clock.now;
+  if (!process.getActiveResourcesInfo().every((type) => OPEN.has(type))) {
+    await clock.tickAsync(Math.min(10, end - from));
+    return;
+  }
+  // The first timer is the one nextAsync fires; this one keeps it before `end`.
+  const bound = clock.setTimeout(() => {}, end - from);
+  try {
+    await clock.nextAsync();
+  } finally {
+    clock.clearTimeout(bound);
+  }
+  const moves = Math.max(1, Math.ceil((clock.now - from) / 10));
+  await clock.tickAsync(Math.min(from + moves * 10, end) - clock.now);
 }
 
 /**
@@ -6306,9 +6344,10 @@ class Held extends EchoWorker {
 }
 
 /**
- * Moves the fake clock of the owners 10 ms at a time until `done` holds, and
- * lets the event loop turn between two moves, so that the real worker
- * processes report on time and the store settles each job between two moves.
+ * Moves the fake clock of the owners 10 ms at a time, as step does, until
+ * `done` holds, and lets the event loop turn between two moves, so that the
+ * real worker processes report on time and the store settles each job
+ * between two moves.
  * While a worker of an owner starts, the clock waits, so a warm-up takes no
  * time on the clock, as an owner measures no job until its workers are ready.
  * Fails when `limit` ms of the clock pass first.
@@ -6325,7 +6364,7 @@ async function drive(
       throw new Error(`Not done after ${limit} ms on the clock`);
     await clock.settle();
     if (owners.every((owner) => owner.stats.starting === 0))
-      await clock.tickAsync(10);
+      await step(clock, end);
     else await setImmediate();
   }
 }
@@ -6368,7 +6407,7 @@ async function driveFor(
   ms: number,
 ): Promise<void> {
   const end = clock.now + ms;
-  await drive(clock, owners, () => clock.now >= end, ms + 10);
+  await drive(clock, owners, () => clock.now >= end, ms);
 }
 
 /**
