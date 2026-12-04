@@ -2,6 +2,7 @@ export type {
   Drift,
   DriftedObject,
   DriftReport,
+  Leftover,
   ObjectKind,
   RemovedTable,
   Rows,

@@ -1,3 +1,5 @@
+import type { Leftover, ObjectKind } from './drift.ts';
+
 // The name of a declaration, which a JavaScript caller can leave out.
 export function declarationName(
   options: { readonly name: string } | undefined,
@@ -36,4 +38,35 @@ export function refuseOthers(
     throw new Error(
       `An object of the declaration belongs to another declaration: ${others.join(', ')}.`,
     );
+}
+
+const OBJECT_KINDS: ReadonlySet<string> = new Set<ObjectKind>([
+  'table',
+  'virtual table',
+  'trigger',
+  'index',
+  'view',
+  'sequence',
+  'function',
+  'procedure',
+  'schema',
+  'comment',
+]);
+
+// Whether a kind that a ledger row holds is a kind of the package.
+export function isObjectKind(kind: string): kind is ObjectKind {
+  return OBJECT_KINDS.has(kind);
+}
+
+// The leftovers among the rows of a read: the rows with no position of a
+// declared statement, each with the kind and the name of its ledger row.
+export function leftoversOf(
+  rows: readonly Record<string, unknown>[],
+): Leftover[] {
+  return rows.flatMap((row): Leftover[] => {
+    const kind = String(row.leftover_kind);
+    return row.position === null && isObjectKind(kind)
+      ? [{ name: String(row.leftover_name), kind }]
+      : [];
+  });
 }

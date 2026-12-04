@@ -3,10 +3,11 @@ import { randomBytes } from 'node:crypto';
 import type {
   DriftReport,
   DriftedObject,
+  Leftover,
   RemovedTable,
   Rows,
 } from '../drift.ts';
-import { declarationName, refuseOthers } from '../ownership.ts';
+import { declarationName, leftoversOf, refuseOthers } from '../ownership.ts';
 import { SchemaDriftError } from '../schema-drift-error.ts';
 import {
   type CatalogName,
@@ -132,6 +133,21 @@ const LEDGER_RELKINDS = `CASE l.kind WHEN 'table' THEN 'rp' WHEN 'index' THEN 'i
 // The declared objects as rows of (kind, name): $2 the kinds, $3 the names.
 const NAMED = `SELECT * FROM ROWS FROM (pg_catalog.unnest($2::text[]), pg_catalog.unnest($3::text[]))`;
 
+// The object in the catalog of the ledger row l: its schema, its name and,
+// for a trigger, its table; no row when the catalog does not store it.
+const CATALOG_OBJECT = `  SELECT n.nspname AS schema, c.relname AS object, NULL::name AS "table"
+  FROM pg_catalog.pg_class AS c JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+  WHERE pg_catalog.concat_ws('.', n.nspname, c.relname) = l.name AND pg_catalog.strpos(${LEDGER_RELKINDS}, c.relkind::text) > 0
+  UNION ALL
+  SELECT n.nspname, p.proname, NULL
+  FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+  WHERE pg_catalog.concat_ws('.', n.nspname, p.proname) = l.name AND p.prokind::text = CASE l.kind WHEN 'function' THEN 'f' WHEN 'procedure' THEN 'p' END
+  UNION ALL
+  SELECT n.nspname, t.tgname, c.relname
+  FROM pg_catalog.pg_trigger AS t JOIN pg_catalog.pg_class AS c ON c.oid = t.tgrelid JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+  WHERE l.kind = 'trigger' AND pg_catalog.concat_ws('.', n.nspname, c.relname, t.tgname) = l.name AND NOT t.tgisinternal
+  LIMIT 1`;
+
 // One statement for the ledger rows of the declaration ($1): it deletes the
 // rows that the declaration owns and does not name, and gives each with its
 // object in the catalog; and it claims the rows of its objects that an older
@@ -145,29 +161,23 @@ const REMOVED = (ledger: string) => `WITH deleted AS (
 SELECT l.kind, l.name, x.schema, x.object, x."table"
 FROM deleted AS l
 LEFT JOIN LATERAL (
-  SELECT n.nspname AS schema, c.relname AS object, NULL::name AS "table"
-  FROM pg_catalog.pg_class AS c JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
-  WHERE pg_catalog.concat_ws('.', n.nspname, c.relname) = l.name AND pg_catalog.strpos(${LEDGER_RELKINDS}, c.relkind::text) > 0
-  UNION ALL
-  SELECT n.nspname, p.proname, NULL
-  FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
-  WHERE pg_catalog.concat_ws('.', n.nspname, p.proname) = l.name AND p.prokind::text = CASE l.kind WHEN 'function' THEN 'f' WHEN 'procedure' THEN 'p' END
-  UNION ALL
-  SELECT n.nspname, t.tgname, c.relname
-  FROM pg_catalog.pg_trigger AS t JOIN pg_catalog.pg_class AS c ON c.oid = t.tgrelid JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
-  WHERE l.kind = 'trigger' AND pg_catalog.concat_ws('.', n.nspname, c.relname, t.tgname) = l.name AND NOT t.tgisinternal
-  LIMIT 1
+${CATALOG_OBJECT}
 ) AS x ON true
 ORDER BY l.kind, l.name`;
 
-// The error of a query that names a table that does not exist.
-function undefinedTable(error: unknown): boolean {
+// The error of a query with the SQLSTATE code.
+function hasCode(error: unknown, code: string): boolean {
   return (
     typeof error === 'object' &&
     error !== null &&
     'code' in error &&
-    error.code === '42P01'
+    error.code === code
   );
+}
+
+// The error of a query that names a table that does not exist.
+function undefinedTable(error: unknown): boolean {
+  return hasCode(error, '42P01');
 }
 
 /**
@@ -233,12 +243,20 @@ export class PostgresDeclaration {
   ): Promise<DriftReport> {
     let rows: readonly Record<string, unknown>[];
     try {
-      rows = await this.#read(session, 'checksum', options);
+      rows = await this.#read(session, 'owner', options, true);
     } catch (error) {
-      if (!undefinedTable(error)) throw error;
-      rows = await this.#read(session, 'none', options);
+      // A ledger that a version before the owner wrote has no owner column,
+      // so it shows no leftover; a database with no ledger has none either.
+      if (hasCode(error, '42703'))
+        rows = await this.#read(session, 'checksum', options);
+      else if (undefinedTable(error))
+        rows = await this.#read(session, 'none', options);
+      else throw error;
     }
-    return this.#report(this.#drifts(rows));
+    return this.#report(
+      this.#drifts(rows.filter(({ position }) => position !== null)),
+      leftoversOf(rows),
+    );
   }
 
   /** Throws SchemaDriftError when the drift is not 'fits'. A package calls it when it opens (ADR 0007). */
@@ -367,8 +385,12 @@ FROM (SELECT pg_catalog.to_regclass($1) AS oid) AS r`,
           ],
           queryOptions,
         );
-      if (drifts.size === 0) return;
+      if (drifts.size === 0) {
+        await application.removeLate();
+        return;
+      }
       const made = await application.run();
+      await application.removeLate();
       if (!ledger)
         await transaction.query(
           `CREATE TABLE ${this.#ledger} (name text NOT NULL, kind text NOT NULL, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT pg_catalog.now(), owner text, PRIMARY KEY (kind, name))`,
@@ -401,6 +423,7 @@ FROM (SELECT pg_catalog.to_regclass($1) AS oid) AS r`,
     session: Pick<PostgresSession, 'query'>,
     ledger: 'none' | 'checksum' | 'owner',
     options: SignalOption,
+    leftovers = false,
   ): Promise<readonly Record<string, unknown>[]> {
     if (this.#statements.length === 0) return [];
     const values = this.#statements.map((_, index) => {
@@ -410,37 +433,64 @@ FROM (SELECT pg_catalog.to_regclass($1) AS oid) AS r`,
       );
       return `(${placeholders.join(', ')})`;
     });
-    return session.query(
-      `SELECT d.position, ${PRESENT} AS present, ${DISABLED} AS disabled, ${ledger === 'none' ? 'NULL::text' : 'l.checksum'} AS recorded, ${ledger === 'owner' ? 'l.owner' : 'NULL::text'} AS owner
-FROM (VALUES ${values.join(', ')}) AS d (position, kind, schema, name, qualified, relkinds, target, attribute, "table")
-${ledger === 'none' ? '' : `LEFT JOIN ${this.#ledger} AS l ON l.kind = d.kind AND l.name = d.qualified`}
-ORDER BY d.position`,
-      this.#statements.flatMap((statement, index) => {
-        if (statement.kind !== 'comment')
-          return [
-            index,
-            statement.kind,
-            statement.object.schema,
-            statement.object.name,
-            statement.qualified,
-            RELKINDS[statement.kind],
-            null,
-            null,
-            statement.kind === 'trigger' ? statement.table.name : null,
-          ];
-        const { on } = statement;
+    const parameters = this.#statements.flatMap((statement, index) => {
+      if (statement.kind !== 'comment')
         return [
           index,
           statement.kind,
-          on.object.schema,
-          on.object.name,
+          statement.object.schema,
+          statement.object.name,
           statement.qualified,
-          on.kind === 'column' ? COLUMN_RELKINDS : RELKINDS[on.kind],
-          on.kind,
-          on.kind === 'column' ? on.column : null,
+          RELKINDS[statement.kind],
           null,
+          null,
+          statement.kind === 'trigger' ? statement.table.name : null,
         ];
-      }),
+      const { on } = statement;
+      return [
+        index,
+        statement.kind,
+        on.object.schema,
+        on.object.name,
+        statement.qualified,
+        on.kind === 'column' ? COLUMN_RELKINDS : RELKINDS[on.kind],
+        on.kind,
+        on.kind === 'column' ? on.column : null,
+        null,
+      ];
+    });
+    const columns =
+      '(position, kind, schema, name, qualified, relkinds, target, attribute, "table")';
+    const declared = `SELECT d.position, ${PRESENT} AS present, ${DISABLED} AS disabled, ${ledger === 'none' ? 'NULL::text' : 'l.checksum'} AS recorded, ${ledger === 'owner' ? 'l.owner' : 'NULL::text'} AS owner`;
+    const join =
+      ledger === 'none'
+        ? ''
+        : `LEFT JOIN ${this.#ledger} AS l ON l.kind = d.kind AND l.name = d.qualified`;
+    if (!leftovers)
+      return session.query(
+        `${declared}
+FROM (VALUES ${values.join(', ')}) AS d ${columns}
+${join}
+ORDER BY d.position`,
+        parameters,
+        options,
+      );
+    // The leftovers in the same query: each row that the name owns, that no
+    // statement names, and whose object the catalog stores (#7155).
+    return session.query(
+      `WITH d ${columns} AS (VALUES ${values.join(', ')})
+${declared}, NULL AS leftover_kind, NULL AS leftover_name
+FROM d
+${join}
+UNION ALL
+SELECT NULL, NULL, NULL, NULL, NULL, l.kind, l.name
+FROM ${this.#ledger} AS l
+JOIN LATERAL (
+${CATALOG_OBJECT}
+) AS x ON true
+WHERE l.owner = $${parameters.length + 1} AND NOT EXISTS (SELECT FROM d WHERE d.kind = l.kind AND d.qualified = l.name)
+ORDER BY 1, 6, 7`,
+      [...parameters, this.#name],
       options,
     );
   }
@@ -550,18 +600,21 @@ ORDER BY 1, 2, 3, 4`,
     return drifts;
   }
 
-  #report(drifts: ReadonlyMap<DeclaredStatement, ObjectDrift>): DriftReport {
+  #report(
+    drifts: ReadonlyMap<DeclaredStatement, ObjectDrift>,
+    leftovers: readonly Leftover[] = [],
+  ): DriftReport {
     const objects = this.#statements.flatMap((statement): DriftedObject[] => {
       const drift = drifts.get(statement);
       return drift === undefined
         ? []
         : [{ name: statement.qualified, kind: statement.kind, drift }];
     });
-    if (objects.length === 0) return { drift: 'fits', objects };
+    if (objects.length === 0) return { drift: 'fits', objects, leftovers };
     const none =
       objects.length === this.#statements.length &&
       objects.every(({ drift }) => drift === 'missing');
-    return { drift: none ? 'missing' : 'stale', objects };
+    return { drift: none ? 'missing' : 'stale', objects, leftovers };
   }
 }
 
@@ -604,6 +657,9 @@ class Application {
   readonly #pending = new Set<DeclaredTrigger>();
   readonly #temporary = randomBytes(6).toHex();
   #renamed = 0;
+  // The drops of removed tables and of the routines and sequences that go
+  // after them, which wait until run has rebuilt the declared tables (#7156).
+  #late: string[] = [];
 
   constructor(
     session: PostgresSession,
@@ -726,19 +782,47 @@ class Application {
       'INDEX',
       present('index').map(({ object }) => object),
     );
-    await drop('TABLE', tables);
-    // A function that a dropped table's default or check calls goes after
-    // the table.
-    await drop('FUNCTION', functions);
-    await drop(
-      'PROCEDURE',
-      present('procedure').map(({ object }) => object),
-    );
-    // A sequence that a dropped table's column owns went with the table.
-    await drop(
-      'SEQUENCE IF EXISTS',
-      present('sequence').map(({ object }) => object),
-    );
+    // A removed table goes after run, so that a declared table that referred
+    // to it is rebuilt without the reference first, as a schema compare drops
+    // a foreign key before the table it references (#7156). One whose name a
+    // declared object takes goes now, before its CREATE.
+    const reused = (object: CatalogName) =>
+      this.#statements.some(
+        (statement) =>
+          (statement.kind === 'table' ||
+            statement.kind === 'view' ||
+            statement.kind === 'sequence' ||
+            statement.kind === 'index') &&
+          sameName(statement.object, object),
+      );
+    await drop('TABLE', tables.filter(reused));
+    const later = (what: string, objects: readonly CatalogName[]) =>
+      objects.length === 0
+        ? []
+        : [`DROP ${what} ${objects.map(qualify).join(', ')}`];
+    this.#late = [
+      ...later(
+        'TABLE',
+        tables.filter((table) => !reused(table)),
+      ),
+      // A function that a dropped table's default or check calls goes after
+      // the table.
+      ...later('FUNCTION', functions),
+      ...later(
+        'PROCEDURE',
+        present('procedure').map(({ object }) => object),
+      ),
+      // A sequence that a dropped table's column owns went with the table.
+      ...later(
+        'SEQUENCE IF EXISTS',
+        present('sequence').map(({ object }) => object),
+      ),
+    ];
+  }
+
+  async removeLate(): Promise<void> {
+    for (const sql of this.#late) await this.#query(sql);
+    this.#late = [];
   }
 
   // The COMMENT that removes a comment that the declaration no longer names,

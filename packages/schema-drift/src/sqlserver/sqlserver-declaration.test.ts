@@ -85,10 +85,12 @@ test('a new database stores none of a declaration, and apply makes each object a
       { name: 'App Data', kind: 'schema', drift: 'missing' },
       { name: 'App Data.Mixed', kind: 'table', drift: 'missing' },
     ],
+    leftovers: [],
   });
   assert.deepEqual(await declaration.drift(session(pool)), {
     drift: 'fits',
     objects: [],
+    leftovers: [],
   });
   assert.deepEqual(
     await rows(
@@ -209,6 +211,7 @@ test('a changed statement makes its object stale, and the other objects still fi
   assert.deepEqual(report, {
     drift: 'stale',
     objects: [{ name: 'dbo.runs', kind: 'table', drift: 'stale' }],
+    leftovers: [],
   });
 });
 
@@ -228,6 +231,7 @@ test('an applied object that a person drops by hand is missing, though its ledge
   assert.deepEqual(await declaration.drift(session(pool)), {
     drift: 'stale',
     objects: [{ name: 'dbo.runs.runs_id', kind: 'index', drift: 'missing' }],
+    leftovers: [],
   });
 });
 
@@ -312,6 +316,7 @@ void test.each(
       assert.deepEqual(report, {
         drift: row.drift.length === 0 ? 'fits' : 'stale',
         objects: row.drift,
+        leftovers: [],
       });
     }),
 );
@@ -507,6 +512,7 @@ test('apply with rows keep makes a declared index of a rebuilt table again, so t
   assert.deepEqual(await declaration.drift(session(pool)), {
     drift: 'fits',
     objects: [],
+    leftovers: [],
   });
 });
 
@@ -968,6 +974,7 @@ test('a stored row that does not fit the declared table makes apply fail with th
       { name: 'dbo.runs', kind: 'table', drift: 'stale' },
       { name: 'dbo.runs.runs_by_name', kind: 'index', drift: 'missing' },
     ],
+    leftovers: [],
   });
   assert.deepEqual(await rows(pool, 'SELECT * FROM dbo.runs'), [
     { id: 1, name: null },
@@ -1409,6 +1416,7 @@ test('a declared trigger whose name another table holds in its schema is missing
   assert.deepEqual(await declaration.drift(session(pool)), {
     drift: 'stale',
     objects: [{ name: 'app.runs_audited', kind: 'trigger', drift: 'missing' }],
+    leftovers: [],
   });
 });
 
@@ -1459,6 +1467,7 @@ test('a changed trigger statement makes only the trigger stale, and apply replac
   assert.deepEqual(report, {
     drift: 'stale',
     objects: [{ name: 'app.runs_audited', kind: 'trigger', drift: 'stale' }],
+    leftovers: [],
   });
   assert.equal((await changed.drift(session(pool))).drift, 'fits');
   assert.deepEqual(await audit(pool), [{ event: 'each a' }]);
@@ -1486,6 +1495,7 @@ test('a declared trigger that a person drops by hand is missing, one that a pers
       { name: 'app.runs_audited', kind: 'trigger', drift: 'stale' },
       { name: 'app.runs_renamed', kind: 'trigger', drift: 'missing' },
     ],
+    leftovers: [],
   });
   assert.equal((await declaration.drift(session(pool))).drift, 'fits');
   assert.deepEqual(await audit(pool), [
@@ -2075,4 +2085,75 @@ test('apply of one stale table sends as many queries for 12 declared tables as f
 
   assert.deepEqual(counts[1], counts[0]);
   assert.deepEqual(await rows(pool, 'SELECT name FROM many.t0'), []);
+});
+
+test('apply drops a table that the declaration no longer names after it rebuilds a declared table that referred to it, and the rows of the declared table stay', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  await new SqlServerDeclaration(
+    [
+      'CREATE TABLE dbo.kinds (id int PRIMARY KEY)',
+      'CREATE TABLE dbo.runs (id int PRIMARY KEY, kind int REFERENCES dbo.kinds (id))',
+    ],
+    { name: 'runs' },
+  ).apply(session(pool), { rows: 'replace' });
+  await pool.request().query('INSERT INTO dbo.runs (id) VALUES (1)');
+  const declaration = new SqlServerDeclaration(
+    ['CREATE TABLE dbo.runs (id int PRIMARY KEY, kind int)'],
+    { name: 'runs' },
+  );
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(
+    await rows(pool, "SELECT OBJECT_ID(N'dbo.kinds') AS kinds"),
+    [{ kinds: null }],
+  );
+  assert.deepEqual(await rows(pool, 'SELECT id FROM dbo.runs'), [{ id: 1 }]);
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+});
+
+test('drift lists an object that the name owns and no longer names as a leftover, its drift stays fits, and check passes', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  const runs = 'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100))';
+  await new SqlServerDeclaration(
+    [
+      runs,
+      'CREATE INDEX runs_by_name ON dbo.runs (name)',
+      'CREATE TABLE dbo.archive (id int PRIMARY KEY)',
+    ],
+    { name: 'runs' },
+  ).apply(session(pool), { rows: 'replace' });
+  const declaration = new SqlServerDeclaration([runs], { name: 'runs' });
+
+  assert.deepEqual(await declaration.drift(session(pool)), {
+    drift: 'fits',
+    objects: [],
+    leftovers: [
+      { name: 'dbo.runs.runs_by_name', kind: 'index' },
+      { name: 'dbo.archive', kind: 'table' },
+    ],
+  });
+  await declaration.check(session(pool));
+});
+
+test('drift of a ledger that a version before the owner wrote lists no leftover', async () => {
+  await using db = await database();
+  const pool = await db.pool();
+  const runs = 'CREATE TABLE dbo.runs (id int PRIMARY KEY)';
+  await new SqlServerDeclaration(
+    [runs, 'CREATE TABLE dbo.archive (id int PRIMARY KEY)'],
+    { name: 'runs' },
+  ).apply(session(pool), { rows: 'replace' });
+  await pool
+    .request()
+    .query('ALTER TABLE dbo.zukhruf_schema_drift DROP COLUMN owner');
+
+  assert.deepEqual(
+    await new SqlServerDeclaration([runs], { name: 'runs' }).drift(
+      session(pool),
+    ),
+    { drift: 'fits', objects: [], leftovers: [] },
+  );
 });

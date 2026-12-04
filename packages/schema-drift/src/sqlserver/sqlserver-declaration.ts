@@ -3,10 +3,11 @@ import { randomBytes } from 'node:crypto';
 import type {
   DriftReport,
   DriftedObject,
+  Leftover,
   RemovedTable,
   Rows,
 } from '../drift.ts';
-import { declarationName, refuseOthers } from '../ownership.ts';
+import { declarationName, leftoversOf, refuseOthers } from '../ownership.ts';
 import { SchemaDriftError } from '../schema-drift-error.ts';
 import {
   type CatalogName,
@@ -96,14 +97,9 @@ const NAMED = `SELECT 1 FROM OPENJSON(@named) WITH (kind nvarchar(20) '$[0]', na
 // rows that the declaration owns and does not name, and gives each with its
 // object in the catalog; and it claims the rows of its objects that an older
 // version wrote, with no owner, though nothing drifted.
-const REMOVED = (
-  ledger: string,
-) => `DECLARE @deleted TABLE (kind nvarchar(20) NOT NULL, name nvarchar(400) NOT NULL);
-DELETE l OUTPUT deleted.kind, deleted.name INTO @deleted FROM ${ledger} AS l WHERE l.owner = @owner AND NOT EXISTS (${NAMED});
-UPDATE l SET owner = @owner FROM ${ledger} AS l WHERE l.owner IS NULL AND EXISTS (${NAMED});
-SELECT l.kind, l.name, x.[schema], x.object, x.[table]
-FROM @deleted AS l
-OUTER APPLY (SELECT TOP (1) c.[schema], c.object, c.[table] FROM (
+// The object in the catalog of the ledger row l: its schema, its name and,
+// for an index, its table; no row when the catalog does not store it.
+const CATALOG_OBJECT = `SELECT TOP (1) c.[schema], c.object, c.[table] FROM (
   SELECT s.name AS [schema], o.name AS object, CAST(NULL AS sysname) AS [table]
   FROM sys.objects AS o JOIN sys.schemas AS s ON s.schema_id = o.schema_id
   WHERE s.name + N'.' + o.name = l.name AND CHARINDEX(N' ' + RTRIM(o.type) + N' ', ${LEDGER_TYPES}) > 0
@@ -111,7 +107,16 @@ OUTER APPLY (SELECT TOP (1) c.[schema], c.object, c.[table] FROM (
   SELECT s.name, i.name, o.name
   FROM sys.indexes AS i JOIN sys.objects AS o ON o.object_id = i.object_id JOIN sys.schemas AS s ON s.schema_id = o.schema_id
   WHERE l.kind = N'index' AND s.name + N'.' + o.name + N'.' + i.name = l.name
-) AS c) AS x
+) AS c`;
+
+const REMOVED = (
+  ledger: string,
+) => `DECLARE @deleted TABLE (kind nvarchar(20) NOT NULL, name nvarchar(400) NOT NULL);
+DELETE l OUTPUT deleted.kind, deleted.name INTO @deleted FROM ${ledger} AS l WHERE l.owner = @owner AND NOT EXISTS (${NAMED});
+UPDATE l SET owner = @owner FROM ${ledger} AS l WHERE l.owner IS NULL AND EXISTS (${NAMED});
+SELECT l.kind, l.name, x.[schema], x.object, x.[table]
+FROM @deleted AS l
+OUTER APPLY (${CATALOG_OBJECT}) AS x
 ORDER BY l.kind, l.name`;
 
 function quote(identifier: string): string {
@@ -126,14 +131,19 @@ function sameName(a: CatalogName, b: CatalogName): boolean {
   return a.schema === b.schema && a.name === b.name;
 }
 
-// The error of a query that names a table that does not exist.
-function invalidObjectName(error: unknown): boolean {
+// The error of a query with the SQL Server error number.
+function hasNumber(error: unknown, number: number): boolean {
   return (
     typeof error === 'object' &&
     error !== null &&
     'number' in error &&
-    error.number === 208
+    error.number === number
   );
+}
+
+// The error of a query that names a table that does not exist.
+function invalidObjectName(error: unknown): boolean {
+  return hasNumber(error, 208);
 }
 
 /**
@@ -203,12 +213,21 @@ export class SqlServerDeclaration {
   ): Promise<DriftReport> {
     let rows: readonly Record<string, unknown>[];
     try {
-      rows = await this.#read(session, 'checksum', options);
+      rows = await this.#read(session, 'owner', options, true);
     } catch (error) {
-      if (!invalidObjectName(error)) throw error;
-      rows = await this.#read(session, 'none', options);
+      // A ledger that a version before the owner wrote has no owner column
+      // (207), so it shows no leftover; a database with no ledger (208) has
+      // none either.
+      if (hasNumber(error, 207))
+        rows = await this.#read(session, 'checksum', options);
+      else if (invalidObjectName(error))
+        rows = await this.#read(session, 'none', options);
+      else throw error;
     }
-    return this.#report(this.#drifts(rows));
+    return this.#report(
+      this.#drifts(rows.filter(({ position }) => position !== null)),
+      leftoversOf(rows),
+    );
   }
 
   /** Throws SchemaDriftError when the drift is not 'fits'. A package calls it when it opens (ADR 0007). */
@@ -345,6 +364,7 @@ WHEN NOT MATCHED THEN INSERT (name, kind, checksum, owner) VALUES (d.name, d.kin
           },
         );
       }
+      await application.removeLate();
       // A view that is not schema-bound and read a dropped object is
       // refreshed last, after run made what it reads; one that still reads a
       // dropped object fails with the error of the database.
@@ -358,6 +378,7 @@ WHEN NOT MATCHED THEN INSERT (name, kind, checksum, owner) VALUES (d.name, d.kin
     session: Pick<SqlServerSession, 'query'>,
     ledger: 'none' | 'checksum' | 'owner',
     options: SignalOption,
+    leftovers = false,
   ): Promise<readonly Record<string, unknown>[]> {
     if (this.#statements.length === 0) return [];
     const values = this.#statements.map(
@@ -380,12 +401,36 @@ WHEN NOT MATCHED THEN INSERT (name, kind, checksum, owner) VALUES (d.name, d.kin
         [`y${index}`, TYPES[statement.kind]],
       ]),
     );
-    return session.query(
-      `SELECT d.position, ${PRESENT} AS present, ${DISABLED} AS disabled, ${ledger === 'none' ? 'CAST(NULL AS char(64))' : 'l.checksum'} AS recorded, ${ledger === 'owner' ? 'l.owner' : 'CAST(NULL AS nvarchar(400))'} AS owner
-FROM (VALUES ${values.join(', ')}) AS d (position, kind, [schema], name, [table], qualified, types)
-${ledger === 'none' ? '' : `LEFT JOIN ${this.#ledger} AS l ON l.kind = d.kind AND l.name = d.qualified`}
+    const columns =
+      '(position, kind, [schema], name, [table], qualified, types)';
+    const declared = `SELECT d.position, ${PRESENT} AS present, ${DISABLED} AS disabled, ${ledger === 'none' ? 'CAST(NULL AS char(64))' : 'l.checksum'} AS recorded, ${ledger === 'owner' ? 'l.owner' : 'CAST(NULL AS nvarchar(400))'} AS owner`;
+    const join =
+      ledger === 'none'
+        ? ''
+        : `LEFT JOIN ${this.#ledger} AS l ON l.kind = d.kind AND l.name = d.qualified`;
+    if (!leftovers)
+      return session.query(
+        `${declared}
+FROM (VALUES ${values.join(', ')}) AS d ${columns}
+${join}
 ORDER BY d.position`,
-      parameters,
+        parameters,
+        options,
+      );
+    // The leftovers in the same query: each row that the name owns, that no
+    // statement names, and whose object the catalog stores (#7155).
+    return session.query(
+      `WITH d ${columns} AS (SELECT * FROM (VALUES ${values.join(', ')}) AS v ${columns})
+${declared}, CAST(NULL AS nvarchar(20)) AS leftover_kind, CAST(NULL AS nvarchar(400)) AS leftover_name
+FROM d
+${join}
+UNION ALL
+SELECT NULL, NULL, NULL, NULL, NULL, l.kind, l.name
+FROM ${this.#ledger} AS l
+CROSS APPLY (${CATALOG_OBJECT}) AS x
+WHERE l.owner = @owner AND NOT EXISTS (SELECT 1 FROM d WHERE d.kind = l.kind AND d.qualified = l.name)
+ORDER BY 1, 6, 7`,
+      { ...parameters, owner: this.#name },
       options,
     );
   }
@@ -410,18 +455,21 @@ ORDER BY d.position`,
     return drifts;
   }
 
-  #report(drifts: ReadonlyMap<DeclaredStatement, ObjectDrift>): DriftReport {
+  #report(
+    drifts: ReadonlyMap<DeclaredStatement, ObjectDrift>,
+    leftovers: readonly Leftover[] = [],
+  ): DriftReport {
     const objects = this.#statements.flatMap((statement): DriftedObject[] => {
       const drift = drifts.get(statement);
       return drift === undefined
         ? []
         : [{ name: statement.qualified, kind: statement.kind, drift }];
     });
-    if (objects.length === 0) return { drift: 'fits', objects };
+    if (objects.length === 0) return { drift: 'fits', objects, leftovers };
     const none =
       objects.length === this.#statements.length &&
       objects.every(({ drift }) => drift === 'missing');
-    return { drift: none ? 'missing' : 'stale', objects };
+    return { drift: none ? 'missing' : 'stale', objects, leftovers };
   }
 }
 
@@ -481,6 +529,14 @@ class Application {
   readonly #pending = new Set<DeclaredStatement>();
   readonly #temporary = randomBytes(6).toHex();
   #renamed = 0;
+  // The removed tables, and the routines and sequences that go after them,
+  // which wait until run has rebuilt the declared tables (#7156).
+  #late: {
+    readonly tables: readonly CatalogName[];
+    readonly functions: readonly CatalogName[];
+    readonly procedures: readonly CatalogName[];
+    readonly sequences: readonly CatalogName[];
+  } = { tables: [], functions: [], procedures: [], sequences: [] };
 
   constructor(
     session: SqlServerSession,
@@ -648,16 +704,38 @@ ORDER BY 1, 3, 4, 5`,
         await this.query(
           `DROP INDEX ${quote(object.name)} ON ${qualify({ schema: object.schema, name: table })}`,
         );
+    // A removed table goes after run, so that a declared table that referred
+    // to it is rebuilt without the reference first, as a schema compare drops
+    // a foreign key before the table it references (#7156). One whose name a
+    // declared object takes goes now, before its CREATE.
+    const reused = (object: CatalogName) =>
+      this.#statements.some(
+        (statement) =>
+          statement.kind !== 'trigger' && sameName(statement.object, object),
+      );
+    for (const table of await this.#ordered(tables.filter(reused)))
+      await this.query(`DROP TABLE ${qualify(table)}`);
+    this.#late = {
+      tables: tables.filter((table) => !reused(table)),
+      functions,
+      procedures: present('procedure').map(({ object }) => object),
+      sequences: present('sequence').map(({ object }) => object),
+    };
+  }
+
+  async removeLate(): Promise<void> {
+    const { tables, functions, procedures, sequences } = this.#late;
     for (const table of await this.#ordered(tables))
       await this.query(`DROP TABLE ${qualify(table)}`);
     // A function that a dropped table's default or check calls goes after
     // the table.
     for (const routine of await this.#ordered(functions))
       await this.query(`DROP FUNCTION ${qualify(routine)}`);
-    for (const { object } of present('procedure'))
+    for (const object of procedures)
       await this.query(`DROP PROCEDURE ${qualify(object)}`);
-    for (const { object } of present('sequence'))
+    for (const object of sequences)
       await this.query(`DROP SEQUENCE ${qualify(object)}`);
+    this.#late = { tables: [], functions: [], procedures: [], sequences: [] };
   }
 
   // Runs sp_refreshview on each view that read an object that remove

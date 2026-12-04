@@ -39,16 +39,19 @@ export class Collection {
   // the caller and the model, so the host applies it with rows 'replace': a
   // stale table is made again with no rows, and the next upsert of the
   // caller fills it again from the cache (docs/adr/0003).
-  static readonly declaration = new SqliteDeclaration([
-    `CREATE TABLE embedding_document (
+  static readonly declaration = new SqliteDeclaration(
+    [
+      `CREATE TABLE embedding_document (
   id TEXT PRIMARY KEY,
   -- Milliseconds since the Unix epoch.
   published_at INTEGER NOT NULL,
   -- A unit vector of float32 values, in the byte order of the platform.
   vector BLOB NOT NULL
 ) STRICT`,
-    `CREATE INDEX embedding_document_published_at ON embedding_document (published_at)`,
-  ]);
+      `CREATE INDEX embedding_document_published_at ON embedding_document (published_at)`,
+    ],
+    { name: '@zukhruf/embeddings/collection' },
+  );
 
   // The embedding cache of a collection. The host applies it with rows
   // 'keep', so the cache keeps its vectors when the documents are made

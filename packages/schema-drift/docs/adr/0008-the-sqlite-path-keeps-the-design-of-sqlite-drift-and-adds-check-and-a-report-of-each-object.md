@@ -1,5 +1,7 @@
 # The SQLite path keeps the design of sqlite-drift, and adds check and a report of each object
 
+Amended on 2026-12-04 (#7069 S3): `SqliteDeclaration` takes a required `name`, and SQLite gets a ledger, the table `zukhruf_schema_drift` in `main` (`name TEXT COLLATE NOCASE`, `kind`, `owner NOT NULL`, `applied_at`; key `(kind, name)`; `STRICT`, `WITHOUT ROWID`). The ledger records ownership only, for the rules of [ADR 0002](./0002-a-stale-object-replaces-the-whole-declaration.md). It has no checksum: point 1 holds, and `drift` still compares the stored text with the dev database. A checksum beside `sqlite_schema` would be a second truth that can disagree with the stored text, and it would hide the hand edits that SQLite sees. kubectl's ApplySet also records only the members of a set, and the live objects stay the truth. `drift` and `check` read the ledger and never write it. Point 2's report has a third field, `leftovers`, on each engine: each object that the ledger says the `name` owns, that the declaration no longer names and that the database still stores (#7155). It does not change `drift`, and `check` ignores it.
+
 > **Design accepted 2026-12-01.**
 
 Status: Accepted 2026-12-01 (backlog #2625).

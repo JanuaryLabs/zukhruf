@@ -21,6 +21,13 @@ function stored(database: DatabaseSync): Record<string, unknown>[] {
     .map((row) => ({ ...row }));
 }
 
+// The ledger table, as the first apply makes it.
+const ledgerTable = {
+  type: 'table',
+  name: 'zukhruf_schema_drift',
+  sql: "CREATE TABLE zukhruf_schema_drift (name TEXT NOT NULL COLLATE NOCASE, kind TEXT NOT NULL, owner TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ')), PRIMARY KEY (kind, name)) STRICT, WITHOUT ROWID",
+};
+
 function count(database: DatabaseSync, table: string): number {
   return Number(
     database.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n,
@@ -30,10 +37,13 @@ function count(database: DatabaseSync, table: string): number {
 test('a new database stores none of a declaration, and apply creates each object as declared', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE IF NOT EXISTS   events (at TEXT NOT NULL, kind TEXT) STRICT',
-    'CREATE INDEX IF NOT EXISTS events_at ON events (at)',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE IF NOT EXISTS   events (at TEXT NOT NULL, kind TEXT) STRICT',
+      'CREATE INDEX IF NOT EXISTS events_at ON events (at)',
+    ],
+    { name: 'test' },
+  );
 
   assert.equal(declaration.drift(database).drift, 'missing');
   declaration.apply(database, { rows: 'replace' });
@@ -50,6 +60,7 @@ test('a new database stores none of a declaration, and apply creates each object
       name: 'events_at',
       sql: 'CREATE INDEX events_at ON events (at)',
     },
+    ledgerTable,
   ]);
 });
 
@@ -58,9 +69,10 @@ test('a database that stores every object as declared fits, and apply keeps its 
   using database = open(join(scratch.path, 'data.sqlite'));
   database.exec(`CREATE TABLE events (at TEXT NOT NULL) STRICT;
     INSERT INTO events VALUES ('2026-10-15')`);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE IF NOT EXISTS events (at TEXT NOT NULL) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE IF NOT EXISTS events (at TEXT NOT NULL) STRICT'],
+    { name: 'test' },
+  );
 
   declaration.apply(database, { rows: 'replace' });
 
@@ -88,10 +100,13 @@ void test.each(
       CREATE TABLE children (parent INTEGER NOT NULL REFERENCES parents (id)) STRICT;
       INSERT INTO parents (id) VALUES (1);
       INSERT INTO children VALUES (1)`);
-      const declaration = new SqliteDeclaration([
-        "CREATE TABLE parents (id INTEGER PRIMARY KEY, status TEXT CHECK (status IN ('a', 'b'))) STRICT",
-        'CREATE TABLE children (parent INTEGER NOT NULL REFERENCES parents (id)) STRICT',
-      ]);
+      const declaration = new SqliteDeclaration(
+        [
+          "CREATE TABLE parents (id INTEGER PRIMARY KEY, status TEXT CHECK (status IN ('a', 'b'))) STRICT",
+          'CREATE TABLE children (parent INTEGER NOT NULL REFERENCES parents (id)) STRICT',
+        ],
+        { name: 'test' },
+      );
 
       assert.equal(declaration.drift(database).drift, 'stale');
       declaration.apply(database, { rows: 'replace' });
@@ -107,11 +122,14 @@ test('a database that stores some objects of a declaration but not others has dr
   using database = open(join(scratch.path, 'data.sqlite'));
   database.exec(`CREATE TABLE attempts (id INTEGER PRIMARY KEY) STRICT;
     INSERT INTO attempts VALUES (7)`);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE attempts (id INTEGER PRIMARY KEY) STRICT',
-    'CREATE TABLE checks (stream TEXT PRIMARY KEY) STRICT',
-    'CREATE VIEW latest AS SELECT max(id) AS id FROM attempts',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE attempts (id INTEGER PRIMARY KEY) STRICT',
+      'CREATE TABLE checks (stream TEXT PRIMARY KEY) STRICT',
+      'CREATE VIEW latest AS SELECT max(id) AS id FROM attempts',
+    ],
+    { name: 'test' },
+  );
 
   assert.equal(declaration.drift(database).drift, 'stale');
   declaration.apply(database, { rows: 'replace' });
@@ -132,10 +150,13 @@ test('a view whose query differs from its declaration is stale', async () => {
   database.exec(`CREATE TABLE attempts (id INTEGER, at TEXT) STRICT;
     CREATE VIEW latest AS SELECT id FROM attempts`);
 
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE attempts (id INTEGER, at TEXT) STRICT',
-    'CREATE VIEW latest AS SELECT id, at FROM attempts',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE attempts (id INTEGER, at TEXT) STRICT',
+      'CREATE VIEW latest AS SELECT id, at FROM attempts',
+    ],
+    { name: 'test' },
+  );
 
   assert.equal(declaration.drift(database).drift, 'stale');
 });
@@ -170,10 +191,12 @@ void test.each(
     test(`a table whose stored text differs from its declaration only in comments fits, and apply keeps the stored text and the rows: ${name}`, async () => {
       await using scratch = await new TemporaryFiles().directory('drift-');
       using database = open(join(scratch.path, 'data.sqlite'));
-      new SqliteDeclaration([older]).apply(database, { rows: 'replace' });
+      new SqliteDeclaration([older], { name: 'test' }).apply(database, {
+        rows: 'replace',
+      });
       database.exec("INSERT INTO jobs VALUES ('a')");
       const before = stored(database);
-      const declaration = new SqliteDeclaration([newer]);
+      const declaration = new SqliteDeclaration([newer], { name: 'test' });
 
       assert.equal(declaration.drift(database).drift, 'fits', newer);
       declaration.apply(database, { rows: 'replace' });
@@ -205,8 +228,10 @@ void test.each(
     test(`a table whose stored text differs from its declaration only in the spaces and line breaks between tokens fits: ${name}`, async () => {
       await using scratch = await new TemporaryFiles().directory('drift-');
       using database = open(join(scratch.path, 'data.sqlite'));
-      new SqliteDeclaration([older]).apply(database, { rows: 'replace' });
-      const declaration = new SqliteDeclaration([newer]);
+      new SqliteDeclaration([older], { name: 'test' }).apply(database, {
+        rows: 'replace',
+      });
+      const declaration = new SqliteDeclaration([newer], { name: 'test' });
 
       assert.equal(declaration.drift(database).drift, 'fits', newer);
     }),
@@ -215,23 +240,29 @@ void test.each(
 test('with rows keep, apply rebuilds the table whose column changed, and a table whose comment changed keeps its stored text and its rows', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));
-  new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT',
-    `CREATE TABLE notes (
+  new SqliteDeclaration(
+    [
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT',
+      `CREATE TABLE notes (
         -- plans.js:871-880
         body TEXT
       ) STRICT`,
-  ]).apply(database, { rows: 'keep' });
+    ],
+    { name: 'test' },
+  ).apply(database, { rows: 'keep' });
   database.exec(`INSERT INTO runs VALUES (1);
     INSERT INTO notes VALUES ('kept')`);
   const notes = stored(database).find(({ name }) => name === 'notes');
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
-    `CREATE TABLE notes (
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
+      `CREATE TABLE notes (
         -- plans.js:888-897
         body TEXT
       ) STRICT`,
-  ]);
+    ],
+    { name: 'test' },
+  );
 
   assert.equal(declaration.drift(database).drift, 'stale');
   declaration.apply(database, { rows: 'keep' });
@@ -244,6 +275,7 @@ test('with rows keep, apply rebuilds the table whose column changed, and a table
       name: 'runs',
       sql: 'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
     },
+    ledgerTable,
   ]);
   assert.deepEqual(rows(database, 'SELECT * FROM notes'), [{ body: 'kept' }]);
   assert.deepEqual(rows(database, 'SELECT * FROM runs'), [
@@ -354,8 +386,10 @@ void test.each(
     test(`a change inside a string, a quoted name or a token, or a change of a column or a constraint beside a comment, is stale: ${name}`, async () => {
       await using scratch = await new TemporaryFiles().directory('drift-');
       using database = open(join(scratch.path, 'data.sqlite'));
-      new SqliteDeclaration([older]).apply(database, { rows: 'replace' });
-      const declaration = new SqliteDeclaration([newer]);
+      new SqliteDeclaration([older], { name: 'test' }).apply(database, {
+        rows: 'replace',
+      });
+      const declaration = new SqliteDeclaration([newer], { name: 'test' });
 
       assert.equal(declaration.drift(database).drift, 'stale', newer);
     }),
@@ -369,9 +403,10 @@ test('drift reads a database opened read-only and changes nothing', async () => 
     writer.exec('CREATE TABLE events (at TEXT) STRICT');
   }
   using reader = open(path, { readOnly: true });
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE events (at TEXT NOT NULL) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE events (at TEXT NOT NULL) STRICT'],
+    { name: 'test' },
+  );
 
   assert.equal(declaration.drift(reader).drift, 'stale');
   assert.deepEqual(stored(reader), [
@@ -387,9 +422,10 @@ test("apply inside the caller's transaction is undone when the caller rolls back
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));
   database.exec('CREATE TABLE events (at TEXT) STRICT');
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE events (at TEXT NOT NULL) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE events (at TEXT NOT NULL) STRICT'],
+    { name: 'test' },
+  );
 
   database.exec('BEGIN IMMEDIATE');
   declaration.apply(database, { rows: 'replace' });
@@ -405,9 +441,10 @@ test('apply leaves every table the declaration does not name, with its rows', as
   database.exec(`CREATE TABLE events (at TEXT) STRICT;
     CREATE TABLE notes (body TEXT) STRICT;
     INSERT INTO notes VALUES ('kept')`);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE events (at TEXT NOT NULL) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE events (at TEXT NOT NULL) STRICT'],
+    { name: 'test' },
+  );
 
   declaration.apply(database, { rows: 'replace' });
 
@@ -417,9 +454,12 @@ test('apply leaves every table the declaration does not name, with its rows', as
 test('a declaration that cannot stand alone in an empty database fails when it is made, with the error of SQLite', () => {
   assert.throws(
     () =>
-      new SqliteDeclaration([
-        'CREATE TRIGGER events_deleted AFTER DELETE ON events BEGIN SELECT 1; END',
-      ]),
+      new SqliteDeclaration(
+        [
+          'CREATE TRIGGER events_deleted AFTER DELETE ON events BEGIN SELECT 1; END',
+        ],
+        { name: 'test' },
+      ),
     /no such table: main\.events/,
   );
 });
@@ -434,9 +474,10 @@ test("apply inside the caller's transaction fails with the error that made SQLit
     CREATE TRIGGER children_kept BEFORE DELETE ON children BEGIN SELECT RAISE(ROLLBACK, 'children are kept'); END;
     INSERT INTO parents VALUES (1);
     INSERT INTO children VALUES (1)`);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE parents (id INTEGER PRIMARY KEY, name TEXT) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE parents (id INTEGER PRIMARY KEY, name TEXT) STRICT'],
+    { name: 'test' },
+  );
 
   database.exec('BEGIN IMMEDIATE');
   assert.throws(() => declaration.apply(database, { rows: 'replace' }), {
@@ -463,9 +504,12 @@ test('with rows keep, a table with a new column keeps its rows, the new column g
   using database = open(join(scratch.path, 'data.sqlite'));
   database.exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT NOT NULL, note TEXT) STRICT;
     INSERT INTO runs VALUES (1, 'first', 'gone'), (2, 'second', 'gone')`);
-  const declaration = new SqliteDeclaration([
-    "CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'done') STRICT",
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      "CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'done') STRICT",
+    ],
+    { name: 'test' },
+  );
 
   declaration.apply(database, { rows: 'keep' });
 
@@ -486,9 +530,12 @@ test('with rows keep, a row the new declaration refuses fails apply with the err
     INSERT INTO runs VALUES (1, 'a'), (2, 'b');
     INSERT INTO cases VALUES (1), (2)`);
   const before = stored(database);
-  const declaration = new SqliteDeclaration([
-    "CREATE TABLE runs (id INTEGER PRIMARY KEY, status TEXT CHECK (status IN ('a'))) STRICT",
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      "CREATE TABLE runs (id INTEGER PRIMARY KEY, status TEXT CHECK (status IN ('a'))) STRICT",
+    ],
+    { name: 'test' },
+  );
 
   assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
     message: /CHECK constraint failed/,
@@ -510,11 +557,14 @@ test('with rows keep, a table that other tables reference keeps the rows of its 
     INSERT INTO runs VALUES (1), (2);
     INSERT INTO cases VALUES (10, 1), (20, 2);
     INSERT INTO scores VALUES (10, 0.5), (20, 0.75)`);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
-    'CREATE TABLE cases (id INTEGER PRIMARY KEY, run INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE) STRICT',
-    'CREATE TABLE scores (`case` INTEGER NOT NULL REFERENCES cases (id) ON DELETE CASCADE, value REAL) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
+      'CREATE TABLE cases (id INTEGER PRIMARY KEY, run INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE) STRICT',
+      'CREATE TABLE scores (`case` INTEGER NOT NULL REFERENCES cases (id) ON DELETE CASCADE, value REAL) STRICT',
+    ],
+    { name: 'test' },
+  );
 
   declaration.apply(database, { rows: 'keep' });
 
@@ -537,9 +587,10 @@ test("with rows keep, a referenced table inside the caller's transaction fails b
     INSERT INTO runs VALUES (1);
     INSERT INTO cases VALUES (1)`);
   const before = stored(database);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT'],
+    { name: 'test' },
+  );
 
   database.exec('BEGIN IMMEDIATE');
   try {
@@ -562,9 +613,12 @@ test("with rows keep, a table that no table references is rebuilt inside the cal
     CREATE TABLE cases (run INTEGER NOT NULL REFERENCES runs (id)) STRICT;
     INSERT INTO runs VALUES (1);
     INSERT INTO cases VALUES (1)`);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE cases (run INTEGER NOT NULL REFERENCES runs (id), label TEXT) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE cases (run INTEGER NOT NULL REFERENCES runs (id), label TEXT) STRICT',
+    ],
+    { name: 'test' },
+  );
 
   database.exec('PRAGMA legacy_alter_table = ON');
   database.exec('BEGIN IMMEDIATE');
@@ -585,10 +639,13 @@ test('with rows keep, kept rows that break a foreign key of the new declaration 
     CREATE TABLE cases (run INTEGER NOT NULL) STRICT;
     INSERT INTO cases VALUES (9)`);
   const before = stored(database);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT',
-    'CREATE TABLE cases (run INTEGER NOT NULL REFERENCES runs (id)) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT',
+      'CREATE TABLE cases (run INTEGER NOT NULL REFERENCES runs (id)) STRICT',
+    ],
+    { name: 'test' },
+  );
 
   database.exec('PRAGMA foreign_keys = OFF');
   assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
@@ -609,10 +666,13 @@ test('with rows keep, a rebuilt table loses the indexes and triggers that the de
     CREATE TRIGGER runs_logged AFTER INSERT ON runs BEGIN INSERT INTO log VALUES (new.id); END;
     CREATE VIEW named AS SELECT name FROM runs;
     INSERT INTO runs VALUES (1, 'first')`);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT, at TEXT) STRICT',
-    'CREATE INDEX runs_at ON runs (at)',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT, at TEXT) STRICT',
+      'CREATE INDEX runs_at ON runs (at)',
+    ],
+    { name: 'test' },
+  );
 
   declaration.apply(database, { rows: 'keep' });
 
@@ -640,7 +700,7 @@ void test.each(['keep', 'replace'] as const, (kept) =>
   test(`apply with rows ${kept} drops an index and a trigger that a person made on a declared table, keeps the rows, and the drift fits`, async () => {
     await using scratch = await new TemporaryFiles().directory('drift-');
     using database = open(join(scratch.path, 'data.sqlite'));
-    const declaration = new SqliteDeclaration(chats);
+    const declaration = new SqliteDeclaration(chats, { name: 'test' });
     declaration.apply(database, { rows: 'replace' });
     database.exec(`INSERT INTO chats VALUES (1, 'a'), (2, 'b');
       CREATE INDEX idx_old_chats_userId ON chats (userId);
@@ -653,6 +713,7 @@ void test.each(['keep', 'replace'] as const, (kept) =>
       [
         { type: 'table', name: 'chats' },
         { type: 'index', name: 'idx_chats_userId' },
+        { type: 'table', name: 'zukhruf_schema_drift' },
       ],
     );
     assert.deepEqual(rows(database, 'SELECT * FROM chats ORDER BY id'), [
@@ -666,7 +727,7 @@ void test.each(['keep', 'replace'] as const, (kept) =>
 test('apply keeps an index and a trigger on a table that the declaration does not name, and a view on a declared table', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));
-  const declaration = new SqliteDeclaration(chats);
+  const declaration = new SqliteDeclaration(chats, { name: 'test' });
   declaration.apply(database, { rows: 'replace' });
   database.exec(`CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT) STRICT;
     CREATE INDEX notes_by_body ON notes (body);
@@ -685,6 +746,7 @@ test('apply keeps an index and a trigger on a table that the declaration does no
       { type: 'table', name: 'notes' },
       { type: 'index', name: 'notes_by_body' },
       { type: 'trigger', name: 'notes_refused' },
+      { type: 'table', name: 'zukhruf_schema_drift' },
     ],
   );
 });
@@ -692,9 +754,12 @@ test('apply keeps an index and a trigger on a table that the declaration does no
 test('apply keeps the indexes that the CREATE TABLE of a declared table makes, when it drops an index that a person made', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE chats (id TEXT PRIMARY KEY, code TEXT UNIQUE, userId TEXT) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE chats (id TEXT PRIMARY KEY, code TEXT UNIQUE, userId TEXT) STRICT',
+    ],
+    { name: 'test' },
+  );
   declaration.apply(database, { rows: 'replace' });
   database.exec('CREATE INDEX chats_by_user ON chats (userId)');
 
@@ -718,10 +783,13 @@ test('with rows keep, a stale index on a table that fits is made again, and the 
   database.exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT;
     CREATE INDEX runs_name ON runs (name);
     INSERT INTO runs VALUES (1, 'first')`);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
-    'CREATE UNIQUE INDEX runs_name ON runs (name)',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
+      'CREATE UNIQUE INDEX runs_name ON runs (name)',
+    ],
+    { name: 'test' },
+  );
 
   declaration.apply(database, { rows: 'keep' });
 
@@ -734,9 +802,12 @@ test("with rows keep, a table that refers to itself counts as referenced inside 
   using database = open(join(scratch.path, 'data.sqlite'));
   database.exec(`CREATE TABLE steps (id INTEGER PRIMARY KEY, after INTEGER REFERENCES steps (id)) STRICT;
     INSERT INTO steps VALUES (1, NULL), (2, 1)`);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE steps (id INTEGER PRIMARY KEY, after INTEGER REFERENCES steps (id), name TEXT) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE steps (id INTEGER PRIMARY KEY, after INTEGER REFERENCES steps (id), name TEXT) STRICT',
+    ],
+    { name: 'test' },
+  );
 
   database.exec('BEGIN IMMEDIATE');
   try {
@@ -756,10 +827,13 @@ test('with rows keep, a declared trigger on a rebuilt table that names a dropped
     CREATE TRIGGER runs_gone AFTER DELETE ON runs BEGIN INSERT INTO log VALUES (old.note); END;
     INSERT INTO runs VALUES (1, 'first')`);
   const before = stored(database);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT',
-    'CREATE TRIGGER runs_gone AFTER DELETE ON runs BEGIN INSERT INTO log VALUES (old.note); END',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT',
+      'CREATE TRIGGER runs_gone AFTER DELETE ON runs BEGIN INSERT INTO log VALUES (old.note); END',
+    ],
+    { name: 'test' },
+  );
 
   assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
     message: 'no such column: old.note',
@@ -778,9 +852,10 @@ test('with rows keep, a view that names a dropped column of a rebuilt table fail
     CREATE VIEW notes AS SELECT note FROM runs;
     INSERT INTO runs VALUES (1, 'first')`);
   const before = stored(database);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT'],
+    { name: 'test' },
+  );
 
   assert.throws(
     () => declaration.apply(database, { rows: 'keep' }),
@@ -807,12 +882,15 @@ test('with rows keep, the declared triggers and the views on a rebuilt table tha
     CREATE TRIGGER runs_gone AFTER DELETE ON runs BEGIN INSERT INTO log VALUES ('delete', old.id); END;
     CREATE VIEW named AS SELECT id, name FROM runs;
     INSERT INTO runs VALUES (1, 'first', 'gone')`);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
-    "CREATE TRIGGER runs_added AFTER INSERT ON runs BEGIN INSERT INTO log VALUES ('insert', new.id); END",
-    "CREATE TRIGGER runs_named AFTER UPDATE OF name ON runs BEGIN INSERT INTO log VALUES ('update', new.id); END",
-    "CREATE TRIGGER runs_gone AFTER DELETE ON runs BEGIN INSERT INTO log VALUES ('delete', old.id); END",
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
+      "CREATE TRIGGER runs_added AFTER INSERT ON runs BEGIN INSERT INTO log VALUES ('insert', new.id); END",
+      "CREATE TRIGGER runs_named AFTER UPDATE OF name ON runs BEGIN INSERT INTO log VALUES ('update', new.id); END",
+      "CREATE TRIGGER runs_gone AFTER DELETE ON runs BEGIN INSERT INTO log VALUES ('delete', old.id); END",
+    ],
+    { name: 'test' },
+  );
 
   declaration.apply(database, { rows: 'keep' });
 
@@ -837,9 +915,10 @@ test('with rows keep, a view that was broken before apply does not fail it', asy
   database.exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT;
     CREATE VIEW lost AS SELECT missing FROM runs;
     INSERT INTO runs VALUES (1)`);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT'],
+    { name: 'test' },
+  );
 
   declaration.apply(database, { rows: 'keep' });
 
@@ -859,9 +938,10 @@ void test.each(['keep', 'replace'] as const, (kept) =>
         SELECT missing FROM runs;
       END;
       INSERT INTO runs VALUES (1)`);
-    const declaration = new SqliteDeclaration([
-      'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
-    ]);
+    const declaration = new SqliteDeclaration(
+      ['CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT'],
+      { name: 'test' },
+    );
 
     declaration.apply(database, { rows: kept });
 
@@ -880,9 +960,10 @@ test('with rows keep, a rebuild that drops a column that a trigger on another ta
     INSERT INTO customers VALUES (1, 'c1');
     INSERT INTO orders (id, customer) VALUES (1, 1)`);
   const before = stored(database);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE customers (id INTEGER PRIMARY KEY) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE customers (id INTEGER PRIMARY KEY) STRICT'],
+    { name: 'test' },
+  );
 
   assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
     message: 'no such column: legacy_code',
@@ -908,9 +989,10 @@ test('with rows replace, a replace that drops a column that a trigger on another
     INSERT INTO chunks VALUES (1, 1);
     INSERT INTO documents VALUES (1)`);
   const before = stored(database);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE chunks (id INTEGER PRIMARY KEY) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE chunks (id INTEGER PRIMARY KEY) STRICT'],
+    { name: 'test' },
+  );
 
   assert.throws(() => declaration.apply(database, { rows: 'replace' }), {
     message: 'no such column: document',
@@ -934,9 +1016,12 @@ void test.each(['keep', 'replace'] as const, (kept) =>
       END;
       INSERT INTO chunks VALUES (1, 1);
       INSERT INTO documents VALUES (1)`);
-    const declaration = new SqliteDeclaration([
-      'CREATE TABLE chunks (id INTEGER PRIMARY KEY, document INTEGER, note TEXT) STRICT',
-    ]);
+    const declaration = new SqliteDeclaration(
+      [
+        'CREATE TABLE chunks (id INTEGER PRIMARY KEY, document INTEGER, note TEXT) STRICT',
+      ],
+      { name: 'test' },
+    );
 
     declaration.apply(database, { rows: kept });
 
@@ -953,9 +1038,12 @@ test('with rows replace, a stale AUTOINCREMENT table is replaced and the declara
   using database = open(join(scratch.path, 'data.sqlite'));
   database.exec(`CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT) STRICT;
     INSERT INTO jobs (name) VALUES ('first')`);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, at TEXT) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, at TEXT) STRICT',
+    ],
+    { name: 'test' },
+  );
 
   assert.equal(declaration.drift(database).drift, 'stale');
   declaration.apply(database, { rows: 'replace' });
@@ -969,9 +1057,10 @@ test('with rows replace, a stale FTS5 table is replaced, the declaration fits, a
   using database = open(join(scratch.path, 'data.sqlite'));
   database.exec(`CREATE VIRTUAL TABLE m_fts USING fts5(body);
     INSERT INTO m_fts VALUES ('old')`);
-  const declaration = new SqliteDeclaration([
-    'CREATE VIRTUAL TABLE m_fts USING fts5(body, title)',
-  ]);
+  const declaration = new SqliteDeclaration(
+    ['CREATE VIRTUAL TABLE m_fts USING fts5(body, title)'],
+    { name: 'test' },
+  );
 
   assert.equal(declaration.drift(database).drift, 'stale');
   declaration.apply(database, { rows: 'replace' });
@@ -993,9 +1082,12 @@ test('an AUTOINCREMENT declaration that the database does not store is missing, 
   database.exec(
     'CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT) STRICT',
   );
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT) STRICT',
+    ],
+    { name: 'test' },
+  );
 
   assert.equal(declaration.drift(database).drift, 'missing');
 });
@@ -1025,7 +1117,7 @@ void test.each(
       database.exec(`${older};
       INSERT INTO notes (body) VALUES ('a'), ('b'), ('c');
       DELETE FROM notes WHERE body = 'a'`);
-      const declaration = new SqliteDeclaration([newer]);
+      const declaration = new SqliteDeclaration([newer], { name: 'test' });
 
       declaration.apply(database, { rows: 'keep' });
 
@@ -1058,9 +1150,12 @@ void test.each(
       database.exec(`CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT) STRICT;
       INSERT INTO jobs (name) VALUES ('a'), ('b'), ('c');
       ${deleted}`);
-      const declaration = new SqliteDeclaration([
-        'CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, at TEXT) STRICT',
-      ]);
+      const declaration = new SqliteDeclaration(
+        [
+          'CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, at TEXT) STRICT',
+        ],
+        { name: 'test' },
+      );
 
       declaration.apply(database, { rows: 'keep' });
       database.exec("INSERT INTO jobs (name) VALUES ('d')");
@@ -1079,9 +1174,10 @@ test('with rows keep, a table that loses AUTOINCREMENT keeps its rows and rowids
   database.exec(`CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT) STRICT;
     INSERT INTO jobs (name) VALUES ('a'), ('b'), ('c');
     DELETE FROM jobs WHERE id = 3`);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE jobs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE jobs (id INTEGER PRIMARY KEY, name TEXT) STRICT'],
+    { name: 'test' },
+  );
 
   declaration.apply(database, { rows: 'keep' });
 
@@ -1104,10 +1200,13 @@ test('with rows keep, a stale virtual table fails apply before any change, and i
     INSERT INTO docs VALUES (10, 'apple'), (20, 'banana');
     INSERT INTO docs_fts (rowid, body) SELECT id, body FROM docs`);
   const before = stored(database);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE docs (id INTEGER PRIMARY KEY, body TEXT) STRICT',
-    "CREATE VIRTUAL TABLE docs_fts USING fts5(body, content='docs', content_rowid='id', prefix='2')",
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE docs (id INTEGER PRIMARY KEY, body TEXT) STRICT',
+      "CREATE VIRTUAL TABLE docs_fts USING fts5(body, content='docs', content_rowid='id', prefix='2')",
+    ],
+    { name: 'test' },
+  );
 
   assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
     message:
@@ -1128,7 +1227,7 @@ void test.each(
   ],
   (element) =>
     test(`an element with two statements fails when the declaration is made: ${element}`, () => {
-      assert.throws(() => new SqliteDeclaration([element]), {
+      assert.throws(() => new SqliteDeclaration([element], { name: 'test' }), {
         message: `An element of a declaration holds one statement. This element holds more: ${element}`,
       });
     }),
@@ -1137,9 +1236,10 @@ void test.each(
 test('an element of one statement with a closing semicolon and a comment does not fail when the declaration is made', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE events (at TEXT) STRICT; -- the log',
-  ]);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE events (at TEXT) STRICT; -- the log'],
+    { name: 'test' },
+  );
   declaration.apply(database, { rows: 'replace' });
 
   assert.equal(declaration.drift(database).drift, 'fits');
@@ -1149,6 +1249,7 @@ test('an element of one statement with a closing semicolon and a comment does no
       name: 'events',
       sql: 'CREATE TABLE events (at TEXT) STRICT',
     },
+    ledgerTable,
   ]);
 });
 
@@ -1162,10 +1263,10 @@ void test.each(
     test(`an element that makes no object fails when the declaration is made: ${element}`, () => {
       assert.throws(
         () =>
-          new SqliteDeclaration([
-            'CREATE TABLE events (at TEXT) STRICT',
-            element,
-          ]),
+          new SqliteDeclaration(
+            ['CREATE TABLE events (at TEXT) STRICT', element],
+            { name: 'test' },
+          ),
         {
           message: `An element of a declaration makes one object. This element makes none: ${element}`,
         },
@@ -1178,9 +1279,12 @@ test('with rows keep, a WITHOUT ROWID table keeps its rows', async () => {
   using database = open(join(scratch.path, 'data.sqlite'));
   database.exec(`CREATE TABLE tags (name TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
     INSERT INTO tags VALUES ('a'), ('b')`);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE tags (name TEXT PRIMARY KEY, color TEXT) STRICT, WITHOUT ROWID',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE tags (name TEXT PRIMARY KEY, color TEXT) STRICT, WITHOUT ROWID',
+    ],
+    { name: 'test' },
+  );
 
   declaration.apply(database, { rows: 'keep' });
 
@@ -1211,7 +1315,7 @@ void test.each(
       database.exec(`${older};
       INSERT INTO notes VALUES ('kept')`);
       const before = stored(database);
-      const declaration = new SqliteDeclaration([newer]);
+      const declaration = new SqliteDeclaration([newer], { name: 'test' });
 
       assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
         message:
@@ -1247,9 +1351,10 @@ void test.each(
       DELETE FROM notes WHERE body = 'a'`);
       if (older.includes('id INTEGER'))
         database.exec(`UPDATE notes SET id = rowid * 100 - 100`);
-      const declaration = new SqliteDeclaration([
-        'CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT) STRICT',
-      ]);
+      const declaration = new SqliteDeclaration(
+        ['CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT) STRICT'],
+        { name: 'test' },
+      );
 
       declaration.apply(database, { rows: 'keep' });
 
@@ -1277,7 +1382,7 @@ test('with a dev database that loads sqlite-vec, a vec0 declaration goes from mi
   };
   const four = new SqliteDeclaration(
     ['CREATE VIRTUAL TABLE vectors USING vec0(embedding float[4])'],
-    { devDatabase },
+    { name: 'test', devDatabase },
   );
 
   assert.equal(four.drift(database).drift, 'missing');
@@ -1286,7 +1391,7 @@ test('with a dev database that loads sqlite-vec, a vec0 declaration goes from mi
 
   const eight = new SqliteDeclaration(
     ['CREATE VIRTUAL TABLE vectors USING vec0(embedding float[8])'],
-    { devDatabase },
+    { name: 'test', devDatabase },
   );
   assert.equal(eight.drift(database).drift, 'stale');
   eight.apply(database, { rows: 'replace' });
@@ -1310,6 +1415,7 @@ test('with a dev database that registers a function, an index on an expression t
       'CREATE UNIQUE INDEX pages_slug ON pages (slug(title))',
     ],
     {
+      name: 'test',
       devDatabase: () => {
         const dev = open(':memory:');
         dev.function('slug', { deterministic: true }, slug);
@@ -1332,6 +1438,7 @@ test('a dev database that already holds an object fails when the declaration is 
   assert.throws(
     () =>
       new SqliteDeclaration(['CREATE TABLE events (at TEXT) STRICT'], {
+        name: 'test',
         devDatabase: () => {
           const dev = open(':memory:');
           dev.exec('CREATE TABLE notes (body TEXT)');
@@ -1345,13 +1452,16 @@ test('a dev database that already holds an object fails when the declaration is 
 test('drift of a new database lists each declared object as missing, with its kind, in the order of the declaration', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
-    'CREATE VIRTUAL TABLE runs_fts USING fts5(name)',
-    'CREATE INDEX runs_name ON runs (name)',
-    'CREATE VIEW named AS SELECT name FROM runs',
-    'CREATE TRIGGER runs_added AFTER INSERT ON runs BEGIN INSERT INTO runs_fts (name) VALUES (new.name); END',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
+      'CREATE VIRTUAL TABLE runs_fts USING fts5(name)',
+      'CREATE INDEX runs_name ON runs (name)',
+      'CREATE VIEW named AS SELECT name FROM runs',
+      'CREATE TRIGGER runs_added AFTER INSERT ON runs BEGIN INSERT INTO runs_fts (name) VALUES (new.name); END',
+    ],
+    { name: 'test' },
+  );
 
   assert.deepEqual(declaration.drift(database), {
     drift: 'missing',
@@ -1362,6 +1472,7 @@ test('drift of a new database lists each declared object as missing, with its ki
       { name: 'named', kind: 'view', drift: 'missing' },
       { name: 'runs_added', kind: 'trigger', drift: 'missing' },
     ],
+    leftovers: [],
   });
 });
 
@@ -1371,12 +1482,15 @@ test('drift of a database that stores some objects as declared lists only the st
   database.exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT;
     CREATE TABLE notes (body TEXT) STRICT;
     CREATE VIEW latest AS SELECT max(id) AS id FROM runs`);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE notes (body TEXT) STRICT',
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
-    'CREATE INDEX runs_name ON runs (name)',
-    'CREATE VIEW latest AS SELECT max(id) AS id, name FROM runs',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE notes (body TEXT) STRICT',
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
+      'CREATE INDEX runs_name ON runs (name)',
+      'CREATE VIEW latest AS SELECT max(id) AS id, name FROM runs',
+    ],
+    { name: 'test' },
+  );
 
   assert.deepEqual(declaration.drift(database), {
     drift: 'stale',
@@ -1385,19 +1499,27 @@ test('drift of a database that stores some objects as declared lists only the st
       { name: 'runs_name', kind: 'index', drift: 'missing' },
       { name: 'latest', kind: 'view', drift: 'stale' },
     ],
+    leftovers: [],
   });
 });
 
 test('drift of a database that stores each object as declared fits and lists no object', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT',
-    'CREATE VIEW latest AS SELECT max(id) AS id FROM runs',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT',
+      'CREATE VIEW latest AS SELECT max(id) AS id FROM runs',
+    ],
+    { name: 'test' },
+  );
   declaration.apply(database, { rows: 'replace' });
 
-  assert.deepEqual(declaration.drift(database), { drift: 'fits', objects: [] });
+  assert.deepEqual(declaration.drift(database), {
+    drift: 'fits',
+    objects: [],
+    leftovers: [],
+  });
 });
 
 test('check of a database that does not store the declaration as declared throws SchemaDriftError, which names each missing or stale object, and changes nothing', async () => {
@@ -1405,10 +1527,13 @@ test('check of a database that does not store the declaration as declared throws
   using database = open(join(scratch.path, 'data.sqlite'));
   database.exec('CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT');
   const before = stored(database);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
-    'CREATE INDEX runs_name ON runs (name)',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
+      'CREATE INDEX runs_name ON runs (name)',
+    ],
+    { name: 'test' },
+  );
 
   assert.throws(
     () => declaration.check(database),
@@ -1436,9 +1561,10 @@ Apply the declaration.`,
 test('check of a new database throws SchemaDriftError and makes no object', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT'],
+    { name: 'test' },
+  );
 
   assert.throws(() => declaration.check(database), {
     name: 'SchemaDriftError',
@@ -1451,10 +1577,13 @@ test('check of a new database throws SchemaDriftError and makes no object', asyn
 test('check of a database that stores each object as declared passes, also on a database opened read-only', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   const path = join(scratch.path, 'data.sqlite');
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT',
-    'CREATE INDEX runs_id ON runs (id)',
-  ]);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT',
+      'CREATE INDEX runs_id ON runs (id)',
+    ],
+    { name: 'test' },
+  );
   {
     using writer = open(path);
     declaration.apply(writer, { rows: 'replace' });
@@ -1471,9 +1600,10 @@ test('one declaration applies with the rows that each call gives: keep keeps the
   for (const database of [kept, replaced])
     database.exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT;
       INSERT INTO runs VALUES (1)`);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT'],
+    { name: 'test' },
+  );
 
   declaration.apply(kept, { rows: 'keep' });
   declaration.apply(replaced, { rows: 'replace' });
@@ -1490,9 +1620,10 @@ test('apply with no rows does not compile, and for a JavaScript caller it throws
   database.exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY) STRICT;
     INSERT INTO runs VALUES (1)`);
   const before = stored(database);
-  const declaration = new SqliteDeclaration([
-    'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT',
-  ]);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT) STRICT'],
+    { name: 'test' },
+  );
 
   assert.throws(
     // @ts-expect-error -- rows has no default; this proves the runtime check for JavaScript callers
@@ -1513,7 +1644,7 @@ test('statements are the statements the caller gave, in order, in a frozen copy'
     'CREATE TABLE runs (id INTEGER PRIMARY KEY)',
     'CREATE INDEX runs_by_id ON runs (id)',
   ];
-  const declaration = new SqliteDeclaration(given);
+  const declaration = new SqliteDeclaration(given, { name: 'test' });
 
   given.push('CREATE TABLE later (id INTEGER)');
 
@@ -1532,15 +1663,508 @@ test('statements are the statements the caller gave, in order, in a frozen copy'
 });
 
 test('a declaration that composes two declarations of one object is refused by the constructor with the error of SQLite', () => {
-  const store = new SqliteDeclaration([
-    'CREATE TABLE checkpoints (id TEXT PRIMARY KEY)',
-  ]);
-  const other = new SqliteDeclaration([
-    'CREATE TABLE checkpoints (id INTEGER PRIMARY KEY)',
-  ]);
+  const store = new SqliteDeclaration(
+    ['CREATE TABLE checkpoints (id TEXT PRIMARY KEY)'],
+    { name: 'test' },
+  );
+  const other = new SqliteDeclaration(
+    ['CREATE TABLE checkpoints (id INTEGER PRIMARY KEY)'],
+    { name: 'test' },
+  );
 
   assert.throws(
-    () => new SqliteDeclaration([...store.statements, ...other.statements]),
+    () =>
+      new SqliteDeclaration([...store.statements, ...other.statements], {
+        name: 'test',
+      }),
     { message: 'table checkpoints already exists' },
+  );
+});
+
+void test.each(
+  [
+    { given: 'no options', options: undefined },
+    { given: 'no name', options: { devDatabase: () => open(':memory:') } },
+    { given: 'an empty name', options: { name: '' } },
+    { given: 'a name of 401 characters', options: { name: 'a'.repeat(401) } },
+  ],
+  ({ given, options }) =>
+    test(`the constructor throws TypeError for a declaration with ${given}`, () => {
+      const statements = ['CREATE TABLE runs (id INTEGER PRIMARY KEY)'];
+
+      assert.throws(
+        () => {
+          // @ts-expect-error -- a JavaScript caller can leave name out.
+          return new SqliteDeclaration(statements, options);
+        },
+        {
+          name: 'TypeError',
+          message: `A declaration needs a name of 1 to 400 characters: '<npm package>/<declaration>'. It got ${String(options && 'name' in options ? options.name : undefined)}.`,
+        },
+      );
+    }),
+);
+
+test('the constructor takes a name of 400 characters', () => {
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE runs (id INTEGER PRIMARY KEY)'],
+    { name: 'a'.repeat(400) },
+  );
+
+  assert.equal(declaration.statements.length, 1);
+});
+
+// The ledger rows, as the declaration owns them.
+function ledger(database: DatabaseSync): Record<string, unknown>[] {
+  return database
+    .prepare(
+      'SELECT kind, name, owner FROM zukhruf_schema_drift ORDER BY kind, name',
+    )
+    .all()
+    .map((row) => ({ ...row }));
+}
+
+test('the first apply on a database with no ledger makes the ledger and writes one row for each declared object, owned by the name', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT)',
+      'CREATE INDEX runs_by_name ON runs (name)',
+      'CREATE VIEW run_names AS SELECT name FROM runs',
+      'CREATE TRIGGER runs_named AFTER INSERT ON runs BEGIN SELECT 1; END',
+    ],
+    { name: '@zukhruf/runs/sqlite' },
+  );
+
+  declaration.apply(database, { rows: 'replace' });
+
+  assert.deepEqual(ledger(database), [
+    { kind: 'index', name: 'runs_by_name', owner: '@zukhruf/runs/sqlite' },
+    { kind: 'table', name: 'runs', owner: '@zukhruf/runs/sqlite' },
+    { kind: 'trigger', name: 'runs_named', owner: '@zukhruf/runs/sqlite' },
+    { kind: 'view', name: 'run_names', owner: '@zukhruf/runs/sqlite' },
+  ]);
+  assert.equal(declaration.drift(database).drift, 'fits');
+});
+
+test('apply on a database that an earlier version made claims each object that the declaration names, though nothing drifted, and leaves an object that it does not name with no row', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const statements = [
+    'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT)',
+    'CREATE INDEX runs_by_name ON runs (name)',
+  ];
+  // The database as a version before the ledger made it.
+  for (const statement of statements) database.exec(statement);
+  database.exec('CREATE TABLE archive (id INTEGER PRIMARY KEY)');
+  database.exec('INSERT INTO runs (name) VALUES (1)');
+  const declaration = new SqliteDeclaration(statements, {
+    name: '@zukhruf/runs/sqlite',
+  });
+
+  declaration.apply(database, { rows: 'keep' });
+
+  assert.deepEqual(ledger(database), [
+    { kind: 'index', name: 'runs_by_name', owner: '@zukhruf/runs/sqlite' },
+    { kind: 'table', name: 'runs', owner: '@zukhruf/runs/sqlite' },
+  ]);
+  assert.equal(count(database, 'runs'), 1);
+  assert.equal(count(database, 'archive'), 0);
+});
+
+test('apply on a database whose ledger already holds the declaration writes nothing, and drift fits', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT)'],
+    { name: '@zukhruf/runs/sqlite' },
+  );
+  declaration.apply(database, { rows: 'replace' });
+  const applied = database
+    .prepare('SELECT applied_at FROM zukhruf_schema_drift')
+    .all()
+    .map((row) => ({ ...row }));
+  const changes = Number(
+    database.prepare('SELECT total_changes() AS n').get()?.n,
+  );
+
+  declaration.apply(database, { rows: 'keep' });
+
+  assert.equal(
+    Number(database.prepare('SELECT total_changes() AS n').get()?.n),
+    changes,
+  );
+  assert.deepEqual(
+    database
+      .prepare('SELECT applied_at FROM zukhruf_schema_drift')
+      .all()
+      .map((row) => ({ ...row })),
+    applied,
+  );
+  assert.equal(declaration.drift(database).drift, 'fits');
+});
+
+test('two declarations with different names apply to one database, and each owns only its objects', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const runs = new SqliteDeclaration(
+    ['CREATE TABLE runs (id INTEGER PRIMARY KEY)'],
+    { name: '@zukhruf/runs/sqlite' },
+  );
+  const notes = new SqliteDeclaration(
+    ['CREATE TABLE notes (id INTEGER PRIMARY KEY)'],
+    { name: '@zukhruf/notes/sqlite' },
+  );
+
+  runs.apply(database, { rows: 'replace' });
+  notes.apply(database, { rows: 'replace' });
+
+  assert.deepEqual(ledger(database), [
+    { kind: 'table', name: 'notes', owner: '@zukhruf/notes/sqlite' },
+    { kind: 'table', name: 'runs', owner: '@zukhruf/runs/sqlite' },
+  ]);
+  assert.equal(runs.drift(database).drift, 'fits');
+  assert.equal(notes.drift(database).drift, 'fits');
+});
+
+test('the ledger keeps one row for an object whose name changes only in case', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  new SqliteDeclaration(['CREATE TABLE Runs (id INTEGER PRIMARY KEY)'], {
+    name: '@zukhruf/runs/sqlite',
+  }).apply(database, { rows: 'replace' });
+
+  new SqliteDeclaration(['CREATE TABLE runs (id INTEGER PRIMARY KEY)'], {
+    name: '@zukhruf/runs/sqlite',
+  }).apply(database, { rows: 'keep' });
+
+  assert.deepEqual(ledger(database), [
+    { kind: 'table', name: 'runs', owner: '@zukhruf/runs/sqlite' },
+  ]);
+});
+
+test('apply refuses, before any change, a declaration that names an object of another declaration, with the message that names both', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  new SqliteDeclaration(['CREATE TABLE runs (id INTEGER PRIMARY KEY)'], {
+    name: '@zukhruf/runs/sqlite',
+  }).apply(database, { rows: 'replace' });
+  const other = new SqliteDeclaration(
+    [
+      'CREATE TABLE notes (id INTEGER PRIMARY KEY)',
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY)',
+    ],
+    { name: '@zukhruf/notes/sqlite' },
+  );
+
+  assert.throws(() => other.apply(database, { rows: 'replace' }), {
+    name: 'Error',
+    message:
+      "An object of the declaration belongs to another declaration: runs (table) belongs to '@zukhruf/runs/sqlite'.",
+  });
+  assert.equal(
+    database
+      .prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name = 'notes'")
+      .get()?.n,
+    0,
+  );
+  assert.deepEqual(ledger(database), [
+    { kind: 'table', name: 'runs', owner: '@zukhruf/runs/sqlite' },
+  ]);
+});
+
+test('a declaration that composes another one owns its objects: the component check passes, and its own apply is refused', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const runs = new SqliteDeclaration(
+    ['CREATE TABLE runs (id INTEGER PRIMARY KEY)'],
+    { name: '@zukhruf/runs/sqlite' },
+  );
+  new SqliteDeclaration(
+    [...runs.statements, 'CREATE TABLE notes (id INTEGER PRIMARY KEY)'],
+    { name: '@zukhruf/warehouse/sqlite' },
+  ).apply(database, { rows: 'replace' });
+
+  runs.check(database);
+
+  assert.throws(() => runs.apply(database, { rows: 'keep' }), {
+    message:
+      "An object of the declaration belongs to another declaration: runs (table) belongs to '@zukhruf/warehouse/sqlite'.",
+  });
+});
+
+test('apply with rows keep drops each object that the declaration no longer names: a trigger, a view, an index and an empty table, and deletes their rows', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const runs = 'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT)';
+  new SqliteDeclaration(
+    [
+      runs,
+      'CREATE INDEX runs_by_name ON runs (name)',
+      'CREATE TABLE archive (id INTEGER PRIMARY KEY)',
+      'CREATE VIEW run_names AS SELECT name FROM runs',
+      'CREATE TRIGGER runs_named AFTER INSERT ON runs BEGIN SELECT 1; END',
+    ],
+    { name: '@zukhruf/runs/sqlite' },
+  ).apply(database, { rows: 'replace' });
+  database.exec("INSERT INTO runs (name) VALUES ('a')");
+  const declaration = new SqliteDeclaration([runs], {
+    name: '@zukhruf/runs/sqlite',
+  });
+
+  declaration.apply(database, { rows: 'keep' });
+
+  assert.deepEqual(
+    stored(database).map(({ type, name }) => ({ type, name })),
+    [
+      { type: 'table', name: 'runs' },
+      { type: 'table', name: 'zukhruf_schema_drift' },
+    ],
+  );
+  assert.equal(count(database, 'runs'), 1);
+  assert.deepEqual(ledger(database), [
+    { kind: 'table', name: 'runs', owner: '@zukhruf/runs/sqlite' },
+  ]);
+  assert.equal(declaration.drift(database).drift, 'fits');
+});
+
+test('apply with rows keep refuses a table that the declaration no longer names and that has rows, with SchemaDriftError naming its rows, and changes nothing', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const runs = 'CREATE TABLE runs (id INTEGER PRIMARY KEY)';
+  new SqliteDeclaration(
+    [
+      runs,
+      'CREATE TABLE archive (id INTEGER PRIMARY KEY)',
+      'CREATE VIEW archived AS SELECT id FROM archive',
+    ],
+    { name: '@zukhruf/runs/sqlite' },
+  ).apply(database, { rows: 'replace' });
+  database.exec('INSERT INTO archive (id) VALUES (1), (2)');
+  const before = stored(database);
+
+  assert.throws(
+    () =>
+      new SqliteDeclaration([runs], { name: '@zukhruf/runs/sqlite' }).apply(
+        database,
+        { rows: 'keep' },
+      ),
+    (error) => {
+      assert.ok(error instanceof SchemaDriftError);
+      assert.deepEqual(error.objects, [
+        { name: 'archive', kind: 'table', drift: 'removed', rows: 2 },
+      ]);
+      return true;
+    },
+  );
+  assert.deepEqual(stored(database), before);
+  assert.equal(count(database, 'archive'), 2);
+});
+
+test('apply with rows replace drops a removed table with its rows', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const runs = 'CREATE TABLE runs (id INTEGER PRIMARY KEY)';
+  new SqliteDeclaration(
+    [runs, 'CREATE TABLE archive (id INTEGER PRIMARY KEY)'],
+    {
+      name: '@zukhruf/runs/sqlite',
+    },
+  ).apply(database, { rows: 'replace' });
+  database.exec('INSERT INTO archive (id) VALUES (1)');
+
+  new SqliteDeclaration([runs], { name: '@zukhruf/runs/sqlite' }).apply(
+    database,
+    { rows: 'replace' },
+  );
+
+  assert.equal(
+    database
+      .prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name = 'archive'")
+      .get()?.n,
+    0,
+  );
+  assert.deepEqual(ledger(database), [
+    { kind: 'table', name: 'runs', owner: '@zukhruf/runs/sqlite' },
+  ]);
+});
+
+test('apply never drops an object that another name owns, nor one that no ledger row names', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  new SqliteDeclaration(['CREATE TABLE notes (id INTEGER PRIMARY KEY)'], {
+    name: '@zukhruf/notes/sqlite',
+  }).apply(database, { rows: 'replace' });
+  database.exec('CREATE TABLE host_table (id INTEGER PRIMARY KEY)');
+
+  new SqliteDeclaration(['CREATE TABLE runs (id INTEGER PRIMARY KEY)'], {
+    name: '@zukhruf/runs/sqlite',
+  }).apply(database, { rows: 'replace' });
+
+  assert.deepEqual(
+    stored(database).map(({ name }) => name),
+    ['host_table', 'notes', 'runs', 'zukhruf_schema_drift'],
+  );
+});
+
+test('apply refuses to drop a table that a table it keeps still references, and changes nothing', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const runs =
+    'CREATE TABLE runs (id INTEGER PRIMARY KEY, kind INTEGER REFERENCES kinds (id) ON DELETE CASCADE)';
+  new SqliteDeclaration(['CREATE TABLE kinds (id INTEGER PRIMARY KEY)', runs], {
+    name: '@zukhruf/runs/sqlite',
+  }).apply(database, { rows: 'replace' });
+  database.exec('INSERT INTO runs (id, kind) VALUES (1, NULL)');
+  const before = stored(database);
+
+  assert.throws(
+    () =>
+      new SqliteDeclaration([runs], { name: '@zukhruf/runs/sqlite' }).apply(
+        database,
+        { rows: 'keep' },
+      ),
+    {
+      message: 'runs references kinds, which the declaration no longer names.',
+    },
+  );
+  assert.deepEqual(stored(database), before);
+  assert.equal(count(database, 'runs'), 1);
+});
+
+test('apply refuses a removal that breaks a view that the host made, and changes nothing', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const runs = 'CREATE TABLE runs (id INTEGER PRIMARY KEY)';
+  new SqliteDeclaration(
+    [runs, 'CREATE TABLE archive (id INTEGER PRIMARY KEY)'],
+    {
+      name: '@zukhruf/runs/sqlite',
+    },
+  ).apply(database, { rows: 'replace' });
+  database.exec('CREATE VIEW host_archive AS SELECT id FROM archive');
+  const before = stored(database);
+
+  assert.throws(
+    () =>
+      new SqliteDeclaration([runs], { name: '@zukhruf/runs/sqlite' }).apply(
+        database,
+        { rows: 'keep' },
+      ),
+    { message: 'The removal of archive breaks the view host_archive.' },
+  );
+  assert.deepEqual(stored(database), before);
+});
+
+test('apply refuses a removal that breaks the writes of a table whose trigger reads the removed table', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const runs = 'CREATE TABLE runs (id INTEGER PRIMARY KEY)';
+  new SqliteDeclaration(
+    [runs, 'CREATE TABLE archive (id INTEGER PRIMARY KEY)'],
+    {
+      name: '@zukhruf/runs/sqlite',
+    },
+  ).apply(database, { rows: 'replace' });
+  database.exec(
+    'CREATE TABLE host_log (id INTEGER PRIMARY KEY); CREATE TRIGGER host_logged AFTER INSERT ON host_log BEGIN INSERT INTO archive (id) VALUES (new.id); END',
+  );
+  const before = stored(database);
+
+  assert.throws(
+    () =>
+      new SqliteDeclaration([runs], { name: '@zukhruf/runs/sqlite' }).apply(
+        database,
+        { rows: 'keep' },
+      ),
+    /no such table: main\.archive/,
+  );
+  assert.deepEqual(stored(database), before);
+});
+
+test('a table that becomes a view under one name is stale, not removed, and its ledger row takes the new kind', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const runs = 'CREATE TABLE runs (id INTEGER PRIMARY KEY)';
+  new SqliteDeclaration([runs, 'CREATE TABLE names (name TEXT)'], {
+    name: '@zukhruf/runs/sqlite',
+  }).apply(database, { rows: 'replace' });
+  const declaration = new SqliteDeclaration(
+    [runs, 'CREATE VIEW names AS SELECT id AS name FROM runs'],
+    { name: '@zukhruf/runs/sqlite' },
+  );
+
+  assert.deepEqual(declaration.drift(database).objects, [
+    { name: 'names', kind: 'view', drift: 'stale' },
+  ]);
+  declaration.apply(database, { rows: 'replace' });
+
+  assert.equal(declaration.drift(database).drift, 'fits');
+  assert.deepEqual(ledger(database), [
+    { kind: 'table', name: 'runs', owner: '@zukhruf/runs/sqlite' },
+    { kind: 'view', name: 'names', owner: '@zukhruf/runs/sqlite' },
+  ]);
+});
+
+test('drift lists an object that the name owns and no longer names as a leftover, its drift stays fits, and check passes', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const runs = 'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT)';
+  new SqliteDeclaration(
+    [
+      runs,
+      'CREATE INDEX runs_by_name ON runs (name)',
+      'CREATE TABLE archive (id INTEGER PRIMARY KEY)',
+    ],
+    { name: '@zukhruf/runs/sqlite' },
+  ).apply(database, { rows: 'replace' });
+  const declaration = new SqliteDeclaration([runs], {
+    name: '@zukhruf/runs/sqlite',
+  });
+
+  assert.deepEqual(declaration.drift(database), {
+    drift: 'fits',
+    objects: [],
+    leftovers: [
+      { name: 'runs_by_name', kind: 'index' },
+      { name: 'archive', kind: 'table' },
+    ],
+  });
+  declaration.check(database);
+});
+
+test('drift reads a database with no ledger and lists no leftover', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  database.exec('CREATE TABLE runs (id INTEGER PRIMARY KEY)');
+
+  assert.deepEqual(
+    new SqliteDeclaration(['CREATE TABLE runs (id INTEGER PRIMARY KEY)'], {
+      name: '@zukhruf/runs/sqlite',
+    }).drift(database),
+    { drift: 'fits', objects: [], leftovers: [] },
+  );
+});
+
+test('drift lists no leftover for a ledger row whose object the database no longer stores', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const runs = 'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT)';
+  new SqliteDeclaration(
+    [
+      runs,
+      'CREATE INDEX runs_by_name ON runs (name)',
+      'CREATE TABLE archive (id INTEGER PRIMARY KEY)',
+    ],
+    { name: '@zukhruf/runs/sqlite' },
+  ).apply(database, { rows: 'replace' });
+  database.exec('DROP TABLE archive');
+
+  assert.deepEqual(
+    new SqliteDeclaration([runs], { name: '@zukhruf/runs/sqlite' }).drift(
+      database,
+    ).leftovers,
+    [{ name: 'runs_by_name', kind: 'index' }],
   );
 });

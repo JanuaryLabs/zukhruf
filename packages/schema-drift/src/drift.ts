@@ -33,8 +33,18 @@ export type RemovedTable = {
   readonly rows: number;
 };
 
+/** An object that the name of the declaration owns in the ledger and that the declaration no longer names. The next apply drops it, or refuses a table with rows under rows 'keep' (ADR 0002). */
+export type Leftover = {
+  /** As the ledger names it: qualified on Postgres and SQL Server. */
+  readonly name: string;
+  readonly kind: ObjectKind;
+};
+
 export type DriftReport = {
+  /** The drift of the declared objects only: a leftover never changes it. */
   readonly drift: Drift;
   /** Each missing or stale object, in the order of the declaration. Empty when drift is 'fits'. */
   readonly objects: readonly DriftedObject[];
+  /** Each object that the ledger says the name owns, that the declaration no longer names and that the database still stores, by kind, then name. */
+  readonly leftovers: readonly Leftover[];
 };

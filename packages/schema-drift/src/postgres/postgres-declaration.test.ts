@@ -88,10 +88,12 @@ test('a new database stores none of a declaration, and apply makes each object a
       { name: 'App Data.Mixed', kind: 'table', drift: 'missing' },
       { name: 'app.folded', kind: 'table', drift: 'missing' },
     ],
+    leftovers: [],
   });
   assert.deepEqual(await declaration.drift(session(pool)), {
     drift: 'fits',
     objects: [],
+    leftovers: [],
   });
   assert.deepEqual(
     await rows(
@@ -177,6 +179,7 @@ test('apply on a database with no ledger succeeds through a session whose transa
   assert.deepEqual(await declaration.drift(ending), {
     drift: 'fits',
     objects: [],
+    leftovers: [],
   });
 });
 
@@ -272,6 +275,7 @@ test('a changed statement makes its object stale, and the other objects still fi
   assert.deepEqual(report, {
     drift: 'stale',
     objects: [{ name: 'public.runs', kind: 'table', drift: 'stale' }],
+    leftovers: [],
   });
 });
 
@@ -291,6 +295,7 @@ test('an applied object that a person drops by hand is missing, though its ledge
   assert.deepEqual(await declaration.drift(session(pool)), {
     drift: 'stale',
     objects: [{ name: 'public.runs_id', kind: 'index', drift: 'missing' }],
+    leftovers: [],
   });
 });
 
@@ -327,6 +332,7 @@ test('the checksum of a statement: a space inside a number is drift, since a num
   assert.deepEqual(await spaced.drift(session(pool)), {
     drift: 'stale',
     objects: [{ name: 'public.limits', kind: 'table', drift: 'stale' }],
+    leftovers: [],
   });
 });
 
@@ -410,6 +416,7 @@ void test.each(
       assert.deepEqual(report, {
         drift: row.drift.length === 0 ? 'fits' : 'stale',
         objects: row.drift,
+        leftovers: [],
       });
     }),
 );
@@ -1002,6 +1009,7 @@ test('a stored row that does not fit the declared table makes apply fail with th
       { name: 'public.runs', kind: 'table', drift: 'stale' },
       { name: 'public.runs_by_name', kind: 'index', drift: 'missing' },
     ],
+    leftovers: [],
   });
   assert.deepEqual(await rows(pool, 'SELECT * FROM public.runs'), [
     { id: 1, name: null },
@@ -1337,11 +1345,13 @@ test("a declaration that composes another package's statements applies them so t
       { name: 'app.checkpoints', kind: 'table', drift: 'missing' },
       { name: 'app.checkpoints_by_body', kind: 'index', drift: 'missing' },
     ],
+    leftovers: [],
   });
   await store.check(session(pool));
   assert.deepEqual(await byHand.drift(session(pool)), {
     drift: 'fits',
     objects: [],
+    leftovers: [],
   });
 });
 
@@ -1443,6 +1453,7 @@ test('a new database has none of the comments of a declaration, and apply writes
   assert.deepEqual(await declaration.drift(session(pool)), {
     drift: 'fits',
     objects: [],
+    leftovers: [],
   });
   assert.deepEqual(await descriptions(pool), commentedDescriptions);
 });
@@ -1475,6 +1486,7 @@ test('a changed comment makes only the comment stale, and apply with rows keep w
   assert.deepEqual(before, {
     drift: 'stale',
     objects: [{ name: 'table public.runs', kind: 'comment', drift: 'stale' }],
+    leftovers: [],
   });
   assert.equal((await declaration.drift(session(pool))).drift, 'fits');
   assert.deepEqual(await rows(pool, tableOid), oidBefore);
@@ -1514,6 +1526,7 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
     assert.deepEqual(await declaration.drift(session(pool)), {
       drift: 'fits',
       objects: [],
+      leftovers: [],
     });
     assert.deepEqual(await descriptions(pool), [
       {
@@ -1551,6 +1564,7 @@ test('a comment that a person removes by hand is missing, and apply writes it ag
     objects: [
       { name: 'column public.runs.id', kind: 'comment', drift: 'missing' },
     ],
+    leftovers: [],
   });
   assert.deepEqual(await descriptions(pool), [
     {
@@ -1735,6 +1749,7 @@ test('a declared view that reads a stale function is made from its statement, wi
   assert.deepEqual(await declaration.drift(session(pool)), {
     drift: 'fits',
     objects: [],
+    leftovers: [],
   });
   assert.deepEqual(await rows(pool, 'SELECT version FROM public.versions'), [
     { version: 'new' },
@@ -1844,6 +1859,7 @@ test('two declared triggers of one name on two tables are two objects: apply mak
   assert.deepEqual(await declaration.drift(session(pool)), {
     drift: 'fits',
     objects: [],
+    leftovers: [],
   });
   assert.deepEqual(await audit(pool), [
     { event: 'note b' },
@@ -1869,6 +1885,7 @@ test('a declared trigger whose name only another table holds is missing', async 
   assert.deepEqual(await declaration.drift(session(pool)), {
     drift: 'stale',
     objects: [{ name: 'app.notes.audited', kind: 'trigger', drift: 'missing' }],
+    leftovers: [],
   });
 });
 
@@ -1937,6 +1954,7 @@ test('a changed trigger statement makes only the trigger stale, and apply replac
     objects: [
       { name: 'app.runs.runs_audited', kind: 'trigger', drift: 'stale' },
     ],
+    leftovers: [],
   });
   assert.equal((await changed.drift(session(pool))).drift, 'fits');
   assert.deepEqual(await audit(pool), [
@@ -1964,6 +1982,7 @@ test('a declared trigger that a person drops by hand is missing, one that a pers
       { name: 'app.runs.runs_audited', kind: 'trigger', drift: 'stale' },
       { name: 'app.runs.runs_batched', kind: 'trigger', drift: 'missing' },
     ],
+    leftovers: [],
   });
   assert.equal((await declaration.drift(session(pool))).drift, 'fits');
   assert.deepEqual(await audit(pool), [
@@ -2633,4 +2652,73 @@ test('apply of one stale table sends as many queries for 12 declared tables as f
 
   assert.deepEqual(counts[1], counts[0]);
   assert.deepEqual(await rows(pool, 'SELECT name FROM many.t0'), []);
+});
+
+test('apply drops a table that the declaration no longer names after it rebuilds a declared table that referred to it, and the rows of the declared table stay', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  await new PostgresDeclaration(
+    [
+      'CREATE TABLE public.kinds (id int PRIMARY KEY)',
+      'CREATE TABLE public.runs (id int PRIMARY KEY, kind int REFERENCES public.kinds (id))',
+    ],
+    { name: 'runs' },
+  ).apply(session(pool), { rows: 'replace' });
+  await pool.query('INSERT INTO public.runs (id) VALUES (1)');
+  const declaration = new PostgresDeclaration(
+    ['CREATE TABLE public.runs (id int PRIMARY KEY, kind int)'],
+    { name: 'runs' },
+  );
+
+  await declaration.apply(session(pool), { rows: 'keep' });
+
+  assert.deepEqual(
+    await rows(pool, "SELECT to_regclass('public.kinds') AS kinds"),
+    [{ kinds: null }],
+  );
+  assert.deepEqual(await rows(pool, 'SELECT id FROM public.runs'), [{ id: 1 }]);
+  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+});
+
+test('drift lists an object that the name owns and no longer names as a leftover, its drift stays fits, and check passes', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const runs = 'CREATE TABLE public.runs (id int PRIMARY KEY, name text)';
+  await new PostgresDeclaration(
+    [
+      runs,
+      'CREATE INDEX runs_by_name ON public.runs (name)',
+      'CREATE TABLE public.archive (id int PRIMARY KEY)',
+    ],
+    { name: 'runs' },
+  ).apply(session(pool), { rows: 'replace' });
+  const declaration = new PostgresDeclaration([runs], { name: 'runs' });
+
+  assert.deepEqual(await declaration.drift(session(pool)), {
+    drift: 'fits',
+    objects: [],
+    leftovers: [
+      { name: 'public.runs_by_name', kind: 'index' },
+      { name: 'public.archive', kind: 'table' },
+    ],
+  });
+  await declaration.check(session(pool));
+});
+
+test('drift of a ledger that a version before the owner wrote lists no leftover', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const runs = 'CREATE TABLE public.runs (id int PRIMARY KEY)';
+  await new PostgresDeclaration(
+    [runs, 'CREATE TABLE public.archive (id int PRIMARY KEY)'],
+    { name: 'runs' },
+  ).apply(session(pool), { rows: 'replace' });
+  await pool.query('ALTER TABLE public.zukhruf_schema_drift DROP COLUMN owner');
+
+  assert.deepEqual(
+    await new PostgresDeclaration([runs], { name: 'runs' }).drift(
+      session(pool),
+    ),
+    { drift: 'fits', objects: [], leftovers: [] },
+  );
 });
