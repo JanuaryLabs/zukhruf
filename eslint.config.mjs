@@ -202,6 +202,18 @@ export default defineConfig(
       ]),
     },
   },
+  // The peer-dependencies check runs the root package.json merge of
+  // @zukhruf/nx's init and reads its pins, which the package does not export,
+  // so it imports each module by its path.
+  {
+    files: ['tools/peer-dependencies/src/*.ts'],
+    rules: {
+      '@nx/enforce-module-boundaries': moduleBoundaryRule('shipped', [
+        '../../../packages/nx/src/generators/init/root-package-json.ts',
+        '../../../packages/nx/src/generators/versions.ts',
+      ]),
+    },
+  },
   {
     files: [...TESTS, ...TEST_SUPPORT],
     rules: {
