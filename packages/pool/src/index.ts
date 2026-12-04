@@ -15,6 +15,7 @@ export {
   JobCancelledError,
   JobFailedError,
   JobNotFoundError,
+  WorkerUnavailableError,
 } from './errors.ts';
 export { type JobCounts, type JobHandle, Pool } from './pool.ts';
 export { LeaderSelectorWarning } from '@zukhruf/election';

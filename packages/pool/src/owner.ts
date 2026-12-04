@@ -6,11 +6,12 @@ import { isErrno } from '@zukhruf/fs';
 import { NoServerError, PipeAddress } from '@zukhruf/pipes';
 
 import { CallerPresence } from './caller-presence.ts';
+import { WorkerUnavailableError } from './errors.ts';
 import type { Eviction } from './eviction.ts';
 import type { PoolStats } from './pool-stats.ts';
 import { PoolWarning } from './pool-warning.ts';
 import type { Sizing } from './sizing.ts';
-import { type Slot, Slots } from './slots.ts';
+import { type Slot, Slots, backoff } from './slots.ts';
 import type { Startup } from './startup.ts';
 import { type Store, TOUCH_INTERVAL } from './store.ts';
 import { type WorkerKind, outputChannel } from './worker-kind.ts';
@@ -185,7 +186,7 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
           });
         backlog = jobs.length === free;
         for (const job of jobs) {
-          const run = this.#run(slots, job, () => backlog)
+          const run = this.#run(slots, job, () => backlog, owning)
             // A settle that fails leaves the job to lapse by its heartbeat,
             // and the store runs it again by the kind's rules.
             .catch((error: unknown) =>
@@ -234,17 +235,21 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
   }
 
   // Runs one fetched job on a worker, and settles it by its attempt. A
-  // worker that fails to start fails the job, as the worker's own failure.
-  // The kind's time limit and the touches start at the fetch, as the store
-  // counts both from it, so a warm start counts too. At the time limit the
-  // owner kills the worker and fails the job; when the store took the job
-  // back, it kills the worker and settles nothing.
+  // worker that fails to start fails the job, as the worker's own failure,
+  // unless it cannot serve now (ADR 0029). The kind's time limit and the
+  // touches start at the fetch, as the store counts both from it, so a warm
+  // start counts too. At the time limit the owner kills the worker and fails
+  // the job; when the store took the job back, it kills the worker and
+  // settles nothing.
   async #run(
     slots: Slots<Worker<Input, Output>>,
     job: { id: string; retryCount: number; data: unknown },
     backlog: () => boolean,
+    owning: AbortSignal,
   ): Promise<void> {
     const attempt = { id: job.id, retryCount: job.retryCount };
+    const deadline =
+      this.#clock.performance.now() + this.#kind.expireInSeconds * 1_000;
     const slot = slots.lend();
     const ended = new AbortController();
     let connection: Socket | undefined;
@@ -275,8 +280,14 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
         );
       }
       const outcome = await Promise.race([
-        this.#work(slots, slot, job.data, backlog, ended.signal),
-        this.#watch(attempt, ended.signal),
+        this.#work(
+          slots,
+          slot,
+          job.data,
+          { backlog, deadline, owning },
+          ended.signal,
+        ),
+        this.#watch(attempt, deadline, ended.signal),
         ...callerEnds,
       ]);
       ended.abort();
@@ -359,8 +370,45 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
   }
 
   // Runs the input on the worker of the slot. The end of the run kills the
-  // worker of a run that has not ended, and leaves its outcome unread.
+  // worker of a run that has not ended, and leaves its outcome unread. A
+  // worker that cannot serve now keeps the job: the job waits the back-off of
+  // a slot, 1 s doubled for each such failure in a row up to 60 s, and tries
+  // again, on a new worker after a warm-up and on the same worker after a run.
+  // A wait that would reach the kind's time limit fails the job with the
+  // worker's error instead, so the failure says why. So does the end of the
+  // term during a wait: the hand-over waits for the running jobs, and the
+  // store's retry gives the job to the next owner (ADR 0029).
   async #work(
+    slots: Slots<Worker<Input, Output>>,
+    slot: Slot<Worker<Input, Output>>,
+    data: unknown,
+    limits: { backlog: () => boolean; deadline: number; owning: AbortSignal },
+    ended: AbortSignal,
+  ): Promise<Outcome<Output>> {
+    for (let unavailable = 0; ; unavailable++) {
+      const outcome = await this.#try(slots, slot, data, limits.backlog, ended);
+      if (!('failure' in outcome)) return outcome;
+      if (!(outcome.failure instanceof WorkerUnavailableError)) return outcome;
+      const wait = backoff.duration(unavailable);
+      if (this.#clock.performance.now() + wait >= limits.deadline)
+        return outcome;
+      try {
+        await delay(wait, {
+          clock: this.#clock,
+          signal: AbortSignal.any([ended, limits.owning]),
+        });
+      } catch (error) {
+        if (ended.aborted && error === ended.reason) return { gone: true };
+        if (limits.owning.aborted && error === limits.owning.reason)
+          return outcome;
+        throw error;
+      }
+    }
+  }
+
+  // One try of the input on the worker of the slot. A run that the worker
+  // could not serve is no sample of the sizing: it did no job.
+  async #try(
     slots: Slots<Worker<Input, Output>>,
     slot: Slot<Worker<Input, Output>>,
     data: unknown,
@@ -377,15 +425,17 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
     const kill = () => slots.kill(slot, worker);
     ended.addEventListener('abort', kill, { once: true });
     const started = this.#clock.performance.now();
+    let served = true;
     try {
       if (!isEnvelope<Input>(data))
         throw new TypeError('The job has no input: no Pool sent it.');
       return { output: await worker.run(data.input) };
     } catch (error) {
+      served = !(error instanceof WorkerUnavailableError);
       return { failure: error };
     } finally {
       ended.removeEventListener('abort', kill);
-      if (!ended.aborted) slots.record(started, backlog());
+      if (!ended.aborted && served) slots.record(started, backlog());
     }
   }
 
@@ -393,10 +443,9 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
   // kind's time limit ends or a touch finds that the store took the job back.
   async #watch(
     attempt: { id: string; retryCount: number },
+    deadline: number,
     ended: AbortSignal,
   ): Promise<Outcome<Output>> {
-    const deadline =
-      this.#clock.performance.now() + this.#kind.expireInSeconds * 1_000;
     for (;;) {
       const remaining = deadline - this.#clock.performance.now();
       if (remaining <= 0) return { expired: true };

@@ -65,8 +65,12 @@ The exit of a worker that ran less than 10 minutes. A worker whose warm-up fails
 _Avoid_: Crash loop (many early exits in a row make one)
 
 **Back-off**:
-The time that an eager pool waits before it starts a worker again after an early exit: 1 s, doubled for each early exit in a row, up to 60 s.
-_Avoid_: Delay, cooldown, retry (the pool does not run a job again)
+The time that an eager pool waits before it starts a worker again after an early exit: 1 s, doubled for each early exit in a row, up to 60 s. In any pool, a job whose worker is unavailable waits it too, counted by the job's own failures in a row.
+_Avoid_: Delay, cooldown, retry (the store runs a failed job again; the owner only tries an unavailable worker again within one run)
+
+**Unavailable**:
+A worker that is well but cannot serve now, because what it needs is busy: its `ready()` or `run()` rejects with `WorkerUnavailableError`, as a server answers HTTP 503. The owner keeps the job active, waits the back-off and tries again, until the kind's `expireInSeconds` (ADR 0029).
+_Avoid_: Busy (a lent worker is busy with its job), throttled, transient error (any error can pass; only the worker knows this one does)
 
 **Idle**:
 A ready worker that no job has.
