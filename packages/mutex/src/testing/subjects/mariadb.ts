@@ -92,8 +92,6 @@ const module: StoreModule = {
 
 export const subject: Subject<Host> = {
   name: 'MariadbStore',
-  // Its server misses the 90 s readiness bound on CI's loaded runner.
-  todo: '#7036',
   fixture: mariadbFixture,
   open: async (location) => {
     const host = mariadbPool(mariadbPoolConfig(location, false));

@@ -24,7 +24,6 @@ export class ClickHouse {
       {
         Image: this.#image,
         Env: ['CLICKHOUSE_SKIP_USER_SETUP=1'],
-        HostConfig: { Memory: 2 * 1024 ** 3 },
       },
       {
         internalPort: 8123,

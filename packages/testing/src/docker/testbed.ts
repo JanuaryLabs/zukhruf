@@ -60,20 +60,9 @@ interface Engine {
   host: DockerHost;
 }
 
-/**
- * The default resources: they protect a shared engine, such as an SSH engine
- * that runs real applications. The lowest CPU weight and no CPU quota, as
- * Kubernetes gives a pod with no CPU request (MinShares), so a test container
- * takes each idle CPU and yields each CPU that another container wants
- * (ADR 0039): 8 parallel schema builds on one Postgres server took 177 s each
- * under a quota of 1 CPU and 11.5 s without one (#6699).
- */
-export const RESOURCES = { Memory: 1024 ** 3, CpuShares: 2 };
-
-/** The run's labels and the default resources, in the shape of a body. */
+/** The run's labels, in the shape of a body. */
 interface Defaults {
   Labels: Record<string, string>;
-  HostConfig: { Memory: number; CpuShares: number };
 }
 
 /**
@@ -159,15 +148,12 @@ export class DockerTestbed {
   }
 
   /**
-   * Defaults for disposable test containers, including external launchers.
-   * In a run, this process holds the run's reaper on the testbed's engine
-   * before the labels exist, as a create does (ADR 0020, item 11). A
+   * The run's labels for disposable test containers, including external
+   * launchers. In a run, this process holds the run's reaper on the testbed's
+   * engine before the labels exist, as a create does (ADR 0020, item 11). A
    * launcher that creates with these labels thus leaves nothing behind.
    */
-  async defaults({ signal }: CancelOptions = {}): Promise<{
-    Labels: Record<string, string>;
-    HostConfig: { Memory: number; CpuShares: number };
-  }> {
+  async defaults({ signal }: CancelOptions = {}): Promise<Defaults> {
     if (this.#run !== undefined)
       await this.#reaper(await untilAborted(this.#engine(), signal), signal);
     return this.#defaults();
@@ -301,10 +287,7 @@ export class DockerTestbed {
     const { signal } = options;
     const cancel: CancelOptions = signal === undefined ? {} : { signal };
     const engine = await untilAborted(this.#engine(), signal);
-    const published = this.#published(
-      { ...body, HostConfig: { ...RESOURCES, ...body.HostConfig } },
-      options.internalPort,
-    );
+    const published = this.#published(body, options.internalPort);
     const request: EngineApi.ContainerCreateRequest = {
       ...published,
       HostConfig: { ...published.HostConfig, AutoRemove: true },
@@ -569,24 +552,16 @@ export class DockerTestbed {
     }
   }
 
-  /** The run's labels and the default resources. */
+  /** The run's labels. */
   #defaults(): Defaults {
-    return {
-      Labels: this.#run ? { [TEST_RUN_LABEL]: this.#run.id } : {},
-      HostConfig: { ...RESOURCES },
-    };
+    return { Labels: this.#run ? { [TEST_RUN_LABEL]: this.#run.id } : {} };
   }
 
-  /** The body of a container this process owns: the run's labels win, and the body's resources win over the defaults. */
+  /** The body of a container this process owns: the run's labels win. */
   #owned(
     body: EngineApi.ContainerCreateRequest,
   ): EngineApi.ContainerCreateRequest {
-    const { Labels, HostConfig } = this.#defaults();
-    return {
-      ...body,
-      Labels: { ...body.Labels, ...Labels },
-      HostConfig: { ...HostConfig, ...body.HostConfig },
-    };
+    return { ...body, Labels: { ...body.Labels, ...this.#defaults().Labels } };
   }
 
   /** Publishes `internalPort` on 127.0.0.1 of the engine's host. */

@@ -52,7 +52,7 @@ const busy = (pool: sql.ConnectionPool, count: number) =>
     ),
   );
 
-test("a shared server keeps the default workers of the engine's CPUs, with 1024 MB and 4 MiB for each worker as its memory limit, and 1 GiB of headroom and its 2 GiB disk beside it in its container", async () => {
+test("a shared server keeps the default workers of the engine's CPUs, with 1024 MB and 4 MiB for each worker as its memory limit, a 2 GiB disk, and no memory limit on its container", async () => {
   // Arrange: Microsoft's default for 64 bits, which a limit of 2048 MB or less halves.
   const { NCPU = 0 } = await (await docker.client()).info();
   const workers = NCPU <= 4 ? 512 : 512 + (NCPU - 4) * (NCPU <= 64 ? 16 : 32);
@@ -85,7 +85,7 @@ test("a shared server keeps the default workers of the engine's CPUs, with 1024 
       workers,
       memory: limitMb,
       diskKib: 2 * 1024 ** 2,
-      container: limitMb * 2 ** 20 + 1024 ** 3 + 2 * 1024 ** 3,
+      container: 0,
     },
   );
 });

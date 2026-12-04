@@ -8,7 +8,7 @@ import type { CancelOptions } from '@zukhruf/docker';
 
 import { readRun } from '../docker/run-records.ts';
 import type { ServiceContainer } from '../docker/service-container.ts';
-import { DockerTestbed, RESOURCES } from '../docker/testbed.ts';
+import { DockerTestbed } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
 import { KIND_LABEL } from './collector.ts';
 import {
@@ -57,11 +57,10 @@ interface DataMount {
   bytes: number | undefined;
 }
 
-/** The mounts, the flags, the memory limit and the disk of a server, from its data directory and its connections. */
+/** The mounts, the flags and the disk of a server, from its data directory and its connections. */
 interface ServerResources {
   mounts: Record<string, string>;
   flags: string[];
-  memory: number;
   /** The bytes of the data directory: undefined for no fixed disk. */
   disk: number | undefined;
 }
@@ -95,8 +94,8 @@ function engineDataMount(share: number): DataMount {
 }
 
 /**
- * The memory that the server's limit holds for each connection: twice the
- * default work_mem of 4 MB, the limit of one hash (hash_mem_multiplier 2,
+ * The memory of a connection: twice the default work_mem of 4 MB, the limit
+ * of one hash (hash_mem_multiplier 2,
  * https://www.postgresql.org/docs/current/runtime-config-resource.html). A
  * backend that sorted 200 rows used 2.1 MiB of the container's anon memory,
  * and one whose sort filled work_mem 4.9 MiB (600 backends at once, #6893).
@@ -112,7 +111,7 @@ const MIN_CONNECTIONS = 100;
  * test of a file at once, and each test opens its own pool, so 30 tests of the
  * semaphore contract met "sorry, too many clients already" at 100 (#6893). A
  * slot costs about 53 KB of shared memory (shared_memory_size 150MB at 100,
- * 197MB at 1000), which the base memory holds.
+ * 197MB at 1000).
  */
 function engineConnections(share: number): number {
   return Math.max(MIN_CONNECTIONS, Math.floor(share / CONNECTION_BYTES));
@@ -126,10 +125,8 @@ function engineConnections(share: number): number {
  * rest is also its headroom; no archiving, slot or wal_keep_size (default 0)
  * keeps WAL past it, and the min_wal_size default of 80 MB is under it
  * (https://www.postgresql.org/docs/current/wal-configuration.html). A mount
- * with no fixed disk keeps the default. The pages of a tmpfs count in the
- * container's memory limit, so the limit is the testbed's default plus the
- * disk and the memory of the connections: a full disk is then "No space left
- * on device", and a full server "too many clients", never an OOM kill.
+ * with no fixed disk keeps the default. A full disk is "No space left on
+ * device", and a full server "too many clients".
  */
 function serverResources(
   data: DataMount,
@@ -146,7 +143,6 @@ function serverResources(
       '-c',
       `max_connections=${connections}`,
     ],
-    memory: RESOURCES.Memory + (bytes ?? 0) + connections * CONNECTION_BYTES,
     disk: bytes,
   };
 }
@@ -159,8 +155,7 @@ export interface PostgresOptions extends DatabaseOptions {
    * server's own mount of /var/lib/postgresql (an eighth of the engine's
    * memory, at least 512 MiB), so a path the caller names replaces that
    * mount's options. max_wal_size is a quarter of the size= of the data
-   * directory's mount, and the server's memory limit is 1 GiB plus that size
-   * plus 8 MiB for each of its connections.
+   * directory's mount.
    */
   tmpFs?: Record<string, string>;
 }
@@ -455,7 +450,7 @@ export class Postgres {
     cancel: CancelOptions,
   ): Promise<ServiceContainer> {
     const { image, password, user, labels } = this.#options;
-    const { mounts, flags, memory } = await untilAborted(
+    const { mounts, flags } = await untilAborted(
       this.#resources(),
       cancel.signal,
     );
@@ -469,11 +464,7 @@ export class Postgres {
           `POSTGRES_USER=${user}`,
         ],
         Cmd: flags,
-        HostConfig: {
-          Tmpfs: mounts,
-          Memory: memory,
-          MemorySwappiness: 0,
-        },
+        HostConfig: { Tmpfs: mounts },
       },
       {
         internalPort: 5432,

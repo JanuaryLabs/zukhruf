@@ -94,12 +94,12 @@ test('a served database answers on 127.0.0.1 of this machine, and the engine pub
   assert.equal(server.host, '127.0.0.1');
 });
 
-test('a started container gets 1 GiB, the lowest CPU weight and no CPU quota, or the Memory, NanoCpus and CpuShares of its body', async () => {
+test('a started container gets no memory limit, CPU quota or CPU weight from the testbed, and the Memory, NanoCpus and CpuShares of its body as they are', async () => {
   // Arrange
   const testbed = new DockerTestbed({ environment: process.env });
 
   // Act
-  await using defaults = await testbed.start({
+  await using plain = await testbed.start({
     Image: image,
     Cmd: ['sleep', '60'],
   });
@@ -114,7 +114,7 @@ test('a started container gets 1 GiB, the lowest CPU weight and no CPU quota, or
   });
 
   // Assert
-  const limits = async (container: typeof defaults) => {
+  const limits = async (container: typeof plain) => {
     const { HostConfig } = await container.inspect();
     return {
       memory: HostConfig?.Memory,
@@ -122,11 +122,7 @@ test('a started container gets 1 GiB, the lowest CPU weight and no CPU quota, or
       weight: HostConfig?.CpuShares,
     };
   };
-  assert.deepEqual(await limits(defaults), {
-    memory: 1024 ** 3,
-    quota: 0,
-    weight: 2,
-  });
+  assert.deepEqual(await limits(plain), { memory: 0, quota: 0, weight: 0 });
   assert.deepEqual(await limits(given), {
     memory: 512 * 1024 ** 2,
     quota: 500_000_000,
