@@ -109,6 +109,9 @@ export async function generateWorkspace(
       '--pm=npm',
       '--nxCloud=skip',
       '--aiAgents=none',
+      // The preset requires both (ADR 0029); an older preset ignores them.
+      '--license=MIT',
+      '--copyrightHolder=Acme',
     ],
     parent,
   );

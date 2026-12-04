@@ -1354,7 +1354,7 @@ The tests run each generator on a virtual `Tree` with Nx 24.0.6, which zukhruf's
 
 ### Test the app generators
 
-In a workspace from the published preset (`npx create-nx-workspace@latest acme --preset=@zukhruf/nx --pm=npm --nxCloud=skip --aiAgents=none`): run the 3 commands of [Add a backend, a web app and their pair](#add-a-backend-a-web-app-and-their-pair), then `npx nx run-many -t typecheck lint test build`, the first commit (each hook passes), `npx nx run @acme/backend:docker:build`, and a container whose `/api/healthz` reports `git rev-parse HEAD`.
+In a workspace from the published preset (`npx create-nx-workspace@latest acme --preset=@zukhruf/nx --pm=npm --nxCloud=skip --aiAgents=none --license=MIT --copyrightHolder=Acme`): run the 3 commands of [Add a backend, a web app and their pair](#add-a-backend-a-web-app-and-their-pair), then `npx nx run-many -t typecheck lint test build`, the first commit (each hook passes), `npx nx run @acme/backend:docker:build`, and a container whose `/api/healthz` reports `git rev-parse HEAD`.
 
 The decisions are in [ADR 0010](./docs/adr/0010-the-app-generators-move-here-and-call-the-generators-of-nx.md). The backlog item of the app generators is #3338.
 
@@ -1434,7 +1434,7 @@ Write each migration with `npx nx run @acme/db:migrate:create --name <name>`, th
 
 ### Test the prisma generator
 
-In a workspace from the published preset (`npx create-nx-workspace@latest acme --preset=@zukhruf/nx --pm=npm --nxCloud=skip --aiAgents=none`): `node-app apps/backend`, the 4 commands of [Add a db package](#add-a-db-package), and `npx nx run-many -t typecheck lint test build`. Then add a model and a first migration, build `Dockerfile.migration`, and run its container against a new `postgres:18-alpine`: `prisma migrate deploy` applies the migration. On 2026-11-18 each step passed, and the backend image served `/api/healthz` with one database session and stopped at start with a wrong password.
+In a workspace from the published preset (`npx create-nx-workspace@latest acme --preset=@zukhruf/nx --pm=npm --nxCloud=skip --aiAgents=none --license=MIT --copyrightHolder=Acme`): `node-app apps/backend`, the 4 commands of [Add a db package](#add-a-db-package), and `npx nx run-many -t typecheck lint test build`. Then add a model and a first migration, build `Dockerfile.migration`, and run its container against a new `postgres:18-alpine`: `prisma migrate deploy` applies the migration. On 2026-11-18 each step passed, and the backend image served `/api/healthz` with one database session and stopped at start with a wrong password.
 
 The decisions are in [ADR 0012](./docs/adr/0012-the-prisma-generator-writes-a-postgres-db-package-and-wires-a-backend.md). The backlog item is #4604.
 
