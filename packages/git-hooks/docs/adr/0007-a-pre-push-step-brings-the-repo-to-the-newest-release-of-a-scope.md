@@ -51,3 +51,5 @@ ADR 0001 and ADR 0002 say that a step never writes the working tree, other than 
 - A release whose dependency the registry does not serve yet (`@zukhruf/x` 1.1.0 needs `@zukhruf/y@^1.1.0`, and the registry has only 1.0.0) skips the step, commits nothing and leaves the working tree.
 - A package of the scope that a third party brings in moves to the newest version that its range allows, in the same commit.
 - A commit of another session during `npm install --package-lock-only` skips the step and keeps that commit on the branch. Without the old sha in `git update-ref`, this test fails.
+- A project lockfile that links a folder of the repo (`tool` → `file:../shared`) moves to the newest release and keeps the link. With every `..` read as outside, as before #7164, this test fails with the skip message.
+- A project lockfile that links a folder above the repo root (`tool` → `file:../../outside`) skips the step and writes nothing.
