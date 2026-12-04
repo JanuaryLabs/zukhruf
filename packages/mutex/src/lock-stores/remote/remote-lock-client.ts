@@ -10,7 +10,7 @@ import {
 } from '@zukhruf/rpc';
 
 import type { LockHandle } from '../../mutex/lease.ts';
-import type { AcquireOptions, LockStore } from '../../mutex/lock-store.ts';
+import type { AcquireOptions, FifoOperations } from '../../mutex/lock-store.ts';
 import { CoordinatorUnavailableError } from './coordinator-unavailable-error.ts';
 import { GrantFailedError } from './grant-failed-error.ts';
 import {
@@ -25,6 +25,8 @@ type Grant = FencingToken | undefined;
 type KeyRequest = Extract<LockRequest, { op: 'acquire' | 'try' }>;
 
 type LookRequest = Extract<LockRequest, { op: 'isHeld' }>;
+
+type CountRequest = Extract<LockRequest, { op: 'waiting' }>;
 
 /**
  * A try is one attempt, and the coordinator that would have answered it is
@@ -46,19 +48,22 @@ interface Held {
  * connection is replaced, it reasserts the keys it holds and asks again for the
  * ones it waits for. A held key whose reassertion is refused is lost.
  */
-export class RemoteLockClient implements LockStore {
+export class RemoteLockClient implements FifoOperations {
   readonly #link: ConnectionSupervisor<LockRequest>;
   /** The acquires and tries that wait for their answer. An acquire that a lost connection cut off is sent again. */
   readonly #requests: PendingCalls<KeyRequest, Grant>;
   /** The looks at keys. A look holds nothing, so asking it twice does no harm: one that a lost connection cut off is asked again. */
   readonly #looks: PendingCalls<LookRequest, boolean>;
+  /** The counts of waiters. A count, like a look, holds nothing, so one that a lost connection cut off is asked again. */
+  readonly #counts: PendingCalls<CountRequest, number>;
   readonly #held = new Map<string, Held>();
 
   constructor(link: ConnectionSupervisor<LockRequest>) {
     this.#link = link;
-    // Both tables hold the link's one count: the connection stays ref'd while a request or a look waits.
+    // The tables hold the link's one count: the connection stays ref'd while a request, a look or a count waits.
     this.#requests = new PendingCalls<KeyRequest, Grant>(link);
     this.#looks = new PendingCalls<LookRequest, boolean>(link);
+    this.#counts = new PendingCalls<CountRequest, number>(link);
     link.on('connected', () => this.#resume());
     // A message this client cannot read answers nothing it waits for.
     link.on('message', (message) => {
@@ -67,6 +72,7 @@ export class RemoteLockClient implements LockStore {
     link.on('disconnected', (reason) => {
       this.#requests.interrupt(reason);
       this.#looks.interrupt(reason);
+      this.#counts.interrupt(reason);
     });
     // Held keys stay exclusive: no coordinator is left to grant them to anyone else.
     link.on('unavailable', () =>
@@ -113,6 +119,12 @@ export class RemoteLockClient implements LockStore {
     this.#assertUsable(key);
     const id = randomUUID();
     return this.#looks.add(id, { op: 'isHeld', id, key }, 'resend');
+  }
+
+  async waiting(key: string): Promise<number> {
+    this.#assertUsable(key);
+    const id = randomUUID();
+    return this.#counts.add(id, { op: 'waiting', id, key }, 'resend');
   }
 
   /** Disconnects for good. Over a socket, the coordinator then releases whatever this client still holds. */
@@ -193,6 +205,9 @@ export class RemoteLockClient implements LockStore {
       case 'held':
         this.#looks.take(response.id)?.resolve(response.held);
         return;
+      case 'waiters':
+        this.#counts.take(response.id)?.resolve(response.count);
+        return;
     }
   }
 
@@ -209,6 +224,7 @@ export class RemoteLockClient implements LockStore {
     this.#link.send({ op: 'reasserted' });
     this.#requests.resume();
     this.#looks.resume();
+    this.#counts.resume();
   }
 
   /** No coordinator heard the reassertions, so another holder may be granted the held keys. */
@@ -220,5 +236,6 @@ export class RemoteLockClient implements LockStore {
   #rejectAll(reason: (key: string) => unknown) {
     this.#requests.rejectAll(({ key }) => reason(key));
     this.#looks.rejectAll(({ key }) => reason(key));
+    this.#counts.rejectAll(({ key }) => reason(key));
   }
 }

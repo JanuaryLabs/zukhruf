@@ -51,6 +51,12 @@ export class MemoryStore implements FifoLockStore {
     return this.#lines.has(key);
   }
 
+  /** A key's line counts its holder and its waiters, so the callers behind the holder are one fewer. */
+  async waiting(key: string): Promise<number> {
+    const line = this.#lines.get(key);
+    return line ? line.callers - 1 : 0;
+  }
+
   /** True while a caller holds a key. A caller waits only behind a holder, so `false` also means that nobody waits. */
   get holdsAnyKey(): boolean {
     return this.#lines.size > 0;

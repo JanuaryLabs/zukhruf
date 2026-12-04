@@ -58,6 +58,10 @@ _Avoid_: Contender, pending caller
 A caller asks whether a key has a holder now. The lock store answers without a grant, so a holder check never makes a key busy for a caller that acquires it. The holder can change before the answer arrives: show the answer, but do not acquire a key because of it.
 _Avoid_: Peek, probe, query, try (a try acquires)
 
+**Queue length** (ADR 0045):
+The count of the callers that wait for a key behind its holder, from a first-come lock store: `waiting(key)`. The count never joins the line. The line can change before the answer arrives. The industry term is the queue length (Java `ReentrantLock.getQueueLength()`).
+_Avoid_: Queue depth, backlog, waiter count
+
 **Acquire mode**:
 What one caller does while its key is busy. It never changes exclusivity, and two callers of one key can use different acquire modes. A key can have a default acquire mode that one call overrides.
 _Avoid_: Lock mode, lock type

@@ -1,7 +1,12 @@
 import { appendFile } from 'node:fs/promises';
 
 import type { Clock } from '@zukhruf/async';
-import { atomicWrite, draftSuffixLength, patiently } from '@zukhruf/fs';
+import {
+  Presence,
+  atomicWrite,
+  draftSuffixLength,
+  patiently,
+} from '@zukhruf/fs';
 
 import type { FifoLockStore } from '../../mutex/lock-store.ts';
 import { CallerPresence } from './caller-presence.ts';
@@ -65,6 +70,20 @@ export class TicketQueueFileStore
     return CallerPresence.isNamedCallerPresent(path, () =>
       readHead(path, this.clock),
     );
+  }
+
+  /**
+   * The tickets behind the first one whose caller still runs. A waiter that
+   * gave up keeps its ticket until it is evicted, but its presence has ended,
+   * so it is not counted.
+   */
+  async waiting(key: string): Promise<number> {
+    const path = await this.lookAt(key);
+    const present = (await readTickets(path, this.clock)).filter(
+      (ticket) =>
+        Presence.check(CallerPresence.pathOf(path, ticket)) === 'present',
+    );
+    return Math.max(present.length - 1, 0);
   }
 
   async #attempt(path: string, me: Caller): Promise<true | undefined> {

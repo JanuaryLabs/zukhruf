@@ -616,35 +616,37 @@ function firstComeAcrossProcesses<H extends FifoHost>(
     `Semaphore order across processes with ${store.name}`,
     { todo: store.todo },
     () => {
-      test(
-        'waiters in different processes get permits in the order they called, also two of one process before one of another',
-        { todo: '#7195' },
-        async (t) => {
-          // Arrange: this process holds the one permit. Then 'first' and 'second'
-          // wait in this process, 'third' in a child, and 'fourth' in this
-          // process, each once the one before it waits. Each holder gives its
-          // permit back only when the test says so, so one holds at a time.
-          await using fixture = await store.fixture(process.env);
-          await using host = await store.open(fixture.location);
-          const mutex = new Mutex(host.store);
-          const name = uniqueKey();
-          const semaphore = new Semaphore({ mutex, name, permits: 1 });
-          const holder = await semaphore.acquire({ signal: t.signal });
-          const here = (who: string) => {
-            const acquiring = semaphore.acquire({ signal: t.signal });
-            return {
-              who,
-              held: acquiring.then(() => who),
-              release: async () => (await acquiring)[Symbol.asyncDispose](),
-            };
+      test('waiters in different processes get permits in the order they called, also two of one process before one of another', async (t) => {
+        // Arrange: this process holds the one permit. Then 'first' and 'second'
+        // wait in this process, 'third' in a child, and 'fourth' in this
+        // process, each once the store counts the one before it as waiting.
+        // Each holder gives its permit back only when the test says so, so
+        // one holds at a time.
+        await using fixture = await store.fixture(process.env);
+        await using host = await store.open(fixture.location);
+        const mutex = new Mutex(host.store);
+        const name = uniqueKey();
+        const semaphore = new Semaphore({ mutex, name, permits: 1 });
+        const holder = await semaphore.acquire({ signal: t.signal });
+        const here = (who: string) => {
+          const acquiring = semaphore.acquire({ signal: t.signal });
+          return {
+            who,
+            held: acquiring.then(() => who),
+            release: async () => (await acquiring)[Symbol.asyncDispose](),
           };
-          const first = here('first');
-          await delay(windowFor(store, settle));
-          const second = here('second');
-          await delay(windowFor(store, settle));
-          // The child must reach the store before it asks.
-          await using child = await new NodeCommand(
-            `
+        };
+        const waitingAre = (count: number) =>
+          waitFor(async () => assert.equal(await semaphore.waiting(), count), {
+            signal: t.signal,
+          });
+        const first = here('first');
+        await waitingAre(1);
+        const second = here('second');
+        await waitingAre(2);
+        // The child must reach the store before it asks.
+        await using child = await new NodeCommand(
+          `
           ${childPrelude(sharing.module, fixture.location)}
           import { Semaphore } from ${JSON.stringify(semaphoreUrl.href)};
           const semaphore = new Semaphore({ mutex, name: ${JSON.stringify(name)}, permits: 1 });
@@ -660,47 +662,44 @@ function firstComeAcrossProcesses<H extends FifoHost>(
           await permit[Symbol.asyncDispose]();
           process.send({ type: 'released' });
         `,
-            { name: 'third', env: process.env, clock: globalThis },
-          ).start({
-            ready: { message: 'asking' },
-            admit: (started) => sharing.admit(host, started),
-            signal: t.signal,
-          });
-          const third = {
-            who: 'third',
-            held: child
-              .next('entered', { signal: t.signal })
-              .then(() => 'third'),
-            release: async () => {
-              child.send({ type: 'release' });
-              await child.next('released', { signal: t.signal });
-            },
-          };
-          await delay(windowFor(store, settle));
-          const fourth = here('fourth');
-          await delay(windowFor(store, settle));
-          const waiting = [first, second, third, fourth];
-          const granted: string[] = [];
+          { name: 'third', env: process.env, clock: globalThis },
+        ).start({
+          ready: { message: 'asking' },
+          admit: (started) => sharing.admit(host, started),
+          signal: t.signal,
+        });
+        const third = {
+          who: 'third',
+          held: child.next('entered', { signal: t.signal }).then(() => 'third'),
+          release: async () => {
+            child.send({ type: 'release' });
+            await child.next('released', { signal: t.signal });
+          },
+        };
+        await waitingAre(3);
+        const fourth = here('fourth');
+        await waitingAre(4);
+        const waiting = [first, second, third, fourth];
+        const granted: string[] = [];
 
-          // Act
-          await holder[Symbol.asyncDispose]();
-          while (waiting.length > 0) {
-            const who = await untilAborted(
-              Promise.race(waiting.map((waiter) => waiter.held)),
-              t.signal,
-            );
-            granted.push(who);
-            const [turn] = waiting.splice(
-              waiting.findIndex((waiter) => waiter.who === who),
-              1,
-            );
-            await turn!.release();
-          }
+        // Act
+        await holder[Symbol.asyncDispose]();
+        while (waiting.length > 0) {
+          const who = await untilAborted(
+            Promise.race(waiting.map((waiter) => waiter.held)),
+            t.signal,
+          );
+          granted.push(who);
+          const [turn] = waiting.splice(
+            waiting.findIndex((waiter) => waiter.who === who),
+            1,
+          );
+          await turn!.release();
+        }
 
-          // Assert
-          assert.deepEqual(granted, ['first', 'second', 'third', 'fourth']);
-        },
-      );
+        // Assert
+        assert.deepEqual(granted, ['first', 'second', 'third', 'fourth']);
+      });
     },
   );
 }

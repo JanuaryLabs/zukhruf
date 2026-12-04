@@ -7,7 +7,7 @@ import {
 import { type Connection, ConnectionClosedError } from '@zukhruf/rpc';
 
 import type { LockHandle } from '../../mutex/lease.ts';
-import type { AcquireOptions, LockStore } from '../../mutex/lock-store.ts';
+import type { AcquireOptions, FifoOperations } from '../../mutex/lock-store.ts';
 import { MemoryStore } from '../memory/memory-store.ts';
 import {
   type LockRequest,
@@ -49,6 +49,7 @@ interface CoordinatorPhase {
   acquire(key: string, options: AcquireOptions): Promise<LockHandle>;
   tryAcquire(key: string): Promise<LockHandle | undefined>;
   isHeld(key: string): Promise<boolean>;
+  waiting(key: string): Promise<number>;
   reassert(
     key: string,
     token: FencingToken,
@@ -65,7 +66,7 @@ interface CoordinatorPhase {
  * Grants keys in FIFO order to its own callers and to peers it serves over
  * connections. A peer that disconnects releases everything it held or waited for.
  */
-export class LockCoordinator implements LockStore {
+export class LockCoordinator implements FifoOperations {
   #phase: CoordinatorPhase;
   readonly #onTokensExhausted: (() => void) | undefined;
 
@@ -100,6 +101,11 @@ export class LockCoordinator implements LockStore {
   /** Holders from before a failover reassert during the recovery, so a look waits for it to end. */
   async isHeld(key: string): Promise<boolean> {
     return this.#phase.isHeld(key);
+  }
+
+  /** Waiters join the line only after the recovery, so a count waits for it to end. */
+  async waiting(key: string): Promise<number> {
+    return this.#phase.waiting(key);
   }
 
   /**
@@ -172,6 +178,10 @@ class Granting implements CoordinatorPhase {
 
   isHeld(key: string): Promise<boolean> {
     return this.#store.isHeld(key);
+  }
+
+  waiting(key: string): Promise<number> {
+    return this.#store.waiting(key);
   }
 
   reassert(): undefined {
@@ -247,6 +257,11 @@ class Recovering implements CoordinatorPhase {
     return this.#next.isHeld(key);
   }
 
+  async waiting(key: string): Promise<number> {
+    await this.#over.wait();
+    return this.#next.waiting(key);
+  }
+
   reassert(
     key: string,
     token: FencingToken,
@@ -290,6 +305,8 @@ class Peer {
   readonly #onTokensExhausted: (() => void) | undefined;
   readonly #session: string | undefined;
   readonly #requested = new Set<string>();
+  /** The acquires of this peer that wait in a line; a cancel or the end of the peer takes them out of it. */
+  readonly #waits = new Map<string, AbortController>();
   #phase: SessionPhase;
 
   constructor(
@@ -318,7 +335,20 @@ class Peer {
     switch (request.op) {
       case 'acquire': {
         if (!this.#register(request.id)) return;
-        const lease = await this.#coordinator.acquire(request.key);
+        const wait = new AbortController();
+        this.#waits.set(request.id, wait);
+        let lease: LockHandle;
+        try {
+          lease = await this.#coordinator.acquire(request.key, {
+            signal: wait.signal,
+          });
+        } catch (error) {
+          // The peer gave up or left: nobody waits for an answer.
+          if (error === wait.signal.reason) return;
+          throw error;
+        } finally {
+          this.#waits.delete(request.id);
+        }
         return this.#grant(lease, request.id);
       }
       case 'try': {
@@ -334,9 +364,16 @@ class Peer {
         const held = await this.#coordinator.isHeld(request.key);
         return this.#phase.reply({ op: 'held', id: request.id, held });
       }
+      case 'waiting': {
+        const count = await this.#coordinator.waiting(request.key);
+        return this.#phase.reply({ op: 'waiters', id: request.id, count });
+      }
       case 'cancel': {
-        // A request still in line is released by #grant when its turn comes.
+        // A request still in line leaves it, so the callers behind it move up
+        // and a count of the line no longer includes it. A grant already on
+        // its way is released by #grant.
         this.#requested.delete(request.id);
+        this.#waits.get(request.id)?.abort();
         return this.#phase.release(request.id);
       }
       case 'release': {
@@ -393,6 +430,7 @@ class Peer {
         return this.#phase.reply({ op: 'rejected', id: request.id });
       // They mint no token.
       case 'isHeld':
+      case 'waiting':
       case 'cancel':
       case 'release':
         return;
@@ -426,6 +464,7 @@ class Peer {
   async #end() {
     const serving = this.#phase;
     this.#phase = new Ended();
+    for (const wait of this.#waits.values()) wait.abort();
     await serving.end();
   }
 }
