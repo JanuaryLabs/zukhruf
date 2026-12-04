@@ -90,6 +90,20 @@ test("a shared server keeps the default workers of the engine's CPUs, with 1024 
   );
 });
 
+test('a SQL Server database stays open with no connection: its create turns off AUTO_CLOSE, which Express turns on for each new database', async () => {
+  // Act
+  await using database = await sqlServer.database();
+
+  // Assert
+  const pool = await database.pool();
+  const { recordset } = await pool
+    .request()
+    .query<{ autoClose: boolean }>(
+      'SELECT is_auto_close_on AS autoClose FROM sys.databases WHERE name = DB_NAME()',
+    );
+  assert.deepEqual(recordset, [{ autoClose: false }]);
+});
+
 test('the disposal of a SQL Server database closes every connection of its pools before the drop, so no connection gets the error of the drop', async () => {
   // Arrange: four idle connections of a pool that reaches the server through a proxy that forwards their goodbye 1 s late.
   await using observer = await sqlServer.database();

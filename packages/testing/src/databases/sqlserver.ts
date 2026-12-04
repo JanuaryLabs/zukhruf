@@ -471,6 +471,10 @@ export class SqlServer {
    * the end of the session. An abort cancels the batch, also its wait for
    * the lock, and the call rejects with its reason. A connect that fails
    * rejects with the state and the output of the container (ADR 0046).
+   * Express creates each database with AUTO_CLOSE on, whatever model says:
+   * the database then shuts down when its last connection closes, and the
+   * next login waits for its start and recovery, seconds on a loaded runner
+   * (#7143). So the create turns AUTO_CLOSE off.
    */
   async #createDatabase(
     container: ServiceContainer,
@@ -500,6 +504,7 @@ export class SqlServer {
 EXEC @locked = sys.sp_getapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = -1;
 IF @locked < 0 THROW 50000, 'sp_getapplock did not grant the lock of CREATE DATABASE', 1;
 IF DB_ID(N'${database}') IS NULL CREATE DATABASE [${database}];
+ALTER DATABASE [${database}] SET AUTO_CLOSE OFF;
 EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 'Session';`,
       );
     } catch (error) {
