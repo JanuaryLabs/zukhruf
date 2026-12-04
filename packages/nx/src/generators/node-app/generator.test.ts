@@ -1,3 +1,5 @@
+import '../../testing/temporary-workspace-root.ts';
+
 import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, symlink } from 'node:fs/promises';
 import { findPackageJSON } from 'node:module';
