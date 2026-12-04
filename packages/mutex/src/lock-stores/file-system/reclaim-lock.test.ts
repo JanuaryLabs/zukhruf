@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict';
-// The default export is the module object itself, which mock.method can patch;
-// syncBuiltinESMExports then copies the patch to the named exports.
-import fsPromises, { readdir, writeFile } from 'node:fs/promises';
-import { syncBuiltinESMExports } from 'node:module';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { type TestContext, describe } from 'node:test';
+import { describe } from 'node:test';
 
 import { untilAborted } from '@zukhruf/async';
-import { TemporaryFiles } from '@zukhruf/fs';
+import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 
@@ -75,124 +72,101 @@ const evicterSource = (
 	await new ${storeName}(${JSON.stringify(directory)}, { clock: globalThis, pollInterval: 10 }).acquire('product:42');
 `;
 
-/**
- * Records each eviction step this process takes on a lock file: the delete of
- * a dead holder's lock file, or the rename of a shorter queue over it. Every
- * call still reaches the real disk.
- */
-function recordEvictions(t: TestContext) {
-  const evictions: string[] = [];
-  const unlink = fsPromises.unlink;
-  const rename = fsPromises.rename;
-  t.mock.method(fsPromises, 'unlink', async (path: string) => {
-    if (path.endsWith('.lock')) evictions.push(`unlink ${path}`);
-    return unlink(path);
-  });
-  t.mock.method(fsPromises, 'rename', async (from: string, to: string) => {
-    if (to.endsWith('.lock')) evictions.push(`rename ${to}`);
-    return rename(from, to);
-  });
-  syncBuiltinESMExports();
-  return {
-    evictions,
-    [Symbol.dispose]() {
-      t.mock.restoreAll();
-      syncBuiltinESMExports();
-    },
-  };
-}
-
 const journals = async (directory: string) =>
   (await readdir(directory)).filter((file) => file.endsWith('-journal'));
 
 describe('A waiter that dies while it evicts a dead holder', () => {
   void test.each(stores, (store) =>
-    test(
-      `${store.name}: later waiters still evict the dead holder, one at a time`,
-      { todo: '#7091' },
-      async (t) => {
-        // Arrange: a holder dies with the key, and a waiter freezes in the middle of evicting it.
-        await using directory = await new TemporaryFiles().directory(
-          'mutex-test-',
-        );
-        await using holder = await new NodeCommand(
-          holderSource(store.url, store.name, directory.path),
-          { name: 'holder', env: process.env, clock: globalThis },
-        ).start({ ready: { message: 'holding' }, signal: t.signal });
-        holder.process.signal('SIGKILL');
-        await holder.process.ended;
-        await using evicter = await new NodeCommand(
-          evicterSource(
-            store.url,
-            store.name,
-            directory.path,
-            store.evictionStep,
-          ),
-          { name: 'evicter', env: process.env, clock: globalThis },
-        ).start({ ready: { message: 'evicting' }, signal: t.signal });
-        const first = store.create(directory.path);
-        const second = store.create(directory.path);
+    test(`${store.name}: later waiters still evict the dead holder, one at a time`, async (t) => {
+      // Arrange: a holder dies with the key, and a waiter freezes in the middle of evicting it.
+      await using directory = await new TemporaryFiles().directory(
+        'mutex-test-',
+      );
+      await using holder = await new NodeCommand(
+        holderSource(store.url, store.name, directory.path),
+        { name: 'holder', env: process.env, clock: globalThis },
+      ).start({ ready: { message: 'holding' }, signal: t.signal });
+      holder.process.signal('SIGKILL');
+      await holder.process.ended;
+      await using evicter = await new NodeCommand(
+        evicterSource(
+          store.url,
+          store.name,
+          directory.path,
+          store.evictionStep,
+        ),
+        { name: 'evicter', env: process.env, clock: globalThis },
+      ).start({ ready: { message: 'evicting' }, signal: t.signal });
+      const first = store.create(directory.path);
+      const second = store.create(directory.path);
 
-        // Act + Assert: while the evicter is inside its eviction, nobody else evicts or gets the key.
-        {
-          using spy = recordEvictions(t);
-          assert.equal(await first.tryAcquire('product:42'), undefined);
-          assert.deepEqual(
-            spy.evictions,
-            [],
-            'Only one waiter at a time may evict a dead holder',
-          );
-        }
-
-        // Act: the frozen evicter dies too.
-        evicter.process.signal('SIGKILL');
-        await evicter.process.ended;
-        assert.deepEqual(
-          await journals(directory.path),
-          [],
-          'A waiter that dies while it evicts must leave no journal behind',
-        );
-        const firstAcquire = first.acquire('product:42', { signal: t.signal });
-        const secondAcquire = second.acquire('product:42', {
-          signal: t.signal,
+      const [lockFile] = (await readdir(directory.path)).filter((file) =>
+        file.endsWith('.lock'),
+      );
+      assert.ok(lockFile, 'The holder must have left its lock file');
+      const lockPath = join(directory.path, lockFile);
+      // An eviction deletes the lock file or rewrites it without the dead holder.
+      const lockContent = () =>
+        readFile(lockPath, 'utf8').catch((error: unknown) => {
+          if (isErrno(error, 'ENOENT')) return undefined;
+          throw error;
         });
-        const firstLease = watch(firstAcquire);
-        const secondLease = watch(secondAcquire);
+      const beforeEviction = await lockContent();
 
-        // Assert: the dead holder is evicted after all, and the key goes to one waiter at a time.
-        // A dead evicter must not keep the dead holder in place.
-        await untilAborted(
-          Promise.race([firstAcquire, secondAcquire]),
-          t.signal,
-        );
-        const [winner, loser, loserAcquire] =
-          firstLease.now.status !== 'pending'
-            ? [firstLease, secondLease, secondAcquire]
-            : [secondLease, firstLease, firstAcquire];
-        const won = settlementOf(winner);
-        assert.ok(
-          won.status === 'fulfilled',
-          `The first waiter ended ${won.status}`,
-        );
-        assert.equal(
-          loser.now.status,
-          'pending',
-          'Two waiters must not hold the key at once',
-        );
-        await won.value[Symbol.asyncDispose]();
-        // The other waiter must get the key once it is released.
-        await untilAborted(
-          loserAcquire.catch(() => {}),
-          t.signal,
-        );
-        const lost = settlementOf(loser);
-        assert.ok(
-          lost.status === 'fulfilled',
-          `The second waiter ended ${lost.status}`,
-        );
-        await lost.value[Symbol.asyncDispose]();
-      },
-    ),
+      // Act + Assert: while the evicter is inside its eviction, nobody else evicts or gets the key.
+      // The test reads the lock file instead of spying on fs: the tests of a file run at once, and a spy on the process also sees the other store's test (#7091).
+      assert.equal(await first.tryAcquire('product:42'), undefined);
+      assert.equal(
+        await lockContent(),
+        beforeEviction,
+        'Only one waiter at a time may evict a dead holder',
+      );
+
+      // Act: the frozen evicter dies too.
+      evicter.process.signal('SIGKILL');
+      await evicter.process.ended;
+      assert.deepEqual(
+        await journals(directory.path),
+        [],
+        'A waiter that dies while it evicts must leave no journal behind',
+      );
+      const firstAcquire = first.acquire('product:42', { signal: t.signal });
+      const secondAcquire = second.acquire('product:42', {
+        signal: t.signal,
+      });
+      const firstLease = watch(firstAcquire);
+      const secondLease = watch(secondAcquire);
+
+      // Assert: the dead holder is evicted after all, and the key goes to one waiter at a time.
+      // A dead evicter must not keep the dead holder in place.
+      await untilAborted(Promise.race([firstAcquire, secondAcquire]), t.signal);
+      const [winner, loser, loserAcquire] =
+        firstLease.now.status !== 'pending'
+          ? [firstLease, secondLease, secondAcquire]
+          : [secondLease, firstLease, firstAcquire];
+      const won = settlementOf(winner);
+      assert.ok(
+        won.status === 'fulfilled',
+        `The first waiter ended ${won.status}`,
+      );
+      assert.equal(
+        loser.now.status,
+        'pending',
+        'Two waiters must not hold the key at once',
+      );
+      await won.value[Symbol.asyncDispose]();
+      // The other waiter must get the key once it is released.
+      await untilAborted(
+        loserAcquire.catch(() => {}),
+        t.signal,
+      );
+      const lost = settlementOf(loser);
+      assert.ok(
+        lost.status === 'fulfilled',
+        `The second waiter ended ${lost.status}`,
+      );
+      await lost.value[Symbol.asyncDispose]();
+    }),
   );
 
   void test.each(stores, (store) =>
