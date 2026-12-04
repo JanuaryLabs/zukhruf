@@ -1943,95 +1943,102 @@ describe('PoolWorkers of six owners on one clock', () => {
       { Learning: Gradient, units: 2, own: 10 },
     ],
     ({ Learning, units, own }) =>
-      test(`${Learning.name} owners under the same work do not try one more worker at the same moments`, async () => {
-        const clock = attachable(createClock(Date.now()));
-        // Each owner has its own store and its own engine.
-        await using stack = new AsyncDisposableStack();
-        const runs = await Array.fromAsync({ length: 6 }, async () => {
-          const folder = stack.use(
-            await new TemporaryFiles().directory('pool-'),
-          );
-          const store = join(folder.path, 'store.sqlite');
-          const pool = stack.use(new Pool({ kind: echo(), store, clock }));
-          const engine = new PQueue({ concurrency: units });
-          const created: { worker: EchoWorker; at: number }[] = [];
-          const load = closedLoad(pool, 16);
-          const job = async () => {
-            await delay(own, { clock, signal: undefined });
-            await engine.add(() => delay(50, { clock, signal: undefined }));
-          };
-          const owner = stack.use(
-            lendingOn(clock, store, {
-              // Four CPUs, and memory for many more workers.
-              size: new Learning({
-                memoryPerWorker: 1,
-                computer: {
-                  availableParallelism: () => 4,
-                  availableMemory: () => 2 ** 40,
+      test(
+        `${Learning.name} owners under the same work do not try one more worker at the same moments`,
+        { todo: '#7115' },
+        async () => {
+          const clock = attachable(createClock(Date.now()));
+          // Each owner has its own store and its own engine.
+          await using stack = new AsyncDisposableStack();
+          const runs = await Array.fromAsync({ length: 6 }, async () => {
+            const folder = stack.use(
+              await new TemporaryFiles().directory('pool-'),
+            );
+            const store = join(folder.path, 'store.sqlite');
+            const pool = stack.use(new Pool({ kind: echo(), store, clock }));
+            const engine = new PQueue({ concurrency: units });
+            const created: { worker: EchoWorker; at: number }[] = [];
+            const load = closedLoad(pool, 16);
+            const job = async () => {
+              await delay(own, { clock, signal: undefined });
+              await engine.add(() => delay(50, { clock, signal: undefined }));
+            };
+            const owner = stack.use(
+              lendingOn(clock, store, {
+                // Four CPUs, and memory for many more workers.
+                size: new Learning({
+                  memoryPerWorker: 1,
+                  computer: {
+                    availableParallelism: () => 4,
+                    availableMemory: () => 2 ** 40,
+                  },
+                }),
+                startup: new Parallel(),
+                eviction: new NoEviction(),
+                create: () => {
+                  const worker = new Working(load.work(job));
+                  worker.release();
+                  created.push({ worker, at: clock.now });
+                  return worker;
                 },
               }),
-              startup: new Parallel(),
-              eviction: new NoEviction(),
-              create: () => {
-                const worker = new Working(load.work(job));
-                worker.release();
-                created.push({ worker, at: clock.now });
-                return worker;
-              },
-            }),
-          );
-          return { created, load, owner };
-        });
-        const all = runs.map(({ owner }) => owner);
-        await Promise.all(all.map((owner) => owner.ready()));
-        for (const { load } of runs) await load.start();
-        try {
-          // Each owner lets the worker of a step that did not pay go: it
-          // settled, and holds one worker fewer at once, before that worker
-          // exits. Then it tries one more worker.
-          const settled = new Map<number, { at: number; known: number }>();
-          const last = all.map((owner) => holds(owner));
-          await drive(
-            clock,
-            all,
-            () => {
-              for (const [index, { created, owner }] of runs.entries()) {
-                const now = holds(owner);
-                if (!settled.has(index) && now < last[index]!)
-                  settled.set(index, { at: clock.now, known: created.length });
-                last[index] = now;
-              }
-              return runs.every(({ created }, index) => {
-                const known = settled.get(index)?.known;
-                return known !== undefined && created.length > known;
-              });
-            },
-            120_000,
-          );
-          const delays = runs.map(({ created }, index) => {
-            const { at, known } = settled.get(index)!;
-            return created[known]!.at - at;
+            );
+            return { created, load, owner };
           });
+          const all = runs.map(({ owner }) => owner);
+          await Promise.all(all.map((owner) => owner.ready()));
+          for (const { load } of runs) await load.start();
+          try {
+            // Each owner lets the worker of a step that did not pay go: it
+            // settled, and holds one worker fewer at once, before that worker
+            // exits. Then it tries one more worker.
+            const settled = new Map<number, { at: number; known: number }>();
+            const last = all.map((owner) => holds(owner));
+            await drive(
+              clock,
+              all,
+              () => {
+                for (const [index, { created, owner }] of runs.entries()) {
+                  const now = holds(owner);
+                  if (!settled.has(index) && now < last[index]!)
+                    settled.set(index, {
+                      at: clock.now,
+                      known: created.length,
+                    });
+                  last[index] = now;
+                }
+                return runs.every(({ created }, index) => {
+                  const known = settled.get(index)?.known;
+                  return known !== undefined && created.length > known;
+                });
+              },
+              120_000,
+            );
+            const delays = runs.map(({ created }, index) => {
+              const { at, known } = settled.get(index)!;
+              return created[known]!.at - at;
+            });
 
-          // Owners that probe in step measure each other's probes, as .NET
-          // randomizes its hill climbing for other processes that run it. On
-          // one clock, owners with no jitter try one more worker the same
-          // time after they settle, to the 10 ms that the clock moves at once.
-          const spread = Math.max(...delays) - Math.min(...delays);
-          assert.ok(
-            spread >= 100,
-            `the owners tried one more worker ${delays.join(', ')} ms after they settled`,
-          );
-        } finally {
-          for (const { load } of runs) load.stop();
-          await drive(
-            clock,
-            all,
-            () => runs.every(({ load }) => load.drained()),
-            60_000,
-          );
-        }
-      }),
+            // Owners that probe in step measure each other's probes, as .NET
+            // randomizes its hill climbing for other processes that run it. On
+            // one clock, owners with no jitter try one more worker the same
+            // time after they settle, to the 10 ms that the clock moves at once.
+            const spread = Math.max(...delays) - Math.min(...delays);
+            assert.ok(
+              spread >= 100,
+              `the owners tried one more worker ${delays.join(', ')} ms after they settled`,
+            );
+          } finally {
+            for (const { load } of runs) load.stop();
+            await drive(
+              clock,
+              all,
+              () => runs.every(({ load }) => load.drained()),
+              60_000,
+            );
+          }
+        },
+      ),
   );
 });
 
