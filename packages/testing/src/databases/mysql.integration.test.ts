@@ -49,7 +49,7 @@ test('a dedicated MySQL server gives a driver its requested database and leaves 
 
 const mysqlServer = new Mysql({ environment: process.env });
 
-test("a shared server takes an eighth of the engine's memory as its data directory, at least 512 MiB, and that over 4 MiB as max_connections, at least 151, and its memory limit grows by both", async () => {
+test("a shared server takes an eighth of the engine's memory as its data directory, at least 512 MiB, and that over 4 MiB as max_connections, at least 151, and has no memory limit", async () => {
   // Arrange
   const { MemTotal = 0 } = await (await docker.client()).info();
   const mebibytes = Math.max(512, Math.floor(MemTotal / 8 / 2 ** 20));
@@ -76,7 +76,7 @@ test("a shared server takes an eighth of the engine's memory as its data directo
     {
       connections,
       diskKib: mebibytes * 1024,
-      memory: 1024 ** 3 + mebibytes * 2 ** 20 + connections * 4 * 2 ** 20,
+      memory: 0,
     },
   );
 });

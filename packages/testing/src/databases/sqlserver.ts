@@ -141,14 +141,6 @@ const DATA_DIRECTORY = '/var/opt/mssql';
 /** The size of the data directory: a database the fixture creates takes about 17 MB of it (#6893). */
 const DISK_BYTES = 2 * 1024 ** 3;
 
-/**
- * The memory between the server's own limit and the container's: Microsoft
- * keeps 10 to 20 percent of the container for the processes beside SQL Server
- * ("Headroom between SQL Server and container memory limits",
- * https://learn.microsoft.com/en-us/sql/linux/configure/performance-best-practices-sql-server-memory).
- */
-const HEADROOM_BYTES = 1024 ** 3;
-
 /** The memory of an idle server, in MiB: it used 700 MB of a 2048 MB limit and 949 MB of a 4096 MB limit (#6893). */
 const BASE_MIB = 1024;
 
@@ -171,30 +163,18 @@ function defaultWorkers(cpus: number): number {
   return 512 + (cpus - 4) * (cpus <= 64 ? 16 : 32);
 }
 
-/** The memory limit of SQL Server and of its container. */
-interface ServerMemory {
-  limitMb: number;
-  container: number;
-}
-
 /**
- * The memory of a server: enough for each worker that SQL Server gives itself
+ * The memory limit of a server, in MB: enough for each worker that SQL Server gives itself
  * on the engine's CPUs, so the workers run out before the memory does. With a
  * limit of 2048 MB or less, SQL Server halves its default workers ("for
  * machines with less than 2 GB of memory"): 256 workers at 2048 MB, 960 at
  * 2049 MB, Express and Developer alike. At 256, 60 tests of 10 connections at
  * once held every worker, and 37 of the 60 failed with "Failed to connect ...
  * in 15000ms" while their logins waited for a worker (THREADPOOL); at 4096 MB
- * all 60 passed, and 90 at once left 316 MB free (#6893). The pages of the
- * tmpfs count in the container's limit, so it holds the server's limit, the
- * headroom and the disk.
+ * all 60 passed, and 90 at once left 316 MB free (#6893).
  */
-function serverMemory(cpus: number): ServerMemory {
-  const limitMb = BASE_MIB + defaultWorkers(cpus) * WORKER_MIB;
-  return {
-    limitMb,
-    container: limitMb * 2 ** 20 + HEADROOM_BYTES + DISK_BYTES,
-  };
+function memoryLimitMb(cpus: number): number {
+  return BASE_MIB + defaultWorkers(cpus) * WORKER_MIB;
 }
 
 /**
@@ -334,10 +314,10 @@ export class SqlServer {
   readonly #docker: DockerTestbed;
   readonly #runId: string | undefined;
   readonly #options;
-  /** The memory of this instance's servers, from the engine's CPUs once. */
-  readonly #memory = pMemoize(async () => {
+  /** The memory limit of this instance's servers, from the engine's CPUs once. */
+  readonly #memoryLimitMb = pMemoize(async () => {
     const { NCPU = 0 } = await (await this.#docker.client()).info();
-    return serverMemory(NCPU);
+    return memoryLimitMb(NCPU);
   });
 
   constructor({
@@ -521,10 +501,7 @@ EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 
     cancel: CancelOptions,
   ): Promise<ServiceContainer> {
     const { password, labels } = this.#options;
-    const { limitMb, container } = await untilAborted(
-      this.#memory(),
-      cancel.signal,
-    );
+    const limitMb = await untilAborted(this.#memoryLimitMb(), cancel.signal);
     return this.#docker[mode](
       {
         Image: image,
@@ -537,8 +514,6 @@ EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 
         ],
         HostConfig: {
           Tmpfs: { [DATA_DIRECTORY]: `rw,size=${DISK_BYTES},mode=1777` },
-          Memory: container,
-          MemorySwappiness: 0,
         },
       },
       {

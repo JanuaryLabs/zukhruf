@@ -1,5 +1,7 @@
 # A test container takes the lowest CPU weight and no CPU quota
 
+Superseded on 2026-12-04 (#7036) by [ADR 0047](./0047-a-test-container-gets-no-memory-limit-cpu-weight-or-cpu-quota-from-the-testbed.md): a test container gets no memory limit, CPU weight or CPU quota from the testbed. On CI's 4-CPU runner, weight 1 starved the database servers behind the test processes at weight 100: MySQL started in 37 s against 6.9 s, MariaDB in 26 s against 4.5 s, and the suite took 420 s against 235 s. A weight gives no capacity, and a memory limit hides a test that uses too much memory.
+
 Status: Accepted 2026-11-30 (backlog #6699).
 
 Decision-makers: the zukhruf session of #5682 and #6699 (0392a85c) measured the options. Ezz chose to apply the weight to every test container, not only to the shared servers (AskUserQuestion, 2026-11-30: "All containers"), and set the direction: "yes I want to parallelize everything".

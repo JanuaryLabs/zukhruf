@@ -5,7 +5,7 @@ import type { CancelOptions } from '@zukhruf/docker';
 
 import { readRun } from '../docker/run-records.ts';
 import type { ServiceContainer } from '../docker/service-container.ts';
-import { DockerTestbed, RESOURCES } from '../docker/testbed.ts';
+import { DockerTestbed } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
 import { KIND_LABEL } from './collector.ts';
 import {
@@ -25,9 +25,9 @@ const DATA_DIRECTORY = '/var/lib/mysql';
 const MIN_DATA_MIB = 512;
 
 /**
- * The memory that the server's limit holds for each connection: the buffers
- * of a thread, rounded up. MariaDB 12.3 gives each thread a stack of 292 KiB
- * and, when its statements need them, a sort buffer of 2 MiB, a join buffer
+ * The memory of a connection: the buffers of a thread, rounded up. MariaDB
+ * 12.3 gives each thread a stack of 292 KiB and, when its statements need
+ * them, a sort buffer of 2 MiB, a join buffer
  * of 256 KiB, read buffers of 128 and 256 KiB, a net buffer of 16 KiB and a
  * binary log cache of 32 KiB: 2.9 MiB. MySQL 9.7 has a 1 MiB stack and a
  * 256 KiB sort buffer: 1.9 MiB (@@ variables of mariadb:lts and mysql:lts;
@@ -40,11 +40,10 @@ const CONNECTION_BYTES = 4 * 2 ** 20;
 /** The default max_connections of MySQL and MariaDB, the fewest a server gets. */
 const MIN_CONNECTIONS = 151;
 
-/** The mounts, the flags and the memory limit of a server. */
+/** The mounts and the flags of a server. */
 interface ServerResources {
   mounts: Record<string, string>;
   flags: string[];
-  memory: number;
 }
 
 /**
@@ -54,10 +53,7 @@ interface ServerResources {
  * 151 (#6893). The data directory grows with them: 60 tests of 10 connections
  * that each made a table filled the 512 MiB tmpfs, and MySQL stopped itself on
  * "Error writing file 'binlog' (errno: 28 - No space left on device)", since
- * its binlog_error_action is ABORT_SERVER. The pages of a tmpfs count in the
- * container's memory limit, so the limit is the testbed's default plus the disk
- * and the memory of the connections: a full server is then "Too many
- * connections", never an OOM kill.
+ * its binlog_error_action is ABORT_SERVER.
  */
 function serverResources(share: number): ServerResources {
   const mebibytes = Math.max(MIN_DATA_MIB, Math.floor(share / 2 ** 20));
@@ -68,8 +64,6 @@ function serverResources(share: number): ServerResources {
   return {
     mounts: { [DATA_DIRECTORY]: `rw,size=${mebibytes}m` },
     flags: [`--max-connections=${connections}`],
-    memory:
-      RESOURCES.Memory + mebibytes * 2 ** 20 + connections * CONNECTION_BYTES,
   };
 }
 
@@ -229,7 +223,7 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
     cancel: CancelOptions,
   ): Promise<ServiceContainer> {
     const { image, password, labels } = this.#options;
-    const { mounts, flags, memory } = await untilAborted(
+    const { mounts, flags } = await untilAborted(
       this.#resources(),
       cancel.signal,
     );
@@ -241,11 +235,7 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
           ([key, value]) => `${key}=${value}`,
         ),
         Cmd: flags,
-        HostConfig: {
-          Tmpfs: mounts,
-          Memory: memory,
-          MemorySwappiness: 0,
-        },
+        HostConfig: { Tmpfs: mounts },
       },
       {
         internalPort: 3306,

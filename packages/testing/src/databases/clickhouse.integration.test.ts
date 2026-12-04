@@ -5,7 +5,7 @@ import { DockerTestbed } from '../docker/index.ts';
 import { ClickHouse } from './clickhouse.ts';
 
 const docker = new DockerTestbed({ environment: process.env });
-test('a ClickHouse server answers in its container and over HTTP on this machine, until disposal removes it', async () => {
+test('a ClickHouse server answers in its container and over HTTP on this machine, with no memory limit on its container, until disposal removes it', async () => {
   const server = await new ClickHouse({
     environment: process.env,
     image: 'clickhouse/clickhouse-server:25.8.28.1',
@@ -20,6 +20,7 @@ test('a ClickHouse server answers in its container and over HTTP on this machine
 
     assert.equal(stdout, '42\n');
     assert.equal(await response.text(), '43\n');
+    assert.equal((await server.container.inspect()).HostConfig?.Memory, 0);
 
     await server.cleanup();
 

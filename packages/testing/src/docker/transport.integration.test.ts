@@ -48,8 +48,14 @@ test('ports stay private and handles keep their original engine', async () => {
     container?.NetworkSettings?.Ports?.['5432/tcp']?.[0]?.HostIp,
     '127.0.0.1',
   );
-  assert.equal(container?.HostConfig?.NanoCpus, 0);
-  assert.equal(container?.HostConfig?.CpuShares, 2);
+  assert.deepEqual(
+    {
+      memory: container?.HostConfig?.Memory,
+      quota: container?.HostConfig?.NanoCpus,
+      weight: container?.HostConfig?.CpuShares,
+    },
+    { memory: 0, quota: 0, weight: 0 },
+  );
   assert.notEqual(container?.HostConfig?.IpcMode, 'host');
   assert.equal((await (await testbed.client()).info()).ID, original.ID);
   await assert.rejects(

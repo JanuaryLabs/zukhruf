@@ -1,5 +1,7 @@
 # A database server takes the connections that an eighth of the engine's memory holds, and SQL Server gets the memory of its default workers
 
+Superseded in part on 2026-12-04 (#7036) for the memory limits of the containers. No container has a memory limit; the connections, the disks and SQL Server's `MSSQL_MEMORY_LIMIT_MB` stay as this ADR decides ([ADR 0047](./0047-a-test-container-gets-no-memory-limit-cpu-weight-or-cpu-quota-from-the-testbed.md)).
+
 Status: Accepted 2026-12-02 (backlog #6893).
 
 Decision-makers: the zukhruf subagent of #6893 measured each engine and chose each number from the measurements and the engines' documentation. Ezz set the rule that it follows: a test that fails under load gets a larger resource, never fewer tests at a time (#6729, #6308).
