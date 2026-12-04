@@ -107,6 +107,9 @@ jobs:
       - name: Check that the README's Packages table is the one the package.json descriptions give
         run: npx nx run readme-table:check
 
+      - name: Check that nx migrate and init keep each peer of a published package in its range
+        run: npx nx run peer-dependencies:check
+
       # The test jobs run the test targets. test-network stays here: it is
       # short, and it reads the network instead of the cache.
       # The projects tagged platform:darwin run in the darwin job. The profile

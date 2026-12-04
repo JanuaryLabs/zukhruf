@@ -1,0 +1,26 @@
+{
+  "name": "peer-dependencies",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "tools/peer-dependencies/src",
+  "projectType": "application",
+  "tags": ["std:tool"],
+  "targets": {
+    "check": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "options": {
+        "command": "node tools/peer-dependencies/src/check.ts"
+      },
+      "inputs": [
+        "default",
+        "{workspaceRoot}/package.json",
+        "{workspaceRoot}/packages/**/package.json",
+        "{workspaceRoot}/apps/*/package.json",
+        "{workspaceRoot}/packages/nx/migrations.json",
+        "{workspaceRoot}/packages/nx/src/generators/versions.ts",
+        "{workspaceRoot}/packages/nx/src/generators/add-keys.ts",
+        "{workspaceRoot}/packages/nx/src/generators/init/root-package-json.ts"
+      ]
+    }
+  }
+}

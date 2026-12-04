@@ -135,6 +135,9 @@
       "path": "./tools/readme-table"
     },
     {
+      "path": "./tools/peer-dependencies"
+    },
+    {
       "path": "./tools/test-split"
     },
     {

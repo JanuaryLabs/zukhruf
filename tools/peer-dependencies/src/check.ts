@@ -1,0 +1,186 @@
+// Both rules read the manifests of the workspace and the pins of @zukhruf/nx.
+// As tests of nx they read files outside nx's inputs, so a manifest edit left
+// nx:test cached green (#7186). project.json lists each file read here as an
+// input of the check target.
+import { glob, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { readJson, writeJson } from '@nx/devkit';
+import { createTree } from '@nx/devkit/testing';
+import { rcompare, satisfies } from 'semver';
+
+import { mergeRootPackageJson } from '../../../packages/nx/src/generators/init/root-package-json.ts';
+import {
+  appPackageVersions,
+  rootToolVersions,
+} from '../../../packages/nx/src/generators/versions.ts';
+
+interface Manifest {
+  name?: string;
+  private?: boolean;
+  workspaces?: string[];
+  devDependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+}
+
+interface PackageJsonUpdate {
+  version: string;
+  packages: Record<
+    string,
+    { version: string; alwaysAddToPackageJson: boolean }
+  >;
+}
+
+interface Migrations {
+  // Nx reads a migrations.json with no packageJsonUpdates as one with none
+  // (nx migrate.js getPackageJsonUpdatesFromMigrationConfig).
+  packageJsonUpdates?: Record<string, PackageJsonUpdate>;
+}
+
+const workspace = process.cwd();
+
+async function readJsonFile<T>(path: string): Promise<T> {
+  const parsed: T = JSON.parse(await readFile(join(workspace, path), 'utf8'));
+  return parsed;
+}
+
+// Nx tags each package that is not private npm:public, and nx release
+// publishes that group at one version (nx.json release.projects). The root
+// workspaces name the folders of the packages.
+async function publishedManifests(
+  root: Manifest,
+): Promise<(Manifest & { name: string })[]> {
+  const paths = await Array.fromAsync(
+    glob(
+      (root.workspaces ?? []).map((folder) => `${folder}/package.json`),
+      { cwd: workspace },
+    ),
+  );
+  const manifests = await Promise.all(
+    paths.toSorted().map((path) => readJsonFile<Manifest>(path)),
+  );
+  return manifests.filter(
+    (manifest): manifest is Manifest & { name: string } =>
+      manifest.private !== true &&
+      manifest.name?.startsWith('@zukhruf/') === true,
+  );
+}
+
+// A release can narrow a peer range of a published package (#5061: unicorn
+// ^79.0.0 to ^80.0.0 in @zukhruf/eslint 0.8.45), and npm then refuses a repo
+// that has the old version (ERESOLVE). nx migrate moves a third-party package
+// only through packageJsonUpdates: Nx applies each entry above the installed
+// @zukhruf/nx, and only to a package that the repo declares when
+// alwaysAddToPackageJson is false.
+function peersThatMigrateDoesNotMove(
+  published: readonly (Manifest & { name: string })[],
+  migrations: Migrations,
+): string[] {
+  const pins: Record<string, string> = {
+    ...rootToolVersions,
+    ...appPackageVersions,
+  };
+  // versions.ts pins typescript and @typescript/native as npm aliases. Nx
+  // resolves a version that is not semver from the registry under the
+  // package's own name (migrate.js resolveVersionForCascade), so
+  // packageJsonUpdates cannot write an alias.
+  const aliased = Object.entries(pins)
+    .filter(([, pin]) => pin.startsWith('npm:'))
+    .map(([name]) => name);
+  const knownAliases = ['@typescript/native', 'typescript'];
+  const newAliases = aliased
+    .filter((name) => !knownAliases.includes(name))
+    .map(
+      (name) =>
+        `versions.ts pins ${name} as an npm alias, which packageJsonUpdates cannot write: decide how nx migrate moves it, then name it beside typescript in tools/peer-dependencies`,
+    );
+  const updates = Object.values(migrations.packageJsonUpdates ?? {}).toSorted(
+    (a, b) => rcompare(a.version, b.version),
+  );
+
+  const outOfRange: string[] = [];
+  for (const manifest of published) {
+    for (const [peer, range] of Object.entries(
+      manifest.peerDependencies ?? {},
+    )) {
+      if (
+        peer.startsWith('@zukhruf/') ||
+        !(peer in pins) ||
+        aliased.includes(peer)
+      ) {
+        continue;
+      }
+      const newest = updates
+        .map(({ version, packages }) => ({
+          version,
+          target: packages[peer]?.version,
+        }))
+        .find(({ target }) => target !== undefined);
+      if (newest?.target && satisfies(newest.target, range)) continue;
+      const moved = newest
+        ? `${newest.version} moves it to ${newest.target}`
+        : 'no packageJsonUpdates entry';
+      outOfRange.push(
+        `${peer} ${range} of ${manifest.name}: ${moved} (packages/nx/migrations.json)`,
+      );
+    }
+  }
+
+  const addedEverywhere = updates.flatMap(({ version, packages }) =>
+    Object.entries(packages)
+      .filter(([, update]) => update.alwaysAddToPackageJson !== false)
+      .map(
+        ([name]) =>
+          `packageJsonUpdates ${version} ${name}: alwaysAddToPackageJson is not false, so nx migrate adds it to a repo that does not declare it (packages/nx/migrations.json)`,
+      ),
+  );
+
+  return [...newAliases, ...outOfRange, ...addedEverywhere];
+}
+
+// The zukhruf root installs @zukhruf/eslint beside its peers, and npm checks
+// each peer range there, so the root version of a peer is one npm accepts.
+function eslintPeersThatInitWritesAtAnotherVersion(
+  eslint: Manifest,
+  root: Manifest,
+): string[] {
+  const tree = createTree();
+  writeJson(tree, 'package.json', {});
+  mergeRootPackageJson(tree);
+  const written =
+    readJson<Manifest>(tree, 'package.json').devDependencies ?? {};
+  const installed = root.devDependencies ?? {};
+
+  const peers = Object.keys(eslint.peerDependencies ?? {}).filter(
+    (name) => name in written,
+  );
+  // A check that compares no peer passes for any root package.json.
+  if (!peers.includes('eslint-plugin-unicorn')) {
+    return [
+      `init writes no eslint-plugin-unicorn, a peer of @zukhruf/eslint, so this check compares the wrong peers: ${peers.join(', ')}`,
+    ];
+  }
+  return peers
+    .filter((name) => written[name] !== installed[name])
+    .map(
+      (name) =>
+        `${name}, a peer of @zukhruf/eslint: init writes ${written[name]}, the zukhruf root installs ${installed[name] ?? 'none'}`,
+    );
+}
+
+const root = await readJsonFile<Manifest>('package.json');
+const problems = [
+  ...peersThatMigrateDoesNotMove(
+    await publishedManifests(root),
+    await readJsonFile<Migrations>('packages/nx/migrations.json'),
+  ),
+  ...eslintPeersThatInitWritesAtAnotherVersion(
+    await readJsonFile<Manifest>('packages/eslint/package.json'),
+    root,
+  ),
+];
+
+if (problems.length > 0) {
+  for (const problem of problems) console.error(problem);
+  process.exitCode = 1;
+}
