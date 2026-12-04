@@ -3,7 +3,7 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 import * as jsonc from 'jsonc-eslint-parser';
 
 import { TESTS, TEST_SUPPORT } from './packages/eslint/src/files.ts';
-import zukhruf from './packages/eslint/src/index.ts';
+import zukhruf, { noUnassignedImport } from './packages/eslint/src/index.ts';
 import modernNode from './packages/eslint/src/modern-node.ts';
 import island, {
   islandConstraint,
@@ -276,6 +276,26 @@ export default defineConfig(
   {
     files: ['packages/nx/src/generators/auth/generator.ts'],
     rules: { 'island/no-process-env': 'off' },
+  },
+  // Nx reads its workspace root from NX_WORKSPACE_ROOT_PATH once, when its
+  // first module loads, so a test of @zukhruf/nx that loads Nx imports
+  // temporary-workspace-root.ts first, for its side effect: it points that
+  // variable at a temporary workspace before any test of the file runs
+  // (#7185).
+  {
+    files: ['packages/nx/src/**/*.test.ts'],
+    rules: {
+      'import-x/no-unassigned-import': [
+        'error',
+        noUnassignedImport({
+          allow: ['**/testing/temporary-workspace-root.ts'],
+        }),
+      ],
+    },
+  },
+  {
+    files: ['packages/nx/src/testing/temporary-workspace-root.ts'],
+    rules: { 'zukhruf/no-process-env-write': 'off' },
   },
   // The nightly checks of @zukhruf/nx are not shipped. Like the tests, they
   // import the tool layer. They are command line programs: they give their

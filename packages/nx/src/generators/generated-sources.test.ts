@@ -1,3 +1,5 @@
+import '../testing/temporary-workspace-root.ts';
+
 import assert from 'node:assert/strict';
 import { basename, dirname, join, matchesGlob } from 'node:path';
 import { fileURLToPath } from 'node:url';
