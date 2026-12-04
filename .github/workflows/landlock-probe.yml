@@ -1,0 +1,85 @@
+# One-off probe for #7145: does Landlock (landrun) enforce the test sandbox on
+# a GitHub ubuntu-24.04 runner? Removed after its run.
+name: Landlock probe
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/landlock-probe.yml]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+      - name: Kernel and Landlock
+        run: |
+          uname -r
+          cat /sys/kernel/security/lsm; echo
+          node --version; command -v node
+      - name: landrun v0.2.0
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP/bin"
+          curl -fsSLO https://github.com/Zouuup/landrun/releases/download/v0.2.0/landrun-linux-amd64
+          curl -fsSLO https://github.com/Zouuup/landrun/releases/download/v0.2.0/SHA256SUMS
+          sha256sum -c --ignore-missing SHA256SUMS
+          chmod +x landrun-linux-amd64 && mv landrun-linux-amd64 landrun
+      - name: Probe
+        run: |
+          S="$RUNNER_TEMP/probe"; WS="$S/ws"; T="$S/tmp"
+          mkdir -p "$WS/packages/a" "$WS/packages/b" "$WS/packages/c" "$WS/node_modules/@x" "$S/outside" "$T"
+          echo b > "$WS/packages/b/file.txt"; echo c > "$WS/packages/c/file.txt"
+          echo 'export default "c";' > "$WS/packages/c/mod.mjs"; echo 'export default "b";' > "$WS/packages/b/mod.mjs"
+          ln -s ../../packages/b "$WS/node_modules/@x/b"; ln -s ../../packages/c "$WS/node_modules/@x/c"
+          echo secret > "$S/outside/secret.txt"
+          cat > "$WS/packages/a/probe.mjs" <<'PROBE'
+          import fs from 'node:fs'; import net from 'node:net'; import { execFileSync, spawnSync } from 'node:child_process'; import path from 'node:path';
+          const [ws, outside, tmp] = process.argv.slice(2);
+          const r = async (name, fn) => { try { const v = await fn(); console.log(`RESULT ${name}: ok ${v ?? ''}`.trim()); } catch (e) { console.log(`RESULT ${name}: ${e.code} ${e.message.split('\n')[0]}`); } };
+          await r('read own', () => fs.readFileSync(path.join(ws,'packages/a/probe.mjs'),'utf8').length);
+          await r('read declared dep b', () => fs.readFileSync(path.join(ws,'packages/b/file.txt'),'utf8').trim());
+          await r('read dep via node_modules link b', () => fs.readFileSync(path.join(ws,'node_modules/@x/b/file.txt'),'utf8').trim());
+          await r('read undeclared c', () => fs.readFileSync(path.join(ws,'packages/c/file.txt'),'utf8').trim());
+          await r('read undeclared c via node_modules link', () => fs.readFileSync(path.join(ws,'node_modules/@x/c/file.txt'),'utf8').trim());
+          await r('read own via readdir', () => fs.readdirSync(path.join(ws,'packages/a')).length);
+          await r('read outside', () => fs.readFileSync(path.join(outside,'secret.txt'),'utf8').trim());
+          await r('stat outside', () => fs.statSync(path.join(outside,'secret.txt')).size);
+          await r('readdir outside', () => fs.readdirSync(outside).join(','));
+          await r('import undeclared c', async () => { fs.writeFileSync(path.join(tmp,'x'),'1'); return (await import(path.join(ws,'packages/c/mod.mjs'))).default; });
+          await r('write tmp', () => fs.writeFileSync(path.join(tmp,'w.txt'),'hi'));
+          await r('write outside', () => fs.writeFileSync(path.join(outside,'w.txt'),'hi'));
+          await r('write own project', () => fs.writeFileSync(path.join(ws,'packages/a/w.txt'),'hi'));
+          await r('symlink in tmp', () => { fs.rmSync(path.join(tmp,'link'),{force:true}); fs.symlinkSync(path.join(ws,'packages/b'), path.join(tmp,'link')); return fs.readFileSync(path.join(tmp,'link/file.txt'),'utf8').trim(); });
+          await r('symlink in tmp to outside then read', () => { fs.rmSync(path.join(tmp,'link2'),{force:true}); fs.symlinkSync(outside, path.join(tmp,'link2')); return fs.readFileSync(path.join(tmp,'link2/secret.txt'),'utf8').trim(); });
+          await r('fsync', () => { const fd = fs.openSync(path.join(tmp,'f.txt'),'w'); fs.writeSync(fd,'x'); fs.fsyncSync(fd); fs.closeSync(fd); });
+          await r('os.tmpdir', async () => (await import('node:os')).tmpdir());
+          await r('spawn git --version', () => execFileSync('git',['--version']).toString().trim());
+          await r('git init in tmp', () => { const d=path.join(tmp,'repo'); fs.rmSync(d,{recursive:true,force:true}); fs.mkdirSync(d); return spawnSync('git',['init','-q'],{cwd:d}).stderr.toString().trim() || 'clean'; });
+          await r('git commit in tmp', () => { const d=path.join(tmp,'repo'); const o=spawnSync('git',['-c','user.name=a','-c','user.email=a@b','commit','-q','--allow-empty','-m','x'],{cwd:d}); return `status=${o.status} ${o.stderr.toString().trim()}`; });
+          await r('child cat outside', () => { const o=spawnSync('cat',[path.join(outside,'secret.txt')]); return `status=${o.status} out=${o.stdout.toString().trim()} err=${o.stderr.toString().trim()}`; });
+          await r('child node read outside', () => { const o=spawnSync(process.execPath,['-e',`require('fs').readFileSync(${JSON.stringify(path.join(outside,'secret.txt'))})`]); return `status=${o.status} ${o.stderr.toString().split('\n').find(l=>l.includes('Error'))??''}`; });
+          await r('sqlite write outside', async () => { const { DatabaseSync } = await import('node:sqlite'); const db = new DatabaseSync(path.join(outside,'db.sqlite')); db.exec('create table if not exists t(x)'); db.close(); });
+          await r('unix socket docker', () => new Promise((res, rej) => { const s = net.connect('/var/run/docker.sock'); s.on('connect', () => { s.write('GET /_ping HTTP/1.0\r\n\r\n'); }); s.on('data', d => { res(d.toString().split('\r\n')[0]); s.destroy(); }); s.on('error', rej); }));
+          await r('unix socket listen in tmp', () => new Promise((res, rej) => { const p=path.join(tmp,'s.sock'); fs.rmSync(p,{force:true}); const srv=net.createServer(c=>c.end('pong')); srv.on('error',rej); srv.listen(p,()=>{ const c=net.connect(p); c.on('data',d=>{res(d.toString()); srv.close();}); c.on('error',rej); }); }));
+          await r('tcp localhost listen+connect', () => new Promise((res, rej) => { const srv=net.createServer(c=>c.end('pong')); srv.on('error',rej); srv.listen(0,'127.0.0.1',()=>{ const c=net.connect(srv.address().port,'127.0.0.1'); c.on('data',d=>{res(d.toString()); srv.close();}); c.on('error',rej); }); }));
+          await r('tcp remote 1.1.1.1:443', () => new Promise((res, rej) => { const c=net.connect(443,'1.1.1.1'); c.setTimeout(5000,()=>{c.destroy(); rej(Object.assign(new Error('timeout'),{code:'TIMEOUT'}));}); c.on('connect',()=>{res('connected'); c.destroy();}); c.on('error',rej); }));
+          await r('worker with execArgv read outside', () => new Promise(async (res, rej) => { const { Worker } = await import('node:worker_threads'); const w = new Worker(`require('fs').readFileSync(${JSON.stringify(path.join(outside,'secret.txt'))})`, { eval: true, execArgv: [] }); w.on('error', rej); w.on('exit', c => res('exit '+c)); }));
+          await r('import declared b', async () => (await import(path.join(ws,'node_modules/@x/b/mod.mjs'))).default);
+          await r('import undeclared c via link', async () => (await import(path.join(ws,'node_modules/@x/c/mod.mjs'))).default);
+          await r('hardlink in tmp to outside', () => { fs.rmSync(path.join(tmp,'hl'),{force:true}); fs.linkSync(path.join(outside,'secret.txt'), path.join(tmp,'hl')); return fs.readFileSync(path.join(tmp,'hl'),'utf8').trim(); });
+          await r('rename tmp file to outside', () => { fs.writeFileSync(path.join(tmp,'mv.txt'),'x'); fs.renameSync(path.join(tmp,'mv.txt'), path.join(outside,'mv.txt')); });
+          await r('child node exit (sandbox inherited)', () => { const o=spawnSync(process.execPath,['-e','1']); return `status=${o.status}`; });
+          await r('read /etc/passwd', () => fs.readFileSync('/etc/passwd','utf8').length);
+          await r('read home dotfile', () => fs.readFileSync(process.env.REAL_HOME + '/.bashrc','utf8').length);
+          PROBE
+          NODE_HOME="$(dirname "$(dirname "$(command -v node)")")"
+          cd "$WS/packages/a"
+          timeout 120 "$RUNNER_TEMP/bin/landrun" --log-level debug \
+            --rox /usr --rox /lib --rox /lib64 --rox /bin --rox "$NODE_HOME" \
+            --ro "$WS/packages/a" --ro "$WS/packages/b" --ro "$WS/node_modules" \
+            --rw "$T" --rw /dev/null --unrestricted-network \
+            --env PATH --env TMPDIR="$T" --env HOME="$T" \
+            -- node "$WS/packages/a/probe.mjs" "$WS" "$S/outside" "$T" || echo "exit=$?"
