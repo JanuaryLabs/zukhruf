@@ -114,6 +114,11 @@ export class SocketStore
     return this.#client.isHeld(key);
   }
 
+  /** Asked of the leader, whose coordinator keeps the line of each key. */
+  waiting(key: string): Promise<number> {
+    return this.#client.waiting(key);
+  }
+
   /**
    * Stops a campaign still in progress first, so no lock server starts after
    * disposal. The client then holds no key, so the session record goes before

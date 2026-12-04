@@ -175,8 +175,8 @@ describe('Socket store protocol handshake', () => {
       ],
       ['a hello with no protocol version', JSON.stringify({ op: 'hello' })],
       [
-        'a hello of protocol version 2 with a session',
-        JSON.stringify({ op: 'hello', version: 2, session: 'peer' }),
+        'a hello of protocol version 3 with a session',
+        JSON.stringify({ op: 'hello', version: 3, session: 'peer' }),
       ],
       [
         'a hello of a later protocol version with a session',

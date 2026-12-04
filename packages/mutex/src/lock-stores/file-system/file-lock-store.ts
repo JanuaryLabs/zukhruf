@@ -56,8 +56,7 @@ export abstract class FileLockStore implements LockStore {
 
   /** Makes no directory: a key in a directory that does not exist has no holder. */
   async isHeld(key: string): Promise<boolean> {
-    await assertLocalDirectory(this.#directory);
-    return this.isHeldAt(this.#pathFor(key));
+    return this.isHeldAt(await this.lookAt(key));
   }
 
   /**
@@ -105,6 +104,12 @@ export abstract class FileLockStore implements LockStore {
     using reclaim = FileLock.open(reclaimPath);
     if (!claim(reclaim, reclaimPath)) return;
     await task();
+  }
+
+  /** The lock path of `key`, for a look that makes no directory. */
+  protected async lookAt(key: string): Promise<string> {
+    await assertLocalDirectory(this.#directory);
+    return this.#pathFor(key);
   }
 
   async #prepare(key: string): Promise<string> {

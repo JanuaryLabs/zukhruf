@@ -81,6 +81,7 @@ Start with the [project README](../README.md). The glossary is in [CONTEXT.md](.
 42. [A SQL Server holder stops when its lease can end, not two heartbeat intervals after its last renewal](./adr/0042-a-sql-server-holder-stops-when-its-lease-can-end-not-two-heartbeat-intervals-after-its-last-renewal.md) (superseded in part by ADR 0044)
 43. [A database lock store checks its objects when it opens, and the host installs them](./adr/0043-a-database-lock-store-checks-its-objects-when-it-opens-and-the-host-installs-them.md)
 44. [A SQL Server holder tries a failed renewal again until its lease can end](./adr/0044-a-sql-server-holder-tries-a-failed-renewal-again-until-its-lease-can-end.md)
+45. [A first-come lock store counts the callers that wait behind the holder of a key](./adr/0045-a-first-come-lock-store-counts-the-callers-that-wait-behind-the-holder-of-a-key.md)
 
 ## Copied code
 

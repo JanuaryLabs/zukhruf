@@ -28,4 +28,18 @@ export interface LockStore {
  */
 export interface FifoLockStore extends LockStore {
   readonly order: 'first-come';
+  /**
+   * How many callers wait for `key` behind its holder now: 0 when the key is
+   * free or nobody waits. The answer never joins the line. The line can change
+   * before the answer arrives: show it or wait for it, but never decide from
+   * it to acquire the key (ADR 0045).
+   */
+  waiting(key: string): Promise<number>;
 }
+
+/**
+ * The operations of a first-come store, without the declaration of its order:
+ * a coordinator or a client does the work, and only the public store that
+ * forwards to it declares the order of its reach.
+ */
+export type FifoOperations = Omit<FifoLockStore, 'order'>;

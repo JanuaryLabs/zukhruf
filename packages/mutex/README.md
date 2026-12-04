@@ -110,6 +110,17 @@ const running = await report.isHeld(); // or: await mutex.isHeld('report:daily')
 
 A caller that skips if busy is never refused because of a holder check. The holder can change before the answer arrives, so show the answer, but do not acquire a key because of it: an acquire mode decides that. See [ADR 0015](./docs/adr/0015-a-holder-check-never-acquires-the-key.md).
 
+## Count the callers that wait for a key
+
+A status view or a metric can show how many callers wait for a key. A first-come lock store counts the callers that wait behind the holder, and the count never joins the line ([ADR 0045](./docs/adr/0045-a-first-come-lock-store-counts-the-callers-that-wait-behind-the-holder-of-a-key.md)):
+
+```ts
+const behind = await mutex.waiting('report:daily'); // 0 when the key is free or nobody waits
+const queued = await tests.waiting(); // a Semaphore: the callers in its line, and the one at its head
+```
+
+`mutex.waiting` compiles only on a `Mutex` of a `FifoLockStore`. The line can change before the answer arrives, so show the answer, or wait until it is a number, but do not acquire a key because of it. Java's `ReentrantLock.getQueueLength()` and Curator's `getParticipantNodes()` give the same count.
+
 ## Let a number of holders work at once
 
 See [ADR 0038](./docs/adr/0038-a-semaphore-holds-a-line-key-and-one-key-for-each-permit-through-the-mutex.md), [ADR 0039](./docs/adr/0039-a-permit-is-a-handle-that-its-holder-gives-back.md), [ADR 0040](./docs/adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md), [ADR 0041](./docs/adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md).
@@ -140,15 +151,16 @@ await using heavy = await tests.acquire({ signal, weight: 4 }); // takes 4 of th
 | `tryAcquire({ weight })`              | Holds the line key only if nobody waits in it, then `weight` free permit keys, or none of them and `undefined`. It never passes a caller that waits.                                                                                                                                                     |
 | `await permit[Symbol.asyncDispose]()` | Releases every permit key of the permit; the head of the line gets them. A second dispose does nothing.                                                                                                                                                                                                  |
 | `holders()`                           | Counts the permit keys that have a holder now, with `isHeld`. It never acquires a key.                                                                                                                                                                                                                   |
+| `waiting()`                           | Counts the callers that wait for a permit: the count of the line key, plus 1 while the line key has a holder. It never joins the line.                                                                                                                                                                   |
 
 Each `acquire` says its `signal`. Give `signal: undefined` to wait until the permits free; a call without the key does not compile, as for `@zukhruf/async`'s `SemaphoreSlim`, Go's `Acquire(ctx, n)` and etcd's `Lock(ctx)`. `tryAcquire` never waits, so it takes no signal.
 
 Every user of one semaphore name must give the same `permits`. A `permits` that is not a positive integer throws a `RangeError` in the constructor. A `weight` that is not a positive integer, or that is larger than `permits`, throws a `RangeError` at once.
 
-| Now                                                                                                                           | Later                                                                                       | Never                                                                                                                         |
-| ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `Semaphore` over a `Mutex` of a `FifoLockStore`; `acquire` and `tryAcquire` with a `weight`; `holders`; `Permit` as a `Lease` | A count of permits that changes while the semaphore is in use (Curator `SharedCountReader`) | A release that is not tied to a holder (.NET `Release(n)`, POSIX `sem_post`): a permit of a dead holder would never come back |
-| `@zukhruf/async`'s semaphore of one process is `SemaphoreSlim`; it stays in the base layer with `Lock` (root ADR 0001, #6848) | A semaphore over each other lock store, once it has a first-come queue of its own (#6941)   | A permit given back in part (Go `Release(n)` of a part): a permit goes back whole                                             |
+| Now                                                                                                                                      | Later                                                                                       | Never                                                                                                                         |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `Semaphore` over a `Mutex` of a `FifoLockStore`; `acquire` and `tryAcquire` with a `weight`; `holders`; `waiting`; `Permit` as a `Lease` | A count of permits that changes while the semaphore is in use (Curator `SharedCountReader`) | A release that is not tied to a holder (.NET `Release(n)`, POSIX `sem_post`): a permit of a dead holder would never come back |
+| `@zukhruf/async`'s semaphore of one process is `SemaphoreSlim`; it stays in the base layer with `Lock` (root ADR 0001, #6848)            | A semaphore over each other lock store, once it has a first-come queue of its own (#6941)   | A permit given back in part (Go `Release(n)` of a part): a permit goes back whole                                             |
 
 ## Refuse the writes of a stale holder
 
@@ -292,6 +304,7 @@ class Mutex<out S extends LockStore = LockStore> {
     options: AcquireOptions & { mode: AcquireMode<O> },
   ): Promise<OutcomeResults<T>[O]>;
   isHeld(key: string): Promise<boolean>;
+  waiting(this: Mutex<FifoLockStore>, key: string): Promise<number>; // never joins the line (ADR 0045)
   key(name: string, options?: { mode?: undefined }): Key<'always'>;
   key<O extends Outcome>(
     name: string,
@@ -382,6 +395,7 @@ class Semaphore {
   acquire(options: SemaphoreAcquireOptions): Promise<Permit>;
   tryAcquire(options?: SemaphoreTryAcquireOptions): Promise<Permit | undefined>;
   holders(): Promise<number>; // never acquires a key
+  waiting(): Promise<number>; // the callers in the line, and the one at its head (ADR 0045)
 }
 
 // A lock store of your own
@@ -392,6 +406,7 @@ interface LockStore {
 }
 interface FifoLockStore extends LockStore {
   readonly order: 'first-come'; // gives a busy key to its waiters in the order they asked, across its whole reach (ADR 0041)
+  waiting(key: string): Promise<number>; // the callers behind the holder; never joins the line (ADR 0045)
 }
 interface LockHandle extends FencedLease, AsyncDisposable {}
 function leaseFor(
@@ -499,6 +514,7 @@ class LockServerWarning extends Error {
 - [ADR 0042](./docs/adr/0042-a-sql-server-holder-stops-when-its-lease-can-end-not-two-heartbeat-intervals-after-its-last-renewal.md): a SQL Server holder stops when its lease can end, not two heartbeat intervals after its last renewal (superseded in part by ADR 0044).
 - [ADR 0043](./docs/adr/0043-a-database-lock-store-checks-its-objects-when-it-opens-and-the-host-installs-them.md): a database lock store checks its objects when it opens, and the host installs them.
 - [ADR 0044](./docs/adr/0044-a-sql-server-holder-tries-a-failed-renewal-again-until-its-lease-can-end.md): a SQL Server holder tries a failed renewal again until its lease can end.
+- [ADR 0045](./docs/adr/0045-a-first-come-lock-store-counts-the-callers-that-wait-behind-the-holder-of-a-key.md): a first-come lock store counts the callers that wait behind the holder of a key.
 
 **Copied code**: [Code that is in two places](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 

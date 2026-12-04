@@ -55,6 +55,7 @@ const tryOnce = new SkipIfBusyMode();
  * get permits in the order in which they called.
  */
 export class Semaphore {
+  readonly #mutex: Mutex<FifoLockStore>;
   readonly #line: Key<Outcome>;
   readonly #permits: readonly Key<Outcome>[];
 
@@ -63,6 +64,7 @@ export class Semaphore {
       throw new RangeError(
         `permits must be a positive integer, not ${permits}`,
       );
+    this.#mutex = mutex;
     this.#line = mutex.key(`${name}/line`);
     this.#permits = Array.from({ length: permits }, (_, index) =>
       mutex.key(`${name}/permit/${index}`),
@@ -108,6 +110,20 @@ export class Semaphore {
   async holders(): Promise<number> {
     const held = await Promise.all(this.#permits.map((key) => key.isHeld()));
     return held.filter(Boolean).length;
+  }
+
+  /**
+   * How many callers wait for permits now: the callers in the line, and the
+   * one at its head while it takes its permits. Learned with `waiting` and
+   * `isHeld` of the line key; it never joins the line, and the line can change
+   * before the answer arrives (ADR 0045).
+   */
+  async waiting(): Promise<number> {
+    const [behind, head] = await Promise.all([
+      this.#mutex.waiting(this.#line.name),
+      this.#line.isHeld(),
+    ]);
+    return behind + (head ? 1 : 0);
   }
 
   /** A weight that can never be granted is a mistake of the caller, so it fails at once (ADR 0040). */

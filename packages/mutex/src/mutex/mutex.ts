@@ -6,7 +6,7 @@ import type { AcquireMode, Outcome, OutcomeResults } from './acquire-mode.ts';
 import { WaitMode } from './acquire-modes/wait-mode.ts';
 import { Key } from './key.ts';
 import type { LockHandle } from './lease.ts';
-import type { AcquireOptions, LockStore } from './lock-store.ts';
+import type { AcquireOptions, FifoLockStore, LockStore } from './lock-store.ts';
 import { MutexWarning } from './mutex-warning.ts';
 
 const wait = new WaitMode();
@@ -67,6 +67,15 @@ export class Mutex<out S extends LockStore = LockStore> {
   /** Whether `key` has a holder now, learned without acquiring it. The holder can change before the answer arrives. */
   isHeld(key: string): Promise<boolean> {
     return this.#store.isHeld(key);
+  }
+
+  /**
+   * How many callers wait for `key` behind its holder now, asked of a
+   * first-come store without joining the line (ADR 0045). The line can change
+   * before the answer arrives.
+   */
+  waiting(this: Mutex<FifoLockStore>, key: string): Promise<number> {
+    return this.#store.waiting(key);
   }
 
   /** A key whose callers wait, unless one call says otherwise. */
