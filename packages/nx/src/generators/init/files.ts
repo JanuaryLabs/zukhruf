@@ -2,6 +2,12 @@
 // standard). Each is a string in a .ts module, so tsc puts it in dist with no
 // copy step (ADR 0009).
 
+// Playwright MCP writes its snapshots, screenshots and console logs to
+// .playwright-mcp/ at the repo root (#4767).
+export const agentToolsGitignore = `# Agent tools
+.playwright-mcp/
+`;
+
 export const gitignore = `# Dependencies and Nx state
 node_modules/
 .nx/
@@ -24,6 +30,7 @@ vitest.config.*.timestamp*
 .env*
 !.env.example
 
+${agentToolsGitignore}
 # Editors and operating systems
 .DS_Store
 .idea/

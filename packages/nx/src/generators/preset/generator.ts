@@ -12,6 +12,7 @@ import {
   vscodeExtensions,
 } from '../init/files.ts';
 import initGenerator from '../init/generator.ts';
+import type { License } from '../init/license.ts';
 import type { RootPackageJson } from '../init/root-package-json.ts';
 
 export interface PresetOptions {
@@ -19,6 +20,12 @@ export interface PresetOptions {
   name: string;
   /** Anything other than `npm` is an error. */
   packageManager?: string;
+  /** The SPDX id of the repo's license; nothing picks one for you (ADR 0029). */
+  license: License;
+  /** Who holds the copyright, on the copyright line of the LICENSE. */
+  copyrightHolder: string;
+  /** Claude Code may commit and push without asking (ADR 0029). */
+  agentsMayPush?: boolean;
 }
 
 /**
@@ -68,5 +75,6 @@ export default async function presetGenerator(
     return packageJson;
   });
 
-  return initGenerator(tree);
+  const { license, copyrightHolder, agentsMayPush = false } = options;
+  return initGenerator(tree, { license, copyrightHolder, agentsMayPush });
 }

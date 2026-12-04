@@ -903,6 +903,7 @@ npx nx migrate --run-migrations
 | `move-zukhruf-pins-in-project-manifests` | 0.8.117 | each `packageGroup` package that a project's package.json pins in `dependencies` or `devDependencies` moves to the root's `@zukhruf/nx` version, in the style of its pin; a peer range stays and is logged when it excludes that version; logs each move (#5688, ADR 0017 decision 11)                                                                                                                                |
 | `add-max-cache-size`                     | 0.8.252 | `maxCacheSize: "1GB"` in the `nx.json` of a repo whose `nx.json` lists the three plugins of `init`, when it has no cap; a cap that is there stays (#6692, ADR 0024)                                                                                                                                                                                                                                                   |
 | `add-nx-remote-cache`                    | 0.8.263 | in each job of `.github/workflows/ci.yml` that uses `JanuaryLabs/zukhruf/.github/actions/setup-workspace@<ref>` and runs Nx tasks, the `nx-cache` environment on a push (`deployment: false`) and the `setup-workspace` inputs `nx-cache-server` and `nx-cache-token`; a job that names another environment, or whose `with:` is an alias of a map that lacks the inputs, stays and is logged (#6678, ADR 0025)       |
+| `add-playwright-mcp-gitignore`           | 0.8.342 | `.playwright-mcp/` in the `.gitignore` of a repo whose `nx.json` lists the three plugins of `init`, when the line is missing (#4767)                                                                                                                                                                                                                                                                                  |
 
 ## release
 
@@ -943,7 +944,7 @@ The generators write only the root files that each repo needs. The wiring of one
 ### Start a repo in a new folder
 
 ```sh
-npx create-nx-workspace@latest <name> --preset=@zukhruf/nx --pm=npm --nxCloud=skip --aiAgents=none
+npx create-nx-workspace@latest <name> --preset=@zukhruf/nx --pm=npm --nxCloud=skip --aiAgents=none --license=MIT --copyrightHolder=<holder>
 ```
 
 The name is the folder name, and the scope of the workspace. `acme` gives the folder `acme` and the root package `@acme/source`.
@@ -954,7 +955,7 @@ Give `.` as the name, in the folder of the repo:
 
 ```sh
 cd ~/Desktop/mo/meddit
-npx create-nx-workspace@latest . --preset=@zukhruf/nx --pm=npm --nxCloud=skip --aiAgents=none
+npx create-nx-workspace@latest . --preset=@zukhruf/nx --pm=npm --nxCloud=skip --aiAgents=none --license=MIT --copyrightHolder=<holder>
 ```
 
 This is the path for meddit, which has only `.git`. Nx 24 supports it, and no step deletes the folder or `.git`:
@@ -978,6 +979,8 @@ The flags:
 | `--pm=npm`        | The standard uses npm workspaces only. The preset stops with an error for another package manager.                                                                                                                            |
 | `--nxCloud=skip`  | No repo uses Nx Cloud.                                                                                                                                                                                                        |
 | `--aiAgents=none` | Without it, create-nx-workspace detects the agent and writes `AGENTS.md`, `CLAUDE.md`, `.claude/settings.json` and more before the preset runs (`@nx/workspace/dist/src/generators/new/generate-workspace-files.js:146-153`). |
+
+`--license` (`MIT` or `Apache-2.0`) and `--copyrightHolder` are required: the preset picks no license (ADR 0029). Add `--agentsMayPush` in a repo whose agents may commit and push without asking.
 
 In a terminal, create-nx-workspace asks you to trust the third-party preset. An agent or CI run does not ask (`create-nx-workspace/dist/src/internal-utils/prompts.js:194-208`).
 
@@ -1068,15 +1071,23 @@ See [ADR 0025](./docs/adr/0025-a-migration-and-the-dokploy-template-wire-ci-to-t
 interface PresetOptions {
   name: string; // the folder name, from create-nx-workspace
   packageManager?: string; // anything other than 'npm' is an error
+  license: 'MIT' | 'Apache-2.0'; // no default (ADR 0029)
+  copyrightHolder: string; // on the copyright line of the LICENSE
+  agentsMayPush?: boolean; // default false
 }
 
 // @zukhruf/nx:init
-type InitOptions = Record<string, never>;
+type InitOptions = {
+  agentsMayPush?: boolean; // default false
+} & (
+  | { license: 'MIT' | 'Apache-2.0'; copyrightHolder: string }
+  | { license?: undefined; copyrightHolder?: undefined }
+);
 ```
 
-- The schema of `preset` does not set `additionalProperties: false`. create-nx-workspace passes each option of its command line to the preset, for example `preset`, `defaultBase`, `workspaces` and `aiAgents` (`create-preset.js:9-17`). Nx stops with "'x' is not found in schema" only when the schema sets `additionalProperties: false` (`nx/dist/src/utils/params.js:175-185`). The preset reads `name` and `packageManager`, and ignores the others.
+- The schema of `preset` does not set `additionalProperties: false`. create-nx-workspace passes each option of its command line to the preset, for example `preset`, `defaultBase`, `workspaces` and `aiAgents` (`create-preset.js:9-17`). Nx stops with "'x' is not found in schema" only when the schema sets `additionalProperties: false` (`nx/dist/src/utils/params.js:175-185`). The preset reads `name`, `packageManager`, `license`, `copyrightHolder` and `agentsMayPush`, and ignores the others.
 - `package.json` gets `"generators": "./generators.json"`, and `files` adds `generators.json` and `src/generators/*/schema.json`. `tsc` builds only `.ts` files, so the content of each file that a generator writes is a string in a `.ts` module, not a file in a `files/` folder. Then `dist` has it, and no build step copies assets.
-- `init` takes no options, as `format` and `lint` take none. The workspace scope comes from the root package name (see [The workspace scope](#the-workspace-scope)). Each difference between the copies is the wiring of one kind of app, and the app generators own it.
+- `init` takes only the license and the push switch, the two facts of a repo that no file of the workspace holds ([ADR 0029](./docs/adr/0029-the-preset-asks-for-the-license-and-its-holder-and-init-writes-the-push-switch-only-when-asked.md)). `license` and `copyrightHolder` come together or not at all; one alone is an error. The workspace scope comes from the root package name (see [The workspace scope](#the-workspace-scope)). Each difference between the copies is the wiring of one kind of app, and the app generators own it.
 
 ### What the generators write
 
@@ -1108,6 +1119,8 @@ type InitOptions = Record<string, never>;
 | `.vscode/settings.json`                                | file nesting, watcher and search excludes for `node_modules`, `.nx`, `tmp`                                                                                                                                                                                                                                                                                                                                                                                                                                               | create     | —                                                                                                                                                                        |
 | `.vscode/extensions.json`                              | `nrwl.angular-console`, `esbenp.prettier-vscode`, `dbaeumer.vscode-eslint`                                                                                                                                                                                                                                                                                                                                                                                                                                               | create     | replaces the file of `nx new`                                                                                                                                            |
 | `AGENTS.md`, `CLAUDE.md`                               | `AGENTS.md` holds the commands of the agent workflow; `CLAUDE.md` is one line, `@AGENTS.md`                                                                                                                                                                                                                                                                                                                                                                                                                              | create     | —                                                                                                                                                                        |
+| `LICENSE`                                              | with `license` and `copyrightHolder`: the MIT or Apache-2.0 text with the current UTC year and the holder; `package.json` gets `license` (ADR 0029)                                                                                                                                                                                                                                                                                                                                                                      | create     | gets `license` and `copyrightHolder`, which it requires                                                                                                                  |
+| `.claude/settings.json`                                | with `agentsMayPush`: `env.SHARED_CHECKOUT: "1"` and `Bash(git commit:*)`, `Bash(git push:*)` in `permissions.allow`; nothing without it (ADR 0029)                                                                                                                                                                                                                                                                                                                                                                      | merge keys | passes `agentsMayPush`                                                                                                                                                   |
 | `README.md`                                            | `# <name>` and a link to `AGENTS.md`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | —          | replaces the file of `nx new`                                                                                                                                            |
 
 The `targetDefaults` that `init` writes:
