@@ -29,6 +29,7 @@ export { preCommit } from './scripts/pre-commit.ts';
 export { prePush } from './scripts/pre-push.ts';
 export type {
   PackagedSnapshot,
+  PrivateSnapshot,
   ProcessResult,
   Snapshot,
 } from './snapshot/snapshot.ts';

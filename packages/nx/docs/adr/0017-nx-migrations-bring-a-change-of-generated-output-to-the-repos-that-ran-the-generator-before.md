@@ -1,5 +1,7 @@
 # Nx migrations bring a change of generated output to the repos that ran the generator before
 
+Superseded in part on 2026-12-04 (#7210) for decision 1, by the owner. The pre-push step `NewestRelease` of @zukhruf/git-hooks runs the migrations: when its bump moves @zukhruf/nx from A to B in a folder with an `nx.json`, the bump commit holds what the migrations of the versions in (A, B] wrote, and a migration that throws stops the push ([git-hooks ADR 0007](../../../git-hooks/docs/adr/0007-a-pre-push-step-brings-the-repo-to-the-newest-release-of-a-scope.md), decision 9). A repo that the bump already took past a migration's version without it (elt at 0.8.346, agent-plugin at 0.8.335, meddit at 0.8.322) runs `npx nx migrate @zukhruf/nx@latest --from=@zukhruf/nx@<old version>` once by hand.
+
 Status: Accepted 2026-11-19 by the owner (backlog #4818).
 
 A generator writes files once. When what it writes changes, a repo that ran it before stays behind until someone copies the change by hand. On 2026-11-19 three changes were copied by hand into meddit, factory and whatisgoingon: the portless proxy env (#4768), the local Postgres (#4792, ADR 0012 decisions 16 and 17), and the NODE_ENV configuration (#4833, ADR 0016). Nx runs a package's migrations when a repo moves to a new version of it with `nx migrate` (`nx-migrations` in package.json names `migrations.json`, whose entries carry the version that brings them).

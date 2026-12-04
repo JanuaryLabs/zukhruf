@@ -1,9 +1,10 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 
 import { Lockfile } from './npm/lockfile.ts';
 import type { Push } from './push.ts';
-import type { Snapshot } from './snapshot/snapshot.ts';
+import type { PrivateSnapshot, Snapshot } from './snapshot/snapshot.ts';
 import { workspaceFolders } from './snapshot/workspaces.ts';
 import { type Outcome, Step } from './step.ts';
 
@@ -45,16 +46,36 @@ class LockfileUpdateError extends Error {
   }
 }
 
+// The package whose Nx migrations the bump runs when it moves it, in each
+// folder with an nx.json (ADR 0007, decision 9).
+const MIGRATING = '@zukhruf/nx';
+
+// A run of `nx migrate` failed, so nothing is committed and the push stops:
+// a bump without the migrations would lose them for good, because nx runs
+// only the migrations above the installed version.
+class MigrationError extends Error {
+  readonly output: string;
+
+  constructor(folder: string, output: string) {
+    super(`nx migrate of ${MIGRATING} failed in ${folder}`);
+    this.name = 'MigrationError';
+    this.output = output;
+  }
+}
+
 // Brings the branch that the push sends to the newest release of the
 // packages of one scope. When a lockfile of the pushed commit installs a
 // package of the scope at a version other than the one of npm's `latest`
 // dist-tag, the step moves each pin of the scope to that version, updates
 // each lockfile, commits the change on the branch as a commit of its own, and
 // stops the push one time: git fixed the pushed commits before the hook ran,
-// so the next push sends the new commit. The step never stops a push for a
-// reason outside the push: when npm cannot answer, when a file that the bump
-// writes has changes that are not committed, or when the branch moves while
-// the step runs, it skips (ADR 0007).
+// so the next push sends the new commit. Where the move takes @zukhruf/nx
+// from A to B in a folder with an nx.json, the same commit holds what its Nx
+// migrations of the versions in (A, B] wrote, and a migration that throws
+// stops the push. Else the step never stops a push for a reason outside the
+// push: when npm cannot answer, when a file that the bump writes has changes
+// that are not committed, or when the branch moves while the step runs, it
+// skips (ADR 0007).
 export class NewestRelease extends Step<Push> {
   readonly name = 'bump';
   readonly #scope: string;
@@ -136,6 +157,7 @@ export class NewestRelease extends Step<Push> {
     const lockfiles = behind.map((folder) =>
       posix.join(folder, 'package-lock.json'),
     );
+    const migrated: string[] = [];
     let result;
     try {
       result = await push.commitToBranch(branch, {
@@ -147,30 +169,19 @@ export class NewestRelease extends Step<Push> {
           // `install` takes the moved pins. `update` then moves each
           // package of the scope that comes in through another package, such
           // as a third party, to the newest version that its range allows.
-          for (const folder of behind)
-            for (const command of [
-              ['install'],
-              ['update', ...(locked.get(folder)?.keys() ?? [])],
-            ]) {
-              const npm = await bump.run('npm', [
-                ...command,
-                '--package-lock-only',
-                '--ignore-scripts',
-                '--no-audit',
-                '--no-fund',
-                '--prefix',
-                join(bump.folder, folder),
-              ]);
-              if (npm.status !== 0)
-                throw new LockfileUpdateError(
-                  command[0] ?? '',
-                  folder,
-                  npm.stderr.trim(),
-                );
-            }
+          for (const folder of behind) {
+            await updateLockfile(bump, folder, ['install']);
+            await updateLockfile(bump, folder, [
+              'update',
+              ...(locked.get(folder)?.keys() ?? []),
+            ]);
+          }
+          migrated.push(...(await migrate(bump, snapshot.folder, behind)));
         },
       });
     } catch (error) {
+      if (error instanceof MigrationError)
+        return this.fail(`${error.message}:\n${error.output}`);
       if (!(error instanceof LockfileUpdateError)) throw error;
       if (error.stillReaching)
         return this.skip(
@@ -205,6 +216,7 @@ export class NewestRelease extends Step<Push> {
         return this.fail(
           [
             `${this.#scope} packages moved to ${versions} in ${count} as ${result.sha.slice(0, 7)}; push again`,
+            ...migrated,
             ...result.notices,
             ...installed.flatMap(({ status, stderr }, index) =>
               status === 0
@@ -244,6 +256,90 @@ export class NewestRelease extends Step<Push> {
     }
     return locked;
   }
+}
+
+// Runs npm with `--package-lock-only` in a folder of the snapshot.
+async function updateLockfile(
+  bump: PrivateSnapshot,
+  folder: string,
+  command: readonly string[],
+): Promise<void> {
+  const npm = await bump.run('npm', [
+    ...command,
+    '--package-lock-only',
+    '--ignore-scripts',
+    '--no-audit',
+    '--no-fund',
+    '--prefix',
+    join(bump.folder, folder),
+  ]);
+  if (npm.status !== 0)
+    throw new LockfileUpdateError(command[0] ?? '', folder, npm.stderr.trim());
+}
+
+// Runs the Nx migrations of @zukhruf/nx in each folder with an nx.json whose
+// lockfile moved it, after the lockfiles moved: those of the versions above
+// the one that the lockfile of `before` installs, up to the one that the
+// moved lockfile installs, as nx's own two phases do. The first phase reads
+// the migrations of the new version from the registry and writes
+// migrations.json only when the range holds one. Only then does the snapshot
+// link the packages of the moved lockfiles, so the second phase loads the
+// migrations of the new version. It installs nothing and commits nothing:
+// the bump commits what the migrations wrote. Gives a line for each folder
+// where migrations ran.
+async function migrate(
+  bump: PrivateSnapshot,
+  before: string,
+  folders: readonly string[],
+): Promise<string[]> {
+  const ran: string[] = [];
+  let relinked = false;
+  for (const folder of folders) {
+    if (!existsSync(join(bump.folder, folder, 'nx.json'))) continue;
+    const from = await lockedVersion(join(before, folder));
+    const to = await lockedVersion(join(bump.folder, folder));
+    if (from === undefined || to === undefined || from === to) continue;
+    const nx = async (args: readonly string[]) => {
+      const run = await bump.bin('nx', args, { project: folder });
+      if (run.status !== 0)
+        throw new MigrationError(folder, `${run.stdout}${run.stderr}`.trim());
+    };
+    await nx([
+      'migrate',
+      `${MIGRATING}@${to}`,
+      `--from=${MIGRATING}@${from}`,
+      '--agentic=false',
+    ]);
+    const plan = join(bump.folder, folder, 'migrations.json');
+    if (!existsSync(plan)) continue;
+    if (!relinked) await bump.relinkPackages();
+    relinked = true;
+    await nx([
+      'migrate',
+      '--run-migrations=migrations.json',
+      '--skip-install',
+      '--create-commits=false',
+      '--agentic=false',
+    ]);
+    await rm(plan);
+    // A migration can change a package.json; nx installs nothing under
+    // --skip-install, so the lockfile takes the change here.
+    await updateLockfile(bump, folder, ['install']);
+    ran.push(
+      `ran the ${MIGRATING} migrations after ${from} up to ${to} in ${folder}`,
+    );
+  }
+  return ran;
+}
+
+// The version of @zukhruf/nx that the lockfile in `folder` installs at its
+// root, or undefined when it installs none.
+async function lockedVersion(folder: string): Promise<string | undefined> {
+  return Lockfile.parse(
+    await readFile(join(folder, 'package-lock.json'), 'utf8'),
+  )
+    .thirdParty()
+    .get(`node_modules/${MIGRATING}`)?.version;
 }
 
 type Newest =

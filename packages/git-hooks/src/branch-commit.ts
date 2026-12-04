@@ -1,11 +1,12 @@
-import { chmod, copyFile, lstat } from 'node:fs/promises';
+import { lstat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { ExitError } from '@zukhruf/process';
 
+import { place, store, written } from './clone-changes.ts';
 import { type Git, gitIn } from './git.ts';
-import { PackagedSnapshot } from './snapshot/snapshot.ts';
+import { PrivateSnapshot } from './snapshot/snapshot.ts';
 import type { Snapshots } from './snapshot/snapshots.ts';
 
 // The branch that HEAD is on, and the commit that it names.
@@ -43,21 +44,23 @@ export interface BranchCommitOptions {
   readonly environment: NodeJS.ProcessEnv;
   readonly snapshots: Snapshots;
   readonly branch: Branch;
-  // The paths that `work` may change, each a file of the commit.
+  // The paths that `work` writes, each a file of the commit. They are
+  // checked before the work; each other path that it writes, after it.
   readonly paths: readonly string[];
   readonly message: string;
-  readonly work: (snapshot: PackagedSnapshot) => Promise<void>;
+  readonly work: (snapshot: PrivateSnapshot) => Promise<void>;
 }
 
 // Runs `work` in a private snapshot of the commit of `branch`, and commits
-// the paths that it changed there on top of that commit, as a commit of its
-// own, without the index or the working tree. The branch moves to the new
-// commit only when it still names the old one (`git update-ref` compares and
-// swaps). Then the index and the working-tree copy of each path get the new
-// content, each only when it is still the old copy, as `generate` writes a
-// generated file: other sessions can edit them while the hook runs. Before
-// the work, each path must equal the commit in the index and the working
-// tree.
+// each path that it wrote there (new, modified and deleted files) on top of
+// that commit, as a commit of its own, without the index or the working tree.
+// The branch moves to the new commit only when it still names the old one
+// (`git update-ref` compares and swaps). Then the index and the working-tree
+// copy of each path get the new content, each only when it is still the old
+// copy, as `generate` writes a generated file: other sessions can edit them
+// while the hook runs. Each path must equal the commit in the index and the
+// working tree: `paths` before the work, and each other path that the work
+// wrote after it.
 export async function commitToBranch({
   root,
   environment,
@@ -68,33 +71,50 @@ export async function commitToBranch({
   work,
 }: BranchCommitOptions): Promise<BranchCommit> {
   const git = gitIn(root, environment);
-  const uncommitted = await changedFrom(git, branch.sha, paths);
+  const uncommitted = await changedFrom(git, root, branch.sha, paths);
   if (uncommitted.length > 0)
     return { kind: 'uncommitted', paths: uncommitted };
   await using clone = await snapshots.openPrivate(
     branch.sha,
     branch.sha.slice(0, 7),
   );
-  await work(new PackagedSnapshot(clone));
-  const old = await objects(git, branch.sha, paths);
+  await work(new PrivateSnapshot(clone));
+  // The snapshot links its packages in node_modules folders, which the
+  // .gitignore of a repo that does not name node_modules would not hide.
+  const entries = (
+    await written(gitIn(clone.folder, clone.environment), clone.folder)
+  ).filter(({ path }) => !path.split('/').includes('node_modules'));
+  if (entries.length === 0) return { kind: 'unchanged' };
+  const writtenPaths = entries.map(({ path }) => path);
+  const found = await changedFrom(
+    git,
+    root,
+    branch.sha,
+    writtenPaths.filter((path) => !paths.includes(path)),
+  );
+  if (found.length > 0) return { kind: 'uncommitted', paths: found };
+  const old = await objects(git, branch.sha, writtenPaths);
   const changed: Changed[] = [];
-  for (const path of paths) {
-    const before = old.get(path);
-    if (before === undefined)
-      throw new Error(`${path} is not a file of ${branch.sha.slice(0, 7)}`);
-    const source = join(clone.folder, path);
-    const object = (
-      await git('hash-object', '-w', `--path=${path}`, '--', source)
-    ).trim();
-    if (object !== before.object)
+  for (const entry of entries) {
+    const before = old.get(entry.path)?.object;
+    if (entry.change === 'deleted') {
       changed.push({
-        path,
-        source,
-        before: before.object,
-        line: `${before.mode} ${object}\t${path}`,
+        path: entry.path,
+        source: undefined,
+        before,
+        line: `0 ${'0'.repeat(branch.sha.length)}\t${entry.path}`,
       });
+      continue;
+    }
+    const source = join(clone.folder, entry.path);
+    const { mode, object } = await store(root, environment, entry.path, source);
+    changed.push({
+      path: entry.path,
+      source,
+      before,
+      line: `${mode} ${object}\t${entry.path}`,
+    });
   }
-  if (changed.length === 0) return { kind: 'unchanged' };
   const commit = await commitOf(
     git,
     root,
@@ -126,9 +146,8 @@ export async function commitToBranch({
       );
       continue;
     }
-    const destination = join(root, path);
-    await copyFile(source, destination);
-    await chmod(destination, (await lstat(source)).mode & 0o777);
+    if (source === undefined) await rm(join(root, path), { force: true });
+    else await place(source, join(root, path));
     placed.push(path);
   }
   return {
@@ -140,12 +159,13 @@ export async function commitToBranch({
   };
 }
 
-// A path that the work changed: its file in the snapshot, its old object, and
-// its new entry for `git update-index --index-info`.
+// A path that the work changed: its file in the snapshot, or undefined when
+// the work deleted it; its old object, or undefined when the work added it;
+// and its new entry for `git update-index --index-info`.
 interface Changed {
   readonly path: string;
-  readonly source: string;
-  readonly before: string;
+  readonly source: string | undefined;
+  readonly before: string | undefined;
   readonly line: string;
 }
 
@@ -186,12 +206,15 @@ async function stage(
   return notices;
 }
 
-// The paths that differ from `sha` in the index or in the working tree.
+// The paths that differ from `sha` in the index or in the working tree. A
+// path that `sha` does not have differs when a file is there.
 async function changedFrom(
   git: Git,
+  root: string,
   sha: string,
   paths: readonly string[],
 ): Promise<string[]> {
+  if (paths.length === 0) return [];
   const names = (output: string) =>
     output.split('\0').filter((path) => path !== '');
   const changed = new Set([
@@ -200,6 +223,13 @@ async function changedFrom(
       await git('diff', '--cached', '--name-only', '-z', sha, '--', ...paths),
     ),
   ]);
+  const committed = await objects(git, sha, paths);
+  for (const path of paths)
+    if (
+      !committed.has(path) &&
+      (await workingObject(git, root, path)) !== undefined
+    )
+      changed.add(path);
   return paths.filter((path) => changed.has(path));
 }
 
