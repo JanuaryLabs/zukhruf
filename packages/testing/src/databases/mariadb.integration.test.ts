@@ -230,9 +230,11 @@ test('a MariaDB pool whose options set connectTimeout gives up after that time',
 
   // Assert: nested properties of assert.rejects compare by deep equality, so the cause is matched by hand.
   assert.ok(failure.cause instanceof SqlError);
+  // The driver reads the time it waited from Date.now(), whose whole
+  // milliseconds can show the 500 ms timer as 499 ms (CI of e4f5e61d).
   assert.match(
     String(failure.cause.sqlMessage),
-    /^Connection timeout: failed to create socket after 5\d\dms$/,
+    /^Connection timeout: failed to create socket after (?:499|5\d\d)ms$/,
   );
 });
 
