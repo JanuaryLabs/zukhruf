@@ -17,7 +17,7 @@ The CREATE statements of the objects that one package owns in a database, in the
 _Avoid_: Schema (see above), migration, layout, version
 
 **Name** (of a declaration):
-On Postgres and SQL Server: the required `name` of a declaration, `'<npm package>/<declaration>'`, such as `'@zukhruf/checkpoint/postgres'`. The package gives it, never the host, so it is the same on every host and deploy. It is the owner of the declaration's ledger rows. Helm's release name and kubectl's ApplySet id do the same work.
+The required `name` of a declaration, on every engine: `'<npm package>/<declaration>'`, such as `'@zukhruf/checkpoint/postgres'`. The package gives it, never the host, so it is the same on every host and deploy. It is the owner of the declaration's ledger rows. Helm's release name and kubectl's ApplySet id do the same work.
 _Avoid_: Id, key, release (the host picks a Helm release name; the package picks this one)
 
 **Element**:
@@ -71,7 +71,7 @@ The drift of a declaration whose objects the database stores as declared.
 _Avoid_: Matches, up to date, clean
 
 **Drift report**:
-What `drift` gives: the drift of the declaration, and each declared object that is missing or stale, with its name, kind and drift.
+What `drift` gives: the drift of the declaration, each declared object that is missing or stale, with its name, kind and drift, and each leftover.
 _Avoid_: Diff, plan (a plan is a list of changes; the report lists no change)
 
 **Check**:
@@ -93,7 +93,7 @@ On Postgres and SQL Server: the SHA-256, in hex, of the tokens of one statement.
 _Avoid_: Hash (alone), fingerprint, digest
 
 **Ledger**:
-On Postgres and SQL Server: the table `zukhruf_schema_drift`, with one row for each declared object and each object comment that `apply` made: its qualified name, its kind, the checksum of its statement and when it was applied. This term is ours: the nearest industry terms are Liquibase's change log table and Flyway's schema history table, which keep one row for each change, not one for each object.
+The table `zukhruf_schema_drift`. On Postgres and SQL Server, it has one row for each declared object and each object comment that `apply` made: its qualified name, its kind, the checksum of its statement, when it was applied, and its owner. On SQLite, it is in `main`, and has one row for each declared object: its name, its kind, its owner and when it was applied. It has no checksum, because SQLite compares the stored text. This term is ours: the nearest industry terms are Liquibase's change log table and Flyway's schema history table, which keep one row for each change, not one for each object.
 _Avoid_: History table (it keeps no history), change log, migrations table
 
 **Ledger row**:
@@ -101,17 +101,21 @@ The row of one object in the ledger.
 _Avoid_: Record, entry
 
 **Owner**:
-The `name` of the declaration that a ledger row belongs to, in the column `owner`. One row, so one owner, for each object in a ledger. `apply` refuses an object that another owner holds, except a schema, which holds the objects of several declarations and keeps the owner whose `apply` made it, and drops an object that its owner no longer names. A row that a version before the owner wrote has none until a declaration that names its object claims it. A declaration that composes another's statements owns them.
+The `name` of the declaration that a ledger row belongs to, in the column `owner`. One row, so one owner, for each object in a ledger. `apply` refuses an object that another owner holds, except a schema on Postgres and SQL Server, which holds the objects of several declarations and keeps the owner whose `apply` made it, and drops an object that its owner no longer names. On Postgres and SQL Server, a row that a version before the owner wrote has none until a declaration that names its object claims it. On SQLite, each row has an owner: the first `apply` claims each declared object that a version before the ledger made. A declaration that composes another's statements owns them.
 _Avoid_: Creator, author, part-of (kubectl's label for the same fact)
 
 **Removed object**:
-An object whose ledger row the declaration's `name` owns and whose statement the declaration no longer has. `apply` drops it (a schema only loses its row); with `rows: 'keep'`, a removed table with rows makes `apply` throw `SchemaDriftError` with the drift `removed`.
-_Avoid_: Orphan (an orphan has no owner), leftover, stale (a stale object is still declared)
+An object whose ledger row the declaration's `name` owns and whose statement the declaration no longer has. `apply` drops it (a schema only loses its row); with `rows: 'keep'`, a removed table with rows makes `apply` throw `SchemaDriftError` with the drift `removed`. On SQLite, a trigger has a namespace of its own, so a table that becomes a view under its name is stale, not removed.
+_Avoid_: Orphan (an orphan has no owner), leftover (a leftover is a removed object that `drift` lists), stale (a stale object is still declared)
+
+**Leftover**:
+A removed object that the database still stores, as `drift` lists it in `leftovers`: `{ name, kind }`, by kind, then name. The next `apply` drops it. A leftover does not change the drift, `check` does not throw for it, and `SchemaDriftError` never carries one. Terraform's plan lists such a resource as "to destroy".
+_Avoid_: Orphan, removed object (a removed object can also be one that the database no longer stores), extra
 
 ### Apply
 
 **Apply**:
-To make the database store each object of a declaration as declared, and on Postgres and SQL Server to write the ledger rows. The host applies; the package does not.
+To make the database store each object of a declaration as declared, and to write the ledger rows. The host applies; the package does not.
 _Avoid_: Migrate (apply converts no values), sync, install, push
 
 **Rows**:

@@ -4,13 +4,37 @@ import type { DatabaseSync } from 'node:sqlite';
 import { open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 
-import type { DriftReport, DriftedObject, ObjectKind, Rows } from '../drift.ts';
+import type {
+  DriftReport,
+  DriftedObject,
+  Leftover,
+  ObjectKind,
+  RemovedTable,
+  Rows,
+} from '../drift.ts';
+import { declarationName, refuseOthers } from '../ownership.ts';
 import { SchemaDriftError } from '../schema-drift-error.ts';
 
 type SchemaObject = {
   readonly type: string;
   readonly name: string;
   readonly sql: string;
+};
+
+// The ledger of each database file, by the name it has on Postgres and SQL
+// Server. NOCASE matches SQLite's rule that names differ only beyond ASCII
+// case; kind is in the key because a trigger can have the name of a table.
+const LEDGER = 'zukhruf_schema_drift';
+const LEDGER_TABLE = `CREATE TABLE ${LEDGER} (name TEXT NOT NULL COLLATE NOCASE, kind TEXT NOT NULL, owner TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ')), PRIMARY KEY (kind, name)) STRICT, WITHOUT ROWID`;
+
+// A ledger row of the name that the declaration no longer names, and the
+// object that the database stores for it, with the table of an index or a
+// trigger.
+type Removed = {
+  readonly kind: string;
+  readonly name: string;
+  readonly found:
+    { readonly object: SchemaObject; readonly table: string } | undefined;
 };
 
 // A declared object and the stored object of the same name, whose tokens
@@ -29,17 +53,24 @@ export class SqliteDeclaration {
   // The statements as the caller gave them, in order, frozen, so a package can
   // compose another package's declaration into its own.
   readonly statements: readonly string[];
+  readonly #name: string;
   readonly #objects: readonly SchemaObject[];
 
+  // name owns each object of the declaration: the package gives it,
+  // '<npm package>/<declaration>', the same on every host (ADR 0002).
   // devDatabase opens the empty database in memory. SQLite keeps modules,
   // functions and collations on the connection, so the connection that makes
   // the objects must have those that the statements use (ADR 0005). The
   // declaration closes it.
   constructor(
     statements: readonly string[],
-    options?: { readonly devDatabase?: () => DatabaseSync },
+    options: {
+      readonly name: string;
+      readonly devDatabase?: () => DatabaseSync;
+    },
   ) {
-    using blank = (options?.devDatabase ?? (() => open(':memory:')))();
+    this.#name = declarationName(options);
+    using blank = (options.devDatabase ?? (() => open(':memory:')))();
     empty(blank);
     this.statements = Object.freeze([...statements]);
     this.#objects = this.statements.map((statement) =>
@@ -57,11 +88,21 @@ export class SqliteDeclaration {
       if (same(object, found)) return [];
       return [{ name: object.name, kind: kind(object), drift: 'stale' }];
     });
-    if (objects.length === 0) return { drift: 'fits', objects };
+    const leftovers = this.#removed(database)
+      .flatMap(({ found }): Leftover[] =>
+        found === undefined
+          ? []
+          : [{ name: found.object.name, kind: kind(found.object) }],
+      )
+      .toSorted(
+        (left, right) =>
+          order(left.kind, right.kind) || order(left.name, right.name),
+      );
+    if (objects.length === 0) return { drift: 'fits', objects, leftovers };
     const none =
       objects.length === this.#objects.length &&
       objects.every(({ drift }) => drift === 'missing');
-    return { drift: none ? 'missing' : 'stale', objects };
+    return { drift: none ? 'missing' : 'stale', objects, leftovers };
   }
 
   // A package calls check when it opens, and runs no DDL (ADR 0007).
@@ -89,7 +130,9 @@ export class SqliteDeclaration {
       );
     if (
       this.drift(database).drift === 'fits' &&
-      this.#undeclared(database).length === 0
+      this.#undeclared(database).length === 0 &&
+      this.#claimed(database) &&
+      this.#removed(database).length === 0
     )
       return;
     if (rows === 'keep')
@@ -114,12 +157,65 @@ export class SqliteDeclaration {
       transaction(
         database,
         () => {
+          const owners = this.#owners(database);
+          refuseOthers(
+            this.#name,
+            this.#objects.map((object, index) => ({
+              qualified: object.name,
+              kind: kind(object),
+              owner: owners?.[index] ?? null,
+            })),
+          );
+          // Each object that the name owns and no longer names goes (ADR
+          // 0002). With rows 'keep', a table with rows refuses first, as
+          // Prisma and sqlpackage refuse a drop that loses data.
+          const removed = this.#removed(database);
+          if (rows === 'keep') {
+            const full = removed.flatMap(({ found }): RemovedTable[] => {
+              if (found?.object.type !== 'table') return [];
+              const count = Number(
+                database
+                  .prepare(
+                    `SELECT count(*) AS n FROM ${quote(found.object.name)}`,
+                  )
+                  .get()?.n,
+              );
+              return count === 0
+                ? []
+                : [
+                    {
+                      name: found.object.name,
+                      kind: 'table',
+                      drift: 'removed',
+                      rows: count,
+                    },
+                  ];
+            });
+            if (full.length > 0) throw new SchemaDriftError(full);
+          }
+          const views = compiled(database);
+          const triggered = writable(database);
+          const goneTables = removed.flatMap(({ found }) =>
+            found?.object.type === 'table' ? [found.object] : [],
+          );
+          const gone = new Set(
+            goneTables.map(({ name }) => name.toLowerCase()),
+          );
+          // A trigger, a view or an index goes before the declared objects
+          // change; one on a removed table goes with its table.
+          for (const type of ['trigger', 'view', 'index'])
+            for (const { found } of removed)
+              if (
+                found?.object.type === type &&
+                !gone.has(found.table.toLowerCase())
+              ) {
+                drop(database, found.object);
+                views.delete(found.object.name);
+              }
           for (const object of this.#undeclared(database))
             drop(database, object);
           const stale = this.#stale(database);
-          const triggered = writable(database);
           if (rows === 'keep') {
-            const views = compiled(database);
             const rebuilt = this.#keep(database, stale);
             this.#create(database);
             verify(database, rebuilt, views);
@@ -131,14 +227,121 @@ export class SqliteDeclaration {
               }
             this.#create(database);
           }
+          // A removed table goes after the declared tables change, so a
+          // rebuilt table no longer refers to it (#7156). SQLite would delete
+          // the rows that refer to it, or fail, so a table that stays and
+          // still refers to it refuses the apply.
+          for (const table of goneTables) {
+            const referrer = database
+              .prepare(
+                `SELECT "s"."name" FROM sqlite_schema AS "s", pragma_foreign_key_list("s"."name") AS "f" WHERE "s"."type" = 'table' AND lower("f"."table") = lower(?)`,
+              )
+              .all(table.name)
+              .map(({ name }) => String(name))
+              .find((name) => !gone.has(name.toLowerCase()));
+            if (referrer !== undefined)
+              throw new Error(
+                `${referrer} references ${table.name}, which the declaration no longer names.`,
+              );
+          }
+          for (const table of dependentsFirst(database, goneTables))
+            drop(database, table);
+          // SQLite drops a table that a view reads, so a view that compiled
+          // before and does not now fails the apply.
+          if (goneTables.length > 0)
+            for (const view of views)
+              try {
+                database.prepare(`SELECT * FROM ${quote(view)} WHERE 0`);
+              } catch (error) {
+                throw new Error(
+                  `The removal of ${goneTables.map(({ name }) => name).join(', ')} breaks the view ${view}.`,
+                  { cause: error },
+                );
+              }
           for (const table of triggers(database))
             if (triggered.has(table)) write(database, table);
+          this.#record(database);
         },
         { mode: 'immediate' },
       );
     } finally {
       if (unchecked) database.exec('PRAGMA foreign_keys = ON');
     }
+  }
+
+  // The objects that the ledger says this name owns and that the declaration
+  // no longer names, each with what the database stores under its name. A
+  // trigger has a namespace of its own; tables, indexes and views share one,
+  // so a table that becomes a view under its name is stale, not removed.
+  #removed(database: DatabaseSync): Removed[] {
+    if (stored(database, LEDGER) === undefined) return [];
+    const named = (trigger: boolean) =>
+      new Set(
+        this.#objects
+          .filter(({ type }) => (type === 'trigger') === trigger)
+          .map(({ name }) => name.toLowerCase()),
+      );
+    const triggerNames = named(true);
+    const otherNames = named(false);
+    return database
+      .prepare(`SELECT kind, name FROM ${LEDGER} WHERE owner = ?`)
+      .all(this.#name)
+      .map((row) => ({ kind: String(row.kind), name: String(row.name) }))
+      .filter(
+        ({ kind: owned, name }) =>
+          !(owned === 'trigger' ? triggerNames : otherNames).has(
+            name.toLowerCase(),
+          ),
+      )
+      .map((row) => ({ ...row, found: present(database, row) }));
+  }
+
+  // Whether the ledger holds a row of this name for each declared object.
+  #claimed(database: DatabaseSync): boolean {
+    return (
+      this.#owners(database)?.every((owner) => owner === this.#name) ?? false
+    );
+  }
+
+  // The owner that the ledger holds for each declared object, in the order of
+  // the declaration, or undefined when the database has no ledger. The lookup
+  // in sqlite_schema predicts rather than tries: a read of a missing table
+  // fails only with SQLite's generic error 1.
+  #owners(database: DatabaseSync): unknown[] | undefined {
+    if (stored(database, LEDGER) === undefined) return undefined;
+    const row = database.prepare(
+      `SELECT owner FROM ${LEDGER} WHERE kind = ? AND name = ?`,
+    );
+    return this.#objects.map(
+      (object) => row.get(kind(object), object.name)?.owner,
+    );
+  }
+
+  // The ledger records the name that owns each declared object, as a kubectl
+  // ApplySet records its members (ADR 0002). It holds no checksum: drift
+  // compares the stored text with the dev database (ADR 0008). An object of a
+  // version before the ledger gets the row of the first declaration that
+  // names it.
+  #record(database: DatabaseSync): void {
+    if (stored(database, LEDGER) === undefined) database.exec(LEDGER_TABLE);
+    const declared = new Set(
+      this.#objects.map(
+        (object) => `${kind(object)} ${object.name.toLowerCase()}`,
+      ),
+    );
+    const forget = database.prepare(
+      `DELETE FROM ${LEDGER} WHERE owner = ? AND kind = ? AND name = ?`,
+    );
+    for (const { kind: owned, name } of database
+      .prepare(`SELECT kind, name FROM ${LEDGER} WHERE owner = ?`)
+      .all(this.#name))
+      if (!declared.has(`${String(owned)} ${String(name).toLowerCase()}`))
+        forget.run(this.#name, String(owned), String(name));
+    const row = database.prepare(
+      `INSERT INTO ${LEDGER} (name, kind, owner) VALUES (?, ?, ?) ON CONFLICT (kind, name) DO UPDATE SET name = excluded.name, owner = excluded.owner, applied_at = excluded.applied_at`,
+    );
+    for (const object of this.#objects)
+      row.run(object.name, kind(object), this.#name);
   }
 
   #keepNeedsForeignKeysOff(database: DatabaseSync): boolean {
@@ -540,4 +743,58 @@ function referenced(database: DatabaseSync, table: string): boolean {
       )
       .get(table) !== undefined
   );
+}
+
+// The object that the database stores for a ledger row, in the namespace of
+// its kind.
+function present(
+  database: DatabaseSync,
+  row: { readonly kind: string; readonly name: string },
+): Removed['found'] {
+  const found = database
+    .prepare(
+      `SELECT "type", "name", "sql", "tbl_name" FROM sqlite_schema WHERE lower("name") = lower(?) AND ("type" = 'trigger') = ? AND "sql" IS NOT NULL`,
+    )
+    .get(row.name, row.kind === 'trigger' ? 1 : 0);
+  return found === undefined
+    ? undefined
+    : {
+        object: {
+          type: String(found.type),
+          name: String(found.name),
+          sql: String(found.sql),
+        },
+        table: String(found.tbl_name),
+      };
+}
+
+// The tables in an order that drops a table after each other one of them that
+// refers to it.
+function dependentsFirst(
+  database: DatabaseSync,
+  tables: readonly SchemaObject[],
+): SchemaObject[] {
+  const left = [...tables];
+  const ordered: SchemaObject[] = [];
+  while (left.length > 0) {
+    const index = left.findIndex(
+      (table) =>
+        !left.some(
+          (other) =>
+            other !== table &&
+            database
+              .prepare(
+                'SELECT 1 FROM pragma_foreign_key_list(?) WHERE lower("table") = lower(?)',
+              )
+              .get(other.name, table.name) !== undefined,
+        ),
+    );
+    ordered.push(...left.splice(index === -1 ? 0 : index, 1));
+  }
+  return ordered;
+}
+
+// The order of two texts by their UTF-16 code units, the same on every host.
+function order(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
 }

@@ -54,8 +54,9 @@ export class EventDetector {
   // before the first detector opens (docs/adr/0006). The rows derive from
   // the reports, so the host applies it with rows 'replace': a stale table
   // is made again with no rows, and the host adds the reports again.
-  static readonly declaration = new SqliteDeclaration([
-    `CREATE TABLE event_report (
+  static readonly declaration = new SqliteDeclaration(
+    [
+      `CREATE TABLE event_report (
   id TEXT PRIMARY KEY,
   event INTEGER NOT NULL,
   -- Milliseconds since the Unix epoch.
@@ -70,23 +71,25 @@ export class EventDetector {
   -- Null when the caller gave no publisher.
   publisher TEXT
 ) STRICT`,
-    `CREATE INDEX event_report_event ON event_report (event)`,
-    `CREATE INDEX event_report_day ON event_report (day)`,
-    `CREATE TABLE event_clock (
+      `CREATE INDEX event_report_event ON event_report (event)`,
+      `CREATE INDEX event_report_day ON event_report (day)`,
+      `CREATE TABLE event_clock (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   -- The latest publish day that the detector got.
   current_day INTEGER NOT NULL,
   -- The id of the next new event. An event id is never used again.
   next_event INTEGER NOT NULL
 ) STRICT`,
-    `CREATE TABLE event_segment (
+      `CREATE TABLE event_segment (
   publisher TEXT NOT NULL,
   -- A hash of the segment in lower case, with one space between words.
   segment TEXT NOT NULL,
   report TEXT NOT NULL,
   PRIMARY KEY (publisher, segment, report)
 ) STRICT, WITHOUT ROWID`,
-  ]);
+    ],
+    { name: '@zukhruf/event-detection/detector' },
+  );
 
   readonly #database: DatabaseSync;
   readonly #vectors: Vectors;

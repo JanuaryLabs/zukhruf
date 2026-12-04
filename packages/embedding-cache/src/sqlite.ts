@@ -14,9 +14,12 @@ import { sqliteTableName } from './table-name.ts';
 export class SqliteEmbeddingCacheStore implements EmbeddingCacheStore {
   /** The table of a store. The host applies it before the first store opens. */
   static declaration(table: string): SqliteDeclaration {
-    return new SqliteDeclaration([
-      `CREATE TABLE ${sqliteTableName(table)} (key TEXT PRIMARY KEY, vector BLOB NOT NULL)`,
-    ]);
+    return new SqliteDeclaration(
+      [
+        `CREATE TABLE ${sqliteTableName(table)} (key TEXT PRIMARY KEY, vector BLOB NOT NULL)`,
+      ],
+      { name: `@zukhruf/embedding-cache/sqlite:${table.toLowerCase()}` },
+    );
   }
 
   readonly #database: DatabaseSync;

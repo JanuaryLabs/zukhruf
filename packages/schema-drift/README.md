@@ -56,7 +56,7 @@ A warehouse that an older elt made with `CREATE TABLE IF NOT EXISTS` has the tab
 ## Declare the objects of a package
 
 - `new <Engine>Declaration(statements, options)` takes one CREATE statement for each declared object, in the order to make them. List a schema before its objects, and a table before the tables and views that refer to it.
-- On Postgres and SQL Server, `name` is required: `'<npm package>/<declaration>'`, such as `'@zukhruf/checkpoint/postgres'`. The package gives it, never the host, so it is the same on every host and every deploy. It owns each object of the declaration in the ledger; see [Own the objects](#own-the-objects). A factory whose declarations can share one ledger folds its parameter in: `` `@zukhruf/embedding-cache/sqlserver:${table}` ``. A JavaScript caller that gives no name, an empty one or one longer than 400 characters gets `TypeError`. SQLite gets `name` with its ledger (#7069 S3).
+- `name` is required on every engine: `'<npm package>/<declaration>'`, such as `'@zukhruf/checkpoint/postgres'`. The package gives it, never the host, so it is the same on every host and every deploy. It owns each object of the declaration in the ledger; see [Own the objects](#own-the-objects). A factory whose declarations can share one ledger folds its parameter in: `` `@zukhruf/embedding-cache/sqlserver:${table}` ``. A JavaScript caller that gives no name, an empty one or one longer than 400 characters gets `TypeError`.
 - `rows` is `'replace'` or `'keep'`, an option of `apply`. It tells `apply` what to do with the rows of a stale table. The host gives it, because the host knows whether its rows can be made again; `drift` and `check` do not use it. It has no default, so no caller loses rows because it forgot an option.
 - On Postgres and SQL Server, the constructor reads the kind and the qualified name of each statement from its head, and refuses a statement that it cannot read ([ADR 0011](./docs/adr/0011-the-constructor-reads-the-kind-and-the-qualified-name-of-each-statement-from-its-head-and-refuses-one-it-cannot-read.md)). Each name carries its schema: `_warehouse.extraction_coverage`, not `extraction_coverage`. An index takes the schema of its table.
 - The constructor refuses `IF NOT EXISTS`, as [sqlite-drift ADR 0004](./docs/adr/0004-a-statement-owns-the-objects-its-create-makes.md) does: it hides a stale object behind its name.
@@ -64,7 +64,7 @@ A warehouse that an older elt made with `CREATE TABLE IF NOT EXISTS` has the tab
 - On Postgres and SQL Server, the constructor refuses two functions or two procedures of one qualified name. The package does not declare overloads.
 - On Postgres and SQL Server, an element can declare a DML trigger on a table or a view that an earlier statement makes. See [Declare a trigger](#declare-a-trigger).
 - On Postgres, an element can also be `COMMENT ON <kind> <name> IS '<text>'`, which describes an object that an earlier statement makes. See [Describe the objects](#describe-the-objects) ([ADR 0017](./docs/adr/0017-a-postgres-declaration-describes-its-objects-with-comment-statements-each-with-a-ledger-row-of-its-own.md)).
-- The SQLite constructor keeps the `devDatabase` option of sqlite-drift: it opens the empty database in memory where the statements run once. `rows` moved from the constructor of sqlite-drift to `apply(database, { rows })` ([ADR 0007](./docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md), [ADR 0008](./docs/adr/0008-the-sqlite-path-keeps-the-design-of-sqlite-drift-and-adds-check-and-a-report-of-each-object.md)).
+- The SQLite constructor keeps the `devDatabase` option of sqlite-drift, beside `name`: it opens the empty database in memory where the statements run once. `rows` moved from the constructor of sqlite-drift to `apply(database, { rows })` ([ADR 0007](./docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md), [ADR 0008](./docs/adr/0008-the-sqlite-path-keeps-the-design-of-sqlite-drift-and-adds-check-and-a-report-of-each-object.md)).
 
 ### Declare a trigger
 
@@ -83,18 +83,23 @@ A declaration of Postgres or SQL Server declares a DML trigger with its `CREATE 
 
 ## Find the drift
 
-`drift(database)` on SQLite and `await drift(session)` on Postgres and SQL Server give a report: the drift of the whole declaration, and each object that does not fit.
+`drift(database)` on SQLite and `await drift(session)` on Postgres and SQL Server give a report: the drift of the whole declaration, each object that does not fit, and each leftover.
 
 ```ts
 const report = await warehouse.drift(session);
 // { drift: 'stale',
 //   objects: [
 //     { name: '_warehouse.extraction_coverage', kind: 'table', drift: 'stale' },
-//     { name: '_warehouse.extraction_coverage_target', kind: 'index', drift: 'missing' } ] }
+//     { name: '_warehouse.extraction_coverage_target', kind: 'index', drift: 'missing' } ],
+//   leftovers: [] }
 ```
 
 - `drift` is `missing` when the database stores none of the objects, `fits` when it stores each one as declared, and `stale` for all other cases.
 - `objects` lists each declared object that is missing or stale, in the order of the declaration. It is empty when the drift is `fits`.
+- `leftovers` lists each object that the ledger says the `name` owns, that the declaration no longer names, and that the database still stores: `{ name, kind }`, by kind, then name (#7155). The next `apply` drops each one, or refuses a table with rows under `rows: 'keep'` ([Own the objects](#own-the-objects)). `terraform plan` lists "to destroy" apart from "to change" the same way.
+- A leftover does not change `drift`, which is about the declared objects only. `check` does not throw for a leftover, and `SchemaDriftError` never carries one: a leftover breaks no query of the package, and `check` runs in processes that never apply ([ADR 0007](./docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md)).
+- An index or a trigger on a declared table that no ledger row of the `name` owns is not a leftover, though `apply` drops it ([Apply a declaration](#apply-a-declaration)). An object whose ledger row stays but that the database no longer stores is not a leftover either: `apply` only deletes its row. A schema and a Postgres object comment are never leftovers.
+- On Postgres and SQL Server, `drift` reads the leftovers in its one query. A ledger that a version before the `owner` column wrote gives no leftovers.
 - `drift` only reads. It takes no lock and needs no write permission.
 
 **SQLite** compares the text that SQLite stores in `sqlite_schema` with the text of the declaration, made once in the dev database ([sqlite-drift ADR 0001](./docs/adr/0001-compare-the-text-that-sqlite-stores.md)). A hand edit of an object is drift.
@@ -115,7 +120,7 @@ const report = await warehouse.drift(session);
 
 ## Check a database when the package opens
 
-`check(database)` on SQLite and `await check(session)` on Postgres and SQL Server run `drift`. On Postgres and SQL Server, `drift` and `check` need only the `query` of the session; `apply` also needs its `transaction`. When the drift is not `fits`, they throw `SchemaDriftError`, which names each missing or stale object. The next step is to apply the declaration.
+`check(database)` on SQLite and `await check(session)` on Postgres and SQL Server run `drift`. On Postgres and SQL Server, `drift` and `check` need only the `query` of the session; `apply` also needs its `transaction`. When the drift is not `fits`, they throw `SchemaDriftError`, which names each missing or stale object. The next step is to apply the declaration. A leftover does not make them throw.
 
 ```
 SchemaDriftError: The database does not store the declaration as declared:
@@ -128,23 +133,24 @@ A package calls `check` in its constructor or its `open`, and gives it the signa
 
 ## Apply a declaration
 
-`apply` makes the database store each object of the declaration as declared. It drops each index on a declared table that the declaration does not name, with each `rows` option, as sqlpackage (`DropIndexesNotInSource`), Atlas and Prisma drop them. It drops each trigger that the declaration does not declare on a declared table, and on Postgres and SQL Server on a declared view too, as sqlpackage's `DropDmlTriggersNotInSource` does. A Postgres internal trigger (of a foreign key or a deferrable constraint) and the copy of a trigger on a partition stay, and so do a SQL Server trigger that SQL Server ships (`is_ms_shipped`) and a database or server DDL trigger. An index that the `CREATE TABLE` makes (a primary key, a unique constraint, an `INDEX` that a SQL Server `CREATE TABLE` names) is the table's own and stays. To keep an index or a trigger of its own on a declared table, a host declares it in a declaration that composes the package's ([ADR 0002](./docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md)); on Postgres and SQL Server, an index whose ledger row another declaration owns stays too. On Postgres and SQL Server, `apply` also drops each object that its declaration's `name` owns and no longer names ([Own the objects](#own-the-objects)). An object that no ledger row of the declaration owns stays: on a table that the declaration does not name, and a view or a table that the declaration does not name. `apply` does nothing more when the drift is `fits` and nothing is left to drop. `drift` and `check` do not report the objects that `apply` drops.
+`apply` makes the database store each object of the declaration as declared. It drops each index on a declared table that the declaration does not name, with each `rows` option, as sqlpackage (`DropIndexesNotInSource`), Atlas and Prisma drop them. It drops each trigger that the declaration does not declare on a declared table, and on Postgres and SQL Server on a declared view too, as sqlpackage's `DropDmlTriggersNotInSource` does. A Postgres internal trigger (of a foreign key or a deferrable constraint) and the copy of a trigger on a partition stay, and so do a SQL Server trigger that SQL Server ships (`is_ms_shipped`) and a database or server DDL trigger. An index that the `CREATE TABLE` makes (a primary key, a unique constraint, an `INDEX` that a SQL Server `CREATE TABLE` names) is the table's own and stays. To keep an index or a trigger of its own on a declared table, a host declares it in a declaration that composes the package's ([ADR 0002](./docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md)); on Postgres and SQL Server, an index whose ledger row another declaration owns stays too. `apply` also drops each object that its declaration's `name` owns and no longer names ([Own the objects](#own-the-objects)). An object that no ledger row of the declaration owns stays: on a table that the declaration does not name, and a view or a table that the declaration does not name. `apply` does nothing more when the drift is `fits` and nothing is left to drop. `drift` lists the objects that the `name` owns and that `apply` would drop as `leftovers`, but not an index or a trigger that no ledger row of the `name` owns.
 
-**SQLite** keeps the `apply` of sqlite-drift: with `rows: 'replace'`, one stale object replaces the whole declaration; with `rows: 'keep'`, each stale table is rebuilt from its declared text ([sqlite-drift ADR 0002](./docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md), [ADR 0003](./docs/adr/0003-keep-rows-rebuilds-a-table-and-keeps-its-references.md)).
+**SQLite** keeps the `apply` of sqlite-drift: with `rows: 'replace'`, one stale object replaces the whole declaration; with `rows: 'keep'`, each stale table is rebuilt from its declared text ([sqlite-drift ADR 0002](./docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md), [ADR 0003](./docs/adr/0003-keep-rows-rebuilds-a-table-and-keeps-its-references.md)). It also keeps a ledger of the owners. See [Apply on SQLite](#apply-on-sqlite).
 
 **Postgres and SQL Server** work only on the stale and the missing objects, in the order of the declaration ([ADR 0012](./docs/adr/0012-keep-rows-rebuilds-a-stale-table-and-replace-drops-and-makes-each-stale-object.md)):
 
 1. `apply` opens one transaction on the session. On SQL Server it runs `SET XACT_ABORT ON` and `BEGIN TRANSACTION`.
 2. It takes the lock of the package, which the transaction owns, and reads the ledger again inside the lock ([ADR 0014](./docs/adr/0014-apply-takes-a-lock-that-its-transaction-owns-and-reads-the-ledger-again-inside-it.md)).
 3. It adds the `owner` column to a ledger that a version before it wrote, and refuses, before any change, a declared object other than a schema whose ledger row another `name` owns.
-4. In one statement, it deletes the ledger rows that its `name` owns and the declaration no longer names, and sets its `name` on each row of a declared object that has no owner. It drops the object of each deleted row. With `rows: 'keep'`, a table with rows makes it refuse first.
+4. In one statement, it deletes the ledger rows that its `name` owns and the declaration no longer names, and sets its `name` on each row of a declared object that has no owner. With `rows: 'keep'`, a removed table with rows makes it refuse first. It drops each removed trigger, view and index, and on Postgres each removed comment. A removed table whose name a declared object takes drops here too.
 5. It drops each index on a declared table and each trigger on a declared table or view that the declaration does not name and that no other `name` owns.
 6. It makes the ledger table when it is missing, after the declared schemas.
 7. It makes each missing object from its statement.
 8. It replaces each stale view, function, procedure, index and trigger: it drops the object and makes it from its statement. These objects keep no rows. The views that read a stale view or call a stale function are dropped first and made again after ([ADR 0018](./docs/adr/0018-a-stale-function-is-replaced-with-the-views-that-call-it.md)). A declared trigger that `apply` drops with its table, its view or the function that it executes is made again from its statement at its own place in the declaration, after what it needs.
 9. It replaces or rebuilds each stale table, as `rows` says (see below), and each stale sequence.
 10. On Postgres, it runs the `COMMENT` statement of each missing or stale object comment, and of each comment whose object it made.
-11. It writes the ledger row of each object and each object comment that it made, with the checksum of its statement and its `name` as the owner. The rows commit with the objects, or neither does.
+11. It drops each other removed table, then the removed functions, procedures and sequences, also when nothing drifted. A declared table that no longer refers to a removed table was rebuilt or replaced first, so its old foreign key does not block the drop (#7156). On SQL Server, step 12 comes before this step.
+12. It writes the ledger row of each object and each object comment that it made, with the checksum of its statement and its `name` as the owner. The rows commit with the objects, or neither does.
 
 A stale schema does not occur: a declared schema has only its name, so it is missing or it fits. `apply` never drops a schema, because a drop takes each object in it.
 
@@ -182,15 +188,19 @@ A stale sequence keeps its last value: `apply` reads it, makes the sequence from
 
 ### Own the objects
 
-On Postgres and SQL Server, the `name` of a declaration owns each of its objects in the ledger, as a Helm release owns the objects of its chart and a kubectl ApplySet its members ([ADR 0002](./docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md)):
+On every engine, the `name` of a declaration owns each of its objects in the ledger, as a Helm release owns the objects of its chart and a kubectl ApplySet its members ([ADR 0002](./docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md)):
 
 - `apply` refuses, before any change, a declaration that names an object whose ledger row another `name` owns: `An object of the declaration belongs to another declaration: public.runs (table) belongs to '@zukhruf/runs/postgres'.` Helm refuses an object of another release the same way.
-- A schema holds the objects of several declarations, as a namespace holds several Helm releases, so `apply` takes a schema whose row another `name` owns. The row keeps the `name` whose `apply` made the schema.
-- `apply` drops each object whose ledger row its `name` owns and that the declaration no longer names, in the same transaction and lock, and deletes the row: a trigger, then the views, the indexes, the tables, the functions and procedures, and the sequences. On Postgres, a comment whose object stays gets `COMMENT … IS NULL`. A schema stays: `apply` deletes its row only, because a drop takes each object in it.
-- With `rows: 'keep'`, `apply` locks and counts each table that it would drop. An empty one drops. One with rows makes `apply` throw `SchemaDriftError` before any change: `objects` holds `{ name, kind: 'table', drift: 'removed', rows }` for each, and the message ends with `Move the rows, or apply with rows: 'replace'.` With `rows: 'replace'`, the table drops with its rows.
-- A declared view that reads a dropped object goes first, and `apply` makes it from its statement: on Postgres any view, on SQL Server a schema-bound one. On SQL Server, a view that is not schema-bound gets `sp_refreshview` at the end. Any other object that depends on a dropped one (a view of the host, a foreign key of a declared table) makes `apply` fail with the error of the database, and the transaction rolls back.
+- On Postgres and SQL Server, a schema holds the objects of several declarations, as a namespace holds several Helm releases, so `apply` takes a schema whose row another `name` owns. The row keeps the `name` whose `apply` made the schema. SQLite has no schema statement: the database file holds the ledger.
+- `apply` drops each object whose ledger row its `name` owns and that the declaration no longer names, in the same transaction and lock, and deletes the row. `drift` lists each such object that the database still stores as a leftover ([Find the drift](#find-the-drift)).
+- On Postgres and SQL Server, the triggers, the views and the indexes go before the declared objects change. On Postgres, a comment whose object stays gets `COMMENT … IS NULL`. The tables go after the declared tables are rebuilt or made, then the functions and procedures, and the sequences (#7156). A removed table whose name a declared object takes goes first. A schema stays: `apply` deletes its row only, because a drop takes each object in it. For the order on SQLite, see [Apply on SQLite](#apply-on-sqlite).
+- A declared table that drops its foreign key to a removed table does not block the drop: the rebuild or the replace takes the old foreign key away first, as a schema compare drops a foreign key before the table it references (Redgate SQL Compare). Before #7156, Postgres failed with `2BP01` and SQL Server with `3726`, and the transaction rolled back.
+- With `rows: 'keep'`, `apply` counts each table that it would drop, before any change; on Postgres and SQL Server, it locks the table first. An empty one drops. One with rows makes `apply` throw `SchemaDriftError` before any change: `objects` holds `{ name, kind: 'table', drift: 'removed', rows }` for each, and the message ends with `Move the rows, or apply with rows: 'replace'.` With `rows: 'replace'`, the table drops with its rows.
+- On Postgres and SQL Server, a declared view that reads a dropped object goes first, and `apply` makes it from its statement: on Postgres any view, on SQL Server a schema-bound one. On SQL Server, a view that is not schema-bound gets `sp_refreshview` at the end. Any other object that depends on a dropped one (a view of the host, a foreign key of a declared table) makes `apply` fail with the error of the database, and the transaction rolls back.
+- On SQLite, a table that stays and still refers to a removed table makes `apply` throw `<table> references <removed>, which the declaration no longer names.` SQLite would otherwise delete the rows that refer to it, under `ON DELETE CASCADE`, or fail. SQLite drops a table that a view or a trigger reads, so a view that compiled before the drop and does not compile after it makes `apply` throw `The removal of <tables> breaks the view <view>.`, and a table whose trigger writes compiled before and do not compile after makes it throw the error of SQLite. Nothing changes.
 - An object that no ledger row of the `name` owns is never dropped this way.
-- A ledger row that a version before the owner wrote has none. The first `apply` of a declaration that names its object claims it, also when nothing drifted. A row that no declaration names stays without an owner, and its object stays.
+- On Postgres and SQL Server, a ledger row that a version before the owner wrote has none. The first `apply` of a declaration that names its object claims it, also when nothing drifted. A row that no declaration names stays without an owner, and its object stays.
+- On SQLite, the first `apply` makes the ledger and writes a row for each declared object, also when nothing drifted. Thus it claims the objects that a version before the ledger made. An object of such a version that no declaration names gets no row, so `apply` never drops it. Drop it with your own SQL.
 - A renamed `name` is a new owner: `apply` refuses the objects of the old one.
 
 ## Describe the objects
@@ -243,7 +253,7 @@ export const warehouse = new PostgresDeclaration(
 ```
 
 - The host applies `warehouse` once. The checkpoint store's own `check` then passes, because each of its statements has its ledger row in the same ledger schema.
-- On Postgres and SQL Server, the composed objects belong to `warehouse`'s `name`, as the objects of a subchart belong to the Helm release of its parent chart. An `apply` of the checkpoint store's own declaration then refuses them, and a `warehouse` that stops composing them drops them.
+- The composed objects belong to `warehouse`'s `name`, as the objects of a subchart belong to the Helm release of its parent chart. An `apply` of the checkpoint store's own declaration then refuses them, and a `warehouse` that stops composing them drops them.
 - Two declarations of one package that replace each other in one ledger (a variant with triggers, say) share one `name`, so an `apply` of either drops what the other added.
 - `statements` is a frozen copy. A change to the array that the package gave does not change the declaration.
 - The constructor refuses two statements of one object, as for any declaration: `A declaration names each object once: …`. On SQLite, the error of SQLite: `table … already exists`.
@@ -332,13 +342,14 @@ Output:
       kind: 'index',
       drift: 'missing'
     }
-  ]
+  ],
+  leftovers: []
 }
 SchemaDriftError: The database does not store the declaration as declared:
   _warehouse.extraction_coverage (table) is stale.
   _warehouse.extraction_coverage_target (index) is missing.
 Apply the declaration.
-{ drift: 'fits', objects: [] }
+{ drift: 'fits', objects: [], leftovers: [] }
 [ { stream: 'orders', target_schema: 'raw', reloading: false } ]
 ```
 
@@ -441,13 +452,14 @@ Output:
       kind: 'index',
       drift: 'missing'
     }
-  ]
+  ],
+  leftovers: []
 }
 SchemaDriftError: The database does not store the declaration as declared:
   _warehouse.extraction_coverage (table) is stale.
   _warehouse.extraction_coverage.extraction_coverage_target (index) is missing.
 Apply the declaration.
-{ drift: 'fits', objects: [] }
+{ drift: 'fits', objects: [], leftovers: [] }
 [ { stream: 'orders', target_schema: 'raw', reloading: false } ]
 ```
 
@@ -484,10 +496,13 @@ using database = open(join(scratch.path, 'app.sqlite'));
 database.exec(`CREATE TABLE failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL);
   INSERT INTO failures VALUES ('/data/notes', 'denied')`);
 
-const failures = new SqliteDeclaration([
-  'CREATE TABLE failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL, failed_at TEXT NOT NULL)',
-  'CREATE INDEX failures_at ON failures (failed_at)',
-]);
+const failures = new SqliteDeclaration(
+  [
+    'CREATE TABLE failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL, failed_at TEXT NOT NULL)',
+    'CREATE INDEX failures_at ON failures (failed_at)',
+  ],
+  { name: '@acme/scanner/failures' },
+);
 console.log(failures.drift(database));
 try {
   failures.check(database);
@@ -507,19 +522,20 @@ Output:
   objects: [
     { name: 'failures', kind: 'table', drift: 'stale' },
     { name: 'failures_at', kind: 'index', drift: 'missing' }
-  ]
+  ],
+  leftovers: []
 }
 SchemaDriftError: The database does not store the declaration as declared:
   failures (table) is stale.
   failures_at (index) is missing.
 Apply the declaration.
-{ drift: 'fits', objects: [] }
+{ drift: 'fits', objects: [], leftovers: [] }
 [Object: null prototype] { rows: 0 }
 ```
 
 ### A SQLite declaration compares the text that SQLite stores
 
-- `new SqliteDeclaration(statements, { devDatabase })` makes the objects once in the dev database, and keeps the text that SQLite stores for each one. [ADR 0001](./docs/adr/0001-compare-the-text-that-sqlite-stores.md) tells why.
+- `new SqliteDeclaration(statements, { name, devDatabase })` makes the objects once in the dev database, and keeps the text that SQLite stores for each one. [ADR 0001](./docs/adr/0001-compare-the-text-that-sqlite-stores.md) tells why.
 - The dev database is an empty database in memory. `devDatabase` is an optional function that opens it. When there is no `devDatabase`, the package opens `open(':memory:')` of `@zukhruf/sqlite-open`. See [Extensions and functions](#extensions-and-functions).
 - A statement can also add owned objects to `sqlite_schema`: the shadow tables of a virtual table, `sqlite_sequence` for `AUTOINCREMENT`, and the index of a `UNIQUE` column. SQLite makes and drops an owned object with its declared object. `drift`, `check` and `apply` examine only the declared objects. [ADR 0004](./docs/adr/0004-a-statement-owns-the-objects-its-create-makes.md) tells why.
 - The kind of an object is the `type` of `sqlite_schema` (`table`, `index`, `view`, `trigger`), and `virtual table` for a `CREATE VIRTUAL TABLE`.
@@ -530,12 +546,23 @@ Apply the declaration.
 
 ### Apply on SQLite
 
-- `apply(database, { rows })` drops each index and trigger on a declared table that the declaration does not name, with each `rows` option. An index of a `PRIMARY KEY` or a `UNIQUE` (`sqlite_autoindex_*`, origin `pk` or `u` in `pragma_index_list`) is the table's own and stays. Then it does nothing more when the drift is `fits`.
+- `apply(database, { rows })` drops each index and trigger on a declared table that the declaration does not name, with each `rows` option. An index of a `PRIMARY KEY` or a `UNIQUE` (`sqlite_autoindex_*`, origin `pk` or `u` in `pragma_index_list`) is the table's own and stays.
+- `apply` does nothing when the drift is `fits`, no such index or trigger is left, and the ledger holds a row of the `name` for each declared object and none for an object that the declaration no longer names. Then it writes nothing.
 - When no stored object is stale, `apply` makes each missing object, and the other objects keep their rows.
 - With `rows: 'replace'`, when one stored object is stale, `apply` replaces every object of the declaration, and their rows are gone. [ADR 0002](./docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md) tells why.
 - With `rows: 'keep'`, `apply` rebuilds each stale table and keeps its rows. See [Keep the rows on SQLite](#keep-the-rows-on-sqlite).
-- `apply` does not drop a table or a view that the declaration does not name, nor an index or a trigger on such a table.
+- `apply` does not drop a table or a view that the declaration does not name, nor an index or a trigger on such a table, unless a ledger row of its `name` owns it.
 - A trigger can read a table that is not its own table. SQLite does not examine the body of a trigger at `CREATE`, so a change to one table can break a trigger on another table. Before the change, `apply` records which tables with triggers compile a `DELETE`, an `INSERT` and an `UPDATE`. It finds these tables in `sqlite_schema`, also the tables that the declaration does not name. After the change, it compiles these statements again, and runs no row. When a table compiled them before and does not compile them now, `apply` fails with the error of SQLite. This check is the same with `rows: 'replace'` and `rows: 'keep'`. A trigger that did not compile before does not make `apply` fail.
+- In its transaction, `apply` works in this order:
+  1. It refuses, before any change, a declared object whose ledger row another `name` owns.
+  2. With `rows: 'keep'`, it counts the rows of each removed table, also a virtual table. A table with rows makes it throw `SchemaDriftError` with the drift `removed`, before any change.
+  3. It drops each removed trigger, view and index. One on a removed table goes with its table.
+  4. It drops each index and trigger on a declared table that the declaration does not name.
+  5. It makes, replaces or rebuilds the declared objects, as `rows` says.
+  6. It drops each removed table, the tables that refer to another removed table first. A table that stays and still refers to one makes it throw. A view that compiled before and does not compile now makes it throw.
+  7. It compiles the writes of each table with triggers, as above.
+  8. It makes the ledger when it is missing, deletes the rows of the removed objects and of each object whose kind changed, and writes a row of its `name` for each declared object (`INSERT … ON CONFLICT`).
+- A trigger has a namespace of its own. Tables, indexes and views share one. Thus a table that becomes a view or a virtual table under its name is stale, not removed, and its ledger row takes the new kind.
 - In a transaction of the caller, `apply` works in a savepoint, and a rollback of the caller removes its changes. With no transaction, `apply` writes in its own `BEGIN IMMEDIATE` transaction. [`@zukhruf/sqlite-transaction`](../sqlite/transaction) does this work, so when SQLite ends the transaction itself, `apply` throws the original error.
 
 ### Keep the rows on SQLite
@@ -568,9 +595,12 @@ database.exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
   INSERT INTO runs VALUES (1, 'nightly');
   INSERT INTO cases VALUES (1)`);
 
-const runs = new SqliteDeclaration([
-  "CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'done')",
-]);
+const runs = new SqliteDeclaration(
+  [
+    "CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'done')",
+  ],
+  { name: '@acme/evals/runs' },
+);
 console.log(runs.drift(database).drift);
 runs.apply(database, { rows: 'keep' });
 console.log(runs.drift(database).drift);
@@ -622,7 +652,10 @@ using database = openWithVectors(join(scratch.path, 'app.sqlite'));
 
 const vectors = new SqliteDeclaration(
   ['CREATE VIRTUAL TABLE vectors USING vec0(embedding float[4])'],
-  { devDatabase: () => openWithVectors(':memory:') },
+  {
+    name: '@acme/search/vectors',
+    devDatabase: () => openWithVectors(':memory:'),
+  },
 );
 console.log(vectors.drift(database).drift);
 vectors.apply(database, { rows: 'replace' });
@@ -651,35 +684,37 @@ fits
 | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `new SqliteDeclaration`                                       | Runs each statement once in the dev database, and keeps the text that SQLite stores for each declared object.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `new PostgresDeclaration`, `new SqlServerDeclaration`         | Reads the kind and the qualified name of each statement from its head, and computes its checksum. Opens no connection.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| SQLite `drift`, `check`                                       | Reads `sqlite_schema` of the target.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| Postgres `drift`, `check`                                     | One `SELECT` that joins the declared names and checksums (as parameters) to the catalog (`pg_class`, `pg_proc`, `pg_namespace`, `pg_attribute`, `pg_description`, `pg_trigger`) and to the ledger, whatever the number of declared objects. When the ledger table does not exist (`42P01`), one `SELECT` of the catalog more.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| SQL Server `drift`, `check`                                   | One `SELECT` that joins the declared names and checksums to `sys.objects`, `sys.indexes`, `sys.triggers`, `sys.schemas`, `sys.sequences` and the ledger, whatever the number of declared objects. When the ledger table does not exist (error 208), one `SELECT` of the catalog more.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| SQLite `apply`                                                | A savepoint in the caller's transaction, or its own `BEGIN IMMEDIATE`. The steps of sqlite-drift.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| SQLite `drift`, `check`                                       | Reads `sqlite_schema` of the target. When the ledger exists, also reads the ledger rows of the `name`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Postgres `drift`, `check`                                     | One `SELECT` that joins the declared names and checksums (as parameters) to the catalog (`pg_class`, `pg_proc`, `pg_namespace`, `pg_attribute`, `pg_description`, `pg_trigger`) and to the ledger, whatever the number of declared objects. The same `SELECT` lists the leftovers. When the ledger table does not exist (`42P01`), one `SELECT` of the catalog more. When the ledger has no `owner` column (`42703`), one `SELECT` with the ledger more, and no leftovers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| SQL Server `drift`, `check`                                   | One `SELECT` that joins the declared names and checksums to `sys.objects`, `sys.indexes`, `sys.triggers`, `sys.schemas`, `sys.sequences` and the ledger, whatever the number of declared objects. The same `SELECT` lists the leftovers. When the ledger table does not exist (error 208), one `SELECT` of the catalog more. When the ledger has no `owner` column (error 207), one `SELECT` with the ledger more, and no leftovers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| SQLite `apply`                                                | The reads of `drift`, and of the indexes and triggers to drop, outside a transaction; nothing more when they show nothing to do. Else a savepoint in the caller's transaction, or its own `BEGIN IMMEDIATE`: the ledger rows of the declared objects, `count(*)` of each removed table with `rows: 'keep'`, the steps of sqlite-drift, the `DROP` of each removed object, `CREATE TABLE zukhruf_schema_drift` when it is missing, and the ledger `DELETE` and `INSERT … ON CONFLICT`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Postgres `apply`                                              | `session.transaction`: `pg_advisory_xact_lock(<constant of the package>)`; `to_regclass` of the ledger and its `owner` column in `pg_attribute` (`ALTER TABLE … ADD COLUMN owner` when it lacks one); the `SELECT` of `drift`, with the owner of each ledger row; one statement that deletes the ledger rows that the declaration owns and no longer names, with their objects in the catalog, and sets `owner` on the rows of its objects that have none; one `SELECT` of the indexes and the triggers on the declared tables and views that no declaration names. On a database that fits, these five queries are all, whatever the number of declared objects. Then `LOCK TABLE` and `count(*)` of each table to drop with `rows: 'keep'`, the catalog reads of what depends on each object that drifted or goes, and `CREATE`, `COMMENT ON`, `DROP`, `ALTER … RENAME`, `INSERT … OVERRIDING SYSTEM VALUE SELECT`, `setval` and the ledger `INSERT … ON CONFLICT`.      |
 | SQL Server `apply`                                            | `session.transaction` with `SET XACT_ABORT ON`: `sp_getapplock N'@zukhruf/schema-drift', 'Exclusive', @LockOwner = 'Transaction'` with `OBJECT_ID` and `COL_LENGTH` of the ledger in its batch (`ALTER TABLE … ADD owner` when it lacks one); the `SELECT` of `drift`, with the owner of each ledger row; one batch that deletes the ledger rows that the declaration owns and no longer names, with their objects in the catalog, and sets `owner` on the rows of its objects that have none; one `SELECT` of the indexes and the triggers on the declared tables and views that no declaration names. On a database that fits, these four queries are all, whatever the number of declared objects. Then `COUNT_BIG(*) … WITH (TABLOCKX, HOLDLOCK)` of each table to drop with `rows: 'keep'`, the catalog reads of what depends on each object that drifted or goes, and `CREATE`, `DROP`, `sp_rename`, `SET IDENTITY_INSERT`, `sp_refreshview` and the ledger `MERGE`. |
 | `signal` of Postgres and SQL Server `drift`, `check`, `apply` | Goes to each `session.query` as its third argument, so the host's driver stops the query. `apply` with an aborted signal rejects with its reason before `session.transaction`. A signal that aborts during `apply` rejects the next query, and the transaction rolls back.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 ## The ledger
 
-On Postgres and SQL Server, `apply` keeps one row for each declared object and each object comment that it made, in the table `zukhruf_schema_drift` ([ADR 0009](./docs/adr/0009-postgres-and-sql-server-compare-a-checksum-of-each-declared-statement-with-a-ledger-row-and-need-no-dev-database.md)).
+On Postgres and SQL Server, `apply` keeps one row for each declared object and each object comment that it made, in the table `zukhruf_schema_drift` ([ADR 0009](./docs/adr/0009-postgres-and-sql-server-compare-a-checksum-of-each-declared-statement-with-a-ledger-row-and-need-no-dev-database.md)). On SQLite, `apply` keeps one row for each declared object, in a table of the same name in `main` ([ADR 0008](./docs/adr/0008-the-sqlite-path-keeps-the-design-of-sqlite-drift-and-adds-check-and-a-report-of-each-object.md)).
 
-| Column       | Postgres      | SQL Server      | Holds                                                                                                                                                  |
-| ------------ | ------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `name`       | `text`        | `nvarchar(400)` | The qualified name of the object. Of a comment: the kind and the qualified name of its target, `column app.runs.name`.                                 |
-| `kind`       | `text`        | `nvarchar(20)`  | `table`, `index`, `view`, `comment`, and the other kinds.                                                                                              |
-| `checksum`   | `text`        | `char(64)`      | The SHA-256 of the tokens, in hex.                                                                                                                     |
-| `applied_at` | `timestamptz` | `datetime2`     | When `apply` wrote the row.                                                                                                                            |
-| `owner`      | `text`        | `nvarchar(400)` | The `name` of the declaration that owns the object. None on a row that a version before it wrote, until a declaration that names the object claims it. |
+| Column       | Postgres      | SQL Server      | SQLite                  | Holds                                                                                                                                                                              |
+| ------------ | ------------- | --------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`       | `text`        | `nvarchar(400)` | `TEXT COLLATE NOCASE`   | The qualified name of the object. Of a comment: the kind and the qualified name of its target, `column app.runs.name`.                                                             |
+| `kind`       | `text`        | `nvarchar(20)`  | `TEXT`                  | `table`, `index`, `view`, `comment`, and the other kinds.                                                                                                                          |
+| `checksum`   | `text`        | `char(64)`      | None                    | The SHA-256 of the tokens, in hex.                                                                                                                                                 |
+| `applied_at` | `timestamptz` | `datetime2`     | `TEXT`, ISO 8601 in UTC | When `apply` wrote the row.                                                                                                                                                        |
+| `owner`      | `text`        | `nvarchar(400)` | `TEXT NOT NULL`         | The `name` of the declaration that owns the object. On Postgres and SQL Server, none on a row that a version before it wrote, until a declaration that names the object claims it. |
 
 The key is `(kind, name)`. The table lives in the schema that `ledgerSchema` names: `public` on Postgres and `dbo` on SQL Server when there is no `ledgerSchema`. The package that exports the declaration names the schema, usually the schema of its own objects, so the host needs no grant on `public`. Two declarations can share one ledger table, because each row has the qualified name of its object and the `name` of its owner. `apply` adds the `owner` column to a ledger that an older version made, inside its lock.
+
+The SQLite ledger records only who owns each object. It has no checksum: `drift` still compares the stored text with the dev database, so a hand edit is still drift. kubectl's ApplySet records only the members of a set, and the live objects stay the truth. The table is `STRICT` and `WITHOUT ROWID`, and its key is `(kind, name)`: a trigger can have the name of a table, and `NOCASE` matches SQLite's rule that names differ only beyond ASCII case. Each `apply` writes the row of each declared object, not only of the objects that it made. `drift` and `check` read the ledger and never write it, so they work on a database opened read-only, also one with no ledger.
 
 ## Errors
 
 | Error                                                                                        | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SchemaDriftError`                                                                           | `check` found an object that is missing or stale. `objects` lists each one with its name, kind and drift. Apply the declaration ([ADR 0016](./docs/adr/0016-the-package-owns-one-error-class-schemadrifterror-and-every-other-error-is-the-error-of-the-database.md)). Or `apply` with `rows: 'keep'` found a table with rows that the declaration no longer names: `{ name, kind: 'table', drift: 'removed', rows }`. Move the rows, or apply with `rows: 'replace'`. Nothing changes. |
-| `A declaration needs a name of 1 to 400 characters: …` (`TypeError`)                         | A JavaScript caller gave a Postgres or SQL Server constructor no `name`, an empty one or a longer one. TypeScript refuses a missing one.                                                                                                                                                                                                                                                                                                                                                |
-| `An object of the declaration belongs to another declaration: …`                             | Postgres or SQL Server `apply` found a declared object whose ledger row another `name` owns. Nothing changes.                                                                                                                                                                                                                                                                                                                                                                           |
+| `A declaration needs a name of 1 to 400 characters: …` (`TypeError`)                         | A JavaScript caller gave a constructor no `name`, an empty one or a longer one. TypeScript refuses a missing one.                                                                                                                                                                                                                                                                                                                                                                       |
+| `An object of the declaration belongs to another declaration: …`                             | `apply` found a declared object whose ledger row another `name` owns. Nothing changes.                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `A statement of a declaration must start with CREATE …`                                      | The Postgres or SQL Server constructor cannot read the kind and the name from the head of a statement.                                                                                                                                                                                                                                                                                                                                                                                  |
 | `A declared object needs a schema in its name: …`                                            | The Postgres or SQL Server constructor found a name with no schema.                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `A declaration does not use IF NOT EXISTS: …`                                                | A constructor found `IF NOT EXISTS`. On SQL Server, also a statement that starts with `IF`, such as `IF OBJECT_ID(…) IS NULL CREATE TABLE …`. On SQLite, the message of sqlite-drift: `An element of a declaration makes one object. …`.                                                                                                                                                                                                                                                |
@@ -704,6 +739,8 @@ The key is `(kind, name)`. The table lives in the schema that `ledgerSchema` nam
 | `database is locked`                                                                         | SQLite `apply` with no transaction waits for the busy timeout of the connection, then fails.                                                                                                                                                                                                                                                                                                                                                                                            |
 | `Keeping the rows of a table that other tables reference needs foreign keys off, …`          | SQLite `apply` with `rows: 'keep'`, in a transaction of the caller, with foreign keys on, and another table refers to a stale table. Nothing changes.                                                                                                                                                                                                                                                                                                                                   |
 | `The kept rows break a foreign key: …`                                                       | SQLite `apply` with `rows: 'keep'`, and `PRAGMA foreign_key_check` finds a kept row that refers to no row. The database stays as it was.                                                                                                                                                                                                                                                                                                                                                |
+| `… references …, which the declaration no longer names.`                                     | SQLite `apply`, and a table that stays still has a foreign key to a table that the declaration no longer names. Nothing changes.                                                                                                                                                                                                                                                                                                                                                        |
+| `The removal of … breaks the view …`                                                         | SQLite `apply` dropped a table that the declaration no longer names, and a view compiled before the drop and does not compile after it. The `cause` has the error of SQLite. Nothing changes.                                                                                                                                                                                                                                                                                           |
 | `The rebuild breaks the view …`                                                              | SQLite `apply` with `rows: 'keep'`, and a view compiled before the rebuild and does not compile after it. The `cause` has the error of SQLite. The database stays as it was.                                                                                                                                                                                                                                                                                                            |
 | The error of the database                                                                    | `apply` fails on a statement, a copy, a foreign key or a lock. The transaction rolls back, and the database stays as it was. The package does not wrap it.                                                                                                                                                                                                                                                                                                                              |
 
@@ -715,7 +752,7 @@ The key is `(kind, name)`. The table lives in the schema that `ledgerSchema` nam
 - **It does not change an object in place.** It does no `ALTER` for each difference, as Atlas, pg-schema-diff, EF Core and Prisma do. A diff needs a dev database or a reader of the catalog that knows every clause of every engine ([ADR 0009](./docs/adr/0009-postgres-and-sql-server-compare-a-checksum-of-each-declared-statement-with-a-ledger-row-and-need-no-dev-database.md)).
 - **It does not change objects online.** It runs in one transaction, so it does no `CREATE INDEX CONCURRENTLY` and no online rebuild. A rebuild locks the table until the commit.
 - **It does not see a hand edit on Postgres or SQL Server.** It sees only the checksum of the statement that it applied.
-- **On SQLite, it does not drop an object that the declaration no longer names, except an index or a trigger on a declared table.** A removed statement of a table or a view leaves its object. Drop it with your own SQL. SQLite gets a ledger and the owner in #7069 S3. On Postgres and SQL Server, `apply` drops what its `name` owns and no longer names, and never a schema.
+- **It does not drop an object that no ledger row of its `name` owns, except an index or a trigger on a declared table.** An object that a version before the ledger made and that no declaration names stays. Drop it with your own SQL. `apply` never drops a schema.
 - **It does not keep grants, policies, or comments that it does not declare.** The host grants again after `apply`. On Postgres, the declaration describes its own objects ([ADR 0017](./docs/adr/0017-a-postgres-declaration-describes-its-objects-with-comment-statements-each-with-a-ledger-row-of-its-own.md)).
 - **It does not support MySQL or MariaDB yet.**
 
@@ -801,10 +838,20 @@ export type DriftedObject = {
   readonly drift: 'missing' | 'stale';
 };
 
+/** An object that the name of the declaration owns in the ledger and that the declaration no longer names. The next apply drops it, or refuses a table with rows under rows 'keep' (ADR 0002). */
+export type Leftover = {
+  /** As the ledger names it: qualified on Postgres and SQL Server. */
+  readonly name: string;
+  readonly kind: ObjectKind;
+};
+
 export type DriftReport = {
+  /** The drift of the declared objects only: a leftover never changes it. */
   readonly drift: Drift;
   /** Each missing or stale object, in the order of the declaration. Empty when drift is 'fits'. */
   readonly objects: readonly DriftedObject[];
+  /** Each object that the ledger says the name owns, that the declaration no longer names and that the database still stores, by kind, then name. */
+  readonly leftovers: readonly Leftover[];
 };
 
 /** A table that apply would drop, since the declaration no longer names it, and that has rows. */
@@ -828,10 +875,13 @@ import type { DatabaseSync } from 'node:sqlite';
 export class SqliteDeclaration {
   /** The statements as the caller gave them, in order, frozen. */
   readonly statements: readonly string[];
-  /** devDatabase opens the empty database in memory. The declaration closes it. */
+  /** name owns each object of the declaration in the ledger: '<npm package>/<declaration>'. devDatabase opens the empty database in memory. The declaration closes it. */
   constructor(
     statements: readonly string[],
-    options?: { readonly devDatabase?: () => DatabaseSync },
+    options: {
+      readonly name: string;
+      readonly devDatabase?: () => DatabaseSync;
+    },
   );
   drift(database: DatabaseSync): DriftReport;
   /** Throws SchemaDriftError when the drift is not 'fits'. */
@@ -968,7 +1018,8 @@ npx nx run schema-drift:build       # compiles src/ to dist/
 ```
 src/
   index.ts                            the root entry point: the shared types and SchemaDriftError
-  drift.ts                            Drift, Rows, ObjectKind, DriftedObject, DriftReport
+  drift.ts                            Drift, Rows, ObjectKind, DriftedObject, DriftReport, Leftover, RemovedTable
+  ownership.ts                        the name, the refusal of another owner's objects, and the leftovers, for each engine
   schema-drift-error.ts               SchemaDriftError
   sqlite.ts                           the ./sqlite entry point
   sqlite/sqlite-declaration.ts        SqliteDeclaration
