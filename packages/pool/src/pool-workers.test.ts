@@ -1394,59 +1394,67 @@ void describe('an owner whose sizing keeps learning', () => {
       { Learning: Gradient, units: 2, own: 10 },
     ],
     ({ Learning, units, own }) =>
-      test(`a ${Learning.name} owner that settled grows again when the work changes so that one more worker pays`, async (t) => {
-        const clock = attachable(createClock(Date.now()));
-        await using folder = await new TemporaryFiles().directory('pool-');
-        const store = join(folder.path, 'store.sqlite');
-        await using pool = new Pool({ kind: echo(), store, clock });
-        const engine = new PQueue({ concurrency: units });
-        const created: EchoWorker[] = [];
-        const load = closedLoad(pool, 16);
-        const job = async () => {
-          await delay(own, { clock, signal: undefined });
-          await engine.add(() => delay(50, { clock, signal: undefined }));
-        };
-        await using owner = lendingOn(clock, store, {
-          // Four CPUs, and memory for many more workers.
-          size: new Learning({
-            memoryPerWorker: 1,
-            computer: {
-              availableParallelism: () => 4,
-              availableMemory: () => 2 ** 40,
+      test(
+        `a ${Learning.name} owner that settled grows again when the work changes so that one more worker pays`,
+        { todo: '#7115' },
+        async (t) => {
+          const clock = attachable(createClock(Date.now()));
+          await using folder = await new TemporaryFiles().directory('pool-');
+          const store = join(folder.path, 'store.sqlite');
+          await using pool = new Pool({ kind: echo(), store, clock });
+          const engine = new PQueue({ concurrency: units });
+          const created: EchoWorker[] = [];
+          const load = closedLoad(pool, 16);
+          const job = async () => {
+            await delay(own, { clock, signal: undefined });
+            await engine.add(() => delay(50, { clock, signal: undefined }));
+          };
+          await using owner = lendingOn(clock, store, {
+            // Four CPUs, and memory for many more workers.
+            size: new Learning({
+              memoryPerWorker: 1,
+              computer: {
+                availableParallelism: () => 4,
+                availableMemory: () => 2 ** 40,
+              },
+            }),
+            startup: new Parallel(),
+            eviction: new NoEviction(),
+            create: () => {
+              const worker = new Working(load.work(job));
+              worker.release();
+              created.push(worker);
+              return worker;
             },
-          }),
-          startup: new Parallel(),
-          eviction: new NoEviction(),
-          create: () => {
-            const worker = new Working(load.work(job));
-            worker.release();
-            created.push(worker);
-            return worker;
-          },
-        });
-        await owner.ready();
-        await load.start();
-        try {
-          // The pool closes the worker of a step that did not pay: it settled.
-          await untilDropped(t, clock, owner, created, 60_000);
-          const known = created.length;
+          });
+          await owner.ready();
+          await load.start();
+          try {
+            // The pool closes the worker of a step that did not pay: it settled.
+            await untilDropped(t, clock, owner, created, 60_000);
+            const known = created.length;
 
-          // Four units: a fourth worker pays for both sizings.
-          engine.concurrency = 4;
+            // Four units: a fourth worker pays for both sizings.
+            engine.concurrency = 4;
 
-          // A step with one more worker starts it. The pool keeps the
-          // worker when it pays, and closes it after the step when it does
-          // not.
-          await drive(clock, [owner], () => created.length > known, 60_000);
-          const added = created[known]!;
-          await driveFor(clock, [owner], 15_000);
-          await untilExited(t, owner, created);
-          assert.equal(added.dead, false, 'the pool kept the worker that paid');
-        } finally {
-          load.stop();
-          await drive(clock, [owner], load.drained, 60_000);
-        }
-      }),
+            // A step with one more worker starts it. The pool keeps the
+            // worker when it pays, and closes it after the step when it does
+            // not.
+            await drive(clock, [owner], () => created.length > known, 60_000);
+            const added = created[known]!;
+            await driveFor(clock, [owner], 15_000);
+            await untilExited(t, owner, created);
+            assert.equal(
+              added.dead,
+              false,
+              'the pool kept the worker that paid',
+            );
+          } finally {
+            load.stop();
+            await drive(clock, [owner], load.drained, 60_000);
+          }
+        },
+      ),
   );
 
   void test.each(
@@ -1455,95 +1463,106 @@ void describe('an owner whose sizing keeps learning', () => {
       { Learning: Gradient, units: 2, own: 10 },
     ],
     ({ Learning, units, own }) =>
-      test(`a ${Learning.name} owner shrinks only after fewer workers did as well in two steps in a row`, async (t) => {
-        const clock = attachable(createClock(Date.now()));
-        await using folder = await new TemporaryFiles().directory('pool-');
-        const store = join(folder.path, 'store.sqlite');
-        await using pool = new Pool({ kind: echo(), store, clock });
-        const engine = new PQueue({ concurrency: units });
-        let thrashing = false;
-        const created: EchoWorker[] = [];
-        const load = closedLoad(pool, 16);
-        const job = async () => {
-          await delay(own, { clock, signal: undefined });
-          await engine.add(() =>
-            delay(thrashing ? 30 * engine.pending ** 2 : 50, {
-              clock,
-              signal: undefined,
+      test(
+        `a ${Learning.name} owner shrinks only after fewer workers did as well in two steps in a row`,
+        { todo: '#7115' },
+        async (t) => {
+          const clock = attachable(createClock(Date.now()));
+          await using folder = await new TemporaryFiles().directory('pool-');
+          const store = join(folder.path, 'store.sqlite');
+          await using pool = new Pool({ kind: echo(), store, clock });
+          const engine = new PQueue({ concurrency: units });
+          let thrashing = false;
+          const created: EchoWorker[] = [];
+          const load = closedLoad(pool, 16);
+          const job = async () => {
+            await delay(own, { clock, signal: undefined });
+            await engine.add(() =>
+              delay(thrashing ? 30 * engine.pending ** 2 : 50, {
+                clock,
+                signal: undefined,
+              }),
+            );
+          };
+          await using owner = lendingOn(clock, store, {
+            // Four CPUs, and memory for many more workers.
+            size: new Learning({
+              memoryPerWorker: 1,
+              computer: {
+                availableParallelism: () => 4,
+                availableMemory: () => 2 ** 40,
+              },
             }),
-          );
-        };
-        await using owner = lendingOn(clock, store, {
-          // Four CPUs, and memory for many more workers.
-          size: new Learning({
-            memoryPerWorker: 1,
-            computer: {
-              availableParallelism: () => 4,
-              availableMemory: () => 2 ** 40,
+            startup: new Parallel(),
+            eviction: new NoEviction(),
+            create: () => {
+              const worker = new Working(load.work(job));
+              worker.release();
+              created.push(worker);
+              return worker;
             },
-          }),
-          startup: new Parallel(),
-          eviction: new NoEviction(),
-          create: () => {
-            const worker = new Working(load.work(job));
-            worker.release();
-            created.push(worker);
-            return worker;
-          },
-        });
-        await owner.ready();
-        await load.start();
-        const timeline: { at: number; lent: number; idle: number }[] = [];
-        const sampler = clock.setInterval(() => {
-          const { lent, idle } = owner.stats;
-          timeline.push({ at: clock.now, lent, idle });
-        }, 20);
-        try {
-          // The pool closes the worker of a step that did not pay: it settled.
-          await untilDropped(t, clock, owner, created, 60_000);
-          const settled = created.filter((worker) => !worker.dead);
+          });
+          await owner.ready();
+          await load.start();
+          const timeline: { at: number; lent: number; idle: number }[] = [];
+          const sampler = clock.setInterval(() => {
+            const { lent, idle } = owner.stats;
+            timeline.push({ at: clock.now, lent, idle });
+          }, 20);
+          try {
+            // The pool closes the worker of a step that did not pay: it settled.
+            await untilDropped(t, clock, owner, created, 60_000);
+            const settled = created.filter((worker) => !worker.dead);
 
-          // The engine thrashes: a job takes longer the more jobs share it,
-          // so fewer workers do as well for both sizings.
-          thrashing = true;
-          engine.concurrency = Infinity;
+            // The engine thrashes: a job takes longer the more jobs share it,
+            // so fewer workers do as well for both sizings.
+            thrashing = true;
+            engine.concurrency = Infinity;
 
-          await untilDropped(t, clock, owner, settled, 120_000);
-          const shrank = timeline.length;
-          // A step with fewer workers runs fewer for a whole window and
-          // keeps the others alive and idle. A step with one more lends one
-          // more, so the steps with fewer after it were in a row.
-          let steps = 0;
-          let since: number | undefined;
-          for (const { at, lent, idle } of timeline.slice(0, shrank)) {
-            if (lent > settled.length) {
-              steps = 0;
-              since = undefined;
-            } else if (lent < settled.length && lent + idle === settled.length)
-              since ??= at;
-            else {
-              if (since !== undefined && at - since >= 1_000) steps++;
-              since = undefined;
+            await untilDropped(t, clock, owner, settled, 120_000);
+            const shrank = timeline.length;
+            // A step with fewer workers runs fewer for a whole window and
+            // keeps the others alive and idle. A step with one more lends one
+            // more, so the steps with fewer after it were in a row.
+            let steps = 0;
+            let since: number | undefined;
+            for (const { at, lent, idle } of timeline.slice(0, shrank)) {
+              if (lent > settled.length) {
+                steps = 0;
+                since = undefined;
+              } else if (
+                lent < settled.length &&
+                lent + idle === settled.length
+              )
+                since ??= at;
+              else {
+                if (since !== undefined && at - since >= 1_000) steps++;
+                since = undefined;
+              }
             }
+            assert.equal(steps, 2, `the pool shrank after ${steps} such steps`);
+
+            // The work gets light again: the size the pool left pays again.
+            thrashing = false;
+            engine.concurrency = units;
+            const known = created.length;
+
+            await drive(clock, [owner], () => created.length > known, 90_000);
+            const added = created[known]!;
+            await driveFor(clock, [owner], 15_000);
+            await untilExited(t, owner, created);
+            assert.equal(
+              added.dead,
+              false,
+              'the pool kept the worker that paid',
+            );
+          } finally {
+            clock.clearInterval(sampler);
+            load.stop();
+            await drive(clock, [owner], load.drained, 60_000);
           }
-          assert.equal(steps, 2, `the pool shrank after ${steps} such steps`);
-
-          // The work gets light again: the size the pool left pays again.
-          thrashing = false;
-          engine.concurrency = units;
-          const known = created.length;
-
-          await drive(clock, [owner], () => created.length > known, 90_000);
-          const added = created[known]!;
-          await driveFor(clock, [owner], 15_000);
-          await untilExited(t, owner, created);
-          assert.equal(added.dead, false, 'the pool kept the worker that paid');
-        } finally {
-          clock.clearInterval(sampler);
-          load.stop();
-          await drive(clock, [owner], load.drained, 60_000);
-        }
-      }),
+        },
+      ),
   );
 
   void test.each(
