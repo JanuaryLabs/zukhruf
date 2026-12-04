@@ -82,9 +82,10 @@ test('no-data-slot-restyle', () => {
 });
 
 test('KIT_SLOTS holds every data-slot that @zukhruf/shadcn renders', async () => {
+  // Read through the package that eslint declares, so the graph keys it.
   const components = new URL(
-    '../../../shadcn/src/components/',
-    import.meta.url,
+    'src/components/',
+    import.meta.resolve('@zukhruf/shadcn/package.json'),
   );
   const rendered = new Set<string>();
   for await (const file of glob('*.tsx', { cwd: components })) {
