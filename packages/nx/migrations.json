@@ -74,6 +74,11 @@
       "version": "0.8.342",
       "description": "A repo whose nx.json init wrote ignores .playwright-mcp/, where Playwright MCP writes its snapshots, screenshots and console logs, as the .gitignore of init does now: the line is added when it is missing, and a second run writes nothing (#4767).",
       "implementation": "./dist/migrations/update-0-8-342/add-playwright-mcp-gitignore.js"
+    },
+    "keep-side-effect-imports-in-place": {
+      "version": "0.8.350",
+      "description": "The root .prettierrc of a repo whose nx.json init wrote gets \"importOrderSideEffects\": false, as the .prettierrc of init does now, so @trivago/prettier-plugin-sort-imports keeps each side-effect import, such as import './startup.ts', where it is instead of moving it among the other imports and changing the order in which modules run; a value that is there stays, and a repo with no .prettierrc gets none (#7213).",
+      "implementation": "./dist/migrations/update-0-8-350/keep-side-effect-imports-in-place.js"
     }
   },
   "packageJsonUpdates": {
