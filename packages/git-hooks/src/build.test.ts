@@ -4,6 +4,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { stripVTControlCharacters } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
@@ -225,7 +226,7 @@ test('an uncommitted break in a workspace dependency does not block a good push,
   );
 });
 
-test('a failing build stops the push, names each failed task, and shows at most 20 lines of the output of each, then the number of the other lines', async () => {
+test('a failing build stops the push, names each failed task, and shows the last 20 lines of the output of each, then the number of the other lines and the file of the full output', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
   const repo = await workspace(folder.path, build);
@@ -247,26 +248,95 @@ test('a failing build stops the push, names each failed task, and shows at most 
     '@probe/b:build',
     '@probe/c:build',
   ]);
-  for (const project of ['b', 'c']) {
-    for (let line = 0; line < 20; line++)
-      assert.match(
-        result.stderr,
-        new RegExp(`^ {12}error ${line} in ${project}$`, 'm'),
-      );
-    assert.doesNotMatch(result.stderr, new RegExp(`error 20 in ${project}`));
-    assert.match(
-      result.stderr,
-      new RegExp(
-        `^ {12}@probe/${project}:build\\n {12}error 0 in ${project}$`,
-        'm',
-      ),
-      'The lines of each task come under its name',
-    );
-  }
+  // Each task's lines, under its name, with the file of its full output.
+  const shown = await Promise.all(
+    ['b', 'c'].map(async (project) => {
+      const block =
+        new RegExp(
+          `^ {12}@probe/${project}:build\\n((?: {12}(?!@probe/).*\\n)+)`,
+          'm',
+        ).exec(result.stderr)?.[1] ?? '';
+      const file = /^ {12}… \d+ more lines in (\S+)$/m.exec(block)?.[1] ?? '';
+      return {
+        lines: block.replace(file, '<file>'),
+        full: await readFile(file, 'utf8'),
+      };
+    }),
+  );
+  assert.deepEqual(
+    shown.map(({ lines }) => lines),
+    ['b', 'c'].map(
+      (project) =>
+        `${Array.from({ length: 19 }, (_, index) => `            error ${index + 11} in ${project}\n`).join('')}            Warning: command "node tools/build.mjs ${project} production" exited with non-zero status code\n            … 11 more lines in <file>\n`,
+    ),
+    result.stderr,
+  );
+  assert.deepEqual(
+    shown.map(({ full }) => /error 0 in [bc]/.exec(full)?.[0]),
+    ['error 0 in b', 'error 0 in c'],
+    'The named file holds the full output',
+  );
+});
+
+test('a failed node:test task shows its failing tests, not the passing tests before them, at most 20 lines, and names the file of its full output', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await workspace(
+    folder.path,
+    `import { Build, prePush } from '@zukhruf/git-hooks';
+await prePush([new Build({ targets: ['test'] })]);
+`,
+  );
+  await repo.write(
+    'packages/c/package.json',
+    `${JSON.stringify({ name: '@probe/c', version: '0.0.0', type: 'module', nx: { targets: { test: { executor: 'nx:run-commands', options: { command: 'node --test packages/c/probe.test.mjs' } } } } })}\n`,
+  );
+  await repo.write(
+    'packages/c/probe.test.mjs',
+    `import assert from 'node:assert/strict';
+import { test } from 'node:test';
+for (let index = 0; index < 30; index++) test(\`passes \${index}\`, () => {});
+test('denies a cp of a tracked file', () => {
+  assert.equal('copied', 'denied');
+});
+`,
+  );
+  const head = await repo.commit('a failing test');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, result.stderr);
+  const shown = new RegExp(
+    `^build\\s+${head.slice(0, 7)}: 1 of 1 tasks failed: @probe/c:test\\n((?: {12}.*\\n)+)`,
+    'm',
+  ).exec(result.stderr);
+  assert.ok(shown, result.stderr);
+  const lines = (shown[1] ?? '').trimEnd().split('\n');
+  assert.equal(lines[0], '            ✖ failing tests:', result.stderr);
+  assert.ok(
+    lines.some((line) => /^ {12}✖ denies a cp of a tracked file /.test(line)),
+    result.stderr,
+  );
+  assert.ok(
+    lines.some((line) => line.includes('AssertionError')),
+    result.stderr,
+  );
+  assert.ok(!lines.some((line) => line.includes('✔ passes')), result.stderr);
+  const note = /^ {12}… (\d+) more lines in (\S+)$/.exec(lines.at(-1) ?? '');
+  assert.ok(note, result.stderr);
+  assert.equal(lines.length - 1, 20, result.stderr);
+  const [, count = '', file = ''] = note;
+  const output = stripVTControlCharacters(await readFile(file, 'utf8'))
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== '');
+  assert.match(output[0] ?? '', /^> /, 'nx echoes the command first');
+  assert.match(output.join('\n'), /✔ passes 0/);
   assert.equal(
-    result.stderr.match(/^ {12}… 11 more lines$/gm)?.length,
-    2,
-    'Each failed task gives the number of the lines it does not show',
+    Number(count),
+    output.length - 1 - 20,
+    'The count is the lines of the output, without the echoed command, that are not shown',
   );
 });
 

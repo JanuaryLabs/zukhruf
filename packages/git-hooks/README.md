@@ -585,11 +585,24 @@ build     a1b2c3d: built 19 projects, 17 of 20 tasks from cache
           skipped: the remote already has 0b1c2d3
 ```
 
-When a task fails, the push stops. The hook names the failed tasks and shows up to 20 lines of the error output of each failed task. When the output has more lines, the last line gives their number, such as `… 12 more lines`:
+When a task fails, the push stops. The hook names the failed tasks and shows up to 20 lines of the output of each failed task: the lines that explain the fail. node:test prints its failing tests last, after the line `✖ failing tests:`, so for a test task the hook shows the lines from that line on, with the name and the assertion of each failing test, and leaves out the passing tests before them. For any other task it shows the last 20 lines, where a tool prints its error. When the output has more lines, the last line gives their number and the file in the nx cache of the state folder that holds the full output:
 
 ```text
 build     a1b2c3d: 1 of 20 tasks failed: elements:build
             packages/elements/src/lib/define.ts(34,14): error TS2322: Type 'string' is not assignable to type 'number'.
+            Warning: command "tsc --build tsconfig.lib.json" exited with non-zero status code
+✖ push stopped by the pre-push hook
+```
+
+```text
+build     a1b2c3d: 1 of 20 tasks failed: shell-guard:test
+            ✖ failing tests:
+            test at src/guard.test.ts:41:1
+            ✖ denies a cp or mv of a tracked file (12.5ms)
+              AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+              'allowed' !== 'denied'
+                at TestContext.<anonymous> (file:///…/src/guard.test.ts:52:10)
+            … 195 more lines in /…/.git/git-hooks/nx/terminalOutputs/8960000846536635767
 ✖ push stopped by the pre-push hook
 ```
 
