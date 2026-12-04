@@ -64,6 +64,11 @@
       "version": "0.8.263",
       "description": "Each job of .github/workflows/ci.yml that sets up the workspace with zukhruf's setup-workspace and runs Nx tasks reads and writes the shared Nx cache: on a push it names the nx-cache environment (deployment: false), whose read-write token only main may use, and setup-workspace gets the inputs nx-cache-server and nx-cache-token from the variable NX_SELF_HOSTED_REMOTE_CACHE_SERVER and the secret NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN. A job that names another environment, or whose setup-workspace inputs are an alias of a map that lacks the cache inputs, stays as it is and a log gives the fix. A repo with no nx-cache environment gets an empty one from GitHub on the first push, with no secret, so setup-workspace connects no cache (#6678).",
       "implementation": "./dist/migrations/update-0-8-263/add-nx-remote-cache.js"
+    },
+    "add-playwright-mcp-gitignore": {
+      "version": "0.8.342",
+      "description": "A repo whose nx.json init wrote ignores .playwright-mcp/, where Playwright MCP writes its snapshots, screenshots and console logs, as the .gitignore of init does now: the line is added when it is missing, and a second run writes nothing (#4767).",
+      "implementation": "./dist/migrations/update-0-8-342/add-playwright-mcp-gitignore.js"
     }
   },
   "packageJsonUpdates": {

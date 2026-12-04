@@ -12,6 +12,7 @@ import {
 
 import { addLines } from '../add-lines.ts';
 import { workspaceScope } from '../workspace-scope.ts';
+import { allowAgentsToPush } from './agents-may-push.ts';
 import {
   agents,
   claude,
@@ -31,8 +32,14 @@ import {
   vscodeExtensions,
   vscodeSettings,
 } from './files.ts';
+import { type LicenseOptions, writeLicense } from './license.ts';
 import { mergeNxJson } from './nx-json.ts';
 import { mergeRootPackageJson } from './root-package-json.ts';
+
+export type InitOptions = {
+  /** Claude Code may commit and push without asking (ADR 0029). */
+  agentsMayPush?: boolean;
+} & (LicenseOptions | { license?: undefined; copyrightHolder?: undefined });
 
 /** Writes a file only when it is missing. Returns whether it wrote. */
 function create(tree: Tree, path: string, content: string | object): boolean {
@@ -52,10 +59,23 @@ function create(tree: Tree, path: string, content: string | object): boolean {
  */
 export default async function initGenerator(
   tree: Tree,
+  options: InitOptions = {},
 ): Promise<GeneratorCallback> {
   const scope = workspaceScope(tree);
 
   mergeRootPackageJson(tree);
+  // The schema cannot ask for both or neither, so a command line can give one.
+  if (options.license !== undefined || options.copyrightHolder !== undefined) {
+    if (
+      options.license === undefined ||
+      options.copyrightHolder === undefined
+    ) {
+      throw new Error(
+        'init writes a LICENSE only with both --license and --copyrightHolder. Run it again with both.',
+      );
+    }
+    writeLicense(tree, options, globalThis);
+  }
   mergeNxJson(tree);
   create(tree, 'tsconfig.base.json', tsconfigBase);
   create(tree, 'tsconfig.json', tsconfigSolution);
@@ -76,6 +96,7 @@ export default async function initGenerator(
   create(tree, '.vscode/extensions.json', vscodeExtensions);
   create(tree, 'AGENTS.md', agents);
   create(tree, 'CLAUDE.md', claude);
+  if (options.agentsMayPush === true) allowAgentsToPush(tree);
 
   await formatFiles(tree);
   // formatFiles writes each file again with no mode, so the mode comes after it.

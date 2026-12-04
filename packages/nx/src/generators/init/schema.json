@@ -3,6 +3,21 @@
   "$id": "ZukhrufNxInit",
   "title": "Add the root files of the monorepo standard",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "license": {
+      "type": "string",
+      "enum": ["MIT", "Apache-2.0"],
+      "description": "The SPDX id of the repo's license: the root package.json gets it, and a missing root LICENSE gets its text. Give it with copyrightHolder."
+    },
+    "copyrightHolder": {
+      "type": "string",
+      "description": "Who holds the copyright, on the copyright line of the LICENSE. Give it with license."
+    },
+    "agentsMayPush": {
+      "type": "boolean",
+      "default": false,
+      "description": "Claude Code may commit and push without asking: .claude/settings.json gets SHARED_CHECKOUT=1 and the git commit and git push permissions."
+    }
+  },
   "additionalProperties": false
 }

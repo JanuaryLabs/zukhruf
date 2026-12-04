@@ -12,7 +12,21 @@
     "packageManager": {
       "type": "string",
       "description": "The package manager. Only npm is allowed."
+    },
+    "license": {
+      "type": "string",
+      "enum": ["MIT", "Apache-2.0"],
+      "description": "The SPDX id of the repo's license: the root package.json gets it, and the root LICENSE gets its text."
+    },
+    "copyrightHolder": {
+      "type": "string",
+      "description": "Who holds the copyright, on the copyright line of the LICENSE."
+    },
+    "agentsMayPush": {
+      "type": "boolean",
+      "default": false,
+      "description": "Claude Code may commit and push without asking: .claude/settings.json gets SHARED_CHECKOUT=1 and the git commit and git push permissions."
     }
   },
-  "required": ["name"]
+  "required": ["name", "license", "copyrightHolder"]
 }

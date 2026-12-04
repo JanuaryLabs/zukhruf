@@ -45,7 +45,12 @@ function nxNewFiles(): Tree {
 test('the preset turns the files of nx new into the root files of the standard', async () => {
   const tree = nxNewFiles();
 
-  await presetGenerator(tree, { name: 'acme', packageManager: 'npm' });
+  await presetGenerator(tree, {
+    name: 'acme',
+    packageManager: 'npm',
+    license: 'MIT',
+    copyrightHolder: 'Acme Ltd',
+  });
 
   const packageJson = readJson(tree, 'package.json');
   assert.equal(packageJson.name, '@acme/source');
@@ -86,7 +91,12 @@ test('the preset stops for a package manager other than npm', async () => {
   const tree = nxNewFiles();
 
   await assert.rejects(
-    presetGenerator(tree, { name: 'acme', packageManager: 'pnpm' }),
+    presetGenerator(tree, {
+      name: 'acme',
+      packageManager: 'pnpm',
+      license: 'MIT',
+      copyrightHolder: 'Acme Ltd',
+    }),
     /npm workspaces only, not pnpm/,
   );
 });
