@@ -78,7 +78,7 @@ jobs:
           NODE_HOME="$(dirname "$(dirname "$(command -v node)")")"
           cd "$WS/packages/a"
           timeout 120 "$RUNNER_TEMP/bin/landrun" --log-level debug \
-            --rox /usr --rox /lib --rox /lib64 --rox /bin --rox "$NODE_HOME" \
+            --rox /usr --rox /lib --rox /lib64 --rox /bin --rox "$NODE_HOME" --ro /etc/ssl \
             --ro "$WS/packages/a" --ro "$WS/packages/b" --ro "$WS/node_modules" \
             --rw "$T" --rw /dev/null --unrestricted-network \
             --env PATH --env TMPDIR="$T" --env HOME="$T" \
