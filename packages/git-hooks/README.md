@@ -161,7 +161,7 @@ await preCommit([
 
 ## Install no package from another checkout
 
-`NoOutsideLinks` runs at each commit. The commit stops when the staged `package-lock.json` links a folder outside the repo, as `npm link <folder>` writes it: an entry with `"link": true` whose `resolved` starts with `..` or is absolute. The commit also stops when a package in `node_modules` of the root or of a workspace is a link whose real path is outside the repo, such as a link that `ln -s` made. No commit holds `node_modules`, so this step reads the install in the working tree (ADR 0006). The hook names each package and the folder that it links to. Push the package (a push to its main releases it), then `npm install` the published version. A workspace link points inside the repo, and passes.
+`NoOutsideLinks` runs at each commit. The commit stops when the staged `package-lock.json` links a folder outside the repo, as `npm link <folder>` writes it: an entry with `"link": true` whose `resolved` is absolute or names a folder above the repo root. The commit also stops when a package in `node_modules` of the root or of a workspace is a link whose real path is outside the repo, such as a link that `ln -s` made. No commit holds `node_modules`, so this step reads the install in the working tree (ADR 0006). The hook names each package and the folder that it links to. Push the package (a push to its main releases it), then `npm install` the published version. A workspace link points inside the repo, and passes.
 
 A repo that keeps a link to another checkout names the package in `allowed`, as a glob of package names.
 
@@ -530,7 +530,7 @@ The step never stops a push for a reason outside the push. It skips, writes noth
   ```
 
 - When the push does not send the branch that HEAD is on, at HEAD, or when HEAD is on no branch.
-- When a lockfile that the bump would rewrite links a package from another checkout (`file:../<folder>`, `npm link`), such as context-compiler's `@eltjs` links to elt. npm rewrites the lockfile in a snapshot outside the repo, where that link does not resolve, so the bump would drop it:
+- When a lockfile that the bump would rewrite links a package from another checkout (`file:../<folder>`, `npm link`), such as context-compiler's `@eltjs` links to elt. npm rewrites the lockfile in a snapshot outside the repo, where that link does not resolve, so the bump would drop it. The step reads each `resolved` from the folder of its lockfile, so a project's link to a folder of the repo, such as `../../bundle` from `coding/skills/write-test`, is not such a link: the snapshot holds that folder, and the bump keeps the link (#7164):
 
   ```text
   bump      skipped: @zukhruf packages are behind, but these lockfiles link packages from another checkout, which a bump in a snapshot would drop; bump them by hand:

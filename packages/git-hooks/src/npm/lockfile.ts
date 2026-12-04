@@ -1,4 +1,4 @@
-import { isAbsolute } from 'node:path';
+import { isAbsolute, posix } from 'node:path';
 
 // A package of a node_modules folder that the lockfile records, and that is
 // not a link: a dependency from the registry, git or a tarball.
@@ -117,11 +117,14 @@ export class Lockfile {
     return [...targets];
   }
 
-  // The links of the lockfile to a folder outside the repo: a `resolved`
-  // that starts with `..` or is absolute, as `npm link <folder>` writes it.
-  // npm also writes the folder itself as a key that starts with `..`, but
-  // only as the target of such a link, so the links name each one.
-  outsideLinks(): OutsideLink[] {
+  // The links of the lockfile to a folder outside the repo, as `npm link
+  // <folder>` writes them: a `resolved` that is absolute, or that leaves the
+  // repo root from `folder`, the folder of the lockfile relative to the repo
+  // root. `resolved` is relative to the folder of the lockfile, so from
+  // `a/b`, `../../shared` is the folder `shared` of the repo. npm also
+  // writes the target as a key that starts with `..`, but only as the target
+  // of such a link, so the links name each one.
+  outsideLinks(folder: string): OutsideLink[] {
     const links: OutsideLink[] = [];
     for (const [key, value] of this.#packages) {
       const resolved = field(value, 'resolved');
@@ -129,7 +132,7 @@ export class Lockfile {
         inNodeModules(key) &&
         field(value, 'link') === true &&
         typeof resolved === 'string' &&
-        (resolved.startsWith('..') || isAbsolute(resolved))
+        (isAbsolute(resolved) || leavesRoot(posix.join(folder, resolved)))
       )
         links.push({
           name: key.slice(
@@ -197,6 +200,11 @@ export function dependencySpecs(manifest: unknown): DependencySpecs {
 
 function inNodeModules(key: string): boolean {
   return key.split('/').includes('node_modules');
+}
+
+// Whether a path relative to the repo root names a folder above the root.
+function leavesRoot(path: string): boolean {
+  return path === '..' || path.startsWith('../');
 }
 
 function strings(value: unknown): string[] {
