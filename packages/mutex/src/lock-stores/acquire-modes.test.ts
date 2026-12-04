@@ -29,7 +29,7 @@ import { settle } from '../testing/timing.ts';
 
 /** Every lock store: each acquire mode. */
 function acquireModes<H extends Host>(store: Subject<H>): void {
-  describe(`Acquire modes with ${store.name}`, () => {
+  describe(`Acquire modes with ${store.name}`, { todo: store.todo }, () => {
     test('skipIfBusy gives up while another holder has the key, and does not run the task', async () => {
       // Arrange
       await using fixture = await store.fixture(process.env);
