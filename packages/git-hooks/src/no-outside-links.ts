@@ -29,7 +29,7 @@ export class NoOutsideLinks extends Step<Commit> {
     const problems: string[] = [];
     const text = await (await commit.tree()).read('package-lock.json');
     if (text !== undefined)
-      for (const { name, target } of Lockfile.parse(text).outsideLinks())
+      for (const { name, target } of Lockfile.parse(text).outsideLinks('.'))
         if (!this.#isAllowed(name))
           problems.push(`package-lock.json  ${name} -> ${target}`);
     for (const { folder, name, target } of await installedOutsideLinks(

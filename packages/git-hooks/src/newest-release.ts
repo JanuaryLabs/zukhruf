@@ -358,7 +358,7 @@ async function outsideLinked(
   for (const folder of folders) {
     const links = Lockfile.parse(
       await readFile(join(root, folder, 'package-lock.json'), 'utf8'),
-    ).outsideLinks();
+    ).outsideLinks(folder);
     const [first] = links;
     if (first !== undefined)
       linked.push(

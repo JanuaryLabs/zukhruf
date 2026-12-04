@@ -105,7 +105,10 @@ async function registry(
 // dependencies are `next`, and @zukhruf/y 1.1.0. With `carrier`, the root
 // also depends on carrier 1.0.0. With `linkedOutside`, the root also depends
 // on `outside`, a folder beside the repo (`file:../outside`), which npm records
-// as a link outside the repo. `onInstall` runs at each request of an
+// as a link outside the repo. With `toolLink`, `tool` also depends on a folder
+// by a link: `'repo'` links `shared`, a folder of the repo
+// (`file:../shared`), and `'above'` links `outside`, a folder beside the repo
+// (`file:../../outside`). `onInstall` runs at each request of an
 // `npm install`.
 async function releasedRepository(
   top: string,
@@ -113,11 +116,13 @@ async function releasedRepository(
     next = {},
     carrier = false,
     linkedOutside = false,
+    toolLink,
     onInstall = async () => {},
   }: {
     readonly next?: Readonly<Record<string, string>>;
     readonly carrier?: boolean;
     readonly linkedOutside?: boolean;
+    readonly toolLink?: 'repo' | 'above';
     readonly onInstall?: () => Promise<void>;
   } = {},
 ) {
@@ -195,12 +200,25 @@ async function releasedRepository(
   await repo.write(
     'tool/package.json',
     `${JSON.stringify(
-      { name: 'tool', private: true, dependencies: { '@zukhruf/x': '1.0.0' } },
+      {
+        name: 'tool',
+        private: true,
+        dependencies: {
+          '@zukhruf/x': '1.0.0',
+          ...(toolLink === 'repo' ? { shared: 'file:../shared' } : {}),
+          ...(toolLink === 'above' ? { outside: 'file:../../outside' } : {}),
+        },
+      },
       null,
       2,
     )}\n`,
   );
-  if (linkedOutside) {
+  if (toolLink === 'repo')
+    await repo.write(
+      'shared/package.json',
+      JSON.stringify({ name: 'shared', version: '1.0.0' }),
+    );
+  if (linkedOutside || toolLink === 'above') {
     await mkdir(join(top, 'outside'));
     await writeFile(
       join(top, 'outside/package.json'),
@@ -519,4 +537,52 @@ test('a lockfile that links a package from another checkout skips the step and w
     await readFile(join(repo.root, 'package-lock.json'), 'utf8'),
     lockfile,
   );
+});
+
+test('a lockfile of a project that links a folder of the repo moves to the newest release and keeps the link, because the link resolves in the snapshot', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, { toolLink: 'repo' });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+@zukhruf packages moved to 1\.1\.0 in 2 lockfiles as [0-9a-f]{7}; push again$/m,
+  );
+  const bump = await repo.head();
+  assert.equal(await repo.locked(bump, 'tool/package-lock.json'), '1.1.0');
+  const lockfile: {
+    readonly packages: Readonly<Record<string, unknown>>;
+  } = JSON.parse(await repo.git('show', `${bump}:tool/package-lock.json`));
+  assert.deepEqual(lockfile.packages['node_modules/shared'], {
+    resolved: '../shared',
+    link: true,
+  });
+});
+
+test('a lockfile of a project that links a folder above the repo root skips the step and writes nothing', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, { toolLink: 'above' });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^\s+tool\/package-lock\.json: 1 link, such as outside → \.\.\/\.\.\/outside$/m,
+  );
+  assert.equal(await repo.head(), repo.local);
+  assert.equal(await repo.git('status', '--porcelain'), '');
+  assert.equal(await repo.remoteHead(), repo.local);
 });
