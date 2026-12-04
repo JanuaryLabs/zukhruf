@@ -31,6 +31,11 @@ copy-check's near-copy check finds these pairs alike (#6122). Each builds the wo
 - Places: `src/lint/plugin.test.ts` and `src/format/plugin.test.ts`.
 - Same: the code.
 
+**`workspace`, a Tree as today's `init` writes it (test helper).**
+
+- Places: `src/migrations/update-0-8-252/add-max-cache-size.test.ts` and `src/migrations/update-0-8-342/add-playwright-mcp-gitignore.test.ts`.
+- Same: the code. A third migration test that needs it moves it to `src/testing/` (#4767).
+
 ## The probe of a workspace that holds the runner as its own source
 
 **`src/test/plugin.test.ts`, the test 'in a workspace that holds the runner as its own source, an edit of the runner runs the tests again instead of replaying them' → the `test.each` 'in a workspace that holds the runner as its own source, around the workspace packages of the runner's package' of the same file.**
