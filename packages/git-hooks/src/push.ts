@@ -12,6 +12,7 @@ import { type Git, gitIn } from './git.ts';
 import { type RefUpdate, readRefUpdates } from './ref-update.ts';
 import {
   PackagedSnapshot,
+  type PrivateSnapshot,
   type ProcessResult,
   Snapshot,
 } from './snapshot/snapshot.ts';
@@ -137,7 +138,7 @@ export class Push {
     options: {
       readonly paths: readonly string[];
       readonly message: string;
-      readonly work: (snapshot: PackagedSnapshot) => Promise<void>;
+      readonly work: (snapshot: PrivateSnapshot) => Promise<void>;
     },
   ): Promise<BranchCommit> {
     return commitToBranch({

@@ -2,7 +2,7 @@ import { join } from 'node:path';
 
 import { Command } from '@zukhruf/process';
 
-import type { Clone } from './snapshots.ts';
+import type { Clone, PrivateClone } from './snapshots.ts';
 
 // What a command gave: its exit code, or null when a signal ended it, and its
 // output. The field names are those of Node's `spawnSync`.
@@ -12,9 +12,12 @@ export interface ProcessResult {
   readonly stderr: string;
 }
 
-// More environment variables for one command, over the tool environment.
 export interface RunOptions {
+  // More environment variables for the command, over the tool environment.
   readonly env?: Readonly<Record<string, string>>;
+  // The folder of the snapshot, relative to its root, where the command runs
+  // and where `bin` finds node_modules/.bin: the root by default.
+  readonly project?: string;
 }
 
 // A commit checked out in a temporary folder, where a step runs its tools.
@@ -41,7 +44,7 @@ export class Snapshot {
     const run = await new Command(command, args, {
       env: { ...this.#environment, ...options.env },
       clock: globalThis,
-      cwd: this.folder,
+      cwd: join(this.folder, options.project ?? ''),
     }).run();
     return {
       status: run.signal === undefined ? run.exitCode : null,
@@ -73,11 +76,29 @@ export class PackagedSnapshot extends Snapshot {
     return this.run(
       join(
         this.folder,
+        options.project ?? '',
         'node_modules/.bin',
         process.platform === 'win32' ? `${name}.cmd` : name,
       ),
       args,
       options,
     );
+  }
+}
+
+// A packaged snapshot that no other caller shares, where a step writes files.
+export class PrivateSnapshot extends PackagedSnapshot {
+  readonly #relink: () => Promise<void>;
+
+  constructor(clone: PrivateClone) {
+    super(clone);
+    this.#relink = clone.relink;
+  }
+
+  // Links the packages of each lockfile of the snapshot again, as the
+  // lockfiles are now: after a work moved a lockfile, the commands of the
+  // snapshot load the packages that it names.
+  relinkPackages(): Promise<void> {
+    return this.#relink();
   }
 }

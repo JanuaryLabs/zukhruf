@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import { join, normalize, posix } from 'node:path';
 
 import { Future, type WallClock, poll } from '@zukhruf/async';
@@ -24,6 +24,12 @@ export interface Clone {
   // The tool environment, with NX_DAEMON=false and the nx cache of the hook.
   readonly environment: NodeJS.ProcessEnv;
   readonly nxCacheDirectory: string;
+}
+
+// A clone that no other caller shares. `relink` gives it the packages of its
+// lockfiles as they are now, after a work changed one.
+export interface PrivateClone extends Clone, AsyncDisposable {
+  readonly relink: () => Promise<void>;
 }
 
 // A clone, and what its disposal frees: the folder, and the lease on the
@@ -124,16 +130,17 @@ export class Snapshots implements AsyncDisposable {
   // A clone of `commit` with packages that no other caller shares: a step
   // that writes files writes them there, so the steps that read the shared
   // snapshot never see them. Disposing it deletes the clone.
-  async openPrivate(
-    commit: string,
-    name: string,
-  ): Promise<Clone & AsyncDisposable> {
+  async openPrivate(commit: string, name: string): Promise<PrivateClone> {
     const resources = new AsyncDisposableStack();
     try {
       const clone = await this.#clone(commit, resources);
       await this.#link(clone, name, resources);
       return {
         ...clone,
+        relink: async () => {
+          await unlinkPackages(clone);
+          await this.#link(clone, name, resources);
+        },
         [Symbol.asyncDispose]: () => resources.disposeAsync(),
       };
     } catch (error) {
@@ -314,6 +321,20 @@ export async function nestedProjects(clone: Clone): Promise<string[]> {
         !workspaces.has(normalize(project)) &&
         existsSync(join(clone.folder, project, 'package.json')),
     );
+}
+
+// Deletes each node_modules folder that `#link` made in the clone: the one of
+// each project with a lockfile, and the one of each of its workspaces. The
+// links in them go, not what they point to.
+async function unlinkPackages(clone: Clone): Promise<void> {
+  for (const project of ['', ...(await nestedProjects(clone))]) {
+    const folder = join(clone.folder, project);
+    for (const workspace of ['', ...(await workspaceFolders(folder))])
+      await rm(join(folder, workspace, 'node_modules'), {
+        recursive: true,
+        force: true,
+      });
+  }
 }
 
 // Takes the lock on the file at `path`, and waits while another process

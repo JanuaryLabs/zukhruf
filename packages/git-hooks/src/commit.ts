@@ -1,18 +1,11 @@
 import type { Stats } from 'node:fs';
-import {
-  chmod,
-  copyFile,
-  lstat,
-  mkdir,
-  readlink,
-  rm,
-  symlink,
-} from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { copyFile, lstat, readlink, rm } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { ExitError } from '@zukhruf/process';
 
+import { place, store, written } from './clone-changes.ts';
 import { type Git, gitIn } from './git.ts';
 import { PackagedSnapshot, Snapshot } from './snapshot/snapshot.ts';
 import type { Snapshots } from './snapshot/snapshots.ts';
@@ -146,11 +139,9 @@ export class Commit {
       'the staged commit',
     );
     await work(new PackagedSnapshot(clone));
-    const entries = await written(
-      gitIn(clone.folder, clone.environment),
-      clone.folder,
-      globs,
-    );
+    const entries = (
+      await written(gitIn(clone.folder, clone.environment), clone.folder)
+    ).filter(({ path }) => matches(path, globs));
     if (entries.length === 0) return { kind: 'staged', entries };
     const lines: string[] = [];
     for (const entry of entries) {
@@ -164,7 +155,12 @@ export class Commit {
         continue;
       }
       const source = join(clone.folder, entry.path);
-      const { mode, object } = await this.#store(entry.path, source);
+      const { mode, object } = await store(
+        this.#root,
+        this.#environment,
+        entry.path,
+        source,
+      );
       lines.push(`${mode} ${object}\t${entry.path}`);
       if (copy === staged) await place(source, join(this.#root, entry.path));
       else this.#leftAlone(entry.path);
@@ -213,32 +209,6 @@ export class Commit {
     return (
       await this.#git('hash-object', `--path=${path}`, '--', file)
     ).trim();
-  }
-
-  // Writes the file at `source` into the object store of the repo, as the
-  // content of `path`, and gives its mode and object.
-  async #store(
-    path: string,
-    source: string,
-  ): Promise<{ mode: string; object: string }> {
-    const stats = await lstat(source);
-    if (stats.isSymbolicLink())
-      return {
-        mode: '120000',
-        object: (
-          await gitIn(this.#root, this.#environment, await readlink(source))(
-            'hash-object',
-            '-w',
-            '--stdin',
-          )
-        ).trim(),
-      };
-    return {
-      mode: (stats.mode & 0o111) === 0 ? '100644' : '100755',
-      object: (
-        await this.#git('hash-object', '-w', `--path=${path}`, '--', source)
-      ).trim(),
-    };
   }
 
   // A null object id is all zeros, as long as the ids of the repo: 40 for
@@ -334,56 +304,6 @@ export class Commit {
       throw error;
     }
   }
-}
-
-// The paths that `work` wrote in the clone, as diff entries against the
-// commit that the clone checked out, that match one of the globs.
-async function written(
-  git: Git,
-  folder: string,
-  globs: readonly string[],
-): Promise<DiffEntry[]> {
-  const status = await git(
-    'status',
-    '--porcelain=v1',
-    '-z',
-    '--untracked-files=all',
-    '--no-renames',
-  );
-  const entries: DiffEntry[] = [];
-  for (const record of status.split('\0')) {
-    if (record === '') continue;
-    const code = record.slice(0, 2);
-    const path = record.slice(3);
-    if (!matches(path, globs)) continue;
-    if (code.includes('D')) {
-      entries.push({ change: 'deleted', path });
-      continue;
-    }
-    const kind = (await lstat(join(folder, path))).isSymbolicLink()
-      ? 'link'
-      : 'file';
-    const change =
-      code === '??'
-        ? 'added'
-        : code.includes('T')
-          ? 'type-changed'
-          : 'modified';
-    entries.push({ change, path, kind });
-  }
-  return entries;
-}
-
-// Writes the file or link at `source` to `destination`, with its executable
-// bit.
-async function place(source: string, destination: string): Promise<void> {
-  await mkdir(dirname(destination), { recursive: true });
-  await rm(destination, { force: true });
-  const stats = await lstat(source);
-  if (stats.isSymbolicLink())
-    return symlink(await readlink(source), destination);
-  await copyFile(source, destination);
-  await chmod(destination, stats.mode & 0o777);
 }
 
 // git runs the pre-commit hook of `git commit --only` or `git commit <paths>`
