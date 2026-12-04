@@ -798,6 +798,11 @@ async function migratingRepository(
     // nx migrate checks the provenance of nx@latest with the attestations of
     // the registry, which the registry here does not serve.
     NX_SKIP_PROVENANCE_CHECK: 'true',
+    // nx migrate installs the target release in ~/.nx/tmp, or in the OS temp
+    // directory when HOME is inside it, as the test's home is; it refuses a
+    // temp directory that other users can write (Linux's /tmp, mode 1777),
+    // which macOS's per-user temp directory is not.
+    NX_ALLOW_INSECURE_DIRECTORIES: 'true',
   });
   await repo.write('.gitignore', 'node_modules\n.nx\n');
   if (nxJson) await repo.write('nx.json', '{}\n');
