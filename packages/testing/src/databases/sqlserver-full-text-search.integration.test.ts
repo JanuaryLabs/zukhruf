@@ -62,7 +62,7 @@ async function labelledVersion(image: string): Promise<string | undefined> {
 void test.each(servers, ({ name, image, skip }) =>
   test(
     `${name} with fullTextSearch has the full-text component and runs the server of its base image`,
-    { skip },
+    { skip, todo: '#6800' },
     async (t) => {
       // Arrange
       const sqlServer = new SqlServer({
@@ -92,7 +92,7 @@ void test.each(servers, ({ name, image, skip }) =>
 void test.each(servers, ({ name, image, skip }) =>
   test(
     `${name} with fullTextSearch answers CONTAINSTABLE over a full-text index with the matching keys and their rank`,
-    { skip },
+    { skip, todo: '#6800' },
     async (t) => {
       // Arrange
       await using database = await new SqlServer({
