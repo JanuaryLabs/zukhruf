@@ -156,7 +156,7 @@ function onDisk<H extends Host>(store: Subject<H>, disk: OnDisk<H>): void {
     );
   });
 
-  describe(`Holder check with ${store.name}`, () => {
+  describe(`Holder check with ${store.name}`, { todo: store.todo }, () => {
     test('looks change no file', async () => {
       // Arrange
       await using fixture = await store.fixture(process.env);
@@ -199,52 +199,60 @@ function passiveLooks<H extends Host>(
   disk: OnDisk<H>,
   sharing: SharedByProcesses<H>,
 ): void {
-  describe(`Holder check in a directory that does not exist with ${store.name}`, () => {
-    test('a look answers that nobody holds the key, and makes no directory', async () => {
-      // Arrange
-      await using directory = await new TemporaryFiles().directory(
-        'mutex-test-',
-      );
-      const locks = join(directory.path, 'locks');
-      await using host = disk.openIn(locks);
-      const mutex = new Mutex(host.store);
+  describe(
+    `Holder check in a directory that does not exist with ${store.name}`,
+    { todo: store.todo },
+    () => {
+      test('a look answers that nobody holds the key, and makes no directory', async () => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory(
+          'mutex-test-',
+        );
+        const locks = join(directory.path, 'locks');
+        await using host = disk.openIn(locks);
+        const mutex = new Mutex(host.store);
 
-      // Act
-      const held = await mutex.isHeld('report:daily');
+        // Act
+        const held = await mutex.isHeld('report:daily');
 
-      // Assert
-      assert.equal(held, false);
-      assert.deepEqual(await readdir(directory.path), []);
-    });
-  });
-  describe(`Holder check across processes with ${store.name}`, () => {
-    test('a look leaves the files of a killed holder as they are', async (t) => {
-      // Arrange: a holder process dies while it holds the key, and leaves its files.
-      await using fixture = await store.fixture(process.env);
-      await using host = await store.open(fixture.location);
-      // The holder process must enter its task.
-      await using holder = await new NodeCommand(
-        holderSource(sharing.module, fixture.location),
-        { name: 'holder', env: process.env, clock: globalThis },
-      ).start({
-        ready: { message: 'entered' },
-        admit: (child) => sharing.admit(host, child),
-        signal: t.signal,
+        // Assert
+        assert.equal(held, false);
+        assert.deepEqual(await readdir(directory.path), []);
       });
-      holder.process.signal('SIGKILL');
-      await holder.process.ended;
-      const mutex = new Mutex(host.store);
-      const files = await filesIn(fixture.location);
+    },
+  );
+  describe(
+    `Holder check across processes with ${store.name}`,
+    { todo: store.todo },
+    () => {
+      test('a look leaves the files of a killed holder as they are', async (t) => {
+        // Arrange: a holder process dies while it holds the key, and leaves its files.
+        await using fixture = await store.fixture(process.env);
+        await using host = await store.open(fixture.location);
+        // The holder process must enter its task.
+        await using holder = await new NodeCommand(
+          holderSource(sharing.module, fixture.location),
+          { name: 'holder', env: process.env, clock: globalThis },
+        ).start({
+          ready: { message: 'entered' },
+          admit: (child) => sharing.admit(host, child),
+          signal: t.signal,
+        });
+        holder.process.signal('SIGKILL');
+        await holder.process.ended;
+        const mutex = new Mutex(host.store);
+        const files = await filesIn(fixture.location);
 
-      // Act
-      for (let look = 0; look < 5; look++) {
-        await mutex.isHeld('report:daily');
-      }
+        // Act
+        for (let look = 0; look < 5; look++) {
+          await mutex.isHeld('report:daily');
+        }
 
-      // Assert: only a caller that acquires removes a gone holder.
-      assert.deepEqual(await filesIn(fixture.location), files);
-    });
-  });
+        // Assert: only a caller that acquires removes a gone holder.
+        assert.deepEqual(await filesIn(fixture.location), files);
+      });
+    },
+  );
 }
 
 // The host lock stores, whose locks are files in their directory. Each test

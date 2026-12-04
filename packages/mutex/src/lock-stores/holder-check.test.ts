@@ -42,7 +42,7 @@ const lastPlusOne: Subject[] = [
 // rows time out on CI's 4-processor runner (#6567).
 describe('Holder check', () => {
   void describe.each([dockerEngine, ...lastPlusOne], (store) =>
-    describe(`Holder check with ${store.name}`, () => {
+    describe(`Holder check with ${store.name}`, { todo: store.todo }, () => {
       test('a key reads as held only while a task holds it', async () => {
         // Arrange
         await using fixture = await store.fixture(process.env);
@@ -84,7 +84,7 @@ describe('Holder check', () => {
   );
 
   void describe.each(lastPlusOne, (store) =>
-    describe(`Holder check with ${store.name}`, () => {
+    describe(`Holder check with ${store.name}`, { todo: store.todo }, () => {
       test('looks take no fencing token', async () => {
         // Arrange
         await using fixture = await store.fixture(process.env);

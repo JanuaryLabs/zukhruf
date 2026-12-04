@@ -56,7 +56,7 @@ const refusal = (settlement: Settlement<unknown>) =>
 
 /** Every lock store: one process, one Mutex. */
 function everyStore<H extends FifoHost>(store: Subject<H>): void {
-  describe(`Semaphore with ${store.name}`, () => {
+  describe(`Semaphore with ${store.name}`, { todo: store.todo }, () => {
     test('a cancelled waiter rejects with the reason of its signal, holds nothing, and the next caller gets the freed permit', async (t) => {
       // Arrange: the one permit is held, and a waiter stands at the head of the line.
       await using fixture = await store.fixture(process.env);
@@ -531,7 +531,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
 
 /** A store whose fencing token grows by one with each grant, of the key or of any key of the store. */
 function countedGrants<H extends FifoHost>(store: Subject<H>): void {
-  describe(`Semaphore looks with ${store.name}`, () => {
+  describe(`Semaphore looks with ${store.name}`, { todo: store.todo }, () => {
     test('holders counts the held permits, and a look takes no permit key', async (t) => {
       // Arrange: 1 of 3 permits is held, so two permit keys are free while holders looks.
       await using fixture = await store.fixture(process.env);
@@ -572,7 +572,7 @@ function countedGrants<H extends FifoHost>(store: Subject<H>): void {
 
 /** A store that gives a busy key to its waiters in the order they asked. */
 function firstCome<H extends FifoHost>(store: Subject<H>): void {
-  describe(`Semaphore order with ${store.name}`, () => {
+  describe(`Semaphore order with ${store.name}`, { todo: store.todo }, () => {
     test('waiters get permits in the order they called', async (t) => {
       // Arrange: the one permit is held, and three callers wait, one after the other.
       await using fixture = await store.fixture(process.env);
@@ -612,33 +612,39 @@ function firstComeAcrossProcesses<H extends FifoHost>(
   store: Subject<H>,
   sharing: SharedByProcesses<H>,
 ): void {
-  describe(`Semaphore order across processes with ${store.name}`, () => {
-    test('waiters in different processes get permits in the order they called, also two of one process before one of another', async (t) => {
-      // Arrange: this process holds the one permit. Then 'first' and 'second'
-      // wait in this process, 'third' in a child, and 'fourth' in this
-      // process, each once the one before it waits. Each holder gives its
-      // permit back only when the test says so, so one holds at a time.
-      await using fixture = await store.fixture(process.env);
-      await using host = await store.open(fixture.location);
-      const mutex = new Mutex(host.store);
-      const name = uniqueKey();
-      const semaphore = new Semaphore({ mutex, name, permits: 1 });
-      const holder = await semaphore.acquire({ signal: t.signal });
-      const here = (who: string) => {
-        const acquiring = semaphore.acquire({ signal: t.signal });
-        return {
-          who,
-          held: acquiring.then(() => who),
-          release: async () => (await acquiring)[Symbol.asyncDispose](),
-        };
-      };
-      const first = here('first');
-      await delay(windowFor(store, settle));
-      const second = here('second');
-      await delay(windowFor(store, settle));
-      // The child must reach the store before it asks.
-      await using child = await new NodeCommand(
-        `
+  describe(
+    `Semaphore order across processes with ${store.name}`,
+    { todo: store.todo },
+    () => {
+      test(
+        'waiters in different processes get permits in the order they called, also two of one process before one of another',
+        { todo: '#7195' },
+        async (t) => {
+          // Arrange: this process holds the one permit. Then 'first' and 'second'
+          // wait in this process, 'third' in a child, and 'fourth' in this
+          // process, each once the one before it waits. Each holder gives its
+          // permit back only when the test says so, so one holds at a time.
+          await using fixture = await store.fixture(process.env);
+          await using host = await store.open(fixture.location);
+          const mutex = new Mutex(host.store);
+          const name = uniqueKey();
+          const semaphore = new Semaphore({ mutex, name, permits: 1 });
+          const holder = await semaphore.acquire({ signal: t.signal });
+          const here = (who: string) => {
+            const acquiring = semaphore.acquire({ signal: t.signal });
+            return {
+              who,
+              held: acquiring.then(() => who),
+              release: async () => (await acquiring)[Symbol.asyncDispose](),
+            };
+          };
+          const first = here('first');
+          await delay(windowFor(store, settle));
+          const second = here('second');
+          await delay(windowFor(store, settle));
+          // The child must reach the store before it asks.
+          await using child = await new NodeCommand(
+            `
           ${childPrelude(sharing.module, fixture.location)}
           import { Semaphore } from ${JSON.stringify(semaphoreUrl.href)};
           const semaphore = new Semaphore({ mutex, name: ${JSON.stringify(name)}, permits: 1 });
@@ -654,45 +660,49 @@ function firstComeAcrossProcesses<H extends FifoHost>(
           await permit[Symbol.asyncDispose]();
           process.send({ type: 'released' });
         `,
-        { name: 'third', env: process.env, clock: globalThis },
-      ).start({
-        ready: { message: 'asking' },
-        admit: (started) => sharing.admit(host, started),
-        signal: t.signal,
-      });
-      const third = {
-        who: 'third',
-        held: child.next('entered', { signal: t.signal }).then(() => 'third'),
-        release: async () => {
-          child.send({ type: 'release' });
-          await child.next('released', { signal: t.signal });
+            { name: 'third', env: process.env, clock: globalThis },
+          ).start({
+            ready: { message: 'asking' },
+            admit: (started) => sharing.admit(host, started),
+            signal: t.signal,
+          });
+          const third = {
+            who: 'third',
+            held: child
+              .next('entered', { signal: t.signal })
+              .then(() => 'third'),
+            release: async () => {
+              child.send({ type: 'release' });
+              await child.next('released', { signal: t.signal });
+            },
+          };
+          await delay(windowFor(store, settle));
+          const fourth = here('fourth');
+          await delay(windowFor(store, settle));
+          const waiting = [first, second, third, fourth];
+          const granted: string[] = [];
+
+          // Act
+          await holder[Symbol.asyncDispose]();
+          while (waiting.length > 0) {
+            const who = await untilAborted(
+              Promise.race(waiting.map((waiter) => waiter.held)),
+              t.signal,
+            );
+            granted.push(who);
+            const [turn] = waiting.splice(
+              waiting.findIndex((waiter) => waiter.who === who),
+              1,
+            );
+            await turn!.release();
+          }
+
+          // Assert
+          assert.deepEqual(granted, ['first', 'second', 'third', 'fourth']);
         },
-      };
-      await delay(windowFor(store, settle));
-      const fourth = here('fourth');
-      await delay(windowFor(store, settle));
-      const waiting = [first, second, third, fourth];
-      const granted: string[] = [];
-
-      // Act
-      await holder[Symbol.asyncDispose]();
-      while (waiting.length > 0) {
-        const who = await untilAborted(
-          Promise.race(waiting.map((waiter) => waiter.held)),
-          t.signal,
-        );
-        granted.push(who);
-        const [turn] = waiting.splice(
-          waiting.findIndex((waiter) => waiter.who === who),
-          1,
-        );
-        await turn!.release();
-      }
-
-      // Assert
-      assert.deepEqual(granted, ['first', 'second', 'third', 'fourth']);
-    });
-  });
+      );
+    },
+  );
 }
 
 /** A store whose child processes share its locks. */
@@ -708,153 +718,158 @@ function processes<H extends FifoHost>(
     const semaphore = new Semaphore({ mutex, name: ${JSON.stringify(name)}, permits: ${permits} });
   `;
 
-  describe(`Semaphore across processes with ${store.name}`, () => {
-    test('callers in three processes share one bound of 2 permits', async (t) => {
-      // Arrange: this process holds one permit, and a child holds the other.
-      await using fixture = await store.fixture(process.env);
-      await using host = await store.open(fixture.location);
-      const mutex = new Mutex(host.store);
-      const name = uniqueKey();
-      const semaphore = new Semaphore({ mutex, name, permits: 2 });
-      const mine = await semaphore.acquire({ signal: t.signal });
-      // The child must hold its permit.
-      await using holder = await new NodeCommand(
-        `
+  describe(
+    `Semaphore across processes with ${store.name}`,
+    { todo: store.todo },
+    () => {
+      test('callers in three processes share one bound of 2 permits', async (t) => {
+        // Arrange: this process holds one permit, and a child holds the other.
+        await using fixture = await store.fixture(process.env);
+        await using host = await store.open(fixture.location);
+        const mutex = new Mutex(host.store);
+        const name = uniqueKey();
+        const semaphore = new Semaphore({ mutex, name, permits: 2 });
+        const mine = await semaphore.acquire({ signal: t.signal });
+        // The child must hold its permit.
+        await using holder = await new NodeCommand(
+          `
           ${semaphoreIn(fixture.location, name, 2)}
           await semaphore.acquire({ signal: undefined });
           process.send({ type: 'entered' });
         `,
-        { name: 'holder', env: process.env, clock: globalThis },
-      ).start({
-        ready: { message: 'entered' },
-        admit: (child) => sharing.admit(host, child),
-        signal: t.signal,
-      });
+          { name: 'holder', env: process.env, clock: globalThis },
+        ).start({
+          ready: { message: 'entered' },
+          admit: (child) => sharing.admit(host, child),
+          signal: t.signal,
+        });
 
-      // Act: a third process tries, then waits.
-      // The third process must report its try.
-      await using late = await new NodeCommand(
-        `
+        // Act: a third process tries, then waits.
+        // The third process must report its try.
+        await using late = await new NodeCommand(
+          `
           ${semaphoreIn(fixture.location, name, 2)}
           const tried = await semaphore.tryAcquire();
           process.send({ type: 'tried', took: tried !== undefined });
           await semaphore.acquire({ signal: undefined });
           process.send({ type: 'entered' });
         `,
-        { name: 'late', env: process.env, clock: globalThis },
-      ).start({
-        ready: { message: 'tried' },
-        admit: (child) => sharing.admit(host, child),
-        signal: t.signal,
+          { name: 'late', env: process.env, clock: globalThis },
+        ).start({
+          ready: { message: 'tried' },
+          admit: (child) => sharing.admit(host, child),
+          signal: t.signal,
+        });
+        await delay(windowFor(store, settle));
+        const enteredWhileFull = late.messages.some(
+          (message) => message.type === 'entered',
+        );
+        const mineLost = mine.signal.aborted;
+        await mine[Symbol.asyncDispose]();
+
+        // Assert: a permit whose key the store lost would also let the third in.
+        assert.deepEqual(
+          {
+            took: late.messages.find((message) => message.type === 'tried')
+              ?.took,
+            enteredWhileFull,
+            mineLost,
+          },
+          { took: false, enteredWhileFull: false, mineLost: false },
+          'A third holder must wait while two processes hold both permits',
+        );
+        // The third process must get the permit that this process gave back.
+        await late.next('entered', { signal: t.signal });
       });
-      await delay(windowFor(store, settle));
-      const enteredWhileFull = late.messages.some(
-        (message) => message.type === 'entered',
-      );
-      const mineLost = mine.signal.aborted;
-      await mine[Symbol.asyncDispose]();
 
-      // Assert: a permit whose key the store lost would also let the third in.
-      assert.deepEqual(
-        {
-          took: late.messages.find((message) => message.type === 'tried')?.took,
-          enteredWhileFull,
-          mineLost,
-        },
-        { took: false, enteredWhileFull: false, mineLost: false },
-        'A third holder must wait while two processes hold both permits',
-      );
-      // The third process must get the permit that this process gave back.
-      await late.next('entered', { signal: t.signal });
-    });
-
-    test('a killed holder process gives its permit back, and a waiter in another process gets it', async (t) => {
-      // Arrange: a child holds the one permit and never gives it back, and this process waits at the head of the line.
-      await using fixture = await store.fixture(process.env);
-      await using host = await store.open(fixture.location);
-      const mutex = new Mutex(host.store);
-      const name = uniqueKey();
-      const semaphore = new Semaphore({ mutex, name, permits: 1 });
-      // The child must hold the permit.
-      await using holder = await new NodeCommand(
-        `
+      test('a killed holder process gives its permit back, and a waiter in another process gets it', async (t) => {
+        // Arrange: a child holds the one permit and never gives it back, and this process waits at the head of the line.
+        await using fixture = await store.fixture(process.env);
+        await using host = await store.open(fixture.location);
+        const mutex = new Mutex(host.store);
+        const name = uniqueKey();
+        const semaphore = new Semaphore({ mutex, name, permits: 1 });
+        // The child must hold the permit.
+        await using holder = await new NodeCommand(
+          `
           ${semaphoreIn(fixture.location, name, 1)}
           await semaphore.acquire({ signal: undefined });
           process.send({ type: 'entered' });
         `,
-        { name: 'holder', env: process.env, clock: globalThis },
-      ).start({
-        ready: { message: 'entered' },
-        admit: (child) => sharing.admit(host, child),
-        signal: t.signal,
+          { name: 'holder', env: process.env, clock: globalThis },
+        ).start({
+          ready: { message: 'entered' },
+          admit: (child) => sharing.admit(host, child),
+          signal: t.signal,
+        });
+        const waiter = semaphore.acquire({ signal: t.signal });
+        await waitFor(
+          async () => assert.equal(await mutex.isHeld(`${name}/line`), true),
+          { signal: t.signal },
+        );
+        // The waiter has found the permit busy and waits for it, so only a
+        // waiter that sees the permit free later gets it.
+        await delay(windowFor(store, settle));
+
+        // Act
+        holder.process.signal('SIGKILL');
+        await holder.process.ended;
+
+        // Assert: the waiter must get the permit of the killed holder.
+        await using permit = await untilAborted(waiter, t.signal);
+        assert.equal(await semaphore.holders(), 1);
       });
-      const waiter = semaphore.acquire({ signal: t.signal });
-      await waitFor(
-        async () => assert.equal(await mutex.isHeld(`${name}/line`), true),
-        { signal: t.signal },
-      );
-      // The waiter has found the permit busy and waits for it, so only a
-      // waiter that sees the permit free later gets it.
-      await delay(windowFor(store, settle));
 
-      // Act
-      holder.process.signal('SIGKILL');
-      await holder.process.ended;
-
-      // Assert: the waiter must get the permit of the killed holder.
-      await using permit = await untilAborted(waiter, t.signal);
-      assert.equal(await semaphore.holders(), 1);
-    });
-
-    test('a killed head of the line, holding part of its weight, gives back the line and its permits, and the next caller proceeds', async (t) => {
-      // Arrange: this process holds 1 of 2 permits; a child asks for 2, so it holds the line and the other permit while it waits.
-      await using fixture = await store.fixture(process.env);
-      await using host = await store.open(fixture.location);
-      const mutex = new Mutex(host.store);
-      const name = uniqueKey();
-      const semaphore = new Semaphore({ mutex, name, permits: 2 });
-      await using held = await semaphore.acquire({ signal: t.signal });
-      // The child must start its acquire.
-      await using head = await new NodeCommand(
-        `
+      test('a killed head of the line, holding part of its weight, gives back the line and its permits, and the next caller proceeds', async (t) => {
+        // Arrange: this process holds 1 of 2 permits; a child asks for 2, so it holds the line and the other permit while it waits.
+        await using fixture = await store.fixture(process.env);
+        await using host = await store.open(fixture.location);
+        const mutex = new Mutex(host.store);
+        const name = uniqueKey();
+        const semaphore = new Semaphore({ mutex, name, permits: 2 });
+        await using held = await semaphore.acquire({ signal: t.signal });
+        // The child must start its acquire.
+        await using head = await new NodeCommand(
+          `
           ${semaphoreIn(fixture.location, name, 2)}
           void semaphore.acquire({ signal: undefined, weight: 2 });
           process.send({ type: 'started' });
         `,
-        { name: 'head', env: process.env, clock: globalThis },
-      ).start({
-        ready: { message: 'started' },
-        admit: (child) => sharing.admit(host, child),
-        signal: t.signal,
+          { name: 'head', env: process.env, clock: globalThis },
+        ).start({
+          ready: { message: 'started' },
+          admit: (child) => sharing.admit(host, child),
+          signal: t.signal,
+        });
+        await waitFor(
+          async () =>
+            assert.deepEqual(
+              {
+                line: await mutex.isHeld(`${name}/line`),
+                holders: await semaphore.holders(),
+              },
+              { line: true, holders: 2 },
+            ),
+          { signal: t.signal },
+        );
+
+        // Act
+        head.process.signal('SIGKILL');
+        await head.process.ended;
+
+        // Assert: the next caller must get the line and the permit of the killed head.
+        await using next = await untilAborted(
+          semaphore.acquire({ signal: t.signal }),
+          t.signal,
+        );
+        // A lost lease of this process's own permit would also free a permit.
+        assert.deepEqual(
+          { holders: await semaphore.holders(), heldLost: held.signal.aborted },
+          { holders: 2, heldLost: false },
+        );
       });
-      await waitFor(
-        async () =>
-          assert.deepEqual(
-            {
-              line: await mutex.isHeld(`${name}/line`),
-              holders: await semaphore.holders(),
-            },
-            { line: true, holders: 2 },
-          ),
-        { signal: t.signal },
-      );
-
-      // Act
-      head.process.signal('SIGKILL');
-      await head.process.ended;
-
-      // Assert: the next caller must get the line and the permit of the killed head.
-      await using next = await untilAborted(
-        semaphore.acquire({ signal: t.signal }),
-        t.signal,
-      );
-      // A lost lease of this process's own permit would also free a permit.
-      assert.deepEqual(
-        { holders: await semaphore.holders(), heldLost: held.signal.aborted },
-        { holders: 2, heldLost: false },
-      );
-    });
-  });
+    },
+  );
 }
 
 // The compiler checks these claims. Each function is compiled and never

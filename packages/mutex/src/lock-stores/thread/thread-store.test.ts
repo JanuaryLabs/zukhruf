@@ -36,7 +36,7 @@ function lookFrom(worker: Worker): Promise<unknown> {
   });
 }
 
-describe(`Cross-thread mutex with ${store.name}`, () => {
+describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
   test('a thread waits while another thread of the same process holds the key', async (t) => {
     // Arrange: the main thread holds the key.
     await using fixture = await store.fixture(process.env);
@@ -244,52 +244,59 @@ describe(`Cross-thread mutex with ${store.name}`, () => {
   });
 });
 
-describe(`Holder check across threads with ${store.name}`, () => {
-  test('a look from a worker thread sees a holder in this thread', async () => {
-    // Arrange: this thread holds the key until the worker has looked.
-    await using fixture = await store.fixture(process.env);
-    await using host = await store.open(fixture.location);
-    const mutex = new Mutex(host.store);
-    const entered = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const holding = mutex.acquire('report:daily', async () => {
-      entered.resolve();
-      await release.promise;
+describe(
+  `Holder check across threads with ${store.name}`,
+  { todo: store.todo },
+  () => {
+    test('a look from a worker thread sees a holder in this thread', async () => {
+      // Arrange: this thread holds the key until the worker has looked.
+      await using fixture = await store.fixture(process.env);
+      await using host = await store.open(fixture.location);
+      const mutex = new Mutex(host.store);
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const holding = mutex.acquire('report:daily', async () => {
+        entered.resolve();
+        await release.promise;
+      });
+      try {
+        await entered.promise;
+
+        // Act
+        const looker = startThread(
+          sharing,
+          host,
+          threadSource(
+            sharing.module,
+            fixture.location,
+            `parentPort.postMessage({ looked: await mutex.isHeld('report:daily') });`,
+          ),
+        );
+        const held = await lookFrom(looker);
+        await looker.terminate();
+
+        // Assert
+        assert.equal(held, true);
+      } finally {
+        release.resolve();
+        await holding;
+      }
     });
-    try {
-      await entered.promise;
+  },
+);
 
-      // Act
-      const looker = startThread(
-        sharing,
-        host,
-        threadSource(
-          sharing.module,
-          fixture.location,
-          `parentPort.postMessage({ looked: await mutex.isHeld('report:daily') });`,
-        ),
-      );
-      const held = await lookFrom(looker);
-      await looker.terminate();
-
-      // Assert
-      assert.equal(held, true);
-    } finally {
-      release.resolve();
-      await holding;
-    }
-  });
-});
-
-describe(`Acquire modes across threads with ${store.name}`, () => {
-  test('a thread that skips or cancels while another thread holds gets no key, and leaves the key free', async () => {
-    // Arrange: the main thread holds the key; a worker (kept alive) tries to skip.
-    await using fixture = await store.fixture(process.env);
-    await using host: ThreadHost = await store.open(fixture.location);
-    const mutex = new Mutex(host.store);
-    const holder = await hold(mutex, 'report:daily');
-    const thread = new Worker(
-      `
+describe(
+  `Acquire modes across threads with ${store.name}`,
+  { todo: store.todo },
+  () => {
+    test('a thread that skips or cancels while another thread holds gets no key, and leaves the key free', async () => {
+      // Arrange: the main thread holds the key; a worker (kept alive) tries to skip.
+      await using fixture = await store.fixture(process.env);
+      await using host: ThreadHost = await store.open(fixture.location);
+      const mutex = new Mutex(host.store);
+      const holder = await hold(mutex, 'report:daily');
+      const thread = new Worker(
+        `
 					(async () => {
 						const { parentPort } = await import('node:worker_threads');
 						const { Mutex } = await import(${JSON.stringify(mutexUrl.href)});
@@ -300,47 +307,48 @@ describe(`Acquire modes across threads with ${store.name}`, () => {
 						${skipperBody}
 					})();
 				`,
-      { eval: true },
-    );
-    sharing.admit(host, thread);
-    const results = new Promise<{
-      atOnce: unknown;
-      afterLimit: unknown;
-      cancelled: unknown;
-    }>((resolve) =>
-      thread.on('message', (message) => {
-        if (message?.type === 'results') resolve(message);
-      }),
-    );
-
-    try {
-      // Act
-      const reported = await results;
-      await holder.release();
-
-      // Assert
-      assert.deepEqual(
-        {
-          atOnce: reported.atOnce,
-          afterLimit: reported.afterLimit,
-          cancelled: reported.cancelled,
-        },
-        {
-          atOnce: { acquired: false },
-          afterLimit: { acquired: false },
-          cancelled: 'cancelled',
-        },
+        { eval: true },
       );
-      assert.equal(
-        await mutex.acquire('report:daily', async () => 'next'),
-        'next',
-        'The key must be free after the holder releases it; the thread that gave up must not keep it',
+      sharing.admit(host, thread);
+      const results = new Promise<{
+        atOnce: unknown;
+        afterLimit: unknown;
+        cancelled: unknown;
+      }>((resolve) =>
+        thread.on('message', (message) => {
+          if (message?.type === 'results') resolve(message);
+        }),
       );
-    } finally {
-      await thread.terminate();
-    }
-  });
-});
+
+      try {
+        // Act
+        const reported = await results;
+        await holder.release();
+
+        // Assert
+        assert.deepEqual(
+          {
+            atOnce: reported.atOnce,
+            afterLimit: reported.afterLimit,
+            cancelled: reported.cancelled,
+          },
+          {
+            atOnce: { acquired: false },
+            afterLimit: { acquired: false },
+            cancelled: 'cancelled',
+          },
+        );
+        assert.equal(
+          await mutex.acquire('report:daily', async () => 'next'),
+          'next',
+          'The key must be free after the holder releases it; the thread that gave up must not keep it',
+        );
+      } finally {
+        await thread.terminate();
+      }
+    });
+  },
+);
 
 describe('A worker or child whose token cannot be minted', () => {
   test('a worker thread learns that its acquire failed, takes another key, and that key is free once the thread stops', async (t) => {

@@ -15,7 +15,7 @@ import { subject as sqlserver } from '../testing/subjects/sqlserver.ts';
 // rows time out on CI's 4-processor runner (#6567).
 describe('Databases', () => {
   void describe.each([mariadb, mysql, postgres, sqlserver], (store) =>
-    describe(`Databases with ${store.name}`, () => {
+    describe(`Databases with ${store.name}`, { todo: store.todo }, () => {
       test('two stores in different databases on one server do not share a key', async () => {
         // Arrange: two databases on one server, and a holder of the key in the first.
         await using first = await store.fixture(process.env);

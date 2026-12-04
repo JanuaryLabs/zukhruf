@@ -35,6 +35,12 @@ export interface ProcessSide<H extends Host> {
 export interface Subject<H extends Host = Host> {
   /** The class name, in the title of each suite. */
   readonly name: string;
+  /**
+   * The backlog item while each suite of this store is a todo: its tests run
+   * and report, but their failures do not fail the run, until that item's fix
+   * removes the mark.
+   */
+  readonly todo?: `#${number}`;
   /** Makes a new fixture; a server-backed one finds its Docker engine through `environment`. */
   fixture(environment: NodeJS.ProcessEnv): Promise<Fixture>;
   /** Opens a store over `location`. */

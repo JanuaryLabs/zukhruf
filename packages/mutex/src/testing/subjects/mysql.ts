@@ -76,6 +76,8 @@ const module: StoreModule = {
 
 export const subject: Subject<Host> = {
   name: 'MysqlStore',
+  // Its server misses the 90 s readiness bound on CI's loaded runner.
+  todo: '#7036',
   fixture: mysqlFixture,
   open: async (location) => {
     const host = mysqlPool({

@@ -43,7 +43,7 @@ function leaseLoss<H extends Host>(
   store: Subject<H>,
   partitionable: Partitionable,
 ): void {
-  describe(`Lease loss with ${store.name}`, () => {
+  describe(`Lease loss with ${store.name}`, { todo: store.todo }, () => {
     test('a held key is still held while the server stops answering until just before the limit of the store, and lost at the limit, on the clock of the store', async (t) => {
       // Arrange: the store reaches the server through a proxy, and holds a key.
       await using fixture = await store.fixture(process.env);
@@ -100,7 +100,7 @@ function sessions<H extends Host>(
   store: Subject<H>,
   control: SessionControl,
 ): void {
-  describe(`Sessions with ${store.name}`, () => {
+  describe(`Sessions with ${store.name}`, { todo: store.todo }, () => {
     test('a killed session loses its lease before the next heartbeat', async (t) => {
       // Arrange: a heartbeat far longer than the wait, so only the end of the session can tell the holder.
       await using fixture = await store.fixture(process.env);
@@ -251,7 +251,7 @@ function pools<H extends Host>(
   store: Subject<H>,
   control: SessionControl & PoolControl,
 ): void {
-  describe(`Pooled sessions with ${store.name}`, () => {
+  describe(`Pooled sessions with ${store.name}`, { todo: store.todo }, () => {
     test('the next acquire after a cancel gets the only session of the pool', async (t) => {
       // Arrange: another store holds the key, and the waiter's only session waits for it.
       await using fixture = await store.fixture(process.env);
