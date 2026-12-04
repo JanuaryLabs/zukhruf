@@ -9,8 +9,9 @@ import type { Worker } from './worker.ts';
 // The back-off before an eager pool starts a worker again after an early
 // exit, as Kubernetes restarts a container in CrashLoopBackOff (tuned by
 // KEP-4603): 1 s, doubled for each early exit in a row, up to 60 s. A worker
-// whose warm-up fails exits early too (ADR 0010).
-const backoff = new Backoff({
+// whose warm-up fails exits early too (ADR 0010). A job whose worker cannot
+// serve now waits it too (ADR 0029).
+export const backoff = new Backoff({
   initial: 1_000,
   multiplier: 2,
   max: 60_000,

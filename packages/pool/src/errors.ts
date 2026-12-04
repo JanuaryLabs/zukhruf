@@ -45,6 +45,20 @@ export class JobFailedError extends Error {
 }
 brand(JobFailedError, 'JobFailedError');
 
+/**
+ * A worker that cannot serve now: it is well, but what it needs is busy, as
+ * HTTP 503 says. `ready()` or `run()` of a worker rejects with it, and the
+ * owner keeps the job and tries again after a back-off, until the kind's
+ * `expireInSeconds` (ADR 0029). BullMQ's RateLimitError.
+ */
+export class WorkerUnavailableError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'WorkerUnavailableError';
+  }
+}
+brand(WorkerUnavailableError, 'WorkerUnavailableError');
+
 /** The job was cancelled, by cancel() of a handle or by the abort of a run. Temporal's CancelledFailure. */
 export class JobCancelledError extends Error {
   constructor(id: string) {

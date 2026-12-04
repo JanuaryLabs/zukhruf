@@ -254,6 +254,18 @@ A job that needs the slot of an exited worker starts a new worker. An eager star
 
 A worker whose warm-up fails is an early exit too. An eager startup starts that slot again after the back-off, also when a job started the worker, so the pool has warm workers again before the next job. See [ADR 0010](./docs/adr/0010-an-eager-pool-starts-a-worker-again-after-its-warm-up-fails.md).
 
+## When a worker cannot serve now
+
+A worker that is well but cannot serve now, because what it needs is busy, rejects its `ready()` or `run()` with `WorkerUnavailableError`, as a server answers HTTP 503:
+
+```ts
+import { WorkerUnavailableError } from '@zukhruf/pool';
+
+if (reply.unavailable) throw new WorkerUnavailableError(reply.unavailable);
+```
+
+The owner keeps the job active and tries again after the back-off of a slot: 1 s, doubled for each such failure in a row, up to 60 s. It tries a failed warm-up on a new worker, and a failed run on the same worker. When the next wait would reach the kind's `expireInSeconds`, the owner fails the job with the worker's last `WorkerUnavailableError`, and the store runs it again by `retryLimit`. Every other error fails the job at once. A run that the worker could not serve is no sample of the sizing. See [ADR 0029](./docs/adr/0029-a-job-whose-worker-cannot-serve-now-waits-a-back-off-and-tries-again-until-the-kinds-time-limit.md).
+
 ## Run the pool on a clock
 
 The owner measures the time of each job, waits before it replaces a worker that exited early, and gives the eviction the clock for its waits. All of these run on the `clock` that you give. Give `globalThis` in production. A test gives `createClock()` of `@sinonjs/fake-timers` and moves it with `await clock.tickAsync(ms)`, so a back-off of 60 seconds or a sizing window of 2 seconds takes no real time ([`@zukhruf/async`](../async/README.md#run-a-wait-on-a-clock)).
@@ -297,6 +309,7 @@ The threads of the store run in real time, so a clock that moves while a thread 
 | `JobCancelledError`       | `run` or `result` rejects with it when the job was cancelled, by `cancel()` of a handle or by the abort of a `run` of another caller.                                                                                                                                                                                                                                                                                                       |
 | `JobNotFoundError`        | `result` rejects with it when the store has no job with the id: it was deleted after the retention, it belongs to another revision, or it never existed.                                                                                                                                                                                                                                                                                    |
 | `DeprecatedRevisionError` | `start`, `run` or `result` rejects with it, and `ready()` of a host that never owned, when the store holds a newer revision of the kind: update the host. `kind`, `revision` and `newest` name the kind, the host's revision and the newest ([src/pool-workers.test.ts](./src/pool-workers.test.ts)).                                                                                                                                       |
+| `WorkerUnavailableError`  | A worker throws it from `ready()` or `run()` when it cannot serve now. The owner does not fail the job for it until the kind's time limit; then `failure` of the `JobFailedError` has its name and message ([When a worker cannot serve now](#when-a-worker-cannot-serve-now)).                                                                                                                                                             |
 | `DisposedError`           | `run`, `result`, `start`, `cancel()` or `stats` rejects with it when the host disposed its `Pool`, also while it waited.                                                                                                                                                                                                                                                                                                                    |
 | The reason of `signal`    | `run` or `result` rejects with it when the caller's signal aborted.                                                                                                                                                                                                                                                                                                                                                                         |
 | `RangeError`              | `new WorkerKind` gets a name whose channel `<name>.new-job` has 64 bytes or more ([src/worker-kind.test.ts](./src/worker-kind.test.ts)).                                                                                                                                                                                                                                                                                                    |
@@ -411,6 +424,9 @@ class DeprecatedRevisionError extends Error {
   readonly newest: number; // the newest in the store
 }
 class DisposedError extends Error {}
+class WorkerUnavailableError extends Error {
+  constructor(message: string, options?: ErrorOptions); // a worker throws it: it cannot serve now
+}
 // Re-exported: NetworkDirectoryError of @zukhruf/fs, LeaderSelectorWarning of @zukhruf/election.
 
 class PoolWarning extends Error {
@@ -517,12 +533,12 @@ class IdleTimeout implements Eviction {
 - [ADR 0002](./docs/adr/0002-a-sizing-that-learns-compares-one-more-worker-between-two-windows.md): a sizing that learns compares one more worker between two windows.
 - [ADR 0003](./docs/adr/0003-the-pool-learns-that-a-worker-ended-from-its-exit.md): the pool learns that a worker ended from its exit (superseded in part by process ADR 0007).
 - [ADR 0004](./docs/adr/0004-a-pool-reports-its-stats-as-one-snapshot-of-counts.md): a pool reports its stats as one snapshot of counts.
-- [ADR 0005](./docs/adr/0005-an-eager-pool-backs-off-before-it-replaces-a-worker-that-exited-early.md): an eager pool backs off before it replaces a worker that exited early.
+- [ADR 0005](./docs/adr/0005-an-eager-pool-backs-off-before-it-replaces-a-worker-that-exited-early.md): an eager pool backs off before it replaces a worker that exited early (superseded in part by ADR 0029).
 - [ADR 0006](./docs/adr/0006-the-pool-evicts-an-idle-worker-that-its-eviction-lets-go-and-lends-an-idle-worker-first.md): the pool evicts an idle worker that its eviction lets go, and lends an idle worker first.
 - [ADR 0007](./docs/adr/0007-a-sizing-that-learns-keeps-learning-in-steps-both-ways-and-pauses-between-steps-that-change-nothing.md): a sizing that learns keeps learning in steps both ways, and pauses between steps that change nothing.
 - [ADR 0008](./docs/adr/0008-the-pool-measures-and-waits-on-the-clock-that-the-caller-gives.md): the pool measures and waits on the clock that the caller gives.
 - [ADR 0009](./docs/adr/0009-a-sizing-reads-the-capacity-from-the-computer-that-the-caller-gives.md): a sizing reads the capacity from the computer that the caller gives.
-- [ADR 0010](./docs/adr/0010-an-eager-pool-starts-a-worker-again-after-its-warm-up-fails.md): an eager pool starts a worker again after its warm-up fails.
+- [ADR 0010](./docs/adr/0010-an-eager-pool-starts-a-worker-again-after-its-warm-up-fails.md): an eager pool starts a worker again after its warm-up fails (superseded in part by ADR 0029).
 - [ADR 0011](./docs/adr/0011-every-pool-is-a-pool-for-the-computer-and-one-owner-pulls-its-jobs-from-a-store-that-every-host-writes-to.md): every pool is a pool for the computer, and one owner pulls its jobs from a store that every host writes to.
 - [ADR 0012](./docs/adr/0012-a-job-is-data-and-the-worker-kind-runs-it.md): a job is data, and the worker kind runs it.
 - [ADR 0013](./docs/adr/0013-pool-sends-jobs-and-pool-workers-offers-the-workers-of-its-host.md): `Pool` sends jobs, and `PoolWorkers` offers the workers of its host.
@@ -541,3 +557,4 @@ class IdleTimeout implements Eviction {
 - [ADR 0026](./docs/adr/0026-start-accepts-a-job-now-and-a-job-handle-reads-its-output-later-from-any-host.md): `start` accepts a job now, and a `JobHandle` reads its output later from any host.
 - [ADR 0027](./docs/adr/0027-a-pool-error-is-recognized-across-copies-of-the-package-by-a-symbol-brand.md): a pool error is recognized across copies of the package by a symbol brand.
 - [ADR 0028](./docs/adr/0028-the-store-opens-its-queue-and-its-notifications-each-in-a-thread-of-its-own-after-the-check-of-its-folder.md): the store opens its queue and its notifications each in a thread of its own, after the check of its folder.
+- [ADR 0029](./docs/adr/0029-a-job-whose-worker-cannot-serve-now-waits-a-back-off-and-tries-again-until-the-kinds-time-limit.md): a job whose worker cannot serve now waits a back-off and tries again until the kind's time limit.

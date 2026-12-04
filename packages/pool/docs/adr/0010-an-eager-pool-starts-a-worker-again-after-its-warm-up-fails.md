@@ -1,5 +1,7 @@
 # An eager pool starts a worker again after its warm-up fails
 
+Superseded in part on 2026-12-04 (#7230) for a warm-up that cannot serve now. The job that waits for a warm-up that rejects with `WorkerUnavailableError` does not fail: it waits the back-off and tries again on a new worker, until the kind's time limit ([ADR 0029](./0029-a-job-whose-worker-cannot-serve-now-waits-a-back-off-and-tries-again-until-the-kinds-time-limit.md)).
+
 An eager startup starts workers before jobs need them, so that a job finds a warm worker. When `ready()` of a worker rejected, the pool killed and closed the worker and left its slot empty. No worker started there until a job needed the slot. That job then waited for a full warm-up. In context-compiler, a Vision worker warms up in 60 to 120 s, and Vision fails now and then under load (#2896). One failed warm-up thus made a job wait for a cold start, although the pool had time to warm a worker before it (#3675).
 
 Now a failed warm-up is an early exit of its slot. In an eager pool, the slot counts one more early exit in a row and waits the back-off of ADR 0005: 1 s, doubled for each early exit in a row, up to 60 s. Then the pool starts a worker in the slot again. The rule holds for each failed start in an eager pool: for a worker that the startup starts, and for a worker that a job starts.

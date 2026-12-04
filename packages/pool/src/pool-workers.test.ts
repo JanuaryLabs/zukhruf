@@ -53,6 +53,7 @@ import {
   type Startup,
   type Worker,
   WorkerKind,
+  WorkerUnavailableError,
 } from './index.ts';
 
 const realStatfs = fsPromises.statfs;
@@ -2518,6 +2519,180 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     assert.equal(created.length, 3);
   });
 });
+
+// The owner on a fake clock keeps a job whose worker cannot serve now, and
+// tries it again after a back-off.
+describe(
+  'PoolWorkers keeps a job whose worker cannot serve now, on a fake clock',
+  { concurrency: true },
+  () => {
+    test('a job whose worker cannot warm up now waits 1 s, then 2 s, starts a new worker after each wait, and completes once one warms up', async (t) => {
+      await using folder = await new TemporaryFiles().directory('pool-');
+      const clock = attachable(createClock(Date.now()));
+      const workers = new BusyWorkers({ warmUps: 2, runs: 0 });
+      await using owner = busyOwner(clock, folder.path, workers, {
+        retryLimit: 0,
+        expireInSeconds: 60,
+      });
+      await using pool = new Pool({
+        kind: owner.kind,
+        store: owner.store,
+        clock,
+      });
+      await using sending = await sender(owner.store, clock);
+      const job = await pool.start({ id: 'a' });
+      await untilCreated(t, workers, 1);
+
+      for (const wait of [1_000, 2_000]) {
+        const created = workers.created.length;
+        await runFor(clock, wait - 1);
+        assert.equal(
+          workers.created.length,
+          created,
+          `the job still waits at ${wait - 1} ms`,
+        );
+        await runFor(clock, 1);
+        await untilCreated(t, workers, created + 1);
+      }
+
+      assert.deepEqual(await job.result(), { id: 'a' });
+      const [stored] = await sending.jobs.findJobs(queue);
+      assert.deepEqual([stored?.state, stored?.retryCount], ['completed', 0]);
+      assert.equal(workers.created.length, 3);
+    });
+
+    test('a job whose worker cannot run it now waits 1 s and runs again on the same worker, and no other worker starts', async (t) => {
+      await using folder = await new TemporaryFiles().directory('pool-');
+      const clock = attachable(createClock(Date.now()));
+      const workers = new BusyWorkers({ warmUps: 0, runs: 1 });
+      await using owner = busyOwner(clock, folder.path, workers, {
+        retryLimit: 0,
+        expireInSeconds: 60,
+      });
+      await using pool = new Pool({
+        kind: owner.kind,
+        store: owner.store,
+        clock,
+      });
+      await using sending = await sender(owner.store, clock);
+      const job = await pool.start({ id: 'a' });
+      await untilRuns(t, workers, 1);
+
+      await runFor(clock, 999);
+      assert.equal(workers.runs, 1, 'the job still waits at 999 ms');
+      await runFor(clock, 1);
+
+      assert.deepEqual(await job.result(), { id: 'a' });
+      const [stored] = await sending.jobs.findJobs(queue);
+      assert.deepEqual([stored?.state, stored?.retryCount], ['completed', 0]);
+      assert.equal(workers.runs, 2);
+      assert.equal(workers.created.length, 1);
+    });
+
+    test("a job whose worker cannot serve now stays active, and fails with the worker's error once the next wait would pass the kind's expireInSeconds", async (t) => {
+      await using folder = await new TemporaryFiles().directory('pool-');
+      const clock = attachable(createClock(Date.now()));
+      const workers = new BusyWorkers({ warmUps: 0, runs: Infinity });
+      await using owner = busyOwner(clock, folder.path, workers, {
+        retryLimit: 0,
+        expireInSeconds: 60,
+      });
+      await using pool = new Pool({
+        kind: owner.kind,
+        store: owner.store,
+        clock,
+      });
+      await using sending = await sender(owner.store, clock);
+      const job = await pool.start({ id: 'a' });
+      await untilRuns(t, workers, 1);
+
+      // Runs at 0, 1, 3, 7, 15 and 31 s; the next wait, 32 s, would end at
+      // 63 s, past the 60 s of the kind. The heartbeat of 10 s lapses unless
+      // the owner touches the job.
+      await runFor(clock, 30_999);
+      const [waiting] = await sending.jobs.findJobs(queue);
+      assert.deepEqual([waiting?.state, workers.runs], ['active', 5]);
+      await runFor(clock, 1);
+
+      await assert.rejects(job.result(), (error) => {
+        assert.ok(error instanceof JobFailedError);
+        assert.deepEqual(error.failure, {
+          name: 'WorkerUnavailableError',
+          message: BUSY,
+        });
+        return true;
+      });
+      assert.equal(workers.runs, 6);
+    });
+
+    test("a job that waits when the owner's term ends fails its attempt with the worker's error, the store retries it by the kind's retryLimit, and the disposal waits for no back-off", async (t) => {
+      await using folder = await new TemporaryFiles().directory('pool-');
+      const clock = attachable(createClock(Date.now()));
+      const workers = new BusyWorkers({ warmUps: 0, runs: Infinity });
+      await using owner = busyOwner(clock, folder.path, workers, {
+        retryLimit: 1,
+        expireInSeconds: 60,
+      });
+      await using pool = new Pool({
+        kind: owner.kind,
+        store: owner.store,
+        clock,
+      });
+      await using sending = await sender(owner.store, clock);
+      await pool.start({ id: 'a' });
+      await untilRuns(t, workers, 1);
+      await runFor(clock, 1_000);
+      await untilRuns(t, workers, 2);
+
+      // The job waits 2 s now. The clock stands still, so a disposal that
+      // waited for the back-off would never end.
+      await owner.dispose();
+      await runFor(clock, 60_000);
+
+      assert.equal(workers.runs, 2);
+      // The next owner's fetch counts the retry.
+      const [stored] = await sending.jobs.findJobs(queue);
+      assert.deepEqual(
+        [stored?.state, stored?.retryCount, stored?.output],
+        ['retry', 0, { name: 'WorkerUnavailableError', message: BUSY }],
+      );
+    });
+
+    test("a job whose worker fails with any other error fails at once, and the store retries it by the kind's retryLimit", async (t) => {
+      await using folder = await new TemporaryFiles().directory('pool-');
+      const clock = attachable(createClock(Date.now()));
+      const workers = new BusyWorkers({
+        warmUps: 0,
+        runs: 0,
+        failure: 'Cannot read image',
+      });
+      await using owner = busyOwner(clock, folder.path, workers, {
+        retryLimit: 1,
+        expireInSeconds: 60,
+      });
+      await using pool = new Pool({
+        kind: owner.kind,
+        store: owner.store,
+        clock,
+      });
+      await using sending = await sender(owner.store, clock);
+      const job = await pool.start({ id: 'a' });
+
+      // The clock stands still: no wait of the owner can end.
+      await assert.rejects(job.result({ signal: t.signal }), (error) => {
+        assert.ok(error instanceof JobFailedError);
+        assert.deepEqual(error.failure, {
+          name: 'Error',
+          message: 'Cannot read image',
+        });
+        return true;
+      });
+      const [stored] = await sending.jobs.findJobs(queue);
+      assert.deepEqual([stored?.state, stored?.retryCount], ['failed', 1]);
+      assert.equal(workers.runs, 2);
+    });
+  },
+);
 
 // The owner on a fake clock closes an idle worker that its eviction lets go.
 // A Pool on the same clock sends the jobs, and the owner hears of each at
@@ -6016,6 +6191,135 @@ class HeldWorker implements Worker<{ id: string }, { id: string }> {
   async close(): Promise<void> {
     this.#exit.open();
   }
+}
+
+// The message of a worker that cannot serve now.
+const BUSY = 'Vision is at capacity';
+
+/**
+ * Workers in the test process that cannot serve now for the first `warmUps`
+ * warm-ups and the first `runs` runs of them all, and then serve: a run
+ * answers its input. With `failure`, each run fails with a plain Error of it.
+ */
+class BusyWorkers {
+  readonly created: BusyWorker[] = [];
+  runs = 0;
+  #warmUps: number;
+  #runs: number;
+  readonly #failure: string | undefined;
+
+  constructor(options: { warmUps: number; runs: number; failure?: string }) {
+    this.#warmUps = options.warmUps;
+    this.#runs = options.runs;
+    this.#failure = options.failure;
+  }
+
+  create = (): BusyWorker => {
+    const worker = new BusyWorker(this);
+    this.created.push(worker);
+    return worker;
+  };
+
+  warmUp(): void {
+    if (this.#warmUps === 0) return;
+    this.#warmUps--;
+    throw new WorkerUnavailableError(BUSY);
+  }
+
+  run(input: { id: string }): { id: string } {
+    this.runs++;
+    if (this.#failure !== undefined) throw new Error(this.#failure);
+    if (this.#runs > 0) {
+      this.#runs--;
+      throw new WorkerUnavailableError(BUSY);
+    }
+    return { id: input.id };
+  }
+}
+
+class BusyWorker implements Worker<{ id: string }, { id: string }> {
+  readonly #workers: BusyWorkers;
+  readonly #exit = new Latch();
+
+  constructor(workers: BusyWorkers) {
+    this.#workers = workers;
+  }
+
+  async ready(): Promise<void> {
+    this.#workers.warmUp();
+  }
+
+  async run(input: { id: string }): Promise<{ id: string }> {
+    return this.#workers.run(input);
+  }
+
+  exited(): Promise<void> {
+    return this.#exit.wait();
+  }
+
+  kill(): void {
+    this.#exit.open();
+  }
+
+  async close(): Promise<void> {
+    this.#exit.open();
+  }
+}
+
+/** PoolWorkers of the "echo" kind with one slot, whose workers start when a job needs one. */
+function busyOwner(
+  clock: FakeClock,
+  folder: string,
+  workers: BusyWorkers,
+  settings: { retryLimit: number; expireInSeconds: number },
+) {
+  const store = join(folder, 'store.sqlite');
+  const kind = new WorkerKind<{ id: string }, { id: string }>({
+    name: 'echo',
+    revision: 1,
+    policy: 'standard',
+    ...settings,
+  });
+  const owner = new PoolWorkers({
+    kind,
+    store,
+    clock,
+    create: workers.create,
+    size: new Fixed(1),
+    startup: new OnDemand(),
+    eviction: new NoEviction(),
+  });
+  return {
+    store,
+    kind,
+    /** Disposes the owner: a job that waits a back-off fails its attempt. */
+    dispose: () => owner[Symbol.asyncDispose](),
+    [Symbol.asyncDispose]: () => owner[Symbol.asyncDispose](),
+  };
+}
+
+/** Waits in real time, with the clock still, until the owner created `count` workers. */
+async function untilCreated(
+  t: TestContext,
+  workers: BusyWorkers,
+  count: number,
+): Promise<void> {
+  await waitFor(() => assert.equal(workers.created.length, count), {
+    signal: t.signal,
+    interval: 5,
+  });
+}
+
+/** Waits in real time, with the clock still, until the workers ran `count` times. */
+async function untilRuns(
+  t: TestContext,
+  workers: BusyWorkers,
+  count: number,
+): Promise<void> {
+  await waitFor(() => assert.equal(workers.runs, count), {
+    signal: t.signal,
+    interval: 5,
+  });
 }
 
 /** PoolWorkers of the "echo" kind in the test process, once it owns. */

@@ -9,6 +9,7 @@ import {
   JobFailedError,
   JobNotFoundError,
   PoolWarning,
+  WorkerUnavailableError,
 } from './index.ts';
 
 // A module that Node loads again under another URL is a second module record,
@@ -58,6 +59,11 @@ void test.each(
       error: new errors.JobNotFoundError('job-1'),
     },
     {
+      first: WorkerUnavailableError,
+      second: errors.WorkerUnavailableError,
+      error: new errors.WorkerUnavailableError('Vision is at capacity'),
+    },
+    {
       first: PoolWarning,
       second: warnings.PoolWarning,
       error: new warnings.PoolWarning(new Error('boom'), {
@@ -79,6 +85,7 @@ const poolErrors = [
   new JobCancelledError('job-1'),
   new JobFailedError('job-1', { name: 'Error', message: 'boom' }),
   new JobNotFoundError('job-1'),
+  new WorkerUnavailableError('Vision is at capacity'),
   new PoolWarning(new Error('boom'), {
     code: 'ZUKHRUF_POOL_QUEUE_ERROR',
     queue: 'resize',
