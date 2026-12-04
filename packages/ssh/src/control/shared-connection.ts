@@ -23,7 +23,7 @@ import {
   sessionChannel,
 } from './control-client.ts';
 import { type ChannelOpener, serveConnection } from './control-master.ts';
-import type { Request } from './messages.ts';
+import type { Ask } from './messages.ts';
 import { SharedConnectionWarning } from './shared-connection-warning.ts';
 
 /**
@@ -220,11 +220,12 @@ interface MasterState {
 
 /**
  * The connection of this process, served to the others on the socket. Each
- * connection that it serves (a hold or a channel) keeps the process alive,
- * as each mux client keeps OpenSSH's master (channel_still_open counts
- * SSH_CHANNEL_MUX_CLIENT); the listener does not. After close() it serves
- * until its last connection ends, then removes the socket and closes the
- * connection.
+ * connection that it serves (a hold or a channel) to another process keeps
+ * the process alive, as each mux client keeps OpenSSH's master
+ * (channel_still_open counts SSH_CHANNEL_MUX_CLIENT); the listener does not,
+ * nor does a connection from this process, whose client end decides
+ * (#6971). After close() it serves until its last connection ends, then
+ * removes the socket and closes the connection.
  */
 class MasterConnection implements SharedConnection {
   readonly #socket: string;
@@ -493,7 +494,7 @@ class ElectedConnection implements SharedConnection {
   }
 
   /** The channel through the master, or 'lost' when no master answers at the socket. */
-  async #through(role: Role, request: Request): Promise<Socket | 'lost'> {
+  async #through(role: Role, ask: Ask): Promise<Socket | 'lost'> {
     let socket: Socket;
     try {
       socket = await greet(this.#socket);
@@ -508,7 +509,7 @@ class ElectedConnection implements SharedConnection {
       this.#lose(role);
       return 'lost';
     }
-    return (await sendRequest(socket, request)).unref();
+    return (await sendRequest(socket, ask)).unref();
   }
 
   #lose(role: Role): void {

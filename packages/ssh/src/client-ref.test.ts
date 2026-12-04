@@ -581,6 +581,91 @@ test(
 );
 
 test(
+  'a process that calls share() twice on one ControlPath, so that it joins the master it became, exits by itself after it unrefs both connections (#6971)',
+  { skip: noSshd },
+  async (t) => {
+    // Arrange: the owner becomes the master, then joins it and runs a
+    // command through the join.
+    await using directory = await new TemporaryFiles().directory('ssh-', {
+      parent: '/tmp',
+    });
+    await using sshd = await startSshd();
+    const file = await writeSharingConfig(directory.path, sshd);
+    await using owner = await startOwner(
+      ['share', file, 'box', directory.path, '--join-self'],
+      t.signal,
+    );
+
+    // Act
+    owner.unref();
+
+    // Assert
+    assert.deepEqual(await owner.exited(t.signal), { code: 0, signal: null });
+    assert.equal(sshd.connections(), 1);
+  },
+);
+
+test(
+  'a process that joined the master it became and holds an idle channel through that join exits by itself after it unrefs both connections (#6971)',
+  { skip: noSshd },
+  async (t) => {
+    // Arrange: the channel goes to a TCP server of this process, which keeps
+    // it open.
+    await using directory = await new TemporaryFiles().directory('ssh-', {
+      parent: '/tmp',
+    });
+    await using sshd = await startSshd();
+    const file = await writeSharingConfig(directory.path, sshd);
+    await using target = await new Server(() => undefined).serve(
+      new TcpEndpoint(),
+    );
+    await using owner = await startOwner(
+      [
+        'share',
+        file,
+        'box',
+        directory.path,
+        '--join-self',
+        '--hold-dial',
+        String(target.address.port),
+      ],
+      t.signal,
+    );
+
+    // Act
+    owner.unref();
+
+    // Assert
+    assert.deepEqual(await owner.exited(t.signal), { code: 0, signal: null });
+    assert.equal(sshd.connections(), 1);
+  },
+);
+
+test(
+  'a process that joined the master it became and keeps a session running through that join exits by itself after it unrefs both connections (#6971)',
+  { skip: noSshd },
+  async (t) => {
+    // Arrange: the session runs cat, which waits on its input.
+    await using directory = await new TemporaryFiles().directory('ssh-', {
+      parent: '/tmp',
+    });
+    await using sshd = await startSshd();
+    const file = await writeSharingConfig(directory.path, sshd);
+    await using owner = await startOwner(
+      ['share', file, 'box', directory.path, '--join-self', '--hold-session'],
+      t.signal,
+    );
+
+    // Act
+    owner.unref();
+
+    // Assert
+    assert.deepEqual(await owner.exited(t.signal), { code: 0, signal: null });
+    assert.equal(sshd.connections(), 1);
+  },
+);
+
+test(
   'a master that serves no other process ends its connection at close(): the close resolves before the process exits, and the server sees the connection end',
   { skip: noSshd },
   async (t) => {
