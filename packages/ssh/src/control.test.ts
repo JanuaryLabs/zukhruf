@@ -2,19 +2,19 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { access, readFile } from 'node:fs/promises';
-import type { Socket } from 'node:net';
+import { type Socket, connect } from 'node:net';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { type Duplex, Readable, finished } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
-import { test } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { Server, TcpEndpoint } from '@zukhruf/net';
+import { test } from '@zukhruf/parameterized-test';
 import { PipeEndpoint } from '@zukhruf/pipes';
 import { Command, type Process } from '@zukhruf/process';
 
@@ -939,3 +939,117 @@ test('a master over a channel opener whose dial refuses gives a control client t
   assert.equal(dialed.reason, 'resource-shortage');
   assert.equal(dialed.description, 'the host bounds its opens');
 });
+
+/**
+ * Speaks the control protocol by hand, as a client of an older version of
+ * the package does: it connects to `path`, sends `request` as its first frame, and gives
+ * the master's frames up to the reply, and the socket. Each frame is one byte
+ * of type, four bytes of length (big-endian) and the payload. The types are
+ * those of src/control/wire.ts: 0 the request, 1 the reply, 10 the hello.
+ */
+async function askAsAnOlderClient(
+  path: string,
+  request: object,
+): Promise<{
+  readonly frames: readonly { type: number; payload: string }[];
+  readonly socket: Socket;
+}> {
+  const socket = connect(path);
+  const payload = Buffer.from(JSON.stringify(request));
+  const header = Buffer.alloc(5);
+  header.writeUInt8(0, 0);
+  header.writeUInt32BE(payload.length, 1);
+  socket.write(Buffer.concat([header, payload]));
+  const frames: { type: number; payload: string }[] = [];
+  const replied = Promise.withResolvers<void>();
+  let buffered = Buffer.alloc(0);
+  const onData = (chunk: Buffer): void => {
+    buffered = Buffer.concat([buffered, chunk]);
+    while (
+      buffered.length >= 5 &&
+      buffered.length >= 5 + buffered.readUInt32BE(1)
+    ) {
+      const end = 5 + buffered.readUInt32BE(1);
+      frames.push({
+        type: buffered.readUInt8(0),
+        payload: buffered.subarray(5, end).toString(),
+      });
+      buffered = buffered.subarray(end);
+    }
+    if (frames.length < 2) return;
+    socket.off('data', onData);
+    socket.pause();
+    if (buffered.length > 0) socket.unshift(buffered);
+    replied.resolve();
+  };
+  socket.on('data', onData);
+  socket.once('close', () =>
+    replied.reject(new Error('the master closed before its reply')),
+  );
+  await replied.promise;
+  return { frames, socket };
+}
+
+void test.each(
+  [
+    {
+      name: 'a hold with no pid, as an older client sends it',
+      request: { kind: 'hold' },
+    },
+    {
+      name: 'a dial with no pid, as an older client sends it',
+      request: { kind: 'dial', network: 'tcp', address: '127.0.0.1:22' },
+    },
+    {
+      name: 'a session with no pid, as an older client sends it',
+      request: { kind: 'session', start: { command: 'true', env: {} } },
+    },
+    {
+      name: 'a hold whose pid is not a number',
+      request: { kind: 'hold', pid: String(process.pid) },
+    },
+  ],
+  ({ name, request }) =>
+    test(`a master refuses ${name}: its reply is an error, it opens no channel, and it ends the connection`, async () => {
+      // Arrange
+      await using directory = await new TemporaryFiles().directory('control-', {
+        parent: '/tmp',
+      });
+      const opener: ChannelOpener = {
+        dial: () => assert.fail('the master opened a channel'),
+        newSession: () => assert.fail('the master opened a session'),
+      };
+      await using master = await ControlMaster.listen(
+        opener,
+        join(directory.path, 'ssh.sock'),
+      );
+
+      // Act
+      const { frames, socket } = await askAsAnOlderClient(master.path, request);
+      try {
+        // Assert: the hello (type 10), then the reply (type 1).
+        assert.deepEqual(
+          frames.map(({ type, payload }) => {
+            if (payload === '') return { type };
+            const message: unknown = JSON.parse(payload);
+            return { type, message };
+          }),
+          [
+            { type: 10 },
+            {
+              type: 1,
+              message: {
+                opened: false,
+                error: {
+                  message: 'ssh: the control client sent no valid request',
+                },
+              },
+            },
+          ],
+        );
+        assert.equal(await text(socket), '');
+      } finally {
+        socket.destroy();
+      }
+    }),
+);

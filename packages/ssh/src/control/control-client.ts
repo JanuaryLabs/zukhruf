@@ -11,6 +11,7 @@ import {
 } from '../session.ts';
 import { ControlStream } from './control-stream.ts';
 import {
+  type Ask,
   type Ending,
   type Request,
   fromWire,
@@ -63,8 +64,8 @@ function protocolError(): Error {
 }
 
 /** Connects and sends the request, and resolves with the socket when the master opened the channel. */
-async function openChannel(path: string, request: Request): Promise<Socket> {
-  return sendRequest(await greet(path), request);
+async function openChannel(path: string, ask: Ask): Promise<Socket> {
+  return sendRequest(await greet(path), ask);
 }
 
 /** The peer at the socket closed, or spoke another protocol, before a hello: no request reached a master. */
@@ -100,11 +101,9 @@ export async function greet(
   }
 }
 
-/** Sends the request on a socket that greet() gave, and resolves with the socket when the master opened the channel. */
-export async function sendRequest(
-  socket: Socket,
-  request: Request,
-): Promise<Socket> {
+/** Sends the request of `ask` and this process's pid on a socket that greet() gave, and resolves with the socket when the master opened the channel. */
+export async function sendRequest(socket: Socket, ask: Ask): Promise<Socket> {
+  const request: Request = { ...ask, pid: process.pid };
   socket.write(encodeJson(FrameType.request, request));
   try {
     const frame = await readFirstFrame(socket, masterClosed());

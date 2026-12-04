@@ -1,5 +1,7 @@
 # A control master serves the channels of one connection to other processes
 
+Amended in part on 2026-12-04 (#6971): each request also carries the pid of the client that sends it, and a master refuses a request without one; a connection from the master's own process does not keep it alive ([ADR 0013](./0013-processes-share-a-connection-by-controlmaster-and-controlpath-as-openssh-shares-one.md), amendment of 2026-12-04).
+
 A test run on an SSH engine starts many test processes, and each test connects. One handshake to the engine host takes 0.2–0.7 s to a host on Tailscale and 1.3–2.1 s to a far host (measured 2026-11-18, backlog #4503), so a connection for each test adds about 2 s to each test case. A process can share one connection between its own clients, but the test processes are many processes.
 
 An SSH connection is a TCP connection with the state of its cipher. Only one process can hold it. Another process reaches it only through the process that holds it. OpenSSH does this with `ControlMaster`: the first `ssh` holds the connection and listens on the Unix socket of `ControlPath`, and each later `ssh -S <path>` asks it for a session or a forward (`PROTOCOL.mux` of OpenSSH). The later `ssh` passes its stdin, stdout and stderr to the master as file descriptors (`SCM_RIGHTS`). Node.js cannot send a file descriptor over a Unix socket, so the package cannot speak `PROTOCOL.mux`.

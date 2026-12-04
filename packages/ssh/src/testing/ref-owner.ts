@@ -12,6 +12,7 @@
 //     [--replies-after-unref <count>]
 //   node ref-owner.ts config <ssh config file> <destination> <home>
 //   node ref-owner.ts share <ssh config file> <destination> <home>
+//     [--hold-dial <port>] [--hold-session] [--join-self]
 //   node ref-owner.ts master <sshd port> <user key path> <socket path>
 //     [--unref-then-ref]
 //
@@ -32,6 +33,12 @@
 // or becomes it; at `unref` it calls unref() of the shared connection.
 // --hold-dial <port> opens a channel to 127.0.0.1:<port> before `idle` and
 // keeps it open, idle, as an HTTP agent keeps a connection in its pool.
+// --hold-session starts `cat` in a session before `idle` and keeps it
+// running, waiting on its input.
+// --join-self calls share() a second time, which joins the master of this
+// process, runs a command through it before `idle`, and opens the channel of
+// --hold-dial or --hold-session through it; at `unref` it unrefs that
+// connection too.
 // master: Client.dial and client.unref(), then a ControlMaster on <socket
 // path>, so only the master's listener keeps the process alive; at `unref` it
 // calls master.unref() too. --unref-then-ref calls master.unref() and
@@ -45,7 +52,12 @@ import { parseArgs } from 'node:util';
 
 import { OpenSshConfig, type SharedConnection } from '../config.ts';
 import { ControlMaster } from '../control.ts';
-import { Client, type ClientConfig, PrivateKey } from '../index.ts';
+import {
+  Client,
+  type ClientConfig,
+  PrivateKey,
+  type Session,
+} from '../index.ts';
 import { PATH } from './path.ts';
 
 // The arguments after argv[1], the script, or the name of a NodeCommand.
@@ -60,6 +72,8 @@ const { values, positionals } = parseArgs({
     'session-after-unref': { type: 'boolean', default: false },
     'replies-after-unref': { type: 'string' },
     'hold-dial': { type: 'string' },
+    'hold-session': { type: 'boolean', default: false },
+    'join-self': { type: 'boolean', default: false },
   },
 });
 const [route, ...args] = positionals;
@@ -150,13 +164,36 @@ async function resolveConfig(
   });
 }
 
-async function shared(
-  config: OpenSshConfig,
-): Promise<{ client: SharedConnection; channel?: Duplex }> {
+interface Shared {
+  client: SharedConnection;
+  joined?: SharedConnection;
+  channel?: Duplex | Session;
+}
+
+async function shared(config: OpenSshConfig): Promise<Shared> {
   const client = await config.share({ clock: globalThis });
+  if (!values['join-self']) return holding(client, { client });
+  const joined = await config.share({ clock: globalThis });
+  await joined.newSession().run('true');
+  return holding(joined, { client, joined });
+}
+
+/** With --hold-dial or --hold-session, `shared` and the channel that `through` opens. */
+async function holding(
+  through: SharedConnection,
+  shared: Shared,
+): Promise<Shared> {
   const port = values['hold-dial'];
-  if (port === undefined) return { client };
-  return { client, channel: await client.dial('tcp', `127.0.0.1:${port}`) };
+  if (port !== undefined) {
+    return {
+      ...shared,
+      channel: await through.dial('tcp', `127.0.0.1:${port}`),
+    };
+  }
+  if (!values['hold-session']) return shared;
+  const session = through.newSession();
+  await session.start('cat');
+  return { ...shared, channel: session };
 }
 
 async function served(
@@ -179,6 +216,7 @@ async function served(
 
 async function start(): Promise<{
   client: Client | SharedConnection;
+  joined?: SharedConnection;
   socket?: { unref(): void };
   chunks?: (count: number) => Promise<void>;
   master?: ControlMaster;
@@ -210,10 +248,11 @@ async function start(): Promise<{
   }
 }
 
-const { client, socket, chunks, master } = await start();
+const { client, joined, socket, chunks, master } = await start();
 async function unref(): Promise<void> {
   socket?.unref();
   client.unref();
+  joined?.unref();
   master?.unref();
   if (values['session-after-unref']) {
     process.channel?.ref();

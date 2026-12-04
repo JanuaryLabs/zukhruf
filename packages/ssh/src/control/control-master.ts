@@ -73,7 +73,7 @@ export class ControlMaster implements AsyncDisposable {
   }
 }
 
-/** Serves one connection of a control client: the hello, then the channel or the hold of its request. A client that died leaves a write to fail; its close ends the channel. */
+/** Serves one connection of a control client: the hello, then the channel or the hold of its request. A connection from a client in this process does not keep the process alive: the client's end decides (#6971). A client that died leaves a write to fail; its close ends the channel. */
 export function serveConnection(client: ChannelOpener, socket: Socket): void {
   socket.on('error', () => socket.destroy());
   socket.write(encode(FrameType.hello));
@@ -97,6 +97,7 @@ async function open(
     refuse(socket, new Error('ssh: the control client sent no valid request'));
     return;
   }
+  if (request.pid === process.pid) socket.unref();
   if (request.kind === 'hold') {
     reply(socket, { opened: true });
     // readFirstFrame paused the socket: it reads again to see the close that

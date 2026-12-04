@@ -7,9 +7,11 @@ import {
 } from '../session.ts';
 
 // The JSON messages of the control protocol, and the checks that read them
-// back: the other side of a socket is another process.
+// back: the other side of a socket is another process, or a client of this
+// one, and either can run another version of the package.
 
-export type Request =
+/** What a client asks the master for. */
+export type Ask =
   | {
       readonly kind: 'dial';
       readonly network: 'tcp' | 'unix';
@@ -18,6 +20,9 @@ export type Request =
   | { readonly kind: 'session'; readonly start: SessionStart }
   /** Keeps the master serving while the connection is open, as an OpenSSH mux client does (channel_still_open counts SSH_CHANNEL_MUX_CLIENT). */
   | { readonly kind: 'hold' };
+
+/** An ask and the pid of the process that sends it. A master does not keep its process alive for a connection from that same process: the client's end decides (#6971). OpenSSH's mux protocol carries a pid too (MUX_S_ALIVE). */
+export type Request = Ask & { readonly pid: number };
 
 /** The answer to a request: the channel opened, the server refused it (OpenChannelError), or its open failed. */
 export type Reply =
@@ -121,7 +126,7 @@ function isStart(value: unknown): value is SessionStart {
 }
 
 export function isRequest(value: unknown): value is Request {
-  if (!isFields(value)) return false;
+  if (!isFields(value) || !Number.isInteger(value['pid'])) return false;
   if (value['kind'] === 'dial') {
     return (
       (value['network'] === 'tcp' || value['network'] === 'unix') &&
