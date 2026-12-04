@@ -127,14 +127,12 @@ export class Build extends Step<Push> {
       ];
       for (const task of failed) {
         if (failed.length > 1) lines.push(`  ${taskName(task)}`);
-        const output = await readFile(
-          join(cache, 'terminalOutputs', task.hash),
-          'utf8',
-        ).catch((error: unknown) => {
+        const file = join(cache, 'terminalOutputs', task.hash);
+        const output = await readFile(file, 'utf8').catch((error: unknown) => {
           if (isErrno(error, 'ENOENT')) return '';
           throw error;
         });
-        lines.push(...shown(output, true));
+        lines.push(...failure(output, file));
       }
       return { kind: 'failed', lines };
     } catch (error) {
@@ -154,20 +152,45 @@ export class Build extends Step<Push> {
   }
 }
 
-// Up to 20 lines of output, indented, and the number of the other lines. The
-// first line of a task's output is the command that nx echoes.
-function shown(output: string, echoed = false): string[] {
-  const lines = stripVTControlCharacters(output)
-    .split(/\r?\n/)
-    .filter(
-      (line, index) =>
-        line.trim() !== '' && !(echoed && index === 0 && line.startsWith('> ')),
-    );
+// Up to 20 lines of output, indented, and the number of the other lines.
+function shown(output: string): string[] {
+  const lines = outputLines(output);
   const more = lines.length - shownLines;
   return [
     ...lines.slice(0, shownLines).map((line) => `  ${line}`),
     ...(more > 0 ? [`  … ${more} more lines`] : []),
   ];
+}
+
+// Up to 20 lines of a failed task's output that explain the fail, indented,
+// then the number of the other lines and the file that holds them all. The
+// first line of a task's output is the command that nx echoes, and it is left
+// out. node:test prints its failing tests last, after the line `✖ failing
+// tests:`, so the lines from the last such line are shown; any other output
+// shows its last lines, where a tool prints its error and exits.
+function failure(output: string, file: string): string[] {
+  const lines = outputLines(output).filter(
+    (line, index) => !(index === 0 && line.startsWith('> ')),
+  );
+  const failing = lines.findLastIndex(
+    (line) => line.trim() === '✖ failing tests:',
+  );
+  const kept =
+    failing === -1
+      ? lines.slice(-shownLines)
+      : lines.slice(failing, failing + shownLines);
+  const more = lines.length - kept.length;
+  return [
+    ...kept.map((line) => `  ${line}`),
+    ...(more > 0 ? [`  … ${more} more lines in ${file}`] : []),
+  ];
+}
+
+// The lines of output that are not blank, without terminal control codes.
+function outputLines(output: string): string[] {
+  return stripVTControlCharacters(output)
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== '');
 }
 
 async function lastRun(cache: string): Promise<Task[]> {
