@@ -272,3 +272,19 @@ test('the SQLite store keeps the first vector that it got for a key', async () =
   // Assert
   assert.deepEqual(await store.get(['k']), new Map([['k', [1, 0]]]));
 });
+
+test('a declaration of the table that a host names in another case owns the same table, so its apply is not refused', () => {
+  // Arrange
+  using database = open(':memory:');
+  SqliteEmbeddingCacheStore.declaration('Embedding_Cache').apply(database, {
+    rows: 'replace',
+  });
+
+  // Act
+  SqliteEmbeddingCacheStore.declaration('embedding_cache').apply(database, {
+    rows: 'keep',
+  });
+
+  // Assert
+  new SqliteEmbeddingCacheStore({ database, table: 'embedding_cache' });
+});
