@@ -6,6 +6,7 @@ import { test } from 'node:test';
 
 import { type Tree, readJson, writeJson } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
+import { format } from 'prettier';
 
 import { nxVersion, zukhrufVersion } from '../versions.ts';
 import initGenerator from './generator.ts';
@@ -376,6 +377,36 @@ test('the target defaults and lines that are there stay', async () => {
   assert.equal(
     gitignore.split('\n').filter((line) => line === 'node_modules/').length,
     1,
+  );
+});
+
+test('the prettier config keeps a side-effect import where it is', async () => {
+  const tree = workspace();
+  await initGenerator(tree);
+  const source = [
+    "import './instrument.ts';",
+    "import { readFile } from 'node:fs/promises';",
+    '',
+    'await readFile(import.meta.filename);',
+    '',
+  ].join('\n');
+
+  const formatted = await format(source, {
+    ...readJson(tree, '.prettierrc'),
+    filepath: 'src/main.ts',
+  });
+
+  // Not ./startup: importOrder puts it first with or without the option.
+  assert.equal(
+    formatted,
+    [
+      "import './instrument.ts';",
+      '',
+      "import { readFile } from 'node:fs/promises';",
+      '',
+      'await readFile(import.meta.filename);',
+      '',
+    ].join('\n'),
   );
 });
 

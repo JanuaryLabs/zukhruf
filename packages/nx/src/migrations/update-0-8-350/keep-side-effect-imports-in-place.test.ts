@@ -1,0 +1,97 @@
+import '../../testing/temporary-workspace-root.ts';
+
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+import { readJson, readJsonFile, updateJson, writeJson } from '@nx/devkit';
+
+import {
+  changes,
+  generatorTree,
+  initializedTree,
+} from '../../testing/generator-tree.ts';
+import keepSideEffectImportsInPlace from './keep-side-effect-imports-in-place.ts';
+
+test('a repo that ran init before the option gets the .prettierrc that init writes now', async () => {
+  const today = await initializedTree();
+  const tree = await initializedTree();
+  updateJson(tree, '.prettierrc', (config) => {
+    delete config.importOrderSideEffects;
+    return config;
+  });
+
+  await keepSideEffectImportsInPlace(tree);
+
+  assert.deepEqual(
+    readJson(tree, '.prettierrc'),
+    readJson(today, '.prettierrc'),
+  );
+});
+
+test('a value that is there stays', async () => {
+  const tree = await initializedTree();
+  updateJson(tree, '.prettierrc', (config) => ({
+    ...config,
+    importOrderSideEffects: true,
+  }));
+
+  await keepSideEffectImportsInPlace(tree);
+
+  assert.equal(readJson(tree, '.prettierrc').importOrderSideEffects, true);
+});
+
+test('a second run writes nothing', async () => {
+  const tree = await initializedTree();
+  writeJson(tree, '.prettierrc', { singleQuote: true });
+  await keepSideEffectImportsInPlace(tree);
+  const once = tree.read('.prettierrc', 'utf8');
+
+  await keepSideEffectImportsInPlace(tree);
+
+  assert.equal(tree.read('.prettierrc', 'utf8'), once);
+  assert.deepEqual(JSON.parse(once ?? ''), {
+    singleQuote: true,
+    importOrderSideEffects: false,
+  });
+});
+
+test('a repo whose nx.json init did not write gets no change', async () => {
+  const tree = generatorTree();
+  writeJson(tree, '.prettierrc', { singleQuote: true });
+  const before = changes(tree);
+
+  await keepSideEffectImportsInPlace(tree);
+
+  assert.deepEqual(changes(tree), before);
+});
+
+test('a repo that ran init and has no .prettierrc gets none', async () => {
+  const tree = await initializedTree();
+  tree.delete('.prettierrc');
+
+  await keepSideEffectImportsInPlace(tree);
+
+  assert.equal(tree.exists('.prettierrc'), false);
+});
+
+test('a .prettierrc rewritten as YAML is left as it is, and the migration does not throw', async () => {
+  const tree = await initializedTree();
+  const yaml = 'singleQuote: true\nimportOrder: []\n';
+  tree.write('.prettierrc', yaml);
+
+  await keepSideEffectImportsInPlace(tree);
+
+  assert.equal(tree.read('.prettierrc', 'utf8'), yaml);
+});
+
+test('migrations.json names the module of the migration, so nx migrate runs it', () => {
+  const { generators } = readJsonFile<{
+    generators: Record<string, { implementation: string }>;
+  }>(join(import.meta.dirname, '../../../migrations.json'));
+
+  assert.equal(
+    generators['keep-side-effect-imports-in-place']?.implementation,
+    './dist/migrations/update-0-8-350/keep-side-effect-imports-in-place.js',
+  );
+});

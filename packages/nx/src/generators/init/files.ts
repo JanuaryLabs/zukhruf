@@ -107,7 +107,7 @@ export const tsconfigSolution = {
 };
 
 export function prettierrc(scope: string) {
-  return {
+  const config = {
     singleQuote: true,
     // The first two entries keep the boot imports of a backend (./env,
     // ./startup) before all others.
@@ -129,6 +129,22 @@ export function prettierrc(scope: string) {
       },
     ],
   };
+  keepSideEffectImportsInPlace(config);
+  return config;
+}
+
+/**
+ * The sort-imports plugin moves a side-effect import such as
+ * `import './startup.ts'` among the other imports by default
+ * (`importOrderSideEffects: true`), which changes the order in which modules
+ * run. `false` keeps each one where it is, and the imports around it are
+ * sorted on each side of it (#7213). A value that is there stays. init and
+ * the keep-side-effect-imports-in-place migration call it.
+ */
+export function keepSideEffectImportsInPlace(
+  config: Record<string, unknown>,
+): void {
+  config['importOrderSideEffects'] ??= false;
 }
 
 export const eslintConfig = `import nx from '@nx/eslint-plugin';
