@@ -4,6 +4,20 @@
   "analytics": false,
   "parallel": 6,
   "maxCacheSize": "1GB",
+  "namedInputs": {
+    "production": [
+      "default",
+      "!{projectRoot}/eslint.config.mjs",
+      "!{projectRoot}/**/?(*.)+(spec|test).[jt]s?(x)?(.snap)",
+      "!{projectRoot}/tsconfig.test.json",
+      "!{projectRoot}/tsconfig.spec.json",
+      { "env": "NODE_ENV" },
+      "!{projectRoot}/README.md",
+      "!{projectRoot}/CONTEXT.md",
+      "!{projectRoot}/CHANGELOG.md",
+      "!{projectRoot}/docs/**"
+    ]
+  },
   "plugins": [
     {
       "plugin": "@nx/js/typescript",

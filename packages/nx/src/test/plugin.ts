@@ -17,8 +17,10 @@ import {
   createNodesFromFiles,
   readJsonFile,
 } from '@nx/devkit';
+import { getNamedInputs } from '@nx/devkit/internal';
 
 import { nearestRoot, projectRootFiles } from '../project-roots.ts';
+import { documentation } from './documentation.ts';
 import { testFile } from './test-file.ts';
 
 export interface TestOptions {
@@ -40,13 +42,20 @@ const node =
 // A test result holds only for the machine and the Docker engine that ran it
 // (ADR 0023): Nx hashes neither the Node version, the platform nor the CPU
 // type by default, so a cache would serve a macOS pass to a Linux run.
-const inputs: TargetConfiguration['inputs'] = [
-  'default',
-  '^default',
+const machine: TargetConfiguration['inputs'] = [
   { runtime: 'node -p process.version+process.platform+process.arch' },
   { env: 'DOCKER_CONTEXT' },
   { env: 'DOCKER_HOST' },
 ];
+// The rule of @nx/vitest and @nx/jest: a workspace that defines `production`
+// keys a test by the production files of its dependencies, so no edit of a
+// dependency's tests or documentation reruns it, and no edit of its own
+// documentation either. Without it, `^production` would stop Nx with "Input
+// 'production' is not defined".
+const fileInputs = (namedInputs: Record<string, unknown>) =>
+  'production' in namedInputs
+    ? ['default', ...documentation, '^production']
+    : ['default', '^default'];
 
 // The files that a test target runs to run its tests: the runner's own files
 // and the packages of the workspace that its package needs at run time, which
@@ -229,7 +238,11 @@ export const createNodes: CreateNodes<TestOptions> = [
           options: { command, cwd: '{projectRoot}' },
           outputs: ['{projectRoot}/test-results.xml'],
           cache: true,
-          inputs: [...inputs, ...runner],
+          inputs: [
+            ...fileInputs(getNamedInputs(projectRoot, context)),
+            ...machine,
+            ...runner,
+          ],
           dependsOn: ['^build'],
         };
         return { projects: { [root]: { targets: { test } } } };

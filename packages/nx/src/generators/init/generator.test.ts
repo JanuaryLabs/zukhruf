@@ -104,7 +104,13 @@ test('a fresh workspace gets each root file of the standard', async () => {
   const nxJson = readJson(tree, 'nx.json');
   assert.equal(nxJson.analytics, false);
   assert.deepEqual(nxJson.tui, { enabled: false });
-  assert.deepEqual(nxJson.namedInputs.production.at(-1), { env: 'NODE_ENV' });
+  assert.deepEqual(nxJson.namedInputs.production.slice(-5), [
+    { env: 'NODE_ENV' },
+    '!{projectRoot}/README.md',
+    '!{projectRoot}/CONTEXT.md',
+    '!{projectRoot}/CHANGELOG.md',
+    '!{projectRoot}/docs/**',
+  ]);
   assert.deepEqual(
     nxJson.plugins.map((entry: string | { plugin: string }) =>
       typeof entry === 'string' ? entry : entry.plugin,

@@ -77,7 +77,13 @@ test('the preset turns the files of nx new into the root files of the standard',
     '# acme\n\nThe commands are in [AGENTS.md](./AGENTS.md).\n',
   );
   const nxJson = readJson(tree, 'nx.json');
-  assert.deepEqual(nxJson.namedInputs.production.at(-1), { env: 'NODE_ENV' });
+  assert.deepEqual(nxJson.namedInputs.production.slice(-5), [
+    { env: 'NODE_ENV' },
+    '!{projectRoot}/README.md',
+    '!{projectRoot}/CONTEXT.md',
+    '!{projectRoot}/CHANGELOG.md',
+    '!{projectRoot}/docs/**',
+  ]);
   assert.deepEqual(nxJson.namedInputs.sharedGlobals, [
     '{workspaceRoot}/eslint.config.mjs',
     '{workspaceRoot}/tsconfig.base.json',

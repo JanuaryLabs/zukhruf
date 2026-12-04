@@ -6,24 +6,28 @@ import {
   updateJson,
 } from '@nx/devkit';
 
+import { documentation } from '../../test/documentation.ts';
 import { addMissingKeys } from '../add-keys.ts';
 
 type InputDefinition = NonNullable<
   NxJsonConfiguration['namedInputs']
 >[string][number];
 
+// The hash of a task does not read the environment, so NODE_ENV is an input:
+// a build under another value is never served from the cache.
+const production: InputDefinition[] = [
+  'default',
+  '!{projectRoot}/eslint.config.mjs',
+  '!{projectRoot}/**/?(*.)+(spec|test).[jt]s?(x)?(.snap)',
+  '!{projectRoot}/tsconfig.test.json',
+  '!{projectRoot}/tsconfig.spec.json',
+  { env: 'NODE_ENV' },
+  ...documentation,
+];
+
 const namedInputs: Record<string, InputDefinition[]> = {
   default: ['{projectRoot}/**/*', 'sharedGlobals'],
-  // The hash of a task does not read the environment, so NODE_ENV is an input:
-  // a build under another value is never served from the cache.
-  production: [
-    'default',
-    '!{projectRoot}/eslint.config.mjs',
-    '!{projectRoot}/**/?(*.)+(spec|test).[jt]s?(x)?(.snap)',
-    '!{projectRoot}/tsconfig.test.json',
-    '!{projectRoot}/tsconfig.spec.json',
-    { env: 'NODE_ENV' },
-  ],
+  production,
   sharedGlobals: [
     '{workspaceRoot}/eslint.config.mjs',
     '{workspaceRoot}/tsconfig.base.json',
@@ -222,6 +226,23 @@ export function addGeneratedSourceDefaults(nxJson: NxJsonConfiguration): void {
  */
 export function addMaxCacheSize(nxJson: NxJsonConfiguration): void {
   nxJson.maxCacheSize ??= '1GB';
+}
+
+/**
+ * The production files of a project leave its documentation out, so a test,
+ * keyed by the production files of its dependencies, does not rerun for an
+ * edit of their documentation (ADR 0023, #7104). A repo with no
+ * `production` gets init's. init writes the same list through its named
+ * inputs; the exclude-documentation-from-production migration calls it.
+ */
+export function excludeDocumentationFromProduction(
+  nxJson: NxJsonConfiguration,
+): void {
+  nxJson.namedInputs ??= {};
+  nxJson.namedInputs.production = unique([
+    ...(nxJson.namedInputs.production ?? production),
+    ...documentation,
+  ]);
 }
 
 /**

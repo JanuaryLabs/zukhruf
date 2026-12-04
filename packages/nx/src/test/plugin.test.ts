@@ -145,6 +145,104 @@ test('a second run of tests whose inputs did not change replays their result ins
   assert.equal(await probe.read('runs'), 'ran\n');
 });
 
+// init's production files (#7104).
+const production = [
+  'default',
+  '!{projectRoot}/eslint.config.mjs',
+  '!{projectRoot}/**/?(*.)+(spec|test).[jt]s?(x)?(.snap)',
+  '!{projectRoot}/tsconfig.test.json',
+  '!{projectRoot}/tsconfig.spec.json',
+  { env: 'NODE_ENV' },
+  '!{projectRoot}/README.md',
+  '!{projectRoot}/CONTEXT.md',
+  '!{projectRoot}/CHANGELOG.md',
+  '!{projectRoot}/docs/**',
+];
+
+void test.each(
+  [
+    ['its own README.md replays them', 'packages/a/README.md', 'ran\n'],
+    ['its own CONTEXT.md replays them', 'packages/a/CONTEXT.md', 'ran\n'],
+    ['its own CHANGELOG.md replays them', 'packages/a/CHANGELOG.md', 'ran\n'],
+    [
+      'a file of its own docs replays them',
+      'packages/a/docs/guide.md',
+      'ran\n',
+    ],
+    [
+      'a README.md deeper in the project, which a test can read as a fixture, runs them again',
+      'packages/a/src/fixtures/README.md',
+      'ran\nran\n',
+    ],
+    ['its own source runs them again', 'packages/a/src/index.ts', 'ran\nran\n'],
+    ["a dependency's README.md replays them", 'packages/b/README.md', 'ran\n'],
+    [
+      "a file of a dependency's docs replays them",
+      'packages/b/docs/guide.md',
+      'ran\n',
+    ],
+    [
+      "a dependency's test file replays them",
+      'packages/b/src/index.test.ts',
+      'ran\n',
+    ],
+    [
+      "a dependency's source runs them again",
+      'packages/b/src/index.ts',
+      'ran\nran\n',
+    ],
+  ] as const,
+  ([claim, edited, runs]) =>
+    test(`in a workspace that defines production, an edit of ${claim}`, async (t) => {
+      const files: Record<string, string> = {
+        'nx.json': `${JSON.stringify({ useDaemonProcess: false, plugins: [pluginEntry], namedInputs: { production } })}\n`,
+        '.gitignore': 'test-results.xml\nruns\n',
+        'packages/a/package.json': `${JSON.stringify({ name: 'a', version: '0.0.0', dependencies: { b: '*' } })}\n`,
+        'packages/a/src/index.ts': 'export const a = 1;\n',
+        'packages/a/src/fixtures/README.md': '# fixture\n',
+        'packages/a/README.md': '# a\n',
+        'packages/a/CONTEXT.md': '# a\n',
+        'packages/a/CHANGELOG.md': '# a\n',
+        'packages/a/docs/guide.md': '# a\n',
+        'packages/a/src/x.test.ts':
+          "import { appendFileSync } from 'node:fs';\nimport { test } from 'node:test';\ntest('x', () => appendFileSync('../../runs', 'ran\\n'));\n",
+        'packages/b/package.json': packageJson('b'),
+        'packages/b/src/index.ts': 'export const b = 1;\n',
+        'packages/b/src/index.test.ts': passing('b'),
+        'packages/b/README.md': '# b\n',
+        'packages/b/docs/guide.md': '# b\n',
+      };
+      await using probe = await workspace(t.signal, files);
+      const first = await probe.nx('run', 'a:test');
+      await probe.write(edited, `${files[edited]}An edit.\n`);
+
+      const second = await probe.nx('run', 'a:test');
+
+      assert.equal(first.exitCode, 0, first.output);
+      assert.equal(second.exitCode, 0, second.output);
+      assert.equal(await probe.read('runs'), runs);
+    }),
+);
+
+test('a project whose own namedInputs define production gets the test target keyed by the production files of its dependencies, less its own documentation', async (t) => {
+  await using probe = await workspace(t.signal, {
+    'packages/a/package.json': `${JSON.stringify({ name: 'a', version: '0.0.0', nx: { namedInputs: { production: ['default'] } } })}\n`,
+    'packages/a/src/x.test.ts': passing('x'),
+  });
+
+  const { test: target } = await probe.targets('a');
+
+  assert.deepEqual(target?.inputs, [
+    'default',
+    '!{projectRoot}/README.md',
+    '!{projectRoot}/CONTEXT.md',
+    '!{projectRoot}/CHANGELOG.md',
+    '!{projectRoot}/docs/**',
+    '^production',
+    ...testInputs.slice(2),
+  ]);
+});
+
 test('in a workspace that holds the runner as its own source, an edit of the runner runs the tests again instead of replaying them', async (t) => {
   // The plugin and its runner as zukhruf holds them: source files of the
   // workspace, which no project of a test depends on.
@@ -158,6 +256,7 @@ test('in a workspace that holds the runner as its own source, an edit of the run
         'concurrent-tests',
         'concurrent-node-test',
         'test-file',
+        'documentation',
       ].map(async (name) => [
         `tools/nx/src/test/${name}.ts`,
         await source(`${name}.ts`),
@@ -223,6 +322,7 @@ void test.each(
             'concurrent-tests',
             'concurrent-node-test',
             'test-file',
+            'documentation',
           ].map(async (name) => [
             `tools/nx/src/test/${name}.ts`,
             await source(`${name}.ts`),

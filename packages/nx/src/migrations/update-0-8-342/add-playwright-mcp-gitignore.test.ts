@@ -3,21 +3,16 @@ import { test } from 'node:test';
 
 import type { Tree } from '@nx/devkit';
 
-import initGenerator from '../../generators/init/generator.ts';
-import { generatorTree } from '../../testing/generator-tree.ts';
+import {
+  generatorTree,
+  initializedTree,
+} from '../../testing/generator-tree.ts';
 import addPlaywrightMcpGitignore from './add-playwright-mcp-gitignore.ts';
-
-/** A workspace as today's init writes it. */
-async function workspace(): Promise<Tree> {
-  const tree = generatorTree();
-  await initGenerator(tree);
-  return tree;
-}
 
 const read = (tree: Tree) => tree.read('.gitignore', 'utf-8') ?? '';
 
 test('a repo that ran init before .playwright-mcp/ gets the line once', async () => {
-  const tree = await workspace();
+  const tree = await initializedTree();
   tree.write(
     '.gitignore',
     read(tree).replace('# Agent tools\n.playwright-mcp/\n\n', ''),
@@ -31,7 +26,7 @@ test('a repo that ran init before .playwright-mcp/ gets the line once', async ()
 });
 
 test('a second run writes nothing', async () => {
-  const tree = await workspace();
+  const tree = await initializedTree();
   tree.write('.gitignore', 'node_modules/\n');
   addPlaywrightMcpGitignore(tree);
   const first = read(tree);
