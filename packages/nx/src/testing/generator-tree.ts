@@ -1,6 +1,8 @@
 import { type Tree, readJson, writeJson } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 
+import initGenerator from '../generators/init/generator.ts';
+
 /**
  * The virtual Tree of a new workspace for an app generator test: the root
  * package `name`, no formatter config and no root files of the standard. The
@@ -14,6 +16,16 @@ export function generatorTree(name = '@acme/source'): Tree {
     dependencies: {},
     devDependencies: {},
   });
+  return tree;
+}
+
+/**
+ * The Tree of a workspace as today's `init` writes it: the start of a
+ * migration test, which then rolls one file back to an older state.
+ */
+export async function initializedTree(): Promise<Tree> {
+  const tree = generatorTree();
+  await initGenerator(tree);
   return tree;
 }
 

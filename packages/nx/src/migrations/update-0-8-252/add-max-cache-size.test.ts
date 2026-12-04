@@ -10,20 +10,16 @@ import {
   updateJson,
 } from '@nx/devkit';
 
-import initGenerator from '../../generators/init/generator.ts';
-import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import {
+  changes,
+  generatorTree,
+  initializedTree,
+} from '../../testing/generator-tree.ts';
 import addMaxCacheSize from './add-max-cache-size.ts';
 
-/** A workspace as today's init writes it. */
-async function workspace(): Promise<Tree> {
-  const tree = generatorTree();
-  await initGenerator(tree);
-  return tree;
-}
-
 test('a repo that ran init before the cap gets the nx.json that init writes now', async () => {
-  const today = await workspace();
-  const tree = await workspace();
+  const today = await initializedTree();
+  const tree = await initializedTree();
   updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
     delete nxJson.maxCacheSize;
     return nxJson;
@@ -35,7 +31,7 @@ test('a repo that ran init before the cap gets the nx.json that init writes now'
 });
 
 test('a cache cap that is there stays', async () => {
-  const tree = await workspace();
+  const tree = await initializedTree();
   updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
     nxJson.maxCacheSize = '5GB';
     return nxJson;
@@ -57,7 +53,7 @@ test('a repo whose nx.json init did not write gets no change', async () => {
 });
 
 test('a repo with only some of the plugins that init writes gets no change', async () => {
-  const tree = await workspace();
+  const tree = await initializedTree();
   updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
     delete nxJson.maxCacheSize;
     assert.ok(nxJson.plugins, 'init writes plugins');
