@@ -398,6 +398,242 @@ describe('container.exec()', () => {
       }),
   );
 
+  // Moby can also take the start, upgrade the connection and then refuse the
+  // exec inside its output: postContainerExecStart writes the error and
+  // '\r\n' to standard output, and the exec ends with exit code 128 and no
+  // process (measured on Moby 29.9.3, #7344).
+  void test.each(
+    [
+      'FailedPrecondition: container c1 init process is not running: failed precondition',
+      'cannot exec in a stopped state',
+    ],
+    (refusal) =>
+      test(`an exec start that the engine refuses in its output with '${refusal}' is a ContainerNotRunningError with the state of an inspect`, async () => {
+        // Arrange
+        await using scratch = await new TemporaryFiles().directory(
+          'docker-test-',
+        );
+        await using engine = await fakeEngine({
+          directory: scratch.path,
+          apiVersion: '1.51',
+          hijack: (_request, socket) => {
+            const text = Buffer.from(`${refusal}\r\n`);
+            const header = Buffer.alloc(8);
+            header[0] = 1;
+            header.writeUInt32BE(text.byteLength, 4);
+            socket.end(Buffer.concat([header, text]));
+          },
+          answer: (request, response) => {
+            const json = (code: number, body: unknown) => {
+              response.writeHead(code, { 'Content-Type': 'application/json' });
+              response.end(JSON.stringify(body));
+            };
+            const path = new URL(request.url ?? '', 'http://engine').pathname;
+            const route = `${request.method} ${path}`;
+            if (route === 'GET /v1.51/containers/c1/json') {
+              json(200, { Id: 'c1', State: { Status: 'exited' } });
+            } else if (route === 'POST /v1.51/containers/c1/exec') {
+              json(201, { Id: 'e1' });
+            } else if (route === 'GET /v1.51/exec/e1/json') {
+              json(200, { Running: false, ExitCode: 128, Pid: 0 });
+            } else {
+              json(404, { message: 'page not found' });
+            }
+          },
+        });
+        await using docker = await Docker.connect({
+          clock: globalThis,
+          host: engine.host,
+        });
+        const container = await docker.containers.find('c1');
+        assert.ok(container);
+
+        // Act
+        const executing = container.exec({ Cmd: ['true'] });
+
+        // Assert
+        await assert.rejects(executing, (error: unknown) => {
+          assert.ok(error instanceof ContainerNotRunningError);
+          assert.equal(error.container, 'c1');
+          assert.equal(error.state, 'exited');
+          assert.equal(error.status, 101);
+          assert.deepEqual(error.request, {
+            method: 'POST',
+            path: '/exec/e1/start',
+          });
+          return true;
+        });
+      }),
+  );
+
+  test('an exec start that the engine refuses in its output, for a container that is gone, is a ContainerNotFoundError', async () => {
+    // Arrange
+    await using scratch = await new TemporaryFiles().directory('docker-test-');
+    let containerInspects = 0;
+    await using engine = await fakeEngine({
+      directory: scratch.path,
+      apiVersion: '1.51',
+      hijack: (_request, socket) => {
+        const text = Buffer.from('cannot exec in a stopped state\r\n');
+        const header = Buffer.alloc(8);
+        header[0] = 1;
+        header.writeUInt32BE(text.byteLength, 4);
+        socket.end(Buffer.concat([header, text]));
+      },
+      answer: (request, response) => {
+        const json = (code: number, body: unknown) => {
+          response.writeHead(code, { 'Content-Type': 'application/json' });
+          response.end(JSON.stringify(body));
+        };
+        const path = new URL(request.url ?? '', 'http://engine').pathname;
+        const route = `${request.method} ${path}`;
+        if (route === 'GET /v1.51/containers/c1/json') {
+          containerInspects++;
+          if (containerInspects === 1) {
+            json(200, { Id: 'c1', State: { Status: 'running' } });
+          } else {
+            json(404, { message: 'No such container: c1' });
+          }
+        } else if (route === 'POST /v1.51/containers/c1/exec') {
+          json(201, { Id: 'e1' });
+        } else if (route === 'GET /v1.51/exec/e1/json') {
+          json(200, { Running: false, ExitCode: 128, Pid: 0 });
+        } else {
+          json(404, { message: 'page not found' });
+        }
+      },
+    });
+    await using docker = await Docker.connect({
+      clock: globalThis,
+      host: engine.host,
+    });
+    const container = await docker.containers.find('c1');
+    assert.ok(container);
+
+    // Act
+    const executing = container.exec({ Cmd: ['true'] });
+
+    // Assert
+    await assert.rejects(executing, (error: unknown) => {
+      assert.ok(error instanceof ContainerNotFoundError);
+      assert.equal(error.container, 'c1');
+      return true;
+    });
+  });
+
+  // Moby gives exit code 128 and no process for each error of the runtime that
+  // it does not know, so only the state of the container tells a refusal.
+  test('an exec that ended with exit code 128 and no process in a container that runs gives exit code 128 and its output', async () => {
+    // Arrange
+    await using scratch = await new TemporaryFiles().directory('docker-test-');
+    await using engine = await fakeEngine({
+      directory: scratch.path,
+      apiVersion: '1.51',
+      hijack: (_request, socket) => {
+        const text = Buffer.from('OCI runtime exec failed: unknown\r\n');
+        const header = Buffer.alloc(8);
+        header[0] = 1;
+        header.writeUInt32BE(text.byteLength, 4);
+        socket.end(Buffer.concat([header, text]));
+      },
+      answer: (request, response) => {
+        const json = (code: number, body: unknown) => {
+          response.writeHead(code, { 'Content-Type': 'application/json' });
+          response.end(JSON.stringify(body));
+        };
+        const path = new URL(request.url ?? '', 'http://engine').pathname;
+        const route = `${request.method} ${path}`;
+        if (route === 'GET /v1.51/containers/c1/json') {
+          json(200, { Id: 'c1', State: { Status: 'running' } });
+        } else if (route === 'POST /v1.51/containers/c1/exec') {
+          json(201, { Id: 'e1' });
+        } else if (route === 'GET /v1.51/exec/e1/json') {
+          json(200, { Running: false, ExitCode: 128, Pid: 0 });
+        } else {
+          json(404, { message: 'page not found' });
+        }
+      },
+    });
+    await using docker = await Docker.connect({
+      clock: globalThis,
+      host: engine.host,
+    });
+    const container = await docker.containers.find('c1');
+    assert.ok(container);
+
+    // Act
+    const result = await container.exec({ Cmd: ['true'] });
+
+    // Assert
+    assert.deepEqual(result, {
+      exitCode: 128,
+      stdout: 'OCI runtime exec failed: unknown\r\n',
+      stderr: '',
+      output: 'OCI runtime exec failed: unknown\r\n',
+    });
+  });
+
+  // The refusal costs an inspect of the container only for an exec that ended
+  // with exit code 128 and never had a process. A command that Moby does not
+  // find ends with exit code 127 and no process.
+  void test.each(
+    [
+      { exitCode: 0, pid: 4242 },
+      { exitCode: 128, pid: 4242 },
+      { exitCode: 127, pid: 0 },
+    ],
+    ({ exitCode, pid }) =>
+      test(`an exec that ended with exit code ${exitCode} and the process ID ${pid} gives that code, with no inspect of its container`, async () => {
+        // Arrange
+        await using scratch = await new TemporaryFiles().directory(
+          'docker-test-',
+        );
+        let containerInspects = 0;
+        await using engine = await fakeEngine({
+          directory: scratch.path,
+          apiVersion: '1.51',
+          hijack: (_request, socket) => socket.end(),
+          answer: (request, response) => {
+            const json = (code: number, body: unknown) => {
+              response.writeHead(code, { 'Content-Type': 'application/json' });
+              response.end(JSON.stringify(body));
+            };
+            const path = new URL(request.url ?? '', 'http://engine').pathname;
+            const route = `${request.method} ${path}`;
+            if (route === 'GET /v1.51/containers/c1/json') {
+              containerInspects++;
+              json(200, { Id: 'c1', State: { Status: 'running' } });
+            } else if (route === 'POST /v1.51/containers/c1/exec') {
+              json(201, { Id: 'e1' });
+            } else if (route === 'GET /v1.51/exec/e1/json') {
+              json(200, { Running: false, ExitCode: exitCode, Pid: pid });
+            } else {
+              json(404, { message: 'page not found' });
+            }
+          },
+        });
+        await using docker = await Docker.connect({
+          clock: globalThis,
+          host: engine.host,
+        });
+        const container = await docker.containers.find('c1');
+        assert.ok(container);
+        const inspectsBefore = containerInspects;
+
+        // Act
+        const result = await container.exec({ Cmd: ['true'] });
+
+        // Assert
+        assert.deepEqual(result, {
+          exitCode,
+          stdout: '',
+          stderr: '',
+          output: '',
+        });
+        assert.equal(containerInspects, inspectsBefore);
+      }),
+  );
+
   test('exec() of a removed container is a ContainerNotFoundError with its ID', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);

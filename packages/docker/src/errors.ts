@@ -171,10 +171,15 @@ export class ContainerNotFoundError extends DockerEngineError {
   }
 }
 
-/** An exec or a kill got 409, an exec start got 404 because the engine dropped the exec with its container, or an attach found the container exited or paused. */
+/**
+ * An exec or a kill got 409, an exec start got 404 because the engine dropped
+ * the exec with its container, an exec start was refused inside its output
+ * (status 101, exit code 128 and no process) while the container did not run,
+ * or an attach found the container exited or paused.
+ */
 export class ContainerNotRunningError extends DockerEngineError {
   readonly container: string;
-  /** From an inspect after the 409 or 404: 'created', 'exited', 'paused', 'restarting', 'removing' or 'dead'. */
+  /** From an inspect after the answer: 'created', 'exited', 'paused', 'restarting', 'removing' or 'dead'. */
   readonly state: string;
 
   constructor(
