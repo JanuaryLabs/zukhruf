@@ -189,7 +189,7 @@ const published = await postgres.port(5432);
 
 The engine keeps a `DeviceRequests` entry at the create. On a host with no GPU, the start fails with `DockerEngineError` and 500.
 
-`container.port()` reads the binding of the container's port from an inspect. It gives `undefined` when the port is not published. An address that binds each interface (`0.0.0.0`, `::` or empty) gives the loopback address of the same family. On an SSH engine, the port is on the remote machine. `@zukhruf/testing` forwards it to this machine.
+`container.port()` reads the binding of the container's port from an inspect. It gives `undefined` when the port is not published. An address that binds each interface (`0.0.0.0`, `::` or empty) gives the loopback address of the same family. On an SSH engine, the port is on the remote machine. `@zukhruf/testing` binds it to that machine's address, so a test connects there directly (its ADR 0049).
 
 ## Find a container
 
