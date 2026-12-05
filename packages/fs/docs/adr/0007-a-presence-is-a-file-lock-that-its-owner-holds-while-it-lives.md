@@ -207,7 +207,7 @@ The places before and after:
 - The mutex copy ledger closes its entry "A presence that outlasts its record", and the ledger of sqlite-notify closes its entry for `ListenerPresence`. The mutex keeps its own class for the presence of a caller, `CallerPresence`, with `pathOf`, `judge` and `isNamedCallerPresent`. sqlite-notify keeps `ListenerPresence`, with its path and its rule that a missing file is a listener of an older release.
 - The fs glossary gets the term **Presence**, and the term **File lock** keeps its `_Avoid_` items.
 - The four places move in one commit (#5463), because the fixed release group publishes `@zukhruf/fs` and its consumers together.
-- A deleter that meets a check waits it out, so it leaves no file of an owner that ended (`src/presence.test.ts`, "removeIfEnded removes the file of an ended presence that other processes check in a loop").
+- A deleter that meets a check waits it out, so it leaves no file of an owner that ended (`src/presence.test.ts`, "removeIfEnded removes the file of an ended presence that other processes check in a loop with a pause": its three checkers pause 1 ms between checks since 02f63ada, #5837, because checks with no pause are the case in which the deleter gives up after 1 second, ADR 0010).
 - Open: a deleter whose lock is on a file that another deleter removed meanwhile cannot tell that file from a new file of the same owner at the path when that owner holds it. Only `SessionDirectory` opens a path again (`#takePresence`), and only when a recovery deleted its file during its open. The tests do not reach this order.
 
 Decided with the owner on 2026-11-24:
