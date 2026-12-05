@@ -1,5 +1,6 @@
 /** @zukhruf/ssh: an SSH client and server inside the Node process. */
 export {
+  AlgorithmNegotiationError,
   AuthenticationError,
   type AuthMethod,
   Client,
