@@ -3,5 +3,5 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "packages/mutex/src",
   "projectType": "library",
-  "tags": ["layer:island", "std:domain", "test:docker"]
+  "tags": ["layer:island", "std:base", "test:docker"]
 }
