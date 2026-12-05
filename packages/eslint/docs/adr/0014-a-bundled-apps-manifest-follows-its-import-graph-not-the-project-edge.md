@@ -2,6 +2,8 @@
 
 Status: Accepted on 2026-11-25 (#5565). Ezz chose "Accept it".
 
+Refined on 2026-12-05 (#7320, 723d5ed4): the rule "a workspace project that Nx's file data names for a reached file" now holds for a reached module only. A file that imports nothing (the INERT files: a project's own package.json, JSON, CSS, images) is not followed, so the packages Nx's file map names for a manifest no longer count; a manifest declares packages and loads none, as Nx's own find-npm-dependencies treats a project's own package.json.
+
 A bundled app's manifest declares the npm packages that its bundle loads (ADR 0005). `manifest/dependency-checks` gave Nx's rule `includeTransitiveDependencies` for such an app. Nx then reads every file of each project that a project edge reaches (`@nx/js` `find-npm-dependencies.js:13-36`). A bundler does not load a package that way. It loads modules one at a time, from the app's own files and through the `exports` subpath that each import names. Meddit's backend imports `@meddit/evidence-retrieval` and its `./pubmed` subpath. Only `./dailymed` imports `yauzl` and `@xmldom/xmldom`, which that package lists as optional peers of the subpath. The rule still demanded both in `apps/backend/package.json` (Meddit #5507).
 
 Nx's file map cannot answer this by itself. Each file lists the npm packages and the workspace projects that it imports, with no file-to-file edge and no subpath.
