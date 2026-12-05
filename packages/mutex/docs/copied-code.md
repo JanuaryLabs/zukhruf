@@ -142,7 +142,7 @@ Backlog #4919 extracts the predicate at a third place.
 
 - Places: the constructor of `Semaphore` (`../semaphore/semaphore.ts`, this package) and the constructor of `SemaphoreSlim` of `@zukhruf/async` (`packages/async/src/semaphore-slim.ts`).
 - Same: the check that `permits` is a positive integer, and its `RangeError` with the text `permits must be a positive integer, not <permits>`.
-- Differs: nothing; the packages are in different layers (root ADR 0001), so the domain package cannot import the base package's private check, and the base package cannot import this one.
+- Differs: nothing; the check is private to `@zukhruf/async`, which exports no helper for another package (root ADR 0001, rule 8: no internal package), and `@zukhruf/async` cannot import this package, which imports it. Until 2026-12-05 the two packages were also in different layers (22ce5487).
 - Backlog: #6932 waits for a third semaphore, the time to extract the check.
 
 ## In more than two places
