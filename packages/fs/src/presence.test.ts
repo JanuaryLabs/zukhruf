@@ -89,9 +89,11 @@ function endedPresences(directory: string, count: number): string[] {
 
 /**
  * Starts `count` processes that check each of `paths` in turn, again and
- * again until it is missing, as a reader that waits for the file to go: for
- * at most 10 seconds. Resolves once each one checked the first path.
- * Disposing the result stops them.
+ * again with a pause of 1 ms until it is missing, as a reader that waits for
+ * the file to go: for at most 10 seconds. A check with no pause is the case
+ * in which removeIfEnded gives up after 1 second (ADR 0010), and three of
+ * them failed this test on a starved Linux runner (#5837). Resolves once each
+ * one checked the first path. Disposing the result stops them.
  */
 async function startCheckers(paths: string[], count: number) {
   const checkers = Array.from({ length: count }, () =>
@@ -107,7 +109,9 @@ async function startCheckers(paths: string[], count: number) {
           Presence.check(paths[0]);
           console.log('checking');
           for (const path of paths) {
-            while (Date.now() < end && Presence.check(path) !== 'missing');
+            while (Date.now() < end && Presence.check(path) !== 'missing') {
+              await new Promise((resolve) => setTimeout(resolve, 1));
+            }
           }
         `,
       ],
@@ -328,32 +332,26 @@ describe('Presence', () => {
     }
   });
 
-  test(
-    'removeIfEnded removes the file of an ended presence that other processes check in a loop',
-    { todo: '#5837' },
-    async () => {
-      // Arrange
-      await using directory = await new TemporaryFiles().directory(
-        'zukhruf-fs-',
-      );
-      const paths = endedPresences(directory.path, 50);
-      await using checkers = await startCheckers(paths, 3);
+  test('removeIfEnded removes the file of an ended presence that other processes check in a loop with a pause', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
+    const paths = endedPresences(directory.path, 50);
+    await using checkers = await startCheckers(paths, 3);
 
-      // Act
-      const results = [];
-      for (const path of paths) {
-        results.push(await Presence.removeIfEnded(path, { clock: globalThis }));
-      }
+    // Act
+    const results = [];
+    for (const path of paths) {
+      results.push(await Presence.removeIfEnded(path, { clock: globalThis }));
+    }
 
-      // Assert
-      assert.deepEqual(
-        results,
-        paths.map(() => 'removed'),
-        'A check holds the lock for a moment; the deleter must wait it out',
-      );
-      assert.deepEqual(await readdir(directory.path), []);
-    },
-  );
+    // Assert
+    assert.deepEqual(
+      results,
+      paths.map(() => 'removed'),
+      'A check holds the lock for a moment; the deleter must wait it out',
+    );
+    assert.deepEqual(await readdir(directory.path), []);
+  });
 
   test('removeIfEnded keeps the file of an owner that runs', async () => {
     // Arrange
