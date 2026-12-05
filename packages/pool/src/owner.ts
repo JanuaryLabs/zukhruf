@@ -239,8 +239,9 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
   // unless it cannot serve now (ADR 0029). The kind's time limit and the
   // touches start at the fetch, as the store counts both from it, so a warm
   // start counts too. At the time limit the owner kills the worker and fails
-  // the job; when the store took the job back, it kills the worker and
-  // settles nothing.
+  // the job; when the store took the job back, it stops the worker and
+  // settles nothing. The end of the run carries its outcome, so the slot
+  // counts only the kill of a hung worker as an early exit.
   async #run(
     slots: Slots<Worker<Input, Output>>,
     job: { id: string; retryCount: number; data: unknown },
@@ -290,7 +291,7 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
         this.#watch(attempt, deadline, ended.signal),
         ...callerEnds,
       ]);
-      ended.abort();
+      ended.abort(outcome);
       if ('left' in outcome) {
         await this.#forget(caller!);
         await this.#store.queue.cancel(this.#kind.queue, job.id);
@@ -370,10 +371,12 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
   }
 
   // Runs the input on the worker of the slot. The end of the run kills the
-  // worker of a run that has not ended, and leaves its outcome unread. A
-  // worker that cannot serve now keeps the job: the job waits the back-off of
-  // a slot, 1 s doubled for each such failure in a row up to 60 s, and tries
-  // again, on a new worker after a warm-up and on the same worker after a run.
+  // worker of a run that has not ended, and leaves its outcome unread: a run
+  // past the time limit hangs, and every other end stops a worker that is
+  // well. A worker that cannot serve now keeps the job: the job waits the
+  // back-off of a slot, 1 s doubled for each such failure in a row up to 60 s,
+  // and tries again, on a new worker after a warm-up and on the same worker
+  // after a run.
   // A wait that would reach the kind's time limit fails the job with the
   // worker's error instead, so the failure says why. So does the end of the
   // term during a wait: the hand-over waits for the running jobs, and the
@@ -422,7 +425,10 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
       return { failure: error };
     }
     if (ended.aborted) return { gone: true };
-    const kill = () => slots.kill(slot, worker);
+    const kill = () => {
+      if (isExpired(ended.reason)) slots.kill(slot, worker);
+      else slots.stop(slot, worker);
+    };
     ended.addEventListener('abort', kill, { once: true });
     const started = this.#clock.performance.now();
     let served = true;
@@ -487,6 +493,12 @@ function callerOf(data: unknown): string | undefined {
   return isEnvelope(data) && typeof data.caller === 'string'
     ? data.caller
     : undefined;
+}
+
+// Whether the reason of a run's end is the end of the kind's time limit. A
+// run that throws ends with an AbortError instead of an outcome.
+function isExpired(reason: unknown): boolean {
+  return typeof reason === 'object' && reason !== null && 'expired' in reason;
 }
 
 function isGone(error: unknown): boolean {

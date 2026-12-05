@@ -22,8 +22,9 @@ export const backoff = new Backoff({
 const backoffReset = 600_000;
 
 // What a slot holds: nothing, a worker that starts, a worker that is ready
-// since a time, a worker that ended and waits to be closed, or a back-off
-// before its next worker starts. A ready worker has the controller of its
+// since a time, a worker that ended and waits to be closed, a worker that the
+// pool stopped on purpose and that waits to be closed, or a back-off before
+// its next worker starts. A ready worker has the controller of its
 // idle wait, and a back-off the controller of its wait: each wait is live
 // while its controller is not aborted.
 interface Ready<T> {
@@ -41,6 +42,7 @@ type State<T> =
     }
   | Ready<T>
   | { readonly kind: 'lost'; readonly worker: T; readonly since: number }
+  | { readonly kind: 'stopped'; readonly worker: T; readonly since: number }
   | { readonly kind: 'backoff'; readonly wait: AbortController };
 
 export interface Slot<T> {
@@ -55,9 +57,13 @@ export interface Slot<T> {
 // idle worker closes. A job takes the lowest slot with an idle worker first.
 // A worker that exits is replaced when a job next needs its slot, or sooner
 // when the startup is eager and the worker was idle: at once when it ran 10
-// minutes, after a back-off when it exited early or its warm-up failed. The
-// disposal stops every worker. Who queues the jobs, and how many at a time,
-// is the host's: resized tells it when the sizing changes how many slots run.
+// minutes, after a back-off when it exited early or its warm-up failed. A
+// worker that the host kills because it hangs exits early too, but a worker
+// that the host stops because its job ended is no exit: an eager startup
+// replaces it at once, as Erlang's supervisor and systemd count no stop of
+// their own. The disposal stops every worker. Who queues the jobs, and how
+// many at a time, is the host's: resized tells it when the sizing changes how
+// many slots run.
 export class Slots<
   T extends Worker<never, unknown>,
 > implements AsyncDisposable {
@@ -158,7 +164,7 @@ export class Slots<
   async borrow(slot: Slot<T>): Promise<T> {
     const state = slot.state;
     if (state.kind === 'ready') return state.worker;
-    if (state.kind === 'lost') {
+    if (state.kind === 'lost' || state.kind === 'stopped') {
       this.#enter(slot, { kind: 'empty' });
       void this.#close(state.worker);
     }
@@ -173,12 +179,22 @@ export class Slots<
     return this.borrow(slot);
   }
 
-  // Kills the worker of a lent slot: no job may borrow it any more.
+  // Kills the worker of a lent slot because it hangs: no job may borrow it any
+  // more, and its exit is an exit of the slot.
   kill(slot: Slot<T>, worker: T): void {
     worker.kill();
     const state = slot.state;
     if (state.kind === 'ready' && state.worker === worker)
       this.#enter(slot, { kind: 'lost', worker, since: state.since });
+  }
+
+  // Kills the worker of a lent slot because nobody needs its run any more: no
+  // job may borrow it, and its exit is no exit of the slot.
+  stop(slot: Slot<T>, worker: T): void {
+    worker.kill();
+    const state = slot.state;
+    if (state.kind === 'ready' && state.worker === worker)
+      this.#enter(slot, { kind: 'stopped', worker, since: state.since });
   }
 
   // A job measures how many workers pay only if, since it started, the pool
@@ -219,6 +235,8 @@ export class Slots<
       this.#rest(slot, state.worker, state.since);
     else if (state.kind === 'lost')
       this.#replace(slot, state.worker, state.since);
+    else if (state.kind === 'stopped')
+      this.#renew(slot, state.worker, state.since);
   }
 
   #running(): Slot<T>[] {
@@ -344,6 +362,22 @@ export class Slots<
     this.#restart(slot);
   }
 
+  // Closes the worker that the pool stopped in a slot. An eager pool starts
+  // the next one at once: the stop was the pool's own, so it counts no early
+  // exit, and only a worker that ran 10 minutes ends the back-off, as an
+  // eviction does.
+  #renew(slot: Slot<T>, worker: T, since: number): void {
+    this.#enter(slot, { kind: 'empty' });
+    void this.#close(worker);
+    if (this.#clock.performance.now() - since >= backoffReset) slot.early = 0;
+    if (
+      this.#startup.eager &&
+      !this.#stopped.signal.aborted &&
+      slot.index < this.#sizing.current
+    )
+      this.#spawn(slot);
+  }
+
   // Starts the next worker of an empty slot that the pool runs: at once when
   // no early exit came before, else after the back-off. A job that takes the
   // slot, the sizing that stops keeping it, or the disposal ends the wait.
@@ -377,7 +411,11 @@ export class Slots<
     if (this.#lent.has(slot)) return;
     const state = slot.state;
     this.#enter(slot, { kind: 'empty' });
-    if (state.kind === 'ready' || state.kind === 'lost')
+    if (
+      state.kind === 'ready' ||
+      state.kind === 'lost' ||
+      state.kind === 'stopped'
+    )
       void this.#close(state.worker);
     else if (state.kind === 'starting')
       // A start that fails closes its own worker, and its failure stays in

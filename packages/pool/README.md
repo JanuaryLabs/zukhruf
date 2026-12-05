@@ -153,7 +153,7 @@ The job outlives the host that started it. A handle reads the job until the stor
 
 ## Cancel a job
 
-The abort of the signal of `run` cancels its job, and `run` rejects with the signal's reason. `cancel()` of a handle does the same. A job that waits is dropped. The owner kills the worker of a job that runs at its next touch, at most 5 s on, and the next job starts a worker in that slot after the back-off of an early exit. The cancel of a job of an `exclusive` kind is a leave: the job runs to its end for the other callers that gave the same input ([ADR 0020](./docs/adr/0020-a-cancel-of-a-shared-job-is-a-leave-and-of-any-other-job-a-drop-or-a-kill.md)).
+The abort of the signal of `run` cancels its job, and `run` rejects with the signal's reason. `cancel()` of a handle does the same. A job that waits is dropped. The owner kills the worker of a job that runs at its next touch, at most 5 s on. This kill is no early exit: an eager startup starts the next worker in that slot at once, with no back-off ([ADR 0030](./docs/adr/0030-a-worker-that-the-pool-stops-on-purpose-is-no-early-exit-and-an-eager-pool-replaces-it-at-once.md)). The cancel of a job of an `exclusive` kind is a leave: the job runs to its end for the other callers that gave the same input ([ADR 0020](./docs/adr/0020-a-cancel-of-a-shared-job-is-a-leave-and-of-any-other-job-a-drop-or-a-kill.md)).
 
 ## How the owner lends its workers
 
@@ -251,6 +251,8 @@ Each count is zero while the host does not own. A worker that exited is in no co
 ## Replace a worker that exits
 
 A job that needs the slot of an exited worker starts a new worker. An eager startup also replaces an idle worker that exits. After an early exit (a worker that ran less than 10 minutes), the pool waits first: 1 s, then 2 s, 4 s, and so on up to 60 s for each early exit in a row. A worker that runs 10 minutes ends this back-off. A job does not wait for a back-off: its worker starts now. Kubernetes restarts a container in CrashLoopBackOff with the same rule. The pool does not count an evicted worker as an exit: it does not replace the worker and does not start a back-off. An evicted worker that ran 10 minutes ends the back-off too. See [ADR 0005](./docs/adr/0005-an-eager-pool-backs-off-before-it-replaces-a-worker-that-exited-early.md).
+
+The owner kills a worker for two reasons. A run that reaches the kind's `expireInSeconds` hangs, so its kill is an early exit and starts the back-off. A run that nobody needs any more (its job was cancelled, its caller left, or the run threw) leaves a worker that is well, so its kill is no early exit: an eager startup starts the next worker at once, as Erlang's supervisor and systemd do not count a stop of their own. See [ADR 0030](./docs/adr/0030-a-worker-that-the-pool-stops-on-purpose-is-no-early-exit-and-an-eager-pool-replaces-it-at-once.md).
 
 A worker whose warm-up fails is an early exit too. An eager startup starts that slot again after the back-off, also when a job started the worker, so the pool has warm workers again before the next job. See [ADR 0010](./docs/adr/0010-an-eager-pool-starts-a-worker-again-after-its-warm-up-fails.md).
 
@@ -533,7 +535,7 @@ class IdleTimeout implements Eviction {
 - [ADR 0002](./docs/adr/0002-a-sizing-that-learns-compares-one-more-worker-between-two-windows.md): a sizing that learns compares one more worker between two windows.
 - [ADR 0003](./docs/adr/0003-the-pool-learns-that-a-worker-ended-from-its-exit.md): the pool learns that a worker ended from its exit (superseded in part by process ADR 0007).
 - [ADR 0004](./docs/adr/0004-a-pool-reports-its-stats-as-one-snapshot-of-counts.md): a pool reports its stats as one snapshot of counts.
-- [ADR 0005](./docs/adr/0005-an-eager-pool-backs-off-before-it-replaces-a-worker-that-exited-early.md): an eager pool backs off before it replaces a worker that exited early (superseded in part by ADR 0029).
+- [ADR 0005](./docs/adr/0005-an-eager-pool-backs-off-before-it-replaces-a-worker-that-exited-early.md): an eager pool backs off before it replaces a worker that exited early (superseded in part by ADR 0029 and ADR 0030).
 - [ADR 0006](./docs/adr/0006-the-pool-evicts-an-idle-worker-that-its-eviction-lets-go-and-lends-an-idle-worker-first.md): the pool evicts an idle worker that its eviction lets go, and lends an idle worker first.
 - [ADR 0007](./docs/adr/0007-a-sizing-that-learns-keeps-learning-in-steps-both-ways-and-pauses-between-steps-that-change-nothing.md): a sizing that learns keeps learning in steps both ways, and pauses between steps that change nothing.
 - [ADR 0008](./docs/adr/0008-the-pool-measures-and-waits-on-the-clock-that-the-caller-gives.md): the pool measures and waits on the clock that the caller gives.
@@ -558,3 +560,4 @@ class IdleTimeout implements Eviction {
 - [ADR 0027](./docs/adr/0027-a-pool-error-is-recognized-across-copies-of-the-package-by-a-symbol-brand.md): a pool error is recognized across copies of the package by a symbol brand.
 - [ADR 0028](./docs/adr/0028-the-store-opens-its-queue-and-its-notifications-each-in-a-thread-of-its-own-after-the-check-of-its-folder.md): the store opens its queue and its notifications each in a thread of its own, after the check of its folder.
 - [ADR 0029](./docs/adr/0029-a-job-whose-worker-cannot-serve-now-waits-a-back-off-and-tries-again-until-the-kinds-time-limit.md): a job whose worker cannot serve now waits a back-off and tries again until the kind's time limit.
+- [ADR 0030](./docs/adr/0030-a-worker-that-the-pool-stops-on-purpose-is-no-early-exit-and-an-eager-pool-replaces-it-at-once.md): a worker that the pool stops on purpose is no early exit, and an eager pool replaces it at once.

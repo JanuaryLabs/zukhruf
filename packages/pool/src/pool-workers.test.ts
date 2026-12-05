@@ -2518,6 +2518,133 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     await setImmediate();
     assert.equal(created.length, 3);
   });
+
+  test('an eager owner that kills the worker of a cancelled job starts the next worker in its slot at once, and the cancels raise no back-off', async (t) => {
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    const clock = attachable(createClock(Date.now()));
+    const workers = new HeldWorkers();
+    const created: HeldWorker[] = [];
+    const kind = new WorkerKind<{ id: string }, { id: string }>({
+      name: 'echo',
+      revision: 1,
+      policy: 'standard',
+      retryLimit: 0,
+      expireInSeconds: 60,
+    });
+    const owner = new PoolWorkers({
+      kind,
+      store,
+      clock,
+      create: () => {
+        const worker = workers.create();
+        created.push(worker);
+        return worker;
+      },
+      size: new Fixed(1),
+      startup: new Parallel(),
+      eviction: new NoEviction(),
+    });
+    try {
+      await using pool = new Pool({ kind, store, clock });
+      await owner.ready();
+
+      // Each cancel kills the worker in the one slot at the next touch.
+      const cancel = async (id: string) => {
+        const job = await pool.start({ id });
+        await untilRunning(t, workers, id);
+        await job.cancel();
+        await runFor(clock, TOUCH_INTERVAL_MS);
+        // The owner releases the slot in the same turn as it kills the worker.
+        await waitFor(() => assert.ok(workers.killed(id)), {
+          signal: t.signal,
+          interval: 5,
+        });
+        const { starting, idle } = owner.stats;
+        assert.equal(starting + idle, 1, `the slot of ${id} starts at once`);
+      };
+      await cancel('a');
+      await cancel('b');
+      await cancel('c');
+
+      // A worker that exits by itself now waits the first back-off, 1 s, so
+      // no cancel before it counted as an early exit.
+      await waitFor(() => assert.equal(owner.stats.idle, 1), {
+        signal: t.signal,
+        interval: 5,
+      });
+      const crashed = created.at(-1)!;
+      crashed.kill();
+      await crashed.exited();
+      await runFor(clock, 999);
+      assert.deepEqual(owner.stats, {
+        starting: 0,
+        idle: 0,
+        lent: 0,
+        waiting: 0,
+      });
+      await runFor(clock, 1);
+      // The worker is created a microtask after its slot starts.
+      await setImmediate();
+      assert.equal(created.length, 5);
+    } finally {
+      workers.answerAll();
+      await owner[Symbol.asyncDispose]();
+    }
+  });
+
+  test("an eager owner that kills the worker of a job at the kind's expireInSeconds starts its slot again after the back-off of an early exit", async (t) => {
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    const clock = attachable(createClock(Date.now()));
+    const workers = new HeldWorkers();
+    let created = 0;
+    const kind = new WorkerKind<{ id: string }, { id: string }>({
+      name: 'echo',
+      revision: 1,
+      policy: 'standard',
+      retryLimit: 0,
+      expireInSeconds: 7,
+    });
+    const owner = new PoolWorkers({
+      kind,
+      store,
+      clock,
+      create: () => {
+        created++;
+        return workers.create();
+      },
+      size: new Fixed(1),
+      startup: new Parallel(),
+      eviction: new NoEviction(),
+    });
+    try {
+      await using pool = new Pool({ kind, store, clock });
+      await owner.ready();
+      const hung = await pool.start({ id: 'hung' });
+      await untilRunning(t, workers, 'hung');
+
+      await runFor(clock, 7_000);
+      // The owner releases the slot before the pool reads the failure.
+      await assert.rejects(hung.result(), JobFailedError);
+      assert.equal(workers.killed('hung'), true);
+      await runFor(clock, 999);
+      assert.deepEqual(owner.stats, {
+        starting: 0,
+        idle: 0,
+        lent: 0,
+        waiting: 0,
+      });
+      assert.equal(created, 1);
+      await runFor(clock, 1);
+      // The worker is created a microtask after its slot starts.
+      await setImmediate();
+      assert.equal(created, 2);
+    } finally {
+      workers.answerAll();
+      await owner[Symbol.asyncDispose]();
+    }
+  });
 });
 
 // The owner on a fake clock keeps a job whose worker cannot serve now, and
