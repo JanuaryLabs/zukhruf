@@ -234,8 +234,13 @@ describe('container.exec()', () => {
         signal: t.signal,
       });
       try {
-        // A write to a FIFO waits for a reader: the cat ends when the command runs.
-        await container.exec({ Cmd: ['mkfifo', '/tmp/started'] });
+        // A FIFO blocks its writer until a reader opens it, and its reader
+        // until a writer opens it: the cat of started ends when the command
+        // runs, and the command waits at its cat of release until the test
+        // writes, so the abort comes while the command runs.
+        await container.exec({
+          Cmd: ['mkfifo', '/tmp/started', '/tmp/release'],
+        });
 
         // Act
         const executing = container.exec(
@@ -243,7 +248,7 @@ describe('container.exec()', () => {
             Cmd: [
               'sh',
               '-c',
-              'echo started > /tmp/started; sleep 2; touch /tmp/done',
+              'echo started > /tmp/started; cat /tmp/release; touch /tmp/done',
             ],
           },
           { signal: controller.signal },
@@ -251,9 +256,14 @@ describe('container.exec()', () => {
         const started = await container.exec({ Cmd: ['cat', '/tmp/started'] });
         assert.equal(started.stdout, 'started\n');
         controller.abort(reason);
+        const rejected = assert.rejects(
+          executing,
+          (error: unknown) => error === reason,
+        );
+        await container.exec({ Cmd: ['sh', '-c', 'echo > /tmp/release'] });
 
         // Assert
-        await assert.rejects(executing, (error: unknown) => error === reason);
+        await rejected;
         // The Action of exec_create carries the command; exec_die only the execID.
         let execID: string | undefined;
         await events.find((event: EngineApi.EventMessage) => {
