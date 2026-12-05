@@ -448,7 +448,11 @@ export class SqlServer {
    * with error 1807. So the creates of a server wait for each other on an
    * application lock in master, which has no time limit, and one at a time
    * waits for model (ADR 0044). A CREATE that fails leaves the release to
-   * the end of the session. An abort cancels the batch, also its wait for
+   * the end of the session. SQL Server reports the cause first and later
+   * errors after it (1807, then 1802 "CREATE DATABASE failed", then 5069 of
+   * the ALTER on a database that does not exist), and mssql rejects with the
+   * last error and keeps the earlier ones in `precedingErrors`, so the call
+   * rejects with the first error of the batch. An abort cancels the batch, also its wait for
    * the lock, and the call rejects with its reason. A connect that fails
    * rejects with the state and the output of the container (ADR 0046).
    * Express creates each database with AUTO_CLOSE on, whatever model says:
@@ -489,7 +493,13 @@ EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 
       );
     } catch (error) {
       signal?.throwIfAborted();
-      throw error;
+      const [cause] =
+        Error.isError(error) &&
+        'precedingErrors' in error &&
+        Array.isArray(error.precedingErrors)
+          ? error.precedingErrors
+          : [];
+      throw Error.isError(cause) ? cause : error;
     } finally {
       await pool.close();
     }
