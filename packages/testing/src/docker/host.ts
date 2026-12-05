@@ -53,10 +53,19 @@ const messageOf = (error: unknown): string =>
   Error.isError(error) ? error.message : String(error);
 
 /**
+ * The address of the host of an SSH engine where this machine reaches the
+ * ports that the engine publishes (ADR 0049): the address of `hostname`, the
+ * HostName that OpenSSH connects to, as this machine resolves it, such as the
+ * tailnet address of the host.
+ */
+export const addressOf = async (hostname: string): Promise<string> =>
+  (await lookup(hostname)).address;
+
+/**
  * The address of the engine's host where this machine reaches the ports that
  * the engine publishes (ADR 0049): 127.0.0.1 for an engine on this machine;
- * for an SSH engine, the address of the host name that OpenSSH connects to,
- * as this machine resolves it, such as the tailnet address of the host.
+ * for an SSH engine, the addressOf the HostName that ssh -G gives for it with
+ * `environment`.
  */
 export async function hostAddress(
   endpoint: string,
@@ -68,7 +77,7 @@ export async function hostAddress(
     flags: SSH_FLAGS,
     environment,
   });
-  return (await lookup(hostname)).address;
+  return addressOf(hostname);
 }
 
 /**

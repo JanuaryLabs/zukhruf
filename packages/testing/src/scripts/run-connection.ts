@@ -70,7 +70,8 @@ const port = parentPort;
  * and a run starts few. Nothing of it keeps the thread alive but the wait for
  * `close`. A path in the endpoint names the engine socket, as @zukhruf/docker
  * reads it (docker ADR 0002 amendment); without one, the Docker CLI on the
- * engine host selects it.
+ * engine host selects it. Beside the endpoint, it writes the HostName of the
+ * connection, whose address publishes the ports of the run (ADR 0049).
  */
 async function serveConnection() {
   const sockets = runSockets(run.id);
@@ -81,6 +82,7 @@ async function serveConnection() {
     flags: SSH_FLAGS,
     environment: process.env,
   });
+  await writeFile(sockets.hostname, config.hostname, { mode: 0o600 });
   const client = stack.use(await config.dial({ clock: globalThis }));
   const opens = new SemaphoreSlim(OPENS_IN_FLIGHT);
   const opener: ChannelOpener = {
