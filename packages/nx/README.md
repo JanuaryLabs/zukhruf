@@ -318,14 +318,14 @@ Thus a file outside these globs does not run, for example a build output or a `t
 
 ### The tests of a file run at the same time
 
-The tests of each file run at the same time, at most `os.availableParallelism()` of a suite at once. A test file needs no `{ concurrency: true }`, and it cannot ask for less. Unbounded, a file of the pool with ~140 tests never ended on 4 CPUs (#6828). The files of a run start as Node's default allows, `os.availableParallelism() - 1` at once, not all at once: on 2026-12-01 every file at once crashed a 14-core Mac (a watchdog reset) and starved CI's 4-CPU runners, because each run limits only itself while Nx runs several runs. That default stays until a limit shared by every run of the machine replaces it (#6828). `run.js` passes:
+The tests of each file run at the same time, at most `os.availableParallelism()` of a suite at once. A test file needs no `{ concurrency: true }`, and it cannot ask for less. Unbounded, a file of the pool with ~140 tests never ended on 4 CPUs (#6828). The files of a run start as Node's default allows, `os.availableParallelism() - 1` at once, and the process of each file then waits for a permit of the machine before its tests load: at most `os.availableParallelism()` test files run at once across every run of the machine, the runs that Nx starts side by side and the runs of other terminals alike ([ADR 0030](./docs/adr/0030-a-test-file-runs-on-a-permit-of-the-machine-that-its-run-lends-it.md)). Each run limits only itself, and Nx runs several runs: on 2026-12-01 every file at once crashed a 14-core Mac (a watchdog reset) and starved CI's 4-CPU runners. The wait ends before the file declares a test, so no test timer counts it. A process that a test starts, such as a nested run, works on the permit of its test file. `run.js` passes:
 
 - `--import=<concurrent-tests.js>`. Node passes the preload on to the process of each test file. It gives each importer of `node:test`, ES module or `require()`, a `node:test` that declares the top-level tests of each synchronous batch inside one suite with a concurrency of `os.availableParallelism()`, and gives the same number to each `describe` or `test` whose options say `concurrency: true`. The tests and suites inside a `describe` inherit it. Node's root test of a file takes no concurrency option, and no CLI flag reaches it.
 
 The plugin refuses `--test-concurrency` and `--test-isolation=none` in `flags`, so the project graph fails:
 
 ```text
-The flags option of @zukhruf/nx/test holds --test-concurrency=1: the runner owns how many test files start at once (Node's default until a limit shared by every run of the machine replaces it, #6828), and the tests of a file run at the same time (ADR 0026, #6729), so a flag that limits the files or shares one process between them is refused. Fix the shared state that needs it instead.
+The flags option of @zukhruf/nx/test holds --test-concurrency=1: the runner owns how many test files start at once (Node's default in each run, and at most os.availableParallelism() test files at once on the machine, ADR 0030), and the tests of a file run at the same time (ADR 0026, #6729), so a flag that limits the files or shares one process between them is refused. Fix the shared state that needs it instead.
 ```
 
 A test that fails only beside its siblings shares state with them: give each test its own state (#6308).
@@ -409,7 +409,7 @@ The value must be a path. Node resolves it with `path.resolve(cwd, value)`, so a
 
 The plugin does not select the Docker engine. It never sets or deletes `DOCKER_CONTEXT` or `DOCKER_HOST`, and it never calls the Docker CLI. The user, CI or the repo selects the engine. See [ADR 0005](./docs/adr/0005-docker-tests-get-the-global-setup.md).
 
-On an SSH engine too, the runner owns how many test files start at once (Node's default until #6828): the plugin refuses `--test-concurrency=1` in `flags` (ADR 0026).
+On an SSH engine too, the runner owns how many test files start at once (ADR 0030): the plugin refuses `--test-concurrency=1` in `flags` (ADR 0026).
 
 A repo that wants a default engine for its Docker tests writes it in a task `.env` file of each Docker project, for example `.env.test` with `DOCKER_CONTEXT=limerence-dokploy` (deepagents, #3388). Nx loads the file for the `test` target, and a variable that the environment already sets wins (`nx/dist/src/tasks-runner/task-env.js:35-36`, `:177`). An empty value does not win: `dotenv-expand` 12.0.3 replaces it with the value of the file (`dotenv-expand/lib/main.js:79`). Thus CI sets `DOCKER_CONTEXT=default`, not an empty value. When `DOCKER_HOST` is set, it still selects the engine, in the Docker CLI and in `@zukhruf/docker`.
 

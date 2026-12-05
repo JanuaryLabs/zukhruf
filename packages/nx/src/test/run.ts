@@ -8,10 +8,11 @@
 // 0004). The other words keep their order, so a value stays after its flag.
 // The tests of a file run at the same time (ADR 0026). The files of a run
 // start as Node's default allows, os.availableParallelism() - 1 at once, and
-// not all at once: on 2026-12-01 every file at once crashed a 14-core Mac (a
-// watchdog reset) and starved CI's 4-CPU runners, because each run limits
-// only itself while Nx runs several runs. This default stays until a limit
-// shared by every run of the machine replaces it (#6828).
+// the process of each file then waits for a permit of the machine, which this
+// process lends it: at most os.availableParallelism() test files run at once
+// across every run of the machine (ADR 0030, #6828). Each run limits only
+// itself, and Nx runs several runs: on 2026-12-01 every file at once crashed a
+// 14-core Mac (a watchdog reset) and starved CI's 4-CPU runners.
 //
 // With `--failed-first=<file>`, a run after a red run first runs only the
 // tests that did not pass in it, through Node's `--test-rerun-failures` on a
@@ -22,9 +23,15 @@
 // every test. A green run deletes the file, so the run after it is one run of
 // every test (ADR 0027).
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import type { Socket } from 'node:net';
+import { availableParallelism, tmpdir, userInfo } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { inspect } from 'node:util';
 
+import { Mutex, Semaphore } from '@zukhruf/mutex';
+import { SocketStore } from '@zukhruf/mutex/socket';
+import { PipeEndpoint } from '@zukhruf/pipes';
 import { Command, type End } from '@zukhruf/process';
 
 import { testFile } from './test-file.ts';
@@ -109,11 +116,87 @@ const asFirstAttempt = (entries: [string, Passed][]) => [
 // which passes it on, as it passes on SIGTERM and SIGHUP (process ADR 0011).
 const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
+// A test file's process connects to the pipe of its run and waits for one
+// byte before its tests load, so no test timer runs while it waits (ADR 0030).
+// The run takes a permit of the machine for the connection and gives it back
+// when the connection closes, which the kernel does when the test file's
+// process ends, however it ends. The runs of the machine share the permits
+// through a SocketStore, and a runner is its candidate, not a test file:
+// a test can block its event loop, and a leader that is silent for longer
+// than its lease is ended by a follower (mutex ADR 0031).
+const holder = 'ZUKHRUF_TEST_PERMIT_HOLDER';
+
+async function lend(semaphore: Semaphore, socket: Socket): Promise<void> {
+  const closed = new AbortController();
+  socket.once('close', () => closed.abort());
+  // A test file that dies resets its connection; the close that follows the
+  // error gives its permit back.
+  socket.on('error', () => {});
+  try {
+    await using permit = await semaphore.acquire({ signal: closed.signal });
+    socket.write('+');
+    if (!closed.signal.aborted) {
+      await new Promise((resolve) =>
+        closed.signal.addEventListener('abort', resolve, { once: true }),
+      );
+    }
+  } catch (error) {
+    if (closed.signal.aborted) return;
+    throw error;
+  }
+}
+
+async function lender(): Promise<AsyncDisposable & { path: string }> {
+  await using stack = new AsyncDisposableStack();
+  const cpus = availableParallelism();
+  const store = stack.use(
+    new SocketStore(join(tmpdir(), `zukhruf-tests-${userInfo().uid}`), {
+      clock: globalThis,
+    }),
+  );
+  // Every user of one name gives the same number of permits, so a process
+  // that sees fewer CPUs, as in a container with a CPU limit, has its own.
+  const semaphore = new Semaphore({
+    mutex: new Mutex(store),
+    name: `test-files-of-${cpus}-cpus`,
+    permits: cpus,
+  });
+  const endpoint = new PipeEndpoint(`test-permits-${process.pid}`, {
+    prefix: 'zukhruf-nx',
+  });
+  stack.use(
+    await endpoint.listen((socket) => {
+      lend(semaphore, socket).catch((error: unknown) => {
+        process.stderr.write(
+          `The runner took no permit of the machine for a test file: ${inspect(error)}\n`,
+        );
+        socket.destroy();
+      });
+    }),
+  );
+  const owned = stack.move();
+  return {
+    path: endpoint.address.path,
+    [Symbol.asyncDispose]: () => owned.disposeAsync(),
+  };
+}
+
+// A run that a test starts runs on the permit of that test's file: its files
+// ask for none, so it lends none.
+await using permits =
+  process.env[holder] === undefined ? await lender() : undefined;
+
 async function nodeTest(rerun: readonly string[]): Promise<End> {
   const node = await new Command(
     process.execPath,
     [`--import=${concurrentTests}`, ...others, ...rerun, ...files],
-    { env: process.env, clock: globalThis },
+    {
+      env:
+        permits === undefined
+          ? process.env
+          : { ...process.env, ZUKHRUF_TEST_PERMITS: permits.path },
+      clock: globalThis,
+    },
   ).start({ stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' });
   const forward = (signal: NodeJS.Signals) => node.signal(signal);
   for (const signal of signals) process.on(signal, forward);

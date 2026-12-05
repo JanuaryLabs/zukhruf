@@ -255,9 +255,13 @@ export default defineConfig(
     },
   },
   // The runner of the inferred test target is a command line program: it
-  // gives its environment to the test process (packages/nx ADR 0004).
+  // gives its environment to the test process (packages/nx ADR 0004), whose
+  // preload reads the pipe of the permits from it (ADR 0030).
   {
-    files: ['packages/nx/src/test/run.ts'],
+    files: [
+      'packages/nx/src/test/run.ts',
+      'packages/nx/src/test/concurrent-tests.ts',
+    ],
     rules: { 'island/no-process-env': 'off' },
   },
   // The auth generator's follow-up task runs `nx run` in the environment of

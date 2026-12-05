@@ -273,7 +273,14 @@ test('in a workspace that holds the runner as its own source, an edit of the run
         "import { appendFileSync } from 'node:fs';\nimport { test } from 'node:test';\ntest('x', () => appendFileSync('../../runs', 'ran\\n'));\n",
     },
     plugins: ['./tools/nx/src/test/plugin.ts'],
-    links: ['nx', 'vite', '@nx/devkit', '@zukhruf/process'],
+    links: [
+      'nx',
+      'vite',
+      '@nx/devkit',
+      '@zukhruf/mutex',
+      '@zukhruf/pipes',
+      '@zukhruf/process',
+    ],
     packages: {},
     signal: t.signal,
   });
@@ -357,7 +364,14 @@ void test.each(
       await using probe = await temporaryWorkspace<TestTarget>({
         files,
         plugins: ['./tools/nx/src/test/plugin.ts'],
-        links: ['nx', 'vite', '@nx/devkit', '@zukhruf/process'],
+        links: [
+          'nx',
+          'vite',
+          '@nx/devkit',
+          '@zukhruf/mutex',
+          '@zukhruf/pipes',
+          '@zukhruf/process',
+        ],
         packages: {},
         signal: t.signal,
       });

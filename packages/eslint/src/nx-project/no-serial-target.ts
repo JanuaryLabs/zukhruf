@@ -34,7 +34,8 @@ function targetDefaults(nxJson: AstNode): Target[] {
  * command that runs `node --test` with `--test-concurrency` or
  * `--test-isolation=none` caps how many test files run at once in the same
  * way; the test target that `@zukhruf/nx` infers owns how many files run at
- * once (Node's default until #6828).
+ * once (Node's default in each run, and at most os.availableParallelism() on
+ * the machine, packages/nx ADR 0030).
  * Tests that cannot share the machine fix the state they share instead
  * (#6729).
  */
