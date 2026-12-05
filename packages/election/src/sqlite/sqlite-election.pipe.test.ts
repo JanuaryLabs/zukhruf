@@ -48,6 +48,35 @@ const leaderSource = (
 `;
 
 /**
+ * A process that leads as `leaderSource` does, and opens 10000 descriptors
+ * between its claim and its pipe. macOS closes the descriptors of a process
+ * that dies from the highest number down, so after a kill this leader's pipe
+ * closes milliseconds before the kernel frees its claim. Linux frees each
+ * claim of a dying process before it closes any of its sockets.
+ */
+const crowdedLeaderSource = (directory: string) => `
+	import { openSync } from 'node:fs';
+	import { devNull } from 'node:os';
+	import { SqliteElection } from ${JSON.stringify(indexUrl.href)};
+	class CrowdedElection extends SqliteElection {
+		async open(signal) {
+			const attempt = await super.open(signal);
+			for (let i = 0; i < 10_000; i++) openSync(devNull, 'r');
+			return attempt;
+		}
+	}
+	setInterval(() => {}, 1000);
+	const term = await new CrowdedElection({ clock: globalThis,
+		directory: ${JSON.stringify(directory)},
+		claimFile: 'term.lock',
+		epochFile: 'term.epoch',
+		leaseDuration: 15000,
+		heartbeatInterval: 5000,
+	}).campaign({ timeout: Infinity });
+	process.send({ type: term ? 'leader' : 'follower' });
+`;
+
+/**
  * A process that holds the claim as @zukhruf/election 0.8.18 and earlier
  * do: the file lock alone, with no pipe and no leader record. It answers
  * each message with a pong of its id.
@@ -182,6 +211,28 @@ async function waitingOnOneTimer(
   });
 }
 
+/**
+ * Waits until a campaign settles after the kernel ended its leader. The close
+ * of the leader's pipe wakes the candidate, but on macOS the close can come
+ * before the kernel frees the claim: then the candidate's try fails, it finds
+ * no pipe, and it waits its back-off (ADR 0007). Each check moves the clock by
+ * the longest first wait of the back-off, 30 ms, until the clock reaches the
+ * cap of the back-off, 1000 ms, which is below each lease of these tests.
+ */
+async function takingOver(
+  t: TestContext,
+  clock: { now: number; tickAsync(time: number): Promise<number> },
+  campaigning: { settled: boolean },
+) {
+  await waitFor(
+    async () => {
+      if (clock.now < 1_000) await clock.tickAsync(30);
+      assert.ok(campaigning.settled);
+    },
+    { signal: t.signal },
+  );
+}
+
 /** Windows has no SIGSTOP, so no process there hangs as these tests make it hang. */
 const stoppable = {
   skip: process.platform === 'win32' ? 'Windows has no SIGSTOP' : false,
@@ -193,34 +244,49 @@ const withSocketFiles = {
 };
 
 describe('A candidate that waits on the leader of a SQLite election', () => {
-  test('a candidate whose clock never moves takes over as soon as the leader is killed: the close of its pipe wakes it, not a timer', async (t) => {
-    // Arrange
-    await using directory = await new TemporaryFiles().directory(
-      'election-test-',
-    );
-    await using leader = await new NodeCommand(
-      leaderSource(directory.path, {
-        leaseDuration: 15_000,
-        heartbeatInterval: 5_000,
+  void test.each(
+    [
+      {
+        leader: 'a leader',
+        source: (directory: string) =>
+          leaderSource(directory, {
+            leaseDuration: 15_000,
+            heartbeatInterval: 5_000,
+          }),
+      },
+      {
+        leader: 'a leader whose exit closes its pipe before it frees the claim',
+        source: crowdedLeaderSource,
+      },
+    ],
+    ({ leader: name, source }) =>
+      test(`a candidate takes over as soon as ${name} is killed, long before its lease ends: the close of the pipe wakes it, and a back-off covers a claim that the kernel frees after the close`, async (t) => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory(
+          'election-test-',
+        );
+        await using leader = await new NodeCommand(source(directory.path), {
+          name: 'leader',
+          env: process.env,
+          clock: globalThis,
+        }).start({ ready: { message: 'leader' }, signal: t.signal });
+        const clock = createClock();
+        const campaigning = track(
+          electionIn(directory.path, clock).campaign({ timeout: Infinity }),
+        );
+        await waitingOnOneTimer(t, clock);
+
+        // Act
+        leader.process.signal('SIGKILL');
+        await leader.process.ended;
+        await takingOver(t, clock, campaigning);
+
+        // Assert
+        await using successor = campaigning.value;
+        assert.equal(campaigning.error, undefined);
+        assert.equal(successor?.epoch, 2n);
       }),
-      { name: 'leader', env: process.env, clock: globalThis },
-    ).start({ ready: { message: 'leader' }, signal: t.signal });
-    const clock = createClock();
-    const campaigning = track(
-      electionIn(directory.path, clock).campaign({ timeout: Infinity }),
-    );
-    await waitingOnOneTimer(t, clock);
-
-    // Act
-    leader.process.signal('SIGKILL');
-    await leader.process.ended;
-    await untilAborted(campaigning.done, t.signal);
-
-    // Assert
-    await using successor = campaigning.value;
-    assert.equal(campaigning.error, undefined);
-    assert.equal(successor?.epoch, 2n);
-  });
+  );
 
   test(
     'a candidate ends a leader that SIGSTOP stopped once the leader is silent for the lease duration of its record, not of the candidate, and takes the claim',
@@ -247,7 +313,7 @@ describe('A candidate that waits on the leader of a SQLite election', () => {
       // Act
       await clock.tickAsync(300);
       const end = await untilAborted(leader.process.ended, t.signal);
-      await untilAborted(campaigning.done, t.signal);
+      await takingOver(t, clock, campaigning);
 
       // Assert
       await using successor = campaigning.value;

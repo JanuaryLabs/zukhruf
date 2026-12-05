@@ -186,7 +186,8 @@ export class SqliteElection extends LeaderElection<SqliteAttempt> {
   /**
    * Waits on the leader's pipe: its close, or the deadline of its heartbeat,
    * which ends the leader first. With no pipe to connect to, a new leader is
-   * starting or a published one leads, so it waits the back-off (ADR 0007).
+   * starting, a published one leads, or on macOS a killed leader's pipe closed
+   * before the kernel freed its claim, so it waits the back-off (ADR 0007).
    */
   protected async waitForChange(
     attempt: SqliteAttempt,
