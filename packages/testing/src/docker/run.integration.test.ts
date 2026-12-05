@@ -1,17 +1,8 @@
 import assert from 'node:assert/strict';
-import { hash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import {
-  access,
-  cp,
-  mkdir,
-  readFile,
-  readdir,
-  rm,
-  symlink,
-  writeFile,
-} from 'node:fs/promises';
+import { cp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { findPackageJSON } from 'node:module';
 import { connect, createServer } from 'node:net';
 import { dirname, join } from 'node:path';
@@ -20,18 +11,22 @@ import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { untilAborted } from '@zukhruf/async';
-import {
-  BindSourceNotFoundError,
-  ContainerNotFoundError,
-  Docker,
-} from '@zukhruf/docker';
-import { type TemporaryDirectory, TemporaryFiles, isErrno } from '@zukhruf/fs';
+import { BindSourceNotFoundError, Docker } from '@zukhruf/docker';
+import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { Command, type CommandOptions, ExitError } from '@zukhruf/process';
 
 import { waitFor } from '../async/wait-for.ts';
-import { EngineLease } from '../docker/engine-lease.ts';
-import { DockerTestbed } from '../docker/index.ts';
+import {
+  childEnvironment,
+  library,
+  runModule,
+} from '../testing/child-process.ts';
+import { engine, proxyless } from '../testing/current-engine.ts';
+import { docker } from '../testing/engine-client.ts';
+import { EngineProxy } from '../testing/engine-proxy.ts';
+import { EngineLease } from './engine-lease.ts';
+import { DockerTestbed } from './index.ts';
 import {
   REAPER_DEFAULTS,
   REAPER_IMAGE,
@@ -39,20 +34,12 @@ import {
   type ReaperSettings,
   reaperName,
   reaperRequest,
-} from '../docker/reaper.ts';
-import { directoryParent, runSocketFolder } from '../docker/run-records.ts';
-import { engine, proxyless } from '../testing/current-engine.ts';
-import { docker } from '../testing/engine-client.ts';
-import { EngineProxy } from '../testing/engine-proxy.ts';
-import {
-  library,
-  runEnvironment,
-  runnerArgs,
-} from '../testing/global-setup-run.ts';
+} from './reaper.ts';
+import { directoryParent } from './run-records.ts';
 
 const signals =
   process.platform === 'win32'
-    ? 'Windows ends a process on a signal, so it runs no global teardown'
+    ? 'On Windows, process.kill() ends a process at once for each signal (Node, Signal events)'
     : false;
 const client = JSON.stringify(import.meta.resolve('@zukhruf/docker'));
 
@@ -67,7 +54,6 @@ interface State {
   /** Of the general container, which does not. */
   generalVolumes: string[];
   run: string;
-  record: string;
   /** Of the test process. */
   pid: number;
 }
@@ -82,6 +68,7 @@ const workerSource = (statePath: string, ending: string, timeout: number) => `
   import { writeFile } from 'node:fs/promises';
   import { setTimeout } from 'node:timers/promises';
   import { DockerTestbed } from ${library};
+  import { runId } from ${runModule};
   test('disposable resources before interruption', { timeout: ${timeout} }, async (t) => {
     const docker = new DockerTestbed({ environment: process.env });
     const { container } = await docker.serve({ Image: 'postgres:18-alpine', Env: ['POSTGRES_PASSWORD=test'] }, { internalPort: 5432 });
@@ -92,8 +79,7 @@ const workerSource = (statePath: string, ending: string, timeout: number) => `
     const anonymous = async (handle) => (await handle.inspect()).Mounts.filter(mount => mount.Type === 'volume').map(mount => mount.Name);
     const anonymousVolumes = await anonymous(container);
     const generalVolumes = await anonymous(general);
-    const directory = process.env.ZUKHRUF_TESTING_RUN_DIR;
-    await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ id: container.id, general: general.id, path: fixture.path, volume: volume.name, anonymousVolumes, generalVolumes, run: process.env.ZUKHRUF_TESTING_RUN_ID, record: directory, pid: process.pid }));
+    await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ id: container.id, general: general.id, path: fixture.path, volume: volume.name, anonymousVolumes, generalVolumes, run: runId, pid: process.pid }));
     ${ending}
   });
 `;
@@ -102,7 +88,6 @@ const workerSource = (statePath: string, ending: string, timeout: number) => `
 interface SmallState {
   id: string;
   run: string;
-  record: string;
   /** Of the test process. */
   pid: number;
 }
@@ -113,20 +98,20 @@ const smallWorkerSource = (statePath: string, ending: string) => `
   import { writeFile } from 'node:fs/promises';
   import { setTimeout } from 'node:timers/promises';
   import { DockerTestbed } from ${library};
+  import { runId } from ${runModule};
   test('one container', { timeout: 150000 }, async () => {
     const docker = new DockerTestbed({ environment: process.env });
     const container = await docker.start({ Image: 'alpine:latest', Cmd: ['sleep', '600'] });
-    await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ id: container.id, run: process.env.ZUKHRUF_TESTING_RUN_ID, record: process.env.ZUKHRUF_TESTING_RUN_DIR, pid: process.pid }));
+    await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ id: container.id, run: runId, pid: process.pid }));
     ${ending}
   });
 `;
 
 /** The environment of a runner whose engine is `proxy`. */
 const proxiedEnvironment = (
-  state: string,
   proxy: EngineProxy,
 ): Record<string, string | undefined> => ({
-  ...runEnvironment(state),
+  ...childEnvironment(),
   // A selected context wins over DOCKER_HOST.
   DOCKER_CONTEXT: undefined,
   DOCKER_HOST: proxy.host,
@@ -148,16 +133,6 @@ async function passed(
   }).run({ signal: t.signal });
   if (run.exitCode !== 0) throw new ExitError('node', run);
 }
-
-/** A run that runs no test of `file`, so it only recovers and ends. */
-const emptyRun = (
-  t: TestContext,
-  file: string,
-  env: Record<string, string | undefined>,
-) =>
-  passed(t, runnerArgs('--test-name-pattern=no-matching-tests', file), {
-    env,
-  });
 
 /** Pulls `image` when the engine does not have it, for a create that does not pull. */
 async function present(image: string): Promise<void> {
@@ -237,48 +212,6 @@ async function removeLeftovers(state: State | undefined): Promise<void> {
 }
 
 /**
- * A temporary directory for the state of the runs that a test starts. A run
- * that the test kills can leave a container that only its records name, such
- * as a process lease that the engine created after the kill, and the records
- * go with the directory. Disposal removes what carries the label of each run
- * recorded below the directory, except a shared server, and then the
- * directory.
- */
-async function runsDirectory(prefix: string): Promise<TemporaryDirectory> {
-  const directory = await new TemporaryFiles().directory(prefix);
-  const cleanup = async () => {
-    await using removal = new AsyncDisposableStack();
-    removal.defer(() => directory.cleanup());
-    for (const entry of await readdir(directory.path, { recursive: true })) {
-      if (!/(^|\/)zukhruf-testing\/docker-runs\/[^/]+\/run\.json$/.test(entry))
-        continue;
-      const { id }: { id: string } = JSON.parse(
-        await readFile(join(directory.path, entry), 'utf8'),
-      );
-      const label = `dev.zukhruf.testing.run=${id}`;
-      for (const { Id, Labels } of await docker.containers.list({
-        all: true,
-        filters: { label: [label] },
-      }))
-        if (Labels?.['dev.zukhruf.testing.server'] === undefined)
-          await removeContainer(Id);
-      for (const { Name } of await docker.volumes.list({
-        filters: { label: [label] },
-      }))
-        await removeVolume(Name);
-    }
-  };
-  return { path: directory.path, cleanup, [Symbol.asyncDispose]: cleanup };
-}
-
-/** The pid of a process that has ended. */
-async function endedPid(): Promise<number> {
-  const { child } = await started(['--eval', ''], process.env);
-  await child.ended;
-  return child.pid;
-}
-
-/**
  * A started Node.js process whose stdout is read to its end as it comes.
  * `output()` gives the lines of stdout so far, and then the stderr tail.
  */
@@ -298,75 +231,6 @@ async function started(
     child,
     output: () => `${stdout.join('\n')}\n${child.stderrTail()}`,
   };
-}
-
-/**
- * Arrange: a run whose runner and test processes were killed, so nothing
- * removed what its worker created. Its engine is `proxy`, and so is the
- * engine of the runners that recover it.
- */
-async function killedRun(
-  t: TestContext,
-  directory: string,
-  proxy: EngineProxy,
-) {
-  const statePath = join(directory, 'state.json');
-  const file = join(directory, 'worker.test.ts');
-  const stateHome = join(directory, 'state');
-  await writeFile(
-    file,
-    workerSource(statePath, 'await setTimeout(120_000);', 150_000),
-  );
-  const dead = await started(
-    runnerArgs('--test-force-exit', file),
-    proxiedEnvironment(stateHome, proxy),
-  );
-  let worker: number | undefined;
-  try {
-    const state = await readState<State>(t, statePath);
-    worker = state.pid;
-    dead.child.signal('SIGKILL');
-    process.kill(worker, 'SIGKILL');
-    await dead.child.ended;
-    const pid = worker;
-    await waitFor(() => assert.equal(alive(pid), false), { signal: t.signal });
-    assert.equal(await exists(state.general), true);
-    const recover = () =>
-      passed(t, runnerArgs('--test-name-pattern=no-matching-tests', file), {
-        env: proxiedEnvironment(stateHome, proxy),
-        // Another project: the runs are per user, not per directory.
-        cwd: directory,
-      });
-    return {
-      state,
-      recover,
-      root: join(stateHome, 'zukhruf-testing', 'docker-runs'),
-    };
-  } finally {
-    dead.child.signal('SIGKILL');
-    if (worker !== undefined && alive(worker)) process.kill(worker, 'SIGKILL');
-  }
-}
-
-/** Both runners succeeded, the killed run's reaper removed its objects, and its records are gone. */
-async function assertRecovered(
-  t: TestContext,
-  results: PromiseSettledResult<unknown>[],
-  state: State,
-  root: string,
-): Promise<void> {
-  for (const result of results)
-    assert.equal(
-      result.status,
-      'fulfilled',
-      result.status === 'rejected' ? String(result.reason) : '',
-    );
-  await reaped(t, async () => {
-    for (const id of [state.id, state.general])
-      assert.equal(await exists(id), false);
-    assert.equal(await volumeExists(state.volume), false);
-  });
-  assert.deepEqual(await readdir(root), []);
 }
 
 /** A process that holds the reaper of `run`, as a test process of it does, until it is killed. */
@@ -489,7 +353,7 @@ async function fingerprintOf(id: string): Promise<string> {
   return fingerprint;
 }
 
-/** The name of the sweep lease of `fingerprint`: the name every teardown and every test process of that server agree on. */
+/** The name of the sweep lease of `fingerprint`: the name every reaper and every test process of that server agree on. */
 const sweepLease = (fingerprint: string): string =>
   `zukhruf-testing-sweep-${fingerprint}`;
 
@@ -583,7 +447,7 @@ async function reusedAndExited(
 
 /*
  * Each test below reuses a server with its own probe label, thus its own
- * fingerprint. A teardown of a run removes only servers older than the TTL,
+ * fingerprint. The reaper of a run removes only servers older than the TTL,
  * so only the sweeps of these tests, eight days ahead, remove a server that
  * a test created. The tests of one file run at the same time. A test keeps its
  * server under a live process lease (`holder`) until the sweep under test
@@ -826,36 +690,114 @@ function leaseRemoval(proxy: EngineProxy, id: string) {
   };
 }
 
-// Each test below keeps its runs under a state root of its own (runEnvironment), and its reaper removes only its own run, so they run at the same time.
-describe('a run and its recovery', () => {
+test('a test file whose tests use several testbeds, a host directory and a database runs under a plain node --test, with no global setup and no --test-force-exit, and its process exits by itself after its tests', async (t) => {
+  // Arrange: each testbed and fixture connects its own Docker client, and on
+  // an ssh:// engine each of them and the testbed's host share one SSH
+  // connection of the process (@zukhruf/ssh share()).
+  await using directory = await new TemporaryFiles().directory(
+    'zukhruf-testing-plain-',
+  );
+  const statePath = join(directory.path, 'state.json');
+  const file = join(directory.path, 'plain.test.ts');
+  await writeFile(
+    file,
+    `
+    import { test } from 'node:test';
+    import { writeFile } from 'node:fs/promises';
+    import { DockerTestbed } from ${library};
+    import { Postgres } from ${JSON.stringify(new URL('../databases/postgres.ts', import.meta.url).href)};
+    import { runId } from ${runModule};
+    test('several testbeds', { timeout: 280000 }, async () => {
+      const first = new DockerTestbed({ environment: process.env });
+      const second = new DockerTestbed({ environment: process.env });
+      const fixture = await first.directory();
+      await fixture.writeFile('note.txt', 'owned');
+      const container = await second.start({ Image: 'alpine:latest', Cmd: ['sleep', '600'] });
+      await using database = await new Postgres({ environment: process.env }).database();
+      await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ run: runId, container: container.id, path: fixture.path, database: database.database }));
+    });
+  `,
+  );
+
+  // Act
+  const run = await new Command(process.execPath, ['--test', file], {
+    env: childEnvironment(),
+    name: 'node --test',
+    clock: globalThis,
+  }).run({ signal: t.signal });
+
+  // Assert: it ended on its own, before the limit of this test.
+  assert.equal(run.exitCode, 0, run.output);
+  const state = await readState<{ run: string; container: string }>(
+    t,
+    statePath,
+  );
+  await reaped(t, async () =>
+    assert.equal(await exists(state.container), false),
+  );
+});
+
+test('a test file that imports the Docker area and makes testbeds and fixtures but creates nothing makes no engine call, so it passes with no engine', async (t) => {
+  // Arrange: an engine that does not exist. Every project runs the same
+  // plain node --test, so a test file that never uses Docker must not need one.
+  await using directory = await new TemporaryFiles().directory(
+    'zukhruf-testing-no-engine-',
+  );
+  const file = join(directory.path, 'no-engine.test.ts');
+  await writeFile(
+    file,
+    `
+    import { test } from 'node:test';
+    import { DockerTestbed } from ${library};
+    import { Postgres } from ${JSON.stringify(new URL('../databases/postgres.ts', import.meta.url).href)};
+    test('no Docker', () => {
+      new DockerTestbed({ environment: process.env });
+      new Postgres({ environment: process.env });
+    });
+  `,
+  );
+
+  // Act
+  const run = await new Command(process.execPath, ['--test', file], {
+    env: {
+      ...childEnvironment(),
+      // A selected context wins over DOCKER_HOST.
+      DOCKER_CONTEXT: undefined,
+      DOCKER_HOST: `unix://${join(directory.path, 'no-engine.sock')}`,
+    },
+    name: 'node --test',
+    clock: globalThis,
+  }).run({ signal: t.signal });
+
+  // Assert
+  assert.equal(run.exitCode, 0, run.output);
+});
+
+// Each test process below is a run of its own (ADR 0048), and its reaper removes only its own run, so they run at the same time.
+describe('the run of a test process', () => {
   void test.each(
-    ['failure', 'timeout', 'SIGINT', 'SIGTERM', 'recovery'] as const,
+    ['failure', 'timeout', 'SIGINT', 'SIGTERM', 'lost engine'] as const,
     (mode) =>
       test(
-        mode === 'recovery'
-          ? "a run whose engine stops answering before its global teardown ends cleanly: the teardown makes no engine call, and the reaper removes the run's containers and volumes"
+        mode === 'lost engine'
+          ? "a test process whose engine stops answering before it ends exits cleanly, and the reaper removes the run's containers and volumes"
           : `the reaper cleans an interrupted run (${mode}) and preserves another run's containers and volumes`,
         {
           skip:
-            mode === 'recovery'
+            mode === 'lost engine'
               ? proxyless
               : mode === 'SIGINT' || mode === 'SIGTERM'
                 ? signals
                 : false,
         },
         async (t) => {
-          await using directory = await runsDirectory(
+          await using directory = await new TemporaryFiles().directory(
             'zukhruf-testing-cleanup-',
           );
           // Another run's container and volume: the sweep must match the run id,
           // not only the label.
-          const unrelated = new DockerTestbed({
-            environment: {
-              ...process.env,
-              ZUKHRUF_TESTING_RUN_ID: `unrelated-${randomUUID()}`,
-              ZUKHRUF_TESTING_RUN_DIR: directory.path,
-            },
-          });
+          // This process is that run.
+          const unrelated = new DockerTestbed({ environment: process.env });
           await using sentinel = await unrelated.start({
             Image: 'alpine:latest',
             Cmd: ['sleep', '600'],
@@ -863,33 +805,33 @@ describe('a run and its recovery', () => {
           await using sentinelVolume = await unrelated.volume();
           const statePath = join(directory.path, 'state.json');
           const file = join(directory.path, 'worker.test.ts');
-          // In recovery mode the run's engine is a proxy, which stops before the
-          // global teardown: the hold of the test process ends with it.
+          // In lost engine mode the run's engine is a proxy, which stops before
+          // the test process ends: the hold of the test process ends with it.
           await using proxy =
-            mode === 'recovery' ? await EngineProxy.start(engine) : undefined;
+            mode === 'lost engine'
+              ? await EngineProxy.start(engine)
+              : undefined;
           const stopped = join(directory.path, 'stopped');
           await writeFile(
             file,
             workerSource(
               statePath,
               [
-                mode === 'recovery'
+                mode === 'lost engine'
                   ? `await t.waitFor(() => { if (!existsSync(${JSON.stringify(stopped)})) throw new Error('the proxy has not stopped'); }, { timeout: 80_000 });`
                   : '',
                 mode === 'failure'
                   ? "throw new Error('intentional assertion failure');"
-                  : mode === 'recovery'
+                  : mode === 'lost engine'
                     ? ''
                     : 'await setTimeout(120_000);',
               ].join('\n'),
               mode === 'timeout' ? 30_000 : 90_000,
             ),
           );
-          const env = proxy
-            ? proxiedEnvironment(join(directory.path, 'state'), proxy)
-            : runEnvironment(join(directory.path, 'state'));
+          const env = proxy ? proxiedEnvironment(proxy) : childEnvironment();
           const run = await started(
-            runnerArgs('--test-timeout=90000', '--test-force-exit', file),
+            ['--test', '--test-timeout=90000', file],
             env,
           );
           // Disposed after the end of the run, which then creates nothing more.
@@ -910,13 +852,9 @@ describe('a run and its recovery', () => {
             await writeFile(stopped, '');
           }
           const { exitCode: code } = await run.child.ended;
-          if (proxy) {
-            // The test passed, and the teardown needs no engine.
-            assert.equal(code, 0, run.output());
-            // The tail holds all of the stderr, so the message is not cut off.
-            assert.ok(run.child.stderrTail().length < 16 * 1024);
-            assert.doesNotMatch(run.output(), /retained ownership record/);
-          } else assert.notEqual(code, 0, run.output());
+          // With its engine gone, the test passed and the process ended.
+          if (proxy) assert.equal(code, 0, run.output());
+          else assert.notEqual(code, 0, run.output());
           const ended = state;
           await reaped(t, async () => {
             for (const id of [ended.id, ended.general])
@@ -946,23 +884,6 @@ describe('a run and its recovery', () => {
               BindSourceNotFoundError,
             );
           });
-          if (mode === 'SIGINT' || mode === 'SIGTERM') {
-            // The runner does not wait for a signalled test process, so the
-            // teardown may keep the run's records; the next run removes them.
-            const { pid } = state;
-            await waitFor(() => assert.equal(alive(pid), false), {
-              signal: t.signal,
-            });
-            await emptyRun(t, file, env);
-          }
-          // The teardown deletes the run's records with no engine call, also
-          // when the proxy is gone. After a signal, the next run deletes them.
-          assert.deepEqual(
-            await readdir(
-              join(directory.path, 'state', 'zukhruf-testing', 'docker-runs'),
-            ),
-            [],
-          );
           assert.equal(await running(sentinel.id), true);
           assert.equal(await volumeExists(sentinelVolume.name), true);
         },
@@ -973,7 +894,7 @@ describe('a run and its recovery', () => {
     'a create that the engine finishes after its test process was killed and after the first pass of the reaper is removed by a re-check pass, with no later run',
     { skip: proxyless },
     async (t) => {
-      await using directory = await runsDirectory(
+      await using directory = await new TemporaryFiles().directory(
         'zukhruf-testing-late-create-',
       );
       const statePath = join(directory.path, 'state.json');
@@ -999,17 +920,18 @@ describe('a run and its recovery', () => {
       import { test } from 'node:test';
       import { writeFile } from 'node:fs/promises';
       import { DockerTestbed } from ${library};
+      import { runId } from ${runModule};
       test('a slow create', { timeout: 150000 }, async () => {
         const testbed = new DockerTestbed({ environment: process.env });
         const early = await testbed.start({ Image: 'alpine:latest', Cmd: ['sleep', '600'] });
-        await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ run: process.env.ZUKHRUF_TESTING_RUN_ID, record: process.env.ZUKHRUF_TESTING_RUN_DIR, pid: process.pid, early: early.id }));
+        await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ run: runId, pid: process.pid, early: early.id }));
         await testbed.start({ Image: 'alpine:latest', Cmd: ['sleep', '600'], Labels: { 'dev.zukhruf.testing.probe': ${JSON.stringify(late)} } });
       });
     `,
       );
-      const env = proxiedEnvironment(join(directory.path, 'state'), proxy);
+      const env = proxiedEnvironment(proxy);
       let run: string | undefined;
-      const killed = await started(runnerArgs(file), env);
+      const killed = await started(['--test', file], env);
       let worker: number | undefined;
       try {
         const ended = killed.child.ended.then((end) => {
@@ -1102,217 +1024,8 @@ describe('a run and its recovery', () => {
     },
   );
 
-  test(
-    'a run whose tests never touch Docker leaves no record and makes no daemon call',
-    { skip: proxyless },
-    async (t) => {
-      await using directory = await new TemporaryFiles().directory(
-        'zukhruf-testing-untouched-',
-      );
-      await using proxy = await EngineProxy.start(engine);
-      const file = join(directory.path, 'plain.test.ts');
-      await writeFile(
-        file,
-        "import { test } from 'node:test';\ntest('no Docker', () => {});\n",
-      );
-      const state = join(directory.path, 'state');
-
-      await passed(t, runnerArgs(file), {
-        env: proxiedEnvironment(state, proxy),
-      });
-
-      assert.deepEqual(
-        await readdir(join(state, 'zukhruf-testing', 'docker-runs')),
-        [],
-      );
-      assert.deepEqual(proxy.requests, []);
-    },
-  );
-
-  test(
-    'two runs that start together recover a dead run, and both succeed',
-    { skip: proxyless },
-    async (t) => {
-      await using directory = await runsDirectory('zukhruf-testing-recovery-');
-      await using proxy = await EngineProxy.start(engine);
-      const { state, recover, root } = await killedRun(
-        t,
-        directory.path,
-        proxy,
-      );
-      await using cleanup = new AsyncDisposableStack();
-      cleanup.defer(async () => {
-        await removeLeftovers(state);
-      });
-
-      const results = await Promise.allSettled([recover(), recover()]);
-
-      await assertRecovered(t, results, state, root);
-    },
-  );
-
-  test(
-    'the recovery of a dead run that used Docker makes no engine call, and deletes its records',
-    { skip: proxyless },
-    async (t) => {
-      await using directory = await runsDirectory('zukhruf-testing-recovery-');
-      await using proxy = await EngineProxy.start(engine);
-      const { state, recover, root } = await killedRun(
-        t,
-        directory.path,
-        proxy,
-      );
-      await using cleanup = new AsyncDisposableStack();
-      cleanup.defer(async () => {
-        await removeLeftovers(state);
-      });
-
-      assert.notDeepEqual(
-        await readdir(root),
-        [],
-        'the killed run left its records',
-      );
-      const from = proxy.requests.length;
-
-      await recover();
-
-      assert.deepEqual(proxy.requests.slice(from), []);
-      assert.deepEqual(await readdir(root), []);
-    },
-  );
-
-  test('recovery leaves a dead run alone while a live runner holds its claim', async (t) => {
+  test('a reaper of another run that was left created is started by the reaper of the next run on its engine, and its run’s objects go; a younger created reaper, and a running reaper of another run with its objects, stay', async (t) => {
     await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-claimed-',
-    );
-    const runner = await started(
-      ['--eval', 'setTimeout(() => {}, 600_000)'],
-      process.env,
-    );
-    try {
-      // Only a recovery claims a run, by a rename: this claim is of a live
-      // runner inside the recovery of a run whose runner died.
-      const claim = join(
-        directory.path,
-        'state',
-        'zukhruf-testing',
-        'docker-runs',
-        `recovering-${runner.child.pid}-${randomUUID()}`,
-      );
-      await mkdir(claim, { recursive: true });
-      await writeFile(
-        join(claim, 'run.json'),
-        JSON.stringify({
-          id: randomUUID(),
-          endpoint: engine,
-          pid: await endedPid(),
-        }),
-      );
-      const file = join(directory.path, 'plain.test.ts');
-      await writeFile(
-        file,
-        "import { test } from 'node:test';\ntest('no Docker', () => {});\n",
-      );
-
-      // Control: the claim of a runner that died is taken and removed.
-      const abandoned = join(
-        dirname(claim),
-        `recovering-${await endedPid()}-${randomUUID()}`,
-      );
-      await mkdir(abandoned);
-      await writeFile(
-        join(abandoned, 'run.json'),
-        JSON.stringify({
-          id: randomUUID(),
-          endpoint: engine,
-          pid: await endedPid(),
-        }),
-      );
-
-      await emptyRun(t, file, runEnvironment(join(directory.path, 'state')));
-
-      await access(join(claim, 'run.json'));
-      assert.equal(existsSync(abandoned), false);
-    } finally {
-      runner.child.signal('SIGKILL');
-      await runner.child.ended;
-    }
-  });
-
-  test('the recovery of a dead run removes the folder of its sockets in /tmp, and then its records', async (t) => {
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-dead-sockets-',
-    );
-    const id = randomUUID();
-    const record = join(
-      directory.path,
-      'state',
-      'zukhruf-testing',
-      'docker-runs',
-      id,
-    );
-    await mkdir(record, { recursive: true });
-    // Only a global setup writes run.json and the folder of the run's sockets:
-    // these are of a run whose runner died.
-    await writeFile(
-      join(record, 'run.json'),
-      JSON.stringify({ id, endpoint: engine, pid: await endedPid() }),
-    );
-    const sockets = runSocketFolder(id);
-    await mkdir(sockets, { mode: 0o700 });
-    try {
-      await writeFile(join(sockets, 'ssh.sock'), '');
-      const file = join(directory.path, 'plain.test.ts');
-      await writeFile(
-        file,
-        "import { test } from 'node:test';\ntest('no Docker', () => {});\n",
-      );
-
-      await emptyRun(t, file, runEnvironment(join(directory.path, 'state')));
-
-      assert.equal(existsSync(sockets), false);
-      assert.equal(existsSync(record), false);
-    } finally {
-      await rm(sockets, { recursive: true, force: true });
-    }
-  });
-
-  test('recovery leaves a dead run on another engine alone', async (t) => {
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-other-engine-',
-    );
-    const id = randomUUID();
-    const record = join(
-      directory.path,
-      'state',
-      'zukhruf-testing',
-      'docker-runs',
-      id,
-    );
-    await mkdir(record, { recursive: true });
-    // Only a global setup writes run.json: this one is of a run on another
-    // engine whose runner and test process died.
-    await writeFile(
-      join(record, 'run.json'),
-      JSON.stringify({
-        id,
-        endpoint: 'ssh://elsewhere.invalid',
-        pid: await endedPid(),
-      }),
-    );
-    const file = join(directory.path, 'plain.test.ts');
-    await writeFile(
-      file,
-      "import { test } from 'node:test';\ntest('no Docker', () => {});\n",
-    );
-
-    await emptyRun(t, file, runEnvironment(join(directory.path, 'state')));
-
-    await access(join(record, 'run.json'));
-  });
-
-  test('a reaper of another run that was left created, with no records, is started by the reaper of the next run on its engine, and its run’s objects go; a younger created reaper, and a running reaper of another run with its objects, stay', async (t) => {
-    await using directory = await runsDirectory(
       'zukhruf-testing-created-reaper-',
     );
     const stale = randomUUID();
@@ -1382,8 +1095,8 @@ describe('a run and its recovery', () => {
     const file = join(directory.path, 'worker.test.ts');
     await writeFile(file, smallWorkerSource(statePath, ''));
 
-    await passed(t, runnerArgs(file), {
-      env: runEnvironment(join(directory.path, 'state')),
+    await passed(t, ['--test', file], {
+      env: childEnvironment(),
     });
 
     await waitFor(
@@ -1400,13 +1113,13 @@ describe('a run and its recovery', () => {
     assert.equal(await volumeExists(liveObjects.volume), true);
   });
 
-  test('the global teardown removes a container and a volume that carry only the run’s labels, and keeps a shared server that carries the run’s label', async (t) => {
+  test('the reaper removes a container and a volume that carry only the run’s labels when its test process ends, and keeps a shared server that carries the run’s label', async (t) => {
     await using directory = await new TemporaryFiles().directory(
       'zukhruf-testing-labels-',
     );
     const statePath = join(directory.path, 'state.json');
     const file = join(directory.path, 'worker.test.ts');
-    // The test removes the shared server through this label: the teardown
+    // The test removes the shared server through this label: the reaper
     // keeps it.
     const scope = randomUUID();
     const verification = `dev.zukhruf.testing.verification=${scope}`;
@@ -1436,8 +1149,8 @@ describe('a run and its recovery', () => {
       for (const id of await labelled(verification)) await removeContainer(id);
     });
 
-    await passed(t, runnerArgs(file), {
-      env: runEnvironment(join(directory.path, 'state')),
+    await passed(t, ['--test', file], {
+      env: childEnvironment(),
     });
     const state = await readState<LabelState>(t, statePath);
     cleanup.defer(async () => {
@@ -1452,7 +1165,7 @@ describe('a run and its recovery', () => {
     assert.equal(await running(state.shared), true);
   });
 
-  test('the reaper removes a container and a volume of a test process that only read docker.defaults(), when its run ends', async (t) => {
+  test('the reaper removes a container and a volume of a test process that only read docker.defaults(), when the process ends', async (t) => {
     await using directory = await new TemporaryFiles().directory(
       'zukhruf-testing-defaults-',
     );
@@ -1478,10 +1191,9 @@ describe('a run and its recovery', () => {
       });
     `,
     );
-    const stateHome = join(directory.path, 'state');
     await using cleanup = new AsyncDisposableStack();
 
-    await passed(t, runnerArgs(file), { env: runEnvironment(stateHome) });
+    await passed(t, ['--test', file], { env: childEnvironment() });
     const state = await readState<Omit<LabelState, 'shared'>>(t, statePath);
     cleanup.defer(async () => {
       await removeContainer(state.container);
@@ -1493,135 +1205,6 @@ describe('a run and its recovery', () => {
       assert.equal(await exists(ended.container), false);
       assert.equal(await volumeExists(ended.volume), false);
     });
-    // The teardown deleted the run's records.
-    assert.deepEqual(
-      await readdir(join(stateHome, 'zukhruf-testing', 'docker-runs')),
-      [],
-    );
-  });
-
-  test('start() pulls an image that the engine does not have', async (t) => {
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-pull-',
-    );
-    // Only this test uses this tag, so it can remove the image.
-    const image = 'busybox:1.37.0-musl';
-    const removeImage = () => docker.images.remove(image, { force: true });
-    await removeImage();
-    assert.equal(await docker.images.inspect(image), undefined);
-    const statePath = join(directory.path, 'state.json');
-    const file = join(directory.path, 'worker.test.ts');
-    await writeFile(
-      file,
-      `
-      import { test } from 'node:test';
-      import { writeFile } from 'node:fs/promises';
-      import { DockerTestbed } from ${library};
-      test('an image that the engine does not have', { timeout: 150000 }, async () => {
-        const docker = new DockerTestbed({ environment: process.env });
-        await using container = await docker.start({ Image: ${JSON.stringify(image)}, Cmd: ['sleep', '600'] });
-        const { exitCode } = await container.exec({ Cmd: ['true'] });
-        if (exitCode !== 0) throw new Error('true exited with ' + exitCode);
-        await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ id: container.id }));
-      });
-    `,
-    );
-    try {
-      await passed(t, runnerArgs(file), {
-        env: runEnvironment(join(directory.path, 'state')),
-      });
-
-      const state = await readState<{ id: string }>(t, statePath);
-      assert.match(state.id, /^[\da-f]{64}$/);
-      assert.notEqual(await docker.images.inspect(image), undefined);
-    } finally {
-      await removeImage();
-    }
-  });
-
-  test('a runner whose DOCKER_HOST names a tcp:// engine fails in the global setup', async () => {
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-tcp-',
-    );
-    const file = join(directory.path, 'plain.test.ts');
-    await writeFile(
-      file,
-      "import { test } from 'node:test';\ntest('no Docker', () => {});\n",
-    );
-    const state = join(directory.path, 'state');
-    const run = await started(runnerArgs(file), {
-      ...runEnvironment(state),
-      // A selected context wins over DOCKER_HOST.
-      DOCKER_CONTEXT: undefined,
-      DOCKER_HOST: 'tcp://127.0.0.1:1',
-    });
-
-    const { exitCode: code } = await run.child.ended;
-
-    assert.notEqual(code, 0, run.output());
-    assert.match(
-      run.output(),
-      /Unsupported Docker endpoint tcp:\/\/127\.0\.0\.1:1/,
-    );
-    assert.deepEqual(
-      await readdir(join(state, 'zukhruf-testing', 'docker-runs')),
-      [],
-    );
-  });
-
-  test('the global setup and teardown of the built package clean a run', async (t) => {
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-dist-',
-    );
-    const built = import.meta.resolve('@zukhruf/testing/docker-global-setup');
-    assert.match(built, /\/dist\/scripts\/docker-global-setup\.js$/);
-    const setupFile = join(directory.path, 'setup.mjs');
-    await writeFile(
-      setupFile,
-      `export { globalSetup, globalTeardown } from ${JSON.stringify(built)};\n`,
-    );
-    const statePath = join(directory.path, 'state.json');
-    const file = join(directory.path, 'worker.test.ts');
-    await writeFile(
-      file,
-      `
-      import { test } from 'node:test';
-      import { writeFile } from 'node:fs/promises';
-      import { DockerTestbed } from ${JSON.stringify(import.meta.resolve('@zukhruf/testing/docker'))};
-      test('a container of the run', { timeout: 150000 }, async () => {
-        const created = await new DockerTestbed({ environment: process.env }).start({ Image: 'alpine:latest', Cmd: ['sleep', '600'] });
-        await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ container: created.id }));
-      });
-    `,
-    );
-    const stateHome = join(directory.path, 'state');
-    let state: { container: string } | undefined;
-    await using cleanup = new AsyncDisposableStack();
-    cleanup.defer(async () => {
-      // A failed teardown leaves the container: the state still names it.
-      state ??= await readFile(statePath, 'utf8').then(
-        (text): { container: string } => JSON.parse(text),
-        (error: unknown) => {
-          // The worker failed before it wrote the state.
-          if (isErrno(error, 'ENOENT')) return undefined;
-          throw error;
-        },
-      );
-      if (state) await removeContainer(state.container);
-    });
-
-    await passed(t, ['--test', `--test-global-setup=${setupFile}`, file], {
-      env: runEnvironment(stateHome),
-    });
-    state = await readState<{ container: string }>(t, statePath);
-
-    const { container } = state;
-    await reaped(t, async () => assert.equal(await exists(container), false));
-    // The teardown deleted the run's records.
-    assert.deepEqual(
-      await readdir(join(stateHome, 'zukhruf-testing', 'docker-runs')),
-      [],
-    );
   });
 
   test('two processes that send the same request get one server, whatever their version', async (t) => {
@@ -1629,7 +1212,7 @@ describe('a run and its recovery', () => {
       'zukhruf-testing-one-request-',
     );
     const probe = randomUUID();
-    const env = runEnvironment(join(directory.path, 'state'));
+    const env = childEnvironment();
     const ids: string[] = [];
     await using cleanup = new AsyncDisposableStack();
     cleanup.defer(async () => {
@@ -1657,7 +1240,7 @@ describe('a run and its recovery', () => {
     await using directory = await new TemporaryFiles().directory(
       'zukhruf-testing-young-',
     );
-    const env = runEnvironment(join(directory.path, 'state'));
+    const env = childEnvironment();
     const ids: string[] = [];
     await using cleanup = new AsyncDisposableStack();
     cleanup.defer(async () => {
@@ -1678,7 +1261,7 @@ describe('a run and its recovery', () => {
     const file = join(directory.path, 'worker.test.ts');
     await writeFile(file, smallWorkerSource(statePath, ''));
 
-    await passed(t, runnerArgs(file), { env });
+    await passed(t, ['--test', file], { env });
     ids.push((await readState<SmallState>(t, statePath)).id);
 
     assert.equal(await running(server), true);
@@ -1694,7 +1277,7 @@ test(
     await using directory = await new TemporaryFiles().directory(
       'zukhruf-testing-expired-',
     );
-    const env = runEnvironment(join(directory.path, 'state'));
+    const env = childEnvironment();
     const ids: string[] = [];
     // A live process of another server: its lease must not keep this server.
     const other = await holder(t, directory.path, randomUUID(), env);
@@ -1773,7 +1356,7 @@ test(
     );
     const child = await new Command(process.execPath, [file], {
       name: 'holder',
-      env: runEnvironment(join(directory.path, 'state')),
+      env: childEnvironment(),
       clock: globalThis,
     }).start({ stdout: 'inherit', stderr: 'inherit' });
     let servers: string[] = [];
@@ -1806,7 +1389,7 @@ test(
       t,
       directory.path,
       randomUUID(),
-      runEnvironment(join(directory.path, 'state')),
+      childEnvironment(),
     );
     await using cleanup = new AsyncDisposableStack();
     cleanup.defer(async () => {
@@ -1836,7 +1419,7 @@ test(
       t,
       directory.path,
       randomUUID(),
-      runEnvironment(join(directory.path, 'state')),
+      childEnvironment(),
     );
     await using cleanup = new AsyncDisposableStack();
     cleanup.defer(async () => {
@@ -1858,10 +1441,12 @@ test(
   'a reaper keeps an expired server whose test process takes its process lease while the reaper holds the sweep lease and has not listed the process leases yet',
   { skip: proxyless },
   async (t) => {
-    await using directory = await runsDirectory('zukhruf-testing-sweep-order-');
+    await using directory = await new TemporaryFiles().directory(
+      'zukhruf-testing-sweep-order-',
+    );
     await using stack = new AsyncDisposableStack();
     const probe = randomUUID();
-    const env = runEnvironment(join(directory.path, 'state'));
+    const env = childEnvironment();
     const keeper = await holder(t, directory.path, probe, env);
     const server = keeper.id;
     const fingerprint = await fingerprintOf(server);
@@ -1921,7 +1506,7 @@ test(
   'a reaper whose removal of an expired shared server fails keeps that server and ends once',
   { skip: proxyless },
   async (t) => {
-    await using directory = await runsDirectory(
+    await using directory = await new TemporaryFiles().directory(
       'zukhruf-testing-refused-removal-',
     );
     await using stack = new AsyncDisposableStack();
@@ -1929,7 +1514,7 @@ test(
       t,
       directory.path,
       randomUUID(),
-      runEnvironment(join(directory.path, 'state')),
+      childEnvironment(),
     );
     const server = other.id;
     await using cleanup = new AsyncDisposableStack();
@@ -1959,9 +1544,11 @@ test(
 );
 
 test('a process waits for the sweep lease of its server, and then gets a running server', async (t) => {
-  await using directory = await runsDirectory('zukhruf-testing-sweep-wait-');
+  await using directory = await new TemporaryFiles().directory(
+    'zukhruf-testing-sweep-wait-',
+  );
   const probe = randomUUID();
-  const env = runEnvironment(join(directory.path, 'state'));
+  const env = childEnvironment();
   const ids: string[] = [];
   const other = await holder(t, directory.path, probe, env);
   const server = other.id;
@@ -2009,12 +1596,14 @@ test(
   'two reapers that sweep one expired server at once both end, and the server is removed',
   { skip: proxyless },
   async (t) => {
-    await using directory = await runsDirectory('zukhruf-testing-two-sweeps-');
+    await using directory = await new TemporaryFiles().directory(
+      'zukhruf-testing-two-sweeps-',
+    );
     const other = await holder(
       t,
       directory.path,
       randomUUID(),
-      runEnvironment(join(directory.path, 'state')),
+      childEnvironment(),
     );
     const server = other.id;
     const fingerprint = await fingerprintOf(server);
@@ -2037,9 +1626,11 @@ test(
   'a sweep lease that a killed sweep left created does not stop a test process of its server',
   { skip: proxyless || signals },
   async (t) => {
-    await using directory = await runsDirectory('zukhruf-testing-stale-sweep-');
+    await using directory = await new TemporaryFiles().directory(
+      'zukhruf-testing-stale-sweep-',
+    );
     const probe = randomUUID();
-    const env = runEnvironment(join(directory.path, 'state'));
+    const env = childEnvironment();
     const ids: string[] = [];
     const other = await holder(t, directory.path, probe, env);
     const server = other.id;
@@ -2069,7 +1660,7 @@ test(
       directory.path,
       JSON.parse(library),
       probe,
-      proxiedEnvironment(join(directory.path, 'state'), proxy),
+      proxiedEnvironment(proxy),
     );
     ids.push(reused);
 
@@ -2090,14 +1681,14 @@ test(
   'a sweep lease that a killed sweep left created does not stop the next sweep from removing its server',
   { skip: proxyless },
   async (t) => {
-    await using directory = await runsDirectory(
+    await using directory = await new TemporaryFiles().directory(
       'zukhruf-testing-stale-sweep-teardown-',
     );
     const other = await holder(
       t,
       directory.path,
       randomUUID(),
-      runEnvironment(join(directory.path, 'state')),
+      childEnvironment(),
     );
     const server = other.id;
     const fingerprint = await fingerprintOf(server);
@@ -2130,12 +1721,14 @@ test(
   'a reaper that finds another sweep of the same server running for longer than it waits keeps that server and ends',
   { skip: proxyless },
   async (t) => {
-    await using directory = await runsDirectory('zukhruf-testing-long-sweep-');
+    await using directory = await new TemporaryFiles().directory(
+      'zukhruf-testing-long-sweep-',
+    );
     const other = await holder(
       t,
       directory.path,
       randomUUID(),
-      runEnvironment(join(directory.path, 'state')),
+      childEnvironment(),
     );
     const server = other.id;
     const fingerprint = await fingerprintOf(server);
@@ -2163,12 +1756,14 @@ test(
   'a sweep lease that ended and was not removed does not stop the next sweep from removing its server',
   { skip: proxyless },
   async (t) => {
-    await using directory = await runsDirectory('zukhruf-testing-ended-sweep-');
+    await using directory = await new TemporaryFiles().directory(
+      'zukhruf-testing-ended-sweep-',
+    );
     const other = await holder(
       t,
       directory.path,
       randomUUID(),
-      runEnvironment(join(directory.path, 'state')),
+      childEnvironment(),
     );
     const server = other.id;
     const fingerprint = await fingerprintOf(server);

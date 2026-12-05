@@ -15,7 +15,7 @@ import {
 } from '@zukhruf/docker';
 
 import { retryUntilReady } from '../async/retry-until-ready.ts';
-import { readRunId } from '../docker/run-records.ts';
+import { runId } from '../docker/run-records.ts';
 import type { ServiceContainer } from '../docker/service-container.ts';
 import {
   DockerTestbed,
@@ -322,7 +322,6 @@ function owned(config: sql.config): OwnedPool<Promise<sql.ConnectionPool>> {
  */
 export class SqlServer {
   readonly #docker: DockerTestbed;
-  readonly #runId: string;
   readonly #options;
   /** The memory limit of this instance's servers, from the engine's CPUs once. */
   readonly #memoryLimitMb = pMemoize(async () => {
@@ -339,7 +338,6 @@ export class SqlServer {
     fullTextSearch = false,
   }: SqlServerOptions) {
     this.#docker = new DockerTestbed({ environment });
-    this.#runId = readRunId(environment);
     this.#options = { image, password, database, labels, fullTextSearch };
   }
 
@@ -368,7 +366,7 @@ export class SqlServer {
     );
     const database = await createSharedDatabase(
       this.#docker,
-      this.#runId,
+      runId,
       sqlserver,
       container.container,
       this.#options.password,

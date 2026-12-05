@@ -309,6 +309,7 @@ export const sharing = sharesWithProcesses(subject.process);
 export const threadSharing = sharesWithThreads<Host>({ module, admit() {} });
 
 export const partitionable: Partitionable = {
+  unavailable: false,
   heartbeatInterval: 200,
   lostAfter: 1_000,
   async partitionable(location, clock) {

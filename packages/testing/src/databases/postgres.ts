@@ -6,7 +6,7 @@ import pg from 'pg';
 import { untilAborted } from '@zukhruf/async';
 import type { CancelOptions, EngineApi } from '@zukhruf/docker';
 
-import { readRunId } from '../docker/run-records.ts';
+import { runId } from '../docker/run-records.ts';
 import {
   type ServiceContainer,
   type SharedServer,
@@ -237,7 +237,6 @@ export function postgresPool(
 /** PostgreSQL test configuration. Each acquisition returns an independent handle. */
 export class Postgres {
   readonly #docker: DockerTestbed;
-  readonly #runId: string;
   readonly #options;
   /** The resources of this instance's servers, from the engine once: its connections, and its data directory unless tmpFs names one. */
   readonly #resources: () => Promise<ServerResources>;
@@ -252,7 +251,6 @@ export class Postgres {
     tmpFs,
   }: PostgresOptions) {
     this.#docker = new DockerTestbed({ environment });
-    this.#runId = readRunId(environment);
     this.#options = { image, password, database, user, labels };
     const { [DATA_DIRECTORY]: named, ...others } = tmpFs ?? {};
     // The constructor refuses a size= that gives no max_wal_size.
@@ -274,7 +272,7 @@ export class Postgres {
     );
     const database = await createSharedDatabase(
       this.#docker,
-      this.#runId,
+      runId,
       postgres,
       container.container,
       this.#options.user,
@@ -324,7 +322,7 @@ export class Postgres {
   ): Promise<PostgresDatabase> {
     const database = await createSharedDatabase(
       this.#docker,
-      this.#runId,
+      runId,
       postgres,
       container.container,
       this.#options.user,
@@ -353,7 +351,7 @@ export class Postgres {
         if (await databaseExists(session, template)) return;
         const database = await createSharedDatabase(
           this.#docker,
-          this.#runId,
+          runId,
           postgres,
           container.container,
           this.#options.user,

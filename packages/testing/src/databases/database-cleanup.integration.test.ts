@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type TestContext, describe } from 'node:test';
 
@@ -11,21 +10,16 @@ import { test } from '@zukhruf/parameterized-test';
 import { Command, type Completed } from '@zukhruf/process';
 
 import { waitFor } from '../async/wait-for.ts';
-import type { Database } from '../databases/database.ts';
-import { Mariadb } from '../databases/mariadb.ts';
-import { Mysql } from '../databases/mysql.ts';
-import { Postgres } from '../databases/postgres.ts';
-import { SqlServer } from '../databases/sqlserver.ts';
-import { engine, proxyless } from '../testing/current-engine.ts';
+import { childEnvironment } from '../testing/child-process.ts';
+import { engine } from '../testing/current-engine.ts';
 import { docker } from '../testing/engine-client.ts';
-import { EngineProxy } from '../testing/engine-proxy.ts';
-import { runEnvironment, runnerArgs } from '../testing/global-setup-run.ts';
 import { VERIFICATION, removeScope } from '../testing/verification-scope.ts';
+import type { Database } from './database.ts';
+import { Mariadb } from './mariadb.ts';
+import { Mysql } from './mysql.ts';
+import { Postgres } from './postgres.ts';
+import { SqlServer } from './sqlserver.ts';
 
-const signals =
-  process.platform === 'win32'
-    ? 'Windows ends a process on a signal, so it runs no global teardown'
-    : false;
 const DATABASE_LABEL = 'dev.zukhruf.testing.database';
 
 /** The records of the database `database` on the engine. */
@@ -149,14 +143,10 @@ const workerSource = (
   });
 `;
 
-/** The environment of a runner that keeps its runs under `state`. */
-/** Runs `file` with the Docker global setup, and gives its end and output. */
-function runFile(
-  file: string,
-  env: Record<string, string | undefined>,
-): Promise<Completed> {
-  return new Command(process.execPath, runnerArgs('--test-force-exit', file), {
-    env,
+/** Runs `file` with `node --test`, and gives its end and output. */
+function runFile(file: string): Promise<Completed> {
+  return new Command(process.execPath, ['--test', file], {
+    env: childEnvironment(),
     clock: globalThis,
   }).run();
 }
@@ -176,15 +166,15 @@ describe('the databases of a run', () => {
   void test.each(kinds, (kind) =>
     test(
       `a database whose test process was killed is dropped by the reaper after the run ends (${kind.name})`,
-      { skip: signals, timeout: 600_000 },
+      { timeout: 600_000 },
       async (t) => {
         await using directory = await new TemporaryFiles().directory(
           'zukhruf-testing-database-cleanup-',
         );
         const scope = randomUUID();
         try {
-          // The test's own database on the same server: the cleanup of the
-          // nested run leaves it.
+          // The database of this test process, another run, on the same server:
+          // the reaper of the killed process's run leaves it.
           await using own = await kind.create(process.env, scope);
           const statePath = join(directory.path, 'state.json');
           const file = join(directory.path, 'worker.test.ts');
@@ -198,13 +188,9 @@ describe('the databases of a run', () => {
             ),
           );
 
-          const run = await runFile(
-            file,
-            runEnvironment(join(directory.path, 'state')),
-          );
+          const run = await runFile(file);
 
           assert.notEqual(run.exitCode, 0, run.output);
-          assert.doesNotMatch(run.output, /retained ownership record/);
           const { database } = await readState(t, statePath);
           // The reaper drops it about 2 s after the run's last test process.
           await waitFor(
@@ -218,61 +204,6 @@ describe('the databases of a run', () => {
         }
       },
     ),
-  );
-
-  test(
-    "the run's cleanup leaves the databases of another run on the same server",
-    { skip: signals, timeout: 300_000 },
-    async (t) => {
-      await using directory = await new TemporaryFiles().directory(
-        'zukhruf-testing-database-cleanup-',
-      );
-      const scope = randomUUID();
-      try {
-        await using own = await postgres.create(process.env, scope);
-        // A database of another run on the same server.
-        await using other = await postgres.create(
-          {
-            ...process.env,
-            ZUKHRUF_TESTING_RUN_ID: randomUUID(),
-            ZUKHRUF_TESTING_RUN_DIR: directory.path,
-          },
-          scope,
-        );
-        const statePath = join(directory.path, 'state.json');
-        const file = join(directory.path, 'worker.test.ts');
-        await writeFile(
-          file,
-          workerSource(
-            postgres,
-            scope,
-            statePath,
-            "process.kill(process.pid, 'SIGKILL');",
-          ),
-        );
-
-        const run = await runFile(
-          file,
-          runEnvironment(join(directory.path, 'state')),
-        );
-
-        assert.notEqual(run.exitCode, 0, run.output);
-        const { database } = await readState(t, statePath);
-        // The reaper drops it about 2 s after the run's last test process.
-        await waitFor(
-          async () =>
-            assert.equal(
-              await postgres.exists(own, database),
-              false,
-              run.output,
-            ),
-          { signal: t.signal, interval: 200 },
-        );
-        assert.equal(await postgres.exists(own, other.database), true);
-      } finally {
-        await removeScope(scope);
-      }
-    },
   );
 
   void test.each(kinds, (kind) =>
@@ -342,10 +273,7 @@ describe('the databases of a run', () => {
         // The test never disposes its database.
         await writeFile(file, workerSource(postgres, scope, statePath, ''));
 
-        const run = await runFile(
-          file,
-          runEnvironment(join(directory.path, 'state')),
-        );
+        const run = await runFile(file);
 
         assert.equal(run.exitCode, 0, run.output);
         const { database } = await readState(t, statePath);

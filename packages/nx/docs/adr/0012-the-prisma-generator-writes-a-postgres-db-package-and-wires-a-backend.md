@@ -1,5 +1,7 @@
 # The prisma generator writes a Postgres db package and wires a backend
 
+Superseded in part on 2026-12-06 (#7229) for items 7 and 8: the db package and the backend get no tag `test:docker`. A Docker test needs no tag, because the test target of `@zukhruf/nx/test` is the same for every project (ADR 0005).
+
 Superseded in part on 2026-11-25 (#5649) for decision 14. `prisma` writes `tsconfig.scripts.json` for `prisma.config.ts`, and no `allowDefaultProject` ([ADR 0022](./0022-a-tsconfig-type-checks-every-generated-ts-file-and-typed-lint-has-no-default-project.md)).
 
 Superseded in part on 2026-11-22 (#5219) for the `generate` entries and the client input of decision 6. `init` writes them for every reader, and the prisma generator writes only `migrate:check` ([ADR 0019](./0019-a-task-that-reads-generated-code-runs-its-generator-first-and-hashes-its-output.md)).

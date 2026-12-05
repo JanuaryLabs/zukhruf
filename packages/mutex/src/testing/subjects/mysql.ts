@@ -104,6 +104,7 @@ const storeOn = (
   new MysqlStore({ connect, table: 'mutex_tokens', heartbeatInterval, clock });
 
 export const partitionable: Partitionable = {
+  unavailable: false,
   heartbeatInterval: 200,
   get lostAfter() {
     return 2 * this.heartbeatInterval;

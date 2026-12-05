@@ -138,6 +138,13 @@ Four more test helpers of the mutex are also in other packages. `onStatfs`, with
 
 Backlog #4919 extracts the predicate at a third place.
 
+**The engine of the context and the skip of a test that needs a local unix:// engine (test helper), copied from `@zukhruf/testing`.**
+
+- Places: `engineHost` and `proxyless` in `../testing/subjects/docker-engine.ts` (the skip of the proxy tests of `docker/docker-engine-store.test.ts` and of the lease loss of `sessions.test.ts`), and `engine` and `proxyless` in `packages/testing/src/testing/current-engine.ts` of `@zukhruf/testing` (the source).
+- Same: the host of the current context of `Docker.contexts`, and a skip with the reason `the engine proxy forwards to a local unix:// engine only, not <host>` for an engine that is not `unix://`.
+- Differs: the copy is a `const` of the test support of this package, because a package exports no test support. Until #7229 (step c) the tests of a proxy here reached an ssh:// engine through the `docker.sock` of the global setup's run, so they needed no skip.
+- Backlog: to file, waiting for a third place.
+
 **The count of permits of a semaphore.**
 
 - Places: the constructor of `Semaphore` (`../semaphore/semaphore.ts`, this package) and the constructor of `SemaphoreSlim` of `@zukhruf/async` (`packages/async/src/semaphore-slim.ts`).

@@ -11,11 +11,12 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { retryUntilReady } from '../async/index.ts';
+import { library } from '../testing/child-process.ts';
 import { engine, engineAddress, proxyless } from '../testing/current-engine.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
-import { library } from '../testing/global-setup-run.ts';
 import { LEASE_LABEL } from './engine-lease.ts';
 import { DockerTestbed, type SharedDocker, forLogMessage } from './index.ts';
+import { runId } from './run-records.ts';
 
 const image = 'alpine:latest';
 
@@ -169,9 +170,8 @@ test('a started container runs with the hostname, environment, labels, binds, tm
       verification: labels['dev.zukhruf.testing.verification'],
       run: labels['dev.zukhruf.testing.run'],
     },
-    { verification: scope, run: process.env.ZUKHRUF_TESTING_RUN_ID },
+    { verification: scope, run: runId },
   );
-  assert.ok(process.env.ZUKHRUF_TESTING_RUN_ID, 'the test runs in a run');
 });
 
 test('run gives the output and a non-zero exit code of a container, and removes it', async () => {

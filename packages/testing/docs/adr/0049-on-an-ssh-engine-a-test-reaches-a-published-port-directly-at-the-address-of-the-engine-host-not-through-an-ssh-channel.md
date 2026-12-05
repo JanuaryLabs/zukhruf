@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-05 (backlog #7229).
 
+Superseded in part on 2026-12-06 (#7229 step c) for the amendment of 2026-12-06 (#7335): there is no run of a global setup and no run's SSH connection any more, so no `hostname` file beside it either. Each test process resolves the HostName with its own `ssh -G` and the environment of its testbed, once for each engine ([ADR 0050](./0050-a-test-process-holds-one-client-of-each-engine-and-on-an-ssh-engine-its-own-ssh-connection-which-joins-no-control-master.md)), and the mutex matrix gives its child processes its own environment with `PATH`, so their `ssh -G` starts.
+
 Amended on 2026-12-06 (#7335): in a run on an SSH engine, the HostName comes from the run's SSH connection, not from an `ssh -G` of each test process (amendment of 2026-12-06 below).
 
 Superseded in part on 2026-12-06 (#7229, step S2) for the consequence "Outside a run, each acquisition on an SSH engine runs `ssh -G` once for each testbed": a process resolves the address once for each engine, with its one client of that engine, and its Engine API and holds go over an SSH connection of its own ([ADR 0050](./0050-a-test-process-holds-one-client-of-each-engine-and-on-an-ssh-engine-its-own-ssh-connection-which-joins-no-control-master.md)).

@@ -1,5 +1,7 @@
 # The run's SSH connection lives in a worker thread, and the synchronous global teardown closes it before the runner exits
 
+Superseded on 2026-12-06 (#7229 step c) by [ADR 0048](./0048-a-test-process-that-no-global-setup-started-is-a-run-of-its-own-and-holds-its-own-reaper.md): the run's SSH connection, its worker thread and the synchronous global teardown are gone. A test process reaches an SSH engine over SSH connections of its own, which join no control master and keep no process running ([ADR 0050](./0050-a-test-process-holds-one-client-of-each-engine-and-on-an-ssh-engine-its-own-ssh-connection-which-joins-no-control-master.md)). With no `--test-force-exit`, it exits by itself after its tests, and the kernel closes those connections at its exit; the holds of its reaper end with them.
+
 Status: Accepted 2026-12-02 (backlog #6797).
 
 Decision-makers: the zukhruf session f513a527 found the cause with four probes and chose the design from the evidence and the top performers. Ezz decided two splits. For a lease that the holder renews, which the session had proposed first, he said "Find the cause first", so root ADR 0012 stays. For the order of the probes, he chose the probe of the receive queue at the exit (no root) before the probe that drops the close with `pfctl` (root), and he ran the two `sudo` commands of the second one.

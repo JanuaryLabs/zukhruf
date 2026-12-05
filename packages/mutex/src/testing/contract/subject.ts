@@ -111,6 +111,8 @@ export interface Partitionable {
   readonly lostAfter: number;
   /** A store over `location` that reaches its server through a proxy and beats on `clock`. */
   partitionable(location: string, clock: Clock): Promise<Partitioned>;
+  /** Why its proxy cannot reach the server that this process selects, the skip of its tests; false when it can. */
+  readonly unavailable: string | false;
 }
 
 /** A store whose holder's session the server administrator can end. */

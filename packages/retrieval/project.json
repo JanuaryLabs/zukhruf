@@ -3,7 +3,7 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "packages/retrieval/src",
   "projectType": "library",
-  "tags": ["layer:island", "std:base", "test:docker"],
+  "tags": ["layer:island", "std:base"],
   "targets": {
     "test-azure": {
       "executor": "nx:run-commands",

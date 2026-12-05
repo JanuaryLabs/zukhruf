@@ -87,16 +87,8 @@ An engine whose architecture is not amd64 runs SQL Server's `linux/amd64` image 
 _Avoid_: ARM mode, slow mode
 
 **Run**:
-The owner of what test processes create on an engine: it carries the run's label, and the run's reaper removes it. One `node --test` invocation with the Docker global setup is one run. A test process that no global setup started is a run of its own (ADR 0048).
+The owner of what a test process creates on an engine: it carries the run's label, and the run's reaper removes it. Each test process is a run of its own (ADR 0048).
 _Avoid_: Session, scope
-
-**Global setup**:
-Node's hook that starts a run before the test processes start. It does recovery first.
-_Avoid_: Wrapper
-
-**Global teardown**:
-Node's hook that runs after the test processes of a run end. It is synchronous and makes no engine call: on an SSH engine it blocks until the run's SSH connection has closed (ADR 0041), then it removes the folder of the run's sockets in `/tmp`, and then the run's directory.
-_Avoid_: Cleanup hook
 
 **Reaper**:
 A container of one run on one engine (ADR 0020). It mounts a socket of the engine's host, and lets a holder in only after it finds itself through that socket. Each test process of the run holds it with one `cat` exec, and takes the hold again at once when it ends while the process lives. About 2 s after the last holder ended, it closes, so a later holder holds the next reaper of the run, and it removes the run's containers, drops the databases that the run recorded (database records), removes the run's other volumes and its host directories, checks again a few times, removes the expired shared servers and the expired stopped reapers, and exits.
@@ -114,16 +106,9 @@ _Avoid_: Lease (a lease is a container), session
 The one byte that a hold or a lease writes to the engine each 15 s while its `cat` runs (root ADR 0012). The engine sends it to the holder process. When the machine of that process went away with no close, nothing acknowledges the byte, so the kernel of the engine's host ends the connection, and the hold or the lease ends.
 _Avoid_: Heartbeat (a heartbeat asks a question and waits for its answer), ping
 
-**Runner**:
-The `node --test` process that runs the global setup, starts the test processes and runs the global teardown.
-
-**Run's SSH connection**:
-The one SSH connection that a worker thread of the runner holds for a run on an SSH engine and serves to the run's test processes, from the folder `/tmp/zukhruf-testing-<run id>/` (ADR 0024): `docker.sock` carries the Engine API, and `ssh.sock` is the control master for shells. At most 32 opens at `docker.sock` are in flight on it at once; an open channel holds no place (ADR 0043). The published ports of the containers do not go through it (ADR 0049). The global teardown makes the thread end it with an SSH disconnect and a FIN before the runner exits (ADR 0041).
+**SSH connection**:
+The SSH connection of a test process to the host of an SSH engine, of its own: it joins no control master (`ControlPath none`). The process holds one for its Docker client of each engine, which carries the Engine API and the holds, and one more for the shells of `DockerHost` (ADR 0050). At most 32 channel opens are in flight on the client's connection at once; an open channel holds no place (ADR 0015 of `@zukhruf/ssh`). The published ports of the containers do not go through it (ADR 0049).
 _Avoid_: Tunnel, forward record
-
-**Recovery**:
-A later run on the same engine removing what an earlier run left on this machine when its global teardown did not run or failed: the folder of the earlier run's sockets, and then its records. It makes no engine call: the earlier run's reaper removes its engine objects (ADR 0025). Recovery waits until that run's runner has ended.
-_Avoid_: Garbage collection, prune
 
 **Wait**:
 A call that resolves when a fact is true, and that the test's signal limits. `waitFor` calls a check until it passes.

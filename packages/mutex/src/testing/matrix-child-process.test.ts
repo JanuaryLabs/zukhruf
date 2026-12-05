@@ -88,15 +88,10 @@ test('a matrix child exits when its test process is killed', async (t) => {
   }
 });
 
-test('a matrix child that opens the DockerEngineStore in the run of the fixture holds the run’s reaper', async (t) => {
-  // Arrange: a run of its own, with its records in a scratch directory.
-  await using records = await new TemporaryFiles().directory('mutex-test-');
+test('a matrix child that opens the DockerEngineStore holds the reaper of its run', async (t) => {
+  // Arrange
   const store = dockerSubject;
-  await using fixture = await store.fixture({
-    ...process.env,
-    ZUKHRUF_TESTING_RUN_ID: randomUUID(),
-    ZUKHRUF_TESTING_RUN_DIR: records.path,
-  });
+  await using fixture = await store.fixture(process.env);
   await using host = await store.open(fixture.location);
 
   // Act
@@ -288,28 +283,25 @@ const labelled = async (client: Docker, label: string) =>
   ).map(({ Id }) => Id);
 
 /**
- * Runs `source` in a matrix child with the run of a fixture on a second
- * engine, whose location is `location` in its scope. Each claim of the
- * store and the run's reaper must be on that engine, not on the engine that
- * this process's environment selects. The child inherits the environment of
- * this process, and the location's DOCKER_HOST wins over it.
+ * Runs `source` in a matrix child with a fixture on a second engine, whose
+ * location is `location` in its scope. The child is a run of its own. Each
+ * claim of the store and the reaper of the child's run must be on that
+ * engine, not on the engine that this process's environment selects. The
+ * child inherits the environment of this process, and the location's
+ * DOCKER_HOST wins over it.
  */
 async function onSecondEngine(
   t: TestContext,
   source: (location: string) => string,
 ): Promise<void> {
-  await using records = await new TemporaryFiles().directory('mutex-test-');
   await using second = await secondEngine(shortSocket());
   await using ambient = await Docker.connect({
     clock: globalThis,
     environment: process.env,
   });
-  const run = randomUUID();
   await using fixture = await dockerSubject.fixture({
     ...process.env,
     DOCKER_HOST: second.host,
-    ZUKHRUF_TESTING_RUN_ID: run,
-    ZUKHRUF_TESTING_RUN_DIR: records.path,
   });
 
   // The matrix child must acquire a key.
@@ -319,6 +311,18 @@ async function onSecondEngine(
     clock: globalThis,
   }).start({ ready: { message: 'acquired' }, signal: t.signal });
 
+  // The second engine is this test's alone: each run label on it is the
+  // child's.
+  const runs = new Set(
+    (
+      await second.client.containers.list({
+        all: true,
+        filters: { label: ['dev.zukhruf.testing.run'] },
+      })
+    ).map(({ Labels }) => Labels?.['dev.zukhruf.testing.run']),
+  );
+  assert.equal(runs.size, 1, 'the claims carry the run of the child');
+  const [run] = runs;
   const claims = `dev.zukhruf.testing.run=${run}`;
   const reapers = `dev.zukhruf.testing.reaper=${run}`;
   assert.notDeepEqual(await labelled(second.client, claims), []);

@@ -7,7 +7,6 @@ import { RefCount } from '@zukhruf/async';
 import { parseHost } from '@zukhruf/docker';
 import type { Client } from '@zukhruf/ssh';
 import { type Environment, OpenSshConfig } from '@zukhruf/ssh/config';
-import { ControlClient } from '@zukhruf/ssh/control';
 
 export const quote = (value: string): string =>
   `'${value.replaceAll("'", "'\\''")}'`;
@@ -16,26 +15,19 @@ export const quote = (value: string): string =>
 const supportedEndpoints = ['unix://', 'npipe://', 'ssh://'];
 
 /**
- * OpenSSH's ServerAliveInterval (seconds) and ServerAliveCountMax of
- * SSH_FLAGS: a connection whose server stops answering ends after
- * `interval` × `countMax` seconds.
- */
-export const SERVER_ALIVE = { interval: 10, countMax: 2 } as const;
-
-/**
- * The flags of an SSH connection to the engine host, of a run or of a
- * process: a host that does not answer fails the connect, and a connection
- * that stops answering ends, so no call waits forever. The user's config
- * cannot override them: OpenSSH takes the first value that it gets for an
- * option.
+ * The flags of each SSH connection of this process to the engine host, of
+ * its Docker client and of its DockerHost: a host that does not answer fails
+ * the connect, and a connection whose server stops answering ends after
+ * 10 s × 2, so no call waits forever. The user's config cannot override them:
+ * OpenSSH takes the first value that it gets for an option.
  */
 export const SSH_FLAGS = [
   '-o',
   'ConnectTimeout=10',
   '-o',
-  `ServerAliveInterval=${SERVER_ALIVE.interval}`,
+  'ServerAliveInterval=10',
   '-o',
-  `ServerAliveCountMax=${SERVER_ALIVE.countMax}`,
+  'ServerAliveCountMax=2',
 ];
 
 /** What a command in the shell of the engine's host printed. */
@@ -52,76 +44,76 @@ async function text(stream: Readable): Promise<string> {
 const messageOf = (error: unknown): string =>
   Error.isError(error) ? error.message : String(error);
 
-/**
- * The address of the host of an SSH engine where this machine reaches the
- * ports that the engine publishes (ADR 0049): the address of `hostname`, the
- * HostName that OpenSSH connects to, as this machine resolves it, such as the
- * tailnet address of the host.
- */
-export const addressOf = async (hostname: string): Promise<string> =>
-  (await lookup(hostname)).address;
+/** A host and a port of an engine host that this process connects to. */
+export interface HostPort {
+  host: string;
+  port: number;
+}
 
 /**
- * The address of the engine's host where this machine reaches the ports that
- * the engine publishes (ADR 0049): 127.0.0.1 for an engine on this machine;
- * for an SSH engine, the addressOf the HostName that ssh -G gives for it with
- * `environment`.
+ * Where this machine reaches the host of an engine. `address` is where it
+ * reaches the ports that the engine publishes (ADR 0049): 127.0.0.1 for an
+ * engine on this machine; for an SSH engine, the address of the HostName that
+ * ssh -G gives for it with `environment`, as this machine resolves it, such as
+ * the tailnet address of the host. `ssh` is where the SSH connections of this
+ * process to an SSH engine's host connect: that address and the Port of the
+ * config, the first jump host for a ProxyJump, and none for a ProxyCommand,
+ * whose pipes are no socket of this process; none for an engine on this
+ * machine either.
  */
-export async function hostAddress(
+export async function engineHost(
   endpoint: string,
   environment: Environment,
-): Promise<string> {
+): Promise<{ address: string; ssh: HostPort | undefined }> {
   const engine = parseHost(endpoint);
-  if (engine.kind !== 'ssh') return '127.0.0.1';
-  const { hostname } = await OpenSshConfig.resolve(engine.destination, {
+  if (engine.kind !== 'ssh') return { address: '127.0.0.1', ssh: undefined };
+  const config = await OpenSshConfig.resolve(engine.destination, {
     flags: SSH_FLAGS,
     environment,
   });
-  return addressOf(hostname);
+  const address = (await lookup(config.hostname)).address;
+  const { route } = config;
+  if (route.kind === 'direct')
+    return { address, ssh: { host: address, port: config.port } };
+  if (route.kind === 'proxy-command') return { address, ssh: undefined };
+  const [first] = route.jumpHosts;
+  return {
+    address,
+    ssh: { host: (await lookup(first.hostname)).address, port: first.port },
+  };
 }
 
 /**
  * The endpoint of an engine, for what the Engine API does not do: a shell on
- * the host of an SSH engine. In a run of the global setup, it opens each
- * channel through the run's control master, which the setup serves (ADR
- * 0024); else through one SSH connection of its own, opened on first use with
- * the settings of OpenSSH for `environment`.
+ * the host of an SSH engine. It opens each channel through one SSH connection
+ * of its own, opened on first use with the settings of OpenSSH for
+ * `environment`.
  */
 export class DockerHost {
   readonly endpoint: string;
-  /** In a run of the global setup, the run's control master; else the environment of the connection of this process. */
-  readonly #channels:
-    { readonly master: ControlClient } | { readonly environment: Environment };
+  readonly #environment: Environment;
   /**
    * The SSH connection of this process, opened on first use, and again on
    * the use after it was lost, with the count that keeps it ref'd only while
    * a channel opens or a session runs on it.
    */
   readonly #connect = pMemoize(
-    async (
-      environment: Environment,
-    ): Promise<{ client: Client; refs: RefCount }> => {
-      const client = await this.#dial(environment);
+    async (): Promise<{ client: Client; refs: RefCount }> => {
+      const client = await this.#dial();
       const forget = (): void => pMemoizeClear(this.#connect);
       void client.wait().then(forget, forget);
       return { client, refs: new RefCount(client) };
     },
   );
 
-  constructor(
-    endpoint: string,
-    reach: { readonly master: string } | { readonly environment: Environment },
-  ) {
+  constructor(endpoint: string, { environment }: { environment: Environment }) {
     if (!supportedEndpoints.some((scheme) => endpoint.startsWith(scheme))) {
       throw new Error(
         `Unsupported Docker endpoint ${endpoint}; tests support ${supportedEndpoints.join(', ')}`,
       );
     }
     this.endpoint = endpoint;
-    this.#channels =
-      'master' in reach
-        ? { master: new ControlClient(reach.master) }
-        : { environment: reach.environment };
+    this.#environment = environment;
   }
 
   get remote(): boolean {
@@ -154,20 +146,16 @@ export class DockerHost {
     });
   }
 
-  /** Opens a channel through the run's control master of the global setup, or else through the connection of this process. */
-  async #through<T>(
-    open: (channels: Client | ControlClient) => Promise<T>,
-  ): Promise<T> {
-    const channels = this.#channels;
-    if ('master' in channels) return open(channels.master);
-    const { client, refs } = await this.#connect(channels.environment);
+  /** Runs `open` on the connection of this process, ref'd while it runs. */
+  async #through<T>(open: (channels: Client) => Promise<T>): Promise<T> {
+    const { client, refs } = await this.#connect();
     using _channel = refs.hold();
     return await open(client);
   }
 
   // OpenSSH takes no path in an ssh:// destination; a path of the endpoint
   // names the engine socket (docker ADR 0002 amendment).
-  async #dial(environment: Environment): Promise<Client> {
+  async #dial(): Promise<Client> {
     const engine = parseHost(this.endpoint);
     if (engine.kind !== 'ssh') {
       throw new Error(
@@ -176,7 +164,7 @@ export class DockerHost {
     }
     const config = await OpenSshConfig.resolve(engine.destination, {
       flags: SSH_FLAGS,
-      environment,
+      environment: this.#environment,
     });
     const client = await config.dial({ clock: globalThis });
     client.unref();

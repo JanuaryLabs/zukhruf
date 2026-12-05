@@ -221,7 +221,6 @@ function writePackage(tree: Tree, identity: PackageIdentity): void {
       prisma: versions.prisma,
     },
     nx: {
-      tags: ['test:docker'],
       targets: localDatabaseTargets(rootOffset, database),
     },
   });
@@ -433,7 +432,6 @@ function wireBackend(
       const serve = targets['serve'] ?? {};
       packageJson.nx = {
         ...packageJson.nx,
-        tags: unique([...(packageJson.nx?.tags ?? []), 'test:docker']),
         targets: {
           ...targets,
           serve: {

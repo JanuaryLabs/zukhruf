@@ -3,7 +3,7 @@ import pMemoize from 'p-memoize';
 import { untilAborted } from '@zukhruf/async';
 import type { CancelOptions, EngineApi } from '@zukhruf/docker';
 
-import { readRunId } from '../docker/run-records.ts';
+import { runId } from '../docker/run-records.ts';
 import {
   type ServiceContainer,
   type SharedServer,
@@ -97,7 +97,6 @@ export interface PoolAccount {
  */
 export abstract class MysqlFamilyServer<Pool, PoolOptions> {
   readonly #docker: DockerTestbed;
-  readonly #runId: string;
   readonly #options;
   /** The resources of this instance's servers, from the engine once. */
   readonly #resources = pMemoize(async () =>
@@ -128,7 +127,6 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
     labels,
   }: DatabaseOptions & { image: string }) {
     this.#docker = new DockerTestbed({ environment });
-    this.#runId = readRunId(environment);
     this.#options = { image, password, database, labels };
   }
 
@@ -141,7 +139,7 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
     );
     const database = await createSharedDatabase(
       this.#docker,
-      this.#runId,
+      runId,
       this.collector,
       container.container,
       this.#options.password,

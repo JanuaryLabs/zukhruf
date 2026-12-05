@@ -1,5 +1,7 @@
 # A test process that no global setup started is a run of its own, and holds its own reaper
 
+Amended on 2026-12-06 (#7229 step c) for item 4: the global setup, its worker thread, `ZUKHRUF_TESTING_RUN_ID`, `ZUKHRUF_TESTING_RUN_DIR`, `run.json`, the records and recovery are deleted. Each test process is a run of its own with no exception: `runId` of `src/docker/run-records.ts` is the run of every testbed and fixture of the process, and no environment variable gives another. `@zukhruf/nx` gives every project the same `node --test` command, with no tag `test:docker`, no global setup and no `--test-force-exit` (its ADR 0005).
+
 Status: Accepted 2026-12-04 (backlog #7229).
 
 Superseded in part on 2026-12-06 (#7229, step S2) for item 5's "through a testbed with a client of its own": every testbed of a process shares the process's client of an engine, which a testbed lends without its disposal, so no test disposes it ([ADR 0050](./0050-a-test-process-holds-one-client-of-each-engine-and-on-an-ssh-engine-its-own-ssh-connection-which-joins-no-control-master.md)).
