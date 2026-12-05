@@ -1,5 +1,7 @@
 # The Docker area is a testbed that takes Engine API bodies, and the run is not part of its API
 
+Superseded in part on 2026-12-04 (#7229) for item 2. The testbed reads only `ZUKHRUF_TESTING_RUN_ID` from its `environment`, and a process with none is a run of its own; `ZUKHRUF_TESTING_RUN_DIR` is read only by the global teardown ([ADR 0048](./0048-a-test-process-that-no-global-setup-started-is-a-run-of-its-own-and-holds-its-own-reaper.md)).
+
 Superseded in part on 2026-12-04 (#7036) for the default resources. The testbed adds no memory limit, CPU weight or CPU quota, and `defaults()` gives `{ Labels }` ([ADR 0047](./0047-a-test-container-gets-no-memory-limit-cpu-weight-or-cpu-quota-from-the-testbed.md)).
 
 Superseded in part on 2026-11-30 (#6699) for the CPU limit. The default is `HostConfig.CpuShares` of 2, the lowest CPU weight, with no CPU quota: a test container takes each idle CPU and yields each CPU that another container wants ([ADR 0039](./0039-a-test-container-takes-the-lowest-cpu-weight-and-no-cpu-quota.md)).

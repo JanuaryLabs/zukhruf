@@ -3,7 +3,7 @@ import pMemoize from 'p-memoize';
 import { untilAborted } from '@zukhruf/async';
 import type { CancelOptions } from '@zukhruf/docker';
 
-import { readRun } from '../docker/run-records.ts';
+import { readRunId } from '../docker/run-records.ts';
 import type { ServiceContainer } from '../docker/service-container.ts';
 import { DockerTestbed } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
@@ -96,7 +96,7 @@ export interface PoolAccount {
  */
 export abstract class MysqlFamilyServer<Pool, PoolOptions> {
   readonly #docker: DockerTestbed;
-  readonly #runId: string | undefined;
+  readonly #runId: string;
   readonly #options;
   /** The resources of this instance's servers, from the engine once. */
   readonly #resources = pMemoize(async () =>
@@ -127,7 +127,7 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
     labels,
   }: DatabaseOptions & { image: string }) {
     this.#docker = new DockerTestbed({ environment });
-    this.#runId = readRun(environment)?.id;
+    this.#runId = readRunId(environment);
     this.#options = { image, password, database, labels };
   }
 

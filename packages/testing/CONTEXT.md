@@ -55,7 +55,7 @@ The SHA-256 hash of a request to `reuse()`: the container body after the testbed
 _Avoid_: Key, ID (for the hash)
 
 **Database record**:
-A volume of a run, `zukhruf-testing-database-<name>`, that names one database of a shared server: its name, the id of its server and its kind, in labels. In a run, `database()` writes it before it creates the database, and the disposal removes it after the drop. The reaper of the run drops each recorded database that a test process left, and visits no other shared server (ADR 0032).
+A volume of a run, `zukhruf-testing-database-<name>`, that names one database of a shared server: its name, the id of its server and its kind, in labels. `database()` writes it before it creates the database, and the disposal removes it after the drop. The reaper of the run drops each recorded database that a test process left, and visits no other shared server (ADR 0032).
 _Avoid_: Database lease, marker
 
 **Template database**:
@@ -87,7 +87,7 @@ An engine whose architecture is not amd64 runs SQL Server's `linux/amd64` image 
 _Avoid_: ARM mode, slow mode
 
 **Run**:
-One `node --test` invocation with the Docker global setup. What its test processes create carries the run's label, or a record in the run's directory.
+The owner of what test processes create on an engine: it carries the run's label, and the run's reaper removes it. One `node --test` invocation with the Docker global setup is one run. A test process that no global setup started is a run of its own (ADR 0048).
 _Avoid_: Session, scope
 
 **Global setup**:

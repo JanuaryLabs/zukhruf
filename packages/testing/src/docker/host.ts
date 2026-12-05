@@ -56,14 +56,14 @@ const messageOf = (error: unknown): string =>
 
 /**
  * The endpoint of an engine, for what the Engine API does not do: a shell on
- * the host of an SSH engine and port forwards from it. In a run, it opens each
- * channel through the run's control master, which the global setup serves
- * (ADR 0024); outside a run, through one SSH connection of its own, opened on
+ * the host of an SSH engine and port forwards from it. In a run of the global
+ * setup, it opens each channel through the run's control master, which the
+ * setup serves (ADR 0024); else through one SSH connection of its own, opened on
  * first use with the settings of OpenSSH for `environment`.
  */
 export class DockerHost {
   readonly endpoint: string;
-  /** In a run, the run's control master; outside a run, the environment of the connection of this process. */
+  /** In a run of the global setup, the run's control master; else the environment of the connection of this process. */
   readonly #channels:
     { readonly master: ControlClient } | { readonly environment: Environment };
   /**
@@ -200,7 +200,7 @@ export class DockerHost {
     return { port: address.port, close };
   }
 
-  /** Opens a channel through the run's control master, or outside a run through the connection of this process. */
+  /** Opens a channel through the run's control master of the global setup, or else through the connection of this process. */
   async #through<T>(
     open: (channels: Client | ControlClient) => Promise<T>,
   ): Promise<T> {

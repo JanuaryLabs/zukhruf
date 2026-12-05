@@ -1,10 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /** Set by the global setup for the run's test processes: the run's id. */
 export const TEST_RUN_ID = 'ZUKHRUF_TESTING_RUN_ID';
-/** Set by the global setup for the run's test processes: the run's records. */
+/** Set by the global setup for its own global teardown: the run's records. */
 export const TEST_RUN_DIRECTORY = 'ZUKHRUF_TESTING_RUN_DIR';
 /** The label that ties a container or volume to the run that created it. */
 export const TEST_RUN_LABEL = 'dev.zukhruf.testing.run';
@@ -17,29 +18,21 @@ export interface Run {
   pid: number;
 }
 
-/** The run this process belongs to: its id marks what the process creates, and its directory holds run.json. */
-export type ProcessRun = { id: string; directory: string };
+/** The run of this process when no global setup started it: each such test process is a run of its own (ADR 0048). */
+const ownRun = randomUUID();
 
 /**
- * The run the global setup started this process in, read from the
- * environment the host passes (`process.env`). Undefined outside a run.
+ * The id of the run of this process: the run of the global setup that
+ * started it, from the environment the host passes (`process.env`), else the
+ * process's own run. Every testbed and fixture of the process gets the same
+ * id, so the process holds one reaper on each engine.
  */
-export function readRun(
+export const readRunId = (
   environment: Readonly<Record<string, string | undefined>>,
-): ProcessRun | undefined {
-  const id = environment[TEST_RUN_ID];
-  const directory = environment[TEST_RUN_DIRECTORY];
-  if (id === undefined && directory === undefined) return undefined;
-  if (!id || !directory)
-    throw new Error(
-      `The global setup sets ${TEST_RUN_ID} and ${TEST_RUN_DIRECTORY} together, but only one of them is set`,
-    );
-  return { id, directory };
-}
+): string => environment[TEST_RUN_ID] || ownRun;
 
 /** The name prefix of a host directory that a run's test process created. */
-export const directoryPrefix = (id: string | undefined): string =>
-  `zukhruf-testing-${id ?? 'standalone'}-`;
+export const directoryPrefix = (id: string): string => `zukhruf-testing-${id}-`;
 
 /**
  * The folder of the engine's host that holds the host directories: /tmp on

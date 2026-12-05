@@ -6,7 +6,7 @@ import pg from 'pg';
 import { untilAborted } from '@zukhruf/async';
 import type { CancelOptions } from '@zukhruf/docker';
 
-import { readRun } from '../docker/run-records.ts';
+import { readRunId } from '../docker/run-records.ts';
 import type { ServiceContainer } from '../docker/service-container.ts';
 import { DockerTestbed } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
@@ -236,7 +236,7 @@ export function postgresPool(
 /** PostgreSQL test configuration. Each acquisition returns an independent handle. */
 export class Postgres {
   readonly #docker: DockerTestbed;
-  readonly #runId: string | undefined;
+  readonly #runId: string;
   readonly #options;
   /** The resources of this instance's servers, from the engine once: its connections, and its data directory unless tmpFs names one. */
   readonly #resources: () => Promise<ServerResources>;
@@ -251,7 +251,7 @@ export class Postgres {
     tmpFs,
   }: PostgresOptions) {
     this.#docker = new DockerTestbed({ environment });
-    this.#runId = readRun(environment)?.id;
+    this.#runId = readRunId(environment);
     this.#options = { image, password, database, user, labels };
     const { [DATA_DIRECTORY]: named, ...others } = tmpFs ?? {};
     // The constructor refuses a size= that gives no max_wal_size.
