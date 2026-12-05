@@ -21,7 +21,6 @@ import { ssh2HostKeyAlgorithms } from './host-key-algorithms.ts';
 import type { Signer } from './private-key.ts';
 import type { Prompt } from './prompt.ts';
 import { PublicKey } from './public-key.ts';
-import { quote } from './quote.ts';
 import {
   type RemoteListener,
   createRemoteListener,
@@ -310,10 +309,8 @@ export class Client implements AsyncDisposable {
     const lost = () =>
       this.#end(new Error('ssh: the server closed the connection'));
     connection.once('end', lost);
-    onDisconnect(connection, (reason, description) => {
-      this.#end(
-        new Error(`ssh: disconnect, reason ${reason}: ${quote(description)}`),
-      );
+    onDisconnect(connection, (disconnect) => {
+      this.#end(disconnect);
       transport.stream.destroy();
     });
     connection.once('close', () => {
@@ -471,6 +468,17 @@ export class Client implements AsyncDisposable {
       ...(config.agentForwarding &&
         agentForwardingOptions(config.agentForwarding)),
     });
+    // A DISCONNECT during the key exchange or the user authentication, which
+    // ssh2 reports with a text of its own or, for BY_APPLICATION, only as the
+    // close. Go's NewClientConn wraps each error of the handshake as
+    // `ssh: handshake failed: %w` (x/crypto/ssh client.go:97-99).
+    onDisconnect(connection, (disconnect) =>
+      fail(
+        new Error(`ssh: handshake failed: ${disconnect.message}`, {
+          cause: disconnect,
+        }),
+      ),
+    );
     if (config.agentForwarding) {
       agentForwarding = requestAgentForwardingOnEachSession(connection);
     }

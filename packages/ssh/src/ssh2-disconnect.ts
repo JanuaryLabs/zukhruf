@@ -19,6 +19,8 @@
  */
 import type ssh2 from 'ssh2';
 
+import { quote } from './quote.ts';
+
 declare module 'ssh2' {
   interface Client {
     readonly _protocol: ClientProtocol;
@@ -34,15 +36,17 @@ declare module 'ssh2' {
   }
 }
 
-/** Calls `disconnected` with the reason code and the description of the server's SSH_MSG_DISCONNECT when it arrives, before ssh2's own handler of it, so that it comes before the 'error' of that handler. */
+/** Calls `disconnected` with Go's error of the server's SSH_MSG_DISCONNECT, `ssh: disconnect, reason N: %q` (x/crypto/ssh messages.go disconnectMsg.Error), when it arrives, before ssh2's own handler of it, so that it comes before the 'error' of that handler. The protocol exists from `connect()` on. */
 export function onDisconnect(
   connection: ssh2.Client,
-  disconnected: (reason: number, description: string) => void,
+  disconnected: (error: Error) => void,
 ): void {
   const handlers = connection._protocol._handlers;
   const ssh2Handler = handlers.DISCONNECT;
   handlers.DISCONNECT = (protocol, reason, description) => {
-    disconnected(reason, description);
+    disconnected(
+      new Error(`ssh: disconnect, reason ${reason}: ${quote(description)}`),
+    );
     ssh2Handler(protocol, reason, description);
   };
 }

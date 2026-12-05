@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
+import { createServer } from 'node:net';
 
 import { createClock } from '@sinonjs/fake-timers';
 import ssh2 from 'ssh2';
@@ -94,3 +96,106 @@ void test.each(
       }
     }),
 );
+
+void test.each(
+  [
+    {
+      name: 'SSH_DISCONNECT_BY_APPLICATION, for which ssh2 emits no error',
+      reason: 11,
+      description: 'the server shuts down',
+      message:
+        'ssh: handshake failed: ssh: disconnect, reason 11: "the server shuts down"',
+      disconnect: 'ssh: disconnect, reason 11: "the server shuts down"',
+    },
+    {
+      name: 'SSH_DISCONNECT_NO_MORE_AUTH_METHODS_AVAILABLE, for which ssh2 emits an error with its own text',
+      reason: 14,
+      description: 'no "more" methods\n',
+      message: String.raw`ssh: handshake failed: ssh: disconnect, reason 14: "no \"more\" methods\n"`,
+      disconnect: String.raw`ssh: disconnect, reason 14: "no \"more\" methods\n"`,
+    },
+  ],
+  ({ name, reason, description, message, disconnect }) =>
+    test(`when the server sends SSH_MSG_DISCONNECT with ${name} before the user authentication ends, the dial rejects with Go's text, ssh: handshake failed: and the disconnect, whose cause is the disconnect`, async () => {
+      // Arrange
+      const { privateKey } = generateKeyPairSync('ec', {
+        namedCurve: 'P-256',
+        privateKeyEncoding: { type: 'sec1', format: 'pem' },
+        publicKeyEncoding: { type: 'spki', format: 'pem' },
+      });
+      const server = new ssh2.Server(
+        { hostKeys: [privateKey] },
+        (connection) => {
+          connection.on('error', () => {});
+          connection.once('authentication', () =>
+            sendDisconnect(connection, reason, description),
+          );
+        },
+      );
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      try {
+        const address = server.address();
+        assert.ok(address !== null && typeof address === 'object');
+
+        // Act
+        const dialing = Client.dial(`127.0.0.1:${address.port}`, {
+          user: 'test',
+          auth: [{ type: 'password', password: 'test' }],
+          hostKey: () => undefined,
+          clock: createClock(),
+        });
+
+        // Assert
+        await assert.rejects(dialing, {
+          message,
+          cause: new Error(disconnect),
+        });
+      } finally {
+        server.close();
+      }
+    }),
+);
+
+void test("when the server sends SSH_MSG_DISCONNECT in place of its KEXINIT, during the key exchange, the dial rejects with Go's text, ssh: handshake failed: and the disconnect", async () => {
+  // Arrange
+  // An SSH_MSG_DISCONNECT packet in the clear (RFC 4253 §6), with
+  // SSH_DISCONNECT_KEY_EXCHANGE_FAILED, as a server sends it before keys exist.
+  const description = Buffer.from('no common "kex"');
+  const payload = Buffer.alloc(1 + 4 + 4 + description.length + 4);
+  payload[0] = 1;
+  payload.writeUInt32BE(3, 1);
+  payload.writeUInt32BE(description.length, 5);
+  description.copy(payload, 9);
+  const padding = 8 - ((4 + 1 + payload.length) % 8) + 8;
+  const packet = Buffer.alloc(4 + 1 + payload.length + padding);
+  packet.writeUInt32BE(1 + payload.length + padding, 0);
+  packet[4] = padding;
+  payload.copy(packet, 5);
+  const server = createServer((socket) => {
+    socket.on('error', () => {});
+    socket.write('SSH-2.0-test\r\n');
+    socket.once('data', () => socket.write(packet));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address !== null && typeof address === 'object');
+
+    // Act
+    const dialing = Client.dial(`127.0.0.1:${address.port}`, {
+      user: 'test',
+      auth: [{ type: 'password', password: 'test' }],
+      hostKey: () => undefined,
+      clock: createClock(),
+    });
+
+    // Assert
+    await assert.rejects(dialing, {
+      message: String.raw`ssh: handshake failed: ssh: disconnect, reason 3: "no common \"kex\""`,
+    });
+  } finally {
+    server.close();
+  }
+});
