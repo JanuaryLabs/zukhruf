@@ -952,10 +952,13 @@ async function answer(
         reaper: reaper.container,
       };
     const reason = UNVERIFIED.exec(line)?.[1];
-    if (reason === undefined)
+    if (reason === undefined) {
+      steps.begin('the inspect of the reaper after an answer of the engine');
+      if (await stopped(reaper.container, signal)) return { kind: 'ended' };
       throw new Error(
         `The reaper ${reaperName(runId)} gave an unknown answer: ${line}`,
       );
+    }
     // The run's reaper can have another socket than the one asked for, when
     // another process of the run created it first. Both sources are marked,
     // so each round marks one more source, and the loop ends.
@@ -971,6 +974,27 @@ async function answer(
       .catch((error: unknown) => {
         if (!(error instanceof ContainerNotFoundError)) throw error;
       });
+  }
+}
+
+/**
+ * True when `reaper` no longer runs: the engine removed it, or it is in any
+ * other state than `running`. HOLD writes no other line than its answers, but
+ * Moby refuses the start of an exec whose container's process ended after
+ * the exec's create inside the exec's output, as a line of standard output
+ * (`postContainerExecStart`, #7344), such as `FailedPrecondition: container
+ * <id> init process is not running`. The engine's state of the reaper tells
+ * that refusal from an answer of a reaper that runs.
+ */
+async function stopped(
+  reaper: Container,
+  signal: AbortSignal,
+): Promise<boolean> {
+  try {
+    return (await reaper.inspect({ signal })).State?.Status !== 'running';
+  } catch (error) {
+    if (error instanceof ContainerNotFoundError) return true;
+    throw error;
   }
 }
 

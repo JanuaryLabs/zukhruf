@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { describe, test } from 'node:test';
+import { describe } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { test } from '@zukhruf/parameterized-test';
 
 import {
   ContainerNotFoundError,
@@ -329,58 +330,73 @@ describe('container.exec()', () => {
     }
   });
 
-  test('a 409 of the exec start, for a container that stopped after the exec create, is a ContainerNotRunningError with the state of an inspect', async () => {
-    // Arrange
-    await using scratch = await new TemporaryFiles().directory('docker-test-');
-    await using engine = await fakeEngine({
-      directory: scratch.path,
-      apiVersion: '1.51',
-      answer: (request, response) => {
-        const json = (status: number, body: unknown) => {
-          response.writeHead(status, { 'Content-Type': 'application/json' });
-          response.end(JSON.stringify(body));
-        };
-        const path = new URL(request.url ?? '', 'http://engine').pathname;
-        if (request.method === 'GET' && path === '/v1.51/containers/c1/json') {
-          json(200, { Id: 'c1', State: { Status: 'exited' } });
-        } else if (
-          request.method === 'POST' &&
-          path === '/v1.51/containers/c1/exec'
-        ) {
-          json(201, { Id: 'e1' });
-        } else if (
-          request.method === 'POST' &&
-          path === '/v1.51/exec/e1/start'
-        ) {
-          json(409, { message: 'container c1 is not running' });
-        } else {
-          json(404, { message: 'page not found' });
-        }
-      },
-    });
-    await using docker = await Docker.connect({
-      clock: globalThis,
-      host: engine.host,
-    });
-    const container = await docker.containers.find('c1');
-    assert.ok(container);
+  // Moby answers 409 when the container stopped before the start, and 404
+  // once it dropped the exec with its container (measured on Moby 29.9.3,
+  // #7344).
+  void test.each(
+    [
+      { status: 409, message: 'container c1 is not running' },
+      { status: 404, message: 'No such exec instance: e1' },
+    ],
+    ({ status, message }) =>
+      test(`a ${status} of the exec start, for a container that stopped after the exec create, is a ContainerNotRunningError with the state of an inspect`, async () => {
+        // Arrange
+        await using scratch = await new TemporaryFiles().directory(
+          'docker-test-',
+        );
+        await using engine = await fakeEngine({
+          directory: scratch.path,
+          apiVersion: '1.51',
+          answer: (request, response) => {
+            const json = (code: number, body: unknown) => {
+              response.writeHead(code, { 'Content-Type': 'application/json' });
+              response.end(JSON.stringify(body));
+            };
+            const path = new URL(request.url ?? '', 'http://engine').pathname;
+            if (
+              request.method === 'GET' &&
+              path === '/v1.51/containers/c1/json'
+            ) {
+              json(200, { Id: 'c1', State: { Status: 'exited' } });
+            } else if (
+              request.method === 'POST' &&
+              path === '/v1.51/containers/c1/exec'
+            ) {
+              json(201, { Id: 'e1' });
+            } else if (
+              request.method === 'POST' &&
+              path === '/v1.51/exec/e1/start'
+            ) {
+              json(status, { message });
+            } else {
+              json(404, { message: 'page not found' });
+            }
+          },
+        });
+        await using docker = await Docker.connect({
+          clock: globalThis,
+          host: engine.host,
+        });
+        const container = await docker.containers.find('c1');
+        assert.ok(container);
 
-    // Act
-    const executing = container.exec({ Cmd: ['true'] });
+        // Act
+        const executing = container.exec({ Cmd: ['true'] });
 
-    // Assert
-    await assert.rejects(executing, (error: unknown) => {
-      assert.ok(error instanceof ContainerNotRunningError);
-      assert.equal(error.container, 'c1');
-      assert.equal(error.state, 'exited');
-      assert.equal(error.status, 409);
-      assert.deepEqual(error.request, {
-        method: 'POST',
-        path: '/exec/e1/start',
-      });
-      return true;
-    });
-  });
+        // Assert
+        await assert.rejects(executing, (error: unknown) => {
+          assert.ok(error instanceof ContainerNotRunningError);
+          assert.equal(error.container, 'c1');
+          assert.equal(error.state, 'exited');
+          assert.equal(error.status, status);
+          assert.deepEqual(error.request, {
+            method: 'POST',
+            path: '/exec/e1/start',
+          });
+          return true;
+        });
+      }),
+  );
 
   test('exec() of a removed container is a ContainerNotFoundError with its ID', async (t) => {
     // Arrange

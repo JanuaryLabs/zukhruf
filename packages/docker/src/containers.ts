@@ -536,7 +536,9 @@ export class Container {
     const { Id } = parseBody<{ Id: string }>(created);
     const exec = `/exec/${encodeURIComponent(Id)}`;
     const tty = body.Tty ?? false;
-    // The container can stop between the create and the start of the exec: the start then gets 409.
+    // The container can stop between the create and the start of the exec:
+    // the start then gets 409, or 404 once the engine dropped the exec with
+    // its container (measured on Moby 29.9.3, #7344).
     const connection = await this.#client
       .hijack('POST', `${exec}/start`, {
         body: { Detach: false, Tty: tty },
@@ -544,7 +546,10 @@ export class Container {
         ref,
       })
       .catch(async (error: unknown) => {
-        if (error instanceof DockerEngineError && error.status === 409) {
+        if (
+          error instanceof DockerEngineError &&
+          (error.status === 409 || error.status === 404)
+        ) {
           throw await this.#notRunning(error, options);
         }
         throw error;
@@ -963,7 +968,7 @@ export class Container {
     });
   }
 
-  /** The ContainerNotRunningError of a 409, with the state of an inspect. */
+  /** The ContainerNotRunningError of a 409, or of a 404 of an exec start, with the state of an inspect. */
   async #notRunning(
     error: DockerEngineError,
     options: CancelOptions,
@@ -971,7 +976,7 @@ export class Container {
     const state = (await this.inspect(options)).State?.Status ?? '';
     return new ContainerNotRunningError(
       error.message,
-      { status: 409, request: error.request },
+      { status: error.status, request: error.request },
       this.id,
       state,
       { cause: error },
