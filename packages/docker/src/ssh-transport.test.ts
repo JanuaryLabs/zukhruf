@@ -177,6 +177,17 @@ async function descendantsOf(pid: number): Promise<number[]> {
 }
 
 /** `<pid> <command>` of each of the processes that still runs. */
+/** SIGKILLs the process; one that was running at the look can end before the kill. */
+function killIfRunning(pid: number): void {
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch (error) {
+    if (!(Error.isError(error) && 'code' in error && error.code === 'ESRCH')) {
+      throw error;
+    }
+  }
+}
+
 async function running(pids: readonly number[]): Promise<string[]> {
   if (pids.length === 0) return [];
   const listed = await new Command(
@@ -664,7 +675,7 @@ console.log('ready');
           await sshd.connectionsEnded({ signal: t.signal });
         } finally {
           for (const line of await running(ofTest)) {
-            process.kill(Number.parseInt(line, 10), 'SIGKILL');
+            killIfRunning(Number.parseInt(line, 10));
           }
         }
       } finally {
