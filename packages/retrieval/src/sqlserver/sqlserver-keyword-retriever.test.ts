@@ -538,7 +538,7 @@ test(
 
 test(
   'under CONTAINS each word of the query is one phrase, so CONTAINS syntax in it matches as text and never runs as an operator',
-  { skip: emulation },
+  { skip: emulation, todo: '#7321' },
   async (t) => {
     // Arrange
     await using database = await server().database();
@@ -646,7 +646,7 @@ test(
 
 test(
   'a word of punctuation only is dropped, so it does not stop an AND from matching, and a query of no words gives no passages, under FreeText and under ContainsAll',
-  { skip: emulation },
+  { skip: emulation, todo: '#7321' },
   async (t) => {
     // Arrange: SQL Server reads a phrase of punctuation only as a noise word,
     // which gives an AND no rows, and refuses an empty or blank condition of

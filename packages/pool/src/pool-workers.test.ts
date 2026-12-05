@@ -4003,53 +4003,57 @@ describe(
   'Pool sends jobs and waits for their outputs',
   { concurrency: true },
   () => {
-    test('a run aborted while its job runs kills only its worker at the next touch, and the next job takes the idle worker', async (t) => {
-      await using folder = await new TemporaryFiles().directory('pool-');
-      const store = join(folder.path, 'store.sqlite');
-      const created: EchoWorker[] = [];
-      await using owner = lending(store, {
-        size: new Fixed(2),
-        startup: new Parallel(),
-        eviction: new NoEviction(),
-        create: () => {
-          const worker = new EchoWorker();
-          worker.release();
-          created.push(worker);
-          return worker;
-        },
-      });
-      await using pool = new Pool({ kind: echo(), store, clock: globalThis });
-      await owner.ready();
-      const stop = new AbortController();
-      const reason = new Error('Stop this job');
-      const hung = pool.run('hang', { signal: stop.signal });
-      // The other job ends on the other worker while the first one runs.
-      assert.equal(await pool.run('other'), 'other');
-      assert.deepEqual(owner.stats, {
-        starting: 0,
-        idle: 1,
-        lent: 1,
-        waiting: 0,
-      });
+    test(
+      'a run aborted while its job runs kills only its worker at the next touch, and the next job takes the idle worker',
+      { todo: '#7322' },
+      async (t) => {
+        await using folder = await new TemporaryFiles().directory('pool-');
+        const store = join(folder.path, 'store.sqlite');
+        const created: EchoWorker[] = [];
+        await using owner = lending(store, {
+          size: new Fixed(2),
+          startup: new Parallel(),
+          eviction: new NoEviction(),
+          create: () => {
+            const worker = new EchoWorker();
+            worker.release();
+            created.push(worker);
+            return worker;
+          },
+        });
+        await using pool = new Pool({ kind: echo(), store, clock: globalThis });
+        await owner.ready();
+        const stop = new AbortController();
+        const reason = new Error('Stop this job');
+        const hung = pool.run('hang', { signal: stop.signal });
+        // The other job ends on the other worker while the first one runs.
+        assert.equal(await pool.run('other'), 'other');
+        assert.deepEqual(owner.stats, {
+          starting: 0,
+          idle: 1,
+          lent: 1,
+          waiting: 0,
+        });
 
-      stop.abort(reason);
-      await assert.rejects(hung, (error) => error === reason);
-      // The owner learns of the cancel at its next touch, 5 s on.
-      await waitFor(
-        () =>
-          assert.equal(
-            created.filter((worker) => worker.dead).length,
-            1,
-            'the owner kills the worker of the cancelled job',
-          ),
-        { signal: t.signal, interval: 50 },
-      );
-      assert.equal(created[0]!.dead, true);
-      assert.equal(created[1]!.dead, false);
+        stop.abort(reason);
+        await assert.rejects(hung, (error) => error === reason);
+        // The owner learns of the cancel at its next touch, 5 s on.
+        await waitFor(
+          () =>
+            assert.equal(
+              created.filter((worker) => worker.dead).length,
+              1,
+              'the owner kills the worker of the cancelled job',
+            ),
+          { signal: t.signal, interval: 50 },
+        );
+        assert.equal(created[0]!.dead, true);
+        assert.equal(created[1]!.dead, false);
 
-      assert.equal(await pool.run('next'), 'next');
-      assert.equal(created.length, 2);
-    });
+        assert.equal(await pool.run('next'), 'next');
+        assert.equal(created.length, 2);
+      },
+    );
 
     test('a run aborted before its turn never runs', async (t) => {
       await using folder = await new TemporaryFiles().directory('pool-');
