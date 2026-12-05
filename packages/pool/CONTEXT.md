@@ -17,7 +17,7 @@ The pool gives a worker to one job. Only that job uses the worker until the job 
 _Avoid_: Borrow (the job borrows; the pool lends), acquire, check out
 
 **Slot**:
-A place for one worker. A slot is empty, has a worker that starts, has a ready worker, has a worker that ended, or is in a back-off. A slot is empty again after the pool evicts its worker.
+A place for one worker. A slot is empty, has a worker that starts, has a ready worker, has a worker that ended, has a worker that the pool stopped, or is in a back-off. A slot is empty again after the pool evicts its worker.
 _Avoid_: Seat, entry
 
 **Startup**:
@@ -61,7 +61,7 @@ The end of a worker. The pool learns of it from `exited()`, and replaces the wor
 _Avoid_: Death, crash (a crash is one kind of exit)
 
 **Early exit**:
-The exit of a worker that ran less than 10 minutes. A worker whose warm-up fails also exits early.
+The exit of a worker that ran less than 10 minutes. A worker whose warm-up fails also exits early, and so does a worker that the owner kills at the kind's time limit. A worker that the owner kills because nobody needs its run (a cancel, a caller that left, a run that threw) does not exit early: the pool stopped it, and an eager pool replaces it at once (ADR 0030).
 _Avoid_: Crash loop (many early exits in a row make one)
 
 **Back-off**:
