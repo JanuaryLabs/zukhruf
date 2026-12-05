@@ -1197,7 +1197,7 @@ export class ContainerNotFoundError extends DockerEngineError {
 }
 export class ContainerNotRunningError extends DockerEngineError {
   readonly container: string;
-  /** From an inspect after the 409: 'created', 'exited', 'paused', 'restarting', 'removing' or 'dead'. */
+  /** From an inspect after the 409 or 404: 'created', 'exited', 'paused', 'restarting', 'removing' or 'dead'. */
   readonly state: string;
 }
 export class ContainerRunningError extends DockerEngineError {
