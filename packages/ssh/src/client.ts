@@ -45,6 +45,7 @@ import {
   channelOpenFailure,
   closedBeforeOpen,
 } from './ssh2-channel-open-failure.ts';
+import { onDisconnect } from './ssh2-disconnect.ts';
 import { sendKeepaliveRequest } from './ssh2-keepalive-request.ts';
 
 /** Go's ssh.ClientConfig. */
@@ -296,13 +297,20 @@ export class Client implements AsyncDisposable {
       this.#accept(info.socketPath, '', accept, reject),
     );
     // ssh2 refuses each channel open with 'Not connected' once its transport
-    // stops being readable (utils.js isWritable), which its 'end' reports,
-    // and closes the channels only at the transport's 'close', a turn later.
-    // Ending here, at the 'end', tells wait() of the loss before a caller
-    // can open a channel that ssh2 refuses.
+    // stops being readable or writable (utils.js isWritable): at its 'end',
+    // and at the server's SSH_MSG_DISCONNECT, which ssh2 reports only for a
+    // reason other than BY_APPLICATION. Ending at either tells wait() of the
+    // loss before a caller can open a channel that ssh2 refuses. ssh2 closes
+    // the channels only at the transport's 'close'; after a DISCONNECT that
+    // waits for the server's FIN, so the client destroys the transport itself,
+    // as OpenSSH exits.
     const lost = () =>
       this.#end(new Error('ssh: the server closed the connection'));
     connection.once('end', lost);
+    onDisconnect(connection, () => {
+      lost();
+      transport.stream.destroy();
+    });
     connection.once('close', () => {
       lost();
       this.#closed.open();
