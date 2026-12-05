@@ -5,9 +5,10 @@
  *
  * Why: ssh2 tells its caller nothing when the server disconnects with the
  * reason SSH_DISCONNECT_BY_APPLICATION. Its handler emits 'error' only for
- * the other reasons, then ends the socket, so each later channel open throws
- * 'Not connected' (lib/utils.js:328-334), while its 'end' and 'close' wait for
- * the FIN of the server. ssh2 documents no event for the message.
+ * the other reasons, with a text of its own, then ends the socket, so each
+ * later channel open throws 'Not connected' (lib/utils.js:328-334), while its
+ * 'end' and 'close' wait for the FIN of the server. ssh2 documents no event
+ * for the message.
  *
  * - lib/protocol/Protocol.js:182-186: the `messageHandlers` of the config are
  *   `_protocol._handlers`.
@@ -33,15 +34,15 @@ declare module 'ssh2' {
   }
 }
 
-/** Calls `disconnected` when the server's SSH_MSG_DISCONNECT arrives, after ssh2's own handler of it. */
+/** Calls `disconnected` with the reason code and the description of the server's SSH_MSG_DISCONNECT when it arrives, before ssh2's own handler of it, so that it comes before the 'error' of that handler. */
 export function onDisconnect(
   connection: ssh2.Client,
-  disconnected: () => void,
+  disconnected: (reason: number, description: string) => void,
 ): void {
   const handlers = connection._protocol._handlers;
   const ssh2Handler = handlers.DISCONNECT;
   handlers.DISCONNECT = (protocol, reason, description) => {
+    disconnected(reason, description);
     ssh2Handler(protocol, reason, description);
-    disconnected();
   };
 }
