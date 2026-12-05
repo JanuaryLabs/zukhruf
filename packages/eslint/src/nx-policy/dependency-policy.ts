@@ -16,6 +16,9 @@ const NEVER_SHIPPED = [
   '{projectRoot}/**/{tests,test,e2e,__tests__,__mocks__}/**',
   '{projectRoot}/**/test-setup.{ts,tsx,mts,cts}',
   '{projectRoot}/*.config.{js,cjs,mjs,ts,mts,cts}',
+  // A build script at the root writes what ships and is not part of it, as a
+  // config is; a build.ts under src/ (git-hooks' Build step) ships.
+  '{projectRoot}/build.{js,cjs,mjs,ts,mts,cts}',
 ];
 
 /**
