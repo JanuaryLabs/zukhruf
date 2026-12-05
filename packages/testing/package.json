@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/testing",
   "version": "0.8.70",
-  "description": "Disposable fixtures for integration tests: Docker containers, database servers, SQLite and DuckDB databases, streams, temporary directories and intercepted requests. Node's global setup and teardown remove what a killed test run left behind.",
+  "description": "Disposable fixtures for integration tests: Docker containers, database servers, SQLite and DuckDB databases, streams, temporary directories and intercepted requests. A reaper removes what a killed test process left.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -110,12 +110,6 @@
       "types": "./dist/preload/index.d.ts",
       "import": "./dist/preload/index.js",
       "default": "./dist/preload/index.js"
-    },
-    "./docker-global-setup": {
-      "@zukhruf/source": "./src/scripts/docker-global-setup.ts",
-      "types": "./dist/scripts/docker-global-setup.d.ts",
-      "import": "./dist/scripts/docker-global-setup.js",
-      "default": "./dist/scripts/docker-global-setup.js"
     }
   },
   "files": [

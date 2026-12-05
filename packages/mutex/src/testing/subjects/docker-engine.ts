@@ -27,19 +27,15 @@ interface DockerEngineLocation {
   namespace: string;
   /**
    * The environment of each store and of its testbed: `DOCKER_HOST` with the
-   * engine that the fixture resolved, and the test run's variables from the
-   * fixture's environment, empty outside a run. The store connects its own
-   * client from it, and the testbed reads the labels from it and holds the
-   * run's reaper over a client of its own, so the store creates on the engine
-   * where the testbed holds the reaper, and a store that disposes its client
-   * never cuts that hold. Only these three: the location is in each child's source, so the
-   * rest of the environment would reach argv.
+   * engine that the fixture resolved. The store connects its own client from
+   * it over the environment of its process, and the testbed reads the labels
+   * of its process's run and holds that run's reaper over a client of its
+   * own, so the store creates on the engine where the testbed holds the
+   * reaper, and a store that disposes its client never cuts that hold. Only
+   * this one: the location is in each child's source, so the rest of the
+   * environment would reach argv.
    */
-  environment: {
-    DOCKER_HOST: string;
-    ZUKHRUF_TESTING_RUN_ID?: string | undefined;
-    ZUKHRUF_TESTING_RUN_DIR?: string | undefined;
-  };
+  environment: { DOCKER_HOST: string };
 }
 
 /** The image of each DockerEngineStore container. */
@@ -47,9 +43,9 @@ export const dockerImage = 'node:lts-alpine';
 
 /**
  * A new namespace on the engine that `environment` selects, with
- * `dockerImage` on it: the store never pulls its image. The location also
- * has the variables of the test run, so the teardown of the run removes what
- * a killed process left. The disposal removes each container and volume with
+ * `dockerImage` on it: the store never pulls its image. Each process that
+ * opens a store of it is a run of its own, whose reaper removes what that
+ * process left when it is killed. The disposal removes each container and volume with
  * the label of the namespace, through a client of its own, so it runs after
  * each store of the test ended its client.
  */
@@ -68,16 +64,15 @@ export async function dockerEngineFixture(
   })();
   const location: DockerEngineLocation = {
     namespace: `zukhruf-mutex-test-${randomUUID()}`,
-    environment: {
-      DOCKER_HOST: host,
-      ZUKHRUF_TESTING_RUN_ID: environment.ZUKHRUF_TESTING_RUN_ID,
-      ZUKHRUF_TESTING_RUN_DIR: environment.ZUKHRUF_TESTING_RUN_DIR,
-    },
+    environment: { DOCKER_HOST: host },
   };
   return {
     location: JSON.stringify(location),
     [Symbol.asyncDispose]: async () => {
-      await using cleaner = await Docker.connect({ clock: globalThis, host });
+      await using cleaner = await Docker.connect({
+        clock: globalThis,
+        environment: { ...environment, DOCKER_HOST: host },
+      });
       const filters = {
         label: [`${dockerNamespaceLabel}=${location.namespace}`],
       };
@@ -102,7 +97,11 @@ export async function dockerEngineFixture(
  * never disposes its client can exit.
  */
 export function dockerEngineStore(location: string) {
-  const { namespace, environment }: DockerEngineLocation = JSON.parse(location);
+  const { namespace, environment: engine }: DockerEngineLocation =
+    JSON.parse(location);
+  // The location names the engine; the process gives what reaches it, such
+  // as the PATH and HOME of `ssh -G` for an ssh:// engine.
+  const environment = { ...process.env, ...engine };
   const docker = Docker.connect({ clock: globalThis, environment });
   const store = docker.then(async (client) => {
     // Before the first claim: the read holds the run's reaper on the engine
@@ -156,6 +155,17 @@ export const subject: Subject<Host> = {
 export const sharing = sharesWithProcesses(subject.process);
 
 export const threadSharing = sharesWithThreads<Host>({ module, admit() {} });
+
+/** The engine that this process's context selects: engineProxy reaches only a unix:// socket of this machine. */
+const engineHost =
+  (await Docker.contexts({ environment: process.env })).find(
+    (context) => context.current,
+  )?.host ?? '';
+
+/** The skip of a test that needs engineProxy: false on a local unix:// engine. */
+export const proxyless = engineHost.startsWith('unix://')
+  ? false
+  : `the engine proxy forwards to a local unix:// engine only, not ${engineHost}`;
 
 /**
  * A Unix socket proxy in front of the socket of the engine. `partition()`
@@ -264,6 +274,7 @@ export async function engineProxy(docker: Docker) {
 }
 
 export const partitionable: Partitionable = {
+  unavailable: proxyless,
   heartbeatInterval: 500,
   get lostAfter() {
     return 2 * this.heartbeatInterval;

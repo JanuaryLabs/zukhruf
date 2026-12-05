@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, readFile, writeFile } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { get } from 'node:https';
 import { type Socket, connect, createServer } from 'node:net';
@@ -33,10 +33,10 @@ import { retryUntilReady } from '../async/retry-until-ready.ts';
 import { waitFor } from '../async/wait-for.ts';
 import type { Database } from '../databases/database.ts';
 import { Postgres } from '../databases/postgres.ts';
+import { childEnvironment } from '../testing/child-process.ts';
 import { engine, proxyless } from '../testing/current-engine.ts';
 import { docker } from '../testing/engine-client.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
-import { runEnvironment } from '../testing/global-setup-run.ts';
 import { EngineLease, LEASE_IMAGE } from './engine-lease.ts';
 import { DockerTestbed } from './index.ts';
 import {
@@ -49,7 +49,7 @@ import {
   reaperName,
   reaperRequest,
 } from './reaper.ts';
-import { directoryParent } from './run-records.ts';
+import { directoryParent, runId } from './run-records.ts';
 
 const RUN_LABEL = 'dev.zukhruf.testing.run';
 /**
@@ -147,6 +147,41 @@ async function program(
   };
 }
 
+/** A program that is a test process: a run of its own (ADR 0048). */
+interface TestProcess extends Program {
+  /** The run of the process. */
+  run: string;
+  /** Lets the process run its source, once the test arranged what its run needs. */
+  go(): void;
+}
+
+/**
+ * A test process with `environment` over this process's: it prints its run,
+ * waits for go(), then runs `source`, with the lines of its standard input
+ * after the go in `input`.
+ */
+async function testProcess(
+  source: string,
+  environment: NodeJS.ProcessEnv,
+): Promise<TestProcess> {
+  const started = await program(
+    `
+      import { createInterface } from 'node:readline';
+      const { runId } = await import(${JSON.stringify(new URL('./run-records.ts', import.meta.url).href)});
+      const input = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+      console.log(runId);
+      await input.next();
+      ${source}
+    `,
+    { ...process.env, ...environment },
+  );
+  return {
+    ...started,
+    run: await started.line(),
+    go: () => started.send('go'),
+  };
+}
+
 /** A process with `env` that holds the reaper of `run` with `settings`, prints a line, and lives until it is killed. */
 async function holder(
   run: string,
@@ -186,37 +221,27 @@ function creator(run: string, settings: ReaperSettings): Promise<Program> {
 }
 
 /**
- * A test process of the run `run` whose records are in `records`, with
- * `environment` over this process's: it holds the run's reaper through
- * `DockerTestbed.defaults()` once, prints the labels as JSON, and then, for
- * each line `create`, creates a container with those labels through a client
- * of its own, as a sandbox launcher does, and prints its id.
+ * A test process with `environment` over this process's: after go(), it
+ * holds its run's reaper through `DockerTestbed.defaults()` once, prints the
+ * labels as JSON, and then, for each line `create`, creates a container with
+ * those labels through a client of its own, as a sandbox launcher does, and
+ * prints its id.
  */
-function launcher(
-  run: string,
-  records: string,
-  environment: NodeJS.ProcessEnv = {},
-): Promise<Program> {
-  return program(
+function launcher(environment: NodeJS.ProcessEnv): Promise<TestProcess> {
+  return testProcess(
     `
-      import { createInterface } from 'node:readline';
       const testbed = new DockerTestbed({ environment: process.env });
       const { Labels } = await testbed.defaults();
       const docker = await Docker.connect({ clock: globalThis, environment: process.env });
       console.log(JSON.stringify(Labels));
-      for await (const command of createInterface({ input: process.stdin })) {
-        if (command !== 'create') continue;
+      for (let command = await input.next(); !command.done; command = await input.next()) {
+        if (command.value !== 'create') continue;
         const container = await docker.containers.create({ Image: 'alpine:latest', Cmd: ['sleep', '3600'], Labels });
         await container.start();
         console.log(container.id);
       }
     `,
-    {
-      ...process.env,
-      ...environment,
-      ZUKHRUF_TESTING_RUN_ID: run,
-      ZUKHRUF_TESTING_RUN_DIR: records,
-    },
+    environment,
   );
 }
 
@@ -370,7 +395,7 @@ async function execEvent(
  * holder, with each of its engine requests through `proxy`, as moby-ryuk's
  * tests give its reaper a client that fails chosen calls. Its `docker` CLI
  * reads `DOCKER_HOST`, so the test points it at a TCP port of this process
- * that forwards to the proxy (as in docker-global-setup.integration.test.ts).
+ * that forwards to the proxy (as in run.integration.test.ts).
  * Gives its id, and its end once (endedOnce).
  */
 async function proxiedReaper(
@@ -496,13 +521,6 @@ async function within<T>(
   }
 }
 
-/** The records directory of a new run, under `directory`. */
-async function recordsOf(directory: string): Promise<string> {
-  const records = join(directory, 'run');
-  await mkdir(records);
-  return records;
-}
-
 /** The name of the sweep lease of `fingerprint`: the name each reaper and each test process of that server agree on (ADR 0014). */
 const sweepLease = (fingerprint: string): string =>
   `zukhruf-testing-sweep-${fingerprint}`;
@@ -523,17 +541,13 @@ async function staleReaper(run: string): Promise<string> {
 }
 
 /**
- * A test process of the run `run` whose records are in `records`: it makes a
- * directory with `DockerTestbed.directory()` and writes a file in it, runs
- * `fill` with `testbed` and `directory` in scope, prints the directory's path,
- * and lives until it is killed.
+ * A test process that, after go(), makes a directory with
+ * `DockerTestbed.directory()` and writes a file in it, runs `fill` with
+ * `testbed` and `directory` in scope, prints the directory's path, and lives
+ * until it is killed.
  */
-function directoryMaker(
-  run: string,
-  records: string,
-  fill = '',
-): Promise<Program> {
-  return program(
+function directoryMaker(fill: string): Promise<TestProcess> {
+  return testProcess(
     `
       const testbed = new DockerTestbed({ environment: process.env });
       const directory = await testbed.directory();
@@ -542,11 +556,7 @@ function directoryMaker(
       console.log(directory.path);
       setInterval(() => {}, 60_000);
     `,
-    {
-      ...process.env,
-      ZUKHRUF_TESTING_RUN_ID: run,
-      ZUKHRUF_TESTING_RUN_DIR: records,
-    },
+    {},
   );
 }
 
@@ -894,18 +904,6 @@ async function heldOn(client: Docker, run: string): Promise<number> {
   return reaper === undefined ? 0 : (await holdersOf(reaper.Id, client)).length;
 }
 
-/** The environment of a process of the run `run` whose records are in `records`, with `environment` over this process's. */
-const runOf = (
-  run: string,
-  records: string,
-  environment: NodeJS.ProcessEnv = {},
-): NodeJS.ProcessEnv => ({
-  ...process.env,
-  ...environment,
-  ZUKHRUF_TESTING_RUN_ID: run,
-  ZUKHRUF_TESTING_RUN_DIR: records,
-});
-
 /** The environment of a process whose engine is `proxy`: a selected context would win over DOCKER_HOST. */
 const proxied = (proxy: EngineProxy): NodeJS.ProcessEnv => ({
   DOCKER_CONTEXT: undefined,
@@ -913,21 +911,21 @@ const proxied = (proxy: EngineProxy): NodeJS.ProcessEnv => ({
 });
 
 /**
- * A process with `env` that takes a database of `fixture`, exported from
- * `module`, on the server of `labels`, prints its name and its server as
- * JSON, then awaits `then` with the database as `handle` and prints `then`,
- * and lives until it is killed.
+ * A test process with `environment` over this process's that, after go(),
+ * takes a database of `fixture`, exported from `module`, on the server of
+ * `labels`, prints its name and its server as JSON, then awaits `then` with
+ * the database as `handle` and prints `then`, and lives until it is killed.
  */
 function taker(
-  env: NodeJS.ProcessEnv,
+  environment: NodeJS.ProcessEnv,
   labels: Record<string, string>,
   then = '',
   { fixture, module } = {
     fixture: 'Postgres',
     module: '../databases/postgres.ts',
   },
-): Promise<Program> {
-  return program(
+): Promise<TestProcess> {
+  return testProcess(
     `
       const { ${fixture} } = await import(${JSON.stringify(new URL(module, import.meta.url).href)});
       const handle = await new ${fixture}({ environment: process.env, labels: ${JSON.stringify(labels)} }).database();
@@ -935,7 +933,7 @@ function taker(
       ${then === '' ? '' : `await ${then}; console.log('then');`}
       setInterval(() => {}, 60_000);
     `,
-    env,
+    environment,
   );
 }
 
@@ -1266,12 +1264,9 @@ exec sleep 3600`,
   });
 
   test('a test process whose hold was cut holds the reaper again at once, and the reaper removes what it creates after that, once it exits', async (t) => {
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-reaper-',
-    );
-    const run = randomUUID();
     await present('alpine:latest');
-    const launched = await launcher(run, await recordsOf(directory.path));
+    const launched = await launcher({});
+    const { run } = launched;
     const ids: string[] = [];
     await using cleanup = new AsyncDisposableStack();
     cleanup.defer(async () => {
@@ -1279,6 +1274,7 @@ exec sleep 3600`,
       await removeRun(run, ids);
     });
 
+    launched.go();
     await launched.line();
     const [reaper] = await reapers(run);
     assert.ok(reaper);
@@ -1306,12 +1302,9 @@ exec sleep 3600`,
   });
 
   test('a test process whose reaper was removed holds a new reaper at once, and that reaper removes what it creates after that, once it exits', async (t) => {
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-reaper-',
-    );
-    const run = randomUUID();
     await present('alpine:latest');
-    const launched = await launcher(run, await recordsOf(directory.path));
+    const launched = await launcher({});
+    const { run } = launched;
     const ids: string[] = [];
     await using cleanup = new AsyncDisposableStack();
     cleanup.defer(async () => {
@@ -1319,6 +1312,7 @@ exec sleep 3600`,
       await removeRun(run, ids);
     });
 
+    launched.go();
     await launched.line();
     const [first] = await reapers(run);
     assert.ok(first);
@@ -2096,11 +2090,8 @@ exec sleep 3600`,
   });
 
   test('defaults() in a run holds the run’s reaper and gives the run’s labels', async (t) => {
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-defaults-',
-    );
-    const run = randomUUID();
-    const launched = await launcher(run, directory.path);
+    const launched = await launcher({});
+    const { run } = launched;
     await using cleanup = new AsyncDisposableStack();
     cleanup.defer(async () => {
       await killed(launched.child);
@@ -2108,6 +2099,7 @@ exec sleep 3600`,
       await gone(t, async () => assert.deepEqual(await reapers(run), []));
     });
 
+    launched.go();
     const labels: unknown = JSON.parse(await launched.line());
 
     assert.deepEqual(labels, { [RUN_LABEL]: run });
@@ -2117,18 +2109,16 @@ exec sleep 3600`,
   });
 
   test('the reaper of a run removes the directory of its killed test process, with no later run', async (t) => {
-    await using records = await new TemporaryFiles().directory(
-      'zukhruf-testing-directory-',
-    );
-    const run = randomUUID();
     await present('alpine:latest');
-    const maker = await directoryMaker(run, records.path);
+    const maker = await directoryMaker('');
+    const { run } = maker;
     await using cleanup = new AsyncDisposableStack();
     cleanup.defer(async () => {
       await killed(maker.child);
       await removeRun(run);
     });
 
+    maker.go();
     const path = await maker.line();
     const made = await onEngineHost(path);
     await killed(maker.child);
@@ -2138,14 +2128,8 @@ exec sleep 3600`,
   });
 
   test('the reaper of a run removes a directory of its killed test process that holds a folder a container made chmod 000', async (t) => {
-    await using records = await new TemporaryFiles().directory(
-      'zukhruf-testing-directory-',
-    );
-    const run = randomUUID();
     await present('alpine:latest');
     const maker = await directoryMaker(
-      run,
-      records.path,
       `const locked = await testbed.run({
       Image: 'alpine:latest',
       Cmd: ['sh', '-c', 'mkdir -p /fixture/locked/inner && echo owned > /fixture/locked/inner/file.txt && chmod 000 /fixture/locked && stat -c %a /fixture/locked'],
@@ -2153,12 +2137,14 @@ exec sleep 3600`,
     });
     if (locked.exitCode !== 0 || locked.stdout.trim() !== '0') throw new Error(\`The container did not lock the folder: \${locked.output}\`);`,
     );
+    const { run } = maker;
     await using cleanup = new AsyncDisposableStack();
     cleanup.defer(async () => {
       await killed(maker.child);
       await removeRun(run);
     });
 
+    maker.go();
     const path = await maker.line();
     const made = await onEngineHost(path);
     await killed(maker.child);
@@ -2167,56 +2153,42 @@ exec sleep 3600`,
     await gone(t, async () => assert.equal(await onEngineHost(path), false));
   });
 
-  test('the reaper of a run keeps the run’s directories while one of its test processes lives, and removes them after the last one ended', async (t) => {
-    await using records = await new TemporaryFiles().directory(
-      'zukhruf-testing-directory-',
-    );
-    const run = randomUUID();
+  test('the reaper of a run keeps the directory of its killed test process while another holder of the run lives, and removes it after that holder ended', async (t) => {
     await present('alpine:latest');
-    const makers = [
-      await directoryMaker(run, records.path),
-      await directoryMaker(run, records.path),
-    ];
+    const maker = await directoryMaker('');
+    const { run } = maker;
     await using cleanup = new AsyncDisposableStack();
     cleanup.defer(async () => {
-      for (const { child } of makers) await killed(child);
+      await killed(maker.child);
       await removeRun(run);
     });
+    maker.go();
+    const path = await maker.line();
+    // Another holder of the run, as a test process holds its run's reaper.
+    const other = await holder(run, REAPER_DEFAULTS);
+    cleanup.defer(() => killed(other));
 
-    const paths = [await makers[0]!.line(), await makers[1]!.line()];
-    await killed(makers[0]!.child);
+    await killed(maker.child);
     // A fixed window, longer than the grace and each pass of the reaper of a
-    // testbed: the test proves that the reaper removed nothing while one test
-    // process lives.
+    // testbed: the test proves that the reaper removed nothing while the
+    // other holder lives.
     const { grace, interval, passes } = REAPER_DEFAULTS;
     await delay(grace + interval * passes + 2_000);
-    const keptWhileOneLives = [
-      await onEngineHost(paths[0]!),
-      await onEngineHost(paths[1]!),
-    ];
-    await killed(makers[1]!.child);
+    const keptWhileOneLives = await onEngineHost(path);
+    await killed(other);
 
-    assert.deepEqual(keptWhileOneLives, [true, true]);
-    await gone(t, async () => {
-      for (const path of paths)
-        assert.equal(await onEngineHost(path), false, path);
-    });
+    assert.equal(keptWhileOneLives, true);
+    await gone(t, async () => assert.equal(await onEngineHost(path), false));
   });
 
   test(
     'a process killed while database() writes the record of its database leaves no database of its run on the server',
     { skip: proxyless },
     async (t) => {
-      const run = randomUUID();
       const scope = { [SCOPE_LABEL]: randomUUID() };
-      await using directory = await new TemporaryFiles().directory(
-        'zukhruf-testing-reaper-',
-      );
-      const records = await recordsOf(directory.path);
       await using stack = new AsyncDisposableStack();
       const others: string[] = [];
       await using cleanup = new AsyncDisposableStack();
-      cleanup.defer(() => removeRun(run, others));
       // The server of the test, through a database of this process's run.
       await using own = await new Postgres({
         environment: process.env,
@@ -2235,11 +2207,14 @@ exec sleep 3600`,
         if (!left.aborted) await once(left, 'abort');
         throw new Error('The process that asked for the record is gone.');
       });
+      const worker = await taker(proxied(proxy), scope);
+      cleanup.defer(() => killed(worker.child));
+      const { run } = worker;
+      cleanup.defer(() => removeRun(run, others));
       const first = await holder(run, quick);
       cleanup.defer(() => killed(first));
 
-      const worker = await taker(runOf(run, records, proxied(proxy)), scope);
-      cleanup.defer(() => killed(worker.child));
+      worker.go();
       const created = worker.line();
       created.catch(() => {});
       assert.equal(
@@ -2261,17 +2236,11 @@ exec sleep 3600`,
     'a reaper drops the database that its run recorded and makes no exec in any other shared server',
     { skip: proxyless },
     async (t) => {
-      const run = randomUUID();
       const scope = { [SCOPE_LABEL]: randomUUID() };
       await present('alpine:latest');
-      await using directory = await new TemporaryFiles().directory(
-        'zukhruf-testing-reaper-',
-      );
-      const records = await recordsOf(directory.path);
       await using stack = new AsyncDisposableStack();
       const others: string[] = [];
       await using cleanup = new AsyncDisposableStack();
-      cleanup.defer(() => removeRun(run, others));
       await using own = await new Postgres({
         environment: process.env,
         labels: scope,
@@ -2295,6 +2264,10 @@ exec sleep 3600`,
       // 14). It waits for no first holder, so the worker's hold comes first.
       const check = proxy.hold('GET', '/containers/json', 1);
       stack.defer(() => check.release());
+      const worker = await taker({}, scope);
+      cleanup.defer(() => killed(worker.child));
+      const { run } = worker;
+      cleanup.defer(() => removeRun(run, others));
       const since = Math.floor(Date.now() / 1000) - 1;
       const { id: reaper, finished } = await proxiedReaper(
         stack,
@@ -2306,8 +2279,7 @@ exec sleep 3600`,
       const watch = new AbortController();
       const holding = execEvent(reaper, since, 'exec_start', watch.signal);
       holding.catch(() => {});
-      const worker = await taker(runOf(run, records), scope);
-      cleanup.defer(() => killed(worker.child));
+      worker.go();
       await within(holding, t.signal, 'the hold of the worker');
       watch.abort();
       check.release();
@@ -2335,24 +2307,21 @@ exec sleep 3600`,
   );
 
   test('a reaper keeps the record of a database whose drop fails, and the next reaper of its run drops that database', async (t) => {
-    const run = randomUUID();
     const scope = { [SCOPE_LABEL]: randomUUID() };
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-reaper-',
-    );
-    const records = await recordsOf(directory.path);
     const others: string[] = [];
     await using cleanup = new AsyncDisposableStack();
-    cleanup.defer(() => removeRun(run, others));
     await using own = await new Postgres({
       environment: process.env,
       labels: scope,
     }).database();
     others.push(own.containerId);
+    const worker = await taker({}, scope);
+    const { run } = worker;
+    cleanup.defer(() => removeRun(run, others));
+    cleanup.defer(() => killed(worker.child));
     const first = await holder(run, quick);
     cleanup.defer(() => killed(first));
-    const worker = await taker(runOf(run, records), scope);
-    cleanup.defer(() => killed(worker.child));
+    worker.go();
     const { database } = JSON.parse(
       await within(worker.line(), t.signal, 'the database of the worker'),
     );
@@ -2381,19 +2350,16 @@ exec sleep 3600`,
   });
 
   test('a reaper removes the record of a database whose server is gone', async (t) => {
-    const run = randomUUID();
     const scope = { [SCOPE_LABEL]: randomUUID() };
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-reaper-',
-    );
-    const records = await recordsOf(directory.path);
     const others: string[] = [];
     await using cleanup = new AsyncDisposableStack();
+    const worker = await taker({}, scope);
+    const { run } = worker;
     cleanup.defer(() => removeRun(run, others));
+    cleanup.defer(() => killed(worker.child));
     const first = await holder(run, quick);
     cleanup.defer(() => killed(first));
-    const worker = await taker(runOf(run, records), scope);
-    cleanup.defer(() => killed(worker.child));
+    worker.go();
     const { database, server } = JSON.parse(
       await within(worker.line(), t.signal, 'the database of the worker'),
     );
@@ -2438,16 +2404,10 @@ exec sleep 3600`,
         `a reaper removes the record of a database that its process dropped and was killed before it removed the record (${fixture.name})`,
         { skip: proxyless },
         async (t) => {
-          const run = randomUUID();
           const scope = { [SCOPE_LABEL]: randomUUID() };
-          await using directory = await new TemporaryFiles().directory(
-            'zukhruf-testing-reaper-',
-          );
-          const records = await recordsOf(directory.path);
           await using stack = new AsyncDisposableStack();
           const others: string[] = [];
           await using cleanup = new AsyncDisposableStack();
-          cleanup.defer(() => removeRun(run, others));
           const proxy = stack.use(await EngineProxy.start(engine));
           // The removal of the record waits until its process is gone, and
           // then never reaches the engine.
@@ -2457,15 +2417,18 @@ exec sleep 3600`,
             if (!left.aborted) await once(left, 'abort');
             throw new Error('The process that removes the record is gone.');
           });
-          const first = await holder(run, quick);
-          cleanup.defer(() => killed(first));
           const worker = await taker(
-            runOf(run, records, proxied(proxy)),
+            proxied(proxy),
             scope,
             'handle[Symbol.asyncDispose]()',
             fixture,
           );
           cleanup.defer(() => killed(worker.child));
+          const { run } = worker;
+          cleanup.defer(() => removeRun(run, others));
+          const first = await holder(run, quick);
+          cleanup.defer(() => killed(first));
+          worker.go();
           const { database, server } = JSON.parse(
             await within(worker.line(), t.signal, 'the database of the worker'),
           );
@@ -2517,10 +2480,6 @@ exec sleep 3600`,
     async (t) => {
       const run = randomUUID();
       await present('alpine:latest');
-      await using directory = await new TemporaryFiles().directory(
-        'zukhruf-testing-reaper-',
-      );
-      const records = await recordsOf(directory.path);
       await using stack = new AsyncDisposableStack();
       await using cleanup = new AsyncDisposableStack();
       cleanup.defer(() => removeRun(run));
@@ -2543,7 +2502,7 @@ exec sleep 3600`,
         const docker = await Docker.connect({ clock: globalThis, environment: process.env });
         await ReaperHold.take(docker, docker.host, ${JSON.stringify(run)}, ${JSON.stringify(creatorTimeout)}, globalThis);
       `,
-        runOf(run, records, proxied(proxy)),
+        { ...process.env, ...proxied(proxy) },
       );
       cleanup.defer(() => killed(worker.child));
       await within(holding.promise, t.signal, 'the hold of the process');
@@ -2562,10 +2521,6 @@ exec sleep 3600`,
     async (t) => {
       const run = randomUUID();
       await present('alpine:latest');
-      await using directory = await new TemporaryFiles().directory(
-        'zukhruf-testing-reaper-',
-      );
-      const records = await recordsOf(directory.path);
       await using stack = new AsyncDisposableStack();
       await using cleanup = new AsyncDisposableStack();
       cleanup.defer(() => removeRun(run));
@@ -2592,7 +2547,7 @@ exec sleep 3600`,
         const docker = await Docker.connect({ clock: globalThis, environment: process.env });
         await ReaperHold.take(docker, docker.host, ${JSON.stringify(run)}, ${JSON.stringify(creatorTimeout)}, globalThis);
       `,
-        runOf(run, records, proxied(proxy)),
+        { ...process.env, ...proxied(proxy) },
       );
       cleanup.defer(() => killed(worker.child));
       await within(starting.promise, t.signal, 'the start of the reaper');
@@ -2697,9 +2652,6 @@ exec sleep 3600`,
 // Each test starts a privileged docker:dind engine of its own; two at a time bound the load on the engine host.
 group('the reaper on a second engine of its own', () => {
   test('a hold whose /var/run/docker.sock reaches another engine removes that reaper, holds one on the socket of its client, and that reaper removes the run’s objects on its engine once the holder is killed', async (t) => {
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-reaper-',
-    );
     const relay = shortSocket();
     // Its /var/run/docker.sock is the socket of the engine of this process.
     await using second = await secondEngine({
@@ -2707,12 +2659,11 @@ group('the reaper on a second engine of its own', () => {
       binds: ['/var/run/docker.sock:/var/run/docker.sock'],
       relay,
     });
-    const run = randomUUID();
+    const launched = await launcher({ DOCKER_HOST: second.host });
+    const { run } = launched;
     using removed = await removedReapers(second, run);
-    const launched = await launcher(run, await recordsOf(directory.path), {
-      DOCKER_HOST: second.host,
-    });
     try {
+      launched.go();
       await launched.line();
       const held = await reaperSockets(second.client, run);
       launched.send('create');
@@ -2736,9 +2687,6 @@ group('the reaper on a second engine of its own', () => {
   });
 
   test('defaults() rejects with each socket that it tried and why, when no socket reaches the engine, and leaves no reaper and no directory at the missing path', async () => {
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-reaper-',
-    );
     const relay = shortSocket();
     // It has no file at the path of the relay, and its /var/run/docker.sock is
     // the socket of the engine of this process.
@@ -2747,13 +2695,10 @@ group('the reaper on a second engine of its own', () => {
       binds: ['/var/run/docker.sock:/var/run/docker.sock'],
       relay,
     });
-    const run = randomUUID();
+    // The run of this process.
+    const run = runId;
     const testbed = new DockerTestbed({
-      environment: {
-        DOCKER_HOST: second.host,
-        ZUKHRUF_TESTING_RUN_ID: run,
-        ZUKHRUF_TESTING_RUN_DIR: await recordsOf(directory.path),
-      },
+      environment: { DOCKER_HOST: second.host },
     });
     await assert.rejects(testbed.defaults(), {
       message: `The reaper ${reaperName(run)} found no socket of the engine ${second.host} that reaches that engine: /var/run/docker.sock: the socket reaches an engine that does not run this reaper; ${relay}: the engine’s host has no file at this path`,
@@ -2767,19 +2712,15 @@ group('the reaper on a second engine of its own', () => {
   });
 
   test('a hold whose /var/run/docker.sock and client socket both reach the engine keeps /var/run/docker.sock', async () => {
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-reaper-',
-    );
     const relay = shortSocket();
     await using second = await secondEngine({
       sockets: ['/var/run/docker.sock', relay],
       relay,
     });
-    const run = randomUUID();
-    const launched = await launcher(run, await recordsOf(directory.path), {
-      DOCKER_HOST: second.host,
-    });
+    const launched = await launcher({ DOCKER_HOST: second.host });
+    const { run } = launched;
     try {
+      launched.go();
       await launched.line();
 
       assert.deepEqual(await reaperSockets(second.client, run), [
@@ -2791,9 +2732,6 @@ group('the reaper on a second engine of its own', () => {
   });
 
   test('defaults() names /var/run/docker.sock as a socket that does not answer, when the engine’s host has a file there that no engine listens on', async () => {
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-reaper-',
-    );
     const relay = shortSocket();
     // It has no file at the path of the relay, and its dockerd listens on
     // another path only.
@@ -2807,13 +2745,10 @@ group('the reaper on a second engine of its own', () => {
       Cmd: ['sh', '-c', ': > /var/run/docker.sock'],
     });
     assert.equal(made.exitCode, 0);
-    const run = randomUUID();
+    // The run of this process.
+    const run = runId;
     const testbed = new DockerTestbed({
-      environment: {
-        DOCKER_HOST: second.host,
-        ZUKHRUF_TESTING_RUN_ID: run,
-        ZUKHRUF_TESTING_RUN_DIR: await recordsOf(directory.path),
-      },
+      environment: { DOCKER_HOST: second.host },
     });
     await assert.rejects(testbed.defaults(), {
       message: `The reaper ${reaperName(run)} found no socket of the engine ${second.host} that reaches that engine: /var/run/docker.sock: the socket does not answer: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?; ${relay}: the engine’s host has no file at this path`,
@@ -2823,9 +2758,6 @@ group('the reaper on a second engine of its own', () => {
   });
 
   test('a test process whose reaper on the socket of its client was removed holds a new reaper on that socket first, before /var/run/docker.sock, which reaches another engine', async (t) => {
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-reaper-',
-    );
     const relay = shortSocket();
     // Its /var/run/docker.sock is the socket of the engine of this process.
     await using second = await secondEngine({
@@ -2833,12 +2765,11 @@ group('the reaper on a second engine of its own', () => {
       binds: ['/var/run/docker.sock:/var/run/docker.sock'],
       relay,
     });
-    const run = randomUUID();
+    const launched = await launcher({ DOCKER_HOST: second.host });
+    const { run } = launched;
     using removed = await removedReapers(second, run);
-    const launched = await launcher(run, await recordsOf(directory.path), {
-      DOCKER_HOST: second.host,
-    });
     try {
+      launched.go();
       await launched.line();
       const [first] = await second.client.containers.list({
         filters: { label: [`${REAPER_LABEL}=${run}`] },
@@ -3370,9 +3301,9 @@ group('the reaper over SSH', () => {
 
 /**
  * A process that takes the engine lease `name`, with the run label of `run`,
- * through its own SSH connection to `host`, as a `DockerTestbed` outside a run
- * does, prints `held`, and lives until it is killed. No reaper holds `run`, so
- * only the end of the lease's attach ends the lease.
+ * through its own SSH connection to `host`, as the `DockerTestbed` of each
+ * test process does (ADR 0050), prints `held`, and lives until it is killed.
+ * No reaper holds `run`, so only the end of the lease's attach ends the lease.
  */
 function sshLeaseHolder(
   run: string,
@@ -3397,7 +3328,7 @@ group('an engine lease over SSH', () => {
   // of the SSH server and the lease. With a keep-alive byte each 15 s and about
   // 12.6 s of retransmissions, it ends in about 30 s; with no keep-alive byte,
   // TCP keep-alive of the engine's host waits 2 h.
-  test('an engine lease whose holder reaches the engine over SSH outside a run, and whose network and then holder go away with no close, ends within the keep-alive interval and the retransmission limit of the engine’s host', async (t) => {
+  test('an engine lease whose holder reaches the engine over SSH, and whose network and then holder go away with no close, ends within the keep-alive interval and the retransmission limit of the engine’s host', async (t) => {
     const run = randomUUID();
     const name = `zukhruf-testing-lease-${run}`;
     await present(LEASE_IMAGE);
@@ -3415,7 +3346,7 @@ group('an engine lease over SSH', () => {
   });
 });
 
-/** What a test process that no global setup started made, as it printed it. */
+/** What a test process made, as it printed it. */
 interface Made {
   run: string;
   dedicated: string;
@@ -3426,7 +3357,7 @@ interface Made {
   directory: string;
 }
 
-group('a test process that no global setup started', () => {
+group('a test process is a run of its own', () => {
   void test.each(
     [
       'is killed',
@@ -3434,10 +3365,7 @@ group('a test process that no global setup started', () => {
       'ends without their disposal',
     ] as const,
     (end) =>
-      test(`a test process with no global setup that made a dedicated server, a database of a shared server, a volume and a host directory, and then ${end}, leaves none of them and no reaper on the engine`, async (t) => {
-        await using state = await new TemporaryFiles().directory(
-          'zukhruf-testing-no-setup-',
-        );
+      test(`a test process that made a dedicated server, a database of a shared server, a volume and a host directory, and then ${end}, leaves none of them and no reaper on the engine`, async (t) => {
         const scope = { [SCOPE_LABEL]: randomUUID() };
         await present('alpine:latest');
         const maker = await program(
@@ -3457,7 +3385,7 @@ group('a test process that no global setup started', () => {
           for await (const line of createInterface({ input: process.stdin }));
           ${end === 'disposes them and ends' ? 'await made.disposeAsync();' : ''}
         `,
-          runEnvironment(state.path),
+          childEnvironment(),
         );
         await using cleanup = new AsyncDisposableStack();
         cleanup.defer(() => killed(maker.child));
@@ -3511,10 +3439,7 @@ group('a test process that no global setup started', () => {
       }),
   );
 
-  test('a test process with no global setup holds the reaper of its run once for all its testbeds, and the reaper removes what a later testbed made once the process is killed', async (t) => {
-    await using state = await new TemporaryFiles().directory(
-      'zukhruf-testing-no-setup-',
-    );
+  test('a test process holds the reaper of its run once for all its testbeds, and the reaper removes what a later testbed made once the process is killed', async (t) => {
     await present('alpine:latest');
     const maker = await program(
       `
@@ -3526,7 +3451,7 @@ group('a test process that no global setup started', () => {
         console.log(JSON.stringify({ run: Labels[${JSON.stringify(RUN_LABEL)}], container: container.id }));
         setInterval(() => {}, 60_000);
       `,
-      runEnvironment(state.path),
+      childEnvironment(),
     );
     await using cleanup = new AsyncDisposableStack();
     cleanup.defer(() => killed(maker.child));

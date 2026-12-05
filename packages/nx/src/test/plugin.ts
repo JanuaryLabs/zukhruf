@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire, findPackageJSON } from 'node:module';
 import {
   basename,
@@ -15,7 +15,6 @@ import {
   type CreateNodes,
   type TargetConfiguration,
   createNodesFromFiles,
-  readJsonFile,
 } from '@nx/devkit';
 import { getNamedInputs } from '@nx/devkit/internal';
 
@@ -30,7 +29,6 @@ export interface TestOptions {
 
 const viteConfig = /^vite\.config\.(?:js|ts|mjs|mts|cjs|cts)$/;
 const vitestConfig = /^vitest\.config\.(?:js|ts|mjs|mts|cjs|cts)$/;
-const ownGlobalSetup = 'src/testing/docker-global-setup.ts';
 // The script of the test target ships beside this file: `.ts` in the source
 // that zukhruf runs, `.js` in the build that npm installs. The source script
 // imports the packages of zukhruf by their source, so a test needs no build of
@@ -142,13 +140,13 @@ function runnerInputs(workspaceRoot: string) {
  * Gives the `test` target, a `node --test` run, to each project root that
  * owns test files and is not a Vitest project (ADR 0004), cached and keyed by
  * the Node version, the platform, the CPU type and the Docker engine (ADR
- * 0023). A project with the tag `test:docker` also gets the global setup of
- * `@zukhruf/testing` (ADR 0005). Its runner owns how many files start at once
- * (Node's default in each run, and at most os.availableParallelism() test
- * files at once on the machine, ADR 0030) and runs the tests of a file at the
- * same time,
- * so `flags` takes no `--test-concurrency` and no `--test-isolation=none` (ADR
- * 0026).
+ * 0023). Every project gets the same command: a Docker test needs no tag, no
+ * global setup and no `--test-force-exit`, because each test process of
+ * `@zukhruf/testing` is a run of its own and exits by itself (ADR 0005). Its
+ * runner owns how many files start at once (Node's default in each run, and at
+ * most os.availableParallelism() test files at once on the machine, ADR 0030)
+ * and runs the tests of a file at the same time, so `flags` takes no
+ * `--test-concurrency` and no `--test-isolation=none` (ADR 0026).
  */
 export const createNodes: CreateNodes<TestOptions> = [
   '{package.json,**/package.json,project.json,**/project.json,**/*.test.{ts,mts,cts,js,mjs},**/{vite,vitest}.config.{js,ts,mjs,mts,cjs,cts}}',
@@ -204,11 +202,6 @@ export const createNodes: CreateNodes<TestOptions> = [
         ) {
           return {};
         }
-        const docker = tags(
-          context.workspaceRoot,
-          root,
-          new Set(configFiles),
-        ).includes('test:docker');
         const projectRoot = join(context.workspaceRoot, root);
         // Outside every project, so the state is no input of a test target
         // and no file of a commit (ADR 0027).
@@ -221,15 +214,7 @@ export const createNodes: CreateNodes<TestOptions> = [
         const command = [
           `${node} "${relative(projectRoot, run)}" --test --no-warnings --failed-first="${relative(projectRoot, failedFirst)}"`,
           `--test-timeout=${timeout}`,
-          ...new Set([
-            ...flags,
-            ...(docker
-              ? [
-                  `--test-global-setup=${globalSetup(context.workspaceRoot, root)}`,
-                  '--test-force-exit',
-                ]
-              : []),
-          ]),
+          ...new Set(flags),
           '--test-reporter=spec --test-reporter-destination=stdout',
           '--test-reporter=junit --test-reporter-destination=test-results.xml',
           ...selection(tests),
@@ -298,63 +283,4 @@ async function hasViteTest(workspaceRoot: string, file: string | undefined) {
     'build',
   );
   return 'test' in config && Boolean(config.test);
-}
-
-function tags(
-  workspaceRoot: string,
-  root: string,
-  configFiles: Set<string>,
-): string[] {
-  const projectJson = join(root, 'project.json');
-  const packageJson = join(root, 'package.json');
-  return [
-    ...(configFiles.has(projectJson)
-      ? (readJsonFile<{ tags?: string[] }>(join(workspaceRoot, projectJson))
-          .tags ?? [])
-      : []),
-    ...(configFiles.has(packageJson)
-      ? (readJsonFile<{ nx?: { tags?: string[] } }>(
-          join(workspaceRoot, packageJson),
-        ).nx?.tags ?? [])
-      : []),
-  ];
-}
-
-// The project's own global setup wins; else the one of `@zukhruf/testing`,
-// found from the project root and written relative to the `cwd` of the target
-// (ADR 0005). Node reads the value as a path, so a package name does not work.
-// The path comes from the exports of the package, not from a resolve: the
-// build of `@zukhruf/testing` runs before the test (`^build`), but after the
-// project graph, so a fresh checkout has no file to resolve yet.
-function globalSetup(workspaceRoot: string, root: string) {
-  const projectRoot = join(workspaceRoot, root);
-  if (existsSync(join(projectRoot, ownGlobalSetup))) {
-    return ownGlobalSetup;
-  }
-  const missing = `${root} has the tag test:docker, so it needs @zukhruf/testing/docker-global-setup (install @zukhruf/testing) or a src/testing/docker-global-setup.ts of its own`;
-  let manifest: string | undefined;
-  try {
-    manifest = findPackageJSON(
-      '@zukhruf/testing',
-      join(projectRoot, 'package.json'),
-    );
-  } catch (error) {
-    if (
-      Error.isError(error) &&
-      'code' in error &&
-      error.code === 'ERR_MODULE_NOT_FOUND'
-    ) {
-      throw new Error(missing, { cause: error });
-    }
-    throw error;
-  }
-  if (manifest === undefined) throw new Error(missing);
-  const { exports } = JSON.parse(readFileSync(manifest, 'utf8'));
-  return relative(
-    projectRoot,
-    join(
-      dirname(realpathSync(manifest)),
-      exports['./docker-global-setup'].default,
-    ),
-  );
 }

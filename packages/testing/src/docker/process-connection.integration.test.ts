@@ -124,9 +124,8 @@ async function sshEngineHost(
 }
 
 /**
- * A Node process with `environment` and no global setup, which runs `body`
- * with `Docker` and `DockerTestbed` in scope, then prints `done` and lives
- * until it is killed.
+ * A Node process with `environment`, which runs `body` with `Docker` and
+ * `DockerTestbed` in scope, then prints `done` and lives until it is killed.
  */
 async function nodeProgram(
   body: string,
@@ -147,12 +146,7 @@ async function nodeProgram(
     ],
     {
       name: 'the program',
-      env: {
-        ...environment,
-        // The run of this test process is not the program's.
-        ZUKHRUF_TESTING_RUN_ID: undefined,
-        ZUKHRUF_TESTING_RUN_DIR: undefined,
-      },
+      env: environment,
       clock: globalThis,
     },
   ).start({ stderr: 'inherit' });
@@ -179,7 +173,7 @@ async function nodeProgram(
 }
 
 test(
-  'a test process that no global setup started reaches an SSH engine over one SSH connection, however many testbeds it opens, and SqlServer.emulation() uses it too',
+  'a test process reaches an SSH engine over one SSH connection, however many testbeds it opens, and SqlServer.emulation() uses it too',
   { skip: noShell },
   async () => {
     // Arrange
@@ -205,7 +199,7 @@ test(
 );
 
 test(
-  'a test process that no global setup started runs the shells of the host directories of its testbeds over one more SSH connection',
+  'a test process runs the shells of the host directories of its testbeds over one more SSH connection',
   { skip: noShell },
   async () => {
     // Arrange
@@ -228,7 +222,7 @@ test(
 );
 
 test(
-  'a test process that no global setup started connects to an SSH engine on its own, not through the control master that another process hosts at the ControlPath of its config',
+  'a test process connects to an SSH engine on its own, not through the control master that another process hosts at the ControlPath of its config',
   { skip: noShell },
   async () => {
     // Arrange: a socket path must fit sun_path, 104 bytes on macOS.

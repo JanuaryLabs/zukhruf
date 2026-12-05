@@ -26,10 +26,10 @@ import {
   LEASE_LABEL,
   sweepLeaseName,
 } from './engine-lease.ts';
-import { DockerHost, addressOf, hostAddress } from './host.ts';
-import { publishedPorts } from './published-ports.ts';
+import { DockerHost, SSH_FLAGS, engineHost } from './host.ts';
+import { engineEndpoints, publishedPorts } from './published-ports.ts';
 import { REAPER_DEFAULTS, ReaperHold, SERVER_LABEL } from './reaper.ts';
-import { TEST_RUN_LABEL, readRunId, servedConnection } from './run-records.ts';
+import { TEST_RUN_LABEL, runId } from './run-records.ts';
 import {
   DedicatedServer,
   type ServiceContainer,
@@ -51,7 +51,7 @@ export interface ServiceOptions extends CancelOptions {
 }
 
 export interface DockerTestbedOptions {
-  /** The environment of this process, such as `process.env`: it selects the engine and the run. */
+  /** The environment of this process, such as `process.env`: it selects the engine. */
   environment: Environment;
 }
 
@@ -74,17 +74,26 @@ interface Engine {
  * settings of `environment`. On an SSH engine, the client's SSH connection is
  * the process's own: ControlPath none, so it never joins a control master
  * that another process hosts, whose busy event loop would relay each of its
- * channels (ADR 0050).
+ * channels (ADR 0050); and it takes SSH_FLAGS, so no call waits forever on
+ * an engine host that stops answering. The host and port where the SSH
+ * connections of this process connect are recorded before the client
+ * connects, so the msw guard passes them, as it passes the socket of an
+ * engine on this machine (msw ADR 0029).
  */
 async function connect(
   environment: Environment,
   selected: DockerContext | undefined,
 ): Promise<Engine> {
+  const reach =
+    selected === undefined
+      ? undefined
+      : await engineHost(selected.host, environment);
+  if (reach?.ssh !== undefined) engineEndpoints.add(reach.ssh);
   const client = await Docker.connect({
     clock: globalThis,
     environment,
     ...(selected !== undefined && { context: selected.name }),
-    sshFlags: ['-o', 'ControlPath=none'],
+    sshFlags: ['-o', 'ControlPath=none', ...SSH_FLAGS],
   }).catch((error: unknown) => {
     if (error instanceof ConnectionFailedError)
       throw new Error('Docker is required for container-backed tests', {
@@ -93,20 +102,10 @@ async function connect(
     throw error;
   });
   try {
-    // In a run on an SSH engine, the engine host is the one that the run's
-    // connection reached, so its address comes from the HostName that the
-    // run resolved, never from a second ssh -G with this environment.
-    const served = await servedConnection(client.host);
-    if (served === undefined)
-      return {
-        client,
-        host: new DockerHost(client.host, { environment }),
-        address: await hostAddress(client.host, environment),
-      };
     return {
       client,
-      host: new DockerHost(served.endpoint, { master: served.master }),
-      address: await addressOf(served.hostname),
+      host: new DockerHost(client.host, { environment }),
+      address: (reach ?? (await engineHost(client.host, environment))).address,
     };
   } catch (error) {
     await client[Symbol.asyncDispose]();
@@ -183,8 +182,6 @@ function canonical(value: unknown, key?: string): unknown {
  */
 export class DockerTestbed {
   readonly #environment: Environment;
-  /** The id of the run of this process (readRunId). */
-  readonly #run: string;
   readonly #engine = pMemoize(async (): Promise<Engine> => {
     const contexts = await Docker.contexts({ environment: this.#environment });
     return processEngine(
@@ -195,7 +192,6 @@ export class DockerTestbed {
 
   constructor({ environment }: DockerTestbedOptions) {
     this.#environment = environment;
-    this.#run = readRunId(environment);
   }
 
   /**
@@ -222,7 +218,7 @@ export class DockerTestbed {
   async directory(): Promise<DockerDirectory> {
     const engine = await this.#engine();
     await this.#reaper(engine);
-    return DockerDirectory.create(engine.host, this.#run);
+    return DockerDirectory.create(engine.host, runId);
   }
 
   /** Creates a named volume. The reaper of its run removes it if this process dies first. */
@@ -524,7 +520,7 @@ export class DockerTestbed {
    * this wait for it.
    */
   async #reaper(engine: Engine, signal?: AbortSignal): Promise<void> {
-    const key = `${engine.client.host} ${this.#run}`;
+    const key = `${engine.client.host} ${runId}`;
     const taken = reapers.get(key);
     if (taken !== undefined) {
       await untilAborted(
@@ -536,7 +532,7 @@ export class DockerTestbed {
     const taking = ReaperHold.take(
       engine.client,
       engine.host.endpoint,
-      this.#run,
+      runId,
       REAPER_DEFAULTS,
       globalThis,
     );
@@ -624,7 +620,7 @@ export class DockerTestbed {
 
   /** The run's labels. */
   #defaults(): Defaults {
-    return { Labels: { [TEST_RUN_LABEL]: this.#run } };
+    return { Labels: { [TEST_RUN_LABEL]: runId } };
   }
 
   /** The body of a container this process owns: the run's labels win. */

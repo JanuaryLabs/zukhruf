@@ -1,5 +1,7 @@
 # The run's SSH connection has at most a fixed number of channel opens in flight, and a permit ends with its open
 
+Superseded on 2026-12-06 (#7229 step c): the bound moved into `share()` of `@zukhruf/ssh` ([ssh ADR 0015](../../../ssh/docs/adr/0015-a-shared-connection-has-at-most-32-channel-opens-in-flight-and-a-permit-ends-with-its-open.md), step a, dce5bc24), where each connection that `share()` owns takes its opens through it, also the connection of a test process's Docker client, which joins no control master (ADR 0050). The run's SSH connection that held it here is gone with the global setup. The number, 32, and its reason, the one ssh-monitor of Tailscale SSH per connection, are the same.
+
 Superseded in part on 2026-12-05 (#7229) for the forwards. No test process opens a forward any more: it reaches a published port directly at the address of the engine host, and the bound counts the channels at the run's `docker.sock` only ([ADR 0049](./0049-on-an-ssh-engine-a-test-reaches-a-published-port-directly-at-the-address-of-the-engine-host-not-through-an-ssh-channel.md)).
 
 Status: Accepted 2026-12-02 (backlog #6938).

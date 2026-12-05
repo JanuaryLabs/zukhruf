@@ -121,6 +121,7 @@ const storeOn = (
   });
 
 export const partitionable: Partitionable = {
+  unavailable: false,
   heartbeatInterval: 200,
   get lostAfter() {
     return 2 * this.heartbeatInterval;

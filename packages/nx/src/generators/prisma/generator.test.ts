@@ -110,7 +110,7 @@ test('the manifest exports the client and the test helper, and writes no Prisma 
     '@types/pg',
     'prisma',
   ]);
-  assert.deepEqual(manifest.nx.tags, ['test:docker']);
+  assert.deepEqual(Object.keys(manifest.nx), ['targets']);
   assert.deepEqual(Object.keys(manifest.nx.targets), ['up', 'down']);
 });
 
@@ -319,7 +319,7 @@ test('a backend connects to the database before it serves and disconnects on SIG
     readJson(tree, 'packages/db/package.json').dependencies,
   );
   assert.equal(manifest.nx.projectType, 'application');
-  assert.deepEqual(manifest.nx.tags, ['test:docker']);
+  assert.equal(manifest.nx.tags, undefined);
   const testFile =
     tree.read('apps/backend/src/database.test.ts', 'utf-8') ?? '';
   assert.match(testFile, /import \{ createPrisma \} from '@acme\/db';/);

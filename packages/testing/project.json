@@ -3,7 +3,7 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "packages/testing/src",
   "projectType": "library",
-  "tags": ["layer:island", "std:tool", "test:docker"],
+  "tags": ["layer:island", "std:tool"],
   "targets": {
     "build": {
       "command": "tsc --build tsconfig.lib.json && node --eval \"require('node:fs').copyFileSync('src/databases/sqlserver-full-text-search.Dockerfile', 'dist/databases/sqlserver-full-text-search.Dockerfile')\"",

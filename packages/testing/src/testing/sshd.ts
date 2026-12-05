@@ -15,8 +15,6 @@ export interface Sshd extends AsyncDisposable {
   readonly hostPublicKey: string;
   /** The temporary directory that holds the keys and the config. */
   readonly directory: string;
-  /** The file where the sshd of each connection appends its log (`sshd -E`), such as `Received disconnect from …` or `Connection reset by …`. */
-  readonly log: string;
   /** Sends the signal to the `sshd -i` of each open connection. */
   kill(signal: NodeJS.Signals): void;
   /** Resolves when the `sshd -i` of each connection so far has exited. It is the privsep monitor, which exits only after it reaps the child that served the connection (mm_request_receive and mm_reap in OpenSSH's monitor_wrap.c), so no sshd process of the connection is left. */
@@ -67,8 +65,7 @@ export async function startSshd(
     await testConfig(config);
     const hostPublicKey = (await readFile(`${hostKey}.pub`, 'utf8')).trim();
 
-    const log = join(directory.path, 'sshd.log');
-    const inetd = new Command('sshd', ['-i', '-f', config, '-E', log], {
+    const inetd = new Command('sshd', ['-i', '-f', config], {
       env: process.env,
       clock: globalThis,
     });
@@ -97,7 +94,6 @@ export async function startSshd(
       userKey,
       hostPublicKey,
       directory: directory.path,
-      log,
       kill(signal) {
         // After the login, sshd forks the child that serves the connection
         // (privsep_postauth in OpenSSH's sshd-session.c); it holds the socket

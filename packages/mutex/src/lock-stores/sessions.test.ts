@@ -43,56 +43,60 @@ function leaseLoss<H extends Host>(
   store: Subject<H>,
   partitionable: Partitionable,
 ): void {
-  describe(`Lease loss with ${store.name}`, { todo: store.todo }, () => {
-    test('a held key is still held while the server stops answering until just before the limit of the store, and lost at the limit, on the clock of the store', async (t) => {
-      // Arrange: the store reaches the server through a proxy, and holds a key.
-      await using fixture = await store.fixture(process.env);
-      const clock = createClock();
-      await using cut = await partitionable.partitionable(
-        fixture.location,
-        clock,
-      );
-      const mutex = new Mutex(cut.store);
-      const holding = Promise.withResolvers<AbortSignal>();
-      const run = mutex.acquire(uniqueKey(), async (lease) => {
-        // The network stops silently while the task runs.
-        cut.partition();
-        holding.resolve(lease.signal);
-        await once(lease.signal, 'abort');
-      });
-      const lost = assert.rejects(run, LeaseLostError);
-      const lease = await holding.promise;
-      // The next heartbeat waits one interval on the clock.
-      await waitFor(() => assert.equal(clock.countTimers(), 1), {
-        signal: t.signal,
-      });
+  describe(
+    `Lease loss with ${store.name}`,
+    { todo: store.todo, skip: partitionable.unavailable },
+    () => {
+      test('a held key is still held while the server stops answering until just before the limit of the store, and lost at the limit, on the clock of the store', async (t) => {
+        // Arrange: the store reaches the server through a proxy, and holds a key.
+        await using fixture = await store.fixture(process.env);
+        const clock = createClock();
+        await using cut = await partitionable.partitionable(
+          fixture.location,
+          clock,
+        );
+        const mutex = new Mutex(cut.store);
+        const holding = Promise.withResolvers<AbortSignal>();
+        const run = mutex.acquire(uniqueKey(), async (lease) => {
+          // The network stops silently while the task runs.
+          cut.partition();
+          holding.resolve(lease.signal);
+          await once(lease.signal, 'abort');
+        });
+        const lost = assert.rejects(run, LeaseLostError);
+        const lease = await holding.promise;
+        // The next heartbeat waits one interval on the clock.
+        await waitFor(() => assert.equal(clock.countTimers(), 1), {
+          signal: t.signal,
+        });
 
-      // Act: the heartbeat asks, and the partition holds the answer.
-      await clock.tickAsync(partitionable.heartbeatInterval);
-      // The time limit of the heartbeat waits on the clock.
-      await waitFor(() => assert.equal(clock.countTimers(), 1), {
-        signal: t.signal,
-      });
-      await clock.tickAsync(
-        partitionable.lostAfter - partitionable.heartbeatInterval - 1,
-      );
-      const heldBeforeTheLimit = !lease.aborted;
-      await clock.tickAsync(1);
+        // Act: the heartbeat asks, and the partition holds the answer.
+        await clock.tickAsync(partitionable.heartbeatInterval);
+        // The time limit of the heartbeat waits on the clock.
+        await waitFor(() => assert.equal(clock.countTimers(), 1), {
+          signal: t.signal,
+        });
+        await clock.tickAsync(
+          partitionable.lostAfter - partitionable.heartbeatInterval - 1,
+        );
+        const heldBeforeTheLimit = !lease.aborted;
+        await clock.tickAsync(1);
 
-      // Assert
-      assert.equal(
-        heldBeforeTheLimit,
-        true,
-        'The heartbeat must wait for its answer until the limit',
-      );
-      assert.equal(
-        lease.aborted,
-        true,
-        'The holder must learn that its lease may be gone',
-      );
-      await lost;
-    });
-  });
+        // Assert
+        assert.equal(
+          heldBeforeTheLimit,
+          true,
+          'The heartbeat must wait for its answer until the limit',
+        );
+        assert.equal(
+          lease.aborted,
+          true,
+          'The holder must learn that its lease may be gone',
+        );
+        await lost;
+      });
+    },
+  );
 }
 
 /** A store whose locks live on a session of a server. */

@@ -53,12 +53,8 @@ The file where the test target keeps, for one project, the tests that passed in 
 _Avoid_: Rerun state (Node's word for the file of its own `--test-rerun-failures`), cache (a cache gives a result without a run)
 
 **Docker test**:
-A test that starts containers through `@zukhruf/testing`. Its project has the tag `test:docker`. Its test target also gets the global setup and `--test-force-exit`, and it is cached like each other test target, with the Docker engine in its key.
+A test that starts containers through `@zukhruf/testing`. Its project gets the same test target as each other project, with no tag, no global setup and no `--test-force-exit`, cached with the Docker engine in its key.
 _Avoid_: Integration test (not all integration tests use Docker), container test
-
-**Global setup**:
-The module that `node --test` runs one time before the test processes, and whose teardown runs after them. For a Docker test it is `@zukhruf/testing/docker-global-setup`, or the project's own `src/testing/docker-global-setup.ts`. Its value is a path, not a package name.
-_Avoid_: Setup file, bootstrap, shim
 
 **Lint target**:
 The target `lint` that `@nx/eslint/plugin` gives. Its name is the `targetName` of the `@nx/eslint/plugin` entry, and `lint` when the entry has none. It runs `eslint .` in the project root, and Nx caches it. The `lint` area does not make it and does not change its command. It adds only inputs.

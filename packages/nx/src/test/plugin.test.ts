@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, realpath, symlink } from 'node:fs/promises';
+import { mkdir, readFile, readdir, symlink } from 'node:fs/promises';
 import { dirname, extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
@@ -472,34 +472,27 @@ test('the workspace root and a folder outside the workspaces get no test target'
   assert.equal(listed.stdout.trim(), 'a');
 });
 
-test('the timeout and flags options change the command, and a Docker flag in flags comes once', async (t) => {
+test('the timeout and flags options change the command', async (t) => {
   await using probe = await workspace(
     t.signal,
     {
       'packages/a/package.json': packageJson('a'),
       'packages/a/src/x.test.ts': passing('x'),
-      'packages/d/package.json': packageJson('d', ['test:docker']),
-      'packages/d/src/testing/docker-global-setup.ts':
-        'export const globalSetup = () => {};\n',
-      'packages/d/src/x.test.ts': passing('x'),
     },
     {
       plugin: pluginEntry,
       options: {
         timeout: 10_000,
-        flags: ['--test-force-exit', '--experimental-test-module-mocks'],
+        flags: ['--experimental-test-module-mocks'],
       },
     },
   );
 
-  const shown = await Promise.all(['a', 'd'].map(probe.targets));
+  const targets = await probe.targets('a');
 
-  assert.deepEqual(
-    shown.map((targets) => targets['test']?.options.command),
-    [
-      `${runner(probe.path, 'packages/a')} --test-timeout=10000 --test-force-exit --experimental-test-module-mocks ${reporters} --selection="src/**/*.test.ts" {args}`,
-      `${runner(probe.path, 'packages/d')} --test-timeout=10000 --test-force-exit --experimental-test-module-mocks --test-global-setup=src/testing/docker-global-setup.ts ${reporters} --selection="src/**/*.test.ts" {args}`,
-    ],
+  assert.equal(
+    targets['test']?.options.command,
+    `${runner(probe.path, 'packages/a')} --test-timeout=10000 --experimental-test-module-mocks ${reporters} --selection="src/**/*.test.ts" {args}`,
   );
 });
 
@@ -532,9 +525,10 @@ void test.each(
     }),
 );
 
-test('a test:docker project gets its own global setup, else the one of @zukhruf/testing, with force-exit, and the same cached and keyed target as any other project', async (t) => {
-  const testing = join(zukhrufModules, '@zukhruf/testing');
+test('a project with the tag test:docker, a src/testing/docker-global-setup.ts or @zukhruf/testing gets the same cached and keyed command as any other project, with no global setup and no --test-force-exit', async (t) => {
   await using probe = await workspace(t.signal, {
+    'packages/plain/package.json': packageJson('plain'),
+    'packages/plain/src/x.test.ts': passing('x'),
     'packages/own/package.json': packageJson('own', ['test:docker']),
     'packages/own/src/testing/docker-global-setup.ts':
       'export const globalSetup = () => {};\n',
@@ -544,13 +538,14 @@ test('a test:docker project gets its own global setup, else the one of @zukhruf/
     'packages/shared/src/x.test.ts': passing('x'),
   });
   await mkdir(join(probe.path, 'node_modules/@zukhruf'));
-  await symlink(testing, join(probe.path, 'node_modules/@zukhruf/testing'));
-  const packageSetup = relative(
-    join(probe.path, 'packages/shared'),
-    await realpath(join(testing, 'dist/scripts/docker-global-setup.js')),
+  await symlink(
+    join(zukhrufModules, '@zukhruf/testing'),
+    join(probe.path, 'node_modules/@zukhruf/testing'),
   );
 
-  const shown = await Promise.all(['own', 'shared'].map(probe.targets));
+  const shown = await Promise.all(
+    ['plain', 'own', 'shared'].map(probe.targets),
+  );
 
   assert.deepEqual(
     shown.map((targets) => [
@@ -558,60 +553,26 @@ test('a test:docker project gets its own global setup, else the one of @zukhruf/
       targets['test']?.cache,
       targets['test']?.inputs,
     ]),
-    [
-      [
-        `${runner(probe.path, 'packages/own')} --test-timeout=300000 --test-global-setup=src/testing/docker-global-setup.ts --test-force-exit ${reporters} --selection="src/**/*.test.ts" {args}`,
-        true,
-        testInputs,
-      ],
-      [
-        `${runner(probe.path, 'packages/shared')} --test-timeout=300000 --test-global-setup=${packageSetup} --test-force-exit ${reporters} --selection="src/**/*.test.ts" {args}`,
-        true,
-        testInputs,
-      ],
-    ],
+    ['plain', 'own', 'shared'].map((name) => [
+      `${runner(probe.path, `packages/${name}`)} --test-timeout=300000 ${reporters} --selection="src/**/*.test.ts" {args}`,
+      true,
+      testInputs,
+    ]),
   );
 });
 
-test('a test:docker project gets the global setup of @zukhruf/testing before that package is built', async (t) => {
-  // Arrange: a fresh checkout, where @zukhruf/testing has its exports but no dist yet.
-  const { exports } = JSON.parse(
-    await readFile(
-      join(zukhrufModules, '@zukhruf/testing/package.json'),
-      'utf8',
-    ),
-  );
-  await using probe = await workspace(t.signal, {
-    'packages/shared/project.json':
-      '{ "name": "shared", "tags": ["test:docker"] }\n',
-    'packages/shared/src/x.test.ts': passing('x'),
-    'node_modules/@zukhruf/testing/package.json': JSON.stringify({
-      name: '@zukhruf/testing',
-      type: 'module',
-      exports,
-    }),
-  });
-
-  // Act
-  const targets = await probe.targets('shared');
-
-  // Assert: the path the run will find once the build of @zukhruf/testing ran.
-  assert.equal(
-    targets['test']?.options.command,
-    `${runner(probe.path, 'packages/shared')} --test-timeout=300000 --test-global-setup=../../node_modules/@zukhruf/testing/dist/scripts/docker-global-setup.js --test-force-exit ${reporters} --selection="src/**/*.test.ts" {args}`,
-  );
-});
-
-test('a test:docker project fails the graph when @zukhruf/testing does not resolve', async (t) => {
+test('a project with the tag test:docker in a workspace with no @zukhruf/testing gets the same command, and the graph builds', async (t) => {
   await using probe = await workspace(t.signal, {
     'packages/a/package.json': packageJson('a', ['test:docker']),
     'packages/a/src/x.test.ts': passing('x'),
   });
 
-  const shown = await probe.nx('show', 'project', 'a', '--json');
+  const targets = await probe.targets('a');
 
-  assert.notEqual(shown.exitCode, 0, shown.output);
-  assert.match(shown.output, /@zukhruf\/testing\/docker-global-setup/);
+  assert.equal(
+    targets['test']?.options.command,
+    `${runner(probe.path, 'packages/a')} --test-timeout=300000 ${reporters} --selection="src/**/*.test.ts" {args}`,
+  );
 });
 
 test('a run narrows with --args, selects by name with a CLI flag, and writes the junit report', async (t) => {
@@ -864,18 +825,4 @@ test('a failing test fails the run', async (t) => {
 
   assert.notEqual(run.exitCode, 0, run.output);
   assert.match(report, /<failure/);
-});
-
-test('a test:docker run loads its own global setup from the project root', async (t) => {
-  await using probe = await workspace(t.signal, {
-    'packages/d/package.json': packageJson('d', ['test:docker']),
-    'packages/d/src/testing/docker-global-setup.ts':
-      "import { writeFileSync } from 'node:fs';\nexport const globalSetup = () => writeFileSync('setup-ran', 'yes');\n",
-    'packages/d/src/x.test.ts': passing('x'),
-  });
-
-  const run = await probe.nx('run', 'd:test');
-
-  assert.equal(run.exitCode, 0, run.output);
-  assert.equal(await probe.read('packages/d/setup-ran'), 'yes');
 });

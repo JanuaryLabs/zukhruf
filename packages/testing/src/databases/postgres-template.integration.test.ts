@@ -9,7 +9,7 @@ import { Command } from '@zukhruf/process';
 
 import { waitFor } from '../async/wait-for.ts';
 import { DockerTestbed } from '../docker/index.ts';
-import { TEST_RUN_LABEL, readRunId } from '../docker/run-records.ts';
+import { TEST_RUN_LABEL, runId } from '../docker/run-records.ts';
 import { VERIFICATION, removeScope } from '../testing/verification-scope.ts';
 import { DATABASE_LABEL, DATABASE_SERVER_LABEL } from './database-record.ts';
 import {
@@ -521,7 +521,7 @@ test('another key runs another build, and the same key on a new Postgres instanc
 
 test('a clone has a database record of the run, which the reaper reads after a crash, and neither its build nor its first clone leaves a record', async () => {
   // Arrange: on a server of its own, the records of the run there are this test's.
-  const run = readRunId(process.env);
+  const run = runId;
   const records = async (server: string) =>
     (
       await (

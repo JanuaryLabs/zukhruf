@@ -127,10 +127,8 @@ describe('composition', () => {
     assert.ok(ruleIds(findings).includes('zukhruf/no-test-lifecycle-hooks'));
   });
 
-  test('the Docker global setup in src/testing may write process.env, and another test helper may not', async () => {
-    // Arrange: the global setup that the test target of @zukhruf/nx passes to
-    // --test-global-setup runs before any test process, and hands each one its
-    // connection through process.env.
+  test('no test helper in src/testing may write process.env, also one named as the Docker global setup that @zukhruf/nx no longer passes to --test-global-setup', async () => {
+    // Arrange: a helper that hands a value to the test processes through process.env.
     const setup =
       "export async function globalSetup() {\n  process.env['DATABASE_URL'] = 'postgres://localhost';\n}\n";
     await using workspace = await fixtureWorkspace({
@@ -150,10 +148,10 @@ describe('composition', () => {
     const envWrites = findings.filter(
       ({ ruleId }) => ruleId === 'zukhruf/no-process-env-write',
     );
-    assert.deepEqual(
-      envWrites.map(({ file }) => file),
-      [workspace.path('src/testing/database.ts')],
-    );
+    assert.deepEqual(envWrites.map(({ file }) => file).toSorted(), [
+      workspace.path('src/testing/database.ts'),
+      workspace.path('src/testing/docker-global-setup.ts'),
+    ]);
   });
 
   test('a config that skips test files also skips a test helper in src/testing', async () => {

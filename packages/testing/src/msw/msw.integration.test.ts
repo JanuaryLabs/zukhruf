@@ -16,7 +16,7 @@ import { Command, ExitError } from '@zukhruf/process';
 
 import { Postgres } from '../databases/postgres.ts';
 import { DockerTestbed, forLogMessage } from '../docker/index.ts';
-import { engineAddress } from '../testing/current-engine.ts';
+import { engine, engineAddress } from '../testing/current-engine.ts';
 import { Msw } from './msw.ts';
 
 const bypassRejected = (error: unknown) =>
@@ -854,6 +854,31 @@ test(
     });
   `,
       90,
+    );
+  },
+);
+
+const noSshEngine = engine.startsWith('ssh://')
+  ? false
+  : `the engine ${engine} is not an SSH engine, so its client opens no SSH connection to its host`;
+
+test(
+  'while an interception is open, the first testbed of a process connects to its SSH engine and starts a Postgres that answers a query, and the disposal of the interception names no connection',
+  { skip: noSshEngine },
+  async () => {
+    await inChild(
+      `
+    const { Postgres } = await import(${JSON.stringify(import.meta.resolve('../databases/postgres.ts'))});
+    const interception = new Msw().intercept();
+
+    const database = await new Postgres({ environment: process.env }).start();
+    const { rows } = await database.pool().query('SELECT 1 AS one');
+    await database[Symbol.asyncDispose]();
+
+    assert.deepEqual(rows, [{ one: 1 }]);
+    await interception.cleanup();
+  `,
+      120,
     );
   },
 );
