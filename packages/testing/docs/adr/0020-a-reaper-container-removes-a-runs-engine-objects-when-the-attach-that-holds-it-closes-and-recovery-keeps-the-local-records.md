@@ -168,3 +168,7 @@ None of the leaders proves its own timeout with a fake clock. Each gives a real 
 - `CONTEXT.md` gets the term **Reaper**, and loses **Creating record** when the re-check passes replace it. "Ryuk session" stays an Avoid term.
 - The README section "A killed run" changes: the 240 s and the 250 s go, and the reaper's own defaults come in.
 - The tests of the reaper run with short values. The two tests of #4205 (251 s and 244 s) go away.
+
+## Amendment, 2026-12-06 (backlog #7344)
+
+Item 7: a hold that gets no known answer from the reaper inspects it. A reaper that is gone, or whose state is not `running`, has ended, and the hold takes the run's reaper again. Moby refuses an exec start into a container whose init died in one of three ways (measured on devbox, Moby 29.9.3): 404 "No such exec instance", 409, or in-band, as the text `FailedPrecondition: … init process is not running` in the exec's stdout with exit code 128. The in-band form has no class or status, so before this the hold read it as an unknown answer and failed. A reaper that still runs after such an answer keeps the error.

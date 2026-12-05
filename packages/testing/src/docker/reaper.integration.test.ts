@@ -585,6 +585,88 @@ interface SecondEngine extends AsyncDisposable {
 const shortSocket = () => `/tmp/zt-${randomUUID().slice(0, 8)}.sock`;
 
 /**
+ * A relay at a socket path of its own to the engine at the unix socket
+ * `engine`, behind an EngineProxy, which sends each request on a connection
+ * of its own. It answers the first exec start as Moby answers the start of an
+ * exec whose container's process ended after the exec's create: `refuse` runs
+ * and gives that container's id, then the relay sends the upgrade, the
+ * engine's refusal as a frame of standard output, and the end of the
+ * connection. Moby writes the refusal into the hijacked output
+ * (`postContainerExecStart`); measured on Moby 29.9.3, which leaves that exec
+ * with exit code 128 and no process (#7344).
+ */
+async function refusingRelay(
+  engine: string,
+  refuse: () => Promise<string>,
+): Promise<{ path: string; refused: () => number } & AsyncDisposable> {
+  const path = shortSocket();
+  let refused = 0;
+  const sockets = new Set<Socket>();
+  const track = (socket: Socket) => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  };
+  const answer = (client: Socket, id: string) => {
+    const text = Buffer.from(
+      `FailedPrecondition: container ${id} init process is not running: failed precondition\r\n`,
+    );
+    const frame = Buffer.alloc(8);
+    frame[0] = 1;
+    frame.writeUInt32BE(text.byteLength, 4);
+    client.end(
+      Buffer.concat([
+        Buffer.from(
+          'HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n',
+        ),
+        frame,
+        text,
+      ]),
+    );
+  };
+  const relay = createServer((client) => {
+    track(client);
+    client.on('error', () => client.destroy());
+    let head = Buffer.alloc(0);
+    const read = (chunk: Buffer) => {
+      head = Buffer.concat([head, chunk]);
+      if (!head.includes('\r\n\r\n')) return;
+      client.off('data', read);
+      client.pause();
+      const line = head.subarray(0, head.indexOf('\r\n')).toString();
+      if (refused === 0 && /^POST \/v[\d.]+\/exec\/[^/]+\/start /.test(line)) {
+        refused += 1;
+        refuse().then(
+          (id) => answer(client, id),
+          (error: unknown) =>
+            client.destroy(Error.isError(error) ? error : undefined),
+        );
+        return;
+      }
+      const upstream = connect(engine);
+      track(upstream);
+      upstream.write(head);
+      client.on('error', () => upstream.destroy());
+      upstream.on('error', () => client.destroy());
+      client.pipe(upstream).pipe(client);
+    };
+    client.on('data', read);
+  });
+  relay.listen(path);
+  await once(relay, 'listening');
+  return {
+    path,
+    refused: () => refused,
+    [Symbol.asyncDispose]: async () => {
+      const closed = new Promise<void>((resolve) =>
+        relay.close(() => resolve()),
+      );
+      for (const socket of sockets) socket.destroy();
+      await closed;
+    },
+  };
+}
+
+/**
  * The TLS options of a client of a docker:dind engine: the client
  * certificate that its entrypoint writes to /certs/client before it starts
  * dockerd, read through the Engine API, and `docker`, a name of the server
@@ -1255,6 +1337,58 @@ exec sleep 3600`,
       assert.equal(await exists(ids[0]!), false),
     );
   });
+
+  // The engine ends a reaper with its removal at the reaper's own end, and
+  // with a stop that its restart policy does not follow.
+  void test.each(
+    [
+      {
+        how: 'was removed',
+        end: (reaper: Container) => reaper.remove({ force: true }),
+      },
+      { how: 'stopped', end: (reaper: Container) => reaper.stop({ t: 0 }) },
+    ],
+    ({ how, end }) =>
+      test(
+        `a hold whose exec the engine refuses to start, because the reaper ${how} after the exec create, holds a new reaper of the run`,
+        {
+          skip: docker.host.startsWith('unix://')
+            ? false
+            : `the relay forwards to a unix:// engine only, not ${docker.host}`,
+        },
+        async () => {
+          const run = randomUUID();
+          await using cleanup = new AsyncDisposableStack();
+          cleanup.defer(() => removeRun(run));
+          let ended: string | undefined;
+          await using relay = await refusingRelay(
+            docker.host.slice('unix://'.length),
+            async () => {
+              [ended] = await reapers(run);
+              assert.ok(ended);
+              const reaper = await docker.containers.find(ended);
+              assert.ok(reaper);
+              await end(reaper);
+              return ended;
+            },
+          );
+          await using proxy = await EngineProxy.start(`unix://${relay.path}`);
+          await using client = await Docker.connect({
+            clock: globalThis,
+            environment: { DOCKER_HOST: proxy.host },
+          });
+
+          await ReaperHold.take(client, engine, run, quick, globalThis);
+
+          assert.equal(relay.refused(), 1);
+          assert.ok(ended);
+          assert.equal(await exists(ended), false);
+          const [next] = await reapers(run);
+          assert.ok(next !== undefined && next !== ended, 'a new reaper');
+          assert.equal((await holdersOf(next)).length, 1);
+        },
+      ),
+  );
 
   test('a hold on a reaper that is closing waits until the engine removed it, and holds the next reaper of the run', async (t) => {
     const run = randomUUID();
