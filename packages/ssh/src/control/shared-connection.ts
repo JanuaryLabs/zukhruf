@@ -5,7 +5,7 @@ import { link, unlink } from 'node:fs/promises';
 import { type Server, type Socket, createServer } from 'node:net';
 import type { Duplex } from 'node:stream';
 
-import { type Clock, timeout } from '@zukhruf/async';
+import { type Clock, SemaphoreSlim, timeout } from '@zukhruf/async';
 
 import { type Client, openClientSession } from '../client.ts';
 import { isErrno } from '../errno.ts';
@@ -179,16 +179,40 @@ async function holdMaster(
   return hold;
 }
 
+/**
+ * The channel opens that one shared connection has in flight at once (ADR
+ * 0015). Tailscale SSH 1.104.5 hands each forward open of a connection to
+ * its one ssh-monitor, whose RPC writes fail after 30 s; on devbox, 600 opens
+ * at once broke the connection, and with at most 32 in flight 800 opened in
+ * 6 to 14 s (testing ADR 0043). A permit ends with its open, not with the
+ * channel, so channels that stay open never starve a new open.
+ */
+const OPENS_IN_FLIGHT = 32;
+
+/**
+ * The dial of `client`, with at most OPENS_IN_FLIGHT opens in flight; the
+ * others wait in line, first come, first served. A session opens at once.
+ */
+function boundedDial(client: Client): ChannelOpener['dial'] {
+  const opens = new SemaphoreSlim(OPENS_IN_FLIGHT);
+  return async (network, address) => {
+    using _open = await opens.acquire({ signal: undefined });
+    return await client.dial(network, address);
+  };
+}
+
 /** A connection of this process alone: no master, or another took the socket. */
 class PlainConnection implements SharedConnection {
   readonly #client: Client;
+  readonly #dial: ChannelOpener['dial'];
 
   constructor(client: Client) {
     this.#client = client;
+    this.#dial = boundedDial(client);
   }
 
   dial(network: 'tcp' | 'unix', address: string): Promise<Duplex> {
-    return this.#client.dial(network, address);
+    return this.#dial(network, address);
   }
 
   newSession(): Session {
@@ -224,12 +248,15 @@ interface MasterState {
  * the process alive, as each mux client keeps OpenSSH's master
  * (channel_still_open counts SSH_CHANNEL_MUX_CLIENT); the listener does not,
  * nor does a connection from this process, whose client end decides
- * (#6971). After close() it serves until its last connection ends, then
- * removes the socket and closes the connection.
+ * (#6971). The dials of this process and of the processes that it serves
+ * share one bound of opens in flight (ADR 0015). After close() it serves
+ * until its last connection ends, then removes the socket and closes the
+ * connection.
  */
 class MasterConnection implements SharedConnection {
   readonly #socket: string;
   readonly #client: Client;
+  readonly #dial: ChannelOpener['dial'];
   readonly #server: Server;
   readonly #served = new Set<Socket>();
   #state: MasterState = this.#serving();
@@ -237,6 +264,7 @@ class MasterConnection implements SharedConnection {
   private constructor(socket: string, client: Client, server: Server) {
     this.#socket = socket;
     this.#client = client;
+    this.#dial = boundedDial(client);
     this.#server = server;
   }
 
@@ -279,7 +307,7 @@ class MasterConnection implements SharedConnection {
   }
 
   dial(network: 'tcp' | 'unix', address: string): Promise<Duplex> {
-    return this.#client.dial(network, address);
+    return this.#dial(network, address);
   }
 
   newSession(): Session {
@@ -313,7 +341,7 @@ class MasterConnection implements SharedConnection {
       this.#served.delete(connection);
       this.#state.served();
     });
-    serveConnection(this.#client, connection);
+    serveConnection(this, connection);
   }
 
   /** This process uses the connection, and serves the others. */
@@ -373,7 +401,7 @@ const released: Holding = { apply: (role) => role.unref() };
 
 function alone(client: Client): Role {
   return {
-    dial: (network, address) => client.dial(network, address),
+    dial: boundedDial(client),
     openSession: (start) => openClientSession(client, start),
     ref: () => client.ref(),
     unref: () => client.unref(),

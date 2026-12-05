@@ -90,7 +90,7 @@ A process's way to open channels through a control master, one connection to its
 _Avoid_: Mux client, shared client
 
 **Shared connection**:
-A connection that the processes of the user share by ControlMaster and ControlPath: `config.share()`. The first process becomes the control master; each later one joins it and holds a connection to its socket until `close()`, or until its master goes away, when it runs the election again. OpenSSH's `ControlMaster auto`.
+A connection that the processes of the user share by ControlMaster and ControlPath: `config.share()`. The first process becomes the control master; each later one joins it and holds a connection to its socket until `close()`, or until its master goes away, when it runs the election again. It has at most 32 channel opens in flight, for all the processes that use it (ADR 0015). OpenSSH's `ControlMaster auto`.
 _Avoid_: Pooled connection, multiplexed connection
 
 **Hold**:
