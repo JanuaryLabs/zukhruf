@@ -295,8 +295,16 @@ export class Client implements AsyncDisposable {
     connection.on('unix connection', (info, accept, reject) =>
       this.#accept(info.socketPath, '', accept, reject),
     );
-    connection.once('close', () => {
+    // ssh2 refuses each channel open with 'Not connected' once its transport
+    // stops being readable (utils.js isWritable), which its 'end' reports,
+    // and closes the channels only at the transport's 'close', a turn later.
+    // Ending here, at the 'end', tells wait() of the loss before a caller
+    // can open a channel that ssh2 refuses.
+    const lost = () =>
       this.#end(new Error('ssh: the server closed the connection'));
+    connection.once('end', lost);
+    connection.once('close', () => {
+      lost();
       this.#closed.open();
       void this.#owned?.close();
     });
