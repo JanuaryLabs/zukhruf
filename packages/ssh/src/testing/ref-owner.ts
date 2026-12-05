@@ -27,7 +27,8 @@
 // keepalive reply has come. At `unref` it unrefs its socket too.
 // --replies-after-unref keeps its IPC channel ref'd after client.unref() until
 // that many more chunks came, the replies to keepalives that went out after
-// unref(), before `unrefed`.
+// unref(), before `unrefed`. When the connection ends before the chunks came,
+// the owner fails with the cause.
 // config: OpenSshConfig#dial, with only PATH and `home` as HOME.
 // share: OpenSshConfig#share, as config: it joins the master of ControlPath
 // or becomes it; at `unref` it calls unref() of the shared connection.
@@ -90,8 +91,13 @@ async function directConfig(userKey: string): Promise<ClientConfig> {
     auth: [{ type: 'publickey', signers: async () => [key] }],
     hostKey: () => undefined,
     clock: globalThis,
+    // No count of unanswered keepalives ends the connection: a loaded sshd
+    // answers late, and only the test's own limit decides that it never will.
     ...(values.keepalive !== undefined && {
-      keepalive: { interval: Number(values.keepalive), countMax: 3 },
+      keepalive: {
+        interval: Number(values.keepalive),
+        countMax: Number.POSITIVE_INFINITY,
+      },
     }),
     ...(values['connect-timeout'] !== undefined && {
       connectTimeout: Number(values['connect-timeout']),
@@ -132,22 +138,30 @@ async function handshake(
     if (!stream.push(chunk)) socket.pause();
   });
   socket.once('end', () => stream.push(null));
+  socket.once('error', (error) => stream.destroy(error));
   const client = await Client.handshake(
     stream,
     `127.0.0.1:${port}`,
     await directConfig(userKey),
   );
-  const chunks = (count: number): Promise<void> => {
+  const chunks = async (count: number): Promise<void> => {
     const came = Promise.withResolvers<void>();
     let seen = 0;
     const onData = (): void => {
       seen += 1;
-      if (seen < count) return;
-      stream.off('data', onData);
-      came.resolve();
+      if (seen === count) came.resolve();
     };
     stream.on('data', onData);
-    return came.promise;
+    try {
+      await Promise.race([
+        came.promise,
+        client.wait().then(() => {
+          throw new Error(`the client closed before ${count} chunks came`);
+        }),
+      ]);
+    } finally {
+      stream.off('data', onData);
+    }
   };
   await chunks(3);
   return { client, socket, chunks };
