@@ -24,7 +24,7 @@ import { startSshd } from './testing/sshd.ts';
 const noSshd = process.platform === 'win32' ? 'Windows has no sshd' : false;
 
 test(
-  'a host key that the callback refuses rejects the dial with the error of the callback, and asks no signer',
+  "a host key that the callback refuses rejects the dial with Go's ssh: handshake failed: and the callback's message, whose cause is the callback's error, and asks no signer",
   { skip: noSshd },
   async () => {
     // Arrange
@@ -52,7 +52,10 @@ test(
     });
 
     // Assert
-    await assert.rejects(dial, (error) => error === refusal);
+    await assert.rejects(dial, {
+      message: 'ssh: handshake failed: not this key',
+      cause: refusal,
+    });
     assert.equal(signersAsked, false);
   },
 );

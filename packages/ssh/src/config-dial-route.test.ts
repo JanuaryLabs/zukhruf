@@ -49,7 +49,8 @@ async function dialWithoutServer(
   } catch (error) {
     if (
       Error.isError(error) &&
-      error.message === 'Connection lost before handshake'
+      error.message ===
+        'ssh: handshake failed: Connection lost before handshake'
     ) {
       return;
     }

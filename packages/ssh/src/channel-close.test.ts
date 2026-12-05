@@ -6,6 +6,7 @@ import { createClock } from '@sinonjs/fake-timers';
 import ssh2 from 'ssh2';
 
 import { Client, OpenChannelError } from './index.ts';
+import { hostKey } from './testing/host-key.ts';
 
 test('a stream of dial that is destroyed while the server still writes sends no CHANNEL_WINDOW_ADJUST after its CHANNEL_CLOSE, which a server on golang.org/x/crypto/ssh answers with the end of the connection', async () => {
   // Arrange
@@ -17,7 +18,7 @@ test('a stream of dial that is destroyed while the server still writes sends no 
   const ended = Promise.withResolvers<void>();
   const server = new ssh2.Server(
     {
-      hostKeys: [ssh2.utils.generateKeyPairSync('ed25519').private],
+      hostKeys: [hostKey()],
       debug: (line) => {
         const message = /Inbound: (CHANNEL_\w+)/.exec(line)?.[1];
         if (message === undefined) return;

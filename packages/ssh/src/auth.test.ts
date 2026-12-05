@@ -65,7 +65,7 @@ function refusalOf(dialed: Promise<Client>): Promise<unknown> {
 }
 
 test(
-  'keyboard-interactive: respond that rejects fails the dial with its error',
+  "keyboard-interactive: respond that rejects fails the dial with Go's ssh: handshake failed: and its message, whose cause is its error",
   { skip: noSsh },
   async () => {
     // Arrange
@@ -88,7 +88,9 @@ test(
     );
 
     // Assert
-    assert.equal(refused, refusal);
+    assert.ok(Error.isError(refused), String(refused));
+    assert.equal(refused.message, 'ssh: handshake failed: no code at hand');
+    assert.equal(refused.cause, refusal);
   },
 );
 
@@ -122,7 +124,7 @@ void test.each([['424242'], ['ezz', '424242', 'extra']], (answers) =>
       assert.ok(Error.isError(refused), String(refused));
       assert.equal(
         refused.message,
-        `ssh: incorrect number of answers from keyboard-interactive callback ${answers.length} (expected 2)`,
+        `ssh: handshake failed: ssh: incorrect number of answers from keyboard-interactive callback ${answers.length} (expected 2)`,
       );
       assert.deepEqual(received, []);
     },
