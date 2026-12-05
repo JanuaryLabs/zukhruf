@@ -176,7 +176,6 @@ async function descendantsOf(pid: number): Promise<number[]> {
   return descendants;
 }
 
-/** `<pid> <command>` of each of the processes that still runs. */
 /** SIGKILLs the process; one that was running at the look can end before the kill. */
 function killIfRunning(pid: number): void {
   try {
@@ -188,6 +187,7 @@ function killIfRunning(pid: number): void {
   }
 }
 
+/** `<pid> <command>` of each of the processes that still runs. */
 async function running(pids: readonly number[]): Promise<string[]> {
   if (pids.length === 0) return [];
   const listed = await new Command(
