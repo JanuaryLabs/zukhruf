@@ -155,6 +155,17 @@ export interface LogQuery {
  */
 const EXEC_EXIT_DELAY_MS = 10;
 
+/**
+ * The exit code of an exec whose process the runtime did not start for an
+ * error that Moby does not know (exitUnknown of setExitCodeFromError in
+ * daemon/errors.go), such as the stop of its container after the exec's
+ * create. postContainerExecStart has upgraded the connection by then, so it
+ * writes the error and '\r\n' into the output: the exec ends with this code
+ * and no process (measured on Moby 29.9.3, #7344). Only then does an inspect
+ * of the container tell a container that does not run from another error.
+ */
+const UNKNOWN_EXEC_START_ERROR = 128;
+
 /** The result of createOrGet(): an owned handle when this call created the resource. */
 export type Created<Key extends string, Owned, Found> =
   | ({ created: true } & Record<Key, Owned>)
@@ -538,7 +549,8 @@ export class Container {
     const tty = body.Tty ?? false;
     // The container can stop between the create and the start of the exec:
     // the start then gets 409, or 404 once the engine dropped the exec with
-    // its container (measured on Moby 29.9.3, #7344).
+    // its container, or the engine refuses it inside the output, which only
+    // the exit code tells (measured on Moby 29.9.3, #7344).
     const connection = await this.#client
       .hijack('POST', `${exec}/start`, {
         body: { Detach: false, Tty: tty },
@@ -568,7 +580,18 @@ export class Container {
               { signal },
             );
           if (!inspect.Running && inspect.ExitCode !== null) {
-            return inspect.ExitCode;
+            const refusedInOutput =
+              inspect.ExitCode === UNKNOWN_EXEC_START_ERROR &&
+              inspect.Pid === 0;
+            if (!refusedInOutput) return inspect.ExitCode;
+            const state = (await this.inspect(options)).State?.Status ?? '';
+            if (state === 'running') return inspect.ExitCode;
+            throw new ContainerNotRunningError(
+              `The engine refused the start of the exec ${Id} in its output: the exec ended with exit code ${UNKNOWN_EXEC_START_ERROR} and no process, and the container is ${state}`,
+              { status: 101, request: { method, path: `${exec}/start` } },
+              this.id,
+              state,
+            );
           }
           await delay(EXEC_EXIT_DELAY_MS, { clock: this.#clock, signal });
         }
