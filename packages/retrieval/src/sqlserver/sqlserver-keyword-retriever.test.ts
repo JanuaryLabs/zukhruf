@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { addAbortListener } from 'node:events';
 
 import type mssql from 'mssql';
 
 import { test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
-import { SqlServer } from '@zukhruf/testing/sqlserver';
+import { SqlServer, type SqlServerDatabase } from '@zukhruf/testing/sqlserver';
 
 import { FieldCollapse, InnerHits, SumScore } from '../index.ts';
 import {
@@ -39,23 +40,42 @@ const server = () =>
 // engine runs amd64 natively, as on CI.
 const emulation = await SqlServer.emulation({ environment: process.env });
 
+type Requests = <T>(run: (request: mssql.Request) => Promise<T>) => Promise<T>;
+
+/**
+ * Gives a runner of requests to a pool of the database. Each request ends on
+ * the signal, the bound of the test, and not on mssql's 15 s requestTimeout:
+ * a server under load runs a batch longer (#7321).
+ */
+async function boundedRequests(
+  database: SqlServerDatabase,
+  signal: AbortSignal,
+): Promise<Requests> {
+  const pool = await database.pool({ requestTimeout: 0 });
+  return async (run) => {
+    const request = pool.request();
+    using _cancel = addAbortListener(signal, () => request.cancel());
+    return await run(request);
+  };
+}
+
 // The passages and the keyword index as elt writes them: a full-text index
 // on the text of the passages table, whose key is the binary passage id. The
 // index has no stoplist unless the test names one, as SQLite FTS5 has none.
 async function contract(
-  pool: mssql.ConnectionPool,
+  requests: Requests,
   rows: readonly Row[],
   signal: AbortSignal,
   { schema = 'dbo', stoplist = 'OFF' } = {},
 ): Promise<void> {
-  await pool
-    .request()
-    .batch(
+  await requests((request) =>
+    request.batch(
       `CREATE TABLE [${schema}].docs_passages (id NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL CONSTRAINT pk_${schema}_docs_passages PRIMARY KEY, source NVARCHAR(400) NOT NULL, seq INT NOT NULL, start INT NOT NULL, [end] INT NOT NULL, text NVARCHAR(MAX) NOT NULL, product NVARCHAR(100))`,
-    );
-  await insert(pool, `[${schema}].docs_passages`, rows);
+    ),
+  );
+  await insert(requests, `[${schema}].docs_passages`, rows);
   await fullTextIndex(
-    pool,
+    requests,
     `[${schema}].docs_passages`,
     `pk_${schema}_docs_passages`,
     signal,
@@ -65,36 +85,39 @@ async function contract(
 
 // Each row in its own INSERT, in the order given.
 async function insert(
-  pool: mssql.ConnectionPool,
+  requests: Requests,
   table: string,
   rows: readonly Row[],
 ): Promise<void> {
   for (const row of rows) {
-    await pool
-      .request()
-      .input('id', row.id)
-      .input('source', row.source ?? `doc-${row.id}`)
-      .input('end', row.text.length)
-      .input('text', row.text)
-      .input('product', row.product ?? null)
-      .query(
-        `INSERT INTO ${table} VALUES (@id, @source, 0, 0, @end, @text, @product)`,
-      );
+    await requests((request) =>
+      request
+        .input('id', row.id)
+        .input('source', row.source ?? `doc-${row.id}`)
+        .input('end', row.text.length)
+        .input('text', row.text)
+        .input('product', row.product ?? null)
+        .query(
+          `INSERT INTO ${table} VALUES (@id, @source, 0, 0, @end, @text, @product)`,
+        ),
+    );
   }
 }
 
 async function fullTextIndex(
-  pool: mssql.ConnectionPool,
+  requests: Requests,
   table: string,
   key: string,
   signal: AbortSignal,
   stoplist = 'OFF',
 ): Promise<void> {
-  await pool.request().batch(`
+  await requests((request) =>
+    request.batch(`
     IF NOT EXISTS (SELECT 1 FROM sys.fulltext_catalogs WHERE name = N'docs_catalog') CREATE FULLTEXT CATALOG docs_catalog AS DEFAULT;
     CREATE FULLTEXT INDEX ON ${table} ([text] LANGUAGE 1033) KEY INDEX ${key} WITH STOPLIST = ${stoplist}, CHANGE_TRACKING AUTO;
-  `);
-  await populated(pool, table, signal);
+  `),
+  );
+  await populated(requests, table, signal);
 }
 
 // A full-text index fills in the background. It is ready when it has no
@@ -103,35 +126,40 @@ async function fullTextIndex(
 // of the table finds every row: before the population starts, the status
 // and the changes are 0 too.
 async function populated(
-  pool: mssql.ConnectionPool,
+  requests: Requests,
   table: string,
   signal: AbortSignal,
 ): Promise<void> {
   await waitFor(
     async () => {
-      const { recordset } = await pool
-        .request()
-        .input('table', table)
-        .query(
-          `SELECT OBJECTPROPERTYEX(OBJECT_ID(@table), 'TableFulltextPopulateStatus') AS status, OBJECTPROPERTYEX(OBJECT_ID(@table), 'TableFulltextPendingChanges') AS pending`,
-        );
+      const { recordset } = await requests((request) =>
+        request
+          .input('table', table)
+          .query(
+            `SELECT OBJECTPROPERTYEX(OBJECT_ID(@table), 'TableFulltextPopulateStatus') AS status, OBJECTPROPERTYEX(OBJECT_ID(@table), 'TableFulltextPendingChanges') AS pending`,
+          ),
+      );
       const [state] = recordset;
       assert.deepEqual([Number(state?.status), Number(state?.pending)], [0, 0]);
-      const { recordset: texts } = await pool
-        .request()
-        .query(`SELECT text FROM ${table}`);
+      const { recordset: texts } = await requests((request) =>
+        request.query(`SELECT text FROM ${table}`),
+      );
       const words = new Set(
         texts.flatMap(
           ({ text }) => String(text).match(/[\p{L}\p{N}]+/gu) ?? [],
         ),
       );
       if (words.size === 0) return;
-      const { recordset: found } = await pool
-        .request()
-        .input('condition', [...words].map((word) => `"${word}"`).join(' OR '))
-        .query(
-          `SELECT COUNT(DISTINCT [KEY]) AS visible FROM CONTAINSTABLE(${table}, [text], @condition)`,
-        );
+      const { recordset: found } = await requests((request) =>
+        request
+          .input(
+            'condition',
+            [...words].map((word) => `"${word}"`).join(' OR '),
+          )
+          .query(
+            `SELECT COUNT(DISTINCT [KEY]) AS visible FROM CONTAINSTABLE(${table}, [text], @condition)`,
+          ),
+      );
       assert.equal(Number(found[0]?.visible), texts.length);
     },
     { signal },
@@ -139,13 +167,13 @@ async function populated(
 }
 
 // The session a host writes over mssql, as the README shows.
-const session = (pool: mssql.ConnectionPool): SqlServerSession => ({
-  query: async (sql, parameters) => {
-    const request = pool.request();
-    for (const [name, value] of Object.entries(parameters))
-      request.input(name, value);
-    return (await request.query(sql)).recordset ?? [];
-  },
+const session = (requests: Requests): SqlServerSession => ({
+  query: async (sql, parameters) =>
+    await requests(async (request) => {
+      for (const [name, value] of Object.entries(parameters))
+        request.input(name, value);
+      return (await request.query(sql)).recordset ?? [];
+    }),
 });
 
 test(
@@ -157,9 +185,9 @@ test(
     // lower RANK of its words, so `b` holds each word twice to rank above
     // them (64 against 32 on SQL Server 2025 RTM-CU11).
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [
         { id: 'c', text: 'signing certificates expire' },
         { id: 'k', text: 'rotate the signing key' },
@@ -173,7 +201,7 @@ test(
       matching: new ContainsAll(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -187,11 +215,11 @@ test(
 
     // Assert
     // The value of SQL Server's own ranking for the same condition.
-    const { recordset: engine } = await pool
-      .request()
-      .query(
+    const { recordset: engine } = await requests((request) =>
+      request.query(
         `SELECT [KEY] AS id, RANK AS rank FROM CONTAINSTABLE(docs_passages, text, N'"rotate" AND "key"')`,
-      );
+      ),
+    );
     assert.deepEqual(ids(results).toSorted(), ['K', 'b', 'k']);
     assert.deepEqual(
       results.map(({ passage, score }) => [passage.id, score]),
@@ -231,19 +259,21 @@ test(
     // a full-text index needs. `B` sorts after `a` in the collation of the
     // passages.
     await using database = await server().database();
-    const pool = await database.pool();
-    await pool.request().batch(`
+    const requests = await boundedRequests(database, t.signal);
+    await requests((request) =>
+      request.batch(`
     CREATE TABLE docs_passages (id NVARCHAR(450) NOT NULL, source NVARCHAR(400) NOT NULL, seq INT NOT NULL, start INT NOT NULL, [end] INT NOT NULL, text NVARCHAR(MAX) NOT NULL);
     CREATE TABLE docs_index (id NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL CONSTRAINT pk_docs_index PRIMARY KEY, text NVARCHAR(MAX) NOT NULL);
     INSERT INTO docs_passages VALUES (N'a', N'doc-a', 0, 0, 14, N'rotate the key'), (N'A', N'doc-A', 0, 0, 12, N'nothing here'), (N'B', N'doc-B', 0, 0, 14, N'rotate the key');
     INSERT INTO docs_index SELECT id, text FROM docs_passages;
-  `);
-    await fullTextIndex(pool, 'docs_index', 'pk_docs_index', t.signal);
+  `),
+    );
+    await fullTextIndex(requests, 'docs_index', 'pk_docs_index', t.signal);
     const retriever = new SqlServerKeywordRetriever({
       matching: new FreeText(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -275,9 +305,9 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [
         { id: 'both', text: 'rotate the signing key' },
         { id: 'rotate', text: 'rotate logs daily' },
@@ -288,7 +318,7 @@ test(
     );
     const index = new SqlServerKeywordIndex({
       store: new SqlServerPassageStore({
-        session: session(pool),
+        session: session(requests),
         passages: 'docs_passages',
         metadata: (columns) => columns,
       }),
@@ -320,9 +350,9 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [
         { id: 'both', text: 'rotate the signing key' },
         { id: 'renew', text: 'renew the certificate' },
@@ -333,7 +363,7 @@ test(
       matching: new FreeText(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -367,9 +397,9 @@ test(
     // Arrange: 'reversed' and 'apart' hold every word of the keywords, but
     // not side by side in their order.
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [
         { id: 'hf', text: 'chronic heart failure in adults' },
         { id: 'reversed', text: 'failure of the heart muscle' },
@@ -381,7 +411,7 @@ test(
     );
     const index = new SqlServerKeywordIndex({
       store: new SqlServerPassageStore({
-        session: session(pool),
+        session: session(requests),
         passages: 'docs_passages',
         metadata: (columns) => columns,
       }),
@@ -430,9 +460,9 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [
         { id: 'or', text: 'heart or failure' },
         { id: 'reversed', text: 'failure or heart' },
@@ -445,7 +475,7 @@ test(
       matching: new FreeText(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -485,14 +515,14 @@ test(
     // Arrange: the same passages under an index without a stoplist and under
     // one with the system stoplist, in two schemas of one database.
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     const rows = [
       { id: 'the', text: 'the black cat' },
       { id: 'dog', text: 'a dog' },
     ];
-    await contract(pool, rows, t.signal);
-    await pool.request().batch('CREATE SCHEMA stop');
-    await contract(pool, rows, t.signal, {
+    await contract(requests, rows, t.signal);
+    await requests((request) => request.batch('CREATE SCHEMA stop'));
+    await contract(requests, rows, t.signal, {
       schema: 'stop',
       stoplist: 'SYSTEM',
     });
@@ -504,7 +534,7 @@ test(
         matching: new Match(
           new SqlServerKeywordIndex({
             store: new SqlServerPassageStore({
-              session: session(pool),
+              session: session(requests),
               schema,
               passages: 'docs_passages',
               metadata: (columns) => columns,
@@ -538,13 +568,13 @@ test(
 
 test(
   'under CONTAINS each word of the query is one phrase, so CONTAINS syntax in it matches as text and never runs as an operator',
-  { skip: emulation, todo: '#7321' },
+  { skip: emulation },
   async (t) => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [
         { id: 'hyphen', text: 'the key-rotation runbook' },
         { id: 'vault', text: 'vault keeps secrets' },
@@ -555,9 +585,9 @@ test(
       t.signal,
     );
     // In a second schema, the passages that the words match as text.
-    await pool.request().batch('CREATE SCHEMA phrases');
+    await requests((request) => request.batch('CREATE SCHEMA phrases'));
     await contract(
-      pool,
+      requests,
       [
         { id: 'pipe', text: 'vault|consul' },
         { id: 'ampersand', text: 'consul&!vault' },
@@ -572,7 +602,7 @@ test(
       matching: new ContainsAll(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -584,7 +614,7 @@ test(
       matching: new ContainsAll(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             schema: 'phrases',
             passages: 'docs_passages',
             metadata: (columns) => columns,
@@ -646,17 +676,17 @@ test(
 
 test(
   'a word of punctuation only is dropped, so it does not stop an AND from matching, and a query of no words gives no passages, under FreeText and under ContainsAll',
-  { skip: emulation, todo: '#7321' },
+  { skip: emulation },
   async (t) => {
     // Arrange: SQL Server reads a phrase of punctuation only as a noise word,
     // which gives an AND no rows, and refuses an empty or blank condition of
     // CONTAINSTABLE and of FREETEXTTABLE (error 7645).
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [{ id: 'a', text: 'rotate the key' }], t.signal);
+    const requests = await boundedRequests(database, t.signal);
+    await contract(requests, [{ id: 'a', text: 'rotate the key' }], t.signal);
     const index = new SqlServerKeywordIndex({
       store: new SqlServerPassageStore({
-        session: session(pool),
+        session: session(requests),
         passages: 'docs_passages',
         metadata: (columns) => columns,
       }),
@@ -708,11 +738,11 @@ test(
     // Arrange: the driver binds a text over 4,000 characters as NVARCHAR(MAX),
     // which CONTAINSTABLE and FREETEXTTABLE refuse.
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [{ id: 'a', text: 'rotate the key' }], t.signal);
+    const requests = await boundedRequests(database, t.signal);
+    await contract(requests, [{ id: 'a', text: 'rotate the key' }], t.signal);
     const index = new SqlServerKeywordIndex({
       store: new SqlServerPassageStore({
-        session: session(pool),
+        session: session(requests),
         passages: 'docs_passages',
         metadata: (columns) => columns,
       }),
@@ -740,9 +770,9 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       Array.from({ length: 12 }, (_, i) => ({
         id: `p${String(i).padStart(2, '0')}`,
         text: 'rotate the key',
@@ -754,7 +784,7 @@ test(
       matching: new FreeText(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -794,13 +824,13 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [{ id: 'a', text: 'rotate the key' }], t.signal);
+    const requests = await boundedRequests(database, t.signal);
+    await contract(requests, [{ id: 'a', text: 'rotate the key' }], t.signal);
     const retriever = new SqlServerKeywordRetriever({
       matching: new FreeText(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -828,24 +858,31 @@ test(
     // through a view, and the table of the index holds the text. The table
     // name `docs ]parts]` has the closing bracket of a T-SQL identifier.
     await using database = await server().database();
-    const pool = await database.pool();
-    await pool.request().batch(`
+    const requests = await boundedRequests(database, t.signal);
+    await requests((request) =>
+      request.batch(`
     CREATE TABLE [docs ]]parts]]] (id NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL CONSTRAINT pk_docs_parts PRIMARY KEY, source NVARCHAR(400) NOT NULL, seq INT NOT NULL, start INT NOT NULL, [end] INT NOT NULL, text NVARCHAR(MAX) NOT NULL);
     CREATE TABLE docs_sources (source NVARCHAR(400) NOT NULL PRIMARY KEY, product NVARCHAR(100) NOT NULL);
     INSERT INTO docs_sources VALUES (N'doc-a', N'gcc'), (N'doc-b', N'git');
     INSERT INTO [docs ]]parts]]] VALUES (N'a', N'doc-a', 0, 0, 14, N'compile C code'), (N'b', N'doc-b', 0, 0, 21, N'fix a broken git repo'), (N'c', N'doc-a', 1, 0, 9, N'git blame');
-  `);
-    await pool
-      .request()
-      .batch(
+  `),
+    );
+    await requests((request) =>
+      request.batch(
         'CREATE VIEW [docs passages] AS SELECT p.*, s.product FROM [docs ]]parts]]] p JOIN docs_sources s ON s.source = p.source',
-      );
-    await fullTextIndex(pool, '[docs ]]parts]]]', 'pk_docs_parts', t.signal);
+      ),
+    );
+    await fullTextIndex(
+      requests,
+      '[docs ]]parts]]]',
+      'pk_docs_parts',
+      t.signal,
+    );
     const retriever = new SqlServerKeywordRetriever({
       matching: new FreeText(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             passages: 'docs passages',
             metadata: (columns) => columns,
           }),
@@ -886,13 +923,22 @@ test(
     // Arrange: the same contract in dbo, the default schema of the user, and
     // in a second schema, each with passages and a full-text index of its own.
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [{ id: 'dbo-a', text: 'rotate the key' }], t.signal);
+    const requests = await boundedRequests(database, t.signal);
+    await contract(
+      requests,
+      [{ id: 'dbo-a', text: 'rotate the key' }],
+      t.signal,
+    );
     // CREATE SCHEMA is the only statement of its batch.
-    await pool.request().batch('CREATE SCHEMA rag');
-    await contract(pool, [{ id: 'rag-a', text: 'rotate the key' }], t.signal, {
-      schema: 'rag',
-    });
+    await requests((request) => request.batch('CREATE SCHEMA rag'));
+    await contract(
+      requests,
+      [{ id: 'rag-a', text: 'rotate the key' }],
+      t.signal,
+      {
+        schema: 'rag',
+      },
+    );
     const retriever = (store: SqlServerPassageStore) =>
       new SqlServerKeywordRetriever({
         matching: new FreeText(
@@ -904,7 +950,7 @@ test(
     const fromSchema = (
       await retriever(
         new SqlServerPassageStore({
-          session: session(pool),
+          session: session(requests),
           schema: 'rag',
           passages: 'docs_passages',
           metadata: (columns) => columns,
@@ -914,7 +960,7 @@ test(
     const fromDefault = (
       await retriever(
         new SqlServerPassageStore({
-          session: session(pool),
+          session: session(requests),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -947,15 +993,15 @@ test(
     // Arrange: both stores exist before either retriever, and their rows differ.
     await using first = await server().database();
     await using second = await server().database();
-    const firstPool = await first.pool();
-    const secondPool = await second.pool();
+    const firstRequests = await boundedRequests(first, t.signal);
+    const secondRequests = await boundedRequests(second, t.signal);
     await contract(
-      firstPool,
+      firstRequests,
       [{ id: 'first-a', text: 'rotate the key' }],
       t.signal,
     );
     await contract(
-      secondPool,
+      secondRequests,
       [{ id: 'second-a', text: 'rotate the key' }],
       t.signal,
     );
@@ -963,7 +1009,7 @@ test(
       matching: new FreeText(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(firstPool),
+            session: session(firstRequests),
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -975,7 +1021,7 @@ test(
       matching: new FreeText(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(secondPool),
+            session: session(secondRequests),
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -1000,9 +1046,9 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [
         { id: 'k', text: 'rotate the key', product: 'kms' },
         { id: 'v', text: 'rotate the vault key', product: 'vault' },
@@ -1021,7 +1067,7 @@ test(
       matching: new FreeText(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             passages: 'docs_passages',
             metadata: metadata.read,
           }),
@@ -1066,10 +1112,10 @@ test(
   async (t) => {
     // Arrange: the session records the signal of each query.
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [{ id: 'a', text: 'rotate the key' }], t.signal);
+    const requests = await boundedRequests(database, t.signal);
+    await contract(requests, [{ id: 'a', text: 'rotate the key' }], t.signal);
     const signals: (AbortSignal | undefined)[] = [];
-    const host = session(pool);
+    const host = session(requests);
     const retriever = new SqlServerKeywordRetriever({
       matching: new FreeText(
         new SqlServerKeywordIndex({
@@ -1284,9 +1330,9 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [
         { id: 'ran', text: 'he ran a mile' },
         { id: 'runs', text: 'she runs every morning' },
@@ -1297,7 +1343,7 @@ test(
     );
     const index = new SqlServerKeywordIndex({
       store: new SqlServerPassageStore({
-        session: session(pool),
+        session: session(requests),
         passages: 'docs_passages',
         metadata: (columns) => columns,
       }),
@@ -1318,11 +1364,11 @@ test(
 
     // Assert
     // The value of SQL Server's own ranking for the same text.
-    const { recordset: engine } = await pool
-      .request()
-      .query(
+    const { recordset: engine } = await requests((request) =>
+      request.query(
         `SELECT [KEY] AS id, RANK AS rank FROM FREETEXTTABLE(docs_passages, text, N'running')`,
-      );
+      ),
+    );
     assert.deepEqual(ids(running).toSorted(), ['ran', 'runs']);
     assert.deepEqual(
       running.map(({ passage, score }) => [passage.id, score]),
@@ -1342,9 +1388,9 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [
         { id: 'or', text: 'heart or failure' },
         { id: 'near', text: 'heart near failure' },
@@ -1357,7 +1403,7 @@ test(
       matching: new FreeText(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -1388,9 +1434,9 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [
         { id: 'hf', text: 'chronic heart failure in adults' },
         { id: 'reversed', text: 'failure of the heart muscle' },
@@ -1403,7 +1449,7 @@ test(
       matching: new FreeText(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -1435,9 +1481,9 @@ test(
     // Arrange: the vault passages hold key twice and rank above the consul
     // ones, so a cut to the two best matches before the filter keeps none.
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       Array.from({ length: 8 }, (_, i) => ({
         id: `p${i}`,
         text: i % 2 === 0 ? 'rotate the key, the key' : 'rotate the key',
@@ -1449,7 +1495,7 @@ test(
       matching: new FreeText(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -1489,9 +1535,9 @@ test(
     // ones, and the view of the passages shows only consul, so a cut to the
     // two best matches of the table before the join keeps none.
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       Array.from({ length: 8 }, (_, i) => ({
         id: `p${i}`,
         text: i % 2 === 0 ? 'rotate the key, the key' : 'rotate the key',
@@ -1499,16 +1545,16 @@ test(
       })),
       t.signal,
     );
-    await pool
-      .request()
-      .batch(
+    await requests((request) =>
+      request.batch(
         "CREATE VIEW docs_consul AS SELECT * FROM docs_passages WHERE product = N'consul'",
-      );
+      ),
+    );
     const retriever = new SqlServerKeywordRetriever({
       matching: new FreeText(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             passages: 'docs_consul',
             metadata: (columns) => columns,
           }),
@@ -1539,10 +1585,10 @@ test(
     // population of a filled table would see the rows in the order of the
     // clustered key, the binary id, whatever order they came in.
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [], t.signal);
+    const requests = await boundedRequests(database, t.signal);
+    await contract(requests, [], t.signal);
     await insert(
-      pool,
+      requests,
       '[dbo].docs_passages',
       [
         ...Array.from({ length: 6 }, (_, i) => ({
@@ -1555,12 +1601,12 @@ test(
         { id: 'B', text: 'rotate the signing key' },
       ].sort((x, y) => (x.id < y.id ? 1 : -1)),
     );
-    await populated(pool, '[dbo].docs_passages', t.signal);
+    await populated(requests, '[dbo].docs_passages', t.signal);
     const retriever = new SqlServerKeywordRetriever({
       matching: new FreeText(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -1570,12 +1616,13 @@ test(
     });
     const uncut = async (from: string, condition: string) =>
       (
-        await pool
-          .request()
-          .input('condition', condition)
-          .query(
-            `SELECT [KEY] AS id, RANK AS score FROM ${from}(docs_passages, text, @condition) ORDER BY RANK DESC, [KEY]`,
-          )
+        await requests((request) =>
+          request
+            .input('condition', condition)
+            .query(
+              `SELECT [KEY] AS id, RANK AS score FROM ${from}(docs_passages, text, @condition) ORDER BY RANK DESC, [KEY]`,
+            ),
+        )
       ).recordset.map(({ id, score }): [string, number] => [id, score]);
     const scored = (
       passages: readonly {
@@ -1697,9 +1744,9 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [{ id: 'k', text: 'rotate the signing key' }],
       t.signal,
     );
@@ -1707,7 +1754,7 @@ test(
       matching: new FreeText(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -1727,16 +1774,17 @@ test(
 // The RANK that SQL Server's own table function gives each passage that
 // `condition` matches.
 const engineRanks = async (
-  pool: mssql.ConnectionPool,
+  requests: Requests,
   from: 'CONTAINSTABLE' | 'FREETEXTTABLE',
   condition: string,
 ): Promise<Map<string, number>> => {
-  const { recordset } = await pool
-    .request()
-    .input('condition', condition)
-    .query(
-      `SELECT [KEY] AS id, RANK AS rank FROM ${from}(docs_passages, text, @condition)`,
-    );
+  const { recordset } = await requests((request) =>
+    request
+      .input('condition', condition)
+      .query(
+        `SELECT [KEY] AS id, RANK AS rank FROM ${from}(docs_passages, text, @condition)`,
+      ),
+  );
   return new Map(
     recordset.map(({ id, rank }) => [String(id), Number(rank)] as const),
   );
@@ -1744,10 +1792,10 @@ const engineRanks = async (
 
 // The keyword index of the contract, over its passages, whose metadata is
 // read as is.
-const indexOver = (pool: mssql.ConnectionPool) =>
+const indexOver = (requests: Requests) =>
   new SqlServerKeywordIndex({
     store: new SqlServerPassageStore({
-      session: session(pool),
+      session: session(requests),
       passages: 'docs_passages',
       metadata: (columns) => columns,
     }),
@@ -1760,9 +1808,9 @@ test(
   async (t) => {
     // Arrange: a1..a4 of source A outrank b1 and c1.
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [
         { id: 'a1', source: 'A', text: 'rotate rotate rotate rotate rotate' },
         { id: 'a2', source: 'A', text: 'rotate rotate rotate rotate' },
@@ -1773,7 +1821,7 @@ test(
       ],
       t.signal,
     );
-    const index = indexOver(pool);
+    const index = indexOver(requests);
     const plain = new SqlServerKeywordRetriever({
       matching: new FreeText(index),
     });
@@ -1788,7 +1836,7 @@ test(
 
     // Assert
     assert.deepEqual(ids(passages), ['a1', 'a2', 'a3']);
-    const ranks = await engineRanks(pool, 'FREETEXTTABLE', 'rotate');
+    const ranks = await engineRanks(requests, 'FREETEXTTABLE', 'rotate');
     assert.ok((ranks.get('a4') ?? 0) > (ranks.get('b1') ?? 0));
     assert.deepEqual(
       heads.map(({ passage, score, collapse }) => [
@@ -1820,9 +1868,9 @@ test(
   async (t) => {
     // Arrange: m1 is the best passage; source S has three that are each worse.
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [
         { id: 'm1', source: 'M', text: 'rotate rotate the key' },
         { id: 's1', source: 'S', text: 'rotate the key' },
@@ -1831,7 +1879,7 @@ test(
       ],
       t.signal,
     );
-    const index = indexOver(pool);
+    const index = indexOver(requests);
     const byBest = new SqlServerKeywordRetriever({
       matching: new ContainsAll(index),
       grouping: new FieldCollapse({ field: 'source' }),
@@ -1849,7 +1897,7 @@ test(
     const summed = (await bySum.retrieve('rotate')).passages;
 
     // Assert
-    const ranks = await engineRanks(pool, 'CONTAINSTABLE', '"rotate"');
+    const ranks = await engineRanks(requests, 'CONTAINSTABLE', '"rotate"');
     const rank = (id: string) => ranks.get(id) ?? Number.NaN;
     assert.ok(rank('m1') > Math.max(rank('s1'), rank('s2'), rank('s3')));
     assert.ok(rank('s1') + rank('s2') + rank('s3') > rank('m1'));
@@ -1877,9 +1925,9 @@ test(
     // Arrange: sources S1 and S2 are of product p, S3 of product q. Under a
     // sum S1 outranks S2, whose one passage is the best of all.
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [
         { id: 's1a', source: 'S1', product: 'p', text: 'rotate rotate rotate' },
         {
@@ -1904,7 +1952,7 @@ test(
       t.signal,
     );
     const retriever = new SqlServerKeywordRetriever({
-      matching: new ContainsAll(indexOver(pool)),
+      matching: new ContainsAll(indexOver(requests)),
       grouping: new FieldCollapse({
         field: 'metadata.product',
         over: new FieldCollapse({
@@ -1918,7 +1966,7 @@ test(
     const heads = (await retriever.retrieve('rotate')).passages;
 
     // Assert
-    const ranks = await engineRanks(pool, 'CONTAINSTABLE', '"rotate"');
+    const ranks = await engineRanks(requests, 'CONTAINSTABLE', '"rotate"');
     const rank = (id: string) => ranks.get(id) ?? Number.NaN;
     assert.ok(rank('s2a') > rank('s1a') && rank('s1a') > rank('s1b'));
     assert.ok(rank('s1a') + rank('s1b') > rank('s2a'));
@@ -1958,9 +2006,9 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [
         { id: 'a1', source: 'A', product: 'old', text: 'rotate rotate rotate' },
         { id: 'a2', source: 'A', product: 'new', text: 'rotate the key' },
@@ -1974,7 +2022,7 @@ test(
       t.signal,
     );
     const retriever = new SqlServerKeywordRetriever({
-      matching: new ContainsAll(indexOver(pool)),
+      matching: new ContainsAll(indexOver(requests)),
       grouping: new FieldCollapse({ field: 'source' }),
     });
 
@@ -1997,9 +2045,9 @@ test(
     // Arrange: h1 is in groups z and a, z2 in z only, so under a sum z
     // outranks a, and h1, the best passage, heads both.
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [
         { id: 'h1', source: 'H', text: 'rotate rotate rotate' },
         { id: 'z2', source: 'Z', text: 'rotate the key' },
@@ -2008,17 +2056,19 @@ test(
     );
     // Platform setup: a store only reads metadata columns, and elt stores an
     // array column as a json array.
-    await pool.request().batch(`ALTER TABLE docs_passages ADD tags json`);
-    await pool
-      .request()
-      .batch(
+    await requests((request) =>
+      request.batch(`ALTER TABLE docs_passages ADD tags json`),
+    );
+    await requests((request) =>
+      request.batch(
         `UPDATE docs_passages SET tags = IIF(id = 'h1', '["z","a"]', '["z"]')`,
-      );
+      ),
+    );
     const retriever = new SqlServerKeywordRetriever({
       matching: new ContainsAll(
         new SqlServerKeywordIndex({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            session: session(requests),
             passages: 'docs_passages',
             metadata: (columns) => ({ tags: strings(columns['tags']) }),
           }),
@@ -2035,7 +2085,7 @@ test(
     const heads = (await retriever.retrieve('rotate')).passages;
 
     // Assert
-    const ranks = await engineRanks(pool, 'CONTAINSTABLE', '"rotate"');
+    const ranks = await engineRanks(requests, 'CONTAINSTABLE', '"rotate"');
     assert.deepEqual(
       heads.map(({ passage, score, collapse }) => [
         passage.id,
@@ -2060,9 +2110,9 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [{ id: 'k', source: 'K', text: 'rotate the signing key' }],
       t.signal,
     );
@@ -2074,7 +2124,7 @@ test(
             session: {
               query: async (sql, parameters) => {
                 statements.push(sql);
-                return session(pool).query(sql, parameters);
+                return session(requests).query(sql, parameters);
               },
             },
             passages: 'docs_passages',
@@ -2106,9 +2156,9 @@ test(
   async (t) => {
     // Arrange: a1..a4 of source A outrank b1 and c1.
     await using database = await server().database();
-    const pool = await database.pool();
+    const requests = await boundedRequests(database, t.signal);
     await contract(
-      pool,
+      requests,
       [
         { id: 'a1', source: 'A', text: 'rotate rotate rotate rotate rotate' },
         { id: 'a2', source: 'A', text: 'rotate rotate rotate rotate' },
@@ -2120,7 +2170,7 @@ test(
       t.signal,
     );
     const retriever = new SqlServerKeywordRetriever({
-      matching: new FreeText(indexOver(pool)),
+      matching: new FreeText(indexOver(requests)),
       grouping: new InnerHits({
         over: new FieldCollapse({ field: 'source' }),
         size: 2,
@@ -2131,7 +2181,7 @@ test(
     const heads = (await retriever.retrieve('rotate', { topK: 2 })).passages;
 
     // Assert
-    const ranks = await engineRanks(pool, 'FREETEXTTABLE', 'rotate');
+    const ranks = await engineRanks(requests, 'FREETEXTTABLE', 'rotate');
     assert.ok((ranks.get('a3') ?? 0) > (ranks.get('a4') ?? 0));
     assert.deepEqual(
       heads.map(({ passage, innerHits }) => [
