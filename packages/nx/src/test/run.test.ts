@@ -146,13 +146,18 @@ const waitsForAll = (starts: string, count: number, declarations: string) =>
 // The runner run in `folder` on its test files under `src`, as the test
 // target runs it. Without NODE_TEST_CONTEXT of the test that runs this one:
 // with it, the test process would run no file.
-const runIn = async (folder: string, words: string[], signal: AbortSignal) => {
+const runIn = async (
+  folder: string,
+  words: string[],
+  signal: AbortSignal,
+  env: Record<string, string | undefined> = {},
+) => {
   await using run = await new Command(
     process.execPath,
     [runner, '--test', '--test-reporter=spec', ...words],
     {
       cwd: folder,
-      env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+      env: { ...process.env, NODE_TEST_CONTEXT: undefined, ...env },
       clock: globalThis,
     },
   ).start({ signal });
@@ -248,6 +253,155 @@ void test.each(
       assert.equal(Math.max(...counted), cpus, counted.join(' '));
     }),
 );
+
+// The runs of a test below share the permits of a machine of their own: the
+// runner keeps them in the temporary folder, here the test's folder, and the
+// test's own permit, which a nested run inherits, is not theirs.
+const ownMachine = (folder: string) => ({
+  TMPDIR: folder,
+  ZUKHRUF_TEST_PERMIT_HOLDER: undefined,
+});
+
+// A permit that is not given back stops the runs until the test's limit.
+void test("two runs at once run at most os.availableParallelism() test files at the same time, and that many, and a file's wait for its permit is no test time", async (t) => {
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+  await mkdir(join(folder.path, 'src'));
+  const cpus = availableParallelism();
+  const running = join(folder.path, 'running');
+  await writeFile(running, '');
+  // Each run starts cpus files at once, so two runs with no limit would run
+  // 2 * cpus, on any machine. Both runs have cpus + 1 files, so the last files
+  // wait for two files of 1 s each: longer than the --test-timeout of 1.5 s.
+  for (let file = 0; file < cpus + 1; file++) {
+    await writeFile(
+      join(folder.path, `src/f${file}.test.mjs`),
+      [
+        "import { appendFileSync } from 'node:fs';",
+        "import { test } from 'node:test';",
+        "import { setTimeout as delay } from 'node:timers/promises';",
+        "test('holds', async () => {",
+        `  appendFileSync(${JSON.stringify(running)}, \`+\${Date.now()}\\n\`);`,
+        '  await delay(1000);',
+        `  appendFileSync(${JSON.stringify(running)}, \`-\${Date.now()}\\n\`);`,
+        '});',
+        '',
+      ].join('\n'),
+    );
+  }
+
+  const runs = await Promise.all(
+    [0, 1].map(() =>
+      runIn(
+        folder.path,
+        [
+          `--test-concurrency=${cpus}`,
+          '--test-timeout=1500',
+          '--selection=src/**/*.test.mjs',
+        ],
+        t.signal,
+        ownMachine(folder.path),
+      ),
+    ),
+  );
+
+  for (const { end, lines } of runs) {
+    assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+    assert.ok(lines.includes(`ℹ pass ${cpus + 1}`), lines.join('\n'));
+  }
+  // Ends sort before starts at one millisecond: a file that ended let the
+  // next one start.
+  const moments = (await readFile(running, 'utf8'))
+    .trim()
+    .split('\n')
+    .map((line) => ({
+      at: Number(line.slice(1)),
+      step: line[0] === '+' ? 1 : -1,
+    }))
+    .sort((a, b) => a.at - b.at || a.step - b.step);
+  let now = 0;
+  let most = 0;
+  for (const { step } of moments) {
+    now += step;
+    most = Math.max(most, now);
+  }
+  assert.equal(most, cpus);
+});
+
+void test('a run that a test file starts runs on the permit of that file, also when the files of the machine hold every permit', async (t) => {
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+  await mkdir(join(folder.path, 'src'));
+  await mkdir(join(folder.path, 'inner'));
+  const cpus = availableParallelism();
+  await writeFile(
+    join(folder.path, 'inner/inner.test.mjs'),
+    "import { test } from 'node:test';\ntest('inner', () => {});\n",
+  );
+  // cpus + 1 files in each of two runs hold every permit while each waits for
+  // the run that it starts. A nested run that asks for a permit of its own
+  // gets none, and its file's test times out after 20 s.
+  for (let file = 0; file < cpus + 1; file++) {
+    await writeFile(
+      join(folder.path, `src/f${file}.test.mjs`),
+      [
+        "import { execFile } from 'node:child_process';",
+        "import { test } from 'node:test';",
+        "import { promisify } from 'node:util';",
+        "test('starts a run', async (t) => {",
+        `  await promisify(execFile)(process.execPath, [${JSON.stringify(runner)}, '--test', '--selection=inner/*.test.mjs'], { cwd: ${JSON.stringify(folder.path)}, env: { ...process.env, NODE_TEST_CONTEXT: undefined }, signal: t.signal });`,
+        '});',
+        '',
+      ].join('\n'),
+    );
+  }
+
+  const runs = await Promise.all(
+    [0, 1].map(() =>
+      runIn(
+        folder.path,
+        ['--test-timeout=20000', '--selection=src/**/*.test.mjs'],
+        t.signal,
+        ownMachine(folder.path),
+      ),
+    ),
+  );
+
+  for (const { end, lines } of runs) {
+    assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+    assert.ok(lines.includes(`ℹ pass ${cpus + 1}`), lines.join('\n'));
+  }
+});
+
+// A permit that is not given back stops the last file until the test's
+// limit.
+void test('a test file whose process is killed gives its permit back, so the files after it run', async (t) => {
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+  await mkdir(join(folder.path, 'src'));
+  const cpus = availableParallelism();
+  // As many files as permits die holding theirs; the last file runs only on
+  // a permit that a killed file gave back.
+  for (let file = 0; file < cpus; file++) {
+    await writeFile(
+      join(folder.path, `src/killed${file}.test.mjs`),
+      "import { test } from 'node:test';\ntest('dies', () => { process.kill(process.pid, 'SIGKILL'); });\n",
+    );
+  }
+  await writeFile(
+    join(folder.path, 'src/last.test.mjs'),
+    "import { test } from 'node:test';\ntest('last', () => {});\n",
+  );
+
+  const { lines } = await runIn(
+    folder.path,
+    ['--test-timeout=20000', '--selection=src/**/*.test.mjs'],
+    t.signal,
+    ownMachine(folder.path),
+  );
+
+  assert.ok(
+    lines.some((line) => /^\s*✔ last \(/.test(line)),
+    lines.join('\n'),
+  );
+});
 
 void test.each(
   [

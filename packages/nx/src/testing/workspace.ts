@@ -128,10 +128,16 @@ export async function workspace<Target>({
   }
   // NODE_OPTIONS carries the test run's instrumentation, such as the --import
   // carrier of a write-test mutation proof, into the plugin under test that
-  // nx loads; no other variable of the test process reaches nx.
-  const { NODE_OPTIONS } = process.env;
+  // nx loads. ZUKHRUF_TEST_PERMIT_HOLDER lets a run that nx starts work on
+  // the permit of the test file, which a run that asked for a permit of its
+  // own would wait on (ADR 0030). No other variable of the test process
+  // reaches nx.
+  const { NODE_OPTIONS, ZUKHRUF_TEST_PERMIT_HOLDER } = process.env;
   const environment = {
     ...(NODE_OPTIONS === undefined ? {} : { NODE_OPTIONS }),
+    ...(ZUKHRUF_TEST_PERMIT_HOLDER === undefined
+      ? {}
+      : { ZUKHRUF_TEST_PERMIT_HOLDER }),
     PATH: [
       ...new Set([
         dirname(process.execPath),

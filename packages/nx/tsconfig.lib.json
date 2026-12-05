@@ -12,6 +12,12 @@
       "path": "../process/tsconfig.lib.json"
     },
     {
+      "path": "../pipes/tsconfig.lib.json"
+    },
+    {
+      "path": "../mutex/tsconfig.lib.json"
+    },
+    {
       "path": "../parameterized-test/tsconfig.lib.json"
     },
     {
