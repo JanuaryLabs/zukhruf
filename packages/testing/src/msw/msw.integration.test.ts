@@ -15,6 +15,7 @@ import { HttpServer } from '@zukhruf/net/http';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { Postgres } from '../databases/postgres.ts';
+import { DockerTestbed, forLogMessage } from '../docker/index.ts';
 import { engineAddress } from '../testing/current-engine.ts';
 import { Msw } from './msw.ts';
 
@@ -460,6 +461,67 @@ test(
 
           assert.equal(await response.text(), 'local');
         } finally {
+          asked.resolve();
+        }
+      }),
+    ]);
+  },
+);
+
+test(
+  'a test that opens no interception gets the answer of a server of its testbed at its published host and port while a test that runs beside it has an interception open, and that test gets the answer of its handler for the same URL and records only its own request, on an SSH engine as on a local one',
+  { concurrency: true },
+  async (t) => {
+    const served = Promise.withResolvers<string>();
+    const opened = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+
+    await Promise.all([
+      t.test('intercepts', async () => {
+        try {
+          const url = await served.promise;
+          await using interception = new Msw().intercept(
+            http.get('*/v2/', () => HttpResponse.json({ intercepted: true })),
+          );
+          opened.resolve();
+          await asked.promise;
+
+          const response = await fetch(url);
+
+          assert.deepEqual(await response.json(), { intercepted: true });
+          assert.deepEqual(
+            interception.requests.map((request) => request.url),
+            [url],
+          );
+        } finally {
+          opened.resolve();
+          released.resolve();
+        }
+      }),
+      t.test('serves', async () => {
+        try {
+          await using registry = await new DockerTestbed({
+            environment: process.env,
+          }).serve(
+            { Image: 'registry:2' },
+            {
+              internalPort: 5000,
+              wait: { until: forLogMessage('listening on'), timeout: 60_000 },
+            },
+          );
+          const url = `http://${registry.host}:${registry.port}/v2/`;
+          served.resolve(url);
+          await opened.promise;
+
+          const response = await fetch(url);
+
+          const body: unknown = await response.json();
+          asked.resolve();
+          await released.promise;
+          assert.deepEqual(body, {});
+        } finally {
+          served.reject(new Error('the registry did not start'));
           asked.resolve();
         }
       }),

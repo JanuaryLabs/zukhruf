@@ -4,6 +4,8 @@ Status: Accepted 2026-11-24 (backlog #4881, #5492).
 
 Amended on 2026-12-05 (#7229) for the ports of the testbed. The guard also passes each `host:port` where a `DockerTestbed` of the process had the engine publish a server's port, since a test on an SSH engine reaches its database at the address of the engine host ([ADR 0049](./0049-on-an-ssh-engine-a-test-reaches-a-published-port-directly-at-the-address-of-the-engine-host-not-through-an-ssh-channel.md)). Each other port of that address, and each other address that is not a loopback address, still fails (amendment of 2026-12-05 below).
 
+Amended on 2026-12-06 (#7333) for the requests of a test with no interception. A request from a context that opened no interception to such a `host:port` passes by the interceptions unrecorded, as a request to a loopback host does since #7116, so a test that opens no interception reaches the servers of its testbed on an SSH engine as on a local one (amendment of 2026-12-06 below).
+
 Decision-makers: the zukhruf session mutex-07, which decided from the evidence; and Ezz, who chose on two splits: the design, one network and a block of each address that is not a loopback address ("Own network + block"), and what `requests` records when two interceptions are open ("Every open one records all").
 
 An interception was an msw `setupServer` with `listen({ onUnhandledFrame: 'error' })` ([ADR 0010](./0010-the-msw-area-is-always-strict-and-records-each-request.md)). It promised to fail each request that no handler answers. On msw 3.0.7 and `@mswjs/interceptors` 0.45.12, measured on Node 26.13.0 on 2026-11-24, requests reached the network in these cases:
@@ -153,3 +155,31 @@ The docker area records each `host:port` where the engine published the port of 
 
 - `src/msw/msw.integration.test.ts`, "while an interception is open, a connection to the host and port of a dedicated server of the testbed of the process gets through, also from its wait, and a connection to another port of that host, or to its port after its disposal, fails with ERR_IP_BLOCKED, and the disposal names both", and "a Postgres database of the package is acquired and answers a query while an interception is open…", green on devbox; on an engine that publishes on 127.0.0.1 the first is skipped, as the guard passes each loopback port.
 - Mutations in memory (write-test `mutate.mjs`, DOCKER_CONTEXT=devbox), each CAUGHT: the guard passes no published port; the record keeps the address and not the port; a dedicated server's port stays after its removal; the testbed records the port after the wait; `reuse()` records no port.
+
+## Amendment, 2026-12-06 (backlog #7333)
+
+Decision-makers: the zukhruf session mutex-99, which chose parity with the loopback rule of #7116 and no new rule a caller sees.
+
+On a local engine, the testbed publishes each server on 127.0.0.1, so a request over HTTP from a test that opened no interception passes by the interceptions of the tests beside it (amendment of 2026-12-03). On an SSH engine, the server answers at the address of the engine host (amendment of 2026-12-05), which is not a loopback address. Such a request then went to the handlers of every open interception, as its second consequence says: on devbox, a test that opened none and fetched `http://100.117.62.64:<port>/v2/` of its testbed's `registry:2` got the answer of the other test's `*/v2/` handler, and the other test's `requests` held the request. A test that passed on a local engine thus failed on an SSH engine.
+
+### Decision
+
+`passesBy` in `src/msw/msw.ts` treats a `host:port` of `src/docker/published-ports.ts` as it treats a loopback host: a request from a context with no store, whose URL names an IP address and a port that a testbed of this process published, passes through before the handlers of every interception, and no interception records it. A URL with no port does not match, since the testbed has the engine choose each published port. A host name that is not `localhost` never matches either: the record holds addresses, as the testbed names each server by its address.
+
+| Store of the request's context                  | Answer and record                                                                                    |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| None, to a loopback host                        | None: the request passes through                                                                     |
+| None, to a published `host:port` of the testbed | None: the request passes through                                                                     |
+| None, to any other host                         | Each open interception, the newer one first, as before. A request to a real host fails by the guard. |
+
+The rows of a context with interceptions of its own do not change: a test that opens an interception still needs a handler, such as a passthrough, for its testbed's server, on either engine.
+
+### Consequences
+
+- The second consequence of the amendment of 2026-12-05 no longer holds: a request over HTTP to a published port from a context that opened no interception passes by the interceptions.
+- Another port of the engine host's address, and the port of a dedicated server after its removal, still go to the handlers of the open interceptions, and the guard still fails the connection.
+
+### Confirmation
+
+- `src/msw/msw.integration.test.ts`, "a test that opens no interception gets the answer of a server of its testbed at its published host and port while a test that runs beside it has an interception open, and that test gets the answer of its handler for the same URL and records only its own request, on an SSH engine as on a local one". Red on devbox on the code before the change (2026-12-06): the test without an interception got `{ intercepted: true }` from the other test's handler, and the other test's `requests` held both requests. Green after it, with the other 43 tests of the file on devbox.
+- Mutations of `passesBy` on devbox, each CAUGHT by that test: no published-port rule; a published port that passes also from a context with interceptions of its own (the other test then got the registry's `{}`); the record asked for the port plus one. Without the check that the host is an IP address, the record throws `ERR_INVALID_ADDRESS` for a host name, and "a request from a context made before the interception…" fails.

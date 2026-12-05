@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { subscribe } from 'node:diagnostics_channel';
-import { BlockList, Socket } from 'node:net';
+import { BlockList, Socket, isIP } from 'node:net';
 
 import { Interceptor } from '@mswjs/interceptors';
 import { WebSocketInterceptor } from '@mswjs/interceptors/WebSocket';
@@ -28,7 +28,7 @@ export type MswServer = Pick<
 export interface MswInterception extends AsyncDisposable {
   /** For `server.use()` in a part of the test, and for `server.events`. */
   server: MswServer;
-  /** A clone of each request of its scope while it is open, in the order of arrival: the requests of the async context that opened it, and of a context made before any interception to a host that is not a loopback host (#6881, #7116). */
+  /** A clone of each request of its scope while it is open, in the order of arrival: the requests of the async context that opened it, and of a context made before any interception to a host that is not a loopback host or a published port of a testbed of this process (#6881, #7116, #7333). */
   requests: Request[];
   /** Close the interception, and wait until each connection that the close closed has closed. Rejects with a `NetConnectNotAllowedError` when the interception refused a connection. */
   cleanup: () => Promise<void>;
@@ -78,10 +78,12 @@ const openedHere = new AsyncLocalStorage<readonly Open[]>();
 /**
  * A request that passes by the interceptions: no interception answers or
  * records it. Each request to the IPC origin, so the engine requests of the
- * Docker fixtures reach the engine (#5555). And each request to a loopback
- * host (`localhost`, `127.0.0.0/8`, `::1`) from a context with no store, such
+ * Docker fixtures reach the engine (#5555). And each request from a context
+ * with no store to a loopback host (`localhost`, `127.0.0.0/8`, `::1`), such
  * as a test that opened no interception and requests its own local server
- * while another test that runs at the same time has one open (#7116).
+ * while another test that runs at the same time has one open (#7116), or to a
+ * `host:port` that a testbed of this process published, where the servers of
+ * an SSH engine answer instead of a loopback host (#7333).
  */
 function passesBy(request: Request): boolean {
   const url = new URL(request.url);
@@ -89,7 +91,12 @@ function passesBy(request: Request): boolean {
   if (openedHere.getStore() !== undefined) return false;
   if (url.hostname === 'localhost') return true;
   const address = url.hostname.replace(/^\[(.*)\]$/, '$1');
-  return loopback.check(address, 'ipv4') || loopback.check(address, 'ipv6');
+  if (isIP(address) === 0) return false;
+  return (
+    loopback.check(address, 'ipv4') ||
+    loopback.check(address, 'ipv6') ||
+    publishedPorts.has(address, Number(url.port))
+  );
 }
 
 /** Each request that passes by the interceptions passes through, before the handlers of the interceptions. */
@@ -104,7 +111,8 @@ const passBy = http.all(
  * time (ADR 0026 of @zukhruf/nx) do not answer or record each other's
  * requests (#6881). A context that opened none, such as a server started
  * before the interception, gets every open interception, except for a request
- * to a loopback host, which passes by them all (`passesBy`, #7116). A context
+ * to a loopback host or to a published port of a testbed of this process,
+ * which passes by them all (`passesBy`, #7116, #7333). A context
  * whose own interceptions are all closed gets none: its requests reach the
  * network, as they do once no interception of the process is open.
  */
@@ -245,7 +253,7 @@ class Interceptions {
   }
 }
 
-/** Each acquisition adds its handlers to the msw network of the process. The network answers a request with the handlers of the open interceptions of its async context and fails each request that none of them answers; a request whose own interceptions are all closed passes through (#6881), and so does a request to a loopback host from a context that opened none (#7116). Each connection to an address that is not a loopback address fails from the first acquisition on, except to a port that a `DockerTestbed` of this process published there for a server. */
+/** Each acquisition adds its handlers to the msw network of the process. The network answers a request with the handlers of the open interceptions of its async context and fails each request that none of them answers; a request whose own interceptions are all closed passes through (#6881), and so does a request to a loopback host, or to a `host:port` that a `DockerTestbed` of this process published, from a context that opened none (#7116, #7333). Each connection to an address that is not a loopback address fails from the first acquisition on, except to a port that a `DockerTestbed` of this process published there for a server. */
 export class Msw {
   intercept(...initialHandlers: AnyHandler[]): MswInterception {
     const handlers = new InMemoryHandlersController(initialHandlers);
