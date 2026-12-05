@@ -94,13 +94,13 @@ async function descendantsOf(pid: number): Promise<number[]> {
   return descendants;
 }
 
-function isRunning(pid: number): boolean {
+/** SIGKILLs the process; one that was running at the look can end before the kill. */
+function killIfRunning(pid: number): void {
   try {
-    process.kill(pid, 0);
-    return true;
+    process.kill(pid, 'SIGKILL');
   } catch (error) {
     // EPERM: the pid now belongs to a process of another user.
-    if (isErrno(error, 'ESRCH') || isErrno(error, 'EPERM')) return false;
+    if (isErrno(error, 'ESRCH') || isErrno(error, 'EPERM')) return;
     throw error;
   }
 }
@@ -128,7 +128,7 @@ test(
       assert.deepEqual(descendants, []);
     } finally {
       for (const pid of descendants) {
-        if (isRunning(pid)) process.kill(pid, 'SIGKILL');
+        killIfRunning(pid);
       }
     }
   },
