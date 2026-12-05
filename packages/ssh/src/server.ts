@@ -26,6 +26,7 @@ import {
   type WindowSize,
   isSignalOrVendorName,
 } from './session.ts';
+import { onAlgorithmMismatch } from './ssh2-algorithm-negotiation.ts';
 import {
   SessionReplies,
   dropCommandChannel,
@@ -172,6 +173,9 @@ export class ServerConn implements AsyncDisposable {
     server.once('connection', (connection: Connection, info: ClientInfo) => {
       const attached = attach(connection, transport, info);
       const authentication = new Authentication(config);
+      // Go's NewServerConn returns the error of its handshake as it is, with
+      // no prefix (x/crypto/ssh server.go:382-386).
+      onAlgorithmMismatch(connection, fail);
       connection.on('error', fail);
       connection.on('authentication', (context: AuthContext) => {
         authentication.decide(context).catch(fail);

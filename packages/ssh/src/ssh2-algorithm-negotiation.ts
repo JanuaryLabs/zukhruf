@@ -1,39 +1,46 @@
 /**
  * Every use of the internals of ssh2 1.17.0 for a key exchange that finds no
- * common algorithm. ssh2 is pinned exactly; re-check each line below on a
- * version bump.
+ * common algorithm, on the client and on the server, first or rekey. ssh2 is
+ * pinned exactly; re-check each line below on a version bump.
  *
  * Why: ssh2 reports a list with no common algorithm only with a text of its
  * own, such as 'Handshake failed: no matching host key format', and gives
  * neither list. Go's text names both lists (x/crypto/ssh common.go
- * findCommon, AlgorithmNegotiationError). ssh2 keeps the server's KEXINIT in
- * local variables of handleKexInit only.
+ * findCommon, AlgorithmNegotiationError), for every key exchange of the
+ * connection (handshake.go). ssh2 keeps the peer's KEXINIT in local variables
+ * of handleKexInit only.
  *
- * - lib/protocol/Protocol.js:234: `_offer` is the KexInit of the client; its
+ * - lib/client.js:299, lib/server.js:478: `_protocol` is the Protocol of a
+ *   client and of a server connection, made before the version exchange.
+ * - lib/protocol/Protocol.js:234: `_offer` is this side's KexInit; its
  *   `lists.<kind>.array` are the names of the KEXINIT that it sends
- *   (lib/protocol/kex.js:1647-1700) and that handleKexInit matches against
- *   (kex.js:197). A Cisco-1.25 server (BAD_DHGEX, kex.js:200-213) is matched
- *   against the key exchange list without its group-exchange names.
- * - lib/protocol/Protocol.js:239: `_packetRW.read` is a PacketReader whose
- *   read() returns each payload of the key exchange as it is
- *   (lib/protocol/zlib.js:242-248), before kex.js:1782-1812 hands the first
- *   KEXINIT to handleKexInit. The key exchange replaces the reader only at
- *   its end (kex.js:980).
- * - lib/protocol/kex.js:263-487: each list with no common name ends the
- *   handshake through doFatalError with one fixed text per list, which calls
+ *   (lib/protocol/kex.js:110-111, :1647-1700) and that handleKexInit matches
+ *   against (kex.js:197). A Cisco-1.25 server (BAD_DHGEX, kex.js:200-213) is
+ *   matched against the key exchange list without its group-exchange names.
+ * - lib/protocol/Protocol.js:238-241: `_packetRW.read` is a PacketReader
+ *   whose read() returns each payload as it is (lib/protocol/zlib.js:242-248),
+ *   or a ZlibPacketReader. The first KEXINIT passes it in onKEXPayload
+ *   (kex.js:1782, handed to handleKexInit at :1802-1812), a KEXINIT of a
+ *   rekey in onPayload (Protocol.js:2041, handled by kex.js:1906). ssh2
+ *   assigns a new reader at the end of each key exchange (kex.js:980) and at
+ *   a zlib@openssh.com user authentication (Protocol.js:1815, :2051), so the
+ *   property is watched, not one reader.
+ * - lib/protocol/kex.js:263-487: each list with no common name ends the key
+ *   exchange through doFatalError with one fixed text per list, which calls
  *   `_onError` (Protocol.js:123) last (lib/protocol/utils.js:171-191).
  */
 import type ssh2 from 'ssh2';
 
-declare module 'ssh2' {
-  interface Client {
-    readonly _protocol: ClientProtocol;
-  }
-  interface ClientProtocol {
-    readonly _offer: { readonly lists: OfferedLists };
-    readonly _packetRW: { readonly read: { read(payload: Buffer): Buffer } };
-    _onError: (error: Error) => void;
-  }
+import { AlgorithmNegotiationError } from './algorithm-negotiation.ts';
+
+interface PacketReader {
+  read(payload: Buffer): Buffer;
+}
+
+interface NegotiatingProtocol {
+  readonly _offer: { readonly lists: OfferedLists };
+  readonly _packetRW: { read: PacketReader };
+  _onError: (error: Error) => void;
 }
 
 interface OfferedList {
@@ -51,13 +58,6 @@ interface Direction {
   readonly cipher: OfferedList;
   readonly mac: OfferedList;
   readonly compress: OfferedList;
-}
-
-/** A list with no name in common: the name Go gives it, the client's names and the server's. */
-export interface AlgorithmMismatch {
-  readonly what: string;
-  readonly client: readonly string[];
-  readonly server: readonly string[];
 }
 
 const KEXINIT = 20;
@@ -98,43 +98,54 @@ const mismatches = new Map<string, { index: number; what: string }>([
   ],
 ]);
 
-/** Calls `mismatched` with the list of the server's first KEXINIT that has no name in common with the client's, before ssh2's own handler of the error, so that it comes before the 'error' of the client. The protocol exists from `connect()` on. */
+/** Calls `mismatched` with Go's AlgorithmNegotiationError when a KEXINIT of the peer, the first or one of a rekey, has a list with no name in common with this side's, before ssh2's own handler of the error, so that it comes before the 'error' of the connection. This side's names are the supported ones, as Go's findCommon gives them. The protocol exists from `connect()` on, and for a server connection from its 'connection' event. */
 export function onAlgorithmMismatch(
-  connection: ssh2.Client,
-  mismatched: (mismatch: AlgorithmMismatch) => void,
+  connection: ssh2.Client | ssh2.Connection,
+  mismatched: (error: AlgorithmNegotiationError) => void,
 ): void {
-  const protocol = connection._protocol;
-  const reader = protocol._packetRW.read;
-  const ssh2Read = reader.read.bind(reader);
-  let server: readonly (readonly string[])[] | undefined;
-  reader.read = (payload) => {
-    const read = ssh2Read(payload);
-    if (read[0] === KEXINIT) server = nameLists(read);
-    return read;
+  // Each file types the `_protocol` of ssh2 with the members that it uses.
+  const protocol: NegotiatingProtocol = Reflect.get<object, '_protocol'>(
+    connection,
+    '_protocol',
+  );
+  let peer: readonly (readonly string[])[] | undefined;
+  const watch = (reader: PacketReader): PacketReader => {
+    const ssh2Read = reader.read.bind(reader);
+    reader.read = (payload) => {
+      const read = ssh2Read(payload);
+      if (read[0] === KEXINIT) peer = nameLists(read);
+      return read;
+    };
+    return reader;
   };
-  const lists = protocol._offer.lists;
-  const client = [
-    lists.kex,
-    lists.serverHostKey,
-    lists.cs.cipher,
-    lists.sc.cipher,
-    lists.cs.mac,
-    lists.sc.mac,
-    lists.cs.compress,
-    lists.sc.compress,
-  ];
+  const packets = protocol._packetRW;
+  let reader = watch(packets.read);
+  Object.defineProperty(packets, 'read', {
+    get: () => reader,
+    set: (next: PacketReader) => {
+      reader = watch(next);
+    },
+  });
   const ssh2OnError = protocol._onError;
   protocol._onError = (error) => {
     const mismatch = mismatches.get(error.message);
     if (mismatch) {
-      const ours = client[mismatch.index];
-      const offered = server?.[mismatch.index];
+      const lists = protocol._offer.lists;
+      const ours = [
+        lists.kex,
+        lists.serverHostKey,
+        lists.cs.cipher,
+        lists.sc.cipher,
+        lists.cs.mac,
+        lists.sc.mac,
+        lists.cs.compress,
+        lists.sc.compress,
+      ][mismatch.index];
+      const offered = peer?.[mismatch.index];
       if (ours && offered) {
-        mismatched({
-          what: mismatch.what,
-          client: ours.array,
-          server: offered,
-        });
+        mismatched(
+          new AlgorithmNegotiationError(mismatch.what, ours.array, offered),
+        );
       }
     }
     ssh2OnError(error);

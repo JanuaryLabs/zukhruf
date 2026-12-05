@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { createRequire } from 'node:module';
 import { type Socket, createServer } from 'node:net';
 
 import { createClock } from '@sinonjs/fake-timers';
@@ -7,7 +8,12 @@ import ssh2 from 'ssh2';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { AlgorithmNegotiationError, Client } from './index.ts';
+import {
+  AlgorithmNegotiationError,
+  Client,
+  PrivateKey,
+  ServerConn,
+} from './index.ts';
 import { hostKey } from './testing/host-key.ts';
 
 /** The eight name-lists of a KEXINIT that the key exchange negotiates, in the order of RFC 4253 §7.1: key exchange, host key, the ciphers, the MACs and the compressions, each client to server first. */
@@ -198,6 +204,135 @@ void test("a server with no host key algorithm of the client's hostKeyAlgorithms
       message:
         'ssh: handshake failed: ssh: no common algorithm for host key; we offered: ["ssh-ed25519"], peer offered: ["ecdsa-sha2-nistp256"]',
     });
+  } finally {
+    server.close();
+  }
+});
+
+/** The name-lists of an ssh2 1.17.0 KexInit, by kind (lib/protocol/kex.js:1647-1700). */
+interface OfferLists {
+  readonly kex: { readonly array: readonly string[] };
+  readonly cs: Record<
+    'cipher' | 'mac' | 'compress',
+    { readonly array: readonly string[] }
+  >;
+  readonly sc: Record<
+    'cipher' | 'mac' | 'compress',
+    { readonly array: readonly string[] }
+  >;
+}
+
+/** The offer of an ssh2 1.17.0 Protocol (lib/protocol/Protocol.js:234), which kexinit() sends at each key exchange (lib/protocol/kex.js:110-111). */
+interface OfferingProtocol {
+  _offer: { readonly lists: OfferLists };
+}
+
+/** A new KexInit of ssh2 1.17.0 with these name-lists (lib/protocol/kex.js:1642, exported at :1869). */
+function newKexInit(lists: object): OfferingProtocol['_offer'] {
+  const kex: unknown = createRequire(import.meta.url)(
+    'ssh2/lib/protocol/kex.js',
+  );
+  assert.ok(
+    typeof kex === 'object' &&
+      kex !== null &&
+      'KexInit' in kex &&
+      typeof kex.KexInit === 'function',
+  );
+  return Reflect.construct(kex.KexInit, [lists]);
+}
+
+void test("a server that starts a rekey after the connection is ready with no host key algorithm of the client's ends the client with AlgorithmNegotiationError, which wait() rejects with Go's text and no handshake prefix", async () => {
+  // Arrange
+  const server = new ssh2.Server({ hostKeys: [hostKey()] }, (connection) => {
+    connection.on('error', () => {});
+    connection.on('authentication', (context) => context.accept());
+    connection.once('ready', () => {
+      const protocol: OfferingProtocol = Reflect.get(connection, '_protocol');
+      const { kex, cs, sc } = protocol._offer.lists;
+      const direction = (lists: OfferLists['cs']) => ({
+        cipher: lists.cipher.array,
+        mac: lists.mac.array,
+        compress: lists.compress.array,
+        lang: [],
+      });
+      protocol._offer = newKexInit({
+        kex: kex.array,
+        serverHostKey: ['ssh-ed25519'],
+        cs: direction(cs),
+        sc: direction(sc),
+      });
+      connection.rekey();
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address !== null && typeof address === 'object');
+    await using client = await Client.dial(`127.0.0.1:${address.port}`, {
+      user: 'test',
+      auth: [{ type: 'password', password: 'test' }],
+      hostKey: () => undefined,
+      hostKeyAlgorithms: ['ecdsa-sha2-nistp256'],
+      clock: createClock(),
+    });
+
+    // Act
+    const ended = await client.wait().then(
+      () => assert.fail('wait() resolved'),
+      (error: unknown) => error,
+    );
+
+    // Assert
+    assert.ok(ended instanceof AlgorithmNegotiationError, String(ended));
+    assert.equal(
+      ended.message,
+      'ssh: no common algorithm for host key; we offered: ["ecdsa-sha2-nistp256"], peer offered: ["ssh-ed25519"]',
+    );
+    assert.equal(ended.what, 'host key');
+    assert.deepEqual(ended.supportedAlgorithms, ['ecdsa-sha2-nistp256']);
+    assert.deepEqual(ended.requestedAlgorithms, ['ssh-ed25519']);
+  } finally {
+    server.close();
+  }
+});
+
+void test("a client that offers no host key algorithm of the server's rejects ServerConn.handshake with AlgorithmNegotiationError, the server's names as ours and the client's as the peer's, without a prefix, as Go's NewServerConn returns it", async () => {
+  // Arrange
+  const handshake = Promise.withResolvers<ServerConn>();
+  const server = createServer((socket) => {
+    ServerConn.handshake(socket, {
+      hostKeys: [PrivateKey.parse(Buffer.from(hostKey()))],
+      password: () => true,
+    }).then(handshake.resolve, handshake.reject);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address !== null && typeof address === 'object');
+
+    // Act
+    const dialing = Client.dial(`127.0.0.1:${address.port}`, {
+      user: 'test',
+      auth: [{ type: 'password', password: 'test' }],
+      hostKey: () => undefined,
+      hostKeyAlgorithms: ['ssh-ed25519'],
+      clock: createClock(),
+    });
+
+    // Assert
+    const [settled] = await Promise.allSettled([handshake.promise, dialing]);
+    assert.equal(settled.status, 'rejected');
+    const error: unknown = settled.reason;
+    assert.ok(error instanceof AlgorithmNegotiationError, String(error));
+    assert.equal(
+      error.message,
+      'ssh: no common algorithm for host key; we offered: ["ecdsa-sha2-nistp256"], peer offered: ["ssh-ed25519"]',
+    );
+    assert.equal(error.what, 'host key');
+    assert.deepEqual(error.supportedAlgorithms, ['ecdsa-sha2-nistp256']);
+    assert.deepEqual(error.requestedAlgorithms, ['ssh-ed25519']);
   } finally {
     server.close();
   }
