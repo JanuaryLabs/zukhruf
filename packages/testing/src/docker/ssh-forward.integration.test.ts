@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
-import { type Socket, connect, createServer } from 'node:net';
+import { createServer } from 'node:net';
 import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
@@ -29,11 +27,9 @@ import {
   runnerArgs,
 } from '../testing/global-setup-run.ts';
 import { type Sshd, startSshd } from '../testing/sshd.ts';
-import { DockerHost, quote } from './host.ts';
+import { DockerHost, hostAddress, quote } from './host.ts';
 import { reaperName } from './reaper.ts';
 import { TEST_RUN_ID } from './run-records.ts';
-import type { ServiceContainer } from './service-container.ts';
-import { DockerTestbed } from './testbed.ts';
 
 /** The path of `command` on this machine, as `command -v` of sh gives it. */
 async function which(command: string): Promise<string> {
@@ -50,7 +46,7 @@ const noEngine =
   noSshd ||
   (engine.startsWith('unix://')
     ? false
-    : `the echo container's port is on this machine only for a local unix:// engine, not ${engine}`);
+    : `the engine host of the test is this machine, so it reaches only a local unix:// engine, not ${engine}`);
 
 /** The real ssh of this machine, which `ssh -G` runs. */
 const realSsh = noSshd ? '' : await which('ssh');
@@ -62,8 +58,6 @@ const dockerCli = noEngine
 
 /** The engine host of the tests: the `Host` of the ssh_config that `reaching` writes. */
 const ENGINE_HOST = 'ssh://engine';
-
-const testbed = new DockerTestbed({ environment: process.env });
 
 /**
  * The environment of a process whose OpenSSH reaches `sshd` as the Host
@@ -118,52 +112,9 @@ async function closedPort(): Promise<number> {
   return address.port;
 }
 
-async function text(stream: Readable): Promise<string> {
-  const chunks = await Array.fromAsync(stream, (chunk) => Buffer.from(chunk));
-  return Buffer.concat(chunks).toString('utf8');
-}
-
-/** Sends `message` to 127.0.0.1:`port`, ends the input, and reads the answer to its end. */
-async function echo(port: number, message: string): Promise<string> {
-  const socket = connect(port, '127.0.0.1');
-  socket.end(message);
-  return text(socket);
-}
-
-/**
- * A container on the local engine whose port 80 echoes each connection: busybox nc runs cat for each one.
- * Its readiness wait ends at `signal`, the limit of the test, or when the container exits.
- */
-function echoService(signal: AbortSignal): Promise<ServiceContainer> {
-  return testbed.serve(
-    { Image: 'alpine:latest', Cmd: ['nc', '-lk', '-p', '80', '-e', 'cat'] },
-    {
-      internalPort: 80,
-      wait: {
-        until: (service, exited) =>
-          waitFor(
-            async () => assert.equal(await echo(service.port, 'up'), 'up'),
-            { signal: AbortSignal.any([signal, exited]) },
-          ),
-        timeout: 60_000,
-      },
-    },
-  );
-}
-
-/** An open connection to 127.0.0.1:`port` that has had an answer, so its channel is open at the far end. */
-async function openConnection(port: number): Promise<Socket> {
-  const socket = connect(port, '127.0.0.1');
-  socket.write('ping');
-  const [answer]: unknown[] = await once(socket, 'data');
-  assert.equal(String(answer), 'ping');
-  return socket;
-}
-
 /** A Node process that runs `body` with `DockerHost` in scope. */
 function nodeWithHost(body: string) {
   const source = `
-    import { connect } from 'node:net';
     import { DockerHost } from ${JSON.stringify(new URL('./host.ts', import.meta.url).href)};
     ${body}
   `;
@@ -171,32 +122,37 @@ function nodeWithHost(body: string) {
 }
 
 test(
-  'a lost SSH connection ends the open connections of a forward, and close rejects with the loss',
-  { skip: noEngine },
-  async (t) => {
-    // Arrange: a connection through the forward has had its answer.
-    await using sshd = await startSshd();
-    await using service = await echoService(t.signal);
-    const host = new DockerHost(ENGINE_HOST, {
-      environment: await reaching(sshd),
-    });
-    const forward = await host.forward(service.port);
-    const socket = await openConnection(forward.port);
-    const ended = once(socket, 'close');
+  'the address of an ssh:// engine host is the address of the HostName that OpenSSH connects to for that host, not of the host name of the endpoint',
+  { skip: noSshd },
+  async () => {
+    // Arrange: the Host of the endpoint is an alias, whose HostName is an
+    // address of TEST-NET-1 (RFC 5737); no connection is made to it.
+    await using directory = await new TemporaryFiles().directory('ssh-alias-');
+    const config = join(directory.path, 'ssh_config');
+    await writeFile(
+      config,
+      `Host ${new URL(ENGINE_HOST).hostname}\n  HostName 192.0.2.10\n`,
+    );
+    const bin = join(directory.path, 'bin');
+    await mkdir(bin);
+    await writeFile(
+      join(bin, 'ssh'),
+      `#!/bin/sh\nexec ${quote(realSsh)} -F ${quote(config)} "$@"\n`,
+      { mode: 0o755 },
+    );
 
-    // Act: the engine host ends every SSH connection.
-    sshd.kill('SIGKILL');
-    await ended;
+    // Act
+    const address = await hostAddress(`${ENGINE_HOST}/var/run/docker.sock`, {
+      PATH: `${bin}:/usr/bin:/bin`,
+    });
 
     // Assert
-    await assert.rejects(forward.close(), {
-      message: 'Docker SSH forwarding was lost: ssh: the connection was lost',
-    });
+    assert.equal(address, '192.0.2.10');
   },
 );
 
 test(
-  'a forward to an engine host that does not answer rejects with the error of the connect',
+  'a shell on an engine host that does not answer rejects with the error of the connect',
   { skip: noSshd },
   async () => {
     // Arrange: the config names a port where nothing listens.
@@ -206,59 +162,10 @@ test(
     });
 
     // Act
-    const forward = host.forward(80);
+    const shell = host.shell('echo unreachable');
 
     // Assert
-    await assert.rejects(forward, { code: 'ECONNREFUSED' });
-  },
-);
-
-test(
-  'a connection to a port where nothing listens on the engine host ends, and is no loss of the forward: close resolves',
-  { skip: noSshd },
-  async () => {
-    // Arrange: a readiness probe connects before its server listens.
-    await using sshd = await startSshd();
-    const host = new DockerHost(ENGINE_HOST, {
-      environment: await reaching(sshd),
-    });
-    const forward = await host.forward(await closedPort());
-    const socket = connect(forward.port, '127.0.0.1');
-    socket.on('error', () => {});
-
-    // Act
-    await once(socket, 'close');
-
-    // Assert
-    await forward.close();
-  },
-);
-
-test(
-  'a client that resets its connection, while its channel opens or after its answer, ends only that connection: the process gets no error, the forward carries the next connection, and close resolves',
-  { skip: noEngine },
-  async (t) => {
-    // Arrange
-    await using sshd = await startSshd();
-    await using service = await echoService(t.signal);
-    const host = new DockerHost(ENGINE_HOST, {
-      environment: await reaching(sshd),
-    });
-    const forward = await host.forward(service.port);
-
-    // Act: one client resets before its channel is open, another after its answer.
-    const early = connect(forward.port, '127.0.0.1');
-    await once(early, 'connect');
-    early.resetAndDestroy();
-    const answered = await openConnection(forward.port);
-    answered.resetAndDestroy();
-
-    // Assert: an error of either connection would fail this test as an uncaught exception.
-    assert.equal(
-      await echo(forward.port, 'after two resets'),
-      'after two resets',
-    );
-    await forward.close();
+    await assert.rejects(shell, { code: 'ECONNREFUSED' });
   },
 );
 
@@ -286,85 +193,6 @@ test(
 );
 
 test(
-  'a process killed while its forward carries a connection leaves no process of the connection on the engine host',
-  { skip: noEngine },
-  async (t) => {
-    // Arrange: a process holds a forward with a connection through it.
-    await using sshd = await startSshd();
-    await using service = await echoService(t.signal);
-    const environment = await reaching(sshd);
-    await using child = await new Command(
-      process.execPath,
-      nodeWithHost(`
-        const host = new DockerHost(${JSON.stringify(ENGINE_HOST)}, { environment: ${JSON.stringify(environment)} });
-        const forward = await host.forward(${service.port});
-        const socket = connect(forward.port, '127.0.0.1');
-        socket.write('ping');
-        socket.once('data', () => console.log('carrying'));
-      `),
-      { name: 'forward holder', env: process.env, clock: globalThis },
-    ).start({ stdin: 'ignore', stderr: 'inherit', signal: t.signal });
-    const { value: line } = await child.lines()[Symbol.asyncIterator]().next();
-    assert.equal(line, 'carrying');
-
-    // Act
-    child.signal('SIGKILL');
-    await child.ended;
-
-    // Assert: each sshd of the process's connections has exited.
-    await sshd.connectionsEnded({ signal: t.signal });
-  },
-);
-
-test(
-  'close of a forward closes its port and the connections that it carries',
-  { skip: noEngine },
-  async (t) => {
-    // Arrange
-    await using sshd = await startSshd();
-    await using service = await echoService(t.signal);
-    const host = new DockerHost(ENGINE_HOST, {
-      environment: await reaching(sshd),
-    });
-    const forward = await host.forward(service.port);
-    const socket = await openConnection(forward.port);
-    const ended = once(socket, 'close');
-
-    // Act
-    await forward.close();
-
-    // Assert
-    await ended;
-    await assert.rejects(echo(forward.port, 'after close'), {
-      code: 'ECONNREFUSED',
-    });
-  },
-);
-
-test(
-  'a forward carries a connection to the port of the engine host, both ways',
-  { skip: noEngine },
-  async (t) => {
-    // Arrange
-    await using sshd = await startSshd();
-    await using service = await echoService(t.signal);
-    const host = new DockerHost(ENGINE_HOST, {
-      environment: await reaching(sshd),
-    });
-    const forward = await host.forward(service.port);
-    try {
-      // Act
-      const answer = await echo(forward.port, 'through the engine host');
-
-      // Assert
-      assert.equal(answer, 'through the engine host');
-    } finally {
-      await forward.close();
-    }
-  },
-);
-
-test(
   'shell gives the stdout of a script that reads its input on stdin, with the last newline',
   { skip: noSshd },
   async () => {
@@ -384,22 +212,17 @@ test(
 
 test(
   'after its SSH connection was lost, the next shell of the host opens a new one',
-  { skip: noEngine },
-  async (t) => {
-    // Arrange: the host's connection is lost while a forward carries a connection.
+  { skip: noSshd },
+  async () => {
+    // Arrange: the host's connection is lost while a shell runs on it.
     await using sshd = await startSshd();
-    await using service = await echoService(t.signal);
     const host = new DockerHost(ENGINE_HOST, {
       environment: await reaching(sshd),
     });
-    const forward = await host.forward(service.port);
-    const socket = await openConnection(forward.port);
-    const ended = once(socket, 'close');
+    await host.shell('true');
+    const cut = assert.rejects(host.shell('sleep 30'));
     sshd.kill('SIGKILL');
-    await ended;
-    await assert.rejects(forward.close(), {
-      message: /^Docker SSH forwarding was lost: /,
-    });
+    await cut;
 
     // Act
     const { stdout } = await host.shell('echo again');
@@ -410,12 +233,12 @@ test(
 );
 
 test(
-  'a run on an ssh:// engine serves its SSH connection to its test processes: the engine at the run’s docker.sock, shells and forwards through its control master, and its teardown removes the run’s sockets',
+  'a run on an ssh:// engine serves its SSH connection to its test processes: the engine at the run’s docker.sock and shells through its control master, and its teardown removes the run’s sockets',
   { skip: noEngine },
   async (t) => {
     // Arrange: an engine host whose sessions reach the local engine, and a
     // test file that uses the engine, a directory of the engine host and a
-    // forwarded port.
+    // published port.
     await using sshd = await startSshd({
       config: [`SetEnv PATH=${dockerCli}:/usr/bin:/bin DOCKER_HOST=${engine}`],
     });
@@ -442,13 +265,13 @@ test(
             internalPort: 80,
             wait: { until: (service, signal) =>
               retryUntilReady(async () => {
-                const socket = connect(service.port, '127.0.0.1');
+                const socket = connect(service.port, service.host);
                 socket.end('up');
                 if ((await text(socket)) !== 'up') throw new Error('not up yet');
               }, { signal }), timeout: 60_000 },
           },
         );
-        await service.disconnect();
+        await service.cleanup();
         await writeFile(${JSON.stringify(result)}, JSON.stringify({ run: process.env.${TEST_RUN_ID}, dockerHost: process.env.DOCKER_HOST, note }));
       });
       `,
@@ -576,7 +399,7 @@ async function runnerOn(
 }
 
 test(
-  'a burst of connections at the run’s docker.sock and at a forward through its control master has at most 32 channel opens in flight on the run’s SSH connection, all told, and each connection opens while the ones before it stay open (ADR 0043)',
+  'a burst of connections at the run’s docker.sock has at most 32 channel opens in flight on the run’s SSH connection, and each connection opens while the ones before it stay open (ADR 0043)',
   { skip: noSshd },
   async (t) => {
     // Arrange: the engine host holds the opens until 32 are in flight, or
@@ -613,17 +436,9 @@ test(
       import { once } from 'node:events';
       import { writeFile } from 'node:fs/promises';
       import { connect } from 'node:net';
-      import { DockerHost } from ${JSON.stringify(new URL('./host.ts', import.meta.url).href)};
-      import { servedConnection } from ${JSON.stringify(new URL('./run-records.ts', import.meta.url).href)};
       test('a burst', async () => {
-        const served = await servedConnection(process.env.DOCKER_HOST);
-        const host = new DockerHost(served.endpoint, { master: served.master });
-        const forward = await host.forward(5432);
         const path = new URL(process.env.DOCKER_HOST).pathname;
-        const sockets = [
-          ...Array.from({ length: ${connections / 2} }, () => connect(path)),
-          ...Array.from({ length: ${connections / 2} }, () => connect(forward.port, '127.0.0.1')),
-        ];
+        const sockets = Array.from({ length: ${connections} }, () => connect(path));
         try {
           const answers = await Promise.all(sockets.map(async (socket) => {
             socket.write('ping');
@@ -633,7 +448,6 @@ test(
           await writeFile(${JSON.stringify(result)}, JSON.stringify(answers));
         } finally {
           for (const socket of sockets) socket.destroy();
-          await forward.close();
         }
       });
       `,
@@ -649,10 +463,10 @@ test(
       JSON.parse(await readFile(result, 'utf8')),
       Array.from({ length: connections }, () => 'ping'),
     );
-    assert.deepEqual(targets.toSorted(), [
-      ...Array.from({ length: connections / 2 }, () => ENGINE_SOCKET),
-      ...Array.from({ length: connections / 2 }, () => '127.0.0.1:5432'),
-    ]);
+    assert.deepEqual(
+      targets,
+      Array.from({ length: connections }, () => ENGINE_SOCKET),
+    );
     assert.equal(most, OPENS_IN_FLIGHT);
   },
 );
@@ -866,31 +680,6 @@ test(
 
     // Assert
     await assert.rejects(shell, { code: 'ENOENT' });
-  },
-);
-
-test(
-  'in a run whose control master is gone, a connection to a forward ends, and close rejects with the error of the master socket',
-  { skip: noSshd },
-  async () => {
-    // Arrange
-    await using directory = await new TemporaryFiles().directory('run-');
-    const host = new DockerHost(ENGINE_HOST, {
-      master: join(directory.path, 'ssh.sock'),
-    });
-    const forward = await host.forward(80);
-    const socket = connect(forward.port, '127.0.0.1');
-    socket.on('error', () => {});
-
-    // Act
-    await once(socket, 'close');
-
-    // Assert
-    await assert.rejects(forward.close(), (error: Error) => {
-      assert.match(error.message, /^Docker SSH forwarding was lost: /);
-      assert.equal(Reflect.get(Object(error.cause), 'code'), 'ENOENT');
-      return true;
-    });
   },
 );
 

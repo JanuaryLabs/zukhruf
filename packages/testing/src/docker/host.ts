@@ -1,13 +1,11 @@
-import { once } from 'node:events';
-import { type Socket, createServer } from 'node:net';
+import { lookup } from 'node:dns/promises';
 import type { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 
 import pMemoize, { pMemoizeClear } from 'p-memoize';
 
 import { RefCount } from '@zukhruf/async';
 import { parseHost } from '@zukhruf/docker';
-import { type Client, OpenChannelError } from '@zukhruf/ssh';
+import type { Client } from '@zukhruf/ssh';
 import { type Environment, OpenSshConfig } from '@zukhruf/ssh/config';
 import { ControlClient } from '@zukhruf/ssh/control';
 
@@ -55,11 +53,30 @@ const messageOf = (error: unknown): string =>
   Error.isError(error) ? error.message : String(error);
 
 /**
+ * The address of the engine's host where this machine reaches the ports that
+ * the engine publishes (ADR 0049): 127.0.0.1 for an engine on this machine;
+ * for an SSH engine, the address of the host name that OpenSSH connects to,
+ * as this machine resolves it, such as the tailnet address of the host.
+ */
+export async function hostAddress(
+  endpoint: string,
+  environment: Environment,
+): Promise<string> {
+  const engine = parseHost(endpoint);
+  if (engine.kind !== 'ssh') return '127.0.0.1';
+  const { hostname } = await OpenSshConfig.resolve(engine.destination, {
+    flags: SSH_FLAGS,
+    environment,
+  });
+  return (await lookup(hostname)).address;
+}
+
+/**
  * The endpoint of an engine, for what the Engine API does not do: a shell on
- * the host of an SSH engine and port forwards from it. In a run of the global
- * setup, it opens each channel through the run's control master, which the
- * setup serves (ADR 0024); else through one SSH connection of its own, opened on
- * first use with the settings of OpenSSH for `environment`.
+ * the host of an SSH engine. In a run of the global setup, it opens each
+ * channel through the run's control master, which the setup serves (ADR
+ * 0024); else through one SSH connection of its own, opened on first use with
+ * the settings of OpenSSH for `environment`.
  */
 export class DockerHost {
   readonly endpoint: string;
@@ -126,78 +143,6 @@ export class DockerHost {
         );
       return { stdout, stderr };
     });
-  }
-
-  /**
-   * A TCP port on 127.0.0.1 of this machine whose connections each reach
-   * 127.0.0.1:`port` of the engine's host through a channel. A channel that
-   * the loss of its SSH connection ended, or a connection that could not
-   * reach the connection or the run's master, makes close() reject.
-   */
-  async forward(
-    port: number,
-  ): Promise<{ port: number; close: () => Promise<void> }> {
-    if (!this.remote) return { port, close: async () => {} };
-    // An engine host that this process cannot reach fails the forward here,
-    // not at the first connection of a database client.
-    if ('environment' in this.#channels)
-      await this.#connect(this.#channels.environment);
-    const sockets = new Set<Socket>();
-    let lost: unknown;
-    const carry = async (socket: Socket): Promise<void> => {
-      sockets.add(socket);
-      socket.once('close', () => sockets.delete(socket));
-      // A client that resets its connection ends only this connection, and no
-      // pipe listens for that error while the channel opens or after both
-      // pipes settle; without a listener it would throw in this process (#6737).
-      socket.on('error', () => undefined);
-      const channel = await this.#through((channels) =>
-        channels.dial('tcp', `127.0.0.1:${port}`),
-      ).catch((error: unknown) => {
-        // A server that refuses the channel refuses this one connection, as
-        // a port where nothing listens yet refuses a readiness probe.
-        if (!(error instanceof OpenChannelError)) lost ??= error;
-        return undefined;
-      });
-      if (!channel) return void socket.destroy();
-      // A channel of a lost connection fails with the error of the loss as
-      // its cause (@zukhruf/ssh); a write to a channel that the far end
-      // closed has none.
-      channel.once('error', (error: Error) => {
-        if (error.cause !== undefined) lost ??= error;
-      });
-      await Promise.allSettled([
-        pipeline(socket, channel),
-        pipeline(channel, socket),
-      ]);
-    };
-    const server = createServer({ allowHalfOpen: true }, (socket) => {
-      void carry(socket);
-    });
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    server.unref();
-    const address = server.address();
-    if (!address || typeof address === 'string')
-      throw new Error('Docker forwarding did not acquire a TCP port');
-    let closing: Promise<void> | undefined;
-    const close = (): Promise<void> => {
-      closing ??= (async () => {
-        const closed = once(server, 'close');
-        server.close();
-        for (const socket of sockets) socket.destroy();
-        await closed;
-        if (lost !== undefined)
-          throw new Error(
-            `Docker SSH forwarding was lost: ${messageOf(lost)}`,
-            {
-              cause: lost,
-            },
-          );
-      })();
-      return closing;
-    };
-    return { port: address.port, close };
   }
 
   /** Opens a channel through the run's control master of the global setup, or else through the connection of this process. */

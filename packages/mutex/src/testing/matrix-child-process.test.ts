@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { chmod } from 'node:fs/promises';
-import { type Socket, connect, createServer } from 'node:net';
+import type { IncomingMessage } from 'node:http';
+import { get } from 'node:https';
+import { type Socket, createServer } from 'node:net';
 import { type TestContext, test } from 'node:test';
+import { connect as connectTls } from 'node:tls';
 
-import { Docker } from '@zukhruf/docker';
+import { type Container, Docker } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
@@ -131,45 +134,80 @@ interface SecondEngine extends AsyncDisposable {
 }
 
 /**
+ * The TLS options of a client of a docker:dind engine: the client
+ * certificate that its entrypoint writes to /certs/client before it starts
+ * dockerd, read through the Engine API, and `docker`, a name of the server
+ * certificate, which does not name the address of the engine's host.
+ */
+async function dindClient(
+  container: Container,
+): Promise<{ ca: string; cert: string; key: string; servername: string }> {
+  const [ca = '', cert = '', key = ''] = await Promise.all(
+    ['ca', 'cert', 'key'].map(async (name) => {
+      const read = await container.exec({
+        Cmd: ['cat', `/certs/client/${name}.pem`],
+      });
+      if (read.exitCode !== 0)
+        throw new Error(`cat ${name}.pem exited with ${read.exitCode}`);
+      return read.stdout;
+    }),
+  );
+  return { ca, cert, key, servername: 'docker' };
+}
+
+/**
  * A docker-in-docker engine, created by this run's testbed, and a unix
- * socket at `relay` on this machine that relays to its TCP port. The testbed
- * publishes that port on 127.0.0.1 of the engine's host only: it gives root
- * there.
+ * socket at `relay` on this machine that relays to its TCP port over TLS.
+ * The testbed publishes that port on the address of the engine's host only
+ * (@zukhruf/testing ADR 0049), and the port takes only a client with the
+ * certificate of the engine.
  */
 async function secondEngine(relay: string): Promise<SecondEngine> {
   await using stack = new AsyncDisposableStack();
   const service = stack.use(
     await new DockerTestbed({ environment: process.env }).serve(
+      // The image's command: the entrypoint makes the certificates of its
+      // TLS, and dockerd listens on /var/run/docker.sock and on 2376 with them.
+      { Image: 'docker:28.5.2-dind', HostConfig: { Privileged: true } },
       {
-        Image: 'docker:28.5.2-dind',
-        Cmd: [
-          'dockerd',
-          '--host=unix:///var/run/docker.sock',
-          '--host=tcp://0.0.0.0:2375',
-          '--tls=false',
-        ],
-        Env: ['DOCKER_TLS_CERTDIR='],
-        HostConfig: { Privileged: true },
-      },
-      {
-        internalPort: 2375,
+        internalPort: 2376,
         // dockerd logs `API listen on <address>` right before it serves the
         // listener, after the daemon and its routes are ready (moby
         // v28.5.2 cmd/dockerd/daemon.go).
         wait: {
           until: async (service, signal) => {
-            await forLogMessage(/API listen on \S*:2375/)(service, signal);
-            const ping = await fetch(`http://127.0.0.1:${service.port}/_ping`);
-            if (!ping.ok) throw new Error(`The ping answered ${ping.status}`);
+            await forLogMessage(/API listen on \S*:2376/)(service, signal);
+            const tls = await dindClient(service.container);
+            const { statusCode } = await new Promise<IncomingMessage>(
+              (resolve, reject) => {
+                get(
+                  {
+                    host: service.host,
+                    port: service.port,
+                    path: '/_ping',
+                    agent: false,
+                    ...tls,
+                  },
+                  (response) => resolve(response.resume()),
+                ).once('error', reject);
+              },
+            );
+            if (statusCode !== 200)
+              throw new Error(`The ping answered ${statusCode}`);
           },
           timeout: 60_000,
         },
       },
     ),
   );
+  const tls = await dindClient(service.container);
   const connections = new Set<Socket>();
   const server = createServer((client) => {
-    const upstream = connect(service.port, service.host);
+    const upstream = connectTls({
+      port: service.port,
+      host: service.host,
+      ...tls,
+    });
     for (const socket of [client, upstream]) {
       connections.add(socket);
       socket.on('close', () => connections.delete(socket));
@@ -221,10 +259,11 @@ async function secondEngine(relay: string): Promise<SecondEngine> {
     Entrypoint: [
       'sh',
       '-c',
-      'docker save "$@" | docker --host tcp://127.0.0.1:2375 load',
+      'tls=$(mktemp -d) && printf %s "$CA" > "$tls/ca.pem" && printf %s "$CERT" > "$tls/cert.pem" && printf %s "$KEY" > "$tls/key.pem" && docker save "$@" | docker --host tcp://127.0.0.1:2376 --tlsverify --tlscacert "$tls/ca.pem" --tlscert "$tls/cert.pem" --tlskey "$tls/key.pem" load',
       'sh',
     ],
     Cmd: images,
+    Env: [`CA=${tls.ca}`, `CERT=${tls.cert}`, `KEY=${tls.key}`],
     HostConfig: {
       Binds: ['/var/run/docker.sock:/var/run/docker.sock'],
       NetworkMode: `container:${service.container.id}`,

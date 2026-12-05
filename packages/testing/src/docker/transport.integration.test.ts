@@ -7,6 +7,7 @@ import pg from 'pg';
 import { Mysql } from '../databases/mysql.ts';
 import { Postgres } from '../databases/postgres.ts';
 import { SQL_SERVER_FULL_IMAGE, SqlServer } from '../databases/sqlserver.ts';
+import { engineAddress } from '../testing/current-engine.ts';
 import { DockerTestbed } from './index.ts';
 
 const docker = new DockerTestbed({ environment: process.env });
@@ -46,7 +47,7 @@ test('ports stay private and handles keep their original engine', async () => {
   )?.inspect();
   assert.equal(
     container?.NetworkSettings?.Ports?.['5432/tcp']?.[0]?.HostIp,
-    '127.0.0.1',
+    await engineAddress(),
   );
   assert.deepEqual(
     {

@@ -150,9 +150,15 @@ const dropWhenQuiet = [
   'iptables -I OUTPUT -p tcp --sport 22 -j DROP',
 ].join(' && ');
 
-/** The first bytes that the server on 127.0.0.1:`port` sends, or nothing when it closes first. */
-async function banner(port: number): Promise<string> {
-  const socket = connect(port, '127.0.0.1');
+/** The first bytes that the server at `host`:`port` sends, or nothing when it closes first. */
+async function banner({
+  host,
+  port,
+}: {
+  host: string;
+  port: number;
+}): Promise<string> {
+  const socket = connect(port, host);
   try {
     const [data] = await Promise.race([
       once(socket, 'data'),
@@ -203,7 +209,7 @@ async function droppableSshEngine() {
         wait: {
           until: async (service, signal) => {
             await forLogMessage('Server listening on ')(service, signal);
-            assert.match(await banner(service.port), /^SSH-2\.0-/);
+            assert.match(await banner(service), /^SSH-2\.0-/);
           },
           timeout: 60_000,
         },

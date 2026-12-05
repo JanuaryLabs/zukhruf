@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { isIPv6 } from 'node:net';
+
+import pg from 'pg';
 
 import { Latency, Proxy } from '@zukhruf/chaos';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
 
 import { DockerTestbed } from '../docker/index.ts';
+import { engineAddress } from '../testing/current-engine.ts';
 import { Postgres, type PostgresDatabase, postgresPool } from './postgres.ts';
 
 const postgres = new Postgres({ environment: process.env });
@@ -23,6 +27,40 @@ async function exists(
     ]);
   return rows[0].n === 1;
 }
+
+test('a database of the shared server is at the address of the engine’s host and the port that the engine published there, and its connection string reaches it from this machine with no SSH channel', async () => {
+  // Act
+  await using database = await postgres.database();
+
+  // Assert
+  const address = await engineAddress();
+  const container = await (
+    await docker.client()
+  ).containers.find(database.containerId);
+  assert.ok(container);
+  assert.deepEqual(
+    (await container.inspect()).NetworkSettings?.Ports?.['5432/tcp'],
+    [{ HostIp: address, HostPort: String(database.port) }],
+  );
+  assert.equal(database.host, address);
+  const url = new URL(database.connectionString);
+  // A URL writes an IPv6 address in brackets.
+  assert.deepEqual(
+    [url.hostname, url.port],
+    [isIPv6(address) ? `[${address}]` : address, String(database.port)],
+  );
+  const session = new pg.Client({
+    connectionString: database.connectionString,
+  });
+  try {
+    await session.connect();
+    assert.deepEqual((await session.query('SELECT 1 AS one')).rows, [
+      { one: 1 },
+    ]);
+  } finally {
+    await session.end();
+  }
+});
 
 test('the disposal of a database waits until every client of its pools has closed before the drop, so no client gets the error of the drop', async () => {
   // Arrange: four idle clients of a pool that reaches the server through a proxy that forwards their goodbye 1 s late.

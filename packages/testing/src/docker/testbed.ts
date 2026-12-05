@@ -25,14 +25,19 @@ import {
   LEASE_LABEL,
   sweepLeaseName,
 } from './engine-lease.ts';
-import { DockerHost } from './host.ts';
+import { DockerHost, hostAddress } from './host.ts';
+import { publishedPorts } from './published-ports.ts';
 import { REAPER_DEFAULTS, ReaperHold, SERVER_LABEL } from './reaper.ts';
 import { TEST_RUN_LABEL, readRunId, servedConnection } from './run-records.ts';
-import { ServiceContainer } from './service-container.ts';
+import {
+  DedicatedServer,
+  type ServiceContainer,
+  SharedServer,
+} from './service-container.ts';
 import type { Wait } from './wait-strategy.ts';
 
 export interface ServiceOptions extends CancelOptions {
-  /** The container's port that answers on 127.0.0.1 of this machine. */
+  /** The container's port, which the engine publishes on the address of its host (ADR 0049). */
   internalPort: number;
   /** Without it, the engine names a dedicated server; a shared server's name comes from its request. */
   name?: string;
@@ -49,10 +54,11 @@ export interface DockerTestbedOptions {
   environment: Environment;
 }
 
-/** The engine of this instance: the client, and its host for SSH shells and forwards. */
+/** The engine of this instance: the client, its host for SSH shells, and the address of that host where it publishes ports. */
 interface Engine {
   client: Docker;
   host: DockerHost;
+  address: string;
 }
 
 /** The run's labels, in the shape of a body. */
@@ -126,12 +132,14 @@ export class DockerTestbed {
     });
     try {
       const served = await servedConnection(client.host);
+      const host =
+        served === undefined
+          ? new DockerHost(client.host, { environment: this.#environment })
+          : new DockerHost(served.endpoint, { master: served.master });
       return {
         client,
-        host:
-          served === undefined
-            ? new DockerHost(client.host, { environment: this.#environment })
-            : new DockerHost(served.endpoint, { master: served.master }),
+        host,
+        address: await hostAddress(host.endpoint, this.#environment),
       };
     } catch (error) {
       await client[Symbol.asyncDispose]();
@@ -220,11 +228,15 @@ export class DockerTestbed {
   async serve(
     body: EngineApi.ContainerCreateRequest,
     options: ServiceOptions,
-  ): Promise<ServiceContainer> {
+  ): Promise<DedicatedServer> {
     const { signal } = options;
     const cancel: CancelOptions = signal === undefined ? {} : { signal };
     const engine = await untilAborted(this.#engine(), signal);
-    const published = this.#published(this.#owned(body), options.internalPort);
+    const published = this.#published(
+      this.#owned(body),
+      options.internalPort,
+      engine.address,
+    );
     // The create takes no signal: an abort after the engine made the
     // container would leave it. The start that follows takes it, and a
     // failed start removes the container.
@@ -237,21 +249,34 @@ export class DockerTestbed {
         ),
       cancel,
     );
-    const remove = () => container.remove({ force: true, v: true });
+    // The removal of the container, and of its published port once the
+    // testbed has read it.
+    const owned = new AsyncDisposableStack();
+    owned.defer(() => container.remove({ force: true, v: true }));
     try {
       return await this.#ready(
         container,
         (cancel) => this.#startOrRemove(container, cancel),
         (ready, exited) =>
-          this.#answering(engine, container, options, remove, {
-            signal: ready,
-            exited,
-          }),
+          this.#answering(
+            container,
+            options,
+            (port) => {
+              publishedPorts.add(port);
+              owned.defer(() => {
+                publishedPorts.delete(port);
+              });
+              return new DedicatedServer(container, port, () =>
+                owned.disposeAsync(),
+              );
+            },
+            { signal: ready, exited },
+          ),
         cancel,
       );
     } catch (error) {
       await using removal = new AsyncDisposableStack();
-      removal.defer(remove);
+      removal.use(owned);
       // An abort is the caller's: it gets its own reason, not the output.
       signal?.throwIfAborted();
       const output = await container.logs().then(
@@ -272,18 +297,21 @@ export class DockerTestbed {
   /**
    * Reuse one server per request on this engine, across processes, runs and
    * versions of this package. Docker reserves the name atomically. Readiness
-   * failure leaves it running. Disposal closes only the forward; the server
-   * keeps running for its other users. The engine removes the server when it
-   * stops.
+   * failure leaves it running. The server has no disposal: it runs on for
+   * its other users. The engine removes the server when it stops.
    */
   async reuse(
     body: EngineApi.ContainerCreateRequest,
     options: ServiceOptions,
-  ): Promise<ServiceContainer> {
+  ): Promise<SharedServer> {
     const { signal } = options;
     const cancel: CancelOptions = signal === undefined ? {} : { signal };
     const engine = await untilAborted(this.#engine(), signal);
-    const published = this.#published(body, options.internalPort);
+    const published = this.#published(
+      body,
+      options.internalPort,
+      engine.address,
+    );
     const request: EngineApi.ContainerCreateRequest = {
       ...published,
       HostConfig: { ...published.HostConfig, AutoRemove: true },
@@ -322,10 +350,15 @@ export class DockerTestbed {
           await container.start(cancel);
       },
       (ready, exited) =>
-        this.#answering(engine, container, options, undefined, {
-          signal: ready,
-          exited,
-        }),
+        this.#answering(
+          container,
+          options,
+          (port) => {
+            publishedPorts.add(port);
+            return new SharedServer(container, port);
+          },
+          { signal: ready, exited },
+        ),
       cancel,
     );
   }
@@ -514,14 +547,17 @@ export class DockerTestbed {
     }
   }
 
-  /** The service of `container` once its wait passes. An abort of `signal` disconnects it. */
-  async #answering(
-    engine: Engine,
+  /**
+   * The server that `server` makes of `container` at the address and port
+   * where the engine published its port, once its wait passes. `server` runs
+   * before the wait, which can connect to that port.
+   */
+  async #answering<Server extends ServiceContainer>(
     container: Container,
     { internalPort, wait }: ServiceOptions,
-    remove: (() => Promise<void>) | undefined,
+    server: (port: { host: string; port: number }) => Server,
     { exited, signal }: { exited: Promise<never>; signal: AbortSignal },
-  ): Promise<ServiceContainer> {
+  ): Promise<Server> {
     const published = await container
       .port(internalPort, 'tcp', { signal })
       .catch((error: unknown) => {
@@ -530,21 +566,10 @@ export class DockerTestbed {
       });
     // #published binds the port, so only a container that stopped has none.
     if (published === undefined) return exited;
-    const connection = await engine.host.forward(published.port);
-    const service = new ServiceContainer(
-      container,
-      connection.port,
-      connection.close,
-      remove,
-    );
-    try {
-      if (wait) await waitUntilReady(container, service, wait, signal, exited);
-      signal.throwIfAborted();
-      return service;
-    } catch (error) {
-      await service.disconnect();
-      throw error;
-    }
+    const service = server(published);
+    if (wait) await waitUntilReady(container, service, wait, signal, exited);
+    signal.throwIfAborted();
+    return service;
   }
 
   /** The run's labels. */
@@ -559,10 +584,11 @@ export class DockerTestbed {
     return { ...body, Labels: { ...body.Labels, ...this.#defaults().Labels } };
   }
 
-  /** Publishes `internalPort` on 127.0.0.1 of the engine's host. */
+  /** Publishes `internalPort` on `address` of the engine's host only (ADR 0049). */
   #published(
     body: EngineApi.ContainerCreateRequest,
     internalPort: number,
+    address: string,
   ): EngineApi.ContainerCreateRequest {
     const port = `${internalPort}/tcp`;
     return {
@@ -570,7 +596,7 @@ export class DockerTestbed {
       ExposedPorts: { [port]: {} },
       HostConfig: {
         ...body.HostConfig,
-        PortBindings: { [port]: [{ HostIp: '127.0.0.1', HostPort: '' }] },
+        PortBindings: { [port]: [{ HostIp: address, HostPort: '' }] },
       },
     };
   }

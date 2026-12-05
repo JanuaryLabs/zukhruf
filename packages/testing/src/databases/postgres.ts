@@ -4,17 +4,18 @@ import pMemoize from 'p-memoize';
 import pg from 'pg';
 
 import { untilAborted } from '@zukhruf/async';
-import type { CancelOptions } from '@zukhruf/docker';
+import type { CancelOptions, EngineApi } from '@zukhruf/docker';
 
 import { readRunId } from '../docker/run-records.ts';
-import type { ServiceContainer } from '../docker/service-container.ts';
-import { DockerTestbed } from '../docker/testbed.ts';
+import {
+  type ServiceContainer,
+  type SharedServer,
+  urlHost,
+} from '../docker/service-container.ts';
+import { DockerTestbed, type ServiceOptions } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
 import { KIND_LABEL } from './collector.ts';
-import {
-  type SharedDatabase,
-  createSharedDatabase,
-} from './database-record.ts';
+import { createSharedDatabase } from './database-record.ts';
 import type { Database, DatabaseOptions } from './database.ts';
 import { engineShare } from './engine-share.ts';
 import { type OwnedPool, OwnedPools, disposablePool } from './owned-pools.ts';
@@ -268,32 +269,27 @@ export class Postgres {
 
   /** Create an isolated database on the persistent shared server. The signal ends each wait of the call. */
   async database(cancel: CancelOptions = {}): Promise<PostgresDatabase> {
-    const container = await this.#acquire('postgres', 'reuse', cancel);
-    let database: SharedDatabase;
-    try {
-      database = await createSharedDatabase(
-        this.#docker,
-        this.#runId,
-        postgres,
-        container.container,
-        this.#options.user,
-        (name) => this.#sql(container, `CREATE DATABASE ${name}`, cancel),
-        cancel,
-      );
-    } catch (error) {
-      await container.disconnect();
-      throw error;
-    }
-    return this.#handle(container, database.name, async () => {
-      await database.drop();
-      await container.disconnect();
-    });
+    const container = await this.#docker.reuse(
+      ...(await this.#request('postgres', cancel)),
+    );
+    const database = await createSharedDatabase(
+      this.#docker,
+      this.#runId,
+      postgres,
+      container.container,
+      this.#options.user,
+      (name) => this.#sql(container, `CREATE DATABASE ${name}`, cancel),
+      cancel,
+    );
+    return this.#handle(container, database.name, () => database.drop());
   }
 
   /** Start a dedicated server; the returned handle owns its container. The signal ends each wait of the call. */
   async start(cancel: CancelOptions = {}): Promise<PostgresDatabase> {
     const { database } = this.#options;
-    const container = await this.#acquire(database, 'serve', cancel);
+    const container = await this.#docker.serve(
+      ...(await this.#request(database, cancel)),
+    );
     return this.#handle(container, database, () => container.cleanup());
   }
 
@@ -307,25 +303,22 @@ export class Postgres {
     const name = templateName(key, image, user);
     return {
       database: async (cancel = {}) => {
-        const container = await this.#acquire('postgres', 'reuse', cancel);
+        const container = await this.#docker.reuse(
+          ...(await this.#request('postgres', cancel)),
+        );
         try {
-          try {
-            return await this.#clone(container, name, cancel);
-          } catch (error) {
-            if (!isUndefinedDatabase(error)) throw error;
-          }
-          await this.#build(container, name, build, cancel);
           return await this.#clone(container, name, cancel);
         } catch (error) {
-          await container.disconnect();
-          throw error;
+          if (!isUndefinedDatabase(error)) throw error;
         }
+        await this.#build(container, name, build, cancel);
+        return await this.#clone(container, name, cancel);
       },
     };
   }
 
   async #clone(
-    container: ServiceContainer,
+    container: SharedServer,
     template: string,
     cancel: CancelOptions,
   ): Promise<PostgresDatabase> {
@@ -343,15 +336,12 @@ export class Postgres {
         ),
       cancel,
     );
-    return this.#handle(container, database.name, async () => {
-      await database.drop();
-      await container.disconnect();
-    });
+    return this.#handle(container, database.name, () => database.drop());
   }
 
   /** Builds the template `template` unless a process built it while this one waited for the lock. */
   async #build(
-    container: ServiceContainer,
+    container: SharedServer,
     template: string,
     build: PostgresTemplateOptions['build'],
     cancel: CancelOptions,
@@ -397,7 +387,7 @@ export class Postgres {
    * the session, which ends its wait, and the call rejects with its reason.
    */
   async #session<T>(
-    container: ServiceContainer,
+    container: SharedServer,
     use: (session: pg.Client) => Promise<T>,
     { signal }: CancelOptions,
   ): Promise<T> {
@@ -433,7 +423,7 @@ export class Postgres {
   }
 
   #sql(
-    container: ServiceContainer,
+    container: SharedServer,
     sql: string,
     cancel: CancelOptions,
   ): Promise<string> {
@@ -444,17 +434,17 @@ export class Postgres {
     );
   }
 
-  async #acquire(
+  /** The body and the options of a server whose first database is `database`, for `serve()` or `reuse()`. */
+  async #request(
     database: string,
-    mode: 'serve' | 'reuse',
     cancel: CancelOptions,
-  ): Promise<ServiceContainer> {
+  ): Promise<[EngineApi.ContainerCreateRequest, ServiceOptions]> {
     const { image, password, user, labels } = this.#options;
     const { mounts, flags } = await untilAborted(
       this.#resources(),
       cancel.signal,
     );
-    return this.#docker[mode](
+    return [
       {
         Image: image,
         Labels: { ...labels, [KIND_LABEL]: postgres.kind },
@@ -480,7 +470,7 @@ export class Postgres {
           timeout: 60_000,
         },
       },
-    );
+    ];
   }
 
   #handle(
@@ -493,7 +483,7 @@ export class Postgres {
     const pools = new OwnedPools<pg.Pool>('client');
     const cleanup = () => pools.dispose(release);
     return {
-      connectionString: `postgresql://${user}:${password}@${host}:${port}/${database}`,
+      connectionString: `postgresql://${user}:${password}@${urlHost(host)}:${port}/${database}`,
       image,
       user,
       password,

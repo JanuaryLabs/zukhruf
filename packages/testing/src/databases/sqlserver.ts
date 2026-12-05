@@ -11,12 +11,17 @@ import {
   type Container,
   ContainerNotFoundError,
   Docker,
+  type EngineApi,
   ImageNotFoundError,
 } from '@zukhruf/docker';
 
 import { readRunId } from '../docker/run-records.ts';
 import type { ServiceContainer } from '../docker/service-container.ts';
-import { DockerTestbed, type DockerTestbedOptions } from '../docker/testbed.ts';
+import {
+  DockerTestbed,
+  type DockerTestbedOptions,
+  type ServiceOptions,
+} from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
 import { KIND_LABEL } from './collector.ts';
 import { createSharedDatabase } from './database-record.ts';
@@ -356,35 +361,28 @@ export class SqlServer {
   /** Create an isolated database on the persistent shared server. The signal ends each wait of the call. */
   async database(cancel: CancelOptions = {}): Promise<SqlServerDatabase> {
     const image = await this.#image(cancel);
-    const container = await this.#acquire(image, 'reuse', cancel);
-    try {
-      const database = await createSharedDatabase(
-        this.#docker,
-        this.#runId,
-        sqlserver,
-        container.container,
-        this.#options.password,
-        (name) => this.#createDatabase(container, name, cancel),
-        cancel,
-      );
-      return this.#handle(container, image, database.name, async () => {
-        try {
-          await database.drop();
-        } finally {
-          await container.disconnect();
-        }
-      });
-    } catch (error) {
-      await container.disconnect();
-      throw error;
-    }
+    const container = await this.#docker.reuse(
+      ...(await this.#request(image, cancel)),
+    );
+    const database = await createSharedDatabase(
+      this.#docker,
+      this.#runId,
+      sqlserver,
+      container.container,
+      this.#options.password,
+      (name) => this.#createDatabase(container, name, cancel),
+      cancel,
+    );
+    return this.#handle(container, image, database.name, () => database.drop());
   }
 
   /** Start a dedicated server; the returned handle owns its container. The signal ends each wait of the call. */
   async start(cancel: CancelOptions = {}): Promise<SqlServerDatabase> {
     const { database } = this.#options;
     const image = await this.#image(cancel);
-    const container = await this.#acquire(image, 'serve', cancel);
+    const container = await this.#docker.serve(
+      ...(await this.#request(image, cancel)),
+    );
     try {
       await this.#createDatabase(container, database, cancel);
       return this.#handle(container, image, database, () =>
@@ -505,14 +503,14 @@ EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 
     }
   }
 
-  async #acquire(
+  /** The body and the options of a server of `image`, for `serve()` or `reuse()`. */
+  async #request(
     image: string,
-    mode: 'serve' | 'reuse',
     cancel: CancelOptions,
-  ): Promise<ServiceContainer> {
+  ): Promise<[EngineApi.ContainerCreateRequest, ServiceOptions]> {
     const { password, labels } = this.#options;
     const limitMb = await untilAborted(this.#memoryLimitMb(), cancel.signal);
-    return this.#docker[mode](
+    return [
       {
         Image: image,
         Labels: { ...labels, [KIND_LABEL]: sqlserver.kind },
@@ -539,7 +537,7 @@ EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 
           timeout: 180_000,
         },
       },
-    );
+    ];
   }
 
   #handle(
