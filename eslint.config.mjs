@@ -28,16 +28,6 @@ const LAYERS = [
     tests: ['std:base', 'std:tool'],
   },
   {
-    sourceTag: 'std:coordination',
-    shipped: ['std:base'],
-    tests: ['std:base', 'std:tool'],
-  },
-  {
-    sourceTag: 'std:domain',
-    shipped: ['std:base', 'std:coordination'],
-    tests: ['std:base', 'std:coordination', 'std:domain', 'std:tool'],
-  },
-  {
     sourceTag: 'std:tool',
     shipped: ['std:base', 'std:tool'],
     tests: ['std:base', 'std:tool'],
@@ -50,21 +40,8 @@ const LAYERS = [
   },
   {
     sourceTag: 'std:host',
-    shipped: [
-      'std:base',
-      'std:coordination',
-      'std:domain',
-      'std:ui',
-      'std:ui-extension',
-    ],
-    tests: [
-      'std:base',
-      'std:coordination',
-      'std:domain',
-      'std:ui',
-      'std:ui-extension',
-      'std:tool',
-    ],
+    shipped: ['std:base', 'std:ui', 'std:ui-extension'],
+    tests: ['std:base', 'std:ui', 'std:ui-extension', 'std:tool'],
   },
 ];
 
