@@ -14,6 +14,7 @@ import {
   ImageNotFoundError,
 } from '@zukhruf/docker';
 
+import { retryUntilReady } from '../async/retry-until-ready.ts';
 import { readRunId } from '../docker/run-records.ts';
 import type { ServiceContainer } from '../docker/service-container.ts';
 import {
@@ -411,10 +412,30 @@ export class SqlServer {
   }
 
   /**
-   * Answers when the server runs a statement. With Full-Text Search, a server
-   * that has no full-text component fails: its image lacks it.
+   * Answers when the server runs a statement. A login that the server refuses
+   * (mssql's `ELOGIN`) is tried again every 250 ms until the server takes it,
+   * up to the startup time limit, which aborts `signal`: on a loaded runner
+   * SQL Server 2022 refused sa (18456, state 7, "An error occurred while
+   * evaluating the password") 120 ms after `Recovery is complete`, and no line
+   * of its log marks when it takes the login (#7358). Any other failure
+   * rejects at once. With Full-Text Search, a server that has no full-text
+   * component fails: its image lacks it.
    */
-  async #ping(
+  #ping(
+    container: ServiceContainer,
+    image: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    return retryUntilReady(() => this.#query(container, image, signal), {
+      maxRetryTime: Number.POSITIVE_INFINITY,
+      signal,
+      shouldRetry: ({ error }) =>
+        error instanceof sql.ConnectionError && error.code === 'ELOGIN',
+    });
+  }
+
+  /** One login to master and the statements of `#ping`. */
+  async #query(
     container: ServiceContainer,
     image: string,
     signal: AbortSignal,
