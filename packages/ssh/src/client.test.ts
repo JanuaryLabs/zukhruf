@@ -457,7 +457,7 @@ test(
 
     // Assert
     assert.ok(Error.isError(refusal));
-    assert.match(refusal.message, /no matching host key/);
+    assert.match(refusal.message, /no common algorithm for host key/);
     assert.equal(client.user, userInfo().username);
   },
 );

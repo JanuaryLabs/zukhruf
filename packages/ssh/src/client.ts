@@ -22,6 +22,7 @@ import { KeyError, RevokedError } from './knownhosts.ts';
 import type { Signer } from './private-key.ts';
 import type { Prompt } from './prompt.ts';
 import { PublicKey } from './public-key.ts';
+import { quote } from './quote.ts';
 import {
   type RemoteListener,
   createRemoteListener,
@@ -42,6 +43,7 @@ import {
   agentForwardingOptions,
   requestAgentForwardingOnEachSession,
 } from './ssh2-agent-forwarding.ts';
+import { onAlgorithmMismatch } from './ssh2-algorithm-negotiation.ts';
 import {
   channelOpenFailure,
   closedBeforeOpen,
@@ -104,6 +106,32 @@ export class AuthenticationError extends Error {
     this.attempted = attempted;
     this.allowed = allowed;
   }
+}
+
+/** A list of the key exchange (the key exchange methods, the host key algorithms, or the ciphers, MACs or compressions of a direction) has no name that both the client and the server offer. `what` names the list as Go does, `supportedAlgorithms` has the client's names and `requestedAlgorithms` the server's. The caller changes `hostKeyAlgorithms` or the server's config. Go's AlgorithmNegotiationError. */
+export class AlgorithmNegotiationError extends Error {
+  readonly what: string;
+  readonly supportedAlgorithms: readonly string[];
+  readonly requestedAlgorithms: readonly string[];
+
+  constructor(
+    what: string,
+    supportedAlgorithms: readonly string[],
+    requestedAlgorithms: readonly string[],
+  ) {
+    super(
+      `ssh: no common algorithm for ${what}; we offered: ${quoteList(supportedAlgorithms)}, peer offered: ${quoteList(requestedAlgorithms)}`,
+    );
+    this.name = 'AlgorithmNegotiationError';
+    this.what = what;
+    this.supportedAlgorithms = supportedAlgorithms;
+    this.requestedAlgorithms = requestedAlgorithms;
+  }
+}
+
+/** A list as Go's `%q` prints a []string: each name quoted, between brackets, with spaces. */
+function quoteList(names: readonly string[]): string {
+  return `[${names.map(quote).join(' ')}]`;
 }
 
 const handshakeFailedPrefix = 'ssh: handshake failed: ';
@@ -526,6 +554,9 @@ export class Client implements AsyncDisposable {
     // ssh2 reports with a text of its own or, for BY_APPLICATION, only as the
     // close.
     onDisconnect(connection, refuse);
+    onAlgorithmMismatch(connection, ({ what, client, server }) =>
+      refuse(new AlgorithmNegotiationError(what, client, server)),
+    );
     if (config.agentForwarding) {
       agentForwarding = requestAgentForwardingOnEachSession(connection);
     }

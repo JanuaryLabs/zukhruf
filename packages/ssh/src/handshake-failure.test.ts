@@ -239,20 +239,6 @@ void test.each(
     }),
 );
 
-void test("a server with no host key algorithm that the client offers rejects the dial with Go's ssh: handshake failed: before the text of the key exchange", async () => {
-  // Arrange
-  await using server = await serve(refusingServer());
-
-  // Act
-  const dialing = dial(server.port, { hostKeyAlgorithms: ['ssh-ed25519'] });
-
-  // Assert
-  await assert.rejects(dialing, {
-    message:
-      'ssh: handshake failed: Handshake failed: no matching host key format',
-  });
-});
-
 void test.each(
   [
     {
