@@ -230,131 +230,143 @@ test('a dedicated SQL Server closes the pools of its handle before it removes it
   );
 });
 
-test(
-  "while a session holds model past mssql's 15 s request timeout, a burst of databases on one shared server waits with one CREATE DATABASE in the queue of model's lock, and each database is created once model is free",
-  { todo: '#7297' },
-  async (t) => {
-    // Arrange: a shared server of this test's own scope, and a session in model. SQL Server copies model into each new database under an exclusive lock on model, and a CREATE DATABASE that waits about 20.6 s for that lock fails with error 1807 (#7297).
-    const scope = randomUUID();
-    const scoped = new SqlServer({
-      environment: process.env,
-      labels: { [VERIFICATION]: scope },
-    });
-    // Each step names itself in the test's output and in its failure, since a wait of one step can last until the test's limit.
-    const step = async <T>(name: string, run: () => Promise<T>): Promise<T> => {
-      t.diagnostic(name);
-      try {
-        return await run();
-      } catch (error) {
-        throw new Error(`The step "${name}" failed`, { cause: error });
-      }
-    };
+test("while a session holds model past mssql's 15 s request timeout, a burst of databases on one shared server waits with one CREATE DATABASE in the queue of model's lock, and each database is created once model is free", async (t) => {
+  // Arrange: a shared server of this test's own scope, and a session in model. SQL Server copies model into each new database under an exclusive lock on model, and a CREATE DATABASE that waits about 20.6 s for that lock fails with error 1807 (#7297).
+  const scope = randomUUID();
+  const scoped = new SqlServer({
+    environment: process.env,
+    labels: { [VERIFICATION]: scope },
+  });
+  // Each step names itself in the test's output and in its failure, since a wait of one step can last until the test's limit.
+  const step = async <T>(name: string, run: () => Promise<T>): Promise<T> => {
+    t.diagnostic(name);
     try {
-      await using observer = await step('create the observer', () =>
+      return await run();
+    } catch (error) {
+      throw new Error(`The step "${name}" failed`, { cause: error });
+    }
+  };
+  try {
+    await using observer = await step('create the observer', () =>
+      scoped.database({ signal: t.signal }),
+    );
+    const observing = await observer.pool();
+    const holder = await step('hold a session in model', async () => {
+      const pool = await new sql.ConnectionPool({
+        server: observer.host,
+        port: observer.port,
+        user: observer.user,
+        password: observer.password,
+        database: 'model',
+        options: { encrypt: false, trustServerCertificate: true },
+        // The pool would close its idle session after 30 s, and so free model before the hold ends.
+        pool: { min: 1 },
+      }).connect();
+      // A connected pool keeps its session only once a request has run on it.
+      await pool.request().query('SELECT 1');
+      return pool;
+    });
+    const size = 5;
+    let burst: Promise<SqlServerDatabase>[] = [];
+    try {
+      // Act
+      burst = Array.from({ length: size }, () =>
         scoped.database({ signal: t.signal }),
       );
-      const observing = await observer.pool();
-      const holder = await step('hold a session in model', async () => {
-        const pool = await new sql.ConnectionPool({
-          server: observer.host,
-          port: observer.port,
-          user: observer.user,
-          password: observer.password,
-          database: 'model',
-          options: { encrypt: false, trustServerCertificate: true },
-        }).connect();
-        // A connected pool keeps its session only once a request has run on it.
-        await pool.request().query('SELECT 1');
-        return pool;
-      });
-      const size = 5;
-      let burst: Promise<SqlServerDatabase>[] = [];
-      try {
-        // Act
-        burst = Array.from({ length: size }, () =>
-          scoped.database({ signal: t.signal }),
-        );
-        const count = async () => {
-          const { recordset } = await observing.request().query<{
-            model: number;
-            behind: number;
-          }>("SELECT COUNT(DISTINCT CASE WHEN resource_type = 'DATABASE' AND resource_database_id = DB_ID('model') THEN request_session_id END) AS model, COUNT(DISTINCT CASE WHEN NOT (resource_type = 'DATABASE' AND resource_database_id = DB_ID('model')) THEN request_session_id END) AS behind FROM sys.dm_tran_locks WHERE request_status = 'WAIT'");
-          const [counted] = recordset;
-          assert.ok(counted);
-          return counted;
-        };
-        // A create that rejects before one waits on model ends the wait. The poll then stops, and its last check ends before the observer closes its pool.
-        const polling = new AbortController();
-        let checking: Promise<unknown> = Promise.resolve();
-        const waitedOnModel = await step(
-          'wait until a create waits on model',
-          async () => {
-            try {
-              return await Promise.race([
-                waitFor(
-                  async () => {
-                    const counted = count();
-                    checking = counted;
-                    assert.notEqual((await counted).model, 0);
-                    return performance.now();
-                  },
-                  {
-                    signal: AbortSignal.any([t.signal, polling.signal]),
-                    interval: 10,
-                  },
-                ),
-                Promise.all(burst).then(() => {
-                  throw new Error(
-                    'Each create of the burst ended before one waited on model',
-                  );
-                }),
-              ]);
-            } finally {
-              polling.abort();
-              await checking.catch(() => undefined);
-            }
-          },
-        );
-        // 17.5 s after the first create began to wait on model: past mssql's 15 s, before SQL Server's 20.6 s.
-        await step("hold model past mssql's request timeout", () =>
-          setTimeout(17_500 - (performance.now() - waitedOnModel), undefined, {
-            signal: t.signal,
-          }),
-        );
-        const waits = await step('count the creates that wait', count);
-        await holder.close();
-        const settled = await step('settle the burst', () =>
-          Promise.allSettled(burst),
-        );
+      // Only the sessions of this process count: SQL Server's own sessions also wait on locks in master. waited: how long the create on model has waited by SQL Server's own clock, as the observer's polls can lag behind it.
+      const count = async () => {
+        const { recordset } = await observing
+          .request()
+          .input('process', process.pid).query<{
+          model: number;
+          behind: number;
+          waited: number | null;
+        }>(`SELECT
+  COUNT(DISTINCT CASE WHEN locks.resource_type = 'DATABASE' AND locks.resource_database_id = DB_ID('model') THEN locks.request_session_id END) AS model,
+  COUNT(DISTINCT CASE WHEN NOT (locks.resource_type = 'DATABASE' AND locks.resource_database_id = DB_ID('model')) THEN locks.request_session_id END) AS behind,
+  CAST(MAX(CASE WHEN locks.resource_type = 'DATABASE' AND locks.resource_database_id = DB_ID('model') THEN tasks.wait_duration_ms END) AS int) AS waited
+FROM sys.dm_tran_locks AS locks
+JOIN sys.dm_exec_sessions AS sessions ON sessions.session_id = locks.request_session_id
+LEFT JOIN sys.dm_os_waiting_tasks AS tasks ON tasks.resource_address = locks.lock_owner_address
+WHERE locks.request_status = 'WAIT' AND sessions.host_process_id = @process`);
+        const [counted] = recordset;
+        assert.ok(counted);
+        return counted;
+      };
+      // A create that rejects before one waits on model ends the wait. The poll then stops, and its last check ends before the observer closes its pool.
+      const polling = new AbortController();
+      let checking: Promise<unknown> = Promise.resolve();
+      // 17.5 s of the first create's wait on model: past mssql's 15 s, before SQL Server's 20.6 s. The wait was at most `waited` when the read was sent, so model is free before 17.5 s of it however late the read returns.
+      const release = await step(
+        'wait until a create waits on model',
+        async () => {
+          try {
+            return await Promise.race([
+              waitFor(
+                async () => {
+                  const sent = performance.now();
+                  const counted = count();
+                  checking = counted;
+                  const { model, waited } = await counted;
+                  assert.notEqual(model, 0);
+                  assert.ok(waited !== null);
+                  return sent + 17_500 - waited;
+                },
+                {
+                  signal: AbortSignal.any([t.signal, polling.signal]),
+                  interval: 10,
+                },
+              ),
+              Promise.all(burst).then(() => {
+                throw new Error(
+                  'Each create of the burst ended before one waited on model',
+                );
+              }),
+            ]);
+          } finally {
+            polling.abort();
+            await checking.catch(() => undefined);
+          }
+        },
+      );
+      await step("hold model past mssql's request timeout", () =>
+        setTimeout(release - performance.now(), undefined, {
+          signal: t.signal,
+        }),
+      );
+      const waits = await step('count the creates that wait', count);
+      await holder.close();
+      const settled = await step('settle the burst', () =>
+        Promise.allSettled(burst),
+      );
 
-        // Assert
-        assert.deepEqual(
-          {
-            model: waits.model,
-            behind: waits.behind >= 1,
-            rejected: settled.flatMap((result) =>
-              result.status === 'rejected' ? [String(result.reason)] : [],
-            ),
-          },
-          { model: 1, behind: true, rejected: [] },
-          `${waits.behind} sessions waited behind the create in the queue of model's lock`,
-        );
-        for (const result of settled)
-          if (result.status === 'fulfilled')
-            assert.equal(await exists(observer, result.value.database), true);
-      } finally {
-        await holder.close();
-        await Promise.all(
-          (await Promise.allSettled(burst)).flatMap((result) =>
-            result.status === 'fulfilled' ? [result.value.cleanup()] : [],
+      // Assert
+      assert.deepEqual(
+        {
+          model: waits.model,
+          behind: waits.behind >= 1,
+          rejected: settled.flatMap((result) =>
+            result.status === 'rejected' ? [String(result.reason)] : [],
           ),
-        );
-      }
+        },
+        { model: 1, behind: true, rejected: [] },
+        `${waits.behind} sessions waited behind the create in the queue of model's lock`,
+      );
+      for (const result of settled)
+        if (result.status === 'fulfilled')
+          assert.equal(await exists(observer, result.value.database), true);
     } finally {
-      await removeScope(scope);
+      await holder.close();
+      await Promise.all(
+        (await Promise.allSettled(burst)).flatMap((result) =>
+          result.status === 'fulfilled' ? [result.value.cleanup()] : [],
+        ),
+      );
     }
-  },
-);
+  } finally {
+    await removeScope(scope);
+  }
+});
 
 test("a SQL Server database whose CREATE DATABASE waits on model past SQL Server's 20.6 s rejects with error 1807 of the CREATE, not with the error of a statement after it", async (t) => {
   // Arrange: a shared server of this test's own scope, and a session in model until the create ends.
@@ -372,6 +384,8 @@ test("a SQL Server database whose CREATE DATABASE waits on model past SQL Server
       password: observer.password,
       database: 'model',
       options: { encrypt: false, trustServerCertificate: true },
+      // The pool would close its idle session after 30 s, and so free model before the create gives up.
+      pool: { min: 1 },
     }).connect();
     try {
       // A connected pool keeps its session only once a request has run on it.
