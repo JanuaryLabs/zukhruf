@@ -460,9 +460,9 @@ A connection that is lost after the start ends each open channel with an error w
 
 A failure that no caller waits for is a process warning, in the shape of [root ADR 0010](../../docs/adr/0010-a-package-warning-names-its-type-code-and-subject-and-keeps-the-failure-as-its-cause.md). A `'warning'` listener reads its type as `name`, its `code`, and its subject in `detail`, one `<term>: <value>` line each. Its `cause` is the failure, and its message ends with the failure's message. `--disable-warning=<code or type>` stops the print. `SharedConnectionWarning` is a class that `@zukhruf/ssh/config` exports, so a listener can test `warning instanceof` the class ([root ADR 0011](../../docs/adr/0011-a-package-warning-is-an-instance-of-its-own-class-which-the-package-exports.md)). With two installed copies of the package, `instanceof` fails across the copies, so compare `code`.
 
-| Warning                   | Code                                            | Detail           | When                                                                                                                                    |
-| ------------------------- | ----------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `SharedConnectionWarning` | `ZUKHRUF_SSH_SHARED_CONNECTION_ELECTION_FAILED` | `socket: <path>` | The master of a ref'd shared connection went away, and its election fails while no channel waits for it. The next channel elects again. |
+| Warning                   | Code                                            | Detail                                  | When                                                                                                                                                       |
+| ------------------------- | ----------------------------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SharedConnectionWarning` | `ZUKHRUF_SSH_SHARED_CONNECTION_ELECTION_FAILED` | `socket: <path>`, or `ControlPath none` | The connection under a ref'd shared connection was lost, in any role, and its election fails while no channel waits for it. The next channel elects again. |
 
 ## What the package does not do
 
