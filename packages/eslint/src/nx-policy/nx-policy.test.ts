@@ -43,6 +43,25 @@ test('dependencyPolicy appends a project’s entries to the full policy instead 
   assert.deepEqual(policy.ignoredDependencies, ['electron']);
 });
 
+test('dependencyPolicy ignores a build script at the project root, which never ships, and still checks a build.ts in the source', () => {
+  const policy = dependencyPolicy();
+
+  const ignored = (path: string) =>
+    policy.ignoredFiles.some((glob) =>
+      matchesGlob(path, glob.replace('{projectRoot}', 'libs/greet')),
+    );
+  for (const extension of ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'])
+    assert.ok(
+      ignored(`libs/greet/build.${extension}`),
+      `A root build script must be ignored: build.${extension}`,
+    );
+  for (const shipped of [
+    'libs/greet/src/build.ts',
+    'libs/greet/scripts/build.mjs',
+  ])
+    assert.ok(!ignored(shipped), `Shipped code must stay checked: ${shipped}`);
+});
+
 test('dependencyPolicy lets a project change a switch it names', () => {
   const policy = dependencyPolicy({ includeTransitiveDependencies: true });
 
