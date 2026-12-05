@@ -10,6 +10,7 @@ import {
   type Container,
   ContainerNotFoundError,
   Docker,
+  type DockerContext,
   type EngineApi,
   type Environment,
   type ExecResult,
@@ -54,12 +55,77 @@ export interface DockerTestbedOptions {
   environment: Environment;
 }
 
-/** The engine of this instance: the client, its host for SSH shells, and the address of that host where it publishes ports. */
+/**
+ * The process's client of an engine, as a testbed lends it: the API of
+ * `Docker` without its disposal. Every testbed of the process shares the
+ * client, so no borrower ends it (ADR 0050).
+ */
+export type SharedDocker = Omit<Docker, typeof Symbol.asyncDispose>;
+
+/** The engine of this process: the client, its host for SSH shells, and the address of that host where it publishes ports. */
 interface Engine {
   client: Docker;
   host: DockerHost;
   address: string;
 }
+
+/**
+ * Connects this process to the engine that `selected` names, with the SSH
+ * settings of `environment`. On an SSH engine, the client's SSH connection is
+ * the process's own: ControlPath none, so it never joins a control master
+ * that another process hosts, whose busy event loop would relay each of its
+ * channels (ADR 0050).
+ */
+async function connect(
+  environment: Environment,
+  selected: DockerContext | undefined,
+): Promise<Engine> {
+  const client = await Docker.connect({
+    clock: globalThis,
+    environment,
+    ...(selected !== undefined && { context: selected.name }),
+    sshFlags: ['-o', 'ControlPath=none'],
+  }).catch((error: unknown) => {
+    if (error instanceof ConnectionFailedError)
+      throw new Error('Docker is required for container-backed tests', {
+        cause: error,
+      });
+    throw error;
+  });
+  try {
+    // In a run on an SSH engine, the engine host is the one that the run's
+    // connection reached, so its address comes from the HostName that the
+    // run resolved, never from a second ssh -G with this environment.
+    const served = await servedConnection(client.host);
+    if (served === undefined)
+      return {
+        client,
+        host: new DockerHost(client.host, { environment }),
+        address: await hostAddress(client.host, environment),
+      };
+    return {
+      client,
+      host: new DockerHost(served.endpoint, { master: served.master }),
+      address: await addressOf(served.hostname),
+    };
+  } catch (error) {
+    await client[Symbol.asyncDispose]();
+    throw error;
+  }
+}
+
+/**
+ * The engine of this process for each endpoint that a testbed selects: one
+ * client, and one host whose shells share one SSH connection, for every
+ * testbed of the process (ADR 0050), as testcontainers-node keeps one client
+ * for each process. The process never disposes them: an idle connection keeps
+ * no process running, and the kernel closes it at the exit. A connect that
+ * failed is not kept, so the next testbed connects again. With no context of
+ * the store selected, connect() rejects with its ContextNotFoundError.
+ */
+const processEngine = pMemoize(connect, {
+  cacheKey: ([, selected]) => selected?.host,
+});
 
 /** The run's labels, in the shape of a body. */
 interface Defaults {
@@ -110,46 +176,21 @@ function canonical(value: unknown, key?: string): unknown {
 }
 
 /**
- * A testbed of containers on the engine that `environment` selects. The engine is
- * connected on the first acquisition and kept: handles keep the engine they
- * were made on. Docker owns cross-process coordination; this instance holds
- * no server cache.
+ * A testbed of containers on the engine that `environment` selects. The
+ * process's engine is connected on the first acquisition of any testbed, and
+ * this instance keeps it: handles keep the engine they were made on. Docker
+ * owns cross-process coordination; this instance holds no server cache.
  */
 export class DockerTestbed {
   readonly #environment: Environment;
   /** The id of the run of this process (readRunId). */
   readonly #run: string;
   readonly #engine = pMemoize(async (): Promise<Engine> => {
-    const client = await Docker.connect({
-      clock: globalThis,
-      environment: this.#environment,
-    }).catch((error: unknown) => {
-      if (error instanceof ConnectionFailedError)
-        throw new Error('Docker is required for container-backed tests', {
-          cause: error,
-        });
-      throw error;
-    });
-    try {
-      // In a run on an SSH engine, the engine host is the one that the run's
-      // connection reached, so its address comes from the HostName that the
-      // run resolved, never from a second ssh -G with this environment.
-      const served = await servedConnection(client.host);
-      if (served === undefined)
-        return {
-          client,
-          host: new DockerHost(client.host, { environment: this.#environment }),
-          address: await hostAddress(client.host, this.#environment),
-        };
-      return {
-        client,
-        host: new DockerHost(served.endpoint, { master: served.master }),
-        address: await addressOf(served.hostname),
-      };
-    } catch (error) {
-      await client[Symbol.asyncDispose]();
-      throw error;
-    }
+    const contexts = await Docker.contexts({ environment: this.#environment });
+    return processEngine(
+      this.#environment,
+      contexts.find(({ current }) => current),
+    );
   });
 
   constructor({ environment }: DockerTestbedOptions) {
@@ -168,8 +209,12 @@ export class DockerTestbed {
     return this.#defaults();
   }
 
-  /** The client of the engine that this instance's handles are on. */
-  async client({ signal }: CancelOptions = {}): Promise<Docker> {
+  /**
+   * The client of the engine that this instance's handles are on: the
+   * process's client of that engine, which every testbed of the process
+   * shares, so it has no disposal (ADR 0050).
+   */
+  async client({ signal }: CancelOptions = {}): Promise<SharedDocker> {
     return (await untilAborted(this.#engine(), signal)).client;
   }
 
@@ -389,7 +434,7 @@ export class DockerTestbed {
    */
   async image(
     tag: string,
-    build: (docker: Docker, cancel: CancelOptions) => Promise<unknown>,
+    build: (docker: SharedDocker, cancel: CancelOptions) => Promise<unknown>,
     cancel: CancelOptions = {},
   ): Promise<void> {
     const { signal } = cancel;

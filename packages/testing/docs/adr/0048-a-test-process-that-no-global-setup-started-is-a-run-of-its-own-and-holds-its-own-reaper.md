@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-04 (backlog #7229).
 
+Superseded in part on 2026-12-06 (#7229, step S2) for item 5's "through a testbed with a client of its own": every testbed of a process shares the process's client of an engine, which a testbed lends without its disposal, so no test disposes it ([ADR 0050](./0050-a-test-process-holds-one-client-of-each-engine-and-on-an-ssh-engine-its-own-ssh-connection-which-joins-no-control-master.md)).
+
 Decision-makers: Ezz decided on 2026-12-04 ("Go: run per process"), after a peer check and a measurement of the reaper's cost. The zukhruf session of #7229 built it as step (b) of four.
 
 Before this record, the run came only from the Docker global setup ([ADR 0006](./0006-a-killed-run-is-cleaned-by-nodes-global-setup-and-teardown.md)). It put the run's id in `ZUKHRUF_TESTING_RUN_ID` and the run's records in `ZUKHRUF_TESTING_RUN_DIR`, and a `DockerTestbed` read both from its `environment` ([ADR 0013](./0013-the-docker-area-is-a-testbed-that-takes-engine-api-bodies-and-the-run-is-not-part-of-its-api.md) item 2). A process with neither variable was outside a run: it held no reaper, `defaults()` gave `{ Labels: {} }`, it labeled nothing, `database()` wrote no record and named the database `test_<random>`, and `directory()` named the folder `zukhruf-testing-standalone-<random>`, which no reaper removes.

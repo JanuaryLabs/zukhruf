@@ -435,7 +435,6 @@ const reuseSource = (library: string, statePath: string, probe: string) => `
   const docker = new DockerTestbed({ environment: process.env });
   const server = await docker.reuse({ Image: 'alpine:latest', Cmd: ['sleep', '3600'], Labels: { 'dev.zukhruf.testing.probe': ${JSON.stringify(probe)} } }, { internalPort: 80 });
   await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ id: server.container.id }));
-  await (await docker.client())[Symbol.asyncDispose]();
 `;
 
 /**

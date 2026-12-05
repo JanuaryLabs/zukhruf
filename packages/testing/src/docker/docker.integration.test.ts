@@ -2,17 +2,18 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
-import type { Docker } from '@zukhruf/docker';
-
 import { retryUntilReady } from '../async/index.ts';
-import { DockerTestbed } from './index.ts';
+import { DockerTestbed, type SharedDocker } from './index.ts';
 
 /**
  * Removes each container that carries `label`. A reuse() server has no run
  * label, and the global teardown keeps the servers of this version, so only
  * this removes a server that one test made.
  */
-async function removeLabelled(client: Docker, label: string): Promise<void> {
+async function removeLabelled(
+  client: SharedDocker,
+  label: string,
+): Promise<void> {
   for (const { Id } of await client.containers.list({
     all: true,
     filters: { label: [label] },

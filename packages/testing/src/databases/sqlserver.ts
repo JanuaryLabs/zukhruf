@@ -10,7 +10,6 @@ import {
   type CancelOptions,
   type Container,
   ContainerNotFoundError,
-  Docker,
   type EngineApi,
   ImageNotFoundError,
 } from '@zukhruf/docker';
@@ -21,6 +20,7 @@ import {
   DockerTestbed,
   type DockerTestbedOptions,
   type ServiceOptions,
+  type SharedDocker,
 } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
 import { KIND_LABEL } from './collector.ts';
@@ -127,7 +127,11 @@ async function fullTextSearchImage(
  * no presence check: the containerd store answers it for each platform of an
  * index, also with no content of that platform (ADR 0027).
  */
-async function pulledBase(docker: Docker, base: string, cancel: CancelOptions) {
+async function pulledBase(
+  docker: SharedDocker,
+  base: string,
+  cancel: CancelOptions,
+) {
   await docker.images
     .pull(base, { platform: PLATFORM, ...cancel })
     .catch((error: unknown) => {
@@ -349,10 +353,7 @@ export class SqlServer {
   static async emulation({
     environment,
   }: DockerTestbedOptions): Promise<string | false> {
-    await using docker = await Docker.connect({
-      clock: globalThis,
-      environment,
-    });
+    const docker = await new DockerTestbed({ environment }).client();
     const { Architecture } = await docker.info();
     if (NATIVE_ARCHITECTURES.has(Architecture ?? '')) return false;
     return `the engine runs ${Architecture} and emulates the ${PLATFORM} of SQL Server, which Microsoft does not support`;
