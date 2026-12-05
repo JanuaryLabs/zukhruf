@@ -6,11 +6,7 @@ import { aborted } from 'node:util';
 
 import pg from 'pg';
 
-import {
-  ConnectionFailedError,
-  ContainerNotFoundError,
-  Docker,
-} from '@zukhruf/docker';
+import { ConnectionFailedError, ContainerNotFoundError } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
@@ -19,7 +15,7 @@ import { engine, engineAddress, proxyless } from '../testing/current-engine.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
 import { library } from '../testing/global-setup-run.ts';
 import { LEASE_LABEL } from './engine-lease.ts';
-import { DockerTestbed, forLogMessage } from './index.ts';
+import { DockerTestbed, type SharedDocker, forLogMessage } from './index.ts';
 
 const image = 'alpine:latest';
 
@@ -37,7 +33,10 @@ function alive(pid: number): boolean {
  * run label, and the global teardown keeps the servers of this version, so only
  * this removes a server that one test made.
  */
-async function removeLabelled(docker: Docker, label: string): Promise<void> {
+async function removeLabelled(
+  docker: SharedDocker,
+  label: string,
+): Promise<void> {
   for (const { Id } of await docker.containers.list({
     all: true,
     filters: { label: [label] },

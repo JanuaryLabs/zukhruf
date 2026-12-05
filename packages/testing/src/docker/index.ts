@@ -3,6 +3,7 @@ export {
   DockerTestbed,
   type DockerTestbedOptions,
   type ServiceOptions,
+  type SharedDocker,
 } from './testbed.ts';
 export {
   DedicatedServer,

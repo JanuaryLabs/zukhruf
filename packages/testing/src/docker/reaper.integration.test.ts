@@ -2755,19 +2755,15 @@ group('the reaper on a second engine of its own', () => {
         ZUKHRUF_TESTING_RUN_DIR: await recordsOf(directory.path),
       },
     });
-    try {
-      await assert.rejects(testbed.defaults(), {
-        message: `The reaper ${reaperName(run)} found no socket of the engine ${second.host} that reaches that engine: /var/run/docker.sock: the socket reaches an engine that does not run this reaper; ${relay}: the engine’s host has no file at this path`,
-      });
+    await assert.rejects(testbed.defaults(), {
+      message: `The reaper ${reaperName(run)} found no socket of the engine ${second.host} that reaches that engine: /var/run/docker.sock: the socket reaches an engine that does not run this reaper; ${relay}: the engine’s host has no file at this path`,
+    });
 
-      assert.deepEqual(await reaperSockets(second.client, run), []);
-      const { exitCode } = await second.container.exec({
-        Cmd: ['test', '-e', relay],
-      });
-      assert.equal(exitCode, 1);
-    } finally {
-      await (await testbed.client())[Symbol.asyncDispose]();
-    }
+    assert.deepEqual(await reaperSockets(second.client, run), []);
+    const { exitCode } = await second.container.exec({
+      Cmd: ['test', '-e', relay],
+    });
+    assert.equal(exitCode, 1);
   });
 
   test('a hold whose /var/run/docker.sock and client socket both reach the engine keeps /var/run/docker.sock', async () => {
@@ -2819,15 +2815,11 @@ group('the reaper on a second engine of its own', () => {
         ZUKHRUF_TESTING_RUN_DIR: await recordsOf(directory.path),
       },
     });
-    try {
-      await assert.rejects(testbed.defaults(), {
-        message: `The reaper ${reaperName(run)} found no socket of the engine ${second.host} that reaches that engine: /var/run/docker.sock: the socket does not answer: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?; ${relay}: the engine’s host has no file at this path`,
-      });
+    await assert.rejects(testbed.defaults(), {
+      message: `The reaper ${reaperName(run)} found no socket of the engine ${second.host} that reaches that engine: /var/run/docker.sock: the socket does not answer: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?; ${relay}: the engine’s host has no file at this path`,
+    });
 
-      assert.deepEqual(await reaperSockets(second.client, run), []);
-    } finally {
-      await (await testbed.client())[Symbol.asyncDispose]();
-    }
+    assert.deepEqual(await reaperSockets(second.client, run), []);
   });
 
   test('a test process whose reaper on the socket of its client was removed holds a new reaper on that socket first, before /var/run/docker.sock, which reaches another engine', async (t) => {
@@ -3519,7 +3511,7 @@ group('a test process that no global setup started', () => {
       }),
   );
 
-  test('a test process with no global setup whose first testbed’s client was disposed lives on, and the reaper of its run removes what a later testbed made once the process is killed', async (t) => {
+  test('a test process with no global setup holds the reaper of its run once for all its testbeds, and the reaper removes what a later testbed made once the process is killed', async (t) => {
     await using state = await new TemporaryFiles().directory(
       'zukhruf-testing-no-setup-',
     );
@@ -3528,7 +3520,6 @@ group('a test process that no global setup started', () => {
       `
         const first = new DockerTestbed({ environment: process.env });
         await first.volume();
-        await (await first.client())[Symbol.asyncDispose]();
         const second = new DockerTestbed({ environment: process.env });
         const container = await second.start({ Image: 'alpine:latest', Cmd: ['sleep', '3600'] });
         const { Labels } = await second.defaults();
