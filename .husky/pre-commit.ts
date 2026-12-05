@@ -16,6 +16,7 @@ import {
   preCommit,
 } from '@zukhruf/git-hooks';
 
+import { PeerDependencies } from '../tools/peer-dependencies/src/peer-dependencies-step.ts';
 import { PackageGroup } from '../tools/readme-table/src/package-group-step.ts';
 import { ReadmeTable } from '../tools/readme-table/src/readme-table-step.ts';
 
@@ -33,4 +34,5 @@ await preCommit([
   new WorkflowChecks(),
   new ReadmeTable(),
   new PackageGroup(),
+  new PeerDependencies(),
 ]);

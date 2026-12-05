@@ -168,14 +168,16 @@ export default defineConfig(
       '@nx/enforce-module-boundaries': moduleBoundaryRule('shipped'),
     },
   },
-  // The pre-commit hook runs steps that tools/readme-table owns. The hook is
-  // a file that git runs, not a package, so it imports each step by its path.
+  // The pre-commit hook runs steps that tools/readme-table and
+  // tools/peer-dependencies own. The hook is a file that git runs, not a
+  // package, so it imports each step by its path.
   {
     files: ['.husky/*.ts'],
     rules: {
       '@nx/enforce-module-boundaries': moduleBoundaryRule('shipped', [
         '../tools/readme-table/src/readme-table-step.ts',
         '../tools/readme-table/src/package-group-step.ts',
+        '../tools/peer-dependencies/src/peer-dependencies-step.ts',
       ]),
     },
   },

@@ -13,6 +13,9 @@
       "path": "../packages/git-hooks"
     },
     {
+      "path": "../tools/peer-dependencies"
+    },
+    {
       "path": "../tools/readme-table"
     }
   ]
