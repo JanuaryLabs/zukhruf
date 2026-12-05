@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync } from 'node:crypto';
 import { duplexPair } from 'node:stream';
 import { test } from 'node:test';
 import { setImmediate as nextMacrotask } from 'node:timers/promises';
@@ -7,6 +6,7 @@ import { setImmediate as nextMacrotask } from 'node:timers/promises';
 import { createClock } from '@sinonjs/fake-timers';
 
 import { Client, PrivateKey, ServerConn } from './index.ts';
+import { hostKey } from './testing/host-key.ts';
 
 const interval = 1000;
 
@@ -31,11 +31,6 @@ async function connect(options: {
     deliverHeld(): void;
   }
 > {
-  const { privateKey } = generateKeyPairSync('ec', {
-    namedCurve: 'P-256',
-    privateKeyEncoding: { type: 'sec1', format: 'pem' },
-    publicKeyEncoding: { type: 'spki', format: 'pem' },
-  });
   const [clientEnd, clientWire] = duplexPair();
   const [serverWire, serverEnd] = duplexPair();
   const held: Buffer[] = [];
@@ -57,7 +52,7 @@ async function connect(options: {
   const clock = createClock();
   const [conn, client] = await Promise.all([
     ServerConn.handshake(serverEnd, {
-      hostKeys: [PrivateKey.parse(Buffer.from(privateKey))],
+      hostKeys: [PrivateKey.parse(Buffer.from(hostKey()))],
       password: () => true,
     }),
     Client.handshake(clientEnd, 'box.example.com:22', {

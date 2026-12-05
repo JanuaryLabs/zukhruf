@@ -18,6 +18,7 @@ import { type Clock, Future, Latch, timeout } from '@zukhruf/async';
 import { joinHostPort, splitHostPort } from './address.ts';
 import { ChannelStream } from './channel-stream.ts';
 import { ssh2HostKeyAlgorithms } from './host-key-algorithms.ts';
+import { KeyError, RevokedError } from './knownhosts.ts';
 import type { Signer } from './private-key.ts';
 import type { Prompt } from './prompt.ts';
 import { PublicKey } from './public-key.ts';
@@ -103,6 +104,31 @@ export class AuthenticationError extends Error {
     this.attempted = attempted;
     this.allowed = allowed;
   }
+}
+
+const handshakeFailedPrefix = 'ssh: handshake failed: ';
+
+/** An error that this dial made, or that ssh2 or the transport made for it, with Go's `ssh: handshake failed: ` before its message. The error itself, so that its class and its fields stay (`instanceof AuthenticationError`), as Go's `%w` keeps them for errors.As. Each such error is new for its dial, so it gets the prefix once. */
+function handshakeFailed(error: Error): Error {
+  error.message = `${handshakeFailedPrefix}${error.message}`;
+  return error;
+}
+
+/** The error of a callback of the caller (hostKey, signers, respond): a new error with Go's `ssh: handshake failed: ` and its message, whose cause it is, as Go's `%w`; the caller's object stays as it is. A KeyError or RevokedError, the errors of KnownHosts, becomes a new one of its class with its fields, so that `instanceof` holds as Go's errors.As finds it. */
+function callbackFailed(error: unknown): Error {
+  if (!Error.isError(error)) {
+    return new Error(`${handshakeFailedPrefix}${String(error)}`, {
+      cause: error,
+    });
+  }
+  const wrapper =
+    error instanceof KeyError
+      ? new KeyError(error.host, error.want, { cause: error })
+      : error instanceof RevokedError
+        ? new RevokedError(error.host, error.revoked, { cause: error })
+        : new Error('', { cause: error });
+  wrapper.message = `${handshakeFailedPrefix}${error.message}`;
+  return wrapper;
 }
 
 /** The reason of the server for a channel open that it refused (RFC 4254 §5.1). A code outside the four of the RFC is the number. Go's RejectionReason. */
@@ -420,9 +446,34 @@ export class Client implements AsyncDisposable {
     abort?.addEventListener('abort', onAbort, { once: true });
     const serverVersion = readServerVersion(transport);
 
-    connection.on('error', (error: Error) => fail(refusal?.error ?? error));
+    // Go's NewClientConn wraps each error of its handshake, from the
+    // version exchange to the end of the user authentication, as
+    //   return nil, nil, nil, fmt.Errorf("ssh: handshake failed: %w", err)
+    // (x/crypto/ssh client.go:97-99). ssh2 emits 'connect' where that
+    // handshake begins: the TCP connect of a dial comes before it, and its
+    // error stays Node's, as Go's Dial returns the error of net.Dial.
+    let handshaking = false;
+    connection.once('connect', () => {
+      handshaking = true;
+    });
+    // The listeners stay after 'ready', and an error of the connection
+    // after it is the Client's, not a failure of the handshake.
+    const refuse = (error: Error): void => {
+      if (settled) return;
+      fail(handshaking ? handshakeFailed(error) : error);
+    };
+    const refuseCallback = (error: unknown): void => {
+      if (settled) return;
+      fail(callbackFailed(error));
+    };
+    connection.on('error', (error: Error) => {
+      if (refusal === undefined) refuse(error);
+      else refuseCallback(refusal.error);
+    });
     connection.once('close', () =>
-      fail(new Error('ssh: the connection closed before the handshake ended')),
+      refuse(
+        new Error('ssh: the connection closed before the handshake ended'),
+      ),
     );
     connection.once('handshake', () => {
       abort?.removeEventListener('abort', onAbort);
@@ -445,7 +496,10 @@ export class Client implements AsyncDisposable {
       );
     });
 
-    const authenticate = new Authentication(config, (error) => fail(error));
+    const authenticate = new Authentication(config, {
+      refuse,
+      refuseCallback,
+    });
     connection.connect({
       sock: transport,
       username: config.user,
@@ -470,15 +524,8 @@ export class Client implements AsyncDisposable {
     });
     // A DISCONNECT during the key exchange or the user authentication, which
     // ssh2 reports with a text of its own or, for BY_APPLICATION, only as the
-    // close. Go's NewClientConn wraps each error of the handshake as
-    // `ssh: handshake failed: %w` (x/crypto/ssh client.go:97-99).
-    onDisconnect(connection, (disconnect) =>
-      fail(
-        new Error(`ssh: handshake failed: ${disconnect.message}`, {
-          cause: disconnect,
-        }),
-      ),
-    );
+    // close.
+    onDisconnect(connection, refuse);
     if (config.agentForwarding) {
       agentForwarding = requestAgentForwardingOnEachSession(connection);
     }
@@ -808,14 +855,24 @@ function adaptChannel(
 // that the server does not list is skipped.
 class Authentication {
   readonly #config: ClientConfig;
-  readonly #fail: (error: unknown) => void;
+  readonly #refuse: (error: Error) => void;
+  readonly #refuseCallback: (error: unknown) => void;
   readonly #pending: AuthMethod[];
   readonly #attempted: string[] = [];
   #allowed: readonly string[] = [];
 
-  constructor(config: ClientConfig, fail: (error: unknown) => void) {
+  constructor(
+    config: ClientConfig,
+    failed: {
+      /** An error of the authentication itself. */
+      readonly refuse: (error: Error) => void;
+      /** The error of a signers or respond callback of the caller. */
+      readonly refuseCallback: (error: unknown) => void;
+    },
+  ) {
     this.#config = config;
-    this.#fail = fail;
+    this.#refuse = failed.refuse;
+    this.#refuseCallback = failed.refuseCallback;
     this.#pending = [...config.auth];
   }
 
@@ -832,7 +889,7 @@ class Authentication {
       method = this.#pending.shift();
     }
     if (method === undefined) {
-      this.#fail(new AuthenticationError(this.#attempted, this.#allowed));
+      this.#refuse(new AuthenticationError(this.#attempted, this.#allowed));
       return;
     }
     if (!this.#attempted.includes(method.type)) {
@@ -847,7 +904,7 @@ class Authentication {
               username,
               agent: new SignerAgent(signers),
             }),
-          this.#fail,
+          this.#refuseCallback,
         );
         return;
       case 'password':
@@ -877,7 +934,7 @@ class Authentication {
     Promise.try(() => respond(asked)).then((answers) => {
       // As Go's KeyboardInteractiveChallenge.auth, which sends no answers then.
       if (answers.length !== asked.length) {
-        this.#fail(
+        this.#refuse(
           new Error(
             `ssh: incorrect number of answers from keyboard-interactive callback ${answers.length} (expected ${asked.length})`,
           ),
@@ -885,7 +942,7 @@ class Authentication {
         return;
       }
       finish([...answers]);
-    }, this.#fail);
+    }, this.#refuseCallback);
   }
 }
 

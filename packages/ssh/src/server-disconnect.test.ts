@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 
@@ -9,6 +8,7 @@ import ssh2 from 'ssh2';
 import { test } from '@zukhruf/parameterized-test';
 
 import { Client } from './index.ts';
+import { hostKey } from './testing/host-key.ts';
 
 /**
  * The parts of an ssh2 1.17.0 Protocol that its disconnect() uses to send
@@ -66,7 +66,7 @@ void test.each(
     test(`when the server sends SSH_MSG_DISCONNECT with ${name}, wait() rejects with Go's text: the reason code and the description that Go's %q quotes`, async () => {
       // Arrange
       const server = new ssh2.Server(
-        { hostKeys: [ssh2.utils.generateKeyPairSync('ed25519').private] },
+        { hostKeys: [hostKey()] },
         (connection) => {
           connection.on('error', () => {});
           connection.on('authentication', (context) => context.accept());
@@ -105,26 +105,19 @@ void test.each(
       description: 'the server shuts down',
       message:
         'ssh: handshake failed: ssh: disconnect, reason 11: "the server shuts down"',
-      disconnect: 'ssh: disconnect, reason 11: "the server shuts down"',
     },
     {
       name: 'SSH_DISCONNECT_NO_MORE_AUTH_METHODS_AVAILABLE, for which ssh2 emits an error with its own text',
       reason: 14,
       description: 'no "more" methods\n',
       message: String.raw`ssh: handshake failed: ssh: disconnect, reason 14: "no \"more\" methods\n"`,
-      disconnect: String.raw`ssh: disconnect, reason 14: "no \"more\" methods\n"`,
     },
   ],
-  ({ name, reason, description, message, disconnect }) =>
-    test(`when the server sends SSH_MSG_DISCONNECT with ${name} before the user authentication ends, the dial rejects with Go's text, ssh: handshake failed: and the disconnect, whose cause is the disconnect`, async () => {
+  ({ name, reason, description, message }) =>
+    test(`when the server sends SSH_MSG_DISCONNECT with ${name} before the user authentication ends, the dial rejects with Go's text, ssh: handshake failed: and the disconnect`, async () => {
       // Arrange
-      const { privateKey } = generateKeyPairSync('ec', {
-        namedCurve: 'P-256',
-        privateKeyEncoding: { type: 'sec1', format: 'pem' },
-        publicKeyEncoding: { type: 'spki', format: 'pem' },
-      });
       const server = new ssh2.Server(
-        { hostKeys: [privateKey] },
+        { hostKeys: [hostKey()] },
         (connection) => {
           connection.on('error', () => {});
           connection.once('authentication', () =>
@@ -147,10 +140,7 @@ void test.each(
         });
 
         // Assert
-        await assert.rejects(dialing, {
-          message,
-          cause: new Error(disconnect),
-        });
+        await assert.rejects(dialing, { message });
       } finally {
         server.close();
       }

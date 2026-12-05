@@ -16,28 +16,34 @@ export interface KnownKey {
 
 /** Go's knownhosts.KeyError: an empty `want` means an unknown host. */
 export class KeyError extends Error {
+  readonly host: string;
   readonly want: readonly KnownKey[];
 
-  constructor(name: string, want: readonly KnownKey[]) {
+  constructor(name: string, want: readonly KnownKey[], options?: ErrorOptions) {
     super(
       want.length === 0
         ? `knownhosts: the host key of ${name} is unknown`
         : `knownhosts: the host key of ${name} does not match the known keys at ${want.map(({ file, line }) => `${file}:${line}`).join(', ')}`,
+      options,
     );
     this.name = 'KeyError';
+    this.host = name;
     this.want = want;
   }
 }
 
 /** Go's knownhosts.RevokedError. */
 export class RevokedError extends Error {
+  readonly host: string;
   readonly revoked: KnownKey;
 
-  constructor(name: string, revoked: KnownKey) {
+  constructor(name: string, revoked: KnownKey, options?: ErrorOptions) {
     super(
       `knownhosts: the host key of ${name} is revoked at ${revoked.file}:${revoked.line}`,
+      options,
     );
     this.name = 'RevokedError';
+    this.host = name;
     this.revoked = revoked;
   }
 }
