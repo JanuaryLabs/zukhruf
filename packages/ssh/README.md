@@ -1034,11 +1034,13 @@ export interface KnownKey {
 
 /** Go's knownhosts.KeyError: an empty `want` means an unknown host. */
 export class KeyError extends Error {
+  readonly host: string;
   readonly want: readonly KnownKey[];
 }
 
 /** Go's knownhosts.RevokedError. */
 export class RevokedError extends Error {
+  readonly host: string;
   readonly revoked: KnownKey;
 }
 
