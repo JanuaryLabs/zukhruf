@@ -2,7 +2,7 @@
  * The Docker global setup and teardown for `node --test
  * --test-global-setup=<file>`, where the file re-exports both functions. The
  * setup starts one run: its test processes tie what they create to the run
- * (see readRun), and the teardown removes it after they exit.
+ * (see readRunId), and the teardown removes it after they exit.
  * A run that was killed before it could is removed by a later run on the same
  * engine, from any project of this user.
  */
@@ -21,7 +21,6 @@ import {
   type Run,
   TEST_RUN_DIRECTORY,
   TEST_RUN_ID,
-  readRun,
   runSocketFolder,
 } from '../docker/run-records.ts';
 import type {
@@ -193,13 +192,13 @@ class RunConnection implements Disposable {
  * 0020).
  */
 export function globalTeardown(): void {
-  const owner = readRun(process.env);
-  if (!owner)
+  const id = process.env[TEST_RUN_ID];
+  const directory = process.env[TEST_RUN_DIRECTORY];
+  if (!id || !directory)
     throw new Error(
       `The Docker global teardown runs after its global setup, which sets ${TEST_RUN_ID} and ${TEST_RUN_DIRECTORY}`,
     );
   closedByTeardown.dispose();
-  const { id, directory } = owner;
   try {
     rmSync(runSocketFolder(id), { recursive: true, force: true });
     rmSync(directory, { recursive: true, force: true });

@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 
 import pMemoize, { pMemoizeClear } from 'p-memoize';
 
-import { type Clock, poll, timeout, untilAborted } from '@zukhruf/async';
+import { type Clock, Latch, poll, timeout, untilAborted } from '@zukhruf/async';
 import {
   BindSourceNotFoundError,
+  ClientDisposedError,
   type Container,
   ContainerNotFoundError,
   ContainerNotRunningError,
@@ -854,13 +855,20 @@ async function firstLine(
   }
 }
 
-/** Resolves when the output ends, also when its connection ends. */
-async function drained(output: AsyncIterator<OutputChunk>): Promise<void> {
+/**
+ * Resolves when the output of a hold ends or fails: either way the hold is
+ * gone. Tells whether the disposal of the client ended it.
+ */
+async function drained(
+  output: AsyncIterator<OutputChunk>,
+): Promise<'disposed' | 'ended'> {
   try {
     while ((await output.next()).done !== true);
   } catch (error) {
-    if (!connectionEnded(error)) throw error;
+    // Any other failure, such as a lost connection (#7229), ends the hold too.
+    if (error instanceof ClientDisposedError) return 'disposed';
   }
+  return 'ended';
 }
 
 /** What the reaper of a run answered a holder. */
@@ -1092,6 +1100,8 @@ export class ReaperHold {
   readonly #clock: Clock;
   /** The sources of the reaper's socket, in the order a hold tries them: the source of the last reaper that answered comes first. */
   #sources: readonly string[];
+  /** Opens when the disposal of the client ended the hold: the hold is not taken again. */
+  readonly #ended = new Latch();
 
   private constructor(
     docker: Docker,
@@ -1188,15 +1198,29 @@ export class ReaperHold {
   );
 
   /**
-   * Takes the hold again at once when its output ends while this process
-   * lives, within its readiness bound, and again each `interval` until it
-   * holds: the engine can be away, as at its restart (#4508). Its timers keep
-   * no process running. A held() in the meantime joins the hold that runs, and
-   * rejects with its failure.
+   * Resolves when the disposal of the client ended the hold. The hold is then
+   * not taken again: a holder that still creates takes a new hold over a
+   * client of its own.
+   */
+  async ended(): Promise<void> {
+    await this.#ended.wait();
+  }
+
+  /**
+   * Ends the hold for good when the disposal of its client closed its output.
+   * Otherwise, when its output ends or fails while this process lives, takes
+   * the hold again at once, within its readiness bound, and again each
+   * `interval` until it holds: the engine can be away, as at its restart
+   * (#4508). Its timers keep no process running. A held() in the meantime joins
+   * the hold that runs, and rejects with its failure.
    */
   async #watch(output: AsyncIterator<OutputChunk>): Promise<void> {
-    await drained(output);
+    const end = await drained(output);
     pMemoizeClear(this.#hold);
+    if (end === 'disposed') {
+      this.#ended.open();
+      return;
+    }
     await poll(
       async () => {
         try {

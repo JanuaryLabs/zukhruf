@@ -27,12 +27,7 @@ import {
 } from './engine-lease.ts';
 import { DockerHost } from './host.ts';
 import { REAPER_DEFAULTS, ReaperHold, SERVER_LABEL } from './reaper.ts';
-import {
-  type ProcessRun,
-  TEST_RUN_LABEL,
-  readRun,
-  servedConnection,
-} from './run-records.ts';
+import { TEST_RUN_LABEL, readRunId, servedConnection } from './run-records.ts';
 import { ServiceContainer } from './service-container.ts';
 import type { Wait } from './wait-strategy.ts';
 
@@ -76,8 +71,9 @@ const processLeases = new Map<string, Promise<EngineLease>>();
 /**
  * The hold of this process on the reaper of its run, by the engine's host
  * (ADR 0020). A hold that ends while this process lives takes itself again at
- * once, and each create waits for it. A first hold that failed is taken again
- * by the next create.
+ * once, and each create waits for it. A first hold that failed, and a hold
+ * that the disposal of its testbed's client ended, are taken again by the next
+ * create.
  */
 const reapers = new Map<string, Promise<ReaperHold>>();
 
@@ -115,7 +111,8 @@ function canonical(value: unknown, key?: string): unknown {
  */
 export class DockerTestbed {
   readonly #environment: Environment;
-  readonly #run: ProcessRun | undefined;
+  /** The id of the run of this process (readRunId). */
+  readonly #run: string;
   readonly #engine = pMemoize(async (): Promise<Engine> => {
     const client = await Docker.connect({
       clock: globalThis,
@@ -144,18 +141,17 @@ export class DockerTestbed {
 
   constructor({ environment }: DockerTestbedOptions) {
     this.#environment = environment;
-    this.#run = readRun(environment);
+    this.#run = readRunId(environment);
   }
 
   /**
    * The run's labels for disposable test containers, including external
-   * launchers. In a run, this process holds the run's reaper on the testbed's
-   * engine before the labels exist, as a create does (ADR 0020, item 11). A
-   * launcher that creates with these labels thus leaves nothing behind.
+   * launchers. This process holds the run's reaper on the testbed's engine
+   * before the labels exist, as a create does (ADR 0020, item 11). A launcher
+   * that creates with these labels thus leaves nothing behind.
    */
   async defaults({ signal }: CancelOptions = {}): Promise<Defaults> {
-    if (this.#run !== undefined)
-      await this.#reaper(await untilAborted(this.#engine(), signal), signal);
+    await this.#reaper(await untilAborted(this.#engine(), signal), signal);
     return this.#defaults();
   }
 
@@ -168,7 +164,7 @@ export class DockerTestbed {
   async directory(): Promise<DockerDirectory> {
     const engine = await this.#engine();
     await this.#reaper(engine);
-    return DockerDirectory.create(engine.host, this.#run?.id);
+    return DockerDirectory.create(engine.host, this.#run);
   }
 
   /** Creates a named volume. The reaper of its run removes it if this process dies first. */
@@ -445,9 +441,7 @@ export class DockerTestbed {
    * this wait for it.
    */
   async #reaper(engine: Engine, signal?: AbortSignal): Promise<void> {
-    const run = this.#run;
-    if (run === undefined) return;
-    const key = `${engine.client.host} ${run.id}`;
+    const key = `${engine.client.host} ${this.#run}`;
     const taken = reapers.get(key);
     if (taken !== undefined) {
       await untilAborted(
@@ -459,14 +453,15 @@ export class DockerTestbed {
     const taking = ReaperHold.take(
       engine.client,
       engine.host.endpoint,
-      run.id,
+      this.#run,
       REAPER_DEFAULTS,
       globalThis,
     );
     reapers.set(key, taking);
-    taking.catch(() => {
+    const forget = () => {
       if (reapers.get(key) === taking) reapers.delete(key);
-    });
+    };
+    taking.then((hold) => hold.ended().then(forget), forget);
     await untilAborted(taking, signal);
   }
 
@@ -554,7 +549,7 @@ export class DockerTestbed {
 
   /** The run's labels. */
   #defaults(): Defaults {
-    return { Labels: this.#run ? { [TEST_RUN_LABEL]: this.#run.id } : {} };
+    return { Labels: { [TEST_RUN_LABEL]: this.#run } };
   }
 
   /** The body of a container this process owns: the run's labels win. */

@@ -29,7 +29,7 @@ export class DockerDirectory implements AsyncDisposable {
    */
   static async create(
     host: DockerHost,
-    runId: string | undefined,
+    runId: string,
   ): Promise<DockerDirectory> {
     await using directory = new AsyncDisposableStack();
     const prefix = directoryPrefix(runId);

@@ -14,7 +14,7 @@ import {
   ImageNotFoundError,
 } from '@zukhruf/docker';
 
-import { readRun } from '../docker/run-records.ts';
+import { readRunId } from '../docker/run-records.ts';
 import type { ServiceContainer } from '../docker/service-container.ts';
 import { DockerTestbed, type DockerTestbedOptions } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
@@ -312,7 +312,7 @@ function owned(config: sql.config): OwnedPool<Promise<sql.ConnectionPool>> {
  */
 export class SqlServer {
   readonly #docker: DockerTestbed;
-  readonly #runId: string | undefined;
+  readonly #runId: string;
   readonly #options;
   /** The memory limit of this instance's servers, from the engine's CPUs once. */
   readonly #memoryLimitMb = pMemoize(async () => {
@@ -329,7 +329,7 @@ export class SqlServer {
     fullTextSearch = false,
   }: SqlServerOptions) {
     this.#docker = new DockerTestbed({ environment });
-    this.#runId = readRun(environment)?.id;
+    this.#runId = readRunId(environment);
     this.#options = { image, password, database, labels, fullTextSearch };
   }
 

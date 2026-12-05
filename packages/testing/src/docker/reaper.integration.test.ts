@@ -33,6 +33,7 @@ import { Postgres } from '../databases/postgres.ts';
 import { engine, proxyless } from '../testing/current-engine.ts';
 import { docker } from '../testing/engine-client.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
+import { runEnvironment } from '../testing/global-setup-run.ts';
 import { EngineLease, LEASE_IMAGE } from './engine-lease.ts';
 import { DockerTestbed } from './index.ts';
 import {
@@ -826,7 +827,10 @@ const recordsOfDatabase = async (database: string): Promise<string[]> =>
   ).map(({ Name }) => Name);
 
 /** The databases of the run `run` on the Postgres server of `handle`. */
-async function databasesOf(handle: Database, run: string): Promise<string[]> {
+async function databasesOf(
+  handle: Pick<Database, 'containerId' | 'user'>,
+  run: string,
+): Promise<string[]> {
   const server = await docker.containers.find(handle.containerId);
   assert.ok(server);
   const { exitCode, stdout, output } = await server.exec({
@@ -3136,6 +3140,61 @@ group('the reaper over SSH', () => {
     assert.deepEqual(await reapers(run), reaper);
     assert.equal(reaper.length, 1);
   });
+  test('a holder whose shared SSH connection ends while it lives, because the process that hosts the control master ends, holds the reaper again over a connection of its own', async (t) => {
+    const run = randomUUID();
+    await present('alpine:latest');
+    await using sshd = await droppableSshEngine();
+    await using sockets = await new TemporaryFiles().directory('zukhruf-cm-');
+    const shared = {
+      host: sshd.host,
+      flags: [
+        ...sshd.flags,
+        '-o',
+        'ControlMaster=auto',
+        '-o',
+        `ControlPath=${join(sockets.path, 'cm')}`,
+      ],
+    };
+    await using cleanup = new AsyncDisposableStack();
+    cleanup.defer(() => removeRun(run));
+    const master = await program(
+      `
+        const docker = await Docker.connect({ clock: globalThis, environment: process.env, sshFlags: ${JSON.stringify(shared.flags)} });
+        await docker.info();
+        console.log('master');
+        setInterval(() => {}, 60_000);
+      `,
+      { ...process.env, DOCKER_HOST: shared.host },
+    );
+    cleanup.defer(() => killed(master.child));
+    assert.equal(await master.line(), 'master');
+    const held = await sshHolder(run, quick, shared);
+    cleanup.defer(() => killed(held.child));
+    assert.equal(await held.line(), 'held');
+    const holds = async () => {
+      const found: string[] = [];
+      for (const reaper of await reapers(run))
+        for (const pid of await holdersOf(reaper))
+          found.push(`${reaper} ${pid}`);
+      return found;
+    };
+    const before = await holds();
+
+    await killed(master.child);
+
+    const ended = held.child.ended.then((end) => {
+      throw new Error(`The holder ended: ${JSON.stringify(end)}`);
+    });
+    await Promise.race([
+      ended,
+      gone(t, async () => {
+        const after = await holds();
+        assert.equal(after.length, 1);
+        assert.ok(!before.includes(after[0]!));
+      }),
+    ]);
+    assert.equal(before.length, 1);
+  });
 });
 
 /**
@@ -3182,6 +3241,139 @@ group('an engine lease over SSH', () => {
     await killed(held.child);
 
     await gone(t, async () => assert.equal(await exists(name), false));
+  });
+});
+
+/** What a test process that no global setup started made, as it printed it. */
+interface Made {
+  run: string;
+  dedicated: string;
+  server: string;
+  database: string;
+  user: string;
+  volume: string;
+  directory: string;
+}
+
+group('a test process that no global setup started', () => {
+  void test.each(
+    [
+      'is killed',
+      'disposes them and ends',
+      'ends without their disposal',
+    ] as const,
+    (end) =>
+      test(`a test process with no global setup that made a dedicated server, a database of a shared server, a volume and a host directory, and then ${end}, leaves none of them and no reaper on the engine`, async (t) => {
+        await using state = await new TemporaryFiles().directory(
+          'zukhruf-testing-no-setup-',
+        );
+        const scope = { [SCOPE_LABEL]: randomUUID() };
+        await present('alpine:latest');
+        const maker = await program(
+          `
+          import { createInterface } from 'node:readline';
+          const { Postgres } = await import(${JSON.stringify(new URL('../databases/postgres.ts', import.meta.url).href)});
+          const made = new AsyncDisposableStack();
+          const postgres = new Postgres({ environment: process.env, labels: ${JSON.stringify(scope)} });
+          const dedicated = made.use(await postgres.start());
+          const shared = made.use(await postgres.database());
+          const testbed = new DockerTestbed({ environment: process.env });
+          const volume = made.use(await testbed.volume());
+          const directory = made.use(await testbed.directory());
+          await directory.writeFile('file.txt', 'owned');
+          const { Labels } = await testbed.defaults();
+          console.log(JSON.stringify({ run: Labels[${JSON.stringify(RUN_LABEL)}], dedicated: dedicated.containerId, server: shared.containerId, database: shared.database, user: shared.user, volume: volume.name, directory: directory.path }));
+          for await (const line of createInterface({ input: process.stdin }));
+          ${end === 'disposes them and ends' ? 'await made.disposeAsync();' : ''}
+        `,
+          runEnvironment(state.path),
+        );
+        await using cleanup = new AsyncDisposableStack();
+        cleanup.defer(() => killed(maker.child));
+
+        const made: Made = JSON.parse(await maker.line());
+        cleanup.defer(async () => {
+          await removeRun(made.run, [made.dedicated, made.server]);
+          await (
+            await docker.volumes.find(made.volume)
+          )?.remove({ force: true });
+        });
+        const ofRun = { label: [`${RUN_LABEL}=${made.run}`] };
+        const containersOfRun = (
+          await docker.containers.list({ all: true, filters: ofRun })
+        ).map(({ Id }) => Id);
+        const volumesOfRun = (
+          await docker.volumes.list({ filters: ofRun })
+        ).map(({ Name }) => Name);
+        const reapersWhileItLives = await reapers(made.run);
+        const madeOnHost = await onEngineHost(made.directory);
+        const recordsWhileItLives = await recordsOfDatabase(made.database);
+        const databasesWhileItLives = await databasesOf(
+          { containerId: made.server, user: made.user },
+          made.run,
+        );
+        if (end === 'is killed') await killed(maker.child);
+        else {
+          maker.child.stdin.end();
+          assert.equal((await maker.child.ended).exitCode, 0);
+        }
+
+        assert.ok(containersOfRun.includes(made.dedicated));
+        assert.ok(volumesOfRun.includes(made.volume));
+        assert.equal(reapersWhileItLives.length, 1);
+        assert.equal(madeOnHost, true);
+        assert.equal(recordsWhileItLives.length, 1);
+        assert.deepEqual(databasesWhileItLives, [made.database]);
+        await reaperRemoved(t, made.run, async () => {
+          assert.equal(await exists(made.dedicated), false);
+          assert.equal(await volumeExists(made.volume), false);
+          assert.deepEqual(await recordsOfDatabase(made.database), []);
+          assert.equal(await onEngineHost(made.directory), false);
+        });
+        assert.deepEqual(
+          await databasesOf(
+            { containerId: made.server, user: made.user },
+            made.run,
+          ),
+          [],
+        );
+      }),
+  );
+
+  test('a test process with no global setup whose first testbed’s client was disposed lives on, and the reaper of its run removes what a later testbed made once the process is killed', async (t) => {
+    await using state = await new TemporaryFiles().directory(
+      'zukhruf-testing-no-setup-',
+    );
+    await present('alpine:latest');
+    const maker = await program(
+      `
+        const first = new DockerTestbed({ environment: process.env });
+        await first.volume();
+        await (await first.client())[Symbol.asyncDispose]();
+        const second = new DockerTestbed({ environment: process.env });
+        const container = await second.start({ Image: 'alpine:latest', Cmd: ['sleep', '3600'] });
+        const { Labels } = await second.defaults();
+        console.log(JSON.stringify({ run: Labels[${JSON.stringify(RUN_LABEL)}], container: container.id }));
+        setInterval(() => {}, 60_000);
+      `,
+      runEnvironment(state.path),
+    );
+    await using cleanup = new AsyncDisposableStack();
+    cleanup.defer(() => killed(maker.child));
+
+    const made: { run: string; container: string } = JSON.parse(
+      await maker.line(),
+    );
+    cleanup.defer(() => removeRun(made.run, [made.container]));
+    const [reaper] = await reapers(made.run);
+    const holdersWhileItLives =
+      reaper === undefined ? [] : await holdersOf(reaper);
+    await killed(maker.child);
+
+    assert.equal(holdersWhileItLives.length, 1);
+    await reaperRemoved(t, made.run, async () =>
+      assert.equal(await exists(made.container), false),
+    );
   });
 });
 

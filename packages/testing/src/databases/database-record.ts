@@ -31,7 +31,7 @@ export interface SharedDatabase {
 
 /**
  * Creates a database with `create` in the shared server `server`, after its
- * record: in a run, a volume with the run's labels, the database's name, the
+ * record: a volume with the run's labels, the database's name, the
  * server's id and its kind, which the reaper of the run reads to drop the
  * database when this process dies first (ADR 0032). Kubernetes writes the
  * owner of an object on the object when it creates it, by the owner's uid
@@ -45,7 +45,7 @@ export interface SharedDatabase {
  */
 export async function createSharedDatabase(
   testbed: DockerTestbed,
-  runId: string | undefined,
+  runId: string,
   collector: Collector,
   server: Container,
   credential: string,
@@ -53,18 +53,15 @@ export async function createSharedDatabase(
   cancel: CancelOptions = {},
 ): Promise<SharedDatabase> {
   const name = databaseName(runId);
-  const record =
-    runId === undefined
-      ? undefined
-      : await writeRecord(testbed, collector, server, name, cancel);
+  const record = await writeRecord(testbed, collector, server, name, cancel);
   const database: SharedDatabase = {
     name,
     async drop() {
       await dropDatabase(collector, server, credential, name);
-      await record?.remove();
+      await record.remove();
     },
     async orphan() {
-      await record?.remove();
+      await record.remove();
     },
   };
   await using failed = new AsyncDisposableStack();

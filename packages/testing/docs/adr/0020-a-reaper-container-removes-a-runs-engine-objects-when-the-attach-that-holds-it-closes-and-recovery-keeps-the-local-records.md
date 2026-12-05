@@ -1,5 +1,7 @@
 # A reaper container removes a run's engine objects when the attach that holds it closes, and recovery keeps the local records
 
+Superseded in part on 2026-12-04 (#7229) for the consequence "Each engine runs one more small container while a run uses it". A test process that no global setup started is a run of its own, so with no global setup each such process that creates on an engine runs one reaper there; with the setup, one reaper serves the run as before ([ADR 0048](./0048-a-test-process-that-no-global-setup-started-is-a-run-of-its-own-and-holds-its-own-reaper.md)).
+
 Superseded in part on 2026-11-26 (#5739) for the wait for a first holder. A new reaper waits for its first hold until a hold comes or the creator lease of the process that created it is gone, with no time. A start after a restart of the engine or a kill of the reaper keeps the wait of `firstHolder` ([ADR 0033](./0033-a-process-that-creates-its-runs-reaper-takes-a-creator-lease-first-and-a-new-reaper-waits-for-its-first-hold-until-that-lease-is-gone.md)).
 
 Superseded in part on 2026-11-26 (#5739) for item 8. The reaper drops only the databases that its run recorded, and visits no other shared server. A record whose drop fails stays for the next reaper of the run, and a paused server keeps its databases ([ADR 0032](./0032-a-database-records-itself-before-it-is-created-and-the-reaper-drops-only-the-databases-that-its-run-recorded.md)).

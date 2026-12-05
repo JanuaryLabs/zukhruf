@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 
 import {
   type Container,
@@ -16,13 +16,11 @@ export type Kind = 'postgres' | 'mysql' | 'mariadb' | 'sqlserver';
 const hex = (runId: string): string => runId.replaceAll('-', '');
 
 /**
- * The name of a database that `database()` creates. In a run, the name holds
- * the run's id, its owner reference (ADR 0011).
+ * The name of a database that `database()` creates. The name holds the run's
+ * id, its owner reference (ADR 0011).
  */
-export const databaseName = (id: string | undefined): string =>
-  id
-    ? `test_${hex(id)}_${randomBytes(8).toHex()}`
-    : `test_${hex(randomUUID())}`;
+export const databaseName = (id: string): string =>
+  `test_${hex(id)}_${randomBytes(8).toHex()}`;
 
 /**
  * The databases of one server kind, through the client in the server's
