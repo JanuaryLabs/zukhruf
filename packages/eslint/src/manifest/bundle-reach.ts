@@ -23,7 +23,11 @@ import { subpathTargets } from './package-exports.ts';
 /** A JavaScript or TypeScript module: the walk reads its imports. */
 const SCRIPT = /\.[cm]?[jt]sx?$/;
 
-/** Files that import no module, so the walk loses nothing when it does not read them. */
+/**
+ * Files that import no module: the walk neither reads them nor follows the
+ * projects that Nx's file data names for them, as a package.json's declared
+ * packages.
+ */
 const INERT =
   /\.(?:json|css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|eot|txt|md|wasm)$/;
 
@@ -135,9 +139,10 @@ export interface BundleReachOptions {
  * in Nx's own check: a subpath with no source file, a `#x` or a relative path
  * that leads to no file, a bare specifier that is no npm package, builtin or
  * workspace package (a tsconfig `paths` alias), a load by pattern, a file the
- * walk cannot read, and a workspace project that Nx's file data names and no
- * followed import accounts for. Every fallback counts more files, never
- * fewer: a manifest that misses a package fails when the app is deployed.
+ * walk cannot read, and a workspace project that Nx's file data names for a
+ * module and no followed import accounts for. Every fallback counts more
+ * files, never fewer: a manifest that misses a package fails when the app is
+ * deployed.
  */
 export class BundleReach {
   /**
@@ -235,15 +240,12 @@ class ModuleWalk {
 
   private read(file: string): void {
     const entry = this.files.get(file);
-    if (!entry) return;
+    if (!entry || INERT.test(file)) return;
     const { project, data } = entry;
     const accounted = new Set([project]);
     const script = SCRIPT.test(file);
     const text = script ? readSource(file) : '';
-    let blind =
-      (!script && !INERT.test(file)) ||
-      text === undefined ||
-      loadsByPattern(text);
+    let blind = !script || text === undefined || loadsByPattern(text);
     const specifiers = script
       ? ts.preProcessFile(text ?? '', true, true).importedFiles
       : [];

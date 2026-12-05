@@ -353,6 +353,57 @@ describe('dependency checks', () => {
         .map(({ message }) => message)
         .join('\n');
 
+  /**
+   * A workspace whose bundled app `web` lists greet in its devDependencies,
+   * as an app lists the workspace package its build.ts runs the bundler
+   * through, and whose root build.ts imports greet. Its source imports
+   * `imports`.
+   */
+  const buildScriptDevDependency = (imports: string[]) => {
+    const files = workspaceFiles({
+      apps: { web: { build: VITE_BUILD, imports } },
+    });
+    const manifest = JSON.parse(files['apps/web/package.json'] ?? '{}');
+    return {
+      ...files,
+      'apps/web/package.json': JSON.stringify({
+        ...manifest,
+        devDependencies: { '@fx/greet': '0.0.0' },
+      }),
+      'apps/web/build.ts': `import { greet } from '@fx/greet';\ngreet();\n`,
+    };
+  };
+
+  test('a bundled app does not declare the npm packages of a workspace package that only its root build script imports, though its manifest lists that package', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(
+      buildScriptDevDependency([]),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
+  test('a bundled app declares the npm packages of a workspace package that its source imports and its manifest lists', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(
+      buildScriptDevDependency(['@fx/greet']),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+    // Assert
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
+    assert.match(findings[0]?.message ?? '', /left-pad/);
+  });
+
   test('a bundled app declares the npm packages of the subpaths of a workspace package it imports, not of the others', async () => {
     // Arrange: root imports greet's root only; subpath imports ./pad only.
     await using workspace = await fixtureWorkspace(
