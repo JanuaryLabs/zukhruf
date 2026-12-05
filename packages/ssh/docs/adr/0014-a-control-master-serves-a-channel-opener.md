@@ -1,5 +1,7 @@
 # A control master serves a channel opener
 
+Superseded in part on 2026-12-04 (#7229) for the bound of the opens of a shared connection. `share()` builds its master itself, so no host can pass it an opener: each connection of `share()` has at most 32 channel opens in flight, also for the processes that its master serves ([ADR 0015](./0015-a-shared-connection-has-at-most-32-channel-opens-in-flight-and-a-permit-ends-with-its-open.md)). `ControlMaster.listen` still serves the opener of the host, and still has no option for a bound.
+
 Status: Accepted 2026-12-02 (backlog #6938).
 
 Decision-makers: Ezz decided on 2026-12-02 that `ControlMaster.listen` takes an interface of the two calls that open a channel, in place of the class `Client`.
