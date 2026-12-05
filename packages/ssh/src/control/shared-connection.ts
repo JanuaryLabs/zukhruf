@@ -30,8 +30,10 @@ import { SharedConnectionWarning } from './shared-connection-warning.ts';
  * One SSH connection to a host that the processes of the user share, as
  * OpenSSH's ControlMaster and ControlPath share one (ssh_config(5)). It has
  * the two calls of Client that open a channel. A new one keeps the process
- * alive until unref(), as a Client does. close() ends this process's use:
- * the connection closes once no process uses it.
+ * alive until unref(), as a Client does. When the connection under it is
+ * lost, it connects again, as the next ssh does: at once while ref'd, and
+ * otherwise at its next channel. close() ends this process's use: the
+ * connection closes once no process uses it.
  */
 export interface SharedConnection extends ChannelOpener, AsyncDisposable {
   ref(): void;
@@ -54,11 +56,12 @@ export type Sharing =
  * and muxserver_listen in mux.c): join the master at the socket; with
  * nothing there, or a socket that refuses (stale, which auto removes), dial
  * and become the master; when another master took the socket first, keep a
- * connection of its own. A connection that joined runs the election again
- * for its next channel once its master went away, as the next ssh does. The
- * socket is ControlPath with `.zukhruf` after it: the package's protocol is
- * not OpenSSH's (control ADR), so it never takes the socket of an OpenSSH
- * master.
+ * connection of its own. With ControlPath none, the election only dials. The
+ * connection runs the election again for its next channel once the
+ * connection under it was lost (the master went away, or the SSH connection
+ * of this process ended), as the next ssh does. The socket is ControlPath
+ * with `.zukhruf` after it: the package's protocol is not OpenSSH's (control
+ * ADR), so it never takes the socket of an OpenSSH master.
  */
 export async function shareConnection(
   sharing: Sharing,
@@ -66,29 +69,31 @@ export async function shareConnection(
 ): Promise<SharedConnection> {
   switch (sharing.kind) {
     case 'off':
-      return new PlainConnection(await options.dial(options.signal));
+      return ElectedConnection.elect(dialAlone, options, 'ControlPath none');
     case 'confirm':
       throw new Error(
         `ssh: ControlMaster ${sharing.setting} is not supported: it confirms each use of the master through ssh-askpass`,
       );
     case 'join':
-      return ElectedConnection.elect(
-        socketOf(sharing.path),
-        joinOrDial,
-        options,
-      );
+      return electAt(sharing.path, joinOrDial, options);
     case 'master':
-      return MasterConnection.listen(
-        socketOf(sharing.path),
-        await options.dial(options.signal),
-      );
+      return electAt(sharing.path, hostOrDial, options);
     case 'auto':
-      return ElectedConnection.elect(
-        socketOf(sharing.path),
-        joinOrHost,
-        options,
-      );
+      return electAt(sharing.path, joinOrHost, options);
   }
+}
+
+function electAt(
+  controlPath: string,
+  election: (socket: string, options: Electing) => Promise<Elected>,
+  options: Electing,
+): Promise<ElectedConnection> {
+  const socket = socketOf(controlPath);
+  return ElectedConnection.elect(
+    (electing) => election(socket, electing),
+    options,
+    `socket: ${socket}`,
+  );
 }
 
 /** What a join waits on: the caller's signal, and ConnectTimeout (ms) for the hello, as OpenSSH's mux_client_hello_exchange; none waits as long as the master takes. */
@@ -105,17 +110,19 @@ interface Electing extends Joining {
 
 /** What this process became in an election. */
 type Elected =
-  | { readonly kind: 'joined'; readonly hold: Socket }
+  | { readonly kind: 'joined'; readonly hold: Socket; readonly socket: string }
   | { readonly kind: 'hosting'; readonly master: MasterConnection }
   | { readonly kind: 'alone'; readonly client: Client };
 
-type Election = (socket: string, options: Electing) => Promise<Elected>;
+type Election = (options: Electing) => Promise<Elected>;
 
-/** ControlMaster auto: join the master, or become it. */
-async function joinOrHost(socket: string, options: Electing): Promise<Elected> {
-  const hold = await holdMaster(socket, options);
-  if (typeof hold !== 'string') return { kind: 'joined', hold };
-  if (hold === 'stale') await removeStale(socket);
+/** ControlPath none: a connection of this process alone. */
+async function dialAlone(options: Electing): Promise<Elected> {
+  return { kind: 'alone', client: await options.dial(options.signal) };
+}
+
+/** ControlMaster yes: become the master, or connect alone when another process took the socket first. */
+async function hostOrDial(socket: string, options: Electing): Promise<Elected> {
   const client = await options.dial(options.signal);
   const master = await MasterConnection.host(socket, client);
   return master === 'taken'
@@ -123,12 +130,20 @@ async function joinOrHost(socket: string, options: Electing): Promise<Elected> {
     : { kind: 'hosting', master };
 }
 
+/** ControlMaster auto: join the master, or become it. */
+async function joinOrHost(socket: string, options: Electing): Promise<Elected> {
+  const hold = await holdMaster(socket, options);
+  if (typeof hold !== 'string') return { kind: 'joined', hold, socket };
+  if (hold === 'stale') await removeStale(socket);
+  return hostOrDial(socket, options);
+}
+
 /** ControlMaster no: join the master, or connect alone. It removes no stale socket, as OpenSSH's muxclient. */
 async function joinOrDial(socket: string, options: Electing): Promise<Elected> {
   const hold = await holdMaster(socket, options);
   return typeof hold === 'string'
     ? { kind: 'alone', client: await options.dial(options.signal) }
-    : { kind: 'joined', hold };
+    : { kind: 'joined', hold, socket };
 }
 
 function socketOf(controlPath: string): string {
@@ -201,41 +216,6 @@ function boundedDial(client: Client): ChannelOpener['dial'] {
   };
 }
 
-/** A connection of this process alone: no master, or another took the socket. */
-class PlainConnection implements SharedConnection {
-  readonly #client: Client;
-  readonly #dial: ChannelOpener['dial'];
-
-  constructor(client: Client) {
-    this.#client = client;
-    this.#dial = boundedDial(client);
-  }
-
-  dial(network: 'tcp' | 'unix', address: string): Promise<Duplex> {
-    return this.#dial(network, address);
-  }
-
-  newSession(): Session {
-    return this.#client.newSession();
-  }
-
-  ref(): void {
-    this.#client.ref();
-  }
-
-  unref(): void {
-    this.#client.unref();
-  }
-
-  close(): Promise<void> {
-    return this.#client.close();
-  }
-
-  [Symbol.asyncDispose](): Promise<void> {
-    return this.close();
-  }
-}
-
 /** What a master does at a close of this process's use, and when a connection that it serves ends. */
 interface MasterState {
   close(): Promise<void>;
@@ -251,9 +231,12 @@ interface MasterState {
  * (#6971). The dials of this process and of the processes that it serves
  * share one bound of opens in flight (ADR 0015). After close() it serves
  * until its last connection ends, then removes the socket and closes the
- * connection.
+ * connection. When the connection ends under it, it stops serving at once, as
+ * OpenSSH's master exits with its connection (ssh.c): it removes the socket,
+ * closes the listener, and ends each connection that it serves, so each
+ * process that holds it elects again.
  */
-class MasterConnection implements SharedConnection {
+class MasterConnection implements Role, ChannelOpener {
   readonly #socket: string;
   readonly #client: Client;
   readonly #dial: ChannelOpener['dial'];
@@ -266,15 +249,6 @@ class MasterConnection implements SharedConnection {
     this.#client = client;
     this.#dial = boundedDial(client);
     this.#server = server;
-  }
-
-  /** The master on the socket, or a connection of this process alone when another process linked the socket first, as OpenSSH's muxserver_listen. */
-  static async listen(
-    socket: string,
-    client: Client,
-  ): Promise<SharedConnection> {
-    const master = await MasterConnection.host(socket, client);
-    return master === 'taken' ? new PlainConnection(client) : master;
   }
 
   /**
@@ -299,7 +273,10 @@ class MasterConnection implements SharedConnection {
     );
     // Before the close of the server, which removes the name that it bound.
     await unlink(temporary);
-    if (linked === undefined) return master;
+    if (linked === undefined) {
+      void client.wait().catch(() => master.#lose());
+      return master;
+    }
     server.close();
     if (isErrno(linked.error, 'EEXIST')) return 'taken';
     await client.close();
@@ -308,6 +285,11 @@ class MasterConnection implements SharedConnection {
 
   dial(network: 'tcp' | 'unix', address: string): Promise<Duplex> {
     return this.#dial(network, address);
+  }
+
+  /** Resolves after the close of its connection; rejects with the error that ended it. */
+  wait(): Promise<void> {
+    return this.#client.wait();
   }
 
   newSession(): Session {
@@ -329,10 +311,6 @@ class MasterConnection implements SharedConnection {
 
   close(): Promise<void> {
     return this.#state.close();
-  }
-
-  [Symbol.asyncDispose](): Promise<void> {
-    return this.close();
   }
 
   #serve(connection: Socket): void {
@@ -368,18 +346,32 @@ class MasterConnection implements SharedConnection {
     };
   }
 
+  /** The connection ended under it: it serves no one, and a close only closes the client. */
+  #lose(): void {
+    this.#state = {
+      close: () => this.#client.close(),
+      served: () => undefined,
+    };
+    this.#stopServing();
+    for (const connection of this.#served) connection.end();
+  }
+
+  #shutDown(): Promise<void> {
+    this.#stopServing();
+    return this.#client.close();
+  }
+
   // In one turn of the event loop, so no connection comes between the last
   // close and the listener's: one that the kernel queued gets no hello. A
   // cleaner of /tmp can have removed the socket; OpenSSH's unlink at exit
   // ignores its error too (ssh.c).
-  #shutDown(): Promise<void> {
+  #stopServing(): void {
     try {
       unlinkSync(this.#socket);
     } catch (error) {
       if (!isErrno(error, 'ENOENT')) throw error;
     }
     this.#server.close();
-    return this.#client.close();
   }
 }
 
@@ -410,43 +402,45 @@ function alone(client: Client): Role {
 }
 
 /**
- * The connection of an election, under ControlMaster auto or no: it holds the
- * master of another process, or this process is the master, or it has a
- * connection of its own. A hold keeps the master serving until it closes,
- * and keeps this process alive while ref'd; the channels through the master
- * never keep the process alive by themselves. When the master that it holds
- * goes away (its process ended, crashed or was killed), it runs the election
- * again: at once while ref'd, so that it keeps the process alive as the hold
- * did, and otherwise at its next channel, as the next ssh does. Only the
- * channels in flight at the loss fail (#4875).
+ * The connection of an election: it holds the master of another process, or
+ * this process is the master, or it has a connection of its own. A hold keeps
+ * the master serving until it closes, and keeps this process alive while
+ * ref'd; the channels through the master never keep the process alive by
+ * themselves. When the connection under it is lost (the master that it holds
+ * went away, as its process ended, crashed or was killed, or lost its own
+ * connection; or the SSH connection of this process ended), it runs the
+ * election again: at once while ref'd, so that it keeps the process alive as
+ * the lost connection did, and otherwise at its next channel, as the next ssh
+ * does. Only the channels in flight at the loss fail (#4875, #7276).
  */
 class ElectedConnection implements SharedConnection {
-  readonly #socket: string;
   readonly #election: () => Promise<Elected>;
+  /** Where it elects, for the warning of a failed election. */
+  readonly #place: string;
   #holding: Holding = held;
   #role: Role;
 
   private constructor(
-    socket: string,
     election: () => Promise<Elected>,
+    place: string,
     first: Elected,
   ) {
-    this.#socket = socket;
     this.#election = election;
+    this.#place = place;
     this.#role = this.#roleOf(first);
   }
 
   /** The signal of share() bounds only the first election. */
   static async elect(
-    socket: string,
     election: Election,
     options: Electing,
+    place: string,
   ): Promise<ElectedConnection> {
     const later = { ...options, signal: undefined };
     return new ElectedConnection(
-      socket,
-      () => election(socket, later),
-      await election(socket, options),
+      () => election(later),
+      place,
+      await election(options),
     );
   }
 
@@ -479,19 +473,25 @@ class ElectedConnection implements SharedConnection {
   #roleOf(elected: Elected): Role {
     switch (elected.kind) {
       case 'joined':
-        return this.#joined(elected.hold);
+        return this.#joined(elected.hold, elected.socket);
       case 'hosting':
-        return elected.master;
+        return this.#endsWith(elected.master, elected.master);
       case 'alone':
-        return alone(elected.client);
+        return this.#endsWith(alone(elected.client), elected.client);
     }
   }
 
+  /** On a connection of this process: its end with an error, not a close, is the loss. */
+  #endsWith(role: Role, connection: { wait(): Promise<void> }): Role {
+    void connection.wait().catch(() => this.#lose(role));
+    return role;
+  }
+
   /** Through the master that `hold` holds. The close of the hold by the master is the loss of the master, and so is a socket that refuses a channel. */
-  #joined(hold: Socket): Role {
+  #joined(hold: Socket, socket: string): Role {
     const role: Role = {
       dial: async (network, address) => {
-        const channel = await this.#through(role, {
+        const channel = await this.#through(socket, role, {
           kind: 'dial',
           network,
           address,
@@ -501,7 +501,10 @@ class ElectedConnection implements SharedConnection {
           : dialStream(channel);
       },
       openSession: async (start) => {
-        const channel = await this.#through(role, { kind: 'session', start });
+        const channel = await this.#through(socket, role, {
+          kind: 'session',
+          start,
+        });
         return channel === 'lost'
           ? this.#role.openSession(start)
           : sessionChannel(channel);
@@ -522,10 +525,10 @@ class ElectedConnection implements SharedConnection {
   }
 
   /** The channel through the master, or 'lost' when no master answers at the socket. */
-  async #through(role: Role, ask: Ask): Promise<Socket | 'lost'> {
+  async #through(path: string, role: Role, ask: Ask): Promise<Socket | 'lost'> {
     let socket: Socket;
     try {
-      socket = await greet(this.#socket);
+      socket = await greet(path);
     } catch (error) {
       if (
         !isErrno(error, 'ENOENT') &&
@@ -573,7 +576,7 @@ class ElectedConnection implements SharedConnection {
       ref: () =>
         void elect().catch((error: unknown) => {
           process.emitWarning(
-            new SharedConnectionWarning(error, { socket: this.#socket }),
+            new SharedConnectionWarning(error, { detail: this.#place }),
           );
         }),
       unref: () => undefined,

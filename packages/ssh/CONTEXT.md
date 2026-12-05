@@ -90,7 +90,7 @@ A process's way to open channels through a control master, one connection to its
 _Avoid_: Mux client, shared client
 
 **Shared connection**:
-A connection that the processes of the user share by ControlMaster and ControlPath: `config.share()`. The first process becomes the control master; each later one joins it and holds a connection to its socket until `close()`, or until its master goes away, when it runs the election again. It has at most 32 channel opens in flight, for all the processes that use it (ADR 0015). OpenSSH's `ControlMaster auto`.
+A connection that the processes of the user share by ControlMaster and ControlPath: `config.share()`. The first process becomes the control master; each later one joins it and holds a connection to its socket until `close()`. It is a re-dialing connection: when the connection under it is lost (its master goes away, or its own SSH connection ends), it runs the election again, at once while ref'd and at its next channel while unref'd (ADR 0013, ADR 0016). It has at most 32 channel opens in flight, for all the processes that use it (ADR 0015). OpenSSH's `ControlMaster auto`.
 _Avoid_: Pooled connection, multiplexed connection
 
 **Hold**:
@@ -98,7 +98,7 @@ The one connection that a joined shared connection keeps to its control master, 
 _Avoid_: Lease, lock, keepalive
 
 **Election**:
-The steps by which a shared connection joins the master at the socket, becomes the master, or connects alone: OpenSSH's `muxclient` and `muxserver_listen`, with the socket file as the only arbiter. `share()` runs it, and a joined connection runs it again after the loss of its master.
+The steps by which a shared connection joins the master at the socket, becomes the master, or connects alone: OpenSSH's `muxclient` and `muxserver_listen`, with the socket file as the only arbiter. `share()` runs it, and a shared connection runs it again after the loss of the connection under it.
 _Avoid_: Leader election (`@zukhruf/election`'s term), reconnect
 
 ### Host keys

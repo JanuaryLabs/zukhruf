@@ -276,6 +276,8 @@ A shared connection opens at most 32 channels at a time; a session opens at once
 
 A master can go away while other processes use it: its process ends, crashes or is killed, or a cleaner of `/tmp` removes its socket. The processes that joined it lose only the channels in flight. Each runs the election again, as the next `ssh` does: it joins the master that another process became, becomes the master under `auto`, or connects alone under `no`. A ref'd connection elects at once, so it keeps its process alive; an unref'd one elects at its next channel ([ADR 0013](./docs/adr/0013-processes-share-a-connection-by-controlmaster-and-controlpath-as-openssh-shares-one.md)).
 
+The SSH connection itself can be lost too: the server drops it, or the keepalive ends it. A holder of `share()` then sees only the channels in flight fail; the next channel opens over a new SSH connection, in every role, also under `ControlPath none`. The connection is a re-dialing connection: it connects again at once while ref'd, and at its next channel while unref'd. A master whose SSH connection ends stops serving at once and removes its socket, so the processes that joined it elect again, as OpenSSH's master exits with its connection ([ADR 0016](./docs/adr/0016-a-shared-connection-connects-again-after-its-ssh-connection-is-lost-in-every-role.md)).
+
 To choose the owner yourself, use the control master directly. `ControlMaster.listen(client, path)` serves the channels of a client on a Unix socket, as OpenSSH's `ControlMaster` and `ControlPath` do. A `ControlClient` in another process dials and runs sessions through it, with the calls of `Client` ([ADR 0012](./docs/adr/0012-a-control-master-serves-the-channels-of-one-connection-to-other-processes.md)):
 
 ```ts
@@ -1186,6 +1188,7 @@ The package leads. Each repository below changes to fit it, with no adapter, and
 - [ADR 0010](./docs/adr/0010-a-proxycommand-runs-as-the-transport-of-the-connection.md): a ProxyCommand runs as the transport of the connection.
 - [ADR 0011](./docs/adr/0011-the-package-has-a-server-as-go-and-rust-do.md): the package has a server, as Go and Rust do.
 - [ADR 0012](./docs/adr/0012-a-control-master-serves-the-channels-of-one-connection-to-other-processes.md): a control master serves the channels of one connection to other processes.
-- [ADR 0013](./docs/adr/0013-processes-share-a-connection-by-controlmaster-and-controlpath-as-openssh-shares-one.md): processes share a connection by ControlMaster and ControlPath, as OpenSSH shares one.
+- [ADR 0013](./docs/adr/0013-processes-share-a-connection-by-controlmaster-and-controlpath-as-openssh-shares-one.md): processes share a connection by ControlMaster and ControlPath, as OpenSSH shares one (superseded in part by ADR 0016).
 - [ADR 0014](./docs/adr/0014-a-control-master-serves-a-channel-opener.md): a control master serves a channel opener (superseded in part by ADR 0015).
 - [ADR 0015](./docs/adr/0015-a-shared-connection-has-at-most-32-channel-opens-in-flight-and-a-permit-ends-with-its-open.md): a shared connection has at most 32 channel opens in flight, and a permit ends with its open.
+- [ADR 0016](./docs/adr/0016-a-shared-connection-connects-again-after-its-ssh-connection-is-lost-in-every-role.md): a shared connection connects again after its SSH connection is lost, in every role.
