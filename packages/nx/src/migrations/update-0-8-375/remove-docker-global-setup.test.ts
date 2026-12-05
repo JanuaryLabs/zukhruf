@@ -170,6 +170,6 @@ test('migrations.json names the module of the migration, so nx migrate runs it',
 
   assert.equal(
     generators['remove-docker-global-setup']?.implementation,
-    './dist/migrations/update-0-8-376/remove-docker-global-setup.js',
+    './dist/migrations/update-0-8-375/remove-docker-global-setup.js',
   );
 });

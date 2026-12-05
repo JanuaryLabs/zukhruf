@@ -81,9 +81,9 @@
       "implementation": "./dist/migrations/update-0-8-350/keep-side-effect-imports-in-place.js"
     },
     "remove-docker-global-setup": {
-      "version": "0.8.376",
+      "version": "0.8.375",
       "description": "Every project gets the same test target, a plain node --test with no global setup and no --test-force-exit, because each test process of @zukhruf/testing is a run of its own that exits by itself and whose reaper removes what it left (#7229): the tag test:docker goes from each project.json and each package.json nx.tags, and a src/testing/docker-global-setup.ts that only re-exports the setup of @zukhruf/testing, which no longer exports ./docker-global-setup, is deleted; a setup that does more, or that a target names, and a project.json that is not JSON stay and are logged.",
-      "implementation": "./dist/migrations/update-0-8-376/remove-docker-global-setup.js"
+      "implementation": "./dist/migrations/update-0-8-375/remove-docker-global-setup.js"
     }
   },
   "packageJsonUpdates": {
