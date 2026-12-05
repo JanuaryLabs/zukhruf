@@ -200,7 +200,11 @@ test('the end of the connection stops the keepalive: no timer of the client stay
   await connection.server.close();
 
   // Assert
-  await assert.rejects(client.wait(), /closed the connection/);
+  // ServerConn.close() sends SSH_MSG_DISCONNECT with the reason
+  // BY_APPLICATION and no description.
+  await assert.rejects(client.wait(), {
+    message: 'ssh: disconnect, reason 11: ""',
+  });
   assert.equal(timersBeforeEnd, 1);
   assert.equal(clock.countTimers(), 0);
 });
