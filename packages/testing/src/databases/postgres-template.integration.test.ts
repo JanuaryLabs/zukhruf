@@ -39,11 +39,7 @@ async function publicTables(database: PostgresDatabase): Promise<string[]> {
   return rows.map(({ name }) => name);
 }
 
-/**
- * A client of the database `name` through the server of the live handle
- * `through`. A disposed handle's address can be closed: on an SSH engine it is
- * a forward of the run's connection that the disposal ends (ADR 0024).
- */
+/** A client of the database `name` through the server of the live handle `through`. */
 const clientOf = (through: PostgresDatabase, name: string) =>
   new pg.Client({
     host: through.host,

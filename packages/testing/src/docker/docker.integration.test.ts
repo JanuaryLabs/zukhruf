@@ -71,8 +71,12 @@ test('Docker identity preserves configuration, ownership, and unfinished creatio
     (await (await client.containers.find(id))?.inspect())?.State?.Running;
   try {
     // Act + Assert: the configuration, not the order of its entries, picks the server.
-    await using first = await testbed.reuse(body, options);
-    await using reordered = await testbed.reuse(
+    const first = await testbed.reuse(body, options);
+    // @ts-expect-error a shared server has no disposal: it runs on for its other users
+    assert.equal(first[Symbol.asyncDispose], undefined);
+    // @ts-expect-error nor a cleanup()
+    assert.equal(first.cleanup, undefined);
+    const reordered = await testbed.reuse(
       {
         ...body,
         Env: ['POSTGRES_DB=postgres', 'POSTGRES_PASSWORD=testpassword'],
@@ -84,7 +88,7 @@ test('Docker identity preserves configuration, ownership, and unfinished creatio
       options,
     );
     assert.equal(reordered.container.id, first.container.id);
-    await using different = await testbed.reuse(
+    const different = await testbed.reuse(
       {
         ...body,
         Env: ['POSTGRES_PASSWORD=another-password', 'POSTGRES_DB=postgres'],
@@ -105,7 +109,7 @@ test('Docker identity preserves configuration, ownership, and unfinished creatio
       }),
       /readiness failed/,
     );
-    await using healthy = await testbed.reuse(body, {
+    const healthy = await testbed.reuse(body, {
       ...options,
       wait: {
         until: ({ container }) =>
@@ -180,7 +184,7 @@ test('Docker identity preserves configuration, ownership, and unfinished creatio
     );
 
     // Act
-    await using recovered = await testbed.reuse(body, options);
+    const recovered = await testbed.reuse(body, options);
 
     // Assert
     assert.notEqual(recovered.container.id, first.container.id);

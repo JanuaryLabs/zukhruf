@@ -1,5 +1,7 @@
 # The Docker area is a testbed that takes Engine API bodies, and the run is not part of its API
 
+Superseded in part on 2026-12-05 (#7229) for the port of item 4. On an SSH engine, `internalPort` is published on the address of the engine host, not on `127.0.0.1` of that host, and a test reaches it there directly; an engine on this machine keeps `127.0.0.1` ([ADR 0049](./0049-on-an-ssh-engine-a-test-reaches-a-published-port-directly-at-the-address-of-the-engine-host-not-through-an-ssh-channel.md)). And `serve()` gives a `DedicatedServer`, which its disposal removes, and `reuse()` a `SharedServer`, which has no disposal; `ServiceContainer` is the interface of both (ADR 0049, item 4).
+
 Superseded in part on 2026-12-04 (#7229) for item 2. The testbed reads only `ZUKHRUF_TESTING_RUN_ID` from its `environment`, and a process with none is a run of its own; `ZUKHRUF_TESTING_RUN_DIR` is read only by the global teardown ([ADR 0048](./0048-a-test-process-that-no-global-setup-started-is-a-run-of-its-own-and-holds-its-own-reaper.md)).
 
 Superseded in part on 2026-12-04 (#7036) for the default resources. The testbed adds no memory limit, CPU weight or CPU quota, and `defaults()` gives `{ Labels }` ([ADR 0047](./0047-a-test-container-gets-no-memory-limit-cpu-weight-or-cpu-quota-from-the-testbed.md)).

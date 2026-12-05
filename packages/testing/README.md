@@ -8,23 +8,23 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 
 Each area has its own import path, so a test loads only the drivers it uses. The four drivers are optional peer dependencies: install the one an area names.
 
-| Import                                 | Gives                                                               | Needs                      |
-| -------------------------------------- | ------------------------------------------------------------------- | -------------------------- |
-| `@zukhruf/testing/async`               | `waitFor`, `retryUntilReady`                                        |                            |
-| `@zukhruf/testing/docker`              | `DockerTestbed`, `ServiceContainer`, `DockerDirectory`              | a Docker engine            |
-| `@zukhruf/testing/postgres`            | `Postgres`, `postgresPool`                                          | a Docker engine, `pg`      |
-| `@zukhruf/testing/mysql`               | `Mysql`, `mysqlPool`                                                | a Docker engine, `mysql2`  |
-| `@zukhruf/testing/mariadb`             | `Mariadb`, `mariadbPool`                                            | a Docker engine, `mariadb` |
-| `@zukhruf/testing/sqlserver`           | `SqlServer`, `SQL_SERVER_FULL_IMAGE`                                | a Docker engine, `mssql`   |
-| `@zukhruf/testing/clickhouse`          | `ClickHouse`                                                        | a Docker engine            |
-| `@zukhruf/testing/sqlite`              | `Sqlite`                                                            |                            |
-| `@zukhruf/testing/duckdb`              | `DuckDB`                                                            | `@duckdb/node-api`         |
-| `@zukhruf/testing/bigquery`            | `BigQuery`                                                          | `@google-cloud/bigquery`   |
-| `@zukhruf/testing/streams`             | `StreamHarness`                                                     |                            |
-| `@zukhruf/testing/msw`                 | `Msw`                                                               | `msw`                      |
-| `@zukhruf/testing/promptfoo`           | `PromptfooFolder`                                                   | `promptfoo`                |
-| `@zukhruf/testing/preload`             | `notInstalled`                                                      |                            |
-| `@zukhruf/testing/docker-global-setup` | `globalSetup`, `globalTeardown` (see [A killed run](#a-killed-run)) |                            |
+| Import                                 | Gives                                                                 | Needs                      |
+| -------------------------------------- | --------------------------------------------------------------------- | -------------------------- |
+| `@zukhruf/testing/async`               | `waitFor`, `retryUntilReady`                                          |                            |
+| `@zukhruf/testing/docker`              | `DockerTestbed`, `DedicatedServer`, `SharedServer`, `DockerDirectory` | a Docker engine            |
+| `@zukhruf/testing/postgres`            | `Postgres`, `postgresPool`                                            | a Docker engine, `pg`      |
+| `@zukhruf/testing/mysql`               | `Mysql`, `mysqlPool`                                                  | a Docker engine, `mysql2`  |
+| `@zukhruf/testing/mariadb`             | `Mariadb`, `mariadbPool`                                              | a Docker engine, `mariadb` |
+| `@zukhruf/testing/sqlserver`           | `SqlServer`, `SQL_SERVER_FULL_IMAGE`                                  | a Docker engine, `mssql`   |
+| `@zukhruf/testing/clickhouse`          | `ClickHouse`                                                          | a Docker engine            |
+| `@zukhruf/testing/sqlite`              | `Sqlite`                                                              |                            |
+| `@zukhruf/testing/duckdb`              | `DuckDB`                                                              | `@duckdb/node-api`         |
+| `@zukhruf/testing/bigquery`            | `BigQuery`                                                            | `@google-cloud/bigquery`   |
+| `@zukhruf/testing/streams`             | `StreamHarness`                                                       |                            |
+| `@zukhruf/testing/msw`                 | `Msw`                                                                 | `msw`                      |
+| `@zukhruf/testing/promptfoo`           | `PromptfooFolder`                                                     | `promptfoo`                |
+| `@zukhruf/testing/preload`             | `notInstalled`                                                        |                            |
+| `@zukhruf/testing/docker-global-setup` | `globalSetup`, `globalTeardown` (see [A killed run](#a-killed-run))   |                            |
 
 ## Docker
 
@@ -57,8 +57,8 @@ test('a holder in another container', async () => {
 | Member                                                 | Gives                                                                                                                                                                                                                                          | Returns                           |
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
 | `start(body, { name?, wait? })`                        | A container this process owns. It stays after it stops, so its logs remain, until disposal removes it.                                                                                                                                         | `OwnedContainer`                  |
-| `serve(body, { internalPort, name?, wait?, signal? })` | A dedicated server whose `internalPort` answers on `127.0.0.1` of this machine. Failure or disposal removes it.                                                                                                                                | `ServiceContainer`                |
-| `reuse(body, { internalPort, name?, wait?, signal? })` | One server per request on the engine, shared across processes, runs and versions of this package.                                                                                                                                              | `ServiceContainer`                |
+| `serve(body, { internalPort, name?, wait?, signal? })` | A dedicated server whose `internalPort` answers at its `host` and `port` from this machine. Failure or disposal removes it.                                                                                                                    | `DedicatedServer`                 |
+| `reuse(body, { internalPort, name?, wait?, signal? })` | One server per request on the engine, shared across processes, runs and versions of this package. It has no disposal.                                                                                                                          | `SharedServer`                    |
 | `run(body, { name? })`                                 | A container that runs to completion. It gives the output and the exit code, and removes the container. A non-zero exit code does not throw.                                                                                                    | `ExecResult`                      |
 | `volume()`                                             | A named volume.                                                                                                                                                                                                                                | `OwnedVolume`                     |
 | `directory()`                                          | A directory on the engine's host, for bind mounts. It has `mkdir`, `writeFile`, `readFile`, `chmod` and `symlink`.                                                                                                                             | `DockerDirectory`                 |
@@ -69,7 +69,7 @@ test('a holder in another container', async () => {
 The `body` is the body of a container create in the Engine API: `EngineApi.ContainerCreateRequest` of `@zukhruf/docker`. Write it with the fields of the Engine API, for example `Image`, `Cmd`, `Entrypoint`, `Env` (strings `KEY=value`), `Hostname`, `Labels`, and in `HostConfig`: `Binds`, `Tmpfs`, `Memory`, `NanoCpus`, `IpcMode` and `MemorySwappiness`. The testbed adds these values to each body before it creates the container:
 
 - The run's labels, in `Labels`. A run label replaces a label of the body with the same name. `reuse` does not add the run's labels, because a shared server outlives runs.
-- For `serve` and `reuse`: `internalPort`, published on `127.0.0.1` of the engine's host.
+- For `serve` and `reuse`: `internalPort`, published on the address of the engine's host only: `127.0.0.1` for an engine on this machine; for an SSH engine, the address that this machine resolves for the host name that OpenSSH connects to, such as the tailnet address of devbox ([ADR 0049](./docs/adr/0049-on-an-ssh-engine-a-test-reaches-a-published-port-directly-at-the-address-of-the-engine-host-not-through-an-ssh-channel.md)).
 
 The testbed adds no resources: no `Memory`, `CpuShares` or `NanoCpus`. The `HostConfig` of the body reaches the engine as it is ([ADR 0047](./docs/adr/0047-a-test-container-gets-no-memory-limit-cpu-weight-or-cpu-quota-from-the-testbed.md)).
 
@@ -77,7 +77,7 @@ Without `name`, the engine gives the container a name. `reuse` without `name` us
 
 `OwnedContainer`, `OwnedVolume`, `ExecResult` and `Docker` are types of `@zukhruf/docker`. A container has `id`, `exec({ Cmd })`, `logs()`, `kill(signal)` and `inspect()`. `exec` gives `exitCode`, `stdout`, `stderr` and `output`, and it does not throw for a non-zero exit code. The text keeps its last newline. Disposal removes the container with its anonymous volumes.
 
-A `ServiceContainer` has `container`, `host` and `port`. On an SSH engine, the port is a local forward that belongs to the acquiring process. `disconnect()` closes that forward and leaves the container running for its other users. If the forward ended before, for example because the SSH connection died, `disconnect()` rejects with the error of that loss. A client that resets its connection through the forward ends only that connection: the process gets no error, and the forward carries the next one (#6737). `cleanup()` and disposal also remove the container of a dedicated server. When the removal fails too, `cleanup()` rejects with a `SuppressedError` that holds both errors. Nothing is written to stderr. A wait strategy of `serve` and `reuse` gets the `ServiceContainer`: call `container.exec(...)` on it, and do not destructure `exec`.
+A `DedicatedServer` and a `SharedServer` are service containers (`ServiceContainer`): each has `container`, `host` and `port`: the address of the engine's host and the port that the engine published there, as the inspect of the container gives them. A client connects to them directly, also on an SSH engine: no SSH channel carries the connection ([ADR 0049](./docs/adr/0049-on-an-ssh-engine-a-test-reaches-a-published-port-directly-at-the-address-of-the-engine-host-not-through-an-ssh-channel.md)). An address that is not an address of the engine host fails the start of the container with the engine's error, such as `failed to bind host port …: cannot assign requested address`. A connection string of a database handle writes an IPv6 address in brackets. `cleanup()` and disposal of a `DedicatedServer` remove its container. A `SharedServer` has neither: it runs on for its other users, so write `const`, not `await using`. Nothing is written to stderr. A wait strategy of `serve` and `reuse` gets the `ServiceContainer`: call `container.exec(...)` on it, and do not destructure `exec`.
 
 A server is not ready when its wait strategy rejects or reaches its time limit ("Container … was not ready within … ms"), or when its container exits first. An exit ends the wait at once: the readiness error is "Container … exited with code … before it was ready", with the output of the container. The acquisition attaches to the container before it starts it, so it has this exit code and output also for a container that exits at once. Then `serve` reads the output of the container, removes the container, and rejects. The message of the error has that output. Its `cause` is the readiness error. `reuse` rejects with the readiness error.
 
@@ -181,7 +181,7 @@ If the teardown fails or does not run, for example when the runner is killed, th
 
 The global setup selects the engine as the Docker CLI does, through `@zukhruf/docker`, so the Docker CLI is not necessary. The global setup and the global teardown make no engine call.
 
-On an SSH engine, the global setup holds one SSH connection for the run, through `@zukhruf/ssh` in a worker thread of the runner, and serves it to the test processes ([ADR 0024](./docs/adr/0024-a-run-holds-one-ssh-connection-to-an-ssh-engine-and-its-test-processes-reach-the-engine-host-through-it.md)): the engine at `/tmp/zukhruf-testing-<run id>/docker.sock`, which it puts in `DOCKER_HOST`, and a control master beside it for shells and forwards. The folder also keeps the engine's `ssh://` endpoint, so a process finds the run's connection from `DOCKER_HOST` alone, also a child process with the ids of another run. No test process opens an SSH connection or starts an `ssh` process, and a test process that dies closes its channels. The global teardown blocks while the worker thread sends the SSH disconnect and reads the connection to its end, so the connection ends with a FIN while the runner lives, not with a reset at its exit. It waits for at most 20 s, the ServerAlive bound, when the engine host stops answering ([ADR 0041](./docs/adr/0041-the-runs-ssh-connection-lives-in-a-worker-thread-and-the-synchronous-global-teardown-closes-it-before-the-runner-exits.md)). The worker opens at most 32 forward channels at a time on the connection, at `docker.sock` and through the control master together: a connection waits in line for its open, and gives its place back once its channel is open or refused, not when the channel ends, because Docker clients keep their connections open. Tailscale SSH hands the forward opens of one connection to one monitor process, and opens that wait in it past 30 s break the connection: on devbox, 600 at once did, 400 did not ([ADR 0043](./docs/adr/0043-the-runs-ssh-connection-has-at-most-a-fixed-number-of-channel-opens-in-flight-and-a-permit-ends-with-its-open.md)). A `DockerTestbed` that no global setup started opens one SSH connection of its own. The `@zukhruf/nx` test runner owns how many test files start at once (Node's default until a machine-wide limit, #6828) and refuses `--test-concurrency` (its ADR 0026, #6729): an engine that cannot take that load is a capacity to fix, not a reason to run the files in order.
+On an SSH engine, the global setup holds one SSH connection for the run, through `@zukhruf/ssh` in a worker thread of the runner, and serves it to the test processes ([ADR 0024](./docs/adr/0024-a-run-holds-one-ssh-connection-to-an-ssh-engine-and-its-test-processes-reach-the-engine-host-through-it.md)): the engine at `/tmp/zukhruf-testing-<run id>/docker.sock`, which it puts in `DOCKER_HOST`, and a control master beside it for shells. The published ports of the containers do not go through it: a test reaches them directly at the address of the engine host ([ADR 0049](./docs/adr/0049-on-an-ssh-engine-a-test-reaches-a-published-port-directly-at-the-address-of-the-engine-host-not-through-an-ssh-channel.md)). The folder also keeps the engine's `ssh://` endpoint, so a process finds the run's connection from `DOCKER_HOST` alone, also a child process with the ids of another run. No test process opens an SSH connection or starts an `ssh` process, and a test process that dies closes its channels. The global teardown blocks while the worker thread sends the SSH disconnect and reads the connection to its end, so the connection ends with a FIN while the runner lives, not with a reset at its exit. It waits for at most 20 s, the ServerAlive bound, when the engine host stops answering ([ADR 0041](./docs/adr/0041-the-runs-ssh-connection-lives-in-a-worker-thread-and-the-synchronous-global-teardown-closes-it-before-the-runner-exits.md)). The worker opens at most 32 channels at a time at `docker.sock`: a connection waits in line for its open, and gives its place back once its channel is open or refused, not when the channel ends, because Docker clients keep their connections open. Tailscale SSH hands the forward opens of one connection to one monitor process, and opens that wait in it past 30 s break the connection: on devbox, 600 at once did, 400 did not ([ADR 0043](./docs/adr/0043-the-runs-ssh-connection-has-at-most-a-fixed-number-of-channel-opens-in-flight-and-a-permit-ends-with-its-open.md)). A `DockerTestbed` that no global setup started opens one SSH connection of its own. The `@zukhruf/nx` test runner owns how many test files start at once (Node's default until a machine-wide limit, #6828) and refuses `--test-concurrency` (its ADR 0026, #6729): an engine that cannot take that load is a capacity to fix, not a reason to run the files in order.
 
 A test process whose machine goes away with no close, for example at a break of the network, keeps its hold until the engine's host ends its connection. Each hold and each lease writes one keep-alive byte to the engine each 15 s. Nothing acknowledges that byte, so the kernel of the engine's host ends the connection after 15 s plus its retransmission limit: about 15.7 min with the Linux default of `tcp_retries2`. Until then, the reaper keeps the run's objects. On an engine host that you own, set `ClientAliveInterval 10` and `ClientAliveCountMax 3` in its `sshd_config`: `sshd` then ends such a connection after about 30 s ([root ADR 0012](../../docs/adr/0012-a-holder-on-a-docker-engine-writes-a-keep-alive-byte-each-15-seconds-so-the-engine-host-ends-the-connection-of-a-holder-that-went-away.md)).
 
@@ -594,7 +594,7 @@ An HTTP request over a Unix socket or a Windows named pipe, such as a request of
 
 Two interceptions can be open at the same time, such as the interception of a helper and the interception of a test. The network asks the handlers of the newer interception first, and then the handlers of the older one. Each open interception records each request. When one interception closes, the others still answer. This holds for the interceptions of one test. Tests that run at the same time, as the test runner of `@zukhruf/nx` runs the tests of a file, do not share them: an interception answers and records only the requests of the async context that opened it, and of each context that the test starts after the call. A request from a context made before any interception, such as a server that the test started first, gets every open interception. A request of a test whose own interceptions are all closed reaches the network. A request to a loopback host (`localhost`, `127.0.0.0/8` or `::1`) from a context that opened no interception passes through, and no interception records it. Thus a test that opens no interception reaches its own local server while another test has one open (#6881, #7116, [ADR 0029](./docs/adr/0029-the-interceptions-of-a-process-share-one-msw-network-over-the-socket-interceptor-and-each-connection-to-an-address-that-is-not-a-loopback-address-fails.md)).
 
-From the first interception on, each connection of the process to an address that is not a loopback address fails with `ERR_IP_BLOCKED` before a byte leaves, also after the disposal. This covers a connection that msw passes through: a passthrough handler for a real host, a socket that reads first, a request that msw cannot parse, and a request that starts in the same turn as the disposal. The disposal then rejects with `NetConnectNotAllowedError` (code `ENETUNREACH`), whose message names each refused address and port: `Disallowed net connect for "192.0.2.1:80"`. A test that needs a real host runs in another process. A mock for a URL whose host is a public IP address fails too: use a host name.
+From the first interception on, each connection of the process to an address that is not a loopback address fails with `ERR_IP_BLOCKED` before a byte leaves, also after the disposal. This covers a connection that msw passes through: a passthrough handler for a real host, a socket that reads first, a request that msw cannot parse, and a request that starts in the same turn as the disposal. The disposal then rejects with `NetConnectNotAllowedError` (code `ENETUNREACH`), whose message names each refused address and port: `Disallowed net connect for "192.0.2.1:80"`. A connection to the `host` and `port` of a server that a `DockerTestbed` of the process serves or reuses gets through, such as a database at the address of an SSH engine's host; another port of that address fails, and so does the port of a dedicated server after its disposal. A test that needs a real host runs in another process. A mock for a URL whose host is a public IP address fails too: use a host name.
 
 An interception also receives the requests to a local server, such as an `HttpServer` of the same test. To send them to that server, give a handler for the origin of that server. The handler passes each of its requests through:
 
@@ -712,11 +712,11 @@ class DockerTestbed {
   serve(
     body: EngineApi.ContainerCreateRequest,
     options: ServiceOptions,
-  ): Promise<ServiceContainer>;
+  ): Promise<DedicatedServer>;
   reuse(
     body: EngineApi.ContainerCreateRequest,
     options: ServiceOptions,
-  ): Promise<ServiceContainer>;
+  ): Promise<SharedServer>;
   run(
     body: EngineApi.ContainerCreateRequest,
     options?: { name?: string },
@@ -727,12 +727,21 @@ class DockerTestbed {
     options?: CancelOptions,
   ): Promise<void>;
 }
-class ServiceContainer implements AsyncDisposable {
+interface ServiceContainer {
   readonly container: Container;
-  readonly host: '127.0.0.1';
+  readonly host: string;
   readonly port: number;
-  readonly disconnect: () => Promise<void>;
+}
+class DedicatedServer implements ServiceContainer, AsyncDisposable {
+  readonly container: Container;
+  readonly host: string;
+  readonly port: number;
   cleanup(): Promise<void>;
+}
+class SharedServer implements ServiceContainer {
+  readonly container: Container;
+  readonly host: string;
+  readonly port: number;
 }
 class DockerDirectory implements AsyncDisposable {
   readonly path: string;
@@ -856,7 +865,7 @@ class SqlServer {
 // @zukhruf/testing/clickhouse
 class ClickHouse {
   constructor({ environment, image }: DockerTestbedOptions & { image: string });
-  start(options?: CancelOptions): Promise<ServiceContainer>;
+  start(options?: CancelOptions): Promise<DedicatedServer>;
 }
 
 // @zukhruf/testing/sqlite
@@ -974,7 +983,7 @@ function globalTeardown(): void;
 - [ADR 0010](./docs/adr/0010-the-msw-area-is-always-strict-and-records-each-request.md): the msw area is always strict and records each request (superseded in part by ADR 0029).
 - [ADR 0011](./docs/adr/0011-the-run-id-in-a-databases-name-is-its-owner-reference-and-one-collector-for-each-kind-drops-a-dead-runs-databases.md): the run id in a database's name is its owner reference, and one collector for each kind drops a dead run's databases.
 - [ADR 0012](./docs/adr/0012-a-shared-server-belongs-to-one-version-of-the-package-and-the-global-teardown-removes-the-servers-of-every-other-version.md): a shared server belongs to one version of the package, and the global teardown removes the servers of every other version (superseded by ADR 0019).
-- [ADR 0013](./docs/adr/0013-the-docker-area-is-a-testbed-that-takes-engine-api-bodies-and-the-run-is-not-part-of-its-api.md): the Docker area is a testbed that takes Engine API bodies, and the run is not part of its API (superseded in part by ADR 0025, ADR 0039, ADR 0047 and ADR 0048).
+- [ADR 0013](./docs/adr/0013-the-docker-area-is-a-testbed-that-takes-engine-api-bodies-and-the-run-is-not-part-of-its-api.md): the Docker area is a testbed that takes Engine API bodies, and the run is not part of its API (superseded in part by ADR 0025, ADR 0039, ADR 0047, ADR 0048 and ADR 0049).
 - [ADR 0014](./docs/adr/0014-a-test-process-holds-a-process-lease-and-the-global-teardown-keeps-the-shared-servers-of-a-version-that-has-one.md): a test process holds a process lease, and the global teardown keeps the shared servers of a version that has one.
 - [ADR 0015](./docs/adr/0015-a-test-that-needs-docker-requires-it.md): a test that needs Docker requires it.
 - [ADR 0016](./docs/adr/0016-a-test-helper-goes-into-an-area-when-three-repositories-have-its-knowledge-and-it-does-not-use-mock.md): a test helper goes into an area when three repositories have its knowledge and it does not use `mock`.
@@ -985,7 +994,7 @@ function globalTeardown(): void;
 - [ADR 0021](./docs/adr/0021-a-test-helper-in-the-test-support-of-three-packages-goes-into-an-area-when-no-public-package-does-its-work.md): a test helper in the test support of three packages goes into an area when no public package does its work (superseded in part by process ADR 0001).
 - [ADR 0022](./docs/adr/0022-a-reaper-starts-again-after-a-restart-of-its-engine-and-removes-itself-at-its-end.md): a reaper starts again after a restart of its engine and removes itself at its end.
 - [ADR 0023](./docs/adr/0023-the-reaper-removes-the-runs-host-directories.md): the reaper removes the run's host directories.
-- [ADR 0024](./docs/adr/0024-a-run-holds-one-ssh-connection-to-an-ssh-engine-and-its-test-processes-reach-the-engine-host-through-it.md): a run holds one SSH connection to an SSH engine, and its test processes reach the engine host through it (superseded in part by ADR 0041).
+- [ADR 0024](./docs/adr/0024-a-run-holds-one-ssh-connection-to-an-ssh-engine-and-its-test-processes-reach-the-engine-host-through-it.md): a run holds one SSH connection to an SSH engine, and its test processes reach the engine host through it (superseded in part by ADR 0041 and ADR 0049).
 - [ADR 0025](./docs/adr/0025-recovery-and-the-global-teardown-make-no-engine-call-and-a-test-process-has-no-process-record.md): recovery and the global teardown make no engine call, and a test process has no process record.
 - [ADR 0026](./docs/adr/0026-a-database-handle-owns-its-pools-and-its-disposal-ends-them-before-it-drops-the-database.md): a database handle owns its pools, and its disposal ends them before it drops the database.
 - [ADR 0028](./docs/adr/0028-an-interceptions-disposal-waits-until-the-client-has-closed-each-connection-that-the-server-closed.md): an interception's disposal waits until the client has closed each connection that the server closed.
@@ -1003,12 +1012,13 @@ function globalTeardown(): void;
 - [ADR 0040](./docs/adr/0040-a-promptfoo-folder-takes-the-environment-and-passes-only-its-node-options-to-each-run.md): a promptfoo folder takes the environment and passes only its NODE_OPTIONS to each run.
 - [ADR 0041](./docs/adr/0041-the-runs-ssh-connection-lives-in-a-worker-thread-and-the-synchronous-global-teardown-closes-it-before-the-runner-exits.md): the run's SSH connection lives in a worker thread, and the synchronous global teardown closes it before the runner exits.
 - [ADR 0042](./docs/adr/0042-a-database-server-takes-the-connections-that-an-eighth-of-the-engines-memory-holds-and-sql-server-gets-the-memory-of-its-default-workers.md): a database server takes the connections that an eighth of the engine's memory holds, and SQL Server gets the memory of its default workers (superseded in part by ADR 0047).
-- [ADR 0043](./docs/adr/0043-the-runs-ssh-connection-has-at-most-a-fixed-number-of-channel-opens-in-flight-and-a-permit-ends-with-its-open.md): the run's SSH connection has at most a fixed number of channel opens in flight, and a permit ends with its open.
+- [ADR 0043](./docs/adr/0043-the-runs-ssh-connection-has-at-most-a-fixed-number-of-channel-opens-in-flight-and-a-permit-ends-with-its-open.md): the run's SSH connection has at most a fixed number of channel opens in flight, and a permit ends with its open (superseded in part by ADR 0049).
 - [ADR 0044](./docs/adr/0044-the-create-database-statements-of-a-sql-server-wait-for-each-other-on-an-application-lock-in-master.md): the CREATE DATABASE statements of a SQL Server wait for each other on an application lock in master.
 - [ADR 0045](./docs/adr/0045-each-call-of-a-docker-backed-server-and-the-image-build-takes-the-callers-signal-and-each-wait-on-its-path-ends-at-its-abort.md): each call of a Docker-backed server, and the image build, takes the caller's signal, and each wait on its path ends at its abort.
 - [ADR 0046](./docs/adr/0046-a-connection-to-a-sql-server-that-fails-after-its-readiness-rejects-with-the-state-and-the-last-lines-of-the-output-of-its-container.md): a connection to a SQL Server that fails after its readiness rejects with the state and the last lines of the output of its container.
 - [ADR 0047](./docs/adr/0047-a-test-container-gets-no-memory-limit-cpu-weight-or-cpu-quota-from-the-testbed.md): a test container gets no memory limit, CPU weight or CPU quota from the testbed.
 - [ADR 0048](./docs/adr/0048-a-test-process-that-no-global-setup-started-is-a-run-of-its-own-and-holds-its-own-reaper.md): a test process that no global setup started is a run of its own, and holds its own reaper.
+- [ADR 0049](./docs/adr/0049-on-an-ssh-engine-a-test-reaches-a-published-port-directly-at-the-address-of-the-engine-host-not-through-an-ssh-channel.md): on an SSH engine, a test reaches a published port directly at the address of the engine host, not through an SSH channel.
 
 **Copied code**: [Code copied into this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 

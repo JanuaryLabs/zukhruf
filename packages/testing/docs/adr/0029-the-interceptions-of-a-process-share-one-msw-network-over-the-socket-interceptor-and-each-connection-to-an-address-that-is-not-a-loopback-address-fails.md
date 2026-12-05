@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-24 (backlog #4881, #5492).
 
+Amended on 2026-12-05 (#7229) for the ports of the testbed. The guard also passes each `host:port` where a `DockerTestbed` of the process had the engine publish a server's port, since a test on an SSH engine reaches its database at the address of the engine host ([ADR 0049](./0049-on-an-ssh-engine-a-test-reaches-a-published-port-directly-at-the-address-of-the-engine-host-not-through-an-ssh-channel.md)). Each other port of that address, and each other address that is not a loopback address, still fails (amendment of 2026-12-05 below).
+
 Decision-makers: the zukhruf session mutex-07, which decided from the evidence; and Ezz, who chose on two splits: the design, one network and a block of each address that is not a loopback address ("Own network + block"), and what `requests` records when two interceptions are open ("Every open one records all").
 
 An interception was an msw `setupServer` with `listen({ onUnhandledFrame: 'error' })` ([ADR 0010](./0010-the-msw-area-is-always-strict-and-records-each-request.md)). It promised to fail each request that no handler answers. On msw 3.0.7 and `@mswjs/interceptors` 0.45.12, measured on Node 26.13.0 on 2026-11-24, requests reached the network in these cases:
@@ -124,3 +126,30 @@ The two rows of a context with interceptions of its own do not change.
 
 - "a test that opens no interception gets the answer of its own local server while a test that runs beside it has an interception open, and the other test records nothing" passes. With the loopback rule removed in memory, it fails twice: the request got `intercepted`, the answer of the other test's handler, and the other test's `requests` held it.
 - "a request from a context made before the interception, such as a client started earlier, gets the answer of the open interception, and requests records it" still passes.
+
+## Amendment, 2026-12-05 (backlog #7229)
+
+Decision-makers: Ezz, who chose the rule on 2026-12-05 ~23:45 ("also passes each exact host:port that this process's own testbed published"); the implementing session of #7229 chose the mechanism from Node's source.
+
+Since [ADR 0049](./0049-on-an-ssh-engine-a-test-reaches-a-published-port-directly-at-the-address-of-the-engine-host-not-through-an-ssh-channel.md), a test on an SSH engine reaches its server at the address of the engine host, such as 100.117.62.64 for devbox, and not on a loopback forward. The guard refused that address: on devbox, "a Postgres database of the package is acquired and answers a query while an interception is open…" failed with `NetConnectNotAllowedError: Disallowed net connect for "100.117.62.64:32771"`, and so did elt's tests that open an interception and acquire a database.
+
+### Decision
+
+The docker area records each `host:port` where the engine published the port of a server of a testbed of the process (`src/docker/published-ports.ts`): a `DedicatedServer`'s from the read of its port, before its wait, until its removal; a `SharedServer`'s for the life of the process. The file imports nothing but `node:net`, so the msw area reads it without the Docker code. The guard's `connectionAttempt` listener lets a connection to such a `host:port` through: it removes the socket's block list. Node emits `connectionAttempt` for a connection to one address before it checks the block list (`lib/net.js`, `internalConnect`, Node 26.13.1); for a host name with several addresses it checks the block list first (`internalConnectMultiple`), so the port passes when the client names the address, as the testbed's `host` and each connection string do. Each other port of that address, and each port after the removal of its dedicated server, fails as before, and the disposal names it. No caller changes: the rule "the test servers of the process pass, the network fails" stays.
+
+### Considered Options
+
+- **A loopback forward of each port, as before ADR 0049.** It is the SSH channel that ADR 0049 removed.
+- **Pass each port of the engine host's address.** Every other server on that host, such as a database of another project, would then pass. Ezz chose the exact `host:port`.
+- **A `net.BlockList` without the address.** A block list holds addresses, not ports.
+
+### Consequences
+
+- A test that opens an interception and then acquires a database, or serves a container and connects to it, works on an SSH engine as on a local one.
+- A request over HTTP to such a port from a context that opened no interception still goes to the handlers of the open interceptions, where a request to a loopback host passes by them (amendment of 2026-12-03): the guard passes the socket, the network does not see the address.
+- A testbed of another copy of the package in the same process records its ports in its own copy of the file.
+
+### Confirmation
+
+- `src/msw/msw.integration.test.ts`, "while an interception is open, a connection to the host and port of a dedicated server of the testbed of the process gets through, also from its wait, and a connection to another port of that host, or to its port after its disposal, fails with ERR_IP_BLOCKED, and the disposal names both", and "a Postgres database of the package is acquired and answers a query while an interception is open…", green on devbox; on an engine that publishes on 127.0.0.1 the first is skipped, as the guard passes each loopback port.
+- Mutations in memory (write-test `mutate.mjs`, DOCKER_CONTEXT=devbox), each CAUGHT: the guard passes no published port; the record keeps the address and not the port; a dedicated server's port stays after its removal; the testbed records the port after the wait; `reuse()` records no port.

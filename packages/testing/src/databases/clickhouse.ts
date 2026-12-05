@@ -1,7 +1,7 @@
 import type { CancelOptions } from '@zukhruf/docker';
 
 import { retryUntilReady } from '../async/retry-until-ready.ts';
-import type { ServiceContainer } from '../docker/service-container.ts';
+import type { DedicatedServer } from '../docker/service-container.ts';
 import { DockerTestbed, type DockerTestbedOptions } from '../docker/testbed.ts';
 import { succeeded } from './succeeded.ts';
 
@@ -19,7 +19,7 @@ export class ClickHouse {
   }
 
   /** The signal ends each wait of the start. */
-  start(cancel: CancelOptions = {}): Promise<ServiceContainer> {
+  start(cancel: CancelOptions = {}): Promise<DedicatedServer> {
     return this.#docker.serve(
       {
         Image: this.#image,

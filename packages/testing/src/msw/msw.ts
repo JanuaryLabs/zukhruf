@@ -15,6 +15,8 @@ import {
   defineNetwork,
 } from 'msw/experimental';
 
+import { publishedPorts } from '../docker/published-ports.ts';
+
 type MswNetwork = NetworkApi<[InterceptorSource]>;
 
 /** The handlers and the events of one interception. */
@@ -143,7 +145,7 @@ class OpenHandlers extends HandlersController {
 class Interceptions {
   static #process: Interceptions | undefined;
 
-  /** The first call starts to refuse each connection of the process to an address that is not a loopback address. */
+  /** The first call starts to refuse each connection of the process to an address that is not a loopback address, except to a port that a testbed of this process published. */
   static process(): Interceptions {
     Interceptions.#process ??= new Interceptions();
     return Interceptions.#process;
@@ -205,9 +207,15 @@ class Interceptions {
     socket.on(
       'connectionAttempt',
       (address: string, port: number, family: 4 | 6) => {
-        if (notLoopback.check(address, `ipv${family}`)) {
-          this.#refuse(`${address}:${port}`);
+        if (!notLoopback.check(address, `ipv${family}`)) return;
+        if (publishedPorts.has(address, port)) {
+          // A connect to one address emits this event before it checks the
+          // block list (lib/net.js, internalConnect); a connect to several
+          // checks it first, so a port of a testbed passes only by its address.
+          Object.assign(socket, { blockList: undefined });
+          return;
         }
+        this.#refuse(`${address}:${port}`);
       },
     );
     socket.on(
@@ -237,7 +245,7 @@ class Interceptions {
   }
 }
 
-/** Each acquisition adds its handlers to the msw network of the process. The network answers a request with the handlers of the open interceptions of its async context and fails each request that none of them answers; a request whose own interceptions are all closed passes through (#6881), and so does a request to a loopback host from a context that opened none (#7116). Each connection to an address that is not a loopback address fails from the first acquisition on. */
+/** Each acquisition adds its handlers to the msw network of the process. The network answers a request with the handlers of the open interceptions of its async context and fails each request that none of them answers; a request whose own interceptions are all closed passes through (#6881), and so does a request to a loopback host from a context that opened none (#7116). Each connection to an address that is not a loopback address fails from the first acquisition on, except to a port that a `DockerTestbed` of this process published there for a server. */
 export class Msw {
   intercept(...initialHandlers: AnyHandler[]): MswInterception {
     const handlers = new InMemoryHandlersController(initialHandlers);

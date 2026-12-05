@@ -1,5 +1,7 @@
 # The run's SSH connection has at most a fixed number of channel opens in flight, and a permit ends with its open
 
+Superseded in part on 2026-12-05 (#7229) for the forwards. No test process opens a forward any more: it reaches a published port directly at the address of the engine host, and the bound counts the channels at the run's `docker.sock` only ([ADR 0049](./0049-on-an-ssh-engine-a-test-reaches-a-published-port-directly-at-the-address-of-the-engine-host-not-through-an-ssh-channel.md)).
+
 Status: Accepted 2026-12-02 (backlog #6938).
 
 Decision-makers: the zukhruf session 8ce81b95 found the cause in the source of Tailscale SSH 1.104.5 and chose the bound. Ezz decided that `ControlMaster.listen` of `@zukhruf/ssh` takes a channel opener, so the TCP forwards share the bound. The build of #6938 set its number from a probe on devbox.

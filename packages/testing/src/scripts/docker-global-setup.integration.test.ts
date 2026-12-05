@@ -435,7 +435,6 @@ const reuseSource = (library: string, statePath: string, probe: string) => `
   const docker = new DockerTestbed({ environment: process.env });
   const server = await docker.reuse({ Image: 'alpine:latest', Cmd: ['sleep', '3600'], Labels: { 'dev.zukhruf.testing.probe': ${JSON.stringify(probe)} } }, { internalPort: 80 });
   await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ id: server.container.id }));
-  await server.disconnect();
   await (await docker.client())[Symbol.asyncDispose]();
 `;
 
@@ -1425,7 +1424,6 @@ describe('a run and its recovery', () => {
         const docker = new DockerTestbed({ environment: process.env });
         const { Labels: labels } = await docker.defaults();
         const shared = await docker.reuse({ Image: 'alpine:latest', Cmd: ['sleep', '600'], Labels: { ...labels, 'dev.zukhruf.testing.verification': ${JSON.stringify(scope)} } }, { internalPort: 80 });
-        await shared.disconnect();
         await using other = await Docker.connect({ clock: globalThis, environment: process.env });
         const created = await other.containers.create({ Image: 'alpine:latest', Cmd: ['sleep', '600'], Labels: labels });
         await created.start();

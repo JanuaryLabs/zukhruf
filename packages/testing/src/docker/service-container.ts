@@ -1,39 +1,64 @@
+import { isIPv6 } from 'node:net';
+
 import type { Container } from '@zukhruf/docker';
 
 /**
- * A container whose port answers on 127.0.0.1 of this machine, through an SSH
- * forward when the engine is remote. Disposal closes the forward. A dedicated
- * server's disposal also removes its container; a shared server's leaves it
- * running for its other users.
+ * A container whose published port answers at `host`:`port` from this
+ * machine, with no SSH channel: on 127.0.0.1 for an engine on this machine,
+ * and on the address of the engine's host for an SSH engine (ADR 0049).
  */
-export class ServiceContainer implements AsyncDisposable {
+export interface ServiceContainer {
   readonly container: Container;
-  readonly host = '127.0.0.1';
+  /** The address of the engine's host where the engine published the port. */
+  readonly host: string;
+  /** The port that the engine published on `host`. */
   readonly port: number;
-  /** Closes the forward and leaves the container running for its other users. */
-  readonly disconnect: () => Promise<void>;
-  readonly #remove: (() => Promise<void>) | undefined;
+}
+
+/** A service container that one handle owns: `serve()` gives it, and its disposal removes the container. */
+export class DedicatedServer implements ServiceContainer, AsyncDisposable {
+  readonly container: Container;
+  readonly host: string;
+  readonly port: number;
+  readonly #remove: () => Promise<void>;
 
   constructor(
     container: Container,
-    port: number,
-    disconnect: () => Promise<void>,
-    remove: (() => Promise<void>) | undefined,
+    { host, port }: { host: string; port: number },
+    remove: () => Promise<void>,
   ) {
     this.container = container;
+    this.host = host;
     this.port = port;
-    this.disconnect = disconnect;
     this.#remove = remove;
   }
 
-  /** Removes a dedicated server's container, then closes the forward; when both fail, a SuppressedError holds both. */
-  async cleanup(): Promise<void> {
-    await using forward = new AsyncDisposableStack();
-    forward.defer(this.disconnect);
-    await this.#remove?.();
+  /** Removes the container. */
+  cleanup(): Promise<void> {
+    return this.#remove();
   }
 
   [Symbol.asyncDispose](): Promise<void> {
     return this.cleanup();
   }
 }
+
+/** A service container that `reuse()` shares with other processes, runs and versions of this package. It has no disposal: it runs on for its other users. */
+export class SharedServer implements ServiceContainer {
+  readonly container: Container;
+  readonly host: string;
+  readonly port: number;
+
+  constructor(
+    container: Container,
+    { host, port }: { host: string; port: number },
+  ) {
+    this.container = container;
+    this.host = host;
+    this.port = port;
+  }
+}
+
+/** `host` as the host of a URL: an IPv6 address goes in brackets (RFC 3986, section 3.2.2). */
+export const urlHost = (host: string): string =>
+  isIPv6(host) ? `[${host}]` : host;

@@ -1,17 +1,18 @@
 import pMemoize from 'p-memoize';
 
 import { untilAborted } from '@zukhruf/async';
-import type { CancelOptions } from '@zukhruf/docker';
+import type { CancelOptions, EngineApi } from '@zukhruf/docker';
 
 import { readRunId } from '../docker/run-records.ts';
-import type { ServiceContainer } from '../docker/service-container.ts';
-import { DockerTestbed } from '../docker/testbed.ts';
+import {
+  type ServiceContainer,
+  type SharedServer,
+  urlHost,
+} from '../docker/service-container.ts';
+import { DockerTestbed, type ServiceOptions } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
 import { KIND_LABEL } from './collector.ts';
-import {
-  type SharedDatabase,
-  createSharedDatabase,
-} from './database-record.ts';
+import { createSharedDatabase } from './database-record.ts';
 import type { Database, DatabaseOptions } from './database.ts';
 import { engineShare } from './engine-share.ts';
 import { type MysqlFamilyCollector, user } from './mysql-family-collector.ts';
@@ -135,26 +136,19 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
   async database(
     cancel: CancelOptions = {},
   ): Promise<MysqlFamilyDatabase<Pool, PoolOptions>> {
-    const container = await this.#acquire('app', 'reuse', cancel);
-    let database: SharedDatabase;
-    try {
-      database = await createSharedDatabase(
-        this.#docker,
-        this.#runId,
-        this.collector,
-        container.container,
-        this.#options.password,
-        (name) => this.#sql(container, `CREATE DATABASE \`${name}\``, cancel),
-        cancel,
-      );
-    } catch (error) {
-      await container.disconnect();
-      throw error;
-    }
-    return this.#handle(container, database.name, async () => {
-      await database.drop();
-      await container.disconnect();
-    });
+    const container = await this.#docker.reuse(
+      ...(await this.#request('app', cancel)),
+    );
+    const database = await createSharedDatabase(
+      this.#docker,
+      this.#runId,
+      this.collector,
+      container.container,
+      this.#options.password,
+      (name) => this.#sql(container, `CREATE DATABASE \`${name}\``, cancel),
+      cancel,
+    );
+    return this.#handle(container, database.name, () => database.drop());
   }
 
   /** Start a dedicated server; the returned handle owns its container. The signal ends each wait of the call. */
@@ -162,12 +156,14 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
     cancel: CancelOptions = {},
   ): Promise<MysqlFamilyDatabase<Pool, PoolOptions>> {
     const { database } = this.#options;
-    const container = await this.#acquire(database, 'serve', cancel);
+    const container = await this.#docker.serve(
+      ...(await this.#request(database, cancel)),
+    );
     return this.#handle(container, database, () => container.cleanup());
   }
 
   #sql(
-    container: ServiceContainer,
+    container: SharedServer,
     sql: string,
     cancel: CancelOptions,
   ): Promise<string> {
@@ -217,17 +213,17 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
     });
   }
 
-  async #acquire(
+  /** The body and the options of a server whose first database is `database`, for `serve()` or `reuse()`. */
+  async #request(
     database: string,
-    mode: 'serve' | 'reuse',
     cancel: CancelOptions,
-  ): Promise<ServiceContainer> {
+  ): Promise<[EngineApi.ContainerCreateRequest, ServiceOptions]> {
     const { image, password, labels } = this.#options;
     const { mounts, flags } = await untilAborted(
       this.#resources(),
       cancel.signal,
     );
-    return this.#docker[mode](
+    return [
       {
         Image: image,
         Labels: { ...labels, [KIND_LABEL]: this.collector.kind },
@@ -247,7 +243,7 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
         // 3306 tell them apart.
         wait: { until: forLogMessage('port: 3306  '), timeout: 90_000 },
       },
-    );
+    ];
   }
 
   #handle(
@@ -260,7 +256,7 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
     const pools = new OwnedPools<Pool>('connection');
     const cleanup = () => pools.dispose(release);
     return {
-      connectionString: `${this.scheme}://${user}:${password}@${host}:${port}/${database}`,
+      connectionString: `${this.scheme}://${user}:${password}@${urlHost(host)}:${port}/${database}`,
       image,
       user,
       password,

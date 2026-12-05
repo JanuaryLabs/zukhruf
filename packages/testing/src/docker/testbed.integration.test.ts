@@ -15,7 +15,7 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { retryUntilReady } from '../async/index.ts';
-import { engine, proxyless } from '../testing/current-engine.ts';
+import { engine, engineAddress, proxyless } from '../testing/current-engine.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
 import { library } from '../testing/global-setup-run.ts';
 import { LEASE_LABEL } from './engine-lease.ts';
@@ -45,7 +45,7 @@ async function removeLabelled(docker: Docker, label: string): Promise<void> {
     await (await docker.containers.find(Id))?.remove({ force: true, v: true });
 }
 
-test('a served database answers on 127.0.0.1 of this machine, and the engine publishes it on 127.0.0.1 only', async () => {
+test('a served database answers from this machine at the address of the engine’s host and the port that the engine published there, with no SSH channel, and the engine publishes it on that address only', async () => {
   // Arrange
   const testbed = new DockerTestbed({ environment: process.env });
 
@@ -86,12 +86,12 @@ test('a served database answers on 127.0.0.1 of this machine, and the engine pub
   } finally {
     await client.end();
   }
+  const address = await engineAddress();
   const inspected = await server.container.inspect();
-  assert.deepEqual(
-    inspected.NetworkSettings?.Ports?.['5432/tcp']?.map(({ HostIp }) => HostIp),
-    ['127.0.0.1'],
-  );
-  assert.equal(server.host, '127.0.0.1');
+  assert.deepEqual(inspected.NetworkSettings?.Ports?.['5432/tcp'], [
+    { HostIp: address, HostPort: String(server.port) },
+  ]);
+  assert.equal(server.host, address);
 });
 
 test('a started container gets no memory limit, CPU quota or CPU weight from the testbed, and the Memory, NanoCpus and CpuShares of its body as they are', async () => {
@@ -363,7 +363,7 @@ test('start pulls an image that the engine does not have', async () => {
   }
 });
 
-test('two processes that reuse one configuration get one server, which disposal leaves running, and a container with the name but not the configuration is refused', async () => {
+test('two processes that reuse one configuration get one server, which runs on after they exit, and a container with the name but not the configuration is refused', async () => {
   // Arrange
   const testbed = new DockerTestbed({ environment: process.env });
   const client = await testbed.client();
@@ -378,7 +378,6 @@ test('two processes that reuse one configuration get one server, which disposal 
       import { DockerTestbed } from ${library};
       const testbed = new DockerTestbed({ environment: process.env });
       const server = await testbed.reuse(${JSON.stringify(body)}, { internalPort: 8080 });
-      await server[Symbol.asyncDispose]();
       process.stdout.write(server.container.id);
     `;
   const reuse = async () => {

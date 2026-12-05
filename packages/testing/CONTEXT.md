@@ -39,15 +39,15 @@ _Avoid_: Fixtures (a fixture is what the testbed acquires)
 A container that this process started and owns. It stays after it stops, until disposal removes it.
 
 **Service container**:
-A container whose port answers on 127.0.0.1 of this machine.
+A container whose published port answers at the address of the engine's host from this machine, with no SSH channel: 127.0.0.1 for an engine on this machine, the address of the engine host for an SSH engine (ADR 0049). The interface `ServiceContainer` of a dedicated server and a shared server. The msw guard lets the process connect to the port of each service container of its testbeds.
 _Avoid_: Server container
 
 **Dedicated server**:
-A service container that one handle owns: `serve()` of a `DockerTestbed`, or `start()` of a database, gives it. Failure or disposal of the handle removes its container. It is the opposite of a shared server.
+A service container that one handle owns: `serve()` of a `DockerTestbed`, or `start()` of a database, gives it; the type is `DedicatedServer`. Failure or disposal of the handle removes its container. It is the opposite of a shared server.
 _Avoid_: Private server, own server
 
 **Shared server**:
-A service container that `reuse()` shares between processes, runs and versions of this package, one for each request. Its name and its label `dev.zukhruf.testing.server` hold the fingerprint of the request. The reaper of a run removes a shared server that is older than its time to live (TTL) of 7 days, when no process lease holds it.
+A service container that `reuse()` shares between processes, runs and versions of this package, one for each request; the type is `SharedServer`, which has no disposal. Its name and its label `dev.zukhruf.testing.server` hold the fingerprint of the request. The reaper of a run removes a shared server that is older than its time to live (TTL) of 7 days, when no process lease holds it.
 _Avoid_: Global container, singleton
 
 **Fingerprint**:
@@ -118,7 +118,7 @@ _Avoid_: Heartbeat (a heartbeat asks a question and waits for its answer), ping
 The `node --test` process that runs the global setup, starts the test processes and runs the global teardown.
 
 **Run's SSH connection**:
-The one SSH connection that a worker thread of the runner holds for a run on an SSH engine and serves to the run's test processes, from the folder `/tmp/zukhruf-testing-<run id>/` (ADR 0024): `docker.sock` carries the Engine API, and `ssh.sock` is the control master for shells and forwards. At most 32 forward opens are in flight on it at once, at `docker.sock` and through the control master together; an open channel holds no place (ADR 0043). The global teardown makes the thread end it with an SSH disconnect and a FIN before the runner exits (ADR 0041).
+The one SSH connection that a worker thread of the runner holds for a run on an SSH engine and serves to the run's test processes, from the folder `/tmp/zukhruf-testing-<run id>/` (ADR 0024): `docker.sock` carries the Engine API, and `ssh.sock` is the control master for shells. At most 32 opens at `docker.sock` are in flight on it at once; an open channel holds no place (ADR 0043). The published ports of the containers do not go through it (ADR 0049). The global teardown makes the thread end it with an SSH disconnect and a FIN before the runner exits (ADR 0041).
 _Avoid_: Tunnel, forward record
 
 **Recovery**:
