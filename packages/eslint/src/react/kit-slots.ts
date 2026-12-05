@@ -1,6 +1,6 @@
 /**
  * Every `data-slot` that a part of @zukhruf/shadcn renders, as its
- * `src/components` writes them. `kit-slots.test.ts` reads the kit's source and
+ * `src/components` writes them. `no-data-slot-restyle.test.ts` reads the kit's source and
  * fails, printing the new list, when `shadcn:sync` adds or removes a part.
  */
 export const KIT_SLOTS: ReadonlySet<string> = new Set([
