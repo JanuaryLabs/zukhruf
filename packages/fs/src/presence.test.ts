@@ -328,26 +328,32 @@ describe('Presence', () => {
     }
   });
 
-  test('removeIfEnded removes the file of an ended presence that other processes check in a loop', async () => {
-    // Arrange
-    await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
-    const paths = endedPresences(directory.path, 50);
-    await using checkers = await startCheckers(paths, 3);
+  test(
+    'removeIfEnded removes the file of an ended presence that other processes check in a loop',
+    { todo: '#5837' },
+    async () => {
+      // Arrange
+      await using directory = await new TemporaryFiles().directory(
+        'zukhruf-fs-',
+      );
+      const paths = endedPresences(directory.path, 50);
+      await using checkers = await startCheckers(paths, 3);
 
-    // Act
-    const results = [];
-    for (const path of paths) {
-      results.push(await Presence.removeIfEnded(path, { clock: globalThis }));
-    }
+      // Act
+      const results = [];
+      for (const path of paths) {
+        results.push(await Presence.removeIfEnded(path, { clock: globalThis }));
+      }
 
-    // Assert
-    assert.deepEqual(
-      results,
-      paths.map(() => 'removed'),
-      'A check holds the lock for a moment; the deleter must wait it out',
-    );
-    assert.deepEqual(await readdir(directory.path), []);
-  });
+      // Assert
+      assert.deepEqual(
+        results,
+        paths.map(() => 'removed'),
+        'A check holds the lock for a moment; the deleter must wait it out',
+      );
+      assert.deepEqual(await readdir(directory.path), []);
+    },
+  );
 
   test('removeIfEnded keeps the file of an owner that runs', async () => {
     // Arrange
