@@ -4,6 +4,8 @@ Superseded in part on 2026-11-27 (#6219) for the query after the ready line: a f
 
 Status: Accepted 2026-11-27 (backlog #6085).
 
+Amended on 2026-12-06 (#7358): the query after SQL Server's ready line tries its login again every 250 ms while the server refuses it (mssql's `ELOGIN`), up to the startup time limit; any other failure still fails the acquisition at once. On a loaded CI runner, SQL Server 2022 (16.0.4315.2) refused sa with error 18456, state 7, "An error occurred while evaluating the password", 120 ms after `Recovery is complete`, and no later line of its log marks when it takes the login. tedious keeps no error number on a login error (`token/handler.js`: `new ConnectionError(token.message, 'ELOGIN')`), so `ELOGIN` is the most specific code that the client sees. testcontainers-dotnet also runs `SELECT 1` again until it answers (`MsSqlBuilder.cs`, `WaitUntil`).
+
 Decision-makers: the zukhruf session mutex-0a, from the probes below.
 
 The `healthy` check of a database fixture runs on every acquisition, and the acquisition fails when the container exits first (see the README, section Docker). Before this decision, each fixture sent its query to the server every 250 ms until it answered, with `retryUntilReady`: an exec of `pg_isready` and `psql` for Postgres, of the client for MySQL and MariaDB, and a TDS connection for SQL Server. Each try is an engine call or a connection, and the answer comes up to 250 ms after the server is ready.

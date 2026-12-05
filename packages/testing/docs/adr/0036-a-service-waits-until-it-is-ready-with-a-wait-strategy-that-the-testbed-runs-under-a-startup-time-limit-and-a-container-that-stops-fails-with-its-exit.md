@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-27 (backlog #6219). It supersedes [ADR 0035](./0035-a-database-fixture-waits-for-the-ready-line-of-its-server-in-the-logs-of-its-container-and-then-sends-one-query.md) in part, for the query after the ready line.
 
+Amended on 2026-12-06 (#7358): the query after SQL Server's ready line tries its login again every 250 ms while the server refuses it (mssql's `ELOGIN`), up to the startup time limit; any other failure still fails the acquisition at once. On a loaded CI runner, SQL Server 2022 (16.0.4315.2) refused sa with error 18456, state 7, "An error occurred while evaluating the password", 120 ms after `Recovery is complete`, and no later line of its log marks when it takes the login. tedious keeps no error number on a login error (`token/handler.js`: `new ConnectionError(token.message, 'ELOGIN')`), so `ELOGIN` is the most specific code that the client sees. testcontainers-dotnet also runs `SELECT 1` again until it answers (`MsSqlBuilder.cs`, `WaitUntil`).
+
 Decision-makers: the zukhruf session push-based-docker-waits, from a 5-whys chain, a map of every readiness site and the sources of testcontainers-node 12.2.2 and testcontainers-go v0.45.0. Ezz asked for the 5 whys and approved this paper ("Write the paper").
 
 The mutation proof of ADR 0035 (28d6926b) left 5 of 7 mutants alive. The 5 whys trace them to one cause: the package has no model of readiness.
@@ -23,12 +25,12 @@ The testbed already does better on the exit: it attaches to the container before
 3. **A container that stops before it is ready fails with its exit, also when the strategy rejects first.** When the strategy rejects, the testbed inspects the container one time. When the container is not running, the testbed waits for the end of its attach and throws the exit error (exit code and output). Else it throws "Container … was not ready", with the error of the strategy as the cause and the output of the container. This closes #4913, and the log strategy needs no rule for the end of the logs other than to reject.
 4. **The fixtures wait for the ready line only.**
 
-   | Fixture            | `until`                                                                                         | `timeout` |
-   | ------------------ | ----------------------------------------------------------------------------------------------- | --------- |
-   | `Postgres`         | `forLogMessage('database system is ready to accept connections', { times: 2 })`                 | 60 s      |
-   | `Mysql`, `Mariadb` | `forLogMessage('port: 3306  ')`                                                                 | 90 s      |
-   | `SqlServer`        | `forLogMessage('Recovery is complete')`, then `#ping` (and its Full-Text Search check) one time | 180 s     |
-   | `ClickHouse`       | `SELECT 1` with `retryUntilReady`: its console gets no ready line                               | 60 s      |
+   | Fixture            | `until`                                                                                                                           | `timeout` |
+   | ------------------ | --------------------------------------------------------------------------------------------------------------------------------- | --------- |
+   | `Postgres`         | `forLogMessage('database system is ready to accept connections', { times: 2 })`                                                   | 60 s      |
+   | `Mysql`, `Mariadb` | `forLogMessage('port: 3306  ')`                                                                                                   | 90 s      |
+   | `SqlServer`        | `forLogMessage('Recovery is complete')`, then `#ping` (and its Full-Text Search check), again while the login fails with `ELOGIN` | 180 s     |
+   | `ClickHouse`       | `SELECT 1` with `retryUntilReady`: its console gets no ready line                                                                 | 60 s      |
 
 5. **A strategy that only one or two places need stays at those places.** The map of the readiness sites (`~/.claude/plans/readiness-6219/map.md`) counts, after the migration: a polled command 1 (ClickHouse), a line then a one-time check 2 (SQL Server's Full-Text Search, the SSH banner of the mutex tests), an HTTP check 0 (the dind `/_ping` after its `API listen on` line has no job), a health check 0 in this repository (no site sets a Docker `Healthcheck`), a port check 0. Each of them is written at its site as a strategy function, and moves into the package at its third place (the Rule of Three). The fakes of the failure paths (5 sites) are strategy functions as well.
 6. **`healthy` goes, with no alias.** Each `healthy` site moves to `wait`. The 6 hand-written loops that wait for readiness move to `forLogMessage` through `serve()`, `reuse()` or `start()`. `waitForLogMessage` and its file go.
