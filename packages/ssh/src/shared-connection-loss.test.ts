@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import type { Socket } from 'node:net';
 import { join } from 'node:path';
-import { type Duplex, finished } from 'node:stream';
+import { Duplex, finished } from 'node:stream';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
@@ -19,22 +19,55 @@ const noSsh = process.platform === 'win32' ? 'Windows has no ssh -G' : false;
  * and runs each exec as a command that exits 0. It numbers the SSH
  * connections that it accepts, from 1, and notes the number of the connection
  * of each open. drop() destroys the socket of each connection so far, as a
- * server that restarts or a network that fails drops them.
+ * server that restarts or a network that fails drops them. disconnect()
+ * closes each connection so far as a server closes it, with SSH_MSG_DISCONNECT,
+ * and holds back the FIN of its socket, as a FIN that is still on its way; it
+ * resolves once each client has ended its side, so after the client read the
+ * DISCONNECT.
  */
-async function startDroppingHost() {
+async function startEndingHost() {
   const sockets: Socket[] = [];
-  const dropped = new Set<Socket>();
+  const conns: ServerConn[] = [];
+  const clientEnds: Promise<unknown>[] = [];
+  const ended = new Set<Socket>();
   const opens: number[] = [];
   const arrivals = new EventEmitter();
   const rig = await startSshClientRig(async (socket) => {
     sockets.push(socket);
     const connection = sockets.length;
     arrivals.emit('connection', connection);
+    // The server runs on this stream, so that disconnect() can hold back the
+    // FIN that the server's close sends after its DISCONNECT: for an ended
+    // socket, its end and its destroy leave the socket open.
+    const transport = new Duplex({
+      read: () => socket.resume(),
+      write: (chunk, _encoding, callback) => socket.write(chunk, callback),
+      final: (callback) => {
+        if (ended.has(socket)) callback();
+        else socket.end(callback);
+      },
+      destroy: (error, callback) => {
+        if (!ended.has(socket)) socket.destroy();
+        callback(error);
+      },
+    });
+    socket.on('data', (chunk) => {
+      if (!transport.push(chunk)) socket.pause();
+    });
+    socket.once('end', () => transport.push(null));
+    socket.once('close', () => transport.destroy());
+    clientEnds.push(
+      new Promise((resolve) => {
+        socket.once('end', resolve);
+        socket.once('close', resolve);
+      }),
+    );
     try {
-      await using conn = await ServerConn.handshake(socket, {
+      await using conn = await ServerConn.handshake(transport, {
         hostKeys: [rig.hostKey],
         publicKey: () => true,
       });
+      conns.push(conn);
       for await (const channel of conn.channels()) {
         opens.push(connection);
         if (channel.type !== 'session') {
@@ -52,7 +85,7 @@ async function startDroppingHost() {
         }
       }
     } catch (error) {
-      if (!dropped.has(socket)) throw error;
+      if (!ended.has(socket)) throw error;
     }
   });
   return {
@@ -63,9 +96,20 @@ async function startDroppingHost() {
     nextConnection: () => once(arrivals, 'connection'),
     drop() {
       for (const socket of sockets) {
-        dropped.add(socket);
+        ended.add(socket);
         socket.destroy();
       }
+    },
+    async disconnect() {
+      for (const socket of sockets) {
+        ended.add(socket);
+        socket.allowHalfOpen = true;
+      }
+      await Promise.all([...conns.map((conn) => conn.close()), ...clientEnds]);
+    },
+    /** Destroys the sockets that disconnect() holds open. */
+    release() {
+      for (const socket of ended) socket.destroy();
     },
     [Symbol.asyncDispose]: () => rig[Symbol.asyncDispose](),
   };
@@ -116,7 +160,7 @@ const ROLES = [
 
 /** The share() calls of a role, on the server of `host`; the first is the connection that the others join. */
 async function shareEach(
-  host: Awaited<ReturnType<typeof startDroppingHost>>,
+  host: Awaited<ReturnType<typeof startEndingHost>>,
   directory: string,
   role: (typeof ROLES)[number],
   stack: AsyncDisposableStack,
@@ -151,7 +195,7 @@ void test.each(ROLES, (role) =>
     async () => {
       // Arrange: each share() holds one open channel, unref'd as an idle
       // Docker client holds its connection.
-      await using host = await startDroppingHost();
+      await using host = await startEndingHost();
       await using directory = await new TemporaryFiles().directory('ssh-', {
         parent: '/tmp',
       });
@@ -193,11 +237,61 @@ void test.each(ROLES, (role) =>
 
 void test.each(ROLES, (role) =>
   test(
+    `${role.name}: unref'd, when the server closes the SSH connection with SSH_MSG_DISCONNECT and its FIN is still on the way, the channel open on it fails, and the next dial and the next session each open over a new SSH connection`,
+    { skip: noSsh },
+    async () => {
+      // Arrange: each share() holds one open channel, unref'd as an idle
+      // Docker client holds its connection.
+      await using host = await startEndingHost();
+      await using directory = await new TemporaryFiles().directory('ssh-', {
+        parent: '/tmp',
+      });
+      await using stack = new AsyncDisposableStack();
+      const shared = await shareEach(host, directory.path, role, stack);
+      // Before the close of each share(): a client that still waits for the
+      // FIN would wait in its close.
+      stack.defer(() => host.release());
+      const channels: Duplex[] = [];
+      stack.defer(() => {
+        for (const channel of channels) channel.destroy();
+      });
+      for (const connection of shared) {
+        connection.unref();
+        channels.push(await connection.dial('unix', '/var/run/docker.sock'));
+      }
+      const failures = channels.map(failureOf);
+
+      // Act
+      await host.disconnect();
+      const opensBefore = host.opens().length;
+      for (const connection of shared) {
+        channels.push(await connection.dial('unix', '/var/run/docker.sock'));
+        await using session = connection.newSession();
+        await session.run('true');
+      }
+      const failed = await Promise.all(failures);
+
+      // Assert
+      for (const error of failed) assert.ok(Error.isError(error));
+      assert.deepEqual(
+        host
+          .opens()
+          .slice(opensBefore)
+          .filter((each) => each === 1),
+        [],
+      );
+      assert.equal(host.opens().length - opensBefore, 2 * shared.length);
+    },
+  ),
+);
+
+void test.each(ROLES, (role) =>
+  test(
     `${role.name}: ref'd and idle, when the server drops the SSH connection, it connects again at once, and its next dial opens over the new SSH connection`,
     { skip: noSsh },
     async () => {
       // Arrange: share() gives a ref'd connection, with no channel open.
-      await using host = await startDroppingHost();
+      await using host = await startEndingHost();
       await using directory = await new TemporaryFiles().directory('ssh-', {
         parent: '/tmp',
       });
@@ -230,7 +324,7 @@ test(
   async () => {
     // Arrange: the master's share() is unref'd, so it connects again only at
     // its next channel; the joined one stays ref'd.
-    await using host = await startDroppingHost();
+    await using host = await startEndingHost();
     await using directory = await new TemporaryFiles().directory('ssh-', {
       parent: '/tmp',
     });
