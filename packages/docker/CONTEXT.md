@@ -30,7 +30,7 @@ The context that the Docker CLI selects when a command names none: `DOCKER_CONTE
 
 **SSH channel**:
 What carries an HTTP connection to an SSH engine: a `direct-streamlocal@openssh.com` channel of the client's SSH connection (its own, or the one that the processes of the user share by ControlMaster) to the engine socket, which `@zukhruf/ssh` opens inside the Node process (ADR 0015). The Docker CLI uses a connection helper instead: an `ssh` process that starts `docker system dial-stdio` on the remote machine.
-_Avoid_: Connection helper (the old transport), tunnel, port forward (`@zukhruf/testing` forwards a container's port, which is another thing)
+_Avoid_: Connection helper (the old transport), tunnel, port forward (a forward of a container's port is another thing)
 
 **API version**:
 The version of the Engine API in the path of each request, as in `/v1.51/containers/json`. The client negotiates it once, when it connects: it uses the lower of its own highest version and the engine's `ApiVersion`.
