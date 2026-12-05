@@ -237,51 +237,51 @@ describe('queue lifecycle', () => {
 
   // index.js:162-197, 260-265 (12.37.0): PGlite cannot fail a start without an
   // assertion, so this has no pg-boss run beside it.
-  it(
-    'tries start() again after a failure that is not an assertion, warns once, and stop() ends the wait',
-    { todo: '#7349' },
-    async () => {
-      await using dir = await new TemporaryFiles().directory('queue-start-');
-      const path = join(dir.path, 'missing', 'queue.sqlite');
-      const exhausted = new SqliteJobQueue({ path, schedule: false });
-      const warnings: unknown[] = [];
-      exhausted.on('warning', (warning) => warnings.push(warning));
-      const stopped = new SqliteJobQueue({ path, schedule: false });
-      try {
-        const started = performance.now();
-        const twice = await outcome(() => exhausted.start({ attempts: 2 }));
-        const waited = performance.now() - started;
+  it('tries start() again after a failure that is not an assertion, warns once, and stop() ends the wait', async () => {
+    await using dir = await new TemporaryFiles().directory('queue-start-');
+    const path = join(dir.path, 'missing', 'queue.sqlite');
+    const exhausted = new SqliteJobQueue({ path, schedule: false });
+    const warnings: unknown[] = [];
+    exhausted.on('warning', (warning) => warnings.push(warning));
+    const stopped = new SqliteJobQueue({ path, schedule: false });
+    try {
+      const started = performance.now();
+      const twice = await outcome(() => exhausted.start({ attempts: 2 }));
+      const waited = performance.now() - started;
 
-        // Once the first attempt failed and its wait began, the folder exists,
-        // so a second attempt would open the file: only the stop's cancel keeps
-        // the start failed.
-        const warned = Promise.withResolvers<void>();
-        stopped.on('warning', () => warned.resolve());
-        const waiting = outcome(() => stopped.start({ attempts: 5 }));
-        await warned.promise;
-        await mkdir(join(dir.path, 'missing'));
-        await stopped.stop({ graceful: false, close: true });
-        const cancelled = await waiting;
+      // The stop comes with the warning of the first failed attempt, before
+      // its wait, and the folder exists after it: a second attempt would
+      // open the file, so only the stop's cancel keeps the start failed. A
+      // stop that came after the folder would race the real 1 s wait (#7349).
+      const stopping = Promise.withResolvers<void>();
+      stopped.on('warning', () => {
+        stopped
+          .stop({ graceful: false, close: true })
+          .then(stopping.resolve, stopping.reject);
+      });
+      const waiting = outcome(() => stopped.start({ attempts: 5 }));
+      await stopping.promise;
+      await mkdir(join(dir.path, 'missing'));
+      const cancelled = await waiting;
 
-        assert.notEqual(twice, 'resolved');
-        assert.ok(waited >= 900, `waited ${waited} ms between the attempts`);
-        assert.deepStrictEqual(
-          warnings.map((warning) => Reflect.get(Object(warning), 'data')),
-          [
-            {
-              type: 'start_retry',
-              attempts: 2,
-              error: twice.replace(/^\w+: /, ''),
-            },
-          ],
-        );
-        assert.equal(cancelled, twice);
-      } finally {
-        await exhausted.stop({ graceful: false, close: true });
-        await stopped.stop({ graceful: false, close: true });
-      }
-    },
-  );
+      assert.notEqual(twice, 'resolved');
+      assert.ok(waited >= 900, `waited ${waited} ms between the attempts`);
+      assert.deepStrictEqual(
+        warnings.map((warning) => Reflect.get(Object(warning), 'data')),
+        [
+          {
+            type: 'start_retry',
+            attempts: 2,
+            error: twice.replace(/^\w+: /, ''),
+          },
+        ],
+      );
+      assert.equal(cancelled, twice);
+    } finally {
+      await exhausted.stop({ graceful: false, close: true });
+      await stopped.stop({ graceful: false, close: true });
+    }
+  });
 
   it('validates updateQueue options the way pg-boss does', async () => {
     // pg-boss's UpdateQueueOptions type omits policy and partition; an
