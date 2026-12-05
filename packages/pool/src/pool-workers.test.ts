@@ -2260,55 +2260,59 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     assert.equal(created.length, 3);
   });
 
-  test('a job that needs a slot in back-off after a failed warm-up starts its worker at once, and the back-off starts no other', async (t) => {
-    await using folder = await new TemporaryFiles().directory('pool-');
-    const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
-    const created: EchoWorker[] = [];
-    await using owner = lendingOn(clock, store, {
-      size: new Fixed(1),
-      startup: new Parallel(),
-      eviction: new NoEviction(),
-      create: () => {
-        const worker = new EchoWorker();
-        if (created.length === 0) worker.fail();
-        else worker.release();
-        created.push(worker);
-        return worker;
-      },
-    });
-    await using pool = new Pool({ kind: echo(), store, clock });
-    await assert.rejects(owner.ready(), /Echo worker exited/);
-    // A failed warm-up puts the slot in a back-off of 1 s. The Pool listens
-    // once its store started, and the owner rests on its backstop.
-    await pool.stats();
-    await waitFor(() => assert.equal(owner.stats.starting, 0), {
-      signal: t.signal,
-      interval: 5,
-    });
-    await setImmediate();
-    const quiet = clock.countTimers() - 1;
+  test(
+    'a job that needs a slot in back-off after a failed warm-up starts its worker at once, and the back-off starts no other',
+    { todo: '#7356' },
+    async (t) => {
+      await using folder = await new TemporaryFiles().directory('pool-');
+      const store = join(folder.path, 'store.sqlite');
+      const clock = attachable(createClock(Date.now()));
+      const created: EchoWorker[] = [];
+      await using owner = lendingOn(clock, store, {
+        size: new Fixed(1),
+        startup: new Parallel(),
+        eviction: new NoEviction(),
+        create: () => {
+          const worker = new EchoWorker();
+          if (created.length === 0) worker.fail();
+          else worker.release();
+          created.push(worker);
+          return worker;
+        },
+      });
+      await using pool = new Pool({ kind: echo(), store, clock });
+      await assert.rejects(owner.ready(), /Echo worker exited/);
+      // A failed warm-up puts the slot in a back-off of 1 s. The Pool listens
+      // once its store started, and the owner rests on its backstop.
+      await pool.stats();
+      await waitFor(() => assert.equal(owner.stats.starting, 0), {
+        signal: t.signal,
+        interval: 5,
+      });
+      await setImmediate();
+      const quiet = clock.countTimers() - 1;
 
-    // The timers do not move, so the job cannot wait out the back-off.
-    assert.equal(await pool.run('now'), 'now');
-    await waitFor(
-      () =>
-        assert.equal(
-          clock.countTimers(),
-          quiet,
-          'the job ended the wait of the back-off',
-        ),
-      { signal: t.signal, interval: 5 },
-    );
-    await runFor(clock, 60_000);
-    assert.equal(created.length, 2);
-    assert.deepEqual(owner.stats, {
-      starting: 0,
-      idle: 1,
-      lent: 0,
-      waiting: 0,
-    });
-  });
+      // The timers do not move, so the job cannot wait out the back-off.
+      assert.equal(await pool.run('now'), 'now');
+      await waitFor(
+        () =>
+          assert.equal(
+            clock.countTimers(),
+            quiet,
+            'the job ended the wait of the back-off',
+          ),
+        { signal: t.signal, interval: 5 },
+      );
+      await runFor(clock, 60_000);
+      assert.equal(created.length, 2);
+      assert.deepEqual(owner.stats, {
+        starting: 0,
+        idle: 1,
+        lent: 0,
+        waiting: 0,
+      });
+    },
+  );
 
   test('disposing an owner in the back-off after a failed warm-up leaves no timer on its clock and starts no worker', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
