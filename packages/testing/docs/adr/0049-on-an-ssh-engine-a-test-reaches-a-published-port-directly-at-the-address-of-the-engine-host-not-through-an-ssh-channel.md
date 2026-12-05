@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-05 (backlog #7229).
 
+Amended on 2026-12-06 (#7335): in a run on an SSH engine, the HostName comes from the run's SSH connection, not from an `ssh -G` of each test process (amendment of 2026-12-06 below).
+
 Decision-makers: the zukhruf session mutex-99 measured the direct path and the SSH channels, read the leaders, and proposed this design. Ezz chose on two splits: the address ("test database containers on devbox may publish their ports on devbox's tailnet address only, not 0.0.0.0, not LAN or public", 2026-12-05 ~23:10) and the proposal itself ("GO", 2026-12-05 ~23:35). On the questions of the first build (2026-12-05 ~23:45), Ezz chose that the msw guard passes each port that the testbed of the process published, that the docker-in-docker test engines run with TLS, and that a dedicated and a shared server are two types; brackets for an IPv6 address in a URL came with them.
 
 Before this record, the testbed published each port of `serve()` and `reuse()` on 127.0.0.1 of the engine's host. On an SSH engine, such as `DOCKER_CONTEXT=devbox`, this machine cannot reach that address, so the acquisition opened a forward: `DockerHost.forward` listened on 127.0.0.1 of this machine and carried each connection in a `direct-tcpip` channel to 127.0.0.1:`port` of the engine host, through the run's control master ([ADR 0024](./0024-a-run-holds-one-ssh-connection-to-an-ssh-engine-and-its-test-processes-reach-the-engine-host-through-it.md)) or through an SSH connection of the process. Every byte between a test and its database rode an SSH channel. The 127.0.0.1 binding came with the first testbed (7efc9746, 2026-10-21), for a local engine; ADR 0024 never weighed a direct path.
@@ -37,7 +39,7 @@ The Engine API, the shells and the holds still go through SSH, as before. Step S
 - A test that connected to `127.0.0.1:${service.port}` connects to `service.host` now; the tests of this repository that did so were changed.
 - An interception of the msw area blocks each connection to an address that is not a loopback address ([ADR 0029](./0029-the-interceptions-of-a-process-share-one-msw-network-over-the-socket-interceptor-and-each-connection-to-an-address-that-is-not-a-loopback-address-fails.md)). On an SSH engine, a test that had opened an interception and connected to a database at the engine host's address was refused: on devbox, `src/msw/msw.integration.test.ts` 'a Postgres database of the package is acquired and answers a query while an interception is open…' failed with `NetConnectNotAllowedError: Disallowed net connect for "100.117.62.64:32771"`. The guard now also passes each `host:port` that a testbed of the process published (ADR 0029, amendment of 2026-12-05).
 - `reuse()` no longer gives a disposable: a test that wrote `await using shared = await testbed.reuse(…)` writes `const`. The tests of this repository were changed.
-- Each acquisition on an SSH engine runs `ssh -G` once for each testbed, to resolve the host name.
+- Outside a run, each acquisition on an SSH engine runs `ssh -G` once for each testbed, to resolve the host name. In a run, no test process runs it (amendment of 2026-12-06).
 
 ## Confirmation
 
@@ -47,3 +49,13 @@ The Engine API, the shells and the holds still go through SSH, as before. Step S
 - The two types: in `src/docker/docker.integration.test.ts`, `@ts-expect-error` on the disposal and on `cleanup()` of a `SharedServer`; with either added to `SharedServer`, the type check fails (`mutate.mjs` type mode, CAUGHT).
 - The TLS of the docker-in-docker engines: the second-engine tests of `src/docker/reaper.integration.test.ts` and `packages/mutex/src/testing/matrix-child-process.test.ts` pass on devbox; with `DOCKER_TLS_CERTDIR` empty, the engine of a reaper test is never ready through its TLS client (CAUGHT).
 - The probe and the measurements above, and the leaders' sources in the research report.
+
+## Amendment, 2026-12-06 (backlog #7335)
+
+The first build resolved the HostName in each testbed with `ssh -G` and the testbed's `environment`, also in a run on an SSH engine. A test process passes its testbed the environment that it chooses, and the mutex matrix gives its child processes and their stores an environment of `DOCKER_HOST` and the run's ids only (`packages/mutex/src/testing/subjects/docker-engine.ts`). Their `ssh -G` could not start, with no `PATH` to find `ssh` in, so on devbox 'a matrix child that opens the DockerEngineStore in the run of the fixture holds the run’s reaper' and 'a rung left by a killed test process is removed by the run’s reaper after the run ends' failed with `StartError: ssh could not start`. With a `PATH`, the `ssh -G` of a test process could still name another host than the one the run's connection reached: a `PATH` or a config of its own picks the `ssh` and the `Host` block that it reads.
+
+In a run on an SSH engine, the engine host of a test process is the host of the run's SSH connection ([ADR 0024](./0024-a-run-holds-one-ssh-connection-to-an-ssh-engine-and-its-test-processes-reach-the-engine-host-through-it.md)). So the thread of the run's connection writes the HostName that its own `ssh -G` gave into `hostname`, beside the endpoint, and a testbed whose `DOCKER_HOST` is the run's `docker.sock` reads it there with the endpoint and resolves it with `lookup`, as before. A test process of a run runs no `ssh` for the address, and `DOCKER_HOST` alone still names everything that it needs. Outside a run, a testbed resolves the HostName with `ssh -G` and its `environment`, which then also dials the SSH connection of the process and so needs `PATH` anyway.
+
+A host name that this machine cannot resolve still fails the first acquisition, with the error of `lookup`: the run writes the name, not its address.
+
+Confirmation: on devbox, the two mutex tests above pass with the change and fail without it.

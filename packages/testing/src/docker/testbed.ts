@@ -25,7 +25,7 @@ import {
   LEASE_LABEL,
   sweepLeaseName,
 } from './engine-lease.ts';
-import { DockerHost, hostAddress } from './host.ts';
+import { DockerHost, addressOf, hostAddress } from './host.ts';
 import { publishedPorts } from './published-ports.ts';
 import { REAPER_DEFAULTS, ReaperHold, SERVER_LABEL } from './reaper.ts';
 import { TEST_RUN_LABEL, readRunId, servedConnection } from './run-records.ts';
@@ -131,15 +131,20 @@ export class DockerTestbed {
       throw error;
     });
     try {
+      // In a run on an SSH engine, the engine host is the one that the run's
+      // connection reached, so its address comes from the HostName that the
+      // run resolved, never from a second ssh -G with this environment.
       const served = await servedConnection(client.host);
-      const host =
-        served === undefined
-          ? new DockerHost(client.host, { environment: this.#environment })
-          : new DockerHost(served.endpoint, { master: served.master });
+      if (served === undefined)
+        return {
+          client,
+          host: new DockerHost(client.host, { environment: this.#environment }),
+          address: await hostAddress(client.host, this.#environment),
+        };
       return {
         client,
-        host,
-        address: await hostAddress(host.endpoint, this.#environment),
+        host: new DockerHost(served.endpoint, { master: served.master }),
+        address: await addressOf(served.hostname),
       };
     } catch (error) {
       await client[Symbol.asyncDispose]();

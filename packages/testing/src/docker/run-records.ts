@@ -54,24 +54,33 @@ export const runSocketFolder = (id: string): string =>
     ? join(tmpdir(), `zukhruf-testing-${id}`)
     : `/tmp/zukhruf-testing-${id}`;
 
-/** The files of the run's SSH connection: the Engine API at `docker`, the control master at `master`, and the engine's ssh:// endpoint in `endpoint`. */
+/**
+ * The files of the run's SSH connection: the Engine API at `docker`, the
+ * control master at `master`, the engine's ssh:// endpoint in `endpoint`, and
+ * in `hostname` the HostName that OpenSSH gave the connection for the engine
+ * host, whose address publishes the ports (ADR 0049).
+ */
 export function runSockets(id: string): {
   docker: string;
   master: string;
   endpoint: string;
+  hostname: string;
 } {
   const folder = runSocketFolder(id);
   const endpoint = join(folder, 'endpoint');
+  const hostname = join(folder, 'hostname');
   if (process.platform === 'win32')
     return {
       docker: `\\\\.\\pipe\\zukhruf-testing-${id}-docker`,
       master: `\\\\.\\pipe\\zukhruf-testing-${id}-ssh`,
       endpoint,
+      hostname,
     };
   return {
     docker: join(folder, 'docker.sock'),
     master: join(folder, 'ssh.sock'),
     endpoint,
+    hostname,
   };
 }
 
@@ -85,16 +94,21 @@ export function runDockerHost(id: string): string {
 
 /**
  * The run's SSH connection that `host` names, when it is the docker.sock of a
- * run on an ssh:// engine: the endpoint that its global setup wrote beside
- * the sockets, and its control master. A process finds the connection from
- * DOCKER_HOST alone, so a child process with the ids of another run still
- * reaches the engine host through it.
+ * run on an ssh:// engine: the endpoint and the HostName of the engine host
+ * that its global setup wrote beside the sockets, and its control master. A
+ * process finds the connection from DOCKER_HOST alone, so a child process
+ * with the ids of another run, and with no PATH to run ssh, still reaches the
+ * engine host through it.
  */
 export async function servedConnection(
   host: string,
-): Promise<{ endpoint: string; master: string } | undefined> {
+): Promise<{ endpoint: string; master: string; hostname: string } | undefined> {
   const id = /zukhruf-testing-([\da-f-]{36})/.exec(host)?.[1];
   if (id === undefined || host !== runDockerHost(id)) return undefined;
-  const { endpoint, master } = runSockets(id);
-  return { endpoint: await readFile(endpoint, 'utf8'), master };
+  const { endpoint, master, hostname } = runSockets(id);
+  return {
+    endpoint: await readFile(endpoint, 'utf8'),
+    master,
+    hostname: await readFile(hostname, 'utf8'),
+  };
 }
