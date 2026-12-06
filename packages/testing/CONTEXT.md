@@ -47,7 +47,7 @@ A service container that one handle owns: `serve()` of a `DockerTestbed`, or `st
 _Avoid_: Private server, own server
 
 **Shared server**:
-A service container that `reuse()` shares between processes, runs and versions of this package, one for each request; the type is `SharedServer`, which has no disposal. Its name and its label `dev.zukhruf.testing.server` hold the fingerprint of the request. The reaper of a run removes a shared server that is older than its time to live (TTL) of 7 days, when no process lease holds it.
+A service container that `reuse()` shares between processes, runs and versions of this package, one for each request; the type is `SharedServer`, which has no disposal. Its name and its label `dev.zukhruf.testing.server` hold the fingerprint of the request. The reaper of a run removes a shared server that is older than its time to live (TTL) of 1 day, when no process lease holds it.
 _Avoid_: Global container, singleton
 
 **Fingerprint**:

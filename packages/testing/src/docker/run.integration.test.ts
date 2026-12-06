@@ -378,7 +378,7 @@ async function unleased(t: TestContext, fingerprint: string): Promise<void> {
   );
 }
 
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
 
 /**
  * The creator lease of a reaper that the test creates itself: no container
@@ -389,7 +389,7 @@ const GONE_CREATOR = 'zukhruf-testing-creator-gone';
 
 /**
  * The expiry pass of a reaper of a new run with a TTL of 1 ms, as the reaper
- * of a run that used Docker does at its end eight days later, one day after
+ * of a run that used Docker does at its end two days later, one day after
  * the TTL of each shared server (ADR 0020, item 4). `settings` changes the
  * settings of that reaper. It may take the sweep lease of the servers of
  * `fingerprints` only, so it keeps every other shared server of the engine.
@@ -448,7 +448,7 @@ async function reusedAndExited(
 /*
  * Each test below reuses a server with its own probe label, thus its own
  * fingerprint. The reaper of a run removes only servers older than the TTL,
- * so only the sweeps of these tests, eight days ahead, remove a server that
+ * so only the sweeps of these tests, two days ahead, remove a server that
  * a test created. The tests of one file run at the same time. A test keeps its
  * server under a live process lease (`holder`) until the sweep under test
  * holds the sweep lease of that server: while it holds it, no other sweep
@@ -1268,7 +1268,7 @@ describe('the run of a test process', () => {
   });
 });
 
-// The tests below run at the same time as the others: a sweep eight days ahead removes every server past the TTL that no live lease holds, and each test keeps its own server under a live lease until its sweep holds that server's sweep lease (see the note "Each test below reuses a server with its own probe label"), and one waits on a fixed window of real time.
+// The tests below run at the same time as the others: a sweep two days ahead removes every server past the TTL that no live lease holds, and each test keeps its own server under a live lease until its sweep holds that server's sweep lease (see the note "Each test below reuses a server with its own probe label"), and one waits on a fixed window of real time.
 
 test(
   'a server older than the TTL with no process lease is removed when a run that used Docker ends',
@@ -1316,9 +1316,9 @@ test(
     ids.push(server);
     const fingerprint = await fingerprintOf(server);
     await unleased(t, fingerprint);
-    // Six days later, the server is younger than its TTL.
+    // 23 hours later, the server is younger than its TTL.
     const askedEarly = await sweep([fingerprint], {
-      serverTtl: REAPER_DEFAULTS.serverTtl - 6 * DAY,
+      serverTtl: REAPER_DEFAULTS.serverTtl - 23 * HOUR,
     });
     const keptEarly = await exists(server);
 

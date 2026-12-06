@@ -99,7 +99,7 @@ export const REAPER_DEFAULTS: ReaperSettings = {
   requestTimeout: 10_000,
   retries: 10,
   firstHolder: 60_000,
-  serverTtl: 7 * 24 * 60 * 60 * 1000,
+  serverTtl: 24 * 60 * 60 * 1000,
   keptTtl: 7 * 24 * 60 * 60 * 1000,
   sweepWait: 30_000,
   sweepTries: 3,
