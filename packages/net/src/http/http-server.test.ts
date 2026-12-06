@@ -123,9 +123,7 @@ test('close destroys a socket that an upgrade took', async () => {
 });
 
 test('shutdown ends an idle keep-alive connection at once, and resolves', async (t) => {
-  const server = new HttpServer((_request, response) => response.end('ok'), {
-    keepAliveTimeout: 0,
-  });
+  const server = new HttpServer((_request, response) => response.end('ok'));
   const site = await server.serve(new TcpEndpoint());
   const agent = new Agent({ keepAlive: true });
   try {
@@ -144,14 +142,11 @@ test('shutdown ends an idle keep-alive connection at once, and resolves', async 
 test('shutdown lets a response in flight finish, then ends its connection and resolves', async (t) => {
   const release = Promise.withResolvers<void>();
   const arrived = Promise.withResolvers<void>();
-  const server = new HttpServer(
-    async (_request, response) => {
-      arrived.resolve();
-      await release.promise;
-      response.end('finished');
-    },
-    { keepAliveTimeout: 0 },
-  );
+  const server = new HttpServer(async (_request, response) => {
+    arrived.resolve();
+    await release.promise;
+    response.end('finished');
+  });
   const site = await server.serve(new TcpEndpoint());
   const agent = new Agent({ keepAlive: true });
   try {
@@ -325,6 +320,41 @@ test('in a file that awaits each test, a test whose last await is the close afte
   if (run.exitCode !== 0) throw new ExitError('node --test', run);
 
   assert.match(stripVTControlCharacters(run.stdout), /^ℹ pass 2$/m);
+});
+
+test('an idle keep-alive connection stays open until the serving ends, so a request on it after a 7 s stall of the event loop gets its answer', async () => {
+  // In a child, so the stall holds up no other test of this file. Node's
+  // default keep-alive timer is 6 s (keepAliveTimeout 5000 + its 1000 buffer),
+  // and after a longer stall, a request that fetch writes in the poll phase
+  // reaches the server's socket before the timers phase destroys it (#7431).
+  const stdout = await runChild(`
+    import assert from 'node:assert/strict';
+    import { stat } from 'node:fs/promises';
+    import { setTimeout as delay } from 'node:timers/promises';
+    const { TcpEndpoint } = await import(${netIndex});
+    const { HttpServer } = await import(${httpIndex});
+
+    setTimeout(() => {
+      console.error('the child did not end in 30 s');
+      process.exit(124);
+    }, 30_000).unref();
+
+    await using site = await new HttpServer((_request, response) => {
+      response.end('ok');
+    }).serve(new TcpEndpoint());
+    assert.equal(await (await fetch(site.origin)).text(), 'ok');
+    // A turn of the loop, so fetch keeps the connection as idle.
+    await delay(50);
+    // What follows runs in a poll-phase callback, as a test does after it reads a file.
+    await stat(process.execPath);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 7_000);
+
+    assert.equal(await (await fetch(site.origin)).text(), 'ok');
+    assert.equal(site.connections, 1);
+    console.log('answered');
+  `);
+
+  assert.equal(stdout, 'answered\n');
 });
 
 test('close settles while a client in another process holds its connection open', async () => {

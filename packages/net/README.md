@@ -104,6 +104,7 @@ const answer = await fetch(`${site.origin}/`);
 - The close destroys each accepted socket, also a socket that an `upgrade` took. Then it destroys each client socket of this process that belonged to a destroyed connection, and waits for its `close`, so the timers of `fetch` are cleared before the next test (testing ADR 0030).
 - `shutdown(signal)` ends each idle connection at once, and each other connection after its response, as Go's `Shutdown`.
 - `options` are those of `http.createServer` (`keepAliveTimeout`, ...) and `upgrade`, a listener of the `upgrade` event.
+- An idle connection stays open until the close or the shutdown, as with Go's `http.Server` without an `IdleTimeout`: `keepAliveTimeout` is `0` unless `options` set it. Node's own timer (5 s plus a 1 s buffer) destroys an idle connection, and when the event loop stalls past it, a request that a client has already sent on that connection fails with `ECONNRESET` (#7431).
 - The endpoint accepts each socket, and the `http.Server` gets it by `emit('connection')`. So the options that `http.Server` gives its own `net.Server` for the accept have no effect here: each socket keeps Node's default `highWaterMark`, `noDelay` false, no keep-alive, and `allowHalfOpen` false ([ADR 0008](./docs/adr/0008-an-endpoint-takes-the-socket-options-that-exist-only-from-the-accept.md), decision 3).
 
 | `@zukhruf/testing/http`, removed (#6078)     | `@zukhruf/net/http`                                        |

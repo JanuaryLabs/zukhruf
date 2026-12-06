@@ -49,7 +49,11 @@ export class HttpServer {
     const { upgrade, ...options } = this.#options;
     const handler = this.#handler;
     const connections = new HttpConnections(
-      createServer(options, (request, response) => {
+      // An idle connection stays open until the serving ends, as with Go's
+      // `http.Server` without an `IdleTimeout`: Node's keep-alive timer (5 s
+      // plus a 1 s buffer) destroys a connection whose next request it has not
+      // read yet when the event loop stalls past it (#7431).
+      createServer({ keepAliveTimeout: 0, ...options }, (request, response) => {
         connections.request(request.socket, response);
         void handler(request, response);
       }),
