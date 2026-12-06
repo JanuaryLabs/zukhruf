@@ -5,7 +5,7 @@
  async function getNxWorkspaceFilesFromContext(workspaceRoot, projectRootMap, useDaemonProcess = true) {
      if (!useDaemonProcess || (0, is_on_daemon_1.isOnDaemon)() || !client_1.daemonClient.enabled()) {
          await ensureFilesReady(workspaceRoot);
-+        // zukhruf workaround (#6821): Nx 24.0.6-24.1.0 reads the shared workspaceContext after an await, so a refresh for another root in between swaps it; re-select it before the read. Stays until Nx fixes globWithWorkspaceContext and its siblings.
++        // zukhruf workaround (#6821): Nx 24.0.6-24.1.1 reads the shared workspaceContext after an await, so a refresh for another root in between swaps it; re-select it before the read. Stays until Nx fixes globWithWorkspaceContext and its siblings.
 +        ensureContextAvailable(workspaceRoot);
          return workspaceContext.getWorkspaceFiles(projectRootMap);
      }
@@ -16,7 +16,7 @@
  async function globWithWorkspaceContext(workspaceRoot, globs, exclude) {
      if (workspaceRoot === '/virtual' || (0, is_on_daemon_1.isOnDaemon)() || !client_1.daemonClient.enabled()) {
          await ensureFilesReady(workspaceRoot);
-+        // zukhruf workaround (#6821): Nx 24.0.6-24.1.0 reads the shared workspaceContext after an await, so a refresh for another root in between swaps it; re-select it before the read. Stays until Nx fixes globWithWorkspaceContext and its siblings.
++        // zukhruf workaround (#6821): Nx 24.0.6-24.1.1 reads the shared workspaceContext after an await, so a refresh for another root in between swaps it; re-select it before the read. Stays until Nx fixes globWithWorkspaceContext and its siblings.
 +        ensureContextAvailable(workspaceRoot);
          return workspaceContext.glob(globs, exclude);
      }
@@ -27,7 +27,7 @@
  async function multiGlobWithWorkspaceContext(workspaceRoot, globs, exclude) {
      if (workspaceRoot === '/virtual' || (0, is_on_daemon_1.isOnDaemon)() || !client_1.daemonClient.enabled()) {
          await ensureFilesReady(workspaceRoot);
-+        // zukhruf workaround (#6821): Nx 24.0.6-24.1.0 reads the shared workspaceContext after an await, so a refresh for another root in between swaps it; re-select it before the read. Stays until Nx fixes globWithWorkspaceContext and its siblings.
++        // zukhruf workaround (#6821): Nx 24.0.6-24.1.1 reads the shared workspaceContext after an await, so a refresh for another root in between swaps it; re-select it before the read. Stays until Nx fixes globWithWorkspaceContext and its siblings.
 +        ensureContextAvailable(workspaceRoot);
          return workspaceContext.multiGlob(globs, exclude);
      }
@@ -36,7 +36,7 @@
  async function hashWithWorkspaceContext(workspaceRoot, globs, exclude) {
      if ((0, is_on_daemon_1.isOnDaemon)() || !client_1.daemonClient.enabled()) {
          await ensureFilesReady(workspaceRoot);
-+        // zukhruf workaround (#6821): Nx 24.0.6-24.1.0 reads the shared workspaceContext after an await, so a refresh for another root in between swaps it; re-select it before the read. Stays until Nx fixes globWithWorkspaceContext and its siblings.
++        // zukhruf workaround (#6821): Nx 24.0.6-24.1.1 reads the shared workspaceContext after an await, so a refresh for another root in between swaps it; re-select it before the read. Stays until Nx fixes globWithWorkspaceContext and its siblings.
 +        ensureContextAvailable(workspaceRoot);
          return workspaceContext.hashFilesMatchingGlob(globs, exclude);
      }
@@ -45,7 +45,7 @@
  async function hashMultiGlobWithWorkspaceContext(workspaceRoot, globGroups) {
      if ((0, is_on_daemon_1.isOnDaemon)() || !client_1.daemonClient.enabled()) {
          await ensureFilesReady(workspaceRoot);
-+        // zukhruf workaround (#6821): Nx 24.0.6-24.1.0 reads the shared workspaceContext after an await, so a refresh for another root in between swaps it; re-select it before the read. Stays until Nx fixes globWithWorkspaceContext and its siblings.
++        // zukhruf workaround (#6821): Nx 24.0.6-24.1.1 reads the shared workspaceContext after an await, so a refresh for another root in between swaps it; re-select it before the read. Stays until Nx fixes globWithWorkspaceContext and its siblings.
 +        ensureContextAvailable(workspaceRoot);
          return workspaceContext.hashFilesMatchingGlobs(globGroups);
      }
@@ -56,7 +56,7 @@
  async function getAllFileDataInContext(workspaceRoot) {
      if ((0, is_on_daemon_1.isOnDaemon)() || !client_1.daemonClient.enabled()) {
          await ensureFilesReady(workspaceRoot);
-+        // zukhruf workaround (#6821): Nx 24.0.6-24.1.0 reads the shared workspaceContext after an await, so a refresh for another root in between swaps it; re-select it before the read. Stays until Nx fixes globWithWorkspaceContext and its siblings.
++        // zukhruf workaround (#6821): Nx 24.0.6-24.1.1 reads the shared workspaceContext after an await, so a refresh for another root in between swaps it; re-select it before the read. Stays until Nx fixes globWithWorkspaceContext and its siblings.
 +        ensureContextAvailable(workspaceRoot);
          return workspaceContext.allFileData();
      }
@@ -67,7 +67,7 @@
  async function getFilesInDirectoryUsingContext(workspaceRoot, dir) {
      if ((0, is_on_daemon_1.isOnDaemon)() || !client_1.daemonClient.enabled()) {
          await ensureFilesReady(workspaceRoot);
-+        // zukhruf workaround (#6821): Nx 24.0.6-24.1.0 reads the shared workspaceContext after an await, so a refresh for another root in between swaps it; re-select it before the read. Stays until Nx fixes globWithWorkspaceContext and its siblings.
++        // zukhruf workaround (#6821): Nx 24.0.6-24.1.1 reads the shared workspaceContext after an await, so a refresh for another root in between swaps it; re-select it before the read. Stays until Nx fixes globWithWorkspaceContext and its siblings.
 +        ensureContextAvailable(workspaceRoot);
          return workspaceContext.getFilesInDirectory(dir);
      }

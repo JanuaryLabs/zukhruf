@@ -75,6 +75,8 @@ async function oldWorkspace(): Promise<Tree> {
             json: '{workspaceRoot}/tsconfig.json',
             fields: ['extends', 'files', 'include'],
           },
+          // Added by @nx/esbuild's own migration update-24-1-0-add-dependent-tasks-output-files-input.
+          { dependentTasksOutputFiles: '**/*', transitive: true },
         ],
       },
     };

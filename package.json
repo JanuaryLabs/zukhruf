@@ -23,14 +23,14 @@
     "@eslint-react/eslint-plugin": "5.30.6",
     "@eslint/js": "10.0.1",
     "@happy-dom/global-registrator": "21.0.4",
-    "@nx/devkit": "24.0.6",
-    "@nx/eslint": "24.0.6",
-    "@nx/eslint-plugin": "24.0.6",
-    "@nx/js": "24.0.6",
-    "@nx/node": "24.0.6",
-    "@nx/react": "24.0.6",
-    "@nx/vite": "24.0.6",
-    "@nx/vitest": "24.0.6",
+    "@nx/devkit": "24.1.1",
+    "@nx/eslint": "24.1.1",
+    "@nx/eslint-plugin": "24.1.1",
+    "@nx/js": "24.1.1",
+    "@nx/node": "24.1.1",
+    "@nx/react": "24.1.1",
+    "@nx/vite": "24.1.1",
+    "@nx/vitest": "24.1.1",
     "@rolldown/plugin-babel": "0.3.1",
     "@shadcn/lint": "0.2.5",
     "@tailwindcss/node": "4.3.5",
@@ -58,7 +58,7 @@
     "jscpd": "5.4.3",
     "jsonc-eslint-parser": "3.3.0",
     "motion": "14.14.0",
-    "nx": "24.0.6",
+    "nx": "24.1.1",
     "prettier": "3.10.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -91,6 +91,6 @@
     }
   },
   "patchedDependencies": {
-    "nx@24.0.6": "patches/nx@24.0.6.patch"
+    "nx@24.1.1": "patches/nx@24.1.1.patch"
   }
 }

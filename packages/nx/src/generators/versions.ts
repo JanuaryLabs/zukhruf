@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
  * generator sets it also over another version, so npm installs one `nx`
  * (#4532). An update is a release of @zukhruf/nx.
  */
-export const nxVersion = '24.0.6';
+export const nxVersion = '24.1.1';
 
 /** The Nx packages that the root files load: `@nx/js/typescript`, `@nx/eslint/plugin`, the root ESLint config, and the peers of @zukhruf/nx. */
 export const nxFamily = [
