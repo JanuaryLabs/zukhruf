@@ -30,10 +30,10 @@ export class StallAfter implements Toxic {
     return this.#reached.wait();
   }
 
-  async *pipe(
+  async pipe(
     chunks: AsyncIterable<Buffer>,
-    { signal }: Link,
-  ): AsyncGenerator<Buffer> {
+    { signal, write }: Link,
+  ): Promise<void> {
     const iterator = chunks[Symbol.asyncIterator]();
     let left = this.#bytes;
     let held: Buffer | undefined;
@@ -42,11 +42,11 @@ export class StallAfter implements Toxic {
       if (next.done) return;
       const chunk = next.value;
       if (chunk.length > left) held = chunk.subarray(left);
-      yield chunk.subarray(0, left);
+      await write(chunk.subarray(0, left));
       left -= Math.min(left, chunk.length);
     }
     this.#reached.open();
     if (!signal.aborted) await once(signal, 'abort');
-    if (held !== undefined) yield held;
+    if (held !== undefined) await write(held);
   }
 }

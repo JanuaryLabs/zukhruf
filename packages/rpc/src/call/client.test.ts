@@ -45,6 +45,11 @@ const isAnything = (answer: unknown): answer is unknown => true;
 /** The error that a worker's port throws for a value that the structured clone refuses. */
 const isDataCloneError = (error: unknown) =>
   error instanceof DOMException && error.name === 'DataCloneError';
+/** An object of Error.prototype, as Node's serializer gives a thread's error: it lacks the slot that Error.isError reads. */
+const isErrorObject = (value: unknown): value is Error =>
+  typeof value === 'object' &&
+  value !== null &&
+  Object.getPrototypeOf(value) === Error.prototype;
 
 /** A thread that answers `echo` with its value and `heard` with how many echoes it ran, and reports each `record`. */
 const echoing = serving(
@@ -177,8 +182,7 @@ describe('A call whose connection is lost', () => {
         assert.ok(lost instanceof ConnectionLostError);
         const cause = lost.cause;
         // A thread's error crosses by Node's serializer, which gives an object of Error.prototype without the slot that Error.isError reads.
-        // eslint-disable-next-line unicorn/prefer-error-is-error
-        assert.ok(cause instanceof Error);
+        assert.ok(isErrorObject(cause));
         assert.deepEqual(
           {
             class: cause.constructor.name,

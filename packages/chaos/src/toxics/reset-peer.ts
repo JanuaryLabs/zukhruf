@@ -21,11 +21,7 @@ export class ResetPeer implements Toxic {
     this.#timeout = timeout;
   }
 
-  // eslint-disable-next-line require-yield -- the first chunk drops
-  async *pipe(
-    chunks: AsyncIterable<Buffer>,
-    link: Link,
-  ): AsyncGenerator<Buffer> {
+  async pipe(chunks: AsyncIterable<Buffer>, link: Link): Promise<void> {
     await chunks[Symbol.asyncIterator]().next();
     if (await wait(this.#timeout, link)) link.reset();
   }

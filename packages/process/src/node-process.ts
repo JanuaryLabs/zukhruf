@@ -4,7 +4,7 @@ import type { Writable } from 'node:stream';
 import { Cond, untilAborted } from '@zukhruf/async';
 
 import { ProcessEndedError } from './process-ended-error.ts';
-import type { Process, StartedProcess } from './started-process.ts';
+import type { Process, StartedBase, StderrTail } from './started-process.ts';
 
 /** A value that a Node process and its parent send each other over the IPC channel. */
 export interface Message {
@@ -82,7 +82,7 @@ export class Channel {
   /** The first message that `match` selects, or ProcessEndedError (`before` says what was waited for). */
   async next(
     match: MessageMatch,
-    process: StartedProcess,
+    process: StartedBase & StderrTail,
     signal: AbortSignal | undefined,
     before: string,
   ): Promise<Message> {
@@ -119,12 +119,10 @@ export class Channel {
 
 /** The process behind `NodeProcess`. */
 export class StartedNodeProcess implements NodeProcess {
-  // A class, not Process: zukhruf/no-promise-field reads the `ended` of
-  // an interface as a promise kept in a field.
-  readonly process: StartedProcess<Writable>;
+  readonly process: Process<'pipe', 'pipe', 'pipe'>;
   readonly #channel: Channel;
 
-  constructor(process: StartedProcess<Writable>, channel: Channel) {
+  constructor(process: Process<'pipe', 'pipe', 'pipe'>, channel: Channel) {
     this.process = process;
     this.#channel = channel;
   }

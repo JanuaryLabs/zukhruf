@@ -29,10 +29,7 @@ export class Latency implements Toxic {
     this.#latency = latency;
   }
 
-  async *pipe(
-    chunks: AsyncIterable<Buffer>,
-    link: Link,
-  ): AsyncGenerator<Buffer> {
+  async pipe(chunks: AsyncIterable<Buffer>, link: Link): Promise<void> {
     const arrivals: Arrival[] = [];
     let arrived = Promise.withResolvers<void>();
     const now = () => link.clock.performance.now();
@@ -58,7 +55,7 @@ export class Latency implements Toxic {
       await wait(arrival.at + this.#latency - now(), link);
       if (arrival.kind === 'end') return;
       if (arrival.kind === 'error') throw arrival.error;
-      yield arrival.chunk;
+      await link.write(arrival.chunk);
     }
   }
 }

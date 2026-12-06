@@ -73,7 +73,7 @@ Declare the proxy before the serving. `await using` then closes the serving firs
 
 ## Write a toxic
 
-`Toxic` is an interface. A host writes its own toxic with `stream` and `pipe(chunks, link)`: `pipe` takes the chunks of one stream of one connection and gives the chunks that reach the other side.
+`Toxic` is an interface. A host writes its own toxic with `stream` and `async pipe(chunks, link)`: `pipe` reads the chunks of one stream of one connection, and writes with `link.write(chunk)` the chunks that reach the other side. A toxic that drops a chunk does not write it, as Toxiproxy's `Pipe(stub)` writes to `stub.Output` only what goes on ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)).
 
 ```ts
 import { once } from 'node:events';
@@ -83,9 +83,9 @@ import type { Link, Toxic } from '@zukhruf/chaos';
 /** Drops every chunk after the first. */
 class FirstChunkOnly implements Toxic {
   readonly stream = 'downstream';
-  async *pipe(chunks: AsyncIterable<Buffer>, { signal }: Link) {
+  async pipe(chunks: AsyncIterable<Buffer>, { signal, write }: Link) {
     for await (const chunk of chunks) {
-      yield chunk;
+      await write(chunk);
       break;
     }
     if (!signal.aborted) await once(signal, 'abort');
@@ -93,10 +93,11 @@ class FirstChunkOnly implements Toxic {
 }
 ```
 
-- The end of `chunks` goes to the other side after the last chunk that `pipe` gave. A `pipe` that never returns holds the end.
+- The end of `chunks` goes to the other side when `pipe` returns, after the last chunk that it wrote. A `pipe` that never returns holds the end.
+- `link.write(chunk)` resolves when the next toxic, or the socket that receives, takes the chunk, as Toxiproxy's `stub.WriteOutput`: a `pipe` that awaits it gets the back pressure of the stream.
 - An error of the sending socket is a throw of `chunks`. A `pipe` that does not catch it ends the connection.
 - `link.clock` is the clock of the proxy. `link.reset()` ends both sockets with a TCP reset. `link.close()` destroys both sockets.
-- `link.signal` aborts at the removal of the toxic, and at the disposal of the proxy, as Toxiproxy's `stub.Interrupt`. `chunks` then ends, and `pipe` gives what it holds at once and returns. Each chunk that `pipe` did not take goes on. A `pipe` that ignores the signal holds its stream after the removal ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)).
+- `link.signal` aborts at the removal of the toxic, and at the disposal of the proxy, as Toxiproxy's `stub.Interrupt`. `chunks` then ends, and `pipe` writes what it holds at once and returns. Each chunk that `pipe` did not take goes on. A `pipe` that ignores the signal holds its stream after the removal ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)).
 
 ## Errors
 
@@ -151,10 +152,12 @@ export interface Link {
   readonly clock: Clock;
   /**
    * Aborts at the removal of the toxic, and at the disposal of the proxy
-   * (Toxiproxy's `stub.Interrupt`): `chunks` then ends, `pipe` gives what it
+   * (Toxiproxy's `stub.Interrupt`): `chunks` then ends, `pipe` writes what it
    * holds at once and returns, and each chunk that it did not take goes on.
    */
   readonly signal: AbortSignal;
+  /** Sends the chunk to the other side; resolves when the next stage takes it. */
+  write(chunk: Buffer): Promise<void>;
   /** Ends both sockets with a TCP reset. */
   reset(): void;
   /** Destroys both sockets. */
@@ -164,7 +167,8 @@ export interface Link {
 /** A fault on one stream of each connection of a proxy. */
 export interface Toxic {
   readonly stream: Stream;
-  pipe(chunks: AsyncIterable<Buffer>, link: Link): AsyncIterable<Buffer>;
+  /** Writes with link.write the chunks that go on; its return sends the end on. */
+  pipe(chunks: AsyncIterable<Buffer>, link: Link): Promise<void>;
 }
 
 export interface Upstream {

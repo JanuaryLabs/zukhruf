@@ -183,3 +183,45 @@ test('island/no-ambient-time reports a read of the time or a timer that no clock
     },
   );
 });
+
+test('island/no-ambient-time passes a write of a time member, which puts a clock in its place, and still reports a read of it', async () => {
+  await using workspace = await fixtureWorkspace(workspaceFiles);
+  const island = workspace.path('packages/island/src/index.ts');
+  const clock = `declare const clock: { now(): number };`;
+
+  typescriptRuleTester().run(
+    'no-ambient-time',
+    plugin.rules['no-ambient-time'],
+    {
+      valid: [
+        { code: `${clock} Date.now = () => clock.now();`, filename: island },
+        {
+          code: `${clock} globalThis.Date.now = () => clock.now();`,
+          filename: island,
+        },
+      ],
+      invalid: [
+        {
+          code: `export const now = Date.now();`,
+          filename: island,
+          errors: [{ messageId: 'ambient', data: { read: 'Date.now' } }],
+        },
+        {
+          code: `export const read = Date.now;`,
+          filename: island,
+          errors: [{ messageId: 'ambient', data: { read: 'Date.now' } }],
+        },
+        {
+          code: `export let read = () => 0; read = Date.now;`,
+          filename: island,
+          errors: [{ messageId: 'ambient', data: { read: 'Date.now' } }],
+        },
+        {
+          code: `${clock} Date.now ||= () => clock.now();`,
+          filename: island,
+          errors: [{ messageId: 'ambient', data: { read: 'Date.now' } }],
+        },
+      ],
+    },
+  );
+});

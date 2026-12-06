@@ -22,11 +22,10 @@ export class Timeout implements Toxic {
     this.#timeout = timeout;
   }
 
-  // eslint-disable-next-line require-yield -- each chunk drops
-  async *pipe(
+  async pipe(
     chunks: AsyncIterable<Buffer>,
     { clock, close }: Link,
-  ): AsyncGenerator<Buffer> {
+  ): Promise<void> {
     const iterator = chunks[Symbol.asyncIterator]();
     for (;;) {
       const next = iterator.next();

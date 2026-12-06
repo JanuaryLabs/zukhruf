@@ -17,9 +17,9 @@ class Mark implements Toxic {
   constructor(mark: string) {
     this.#mark = mark;
   }
-  async *pipe(chunks: AsyncIterable<Buffer>) {
+  async pipe(chunks: AsyncIterable<Buffer>, { write }: Link) {
     for await (const chunk of chunks)
-      yield Buffer.concat([chunk, Buffer.from(this.#mark)]);
+      await write(Buffer.concat([chunk, Buffer.from(this.#mark)]));
   }
 }
 
@@ -178,8 +178,8 @@ test('a toxic on one stream leaves the other stream as it is', async () => {
 test('the return of pipe sends the end on, and a pipe that never returns holds it', async () => {
   class HoldEnd implements Toxic {
     readonly stream = 'upstream';
-    async *pipe(chunks: AsyncIterable<Buffer>, { signal }: Link) {
-      yield* chunks;
+    async pipe(chunks: AsyncIterable<Buffer>, { signal, write }: Link) {
+      for await (const chunk of chunks) await write(chunk);
       await once(signal, 'abort');
     }
   }
@@ -202,9 +202,9 @@ test('an error of the socket that sends is a throw of chunks, and a pipe that do
   const thrown: unknown[] = [];
   class Watch implements Toxic {
     readonly stream = 'upstream';
-    async *pipe(chunks: AsyncIterable<Buffer>) {
+    async pipe(chunks: AsyncIterable<Buffer>, { write }: Link) {
       try {
-        yield* chunks;
+        for await (const chunk of chunks) await write(chunk);
       } catch (error) {
         thrown.push(error);
         throw error;
@@ -232,8 +232,7 @@ void test.each(
     test(`link.${call}() ends both sockets, and each peer sees ${atClientCode ?? 'an end with no error'}`, async () => {
       class End implements Toxic {
         readonly stream = 'upstream';
-        // eslint-disable-next-line require-yield -- the first chunk ends the connection
-        async *pipe(chunks: AsyncIterable<Buffer>, link: Link) {
+        async pipe(chunks: AsyncIterable<Buffer>, link: Link) {
           for await (const _chunk of chunks) {
             link[call]();
             return;
@@ -264,14 +263,14 @@ test('at the removal, the signal aborts and chunks ends: what pipe gives then go
   /** Takes one chunk, holds it, and takes no more until its removal. */
   class TakeOne implements Toxic {
     readonly stream = 'upstream';
-    async *pipe(chunks: AsyncIterable<Buffer>, { signal }: Link) {
+    async pipe(chunks: AsyncIterable<Buffer>, { signal, write }: Link) {
       const iterator = chunks[Symbol.asyncIterator]();
       const first = await iterator.next();
       if (first.done) return;
       await once(signal, 'abort');
       seen.push(`aborted:${signal.aborted}`);
       seen.push(`then:${JSON.stringify(await iterator.next())}`);
-      yield Buffer.concat([first.value, Buffer.from('(held)')]);
+      await write(Buffer.concat([first.value, Buffer.from('(held)')]));
     }
   }
   await using hop = await proxied();

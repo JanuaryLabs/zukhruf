@@ -54,13 +54,22 @@ const RECORD_DEPTH = 4;
 
 /**
  * A shape of data that the project declares. A class is not one: the rule
- * checks the fields of each class itself. A library's type is not one either:
- * its promises, such as a stream writer's `closed`, belong to the library. A
- * function type is one, but it has no properties, so nothing in it is found.
+ * checks the fields of each class itself. An interface or a type literal with
+ * a method is not one either: it is the contract of an object, as a class is,
+ * and the class behind it has its own fields checked. A library's type is not
+ * one: its promises, such as a stream writer's `closed`, belong to the
+ * library. A function type is one, but it has no properties, so nothing in it
+ * is found.
  */
-function isProjectRecord({ program }: Walk, type: ts.Type): boolean {
+function isProjectRecord({ checker, program }: Walk, type: ts.Type): boolean {
   const symbol = type.getSymbol();
   if (!symbol || isSymbolFlagSet(symbol, ts.SymbolFlags.Class)) return false;
+  if (
+    checker
+      .getPropertiesOfType(type)
+      .some((property) => isSymbolFlagSet(property, ts.SymbolFlags.Method))
+  )
+    return false;
   const declarations = symbol.getDeclarations();
   return (
     declarations !== undefined &&

@@ -43,8 +43,7 @@ class Stage implements Outlet {
    */
   async run(toxic: Toxic, link: Link): Promise<boolean> {
     try {
-      for await (const chunk of toxic.pipe(this.#chunks(), link))
-        await this.output.send(chunk);
+      await toxic.pipe(this.#chunks(), link);
     } catch (error) {
       if (!this.signal.aborted || error !== this.signal.reason) {
         this.output.fail(error);
@@ -105,8 +104,9 @@ export class Direction {
     (this.#stages.at(-1) ?? this.#head).output = stage.input;
     this.#stages.push(stage);
     const { clock, reset, close } = this.#sockets;
+    const write = (chunk: Buffer) => stage.output.send(chunk);
     void stage
-      .run(toxic, { clock, signal: stage.signal, reset, close })
+      .run(toxic, { clock, signal: stage.signal, write, reset, close })
       .then((removed) => {
         if (removed) this.#unlink(stage);
       });

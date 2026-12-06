@@ -143,7 +143,6 @@ class QueueThread implements ThreadMethods {
    */
   #onHostClock(options: EngineOptions, madeAt: number): SqliteJobQueue {
     const clock = this.#clock;
-    // eslint-disable-next-line island/no-ambient-time -- this replaces the thread's ambient time with the clock the caller gave
     Date.now = () => clock.now();
     const now = clock.now();
     clock.update(madeAt);

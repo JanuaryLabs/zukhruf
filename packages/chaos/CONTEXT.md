@@ -17,11 +17,11 @@ One direction of a connection through a proxy. `upstream` is from the client to 
 _Avoid_: Direction (in the API), side
 
 **Toxic**:
-A fault that acts on one stream of each connection of a proxy: it takes the chunks of the stream and gives the chunks that reach the other side. Toxiproxy's toxic.
+A fault that acts on one stream of each connection of a proxy: it reads the chunks of the stream and writes the chunks that reach the other side, none when it drops them. Toxiproxy's toxic.
 _Avoid_: Fault (for the object), filter, middleware
 
 **Link**:
-What a toxic gets for one stream of one connection: the clock of the proxy, a signal that aborts at the removal of the toxic and at the disposal of the proxy, and the reset and the close of the connection. Toxiproxy's link and its stub, whose Interrupt the signal is.
+What a toxic gets for one stream of one connection: the clock of the proxy, the write of a chunk to the other side, a signal that aborts at the removal of the toxic and at the disposal of the proxy, and the reset and the close of the connection. Toxiproxy's link and its stub, whose Interrupt the signal is.
 _Avoid_: Context, connection (for the object that a toxic gets)
 
 **Partition**:

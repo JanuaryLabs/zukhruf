@@ -8,10 +8,15 @@ export interface Link {
   readonly clock: Clock;
   /**
    * Aborts at the removal of the toxic, and at the disposal of the proxy
-   * (Toxiproxy's `stub.Interrupt`): `chunks` then ends, `pipe` gives what it
+   * (Toxiproxy's `stub.Interrupt`): `chunks` then ends, `pipe` writes what it
    * holds at once and returns, and each chunk that it did not take goes on.
    */
   readonly signal: AbortSignal;
+  /**
+   * Sends `chunk` to the other side. Resolves when the next stage, or the
+   * socket that receives, takes it. Toxiproxy's `stub.WriteOutput`.
+   */
+  write(chunk: Buffer): Promise<void>;
   /** Ends both sockets with a TCP reset. */
   reset(): void;
   /** Destroys both sockets. */
@@ -22,10 +27,12 @@ export interface Link {
 export interface Toxic {
   readonly stream: Stream;
   /**
-   * Gets the chunks of one stream of one connection, and gives the chunks
-   * that reach the other side. Its return sends the end on; a `pipe` that
-   * never returns holds the end. A throw of `chunks` is an error of the
-   * socket that sends; a `pipe` that does not catch it ends the connection.
+   * Reads the chunks of one stream of one connection, and writes with
+   * `link.write` the chunks that reach the other side: none, when the fault
+   * drops them. Toxiproxy's `Pipe(stub)`. Its return sends the end on; a
+   * `pipe` that never returns holds the end. A throw of `chunks` is an error
+   * of the socket that sends; a `pipe` that does not catch it ends the
+   * connection.
    */
-  pipe(chunks: AsyncIterable<Buffer>, link: Link): AsyncIterable<Buffer>;
+  pipe(chunks: AsyncIterable<Buffer>, link: Link): Promise<void>;
 }

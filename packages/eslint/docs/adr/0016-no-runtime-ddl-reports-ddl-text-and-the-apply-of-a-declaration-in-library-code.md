@@ -1,5 +1,7 @@
 # no-runtime-ddl reports DDL text and the apply of a declaration in library code
 
+Amended on 2026-12-07 (#3530) for the host-called install entry point: it takes no disable comment now, and the rule reads it from the code. The apply of a declaration inside a function named `install` that its module exports, or inside a public static method named `install` of a class that its module exports, is the host's apply, as River's `rivermigrate` (the host calls `Migrate`) and graphile-worker's `runMigrations` are called by the host. An apply in any other function, in an instance or a private install, or in an install that its module does not export is still reported. The four disable comments of `Contractor.install`, `Tables.install`, `PostgresStore.install` and `SqlServerStore.install` are gone. `src/island/no-runtime-ddl.test.ts` holds a case for each shape, and the mutation proof (`mutate.mjs`) caught each of 7 mutants of the new check.
+
 Status: Accepted 2026-12-02 (backlog #6876).
 
 Decision-makers: Ezz, on the ruling that the rule enforces (2026-12-01, elt #2625: "a package declares its fixed tables and exports the declaration; the host applies it"); the zukhruf session ab798a6e, from the survey of `~/.claude/scratch/r2/6876-guardrail`, on the design of the rule and on where the ignores live.

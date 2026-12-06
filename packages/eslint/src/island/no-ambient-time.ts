@@ -83,6 +83,9 @@ const rule: Rule.RuleModule = {
         }
       }
       if (!isMemberOf(parent, object)) return;
+      // A write, such as Date.now = () => clock.now(), reads no time: it puts
+      // a clock in place of the member.
+      if (isAssignedTo(parent)) return;
       const member = propertyName(parent);
       // A read of the member, called or not, for example now = Date.now.
       if (name === 'Date' && member === 'now') {
@@ -165,6 +168,15 @@ function parentOf(node: AstNode): AstNode | undefined {
 
 function isMemberOf(parent: unknown, object: AstNode): parent is AstNode {
   return isType(parent, 'MemberExpression') && parent['object'] === object;
+}
+
+function isAssignedTo(member: AstNode): boolean {
+  const use = parentOf(member);
+  return (
+    isType(use, 'AssignmentExpression') &&
+    use['operator'] === '=' &&
+    use['left'] === member
+  );
 }
 
 function propertyName(member: AstNode): string | undefined {

@@ -10,7 +10,6 @@ import type { PipedProcess } from './started-process.ts';
  * one answer for each request, or many lines until one says the work is done.
  */
 export class Coprocess implements AsyncDisposable {
-  // eslint-disable-next-line zukhruf/no-promise-field -- #6247: the rule reads the `ended` of the interface as a promise kept in a field
   readonly process: PipedProcess;
   readonly #lines: AsyncIterator<string>;
   readonly #ended = new Latch<ProcessEndedError>();

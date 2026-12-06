@@ -5,7 +5,7 @@ export interface VanishOptions {
 }
 
 /**
- * Drops each chunk, the end and the error of its input: the other side never
+ * Drops each chunk, the end and the reset of its input: the other side never
  * learns that this side ended, as a gateway for a machine that is gone. Our
  * own fault (mutex ADR 0035): a `Timeout` of 0 still forwards the end.
  */
@@ -16,15 +16,20 @@ export class Vanish implements Toxic {
     this.stream = stream;
   }
 
-  // eslint-disable-next-line require-yield -- each chunk drops
-  async *pipe(
-    chunks: AsyncIterable<Buffer>,
-    { signal }: Link,
-  ): AsyncGenerator<Buffer> {
+  async pipe(chunks: AsyncIterable<Buffer>, { signal }: Link): Promise<void> {
     try {
       for await (const _chunk of chunks);
-      // eslint-disable-next-line zukhruf/no-silent-catch -- the fault: no error of the side that is gone reaches the other side
-    } catch {}
+    } catch (error) {
+      if (!isReset(error)) throw error;
+    }
     if (!signal.aborted) await new Promise<never>(() => {});
   }
+}
+
+/**
+ * A reset of the side that is gone, the one error that its socket gives when
+ * it vanishes (`destroy()` gives an end): it stays here, as the fault.
+ */
+function isReset(error: unknown): boolean {
+  return Error.isError(error) && Reflect.get(error, 'code') === 'ECONNRESET';
 }

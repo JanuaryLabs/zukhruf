@@ -24,7 +24,6 @@ export class Tables {
       () => {
         const installed = Tables.#installed(database);
         if (installed?.isAfter(Release.current)) return;
-        // eslint-disable-next-line island/no-runtime-ddl -- install is the host's entry point, and the constructor only checks (notify ADR 0014)
         notifySchema.apply(database, { rows });
         database
           .prepare(

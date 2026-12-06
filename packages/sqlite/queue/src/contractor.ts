@@ -34,7 +34,6 @@ export class Contractor {
         () => {
           const installed = Contractor.#installed(database);
           if (installed?.isAfter(Release.current)) return;
-          // eslint-disable-next-line island/no-runtime-ddl -- install is the host's entry point, and start() only checks (queue ADR 0010)
           queueSchema.apply(database, { rows });
           database
             .prepare(

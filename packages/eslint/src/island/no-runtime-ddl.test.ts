@@ -304,7 +304,7 @@ test('the apply of a declaration of schema-drift or sqlite-drift is reported in 
         errors: [{ messageId: 'apply' }],
       },
       {
-        code: `import { PostgresDeclaration } from '@zukhruf/schema-drift'; const make = (): PostgresDeclaration | undefined => undefined; export async function install(session: unknown) { await make()?.apply(session, { rows: 'keep' }); }`,
+        code: `import { PostgresDeclaration } from '@zukhruf/schema-drift'; const make = (): PostgresDeclaration | undefined => undefined; export async function prepare(session: unknown) { await make()?.apply(session, { rows: 'keep' }); }`,
         filename: island,
         errors: [{ messageId: 'apply' }],
       },
@@ -314,5 +314,38 @@ test('the apply of a declaration of schema-drift or sqlite-drift is reported in 
         errors: [{ messageId: 'apply' }],
       },
     ],
+  });
+});
+
+test('the apply inside an install that the module exports is the host entry point and passes; an apply in any other function is reported', async () => {
+  await using fixture = await workspace();
+  const island = fixture.path('packages/island/src/case.ts');
+  const make = `import { SqliteDeclaration } from '@zukhruf/schema-drift'; const d = new SqliteDeclaration([]); declare function transaction(database: unknown, run: () => void): void;`;
+  const apply = `d.apply(database, { rows: 'keep' });`;
+
+  typedRuleTester(fixture.root).run('no-runtime-ddl', rule, {
+    valid: [
+      // PostgresStore.install of @zukhruf/mutex.
+      `${make} export class Store { static async install(database: unknown) { ${apply} } }`,
+      // Contractor.install of @zukhruf/sqlite-queue, in a callback of its transaction.
+      `${make} export class Contractor { static install(database: unknown): void { transaction(database, () => { ${apply} }); } }`,
+      `${make} export function install(database: unknown) { ${apply} }`,
+      `${make} class Tables { static install(database: unknown) { ${apply} } } export { Tables };`,
+      // SqliteJobQueue.install hands over to the install of its tables.
+      `${make} export class Tables { static install(database: unknown) { ${apply} } } export class Queue { static install(database: unknown) { Tables.install(database); } }`,
+    ].map((code) => ({ code, filename: island })),
+    invalid: [
+      `${make} export class Store { static open(database: unknown) { ${apply} } }`,
+      `${make} export class Store { install(database: unknown) { ${apply} } }`,
+      `${make} export class Store { private static install(database: unknown) { ${apply} } }`,
+      `${make} export class Store { static #install(database: unknown) { ${apply} } }`,
+      `${make} class Store { static install(database: unknown) { ${apply} } }`,
+      `${make} function install(database: unknown) { ${apply} }`,
+      `${make} export const install = (database: unknown) => { ${apply} };`,
+    ].map((code) => ({
+      code,
+      filename: island,
+      errors: [{ messageId: 'apply' }],
+    })),
   });
 });

@@ -82,6 +82,16 @@ test('no-promise-field', async () => {
         code: `type Tree = Map<string, Tree>; class A { #tree?: Tree; }`,
       },
       {
+        // An interface with a method is the contract of an object, as a
+        // class is, so the promise it names is not data the field keeps.
+        filename,
+        code: `interface Writer { closed: Promise<void>; write(chunk: string): Promise<void>; } class A { #writer?: Writer; }`,
+      },
+      {
+        filename,
+        code: `type Started = { readonly ended: Promise<number>; stop(): Promise<number> }; interface Piped { lines(): AsyncIterable<string> } class A { readonly process: Started & Piped; }`,
+      },
+      {
         // The shape of Zod's z.infer of z.function(): the alias's arguments
         // carry the promise, but the type is a function.
         filename,
@@ -227,11 +237,6 @@ test('no-promise-field', async () => {
       {
         filename,
         code: `interface Lookup { answer?: Promise<boolean> } class A { #lookup?: Lookup; }`,
-        errors: reported,
-      },
-      {
-        filename,
-        code: `interface Writer { closed: Promise<void>; write(chunk: string): Promise<void>; } class A { #writer?: Writer; }`,
         errors: reported,
       },
       {
