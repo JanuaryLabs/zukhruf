@@ -94,6 +94,7 @@ test('lint hashes the peers and dependencies of an installed @zukhruf/eslint and
     'npm:@zukhruf/eslint',
     'npm:eslint',
     'npm:globals',
+    'npm:nx',
     'npm:typescript-eslint',
   ]);
 });
@@ -227,6 +228,7 @@ test('a workspace package @zukhruf/eslint gives its src files and the names of i
   assert.deepEqual(external.sort(), [
     'npm:eslint',
     'npm:globals',
+    'npm:nx',
     'npm:typescript-eslint',
   ]);
 });
@@ -294,6 +296,7 @@ test('targetDefaults with "..." adds a lint package to the inputs of both plugin
     'npm:eslint',
     'npm:eslint-plugin-no-barrel-files',
     'npm:globals',
+    'npm:nx',
     'npm:typescript-eslint',
   ]);
 });
