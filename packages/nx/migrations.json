@@ -41,7 +41,7 @@
       "implementation": "./dist/migrations/update-0-8-66/rename-eslint-react-config.js"
     },
     "move-peers-in-project-manifests": {
-      "version": "0.8.70",
+      "version": "0.8.378",
       "description": "A package that packageJsonUpdates moves in the root package.json moves in each project's package.json that declares it too, in the section that declares it, never down and never into a project that does not declare it, so the root and the apps install one copy, one React; each move is logged (#5296).",
       "implementation": "./dist/migrations/update-0-8-70/move-peers-in-project-manifests.js"
     },
@@ -87,6 +87,39 @@
     }
   },
   "packageJsonUpdates": {
+    "0.8.378": {
+      "version": "0.8.378",
+      "packages": {
+        "@eslint-react/eslint-plugin": {
+          "version": "5.30.8",
+          "alwaysAddToPackageJson": false
+        },
+        "eslint": {
+          "version": "10.16.0",
+          "alwaysAddToPackageJson": false
+        },
+        "eslint-plugin-import-x": {
+          "version": "4.19.0",
+          "alwaysAddToPackageJson": false
+        },
+        "eslint-plugin-jsx-a11y-x": {
+          "version": "0.2.1",
+          "alwaysAddToPackageJson": false
+        },
+        "eslint-plugin-react-you-might-not-need-an-effect": {
+          "version": "1.4.0",
+          "alwaysAddToPackageJson": false
+        },
+        "jsonc-eslint-parser": {
+          "version": "3.3.2",
+          "alwaysAddToPackageJson": false
+        },
+        "typescript-eslint": {
+          "version": "8.74.0",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    },
     "0.8.60": {
       "version": "0.8.60",
       "packages": {

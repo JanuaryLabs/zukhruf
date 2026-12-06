@@ -28,15 +28,15 @@ export const rootToolVersions: Record<string, string> = {
   '@eslint/js': '10.0.1',
   '@trivago/prettier-plugin-sort-imports': '6.0.2',
   '@typescript/native': 'npm:typescript@7.0.2',
-  eslint: '10.15.0',
+  eslint: '10.16.0',
   'eslint-plugin-functional': '10.0.1',
-  'eslint-plugin-import-x': '4.18.1',
+  'eslint-plugin-import-x': '4.19.0',
   // @zukhruf/eslint peers on ^80.0.0.
   'eslint-plugin-unicorn': '80.0.0',
-  'jsonc-eslint-parser': '3.3.0',
+  'jsonc-eslint-parser': '3.3.2',
   prettier: '3.10.1',
   typescript: 'npm:@typescript/typescript6@6.0.2',
-  'typescript-eslint': '8.73.0',
+  'typescript-eslint': '8.74.0',
 };
 
 /**
@@ -62,7 +62,7 @@ export const appPackageVersions = {
   'fast-content-type-parse': '3.0.0',
   // react-app and ui-package: React, Vite, Tailwind and the React lint plugins
   // that @zukhruf/eslint/react loads.
-  '@eslint-react/eslint-plugin': '5.30.6',
+  '@eslint-react/eslint-plugin': '5.30.8',
   '@juristr/nx-tailwind-sync': '0.0.9',
   '@rolldown/plugin-babel': '0.3.1',
   '@tailwindcss/vite': '4.3.5',
@@ -70,9 +70,9 @@ export const appPackageVersions = {
   '@types/react-dom': '19.3.0',
   '@vitejs/plugin-react': '6.3.0',
   'babel-plugin-react-compiler': '1.0.0',
-  'eslint-plugin-jsx-a11y-x': '0.2.0',
+  'eslint-plugin-jsx-a11y-x': '0.2.1',
   'eslint-plugin-react-hooks': '7.1.1',
-  'eslint-plugin-react-you-might-not-need-an-effect': '1.3.1',
+  'eslint-plugin-react-you-might-not-need-an-effect': '1.4.0',
   'prettier-plugin-tailwindcss': '0.8.1',
   react: '19.3.1',
   'react-dom': '19.3.1',
