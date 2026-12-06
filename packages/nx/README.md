@@ -107,7 +107,7 @@ No generator writes a mobile app yet. This is the Nx 24 shape of 2026-10-29:
 - With no green CI run yet, `nrwl/nx-set-shas` falls back to `HEAD~1`, and `affected` sees only the last commit. zukhruf's `affected-range` action then takes the empty tree as the base, so every project is affected.
 - On a Mac, Microsoft Defender has killed the `commit-msg` and `pre-push` hooks. A `pre-push` that dies with SIGKILL is that, not the build.
 - The macOS firewall in stealth mode drops LAN connections to `node`, even from the same Mac, so Expo's LAN URL times out in Expo Go. On the simulator, start with `-- --ios --localhost`.
-- The Claude Code TypeScript LSP finds no `tsserver.js` under the TypeScript 6 alias, so it shows no diagnostics. Use `nx run <project>:typecheck`.
+- The TypeScript 6 alias ships no `tsserver.js`. The Claude Code TypeScript LSP then shows diagnostics only where its `typescript-language-server` brings a fallback tsserver (nixpkgs' wrapper brings TypeScript 5.9.3; Homebrew's brings none). Either way, `nx run <project>:typecheck` is the type check.
 - zsh does not split an unquoted variable into words: `kill $pids` with `pids="1 2 3"` passes one argument.
 
 ## format
