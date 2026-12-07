@@ -37,6 +37,9 @@ bower_components
 # Compiled binary addons (https://nodejs.org/api/addons.html)
 build/Release
 
+# zig's local cache: sqlite-open's native target runs zig cc (zig init ignores it too)
+.zig-cache/
+
 # Dependency directories
 node_modules/
 jspm_packages/
