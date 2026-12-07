@@ -4,10 +4,14 @@
 // `home` as HOME.
 //
 //   node config-owner.ts <ssh config file> <destination> <home>
+import { parseArgs } from 'node:util';
+
 import { OpenSshConfig } from '../config.ts';
 import { PATH } from './path.ts';
 
-const [file, destination, home] = process.argv.slice(2);
+const {
+  positionals: [file, destination, home],
+} = parseArgs({ args: process.argv.slice(2), allowPositionals: true });
 if (file === undefined || destination === undefined || home === undefined) {
   throw new Error(
     'usage: config-owner.ts <ssh config file> <destination> <home>',

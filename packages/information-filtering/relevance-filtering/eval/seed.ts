@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 
 import { Collection } from '@zukhruf/embeddings';
 import { open } from '@zukhruf/sqlite-open';
@@ -13,7 +14,9 @@ import { CACHE_FOLDER, type Text, collectionOf, frozenModel } from './cache.ts';
 // event-detection eval, which embedded deepmind-outlets with the same model
 // and the same vector text.
 // Usage: node eval/seed.ts <relevance-profiles folder>
-const [research] = process.argv.slice(2);
+const {
+  positionals: [research],
+} = parseArgs({ args: process.argv.slice(2), allowPositionals: true });
 if (research === undefined)
   throw new Error('Usage: node eval/seed.ts <relevance-profiles folder>');
 const biology = join(research, '..', 'relevance-biology');

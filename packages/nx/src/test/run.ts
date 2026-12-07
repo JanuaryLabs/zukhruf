@@ -43,21 +43,30 @@ const concurrentTests = pathToFileURL(
 
 const selectionMarker = '--selection=';
 const stateMarker = '--failed-first=';
-const words = process.argv.slice(2);
-const forwarded = words.filter(
-  (word) => !word.startsWith(selectionMarker) && !word.startsWith(stateMarker),
-);
-const selection = words
-  .filter((word) => word.startsWith(selectionMarker))
-  .map((word) => word.slice(selectionMarker.length));
-const state = words
-  .findLast((word) => word.startsWith(stateMarker))
-  ?.slice(stateMarker.length);
 const namesTestFile = (word: string) =>
   !word.startsWith('-') && testFile.test(word);
-const named = forwarded.filter(namesTestFile);
-const others = forwarded.filter((word) => !namesTestFile(word));
-const files = named.length > 0 ? named : selection;
+
+// The words are Node's own flags with the runner's two markers among them,
+// which parseArgs cannot read without a definition of each flag of Node.
+function runOf(words: readonly string[]) {
+  const forwarded = words.filter(
+    (word) =>
+      !word.startsWith(selectionMarker) && !word.startsWith(stateMarker),
+  );
+  const selection = words
+    .filter((word) => word.startsWith(selectionMarker))
+    .map((word) => word.slice(selectionMarker.length));
+  const named = forwarded.filter(namesTestFile);
+  return {
+    state: words
+      .findLast((word) => word.startsWith(stateMarker))
+      ?.slice(stateMarker.length),
+    others: forwarded.filter((word) => !namesTestFile(word)),
+    files: named.length > 0 ? named : selection,
+  };
+}
+
+const { state, others, files } = runOf(process.argv.slice(2));
 
 // One entry of Node's rerun state: a test or a suite that passed, keyed by
 // its file, line and column (doc/api/test.md, "Rerunning failed tests").

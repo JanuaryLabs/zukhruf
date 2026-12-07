@@ -5,10 +5,13 @@
 //   node owner.ts <sshd port> <user key path> <dial address> <command>
 import { readFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
+import { parseArgs } from 'node:util';
 
 import { Client, PrivateKey } from '../index.ts';
 
-const [port, userKey, address, command] = process.argv.slice(2);
+const {
+  positionals: [port, userKey, address, command],
+} = parseArgs({ args: process.argv.slice(2), allowPositionals: true });
 if (
   port === undefined ||
   userKey === undefined ||

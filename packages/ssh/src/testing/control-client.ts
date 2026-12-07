@@ -8,9 +8,13 @@
 //     open channel until it is killed.
 //   node control-client.ts output <socket path> <command>
 //     prints the output of the command, and has nothing left to do.
+import { parseArgs } from 'node:util';
+
 import { ControlClient } from '../control.ts';
 
-const [mode, path, argument] = process.argv.slice(2);
+const {
+  positionals: [mode, path, argument],
+} = parseArgs({ args: process.argv.slice(2), allowPositionals: true });
 if (path === undefined || argument === undefined) {
   throw new Error(
     'usage: control-client.ts dial|session|output <socket path> <address|command>',

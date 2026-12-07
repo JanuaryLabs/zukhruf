@@ -6,10 +6,13 @@
 // do not count.
 import { stat } from 'node:fs/promises';
 import { basename } from 'node:path';
+import { parseArgs } from 'node:util';
 
 import { Command, ExitError } from '@zukhruf/process';
 
-const [projectRoot = '.'] = process.argv.slice(2);
+const {
+  positionals: [projectRoot = '.'],
+} = parseArgs({ args: process.argv.slice(2), allowPositionals: true });
 
 async function modified(path: string) {
   try {

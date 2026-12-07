@@ -1,4 +1,5 @@
 import { text } from 'node:stream/consumers';
+import { parseArgs } from 'node:util';
 
 import { withoutRepoVariables } from '../repo-variables.ts';
 
@@ -10,7 +11,10 @@ import { withoutRepoVariables } from '../repo-variables.ts';
 // read and write the index of the commit. A step never gets an environment.
 export class Host {
   readonly root = process.cwd();
-  readonly arguments = process.argv.slice(2);
+  readonly arguments = parseArgs({
+    args: process.argv.slice(2),
+    allowPositionals: true,
+  }).positionals;
   readonly hookEnvironment: NodeJS.ProcessEnv = { ...process.env };
 
   // The environment of each tool: the hook environment without each variable
