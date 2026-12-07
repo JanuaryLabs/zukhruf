@@ -41,7 +41,7 @@
       "implementation": "./dist/migrations/update-0-8-66/rename-eslint-react-config.js"
     },
     "move-peers-in-project-manifests": {
-      "version": "0.8.378",
+      "version": "0.8.381",
       "description": "A package that packageJsonUpdates moves in the root package.json moves in each project's package.json that declares it too, in the section that declares it, never down and never into a project that does not declare it, so the root and the apps install one copy, one React; each move is logged (#5296).",
       "implementation": "./dist/migrations/update-0-8-70/move-peers-in-project-manifests.js"
     },
@@ -84,9 +84,23 @@
       "version": "0.8.375",
       "description": "Every project gets the same test target, a plain node --test with no global setup and no --test-force-exit, because each test process of @zukhruf/testing is a run of its own that exits by itself and whose reaper removes what it left (#7229): the tag test:docker goes from each project.json and each package.json nx.tags, and a src/testing/docker-global-setup.ts that only re-exports the setup of @zukhruf/testing, which no longer exports ./docker-global-setup, is deleted; a setup that does more, or that a target names, and a project.json that is not JSON stay and are logged.",
       "implementation": "./dist/migrations/update-0-8-375/remove-docker-global-setup.js"
+    },
+    "use-eslint-tailwind-export": {
+      "version": "0.8.381",
+      "description": "An eslint.config reads the Tailwind config of @zukhruf/eslint from its own export: zukhruf.configs['tailwind'] and zukhruf.configs.tailwind, whatever the default import is called, and 'zukhruf/tailwind' in an extends array become the default import of @zukhruf/eslint/tailwind, which the file gets; a default import of @zukhruf/eslint that nothing reads then goes; each package.json that declares @zukhruf/eslint gets eslint-plugin-better-tailwindcss, the export's peer, in devDependencies; a CommonJS config is logged for a hand edit, and each change is logged (#6226).",
+      "implementation": "./dist/migrations/update-0-8-381/use-eslint-tailwind-export.js"
     }
   },
   "packageJsonUpdates": {
+    "0.8.381": {
+      "version": "0.8.381",
+      "packages": {
+        "eslint-plugin-better-tailwindcss": {
+          "version": "4.11.0",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    },
     "0.8.378": {
       "version": "0.8.378",
       "packages": {

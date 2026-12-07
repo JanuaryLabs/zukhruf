@@ -11,7 +11,7 @@ One thing the package enforces, such as "no enums". Each check is its own rule, 
 _Avoid_: Restriction, selector entry
 
 **Concept**:
-One concern the package lints, such as React Router links or Tailwind classes. A concept has rules and one config that turns them on.
+One concern the package lints, such as React Router links or Hono routes. A concept has rules and one config that turns them on.
 _Avoid_: Category, preset
 
 **Config**:

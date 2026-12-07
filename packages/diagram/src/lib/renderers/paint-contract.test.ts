@@ -138,10 +138,11 @@ function firstRun(runs: TextRun[] | undefined, what: string): TextRun {
 
 /**
  * The html output places an element with a class that reads a custom property
- * it sets on the same element: left-(--dgm-x) with --dgm-x:12px.
+ * it sets on the same element: inset-s-(--dgm-x) with --dgm-x:12px, the left
+ * edge inside the layer's dir="ltr".
  */
 const PLACEMENT = {
-  left: ['left-(--dgm-x)', '--dgm-x'],
+  left: ['inset-s-(--dgm-x)', '--dgm-x'],
   top: ['top-(--dgm-y)', '--dgm-y'],
   width: ['w-(--dgm-w)', '--dgm-w'],
   height: ['h-(--dgm-h)', '--dgm-h'],
@@ -162,7 +163,9 @@ function px(tag: string, property: keyof typeof PLACEMENT): number {
 }
 
 function htmlRunPosition(markup: string, text: string) {
-  const span = markup.match(new RegExp(`(<span [^>]*>)${text}</span>`));
+  const span = markup.match(
+    new RegExp(`(<span [^>]*>)<span dir="auto">${text}</span></span>`),
+  );
   assert.ok(span?.[1], `the html output should draw "${text}"`);
   return { x: px(span[1], 'left'), y: px(span[1], 'top') };
 }

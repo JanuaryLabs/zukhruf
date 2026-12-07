@@ -111,7 +111,7 @@ export default async function reactAppGenerator(
   );
   tree.write(
     `${projectRoot}/eslint.config.mjs`,
-    reactEslintConfig(rootOffset, ['react-router', 'tailwind']),
+    reactEslintConfig(rootOffset, ['react-router']),
   );
   // tsc --build writes to out-tsc, so its output stays out of Vite's dist.
   updateJson(tree, `${projectRoot}/tsconfig.app.json`, (config: Tsconfig) => {

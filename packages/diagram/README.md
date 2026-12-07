@@ -218,6 +218,8 @@ A label has one of two shapes:
 </HtmlGraphDiagram>
 ```
 
+The layout's x axis runs left to right in every language, so `HtmlGraphDiagram` places its nodes in a layer with `dir="ltr"`. A label still takes its own direction (`dir="auto"`), so an Arabic label reads right to left. React content takes its own direction the same way (`dir="auto"`): its first strong letter sets it, so Arabic content reads right to left.
+
 ## Draw a timeline with lanes and signals
 
 | Primitive        | What it is                                       | Required props | Optional props                                                                         |

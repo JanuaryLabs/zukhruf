@@ -138,7 +138,7 @@ export function Playground() {
         </header>
 
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <div className="mr-auto flex flex-wrap gap-2">
+          <div className="me-auto flex flex-wrap gap-2">
             {EXAMPLE_KEYS.map((key) => (
               <Button
                 key={key}

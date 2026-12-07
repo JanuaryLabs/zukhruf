@@ -1,7 +1,7 @@
 import type { ESLint, Linter, Rule } from 'eslint';
 
 /**
- * One concern the package lints (React Router links, Tailwind classes, …): its
+ * One concern the package lints (React Router links, Hono routes, …): its
  * rules and the config that turns them on. A consumer picks concerns by config
  * name (`extends: ['zukhruf/react-router']`).
  */

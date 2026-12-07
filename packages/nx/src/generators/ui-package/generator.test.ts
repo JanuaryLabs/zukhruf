@@ -46,7 +46,13 @@ test('a buildable React package with a development export of its source', async 
   const eslintConfig =
     tree.read('packages/ui/eslint.config.mjs', 'utf-8') ?? '';
   assert.match(eslintConfig, /^import react from '@zukhruf\/eslint\/react';$/m);
-  assert.match(eslintConfig, /\.\.\.zukhruf\.configs\['tailwind'\]/);
+  assert.match(
+    eslintConfig,
+    /^import tailwind from '@zukhruf\/eslint\/tailwind';$/m,
+  );
+  assert.match(eslintConfig, /\.\.\.tailwind\]/);
+  assert.doesNotMatch(eslintConfig, /configs\['tailwind'\]/);
+  assert.doesNotMatch(eslintConfig, /entryPoint/);
   assert.equal(
     tree.read('packages/ui/src/index.ts', 'utf-8'),
     "export { PackageName, packageName } from './package-name.tsx';\n",
@@ -87,10 +93,16 @@ test('a buildable React package with a development export of its source', async 
   ]) {
     assert.ok(!rootPackageNames(tree).includes(residue), residue);
   }
-  assert.equal(
-    readJson(tree, 'package.json').devDependencies['eslint-plugin-react-hooks'],
-    appPackageVersions['eslint-plugin-react-hooks'],
-  );
+  for (const name of [
+    'eslint-plugin-react-hooks',
+    'eslint-plugin-better-tailwindcss',
+  ] as const) {
+    assert.equal(
+      readJson(tree, 'package.json').devDependencies[name],
+      appPackageVersions[name],
+      name,
+    );
+  }
   assert.equal(readJson(tree, 'package.json').allowScripts.fsevents, false);
 });
 

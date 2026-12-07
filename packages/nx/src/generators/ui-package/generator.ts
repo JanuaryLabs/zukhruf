@@ -116,7 +116,7 @@ export default async function uiPackageGenerator(
   );
   tree.write(
     `${projectRoot}/eslint.config.mjs`,
-    reactEslintConfig(rootOffset, ['tailwind']),
+    reactEslintConfig(rootOffset, []),
   );
   writeJson(tree, `${projectRoot}/tsconfig.json`, rootTsconfig(rootOffset));
   writeJson(

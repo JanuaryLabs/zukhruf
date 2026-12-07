@@ -105,11 +105,18 @@ test('the project config loads the React, React Router and Tailwind lint configs
   assert.match(eslintConfig, /^import react from '@zukhruf\/eslint\/react';$/m);
   assert.match(eslintConfig, /from '\.\.\/\.\.\/\.\.\/eslint\.config\.mjs'/);
   assert.match(eslintConfig, /\.\.\.zukhruf\.configs\['react-router'\]/);
-  assert.match(eslintConfig, /\.\.\.zukhruf\.configs\['tailwind'\]/);
+  assert.match(
+    eslintConfig,
+    /^import tailwind from '@zukhruf\/eslint\/tailwind';$/m,
+  );
+  assert.match(eslintConfig, /^ {2}\.\.\.tailwind,$/m);
+  assert.doesNotMatch(eslintConfig, /configs\['tailwind'\]/);
+  assert.doesNotMatch(eslintConfig, /entryPoint/);
   assert.doesNotMatch(eslintConfig, /flat\/react/);
   const rootPackageJson = readJson(tree, 'package.json');
   for (const plugin of [
     '@eslint-react/eslint-plugin',
+    'eslint-plugin-better-tailwindcss',
     'eslint-plugin-jsx-a11y-x',
     'eslint-plugin-react-hooks',
     'eslint-plugin-react-you-might-not-need-an-effect',

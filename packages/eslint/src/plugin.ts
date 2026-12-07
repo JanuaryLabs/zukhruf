@@ -13,7 +13,7 @@ import { packagedApp } from './packaged-app/config.ts';
 import { pulumi } from './pulumi/config.ts';
 import { reactRouter } from './react-router/config.ts';
 import { shadcn } from './react/config.ts';
-import { tailwind } from './tailwind/config.ts';
+import { tailwindRules } from './tailwind/rules.ts';
 import { tests } from './test-files/config.ts';
 import { tsconfig } from './tsconfig/config.ts';
 
@@ -27,7 +27,6 @@ const concepts: Concept[] = [
   reactRouter,
   hono,
   betterAuth,
-  tailwind,
   pulumi,
   nxProjectJson,
   tsconfig,
@@ -42,9 +41,12 @@ const plugin = {
     version: manifest.version,
     namespace: 'zukhruf',
   },
-  rules: Object.fromEntries(
-    concepts.flatMap((concept) => Object.entries(concept.rules)),
-  ),
+  rules: {
+    ...Object.fromEntries(
+      concepts.flatMap((concept) => Object.entries(concept.rules)),
+    ),
+    ...tailwindRules,
+  },
   configs,
 } satisfies ESLint.Plugin;
 

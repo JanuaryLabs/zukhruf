@@ -126,7 +126,10 @@ function GraphHTML({
       data-diagram-style-preset={stylePreset}
       data-diagram-viewport-zoom={formatZoom(zoom)}
     >
+      {/* The layout's x axis runs left to right in every language, so the
+          layer that places nodes at its coordinates does too. */}
       <div
+        dir="ltr"
         className="dgm-zoom relative mx-auto h-(--dgm-h) w-(--dgm-w)"
         style={{
           '--dgm-w': px(viewBox.w),
@@ -187,7 +190,7 @@ function GraphHTML({
           )}
         </svg>
         <div
-          className="absolute top-(--dgm-y) left-(--dgm-x)"
+          className="absolute top-(--dgm-y) inset-s-(--dgm-x)"
           style={{ '--dgm-x': px(-viewBox.x), '--dgm-y': px(-viewBox.y) }}
         >
           {boxNodes.map(({ layout: nodeLayout, segment }) => (
@@ -354,7 +357,7 @@ function NodeBox({
 
   return (
     <motion.div
-      className="absolute top-0 left-0 translate-y-(--dgm-reveal-y) text-(--dgm-fill) opacity-(--dgm-reveal-opacity)"
+      className="absolute top-0 inset-s-0 translate-y-(--dgm-reveal-y) text-(--dgm-fill) opacity-(--dgm-reveal-opacity)"
       style={{
         '--dgm-fill': fill,
         '--dgm-reveal-opacity': opacity,
@@ -365,7 +368,7 @@ function NodeBox({
         data-diagram-node={node.id}
         data-diagram-node-tone={node.tone}
         className={cn(
-          'absolute top-(--dgm-y) left-(--dgm-x) box-border h-(--dgm-h) w-(--dgm-w) rounded-(--dgm-radius)',
+          'absolute top-(--dgm-y) inset-s-(--dgm-x) box-border h-(--dgm-h) w-(--dgm-w) rounded-(--dgm-radius)',
           framed && 'bg-(--dgm-frame-fill) shadow-(--dgm-frame-shadow)',
           texture.image && 'bg-(image:--dgm-texture)',
           texture.size && 'bg-(length:--dgm-texture-size)',
@@ -388,7 +391,7 @@ function NodeBox({
         <svg
           width={icon.size}
           height={icon.size}
-          className="absolute top-(--dgm-y) left-(--dgm-x)"
+          className="absolute top-(--dgm-y) inset-s-(--dgm-x)"
           style={{ '--dgm-x': px(icon.x), '--dgm-y': px(icon.y) }}
           aria-hidden
         >
@@ -414,7 +417,7 @@ function NodeBox({
       {items.map(({ run, bullet }, i) => (
         <div key={i} data-diagram-node-item={`${node.id}:${i}`}>
           <span
-            className="absolute top-(--dgm-y) left-(--dgm-x) size-dgm-bullet -translate-1/2 rounded-full bg-current"
+            className="absolute top-(--dgm-y) inset-s-(--dgm-x) size-dgm-bullet -translate-1/2 rounded-full bg-current"
             style={{ '--dgm-x': px(bullet.x), '--dgm-y': px(bullet.y) }}
           />
           <RunText run={run} />
@@ -423,7 +426,7 @@ function NodeBox({
       {node.content && contentBox && (
         <div
           data-diagram-node-content={node.id}
-          className="absolute top-(--dgm-y) left-(--dgm-x) h-(--dgm-h) w-(--dgm-w)"
+          className="absolute top-(--dgm-y) inset-s-(--dgm-x) h-(--dgm-h) w-(--dgm-w)"
           style={{
             '--dgm-x': px(contentBox.x),
             '--dgm-y': px(contentBox.y),
@@ -431,7 +434,11 @@ function NodeBox({
             '--dgm-h': px(contentBox.h),
           }}
         >
-          {node.content.element}
+          {/* As a run's text: the box keeps its place on the layer's axis, its
+              content takes its own direction. */}
+          <div dir="auto" className="size-full">
+            {node.content.element}
+          </div>
         </div>
       )}
     </motion.div>
@@ -454,7 +461,7 @@ function RunText({ run, color }: { run: TextRun; color?: string }) {
   return (
     <span
       className={cn(
-        'absolute top-(--dgm-y) left-(--dgm-x) text-(length:--dgm-font-size) leading-(--dgm-line-height) whitespace-pre',
+        'absolute top-(--dgm-y) inset-s-(--dgm-x) text-(length:--dgm-font-size) leading-(--dgm-line-height) whitespace-pre',
         FONT_FACE_CLASS[run.font.face],
         FONT_WEIGHT_CLASS[run.font.weight],
         color && 'text-(--dgm-run-color)',
@@ -467,7 +474,9 @@ function RunText({ run, color }: { run: TextRun; color?: string }) {
         '--dgm-run-color': color,
       }}
     >
-      {run.text}
+      {/* The run keeps its place on the layer's axis; its text takes its own
+          direction, so an Arabic label reads right to left. */}
+      <span dir="auto">{run.text}</span>
     </span>
   );
 }

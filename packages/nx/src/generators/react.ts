@@ -3,7 +3,8 @@ import { nxVersion, appPackageVersions as versions } from './versions.ts';
 /**
  * The root packages of a React project, for react-app and ui-package. The 4
  * React lint plugins are the optional peers of @zukhruf/eslint that
- * `@zukhruf/eslint/react` loads, and each project config loads that. Vite 8 is
+ * `@zukhruf/eslint/react` loads, and better-tailwindcss is the one that
+ * `@zukhruf/eslint/tailwind` loads; each project config loads both. Vite 8 is
  * the peer of @rolldown/plugin-babel and @vitejs/plugin-react.
  */
 export const reactRootPackages: Record<string, string> = {
@@ -14,6 +15,8 @@ export const reactRootPackages: Record<string, string> = {
   '@types/react-dom': versions['@types/react-dom'],
   '@vitejs/plugin-react': versions['@vitejs/plugin-react'],
   'babel-plugin-react-compiler': versions['babel-plugin-react-compiler'],
+  'eslint-plugin-better-tailwindcss':
+    versions['eslint-plugin-better-tailwindcss'],
   'eslint-plugin-jsx-a11y-x': versions['eslint-plugin-jsx-a11y-x'],
   'eslint-plugin-react-hooks': versions['eslint-plugin-react-hooks'],
   'eslint-plugin-react-you-might-not-need-an-effect':
@@ -50,7 +53,11 @@ export const tailwindSyncOverrides = {
   '@juristr/nx-tailwind-sync': { '@nx/devkit': nxVersion },
 };
 
-/** The ESLint config of a React project: `@zukhruf/eslint/react`, the root config and `extra`. */
+/**
+ * The ESLint config of a React project: `@zukhruf/eslint/react`, the root
+ * config, the `zukhruf/<name>` configs of `extra` and `@zukhruf/eslint/tailwind`,
+ * which reads Tailwind's own theme.
+ */
 export function reactEslintConfig(
   rootOffset: string,
   extra: readonly string[],
@@ -61,12 +68,14 @@ export function reactEslintConfig(
     .map((name) => `  ...zukhruf.configs['${name}'],\n`)
     .join('');
   return `${zukhrufImport}import react from '@zukhruf/eslint/react';
+import tailwind from '@zukhruf/eslint/tailwind';
 
 import baseConfig from '${rootOffset}eslint.config.mjs';
 
 export default [
   ...react,
   ...baseConfig,
-${configs}];
+${configs}  ...tailwind,
+];
 `;
 }

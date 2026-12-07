@@ -11,6 +11,7 @@ import island, {
   moduleBoundaries,
 } from './packages/eslint/src/nx.ts';
 import shadcnStrict from './packages/eslint/src/shadcn-strict.ts';
+import tailwind from './packages/eslint/src/tailwind.ts';
 
 // The workspace lints with @zukhruf/eslint's source, which Node runs with its
 // types stripped: Nx loads this file to build the project graph before
@@ -85,7 +86,7 @@ export default defineConfig(
       'apps/diagram-playground/**',
     ],
     plugins: { zukhruf },
-    extends: ['zukhruf/shadcn', 'zukhruf/tailwind'],
+    extends: ['zukhruf/shadcn', tailwind],
   },
   // The kit's hosts use it as installed (packages/eslint/docs/adr/0011). The
   // kit's own source styles its parts, so it stays out.

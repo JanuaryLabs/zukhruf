@@ -197,4 +197,15 @@ describe('exports', () => {
     assert.ok(names.length > 0, '@zukhruf/eslint loaded no modules');
     assert.equal(names.includes('@shadcn/lint'), false);
   });
+
+  test('@zukhruf/eslint loads no eslint-plugin-better-tailwindcss, so a host that does not opt into tailwind does not need it', async () => {
+    // Act
+    const names = (await loadsOf('@zukhruf/eslint'))
+      .filter(({ url }) => url.startsWith('file:'))
+      .map(({ url }) => nameOf(packageFolderOf(url)));
+
+    // Assert
+    assert.ok(names.length > 0, '@zukhruf/eslint loaded no modules');
+    assert.equal(names.includes('eslint-plugin-better-tailwindcss'), false);
+  });
 });

@@ -320,7 +320,7 @@ function GraphFlowEffectsCanvas({
         {failure && (
           <p
             role="status"
-            className="absolute bottom-0 left-0 text-xs text-pretty text-dgm-dim"
+            className="absolute bottom-0 inset-s-0 text-xs text-pretty text-dgm-dim"
           >
             Flow animation is unavailable in this browser.
           </p>

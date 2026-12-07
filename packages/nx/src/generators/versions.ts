@@ -60,8 +60,9 @@ export const appPackageVersions = {
   // pair: the generated client imports it. sdk-it writes ^3.0.0 in the client
   // manifest, so the web app takes the latest 3.x, not 4.
   'fast-content-type-parse': '3.0.0',
-  // react-app and ui-package: React, Vite, Tailwind and the React lint plugins
-  // that @zukhruf/eslint/react loads.
+  // react-app and ui-package: React, Vite, Tailwind, the React lint plugins
+  // that @zukhruf/eslint/react loads and the Tailwind lint plugin that
+  // @zukhruf/eslint/tailwind loads.
   '@eslint-react/eslint-plugin': '5.30.8',
   '@juristr/nx-tailwind-sync': '0.0.9',
   '@rolldown/plugin-babel': '0.3.1',
@@ -70,6 +71,7 @@ export const appPackageVersions = {
   '@types/react-dom': '19.3.0',
   '@vitejs/plugin-react': '6.3.0',
   'babel-plugin-react-compiler': '1.0.0',
+  'eslint-plugin-better-tailwindcss': '4.11.0',
   'eslint-plugin-jsx-a11y-x': '0.2.1',
   'eslint-plugin-react-hooks': '7.1.1',
   'eslint-plugin-react-you-might-not-need-an-effect': '1.4.0',

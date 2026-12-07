@@ -19,7 +19,8 @@ function firstCapture(match: RegExpMatchArray): string {
 
 /**
  * The html output places an element with a class that reads a custom property
- * it sets on the same element: left-(--dgm-x) with --dgm-x:12px.
+ * it sets on the same element: inset-s-(--dgm-x) with --dgm-x:12px, the left
+ * edge inside the layer's dir="ltr".
  */
 function htmlNodeBox(markup: string, id: string) {
   const tag = markup.match(new RegExp(`<div data-diagram-node="${id}"[^>]*>`));
@@ -37,7 +38,7 @@ function htmlNodeBox(markup: string, id: string) {
     return Number(value[1]);
   };
   return {
-    x: px('left-(--dgm-x)', '--dgm-x'),
+    x: px('inset-s-(--dgm-x)', '--dgm-x'),
     y: px('top-(--dgm-y)', '--dgm-y'),
     w: px('w-(--dgm-w)', '--dgm-w'),
     h: px('h-(--dgm-h)', '--dgm-h'),
@@ -141,7 +142,7 @@ test('Diagram.Content renders inside its node box', () => {
   );
 
   const node = markup.match(
-    /<div data-diagram-node="db"[\s\S]*?<div data-diagram-node-content="db"[^>]*><button type="button">Open<\/button><\/div>/,
+    /<div data-diagram-node="db"[\s\S]*?<div data-diagram-node-content="db"[^>]*><div dir="auto"[^>]*><button type="button">Open<\/button><\/div><\/div>/,
   );
   assert.ok(node, 'content should render inside the db node');
   assert.doesNotMatch(
@@ -415,7 +416,7 @@ test('html output keeps natural size and applies viewport zoom', () => {
   assert.match(markup, /data-diagram-viewport-zoom="1.5"/);
   assert.match(
     markup,
-    /<div class="dgm-zoom relative mx-auto h-\(--dgm-h\) w-\(--dgm-w\)" style="--dgm-w:[\d.]+px;--dgm-h:[\d.]+px;--dgm-zoom:1.5" data-diagram-html="graph">/,
+    /<div dir="ltr" class="dgm-zoom relative mx-auto h-\(--dgm-h\) w-\(--dgm-w\)" style="--dgm-w:[\d.]+px;--dgm-h:[\d.]+px;--dgm-zoom:1.5" data-diagram-html="graph">/,
   );
   assert.match(markup, /class="dgm-text-shaping w-full overflow-x-auto"/);
 });
