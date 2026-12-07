@@ -161,8 +161,10 @@ export const base: Concept = {
           ],
           '@typescript-eslint/no-empty-interface': 'off',
         },
-        // A disable directive that suppresses nothing outlived its reason.
-        linterOptions: { reportUnusedDisableDirectives: 'error' },
+        // A directive, even with a reason, is a way around a rule: fix the code
+        // or the rule. ESLint then reports the rule again and warns that the
+        // comment has no effect.
+        linterOptions: { noInlineConfig: true },
       },
       {
         name: 'zukhruf/base/imports',

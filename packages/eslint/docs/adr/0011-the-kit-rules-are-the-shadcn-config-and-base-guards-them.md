@@ -1,5 +1,7 @@
 # The kit rules are the shadcn config, and base guards them
 
+Amended on 2026-12-07 (#3530): `zukhruf/base` turns inline config off (`linterOptions.noInlineConfig`), so ESLint ignores a disable comment on a flagged line, reports the rule again and warns that the comment has no effect. The rule of 2026-11-22 below is now a check.
+
 Amended on 2026-11-22 (#5085) for the disable: a host fixes each flagged line in code. It does not disable the rule on the line, also with a reason, and it adds no exception in its config. This is the owner's rule of 2026-11-01 (#3519, #3530): no `eslint-disable` directive, even one with a `-- reason`. See [The strict rules are opt-in](#the-strict-rules-are-opt-in).
 
 Amended on 2026-11-20 (#5017): `no-data-slot-restyle` and the rules of `@shadcn/lint` are in the opt-in export `@zukhruf/eslint/shadcn-strict`, not in the `shadcn` config. See [The strict rules are opt-in](#the-strict-rules-are-opt-in).
