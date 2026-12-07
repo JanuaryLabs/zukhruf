@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { preCommit } from '@zukhruf/git-hooks/testing';
+import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
 
+import { MigrationsTable } from './migrations-table-step.ts';
 import { PackageGroup } from './package-group-step.ts';
 import { ReadmeTable } from './readme-table-step.ts';
 
@@ -442,5 +443,153 @@ test('the check fails an index whose Nx plugin group does not name a package tha
   // Assert
   assert.equal(exitCode, 1);
   assert.match(stderr, /Add: @x\/rpc$/m);
+  assert.doesNotMatch(stderr, /readme-table:generate/);
+});
+
+// The Nx plugin's migrations and the README table that lists them, one row
+// each, as packages/nx/README.md has it.
+function nxMigrations(names: readonly string[]): string {
+  return JSON.stringify({
+    generators: Object.fromEntries(
+      names.map((name) => [
+        name,
+        { version: '0.1.0', description: name, implementation: `./${name}` },
+      ]),
+    ),
+  });
+}
+
+function nxReadme(names: readonly string[]): string {
+  return [
+    '# @x/nx',
+    '',
+    '## migrations',
+    '',
+    '| Migration | Version | Brings |',
+    '| --- | --- | --- |',
+    ...names.map((name) => `| \`${name}\` | 0.1.0 | ${name} |`),
+    '',
+    '## release',
+    '',
+    '| `release.json` | not a migration |',
+    '',
+  ].join('\n');
+}
+
+void test.each(
+  [
+    {
+      name: 'fails a commit whose migrations.json has a migration that the README table has no row for, and names it',
+      migrations: ['add-local-postgres', 'add-nx-remote-cache'],
+      rows: ['add-local-postgres'],
+      expected: {
+        kind: 'fail',
+        message:
+          /^packages\/nx\/migrations\.json has `add-nx-remote-cache`, but the packages\/nx\/README\.md migrations table has no row for it\.$/m,
+      },
+    },
+    {
+      name: 'fails a commit whose README table has a row for a migration that migrations.json does not have, and names it',
+      migrations: ['add-local-postgres'],
+      rows: ['add-local-postgres', 'add-portless-proxy-env'],
+      expected: {
+        kind: 'fail',
+        message:
+          /^The packages\/nx\/README\.md migrations table has a row for `add-portless-proxy-env`, but packages\/nx\/migrations\.json has no such migration\.$/m,
+      },
+    },
+    {
+      name: 'passes a commit whose README table has one row for each migration and no other',
+      migrations: ['add-local-postgres', 'add-nx-remote-cache'],
+      rows: ['add-nx-remote-cache', 'add-local-postgres'],
+      expected: { kind: 'pass' },
+    },
+  ] as const,
+  (row) =>
+    test(`the migrations-table step ${row.name}`, async () => {
+      // Arrange
+      await using workspace = await new TemporaryFiles().directory(
+        'readme-table-',
+        {
+          files: {
+            'packages/nx/migrations.json': nxMigrations(row.migrations),
+            'packages/nx/README.md': nxReadme(row.rows),
+          },
+        },
+      );
+      await git(workspace.path, 'init', '-q');
+      await git(workspace.path, 'add', '.');
+
+      // Act
+      const [outcome] = await preCommit(
+        { root: workspace.path, environment: process.env },
+        [new MigrationsTable()],
+      );
+      assert.ok(outcome);
+
+      // Assert
+      assert.equal(outcome.kind, row.expected.kind);
+      if (row.expected.kind === 'fail') {
+        assert.match(outcome.message, row.expected.message);
+        assert.doesNotMatch(outcome.message, /add-local-postgres/);
+      }
+    }),
+);
+
+test('the migrations-table step skips a commit that stages neither migrations.json nor the README of the Nx plugin', async () => {
+  // Arrange
+  await using workspace = await new TemporaryFiles().directory(
+    'readme-table-',
+    {
+      files: {
+        'packages/nx/migrations.json': nxMigrations(['add-nx-remote-cache']),
+        'packages/nx/README.md': nxReadme([]),
+        'notes.txt': 'Not a migration.',
+      },
+    },
+  );
+  await git(workspace.path, 'init', '-q');
+  await git(workspace.path, 'add', 'notes.txt');
+
+  // Act
+  const [outcome] = await preCommit(
+    { root: workspace.path, environment: process.env },
+    [new MigrationsTable()],
+  );
+  assert.ok(outcome);
+
+  // Assert
+  assert.equal(outcome.kind, 'skip');
+});
+
+test('the check fails an index whose Nx plugin has a migration that the README table has no row for, and names it', async () => {
+  // Arrange
+  await using workspace = await new TemporaryFiles().directory(
+    'readme-table-',
+    {
+      files: {
+        'package.json': JSON.stringify({ workspaces: ['packages/*'] }),
+        'packages/nx/package.json': JSON.stringify({
+          name: '@x/nx',
+          description: 'The Nx plugin.',
+        }),
+        'packages/nx/migrations.json': nxMigrations(['add-nx-remote-cache']),
+        'packages/nx/README.md': nxReadme([]),
+        'README.md': readme,
+        ...emptyInstall,
+      },
+    },
+  );
+  await git(workspace.path, 'init', '-q');
+  await git(workspace.path, 'add', '.');
+  assert.equal((await run('generate.ts', workspace.path)).exitCode, 0);
+  await git(workspace.path, 'add', 'README.md');
+
+  // Act
+  const { exitCode, stderr } = await run('check.ts', workspace.path);
+
+  // Assert
+  assert.equal(exitCode, 1);
+  assert.match(stderr, /has `add-nx-remote-cache`, but/);
   assert.doesNotMatch(stderr, /readme-table:generate/);
 });

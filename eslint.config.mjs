@@ -178,6 +178,7 @@ export default defineConfig(
       '@nx/enforce-module-boundaries': moduleBoundaryRule('shipped', [
         '../tools/readme-table/src/readme-table-step.ts',
         '../tools/readme-table/src/package-group-step.ts',
+        '../tools/readme-table/src/migrations-table-step.ts',
         '../tools/peer-dependencies/src/peer-dependencies-step.ts',
       ]),
     },
