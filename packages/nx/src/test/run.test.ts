@@ -199,7 +199,7 @@ const ownMachine = (folder: string) => ({
 });
 
 // A permit that is not given back stops the runs until the test's limit.
-void test("two runs at once run at most os.availableParallelism() test files at the same time, and that many, and a file's wait for its permit is no test time", async (t) => {
+void test("two runs at once run at most os.availableParallelism() test files at the same time, and a file's wait for its permit is no test time", async (t) => {
   await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
   await mkdir(join(folder.path, 'src'));
   const cpus = availableParallelism();
@@ -260,7 +260,44 @@ void test("two runs at once run at most os.availableParallelism() test files at 
     now += step;
     most = Math.max(most, now);
   }
-  assert.equal(most, cpus);
+  assert.ok(most <= cpus, `${most} files ran at once on ${cpus} permits`);
+});
+
+// Each file waits until as many files as the machine has permits have
+// started, across both runs, so the runs pass only when that many run at
+// once, however long the machine takes to start them (#7566).
+void test('two runs at once run os.availableParallelism() test files at the same time', async (t) => {
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+  await mkdir(join(folder.path, 'src'));
+  const cpus = availableParallelism();
+  const starts = join(folder.path, 'starts');
+  await writeFile(starts, '');
+  for (let file = 0; file < cpus; file++) {
+    await writeFile(
+      join(folder.path, `src/f${file}.test.mjs`),
+      waitsForAll(starts, cpus, `test('waits', waits('f${file}'));`),
+    );
+  }
+
+  const runs = await Promise.all(
+    [0, 1].map(() =>
+      runIn(
+        folder.path,
+        [
+          `--test-concurrency=${cpus}`,
+          '--test-timeout=30000',
+          '--selection=src/**/*.test.mjs',
+        ],
+        t.signal,
+        ownMachine(folder.path),
+      ),
+    ),
+  );
+
+  for (const { end, lines } of runs) {
+    assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+    assert.ok(lines.includes(`ℹ pass ${cpus}`), lines.join('\n'));
+  }
 });
 
 void test('a run that a test file starts runs on the permit of that file, also when the files of the machine hold every permit', async (t) => {
