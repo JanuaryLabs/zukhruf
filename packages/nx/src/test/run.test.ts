@@ -502,6 +502,40 @@ void test('a failing test fails the run with exit code 1, and the failure names 
   assert.ok(lines.includes('test at src/bad.test.mjs:3:1'), lines.join('\n'));
 });
 
+// A process that outlives its tests holds its permit of the machine, so it
+// fails and ends 10 s after its last test (#7597). Without that, the run waits
+// for the leaked server until the test's own limit aborts it.
+void test('a test file whose process stays alive after its tests fails the run, and the failure names the file and its open handle', async (t) => {
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+  await mkdir(join(folder.path, 'src'));
+  await writeFile(
+    join(folder.path, 'src/listens.test.mjs'),
+    [
+      "import { createServer } from 'node:net';",
+      "import { test } from 'node:test';",
+      "test('listens', () => { createServer().listen(0); });",
+      '',
+    ].join('\n'),
+  );
+
+  const { end, lines } = await runIn(
+    folder.path,
+    ['--selection=src/**/*.test.mjs'],
+    t.signal,
+    ownMachine(folder.path),
+  );
+
+  assert.deepEqual(end, { exitCode: 1 }, lines.join('\n'));
+  assert.ok(
+    lines.some((line) => line.includes('✖ src/listens.test.mjs')),
+    lines.join('\n'),
+  );
+  assert.ok(
+    lines.some((line) => line.includes('TCPServerWrap')),
+    lines.join('\n'),
+  );
+});
+
 // A test file whose tests each write their name to `ran` as they start, and
 // fail while `verdicts` holds "red" for their name.
 const verdictTests = (ran: string, verdicts: string, declarations: string) =>
