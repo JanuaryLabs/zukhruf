@@ -10,11 +10,15 @@
 // runs during it. The file holds the permit until its process ends. A process
 // that a test starts runs on that permit: it inherits the holder, so a nested
 // run never waits for a permit that its own test file holds.
+//
+// It imports only node: modules. A test process resolves a package of the
+// workspace to its dist, which a run where every project is affected may not
+// have built yet.
+import { once } from 'node:events';
 import { registerHooks } from 'node:module';
+import { connect } from 'node:net';
 import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-
-import { PipeAddress } from '@zukhruf/pipes';
 
 const holder = 'ZUKHRUF_TEST_PERMIT_HOLDER';
 const run = process.env.ZUKHRUF_TEST_PERMITS;
@@ -26,7 +30,8 @@ if (
   process.env[holder] === undefined &&
   run !== undefined
 ) {
-  const permit = await new PipeAddress(run).connect();
+  const permit = connect({ path: run });
+  await once(permit, 'connect');
   await new Promise<void>((resolve, reject) => {
     permit.once('data', () => resolve());
     permit.once('close', () =>
