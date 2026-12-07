@@ -86,6 +86,7 @@
       "@zukhruf/fencing",
       "@zukhruf/fs",
       "@zukhruf/git-hooks",
+      "@zukhruf/keyring",
       "@zukhruf/launchd",
       "@zukhruf/lease",
       "@zukhruf/mutex",

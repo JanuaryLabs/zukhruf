@@ -172,6 +172,9 @@
     },
     {
       "path": "./packages/chaos"
+    },
+    {
+      "path": "./packages/keyring"
     }
   ]
 }

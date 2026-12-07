@@ -1,0 +1,55 @@
+{
+  "name": "@zukhruf/keyring",
+  "version": "0.8.70",
+  "description": "One secret store API on every OS: an Entry reads, writes and deletes a password in the macOS Keychain, the Linux Secret Service or the Windows Credential Manager; the keyring command does it from a shell, the value never in argv.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JanuaryLabs/zukhruf",
+    "directory": "packages/keyring"
+  },
+  "bugs": {
+    "url": "https://github.com/JanuaryLabs/zukhruf/issues"
+  },
+  "homepage": "https://github.com/JanuaryLabs/zukhruf/tree/main/packages/keyring#readme",
+  "keywords": [
+    "keyring",
+    "keychain",
+    "secret-service",
+    "credential-manager",
+    "password",
+    "secret",
+    "credentials",
+    "cli"
+  ],
+  "type": "module",
+  "bin": {
+    "keyring": "./dist/cli.js"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@zukhruf/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/spec/**",
+    "!**/*.tsbuildinfo",
+    "!**/*.test.*"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@napi-rs/keyring": "^2.1.2",
+    "read": "^6.0.0"
+  },
+  "devDependencies": {
+    "@zukhruf/parameterized-test": "^0.8.70",
+    "@zukhruf/process": "^0.8.70"
+  }
+}

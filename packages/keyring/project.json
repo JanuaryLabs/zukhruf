@@ -1,0 +1,7 @@
+{
+  "name": "keyring",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/keyring/src",
+  "projectType": "library",
+  "tags": ["layer:island", "std:base"]
+}
