@@ -32,7 +32,6 @@ export default defineConfig(() => ({
     emptyOutDir: true,
     reportCompressedSize: true,
     sourcemap: true,
-    commonjsOptions: { transformMixedEsModules: true },
     lib: {
       entry: 'src/index.ts',
       name: '${importPath}',

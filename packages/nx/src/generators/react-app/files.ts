@@ -173,7 +173,6 @@ export default defineConfig(({ mode }) => {
       emptyOutDir: true,
       reportCompressedSize: true,
       sourcemap: enableSourceMaps,
-      commonjsOptions: { transformMixedEsModules: true },
     },
     test: {
       name: '${name}',
