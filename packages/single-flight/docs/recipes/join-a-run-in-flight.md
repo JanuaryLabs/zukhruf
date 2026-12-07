@@ -22,10 +22,13 @@ import { appendFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
 
 import { SingleFlight } from '@zukhruf/single-flight';
 
-const [role, shared] = process.argv.slice(2);
+const {
+  positionals: [role, shared],
+} = parseArgs({ allowPositionals: true });
 
 if (role === 'sync') {
   const flights = new SingleFlight<string>({

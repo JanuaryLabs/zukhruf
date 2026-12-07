@@ -22,11 +22,14 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
 
 import { Backoff } from '@zukhruf/async';
 import { LeaderSelector, SqliteElection } from '@zukhruf/election';
 
-const [role, shared] = process.argv.slice(2);
+const {
+  positionals: [role, shared],
+} = parseArgs({ allowPositionals: true });
 
 if (role === 'candidate') {
   const stop = Promise.withResolvers<void>();

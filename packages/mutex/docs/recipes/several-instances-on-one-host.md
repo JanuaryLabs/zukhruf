@@ -25,11 +25,14 @@ import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 
 import { Mutex } from '@zukhruf/mutex';
 import { SqliteStore } from '@zukhruf/mutex/sqlite';
 
-const [role, shared] = process.argv.slice(2);
+const {
+  positionals: [role, shared],
+} = parseArgs({ allowPositionals: true });
 
 if (role === 'instance') {
   // One copy of the app. All copies use the same directory for their locks.

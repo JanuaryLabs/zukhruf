@@ -27,6 +27,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
 
 import {
   Fixed,
@@ -48,7 +49,9 @@ const model = new WorkerKind<unknown, unknown>({
   expireInSeconds: 60,
 });
 
-const [role, cache] = process.argv.slice(2);
+const {
+  positionals: [role, cache],
+} = parseArgs({ allowPositionals: true });
 
 if (role === 'helper') {
   // The first helper compiles the model and writes it to the cache. A helper

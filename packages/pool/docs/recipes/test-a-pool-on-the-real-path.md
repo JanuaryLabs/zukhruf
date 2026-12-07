@@ -28,6 +28,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { describe, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
 
 import { createClock } from '@sinonjs/fake-timers';
 import PQueue from 'p-queue';
@@ -121,7 +122,11 @@ async function drive(
   }
 }
 
-if (process.argv[2] === 'helper') {
+const {
+  positionals: [role],
+} = parseArgs({ allowPositionals: true });
+
+if (role === 'helper') {
   // A real helper process: it answers each request at once.
   for await (const line of createInterface({ input: process.stdin }))
     process.stdout.write(`${line}\n`);

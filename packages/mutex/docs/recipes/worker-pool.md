@@ -22,11 +22,14 @@ import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 
 import { type LockStore, Mutex } from '@zukhruf/mutex';
 import { IpcLockCoordinator, IpcStore } from '@zukhruf/mutex/ipc';
 
-const [role, counter] = process.argv.slice(2);
+const {
+  positionals: [role, counter],
+} = parseArgs({ allowPositionals: true });
 
 async function addTwenty(store: LockStore, file: string) {
   const mutex = new Mutex(store);

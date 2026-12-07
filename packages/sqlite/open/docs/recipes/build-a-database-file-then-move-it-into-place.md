@@ -20,10 +20,13 @@ import { readdirSync } from 'node:fs';
 import { mkdtempDisposable, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 
 import { RollbackJournal, WriteAheadLog, open } from '@zukhruf/sqlite-open';
 
-const [role, staging, journalName] = process.argv.slice(2);
+const {
+  positionals: [role, staging, journalName],
+} = parseArgs({ allowPositionals: true });
 
 if (role === 'build') {
   // The owner builds the new file, commits, and stops before it closes the

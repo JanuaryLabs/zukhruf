@@ -21,10 +21,15 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createInterface } from 'node:readline';
+import { parseArgs } from 'node:util';
 
 import { Shutdown } from '@zukhruf/shutdown';
 
-if (process.argv[2] === 'server') {
+const {
+  positionals: [role],
+} = parseArgs({ allowPositionals: true });
+
+if (role === 'server') {
   // The server: make the Shutdown first, so that a termination signal during
   // the start also stops the program.
   using shutdown = new Shutdown();

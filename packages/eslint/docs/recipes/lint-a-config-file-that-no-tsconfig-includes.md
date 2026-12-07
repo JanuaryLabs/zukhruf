@@ -20,6 +20,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
+import { parseArgs } from 'node:util';
 
 import { ESLint } from 'eslint';
 
@@ -139,7 +140,9 @@ async function lint(run: string): Promise<void> {
   }
 }
 
-const [run] = process.argv.slice(2);
+const {
+  positionals: [run],
+} = parseArgs({ allowPositionals: true });
 if (run === undefined) {
   // typescript-eslint makes one project service for each process, with the
   // options of the first file it parses. So each run gets its own process.

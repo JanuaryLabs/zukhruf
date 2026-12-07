@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
 
 import { untilAborted } from '@zukhruf/async';
 import {
@@ -43,7 +44,9 @@ const model = new WorkerKind<string, unknown>({
   expireInSeconds: 60,
 });
 
-const [role, folder] = process.argv.slice(2);
+const {
+  positionals: [role, folder],
+} = parseArgs({ allowPositionals: true });
 
 if (role === 'helper') {
   // The first helper of the run never finishes its warm-up. The others load

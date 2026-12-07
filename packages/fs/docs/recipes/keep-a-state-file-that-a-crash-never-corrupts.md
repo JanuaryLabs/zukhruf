@@ -20,6 +20,7 @@ import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
 
 import { TemporaryFiles, atomicWrite, isErrno } from '@zukhruf/fs';
 
@@ -48,7 +49,9 @@ async function writeState(
   else await atomicWrite(path, content, { clock: globalThis });
 }
 
-const [role, writer, path] = process.argv.slice(2);
+const {
+  positionals: [role, writer, path],
+} = parseArgs({ allowPositionals: true });
 
 if (role === 'worker') {
   // The worker keeps its state up to date until a SIGKILL stops it.

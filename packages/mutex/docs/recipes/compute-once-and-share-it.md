@@ -29,11 +29,14 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
 
 import { Mutex } from '@zukhruf/mutex';
 import { SqliteStore } from '@zukhruf/mutex/sqlite';
 
-const [role, shared] = process.argv.slice(2);
+const {
+  positionals: [role, shared],
+} = parseArgs({ allowPositionals: true });
 
 if (role === 'instance') {
   const mutex = new Mutex(

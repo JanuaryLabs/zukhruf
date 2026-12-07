@@ -20,11 +20,15 @@ The program is the test and the app in one file. The test writes the preload and
 import { execFile } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
+import { parseArgs, promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 
-if (process.argv[2] === 'app') {
+const {
+  positionals: [role],
+} = parseArgs({ allowPositionals: true });
+
+if (role === 'app') {
   // The app: it knows nothing of the test, and calls the real API.
   const user = await fetch('https://api.example.com/user', {
     headers: { authorization: 'Bearer token' },

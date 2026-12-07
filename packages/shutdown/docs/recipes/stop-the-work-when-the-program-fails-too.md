@@ -21,10 +21,13 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
 
 import { Shutdown } from '@zukhruf/shutdown';
 
-const [role, path] = process.argv.slice(2);
+const {
+  positionals: [role, path],
+} = parseArgs({ allowPositionals: true });
 
 // One tick each 100 ms, until the signal aborts.
 async function* ticks(signal: AbortSignal) {

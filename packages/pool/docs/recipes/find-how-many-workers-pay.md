@@ -21,6 +21,7 @@ import { mkdtempDisposable } from 'node:fs/promises';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { parseArgs } from 'node:util';
 
 import {
   HillClimbing,
@@ -41,7 +42,11 @@ const helper = new WorkerKind<{ id: number }, unknown>({
   expireInSeconds: 60,
 });
 
-if (process.argv[2] === 'helper') {
+const {
+  positionals: [role],
+} = parseArgs({ allowPositionals: true });
+
+if (role === 'helper') {
   // A helper reads one request a line and answers it. Each job uses the CPU
   // for 30 ms, as a helper that reads text in an image does.
   for await (const line of createInterface({ input: process.stdin })) {

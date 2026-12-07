@@ -23,10 +23,13 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { parseArgs } from 'node:util';
 
 import { NoServerError, PipeAddress, PipeEndpoint } from '@zukhruf/pipes';
 
-const [role, record] = process.argv.slice(2);
+const {
+  positionals: [role, record],
+} = parseArgs({ allowPositionals: true });
 
 /** Starts this file again as another program, with the same Node options. */
 function start(role: string, record: string): ChildProcess {

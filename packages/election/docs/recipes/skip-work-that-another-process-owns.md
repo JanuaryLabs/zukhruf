@@ -22,6 +22,7 @@ import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 
 import { SqliteElection } from '@zukhruf/election';
 
@@ -35,7 +36,9 @@ function owners(directory: string, item: string): SqliteElection {
   });
 }
 
-const [role, shared] = process.argv.slice(2);
+const {
+  positionals: [role, shared],
+} = parseArgs({ allowPositionals: true });
 
 if (role === 'other') {
   // Another process owns the item "b" until it stops.

@@ -22,11 +22,14 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
 
 import { Mutex, Semaphore } from '@zukhruf/mutex';
 import { SocketStore } from '@zukhruf/mutex/socket';
 
-const [role, shared, weight] = process.argv.slice(2);
+const {
+  positionals: [role, shared, weight],
+} = parseArgs({ allowPositionals: true });
 
 function renders(store: SocketStore): Semaphore {
   // Every process gives the same name and the same number of permits.
