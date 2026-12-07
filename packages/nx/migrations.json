@@ -89,6 +89,11 @@
       "version": "0.8.381",
       "description": "An eslint.config reads the Tailwind config of @zukhruf/eslint from its own export: zukhruf.configs['tailwind'] and zukhruf.configs.tailwind, whatever the default import is called, and 'zukhruf/tailwind' in an extends array become the default import of @zukhruf/eslint/tailwind, which the file gets; a default import of @zukhruf/eslint that nothing reads then goes; each package.json that declares @zukhruf/eslint gets eslint-plugin-better-tailwindcss, the export's peer, in devDependencies; a CommonJS config is logged for a hand edit, and each change is logged (#6226).",
       "implementation": "./dist/migrations/update-0-8-381/use-eslint-tailwind-export.js"
+    },
+    "use-erasable-syntax-only": {
+      "version": "0.8.382",
+      "description": "The root tsconfig.base.json of a repo whose nx.json init wrote gets \"erasableSyntaxOnly\": true in its compilerOptions, as the tsconfig.base.json of init does now: Node's type stripping cannot erase enums, namespaces and parameter properties, and the compiler then refuses them, so the lint rule zukhruf/no-enum can go; a value that is there stays (a false one is logged), a repo with no tsconfig.base.json gets none, and a tsconfig.base.json that Nx cannot parse is logged and left.",
+      "implementation": "./dist/migrations/update-0-8-382/use-erasable-syntax-only.js"
     }
   },
   "packageJsonUpdates": {
