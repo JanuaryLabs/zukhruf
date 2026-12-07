@@ -1,4 +1,5 @@
 import type { ESLint, Linter } from 'eslint';
+import packageJson from 'eslint-plugin-package-json';
 import * as jsonc from 'jsonc-eslint-parser';
 
 import { PACKAGE_JSON } from '../files.ts';
@@ -9,7 +10,7 @@ import noOtherTestRunner from './no-other-test-runner.ts';
 import noRootScript from './no-root-script.ts';
 import noTruncatedDescription from './no-truncated-description.ts';
 import nxFamilyPinned from './nx-family-pinned.ts';
-import provenanceRepository from './provenance-repository.ts';
+import requireRepositoryDirectory from './require-repository-directory.ts';
 
 const configs: Record<string, Linter.Config[]> = {};
 
@@ -37,13 +38,16 @@ const plugin = {
     'no-root-script': noRootScript,
     'no-truncated-description': noTruncatedDescription,
     'nx-family-pinned': nxFamilyPinned,
-    'provenance-repository': provenanceRepository,
+    'require-repository-directory': requireRepositoryDirectory,
   },
   configs,
 } satisfies ESLint.Plugin;
 
 configs['recommended'] = [
-  { name: 'manifest/recommended/plugins', plugins: { manifest: plugin } },
+  {
+    name: 'manifest/recommended/plugins',
+    plugins: { manifest: plugin, 'package-json': packageJson },
+  },
   {
     name: 'manifest/recommended',
     files: PACKAGE_JSON,
@@ -56,7 +60,14 @@ configs['recommended'] = [
       'manifest/no-root-script': 'error',
       'manifest/no-truncated-description': 'error',
       'manifest/nx-family-pinned': 'error',
-      'manifest/provenance-repository': 'error',
+      'manifest/require-repository-directory': 'error',
+      // npm provenance refuses a publish whose repository.url does not match
+      // the GitHub repository of the workflow. The option is set, so a host's
+      // settings.packageJson.enforceForPrivate does not make a private
+      // manifest, which npm does not publish, name a repository.
+      'package-json/require-repository': ['error', { ignorePrivate: true }],
+      'package-json/valid-repository': 'error',
+      'package-json/valid-repository-directory': 'error',
     },
   },
 ];

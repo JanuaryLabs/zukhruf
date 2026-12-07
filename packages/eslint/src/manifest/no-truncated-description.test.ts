@@ -4,7 +4,7 @@ import { describe, test } from 'node:test';
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { fixtureConfig, lint } from '../testing/run-eslint.ts';
 
-/** The `repository` that `manifest/provenance-repository` requires of a published manifest in `libs/greet`. */
+/** The `repository` that `manifest/recommended` requires of a published manifest in `libs/greet`. */
 const REPOSITORY = {
   type: 'git',
   url: 'https://github.com/fx/fx',

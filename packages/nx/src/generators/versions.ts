@@ -23,7 +23,7 @@ export const nxFamily = [
  * packages are the peers of @zukhruf/eslint that the root config loads, with
  * the 2 of `@zukhruf/eslint/modern-node`.
  */
-export const rootToolVersions: Record<string, string> = {
+export const rootToolVersions = {
   '@e18e/eslint-plugin': '0.8.1',
   '@eslint/js': '10.0.1',
   '@trivago/prettier-plugin-sort-imports': '6.0.2',
@@ -31,13 +31,14 @@ export const rootToolVersions: Record<string, string> = {
   eslint: '10.16.0',
   'eslint-plugin-functional': '10.0.1',
   'eslint-plugin-import-x': '4.19.0',
+  'eslint-plugin-package-json': '1.15.0',
   // @zukhruf/eslint peers on ^80.0.0.
   'eslint-plugin-unicorn': '80.0.0',
   'jsonc-eslint-parser': '3.3.2',
   prettier: '3.10.1',
   typescript: 'npm:@typescript/typescript6@6.0.2',
   'typescript-eslint': '8.74.0',
-};
+} as const satisfies Record<string, string>;
 
 /**
  * The packages of the app generators, at exact versions, each the latest on

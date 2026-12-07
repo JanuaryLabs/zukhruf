@@ -97,7 +97,8 @@ export default async function libraryGenerator(
       ? root.repository
       : root.repository?.url;
   // npm provenance refuses a publish whose repository.url is not the
-  // repository of the workflow (@zukhruf/eslint manifest/provenance-repository).
+  // repository of the workflow (package-json/require-repository and
+  // manifest/require-repository-directory in @zukhruf/eslint/nx).
   if (options.visibility === 'public' && repositoryUrl === undefined) {
     throw new Error(
       `A public package needs the repository of the workspace. Add "repository": { "type": "git", "url": "https://github.com/<owner>/<repo>" } to the root package.json, and run the generator again.`,

@@ -16,7 +16,7 @@ const LEFT_PAD =
 const RIGHT_PAD =
   'sha512-bYBjgxmkvTAfgIYy328fmkwhp39v8lwVgWhhrzxPV3yHtcSqyYKe9/XOhvW48UFjATg3VuJbpsp5822ACNvkmw==';
 
-/** The `repository` of a published fixture manifest in `directory`, which `manifest/provenance-repository` requires. */
+/** The `repository` of a published fixture manifest in `directory`, which `manifest/recommended` requires. */
 const repository = (directory: string) => ({
   type: 'git',
   url: 'https://github.com/fx/fx',

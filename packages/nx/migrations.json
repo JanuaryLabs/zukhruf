@@ -41,7 +41,7 @@
       "implementation": "./dist/migrations/update-0-8-66/rename-eslint-react-config.js"
     },
     "move-peers-in-project-manifests": {
-      "version": "0.8.381",
+      "version": "0.8.383",
       "description": "A package that packageJsonUpdates moves in the root package.json moves in each project's package.json that declares it too, in the section that declares it, never down and never into a project that does not declare it, so the root and the apps install one copy, one React; each move is logged (#5296).",
       "implementation": "./dist/migrations/update-0-8-70/move-peers-in-project-manifests.js"
     },
@@ -94,9 +94,23 @@
       "version": "0.8.382",
       "description": "The root tsconfig.base.json of a repo whose nx.json init wrote gets \"erasableSyntaxOnly\": true in its compilerOptions, as the tsconfig.base.json of init does now: Node's type stripping cannot erase enums, namespaces and parameter properties, and the compiler then refuses them, so the lint rule zukhruf/no-enum can go; a value that is there stays (a false one is logged), a repo with no tsconfig.base.json gets none, and a tsconfig.base.json that Nx cannot parse is logged and left.",
       "implementation": "./dist/migrations/update-0-8-382/use-erasable-syntax-only.js"
+    },
+    "use-package-json-repository-rules": {
+      "version": "0.8.383",
+      "description": "manifest/recommended of @zukhruf/eslint/nx checks repository with eslint-plugin-package-json (require-repository, valid-repository, valid-repository-directory), and its own rule keeps only a missing repository.directory below the workspace root, renamed from manifest/provenance-repository to manifest/require-repository-directory: each eslint.config gets the new key in place of the old one; in a repo whose eslint.config imports @zukhruf/eslint/nx, each package.json that declares @zukhruf/eslint gets eslint-plugin-package-json, the export's optional peer, in devDependencies, and a repository that is a URL string, which valid-repository reads as bad npm shorthand, becomes {type: git, url}, with the manifest's folder as directory below the root; each change is logged.",
+      "implementation": "./dist/migrations/update-0-8-383/use-package-json-repository-rules.js"
     }
   },
   "packageJsonUpdates": {
+    "0.8.383": {
+      "version": "0.8.383",
+      "packages": {
+        "eslint-plugin-package-json": {
+          "version": "1.15.0",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    },
     "0.8.381": {
       "version": "0.8.381",
       "packages": {

@@ -102,6 +102,7 @@
     "eslint-plugin-functional": "^10.0.0",
     "eslint-plugin-import-x": "^4.19.0",
     "eslint-plugin-jsx-a11y-x": "^0.2.1",
+    "eslint-plugin-package-json": "^1.15.0",
     "eslint-plugin-react-hooks": "^7.0.0",
     "eslint-plugin-react-you-might-not-need-an-effect": "^1.4.0",
     "eslint-plugin-unicorn": "^80.0.0",
@@ -135,6 +136,9 @@
       "optional": true
     },
     "eslint-plugin-jsx-a11y-x": {
+      "optional": true
+    },
+    "eslint-plugin-package-json": {
       "optional": true
     },
     "eslint-plugin-react-hooks": {
