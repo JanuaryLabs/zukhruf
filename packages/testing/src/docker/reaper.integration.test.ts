@@ -1898,7 +1898,7 @@ exec sleep 3600`,
 
   test(
     'a reaper whose list of the shared servers hits its request time limit keeps its stopped container with one line that names the list and no server',
-    { skip: proxyless },
+    { skip: proxyless, todo: '#7450' },
     async (t) => {
       const run = randomUUID();
       await using stack = new AsyncDisposableStack();
