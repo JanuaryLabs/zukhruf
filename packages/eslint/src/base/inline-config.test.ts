@@ -17,8 +17,8 @@ const tsconfig = JSON.stringify({
   include: ['**/*.ts'],
 });
 
-const violation = `export enum Color { Red }\n`;
-const disabled = `// eslint-disable-next-line zukhruf/no-enum -- a reason\n${violation}`;
+const violation = `console.log = console.error;\n`;
+const disabled = `// eslint-disable-next-line zukhruf/no-process-global-write -- a reason\n${violation}`;
 
 const workspace = (files: Record<string, string>) =>
   fixtureWorkspace({
@@ -48,7 +48,7 @@ describe('inline config', () => {
       findings
         .filter(({ file, ruleId }) => file.endsWith(name) && ruleId !== null)
         .map(({ ruleId }) => ruleId);
-    assert.deepEqual(rules('disabled.ts'), ['zukhruf/no-enum']);
+    assert.deepEqual(rules('disabled.ts'), ['zukhruf/no-process-global-write']);
     assert.deepEqual(rules('disabled.ts'), rules('plain.ts'));
   });
 
@@ -67,7 +67,7 @@ describe('inline config', () => {
       {
         line: 1,
         message:
-          "'// eslint-disable-next-line zukhruf/no-enum -- a reason' has no effect because you have 'noInlineConfig' setting in your config.",
+          "'// eslint-disable-next-line zukhruf/no-process-global-write -- a reason' has no effect because you have 'noInlineConfig' setting in your config.",
       },
     ]);
   });

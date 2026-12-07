@@ -7,7 +7,7 @@ The shared lint rules of several repos, packaged once. A repo picks configs by n
 ### Rules and configs
 
 **Check**:
-One thing the package enforces, such as "no enums". Each check is its own rule, under its own key.
+One thing the package enforces, such as "no write to console". Each check is its own rule, under its own key.
 _Avoid_: Restriction, selector entry
 
 **Concept**:

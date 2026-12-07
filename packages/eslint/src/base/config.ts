@@ -32,7 +32,6 @@ import noRawTempDirectory from '../imports/no-raw-temp-directory.ts';
 import noStateManagers from '../imports/no-state-managers.ts';
 import noTestFileImport from '../imports/no-test-file-import.ts';
 import noZodToJsonSchema from '../imports/no-zod-to-json-schema.ts';
-import noEnum from '../language/no-enum.ts';
 import noTsBesideDts from '../language/no-ts-beside-dts.ts';
 import noReflectGetChain from '../payloads/no-reflect-get-chain.ts';
 import noProcessGlobalWrite from '../process-state/no-process-global-write.ts';
@@ -54,7 +53,6 @@ const importBans = {
 };
 
 const rules = {
-  'no-enum': noEnum,
   'no-promise-field': noPromiseField,
   'no-phase-flag': noPhaseFlag,
   'no-collect-loop': noCollectLoop,
@@ -140,14 +138,13 @@ export const base: Concept = {
             'error',
             { assertionStyle: 'never' },
           ],
-          // Enums and value namespaces need a runtime transform, which Node's
+          // A value namespace needs a runtime transform, which Node's
           // strip-only `.ts` execution does not do. A declared namespace, such
           // as `NodeJS` in the `declare global` of env.ts, is types only.
           '@typescript-eslint/no-namespace': [
             'error',
             { allowDeclarations: true },
           ],
-          'zukhruf/no-enum': 'error',
           // TypeScript reads `x.d.ts` as the declaration file of a sibling
           // `x.ts`, so its globals vanish and the error lands in a consumer.
           'zukhruf/no-ts-beside-dts': 'error',

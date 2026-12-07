@@ -28,7 +28,7 @@ describe('composition', () => {
       { plugins: { zukhruf }, extends: ['zukhruf/base', 'zukhruf/tests'] },
       { rules: { 'no-restricted-syntax': ['warn', 'WithStatement'] } },
     `),
-      'src/color.ts': 'export enum Color { Red }\n',
+      'src/logger.ts': 'console.log = console.error;\n',
       'src/color.test.ts': 'beforeEach(() => {});\n',
     });
 
@@ -36,7 +36,7 @@ describe('composition', () => {
     const findings = await lint(workspace.root, ['src']);
 
     // Assert
-    assert.ok(ruleIds(findings).includes('zukhruf/no-enum'));
+    assert.ok(ruleIds(findings).includes('zukhruf/no-process-global-write'));
     assert.ok(ruleIds(findings).includes('zukhruf/no-test-lifecycle-hooks'));
   });
 
