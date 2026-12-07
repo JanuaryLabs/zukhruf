@@ -99,6 +99,11 @@
       "version": "0.8.383",
       "description": "manifest/recommended of @zukhruf/eslint/nx checks repository with eslint-plugin-package-json (require-repository, valid-repository, valid-repository-directory), and its own rule keeps only a missing repository.directory below the workspace root, renamed from manifest/provenance-repository to manifest/require-repository-directory: each eslint.config gets the new key in place of the old one; in a repo whose eslint.config imports @zukhruf/eslint/nx, each package.json that declares @zukhruf/eslint gets eslint-plugin-package-json, the export's optional peer, in devDependencies, and a repository that is a URL string, which valid-repository reads as bad npm shorthand, becomes {type: git, url}, with the manifest's folder as directory below the root; each change is logged.",
       "implementation": "./dist/migrations/update-0-8-383/use-package-json-repository-rules.js"
+    },
+    "remove-vite-commonjs-options": {
+      "version": "0.8.386",
+      "description": "Vite 8 marks build.commonjsOptions deprecated as a no-op, and @typescript-eslint/no-deprecated fails lint on it: in each vite.config of the repo, the commonjsOptions: { transformMixedEsModules: true } that the react-app and ui-package generators wrote into build goes with its comma, and every other property and the file's formatting stay; a commonjsOptions with any other value is the host's own setting, so it stays and is logged with its file, and each change is logged.",
+      "implementation": "./dist/migrations/update-0-8-386/remove-vite-commonjs-options.js"
     }
   },
   "packageJsonUpdates": {
