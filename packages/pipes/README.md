@@ -98,95 +98,13 @@ Check the code of the error of Node.js with `isErrno` of [`@zukhruf/fs`](../fs/R
 
 ## Who uses it
 
-| Consumer                 | How                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Record        |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| `@zukhruf/mutex`         | `new PipeEndpoint(resolve(directory, 'lock.sock'), { prefix: 'zukhruf-mutex' })`. The lock server calls `endpoint.listen` when its election wins, and each client calls `endpoint.address.connect`. It replaced `socketPathFor` in `src/lock-stores/socket/socket-store.ts`, the `rm`, `createServer`, `listen` and `once(server, 'listening')` in `lock-server.ts`, and `connect` and `once(socket, 'connect')` in `reach` of `electing-connector.ts` (4be98347). The lock server keeps its set of connections, and holds a `PipeServer` in place of a `net.Server`. | backlog #2496 |
-| `@zukhruf/single-flight` | The same with `flight.sock` and the prefix `zukhruf-single-flight`. It replaced `src/connection/socket-path.ts`, the same lines in `src/coordinator/flight-server.ts`, and `reach` in `src/connection/electing-connector.ts` (4b5db558). The ledger `docs/copied-from-mutex.md` records it.                                                                                                                                                                                                                                                                           | backlog #2496 |
-| `@zukhruf/sqlite-notify` | `new PipeEndpoint(<listener id>, { prefix: 'zukhruf-sqlite-notify' })`. The listener id is 16 random bytes in hex. The listener calls `endpoint.listen` and writes `endpoint.address.path` in its row. A sender calls `new PipeAddress(<the path it read>).connect()`, and removes a dead listener's file after a connect that rejects with `NoServerError`.                                                                                                                                                                                                          | its ADR 0008  |
+| Consumer                 | How                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Record        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `@zukhruf/mutex`         | `new PipeEndpoint(hash('sha256', realpathSync.native(directory)).slice(0, 32), { prefix: 'zukhruf-mutex' })`: a plain name, so a directory of any length fits (its ADR 0046, 7fb40a04; until then the rooted name `<directory>/lock.sock`). The lock server calls `endpoint.listen` when its election wins, and each client calls `endpoint.address.connect`. It replaced `socketPathFor` in `src/lock-stores/socket/socket-store.ts`, the `rm`, `createServer`, `listen` and `once(server, 'listening')` in `lock-server.ts`, and `connect` and `once(socket, 'connect')` in `reach` of `electing-connector.ts` (4be98347). The lock server keeps its set of connections, and holds a `PipeServer` in place of a `net.Server`. | backlog #2496 |
+| `@zukhruf/single-flight` | The same with the prefix `zukhruf-single-flight` (its ADR 0012). It replaced `src/connection/socket-path.ts`, the same lines in `src/coordinator/flight-server.ts`, and `reach` in `src/connection/electing-connector.ts` (4b5db558). The ledger `docs/copied-from-mutex.md` records it.                                                                                                                                                                                                                                                                                                                                                                                                                                        | backlog #2496 |
+| `@zukhruf/sqlite-notify` | `new PipeEndpoint(<listener id>, { prefix: 'zukhruf-sqlite-notify' })`. The listener id is 16 random bytes in hex. The listener calls `endpoint.listen` and writes `endpoint.address.path` in its row. A sender calls `new PipeAddress(<the path it read>).connect()`, and removes a dead listener's file after a connect that rejects with `NoServerError`.                                                                                                                                                                                                                                                                                                                                                                    | its ADR 0008  |
 
 Backlog #2496 holds the transport code that mutex and single-flight copy. This package is its socket-address part: the third consumer, `@zukhruf/sqlite-notify`, needs only that part. The connection supervisor, the connection and the channel adapters have one home, `@zukhruf/rpc`. JSON lines, the handshake, the socket connection, the electing and local-directory connectors and the server shell keep their two copies.
-
-### Mutex's code before and after
-
-The socket store names the pipe. Before (`socketPathFor` in `socket-store.ts`):
-
-```ts
-if (process.platform === 'win32') {
-  const id = hash('sha256', resolve(directory).toLowerCase()).slice(0, 32);
-  return `\\\\.\\pipe\\mutex-${id}`;
-}
-const socketPath = join(directory, 'lock.sock');
-if (Buffer.byteLength(socketPath) > SOCKET_PATH_LIMIT)
-  throw new RangeError(/* ... */);
-return socketPath;
-```
-
-After:
-
-```ts
-const endpoint = new PipeEndpoint(resolve(directory, 'lock.sock'), {
-  prefix: 'zukhruf-mutex',
-});
-```
-
-The pipe on Windows becomes `\\.\pipe\zukhruf-mutex-<id>`, with `<id>` from the path of `lock.sock`: pipe names are one namespace for the computer, so the prefix names the package.
-
-The lock server starts. Before (`lock-server.ts`):
-
-```ts
-if (process.platform !== 'win32') {
-  await rm(socketPath, { force: true });
-}
-const server = createServer(onConnection);
-server.listen(socketPath);
-await once(server, 'listening');
-server.unref();
-```
-
-After:
-
-```ts
-const server = (await endpoint.listen(onConnection)).unref();
-```
-
-The lock server closes. The order stays: stop listening, drop the connections, wait for the close, then end the term.
-
-```ts
-const closed = this.#server.close();
-for (const socket of this.#connections) socket.destroy();
-await closed;
-await this.#term.resign({ clean });
-```
-
-A client reaches the leader. Before (`reach` in `electing-connector.ts`):
-
-```ts
-async function reach(socketPath: string): Promise<Socket | undefined> {
-  const socket = connect(socketPath);
-  try {
-    await once(socket, 'connect');
-    return socket;
-  } catch {
-    socket.destroy();
-    return undefined;
-  }
-}
-```
-
-After (`reach` in `electing-connector.ts`). 4be98347 changed it to `address.connect()`, e405dc27 made it resolve `undefined` only for the codes that mean nothing answers yet and throw every other error (#3619), and #5317 replaced those codes with `NoServerError`:
-
-```ts
-async function reach(address: PipeAddress): Promise<Socket | undefined> {
-  try {
-    return await address.connect();
-  } catch (error) {
-    if (error instanceof NoServerError || isErrno(error, 'EAGAIN')) {
-      return undefined;
-    }
-    throw error;
-  }
-}
-```
 
 ## The same concepts in other systems
 
