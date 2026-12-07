@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
-import { mkdir, readFile, readdir } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { mkdir, readFile, readdir, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -12,12 +10,12 @@ import { createClock } from '@sinonjs/fake-timers';
 import { Latch, untilAborted } from '@zukhruf/async';
 import { FileLock, Presence, TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
-import { PipeEndpoint } from '@zukhruf/pipes';
 import { type Message, NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { Mutex } from '../../mutex/mutex.ts';
 import { isRecord } from '../../shared/is-record.ts';
+import { directorySocket } from '../../testing/directory-socket.ts';
 import { FencedRegister } from '../../testing/fenced-register.ts';
 import { grantedWithin } from '../../testing/granted-within.ts';
 import { linesOf } from '../../testing/lines-of.ts';
@@ -563,33 +561,38 @@ describe('Socket store lock server failure', () => {
       await using directory = await new TemporaryFiles().directory(
         'mutex-test-',
       );
-      const socketPath = join(directory.path, 'lock.sock');
-      await mkdir(socketPath);
-      await using store = new SocketStore(directory.path, {
-        clock: globalThis,
-      });
+      const socketPath = directorySocket(directory.path).address.path;
+      // The folder of @zukhruf/pipes takes only its user's permissions.
+      await mkdir(socketPath, { recursive: true, mode: 0o700 });
+      try {
+        await using store = new SocketStore(directory.path, {
+          clock: globalThis,
+        });
 
-      // Act
-      const failure = await store.acquire('product:42').then(
-        () => undefined,
-        (error: unknown) => error,
-      );
+        // Act
+        const failure = await store.acquire('product:42').then(
+          () => undefined,
+          (error: unknown) => error,
+        );
 
-      // Assert
-      assert.ok(
-        Error.isError(failure) &&
-          'path' in failure &&
-          failure.path === socketPath,
-        `The acquire must fail with the lock server's own start error, got ${String(failure)}`,
-      );
-      await using term = await socketElection(
-        directory.path,
-        globalThis,
-      ).campaign();
-      assert.ok(
-        term,
-        'A leader whose lock server failed to start must end its term',
-      );
+        // Assert
+        assert.ok(
+          Error.isError(failure) &&
+            'path' in failure &&
+            failure.path === socketPath,
+          `The acquire must fail with the lock server's own start error, got ${String(failure)}`,
+        );
+        await using term = await socketElection(
+          directory.path,
+          globalThis,
+        ).campaign();
+        assert.ok(
+          term,
+          'A leader whose lock server failed to start must end its term',
+        );
+      } finally {
+        await rm(socketPath, { recursive: true });
+      }
     },
   );
 
@@ -673,6 +676,39 @@ describe('Socket store roles', () => {
     // Assert
     assert.deepEqual(roles, ['follower']);
   });
+
+  test(
+    'a store on a symlink to a directory follows the leader of that directory',
+    {
+      skip:
+        process.platform === 'win32'
+          ? 'A symlink on Windows needs a privilege that a test run may not have'
+          : false,
+    },
+    async (t) => {
+      // Arrange: one store leads the directory and holds a key; a second store names the directory through a symlink.
+      await using scratch = await new TemporaryFiles().directory('mutex-test-');
+      const directory = join(scratch.path, 'locks');
+      const link = join(scratch.path, 'link');
+      await mkdir(directory);
+      await symlink(directory, link);
+      await using leader = new SocketStore(directory, { clock: globalThis });
+      await using _held = await leader.acquire('product:42');
+      await using viaLink = new SocketStore(link, { clock: globalThis });
+      const roles: SocketRole[] = [];
+      viaLink.on('role', (role) => roles.push(role));
+
+      // Act: a store that never reaches the leader would wait for it until the test's limit.
+      const whileHeld = await untilAborted(
+        viaLink.tryAcquire('product:42'),
+        t.signal,
+      );
+
+      // Assert
+      assert.equal(whileHeld, undefined);
+      assert.deepEqual(roles, ['follower']);
+    },
+  );
 
   test('a follower reports the follower role again when it reaches a new leader', async (t) => {
     // Arrange: one store leads, and two stores follow it.
@@ -776,15 +812,13 @@ describe('Socket store follower failure', () => {
         globalThis,
       ).campaign();
       const peerClosed = new Latch();
-      const leader = createServer((peer) => {
+      await using _leader = await new Server((peer) => {
         peer.once('close', () => peerClosed.open());
         // It speaks this protocol, so the follower gets as far as reporting its role.
         peer.once('data', () =>
           peer.write(`${JSON.stringify({ op: 'welcome' })}\n`),
         );
-      });
-      leader.listen(join(directory.path, 'lock.sock'));
-      await once(leader, 'listening');
+      }).serve(directorySocket(directory.path));
       await using store = new SocketStore(directory.path, {
         clock: globalThis,
       });
@@ -792,18 +826,14 @@ describe('Socket store follower failure', () => {
         throw new Error('The role listener failed');
       });
 
-      try {
-        // Act
-        await assert.rejects(store.acquire('product:42'), {
-          message: 'The role listener failed',
-        });
+      // Act
+      await assert.rejects(store.acquire('product:42'), {
+        message: 'The role listener failed',
+      });
 
-        // Assert: nothing keeps the connection open after the follower gave it up.
-        // The follower must close the connection it gave up.
-        await untilAborted(peerClosed.wait(), t.signal);
-      } finally {
-        leader.close();
-      }
+      // Assert: nothing keeps the connection open after the follower gave it up.
+      // The follower must close the connection it gave up.
+      await untilAborted(peerClosed.wait(), t.signal);
     },
   );
 });
@@ -961,11 +991,7 @@ describe('Socket store sessions', () => {
             peer.write(`${JSON.stringify({ op: 'welcome' })}\n`);
           })();
         });
-      }).serve(
-        new PipeEndpoint(join(directory.path, 'lock.sock'), {
-          prefix: 'zukhruf-mutex',
-        }),
-      );
+      }).serve(directorySocket(directory.path));
       const store = new SocketStore(directory.path, {
         clock: globalThis,
         leaseDuration: 4321,

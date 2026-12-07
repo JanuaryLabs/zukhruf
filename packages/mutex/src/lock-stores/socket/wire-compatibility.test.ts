@@ -1,24 +1,25 @@
 import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
 import { once } from 'node:events';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
-import { type Socket, connect, createServer } from 'node:net';
-import { join, resolve, win32 } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { type Socket, connect } from 'node:net';
+import { join } from 'node:path';
 import { describe } from 'node:test';
 
 import { Latch, untilAborted } from '@zukhruf/async';
 import { FileLock, TemporaryFiles } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
-import { PipeEndpoint } from '@zukhruf/pipes';
 import { NodeCommand } from '@zukhruf/process';
 import { UnchangedJournal, open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { Mutex } from '../../index.ts';
+import { directorySocket } from '../../testing/directory-socket.ts';
 import { linesOf } from '../../testing/lines-of.ts';
 import { onUnixSockets } from '../../testing/on-unix-sockets.ts';
-import { taskOutcome } from '../../testing/outcome.ts';
+import { outcome, taskOutcome } from '../../testing/outcome.ts';
 import { ProtocolVersionError, type SocketRole, SocketStore } from './index.ts';
 
 // Every process of every published version that shares a directory meets the
@@ -52,7 +53,7 @@ function holdTerm(directory: string) {
 }
 
 /**
- * A leader of a published version on `<directory>/lock.sock`, as raw bytes:
+ * A leader of a published version on the socket of `directory`, as raw bytes:
  * `answer` sees each line of each connection, and whether it opens the connection.
  */
 async function publishedLeader(
@@ -67,15 +68,13 @@ async function publishedLeader(
       answer(peer, line, opens);
       opens = false;
     });
-  }).serve(
-    new PipeEndpoint(join(directory, 'lock.sock'), { prefix: 'zukhruf-mutex' }),
-  );
+  }).serve(directorySocket(directory));
   return Object.assign(serving, { firstLines });
 }
 
-/** A process of a published version on `<directory>/lock.sock`: it sends `bytes` and keeps every byte the leader sends back. */
+/** A process of a published version on the socket of `directory`: it sends `bytes` and keeps every byte the leader sends back. */
 async function publishedPeer(directory: string, bytes: string) {
-  const socket = connect(join(directory, 'lock.sock'));
+  const socket = connect(directorySocket(directory).address.path);
   socket.on('error', () => {});
   let received = '';
   const closed = new Latch();
@@ -213,7 +212,7 @@ describe('What a socket store shares with other versions in its directory', () =
   );
 
   test(
-    'a store follows a leader on lock.sock with the hello, the end-of-reasserts marker and the requests of this protocol, after it records its session',
+    'a store follows a leader on the socket of its directory with the hello, the end-of-reasserts marker and the requests of this protocol, after it records its session',
     { ...onUnixSockets },
     async (t) => {
       // Arrange: a leader of this protocol holds the term, grants each acquire a token of its term 5, answers each look that the key is held, and each count that 2 callers wait.
@@ -307,7 +306,7 @@ describe('What a socket store shares with other versions in its directory', () =
   );
 
   test(
-    'a leader answers the hello of this protocol on lock.sock with the published welcome',
+    'a leader answers the hello of this protocol on the socket of its directory with the published welcome',
     { ...onUnixSockets },
     async (t) => {
       // Arrange
@@ -511,53 +510,26 @@ describe('What a socket store shares with other versions in its directory', () =
     },
   );
 
-  test(
-    'a store takes a directory whose socket path has 103 bytes on macOS and 107 on Linux, and refuses one byte more, counting bytes and not characters',
-    { ...onUnixSockets },
-    async () => {
-      // Arrange: directory names in Arabic letters, which take two bytes each, so each path has fewer characters than bytes.
-      await using scratch = await new TemporaryFiles().directory('mutex-test-');
-      const withSocketPathOf = (bytes: number) => {
-        const nameBytes =
-          bytes - Buffer.byteLength(join(scratch.path, 'lock.sock')) - 1;
-        assert.ok(
-          nameBytes >= 2,
-          `The scratch directory ${scratch.path} is too long for this test`,
-        );
-        return join(
-          scratch.path,
-          `${'ح'.repeat(Math.floor(nameBytes / 2))}${'x'.repeat(nameBytes % 2)}`,
-        );
-      };
-      // One byte less than sun_path, for its ending zero byte.
-      const limit = process.platform === 'linux' ? 107 : 103;
-      const longest = withSocketPathOf(limit);
-      const tooLong = withSocketPathOf(limit + 1);
-      assert.equal(Buffer.byteLength(join(longest, 'lock.sock')), limit);
-      assert.equal(Buffer.byteLength(join(tooLong, 'lock.sock')), limit + 1);
+  test('two stores on a directory too long for a socket path share one key', async () => {
+    // Arrange: a directory of 200 bytes, longer than sun_path on every system.
+    await using scratch = await new TemporaryFiles().directory('mutex-test-');
+    const directory = join(
+      scratch.path,
+      'x'.repeat(200 - scratch.path.length - 1),
+    );
+    await using first = new SocketStore(directory, { clock: globalThis });
+    await using second = new SocketStore(directory, { clock: globalThis });
 
-      // Act
-      await using store = new SocketStore(longest, {
-        clock: globalThis,
-      });
-      const taken = await taskOutcome(
-        new Mutex(store).acquire('product:42', async () => {}),
-      );
-      const refused = (() => {
-        try {
-          return new SocketStore(tooLong, {
-            clock: globalThis,
-          });
-        } catch (error) {
-          return error;
-        }
-      })();
+    // Act
+    const held = await first.acquire('product:42');
+    const whileHeld = await second.tryAcquire('product:42');
+    await held[Symbol.asyncDispose]();
+    const afterRelease = await outcome(second.acquire('product:42'));
 
-      // Assert
-      assert.equal(taken, 'granted');
-      assert.ok(refused instanceof RangeError, String(refused));
-    },
-  );
+    // Assert
+    assert.equal(whileHeld, undefined);
+    assert.equal(afterRelease, 'granted');
+  });
 });
 
 describe('What a socket store shares with other versions on Windows', () => {
@@ -572,21 +544,21 @@ describe('What a socket store shares with other versions on Windows', () => {
       "Object.defineProperty(process, 'platform', { value: 'win32' });",
     )}`,
   ];
-  // Relative and in mixed case, as Windows paths may be. Its socket path would exceed the limit of macOS and Linux, which only matters outside Windows.
-  const directory = `Shared-Locks-${'X'.repeat(100)}`;
+  // Relative and in mixed case, as Windows paths may be.
+  const directory = 'Shared-Locks';
   /**
-   * The pipe of every version after 0.8.18: `zukhruf-mutex-` and the first 32
-   * hex digits of the SHA-256 of the lowercased absolute socket path
-   * `<directory>\lock.sock`. Versions up to 0.8.18 named it `mutex-` and the
-   * hash of the directory, so they do not meet these versions on Windows.
+   * The pipe of the directory: `zukhruf-mutex-` and the first 32 hex digits
+   * of the SHA-256 of the real path of the directory, which must exist.
    */
-  const pipeFor = (socketPath: string) =>
-    `\\\\.\\pipe\\zukhruf-mutex-${hash('sha256', win32.resolve(socketPath).toLowerCase()).slice(0, 32)}`;
+  const pipeFor = (existing: string) =>
+    `\\\\.\\pipe\\zukhruf-mutex-${hash('sha256', realpathSync.native(existing)).slice(0, 32)}`;
 
   test('a store says the hello of this protocol on the pipe named for its directory', async (t) => {
     // Arrange: a leader of a published version listens on the pipe of the directory.
     await using scratch = await new TemporaryFiles().directory('mutex-test-');
-    const pipe = pipeFor(resolve(scratch.path, directory, 'lock.sock'));
+    const shared = join(scratch.path, directory);
+    await mkdir(shared);
+    const pipe = pipeFor(shared);
 
     // Act
     await using follower = await new NodeCommand(
@@ -636,7 +608,9 @@ describe('What a socket store shares with other versions on Windows', () => {
   test('a store that leads listens on the pipe named for its directory', async (t) => {
     // Arrange
     await using scratch = await new TemporaryFiles().directory('mutex-test-');
-    const pipe = pipeFor(resolve(scratch.path, directory, 'lock.sock'));
+    const shared = join(scratch.path, directory);
+    await mkdir(shared);
+    const pipe = pipeFor(shared);
 
     // Act: the store leads, and a follower of a published version says hello on the pipe.
     await using leader = await new NodeCommand(

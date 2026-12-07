@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { hash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { resolve } from 'node:path';
+import { mkdirSync, realpathSync } from 'node:fs';
 
 import type { Clock } from '@zukhruf/async';
 import { PipeEndpoint } from '@zukhruf/pipes';
@@ -33,9 +33,9 @@ export interface SocketStoreOptions {
 }
 
 /**
- * Host-wide locks granted by one elected process over a Unix socket in
- * `directory`. Every process using the store is a candidate: the first one to
- * need a lock with no leader serving wins the election and serves the rest
+ * Host-wide locks granted by one elected process over a local socket named
+ * for `directory`. Every process using the store is a candidate: the first one
+ * to need a lock with no leader serving wins the election and serves the rest
  * until it exits. Each store is a session with a record in the directory.
  * When the leader dies, the kernel closes every connection, a survivor takes
  * over, and the new leader grants nothing until each recorded session
@@ -62,10 +62,15 @@ export class SocketStore
     super();
     const session = randomUUID();
     const sessions = new SessionDirectory(directory, clock);
-    // A Unix socket file in the directory on macOS and Linux; on Windows, a named pipe named by a hash of that path.
-    const endpoint = new PipeEndpoint(resolve(directory, 'lock.sock'), {
-      prefix: 'zukhruf-mutex',
-    });
+    // The socket lives in the folder of @zukhruf/pipes, not in `directory`, so
+    // a long directory cannot exceed the socket path limit. Its name hashes the
+    // real path, which has the on-disk case and no symlink: every spelling of
+    // one directory meets at one socket (ADR 0046).
+    mkdirSync(directory, { recursive: true });
+    const endpoint = new PipeEndpoint(
+      hash('sha256', realpathSync.native(directory)).slice(0, 32),
+      { prefix: 'zukhruf-mutex' },
+    );
     this.#recording = new RecordingConnector(
       sessions,
       session,

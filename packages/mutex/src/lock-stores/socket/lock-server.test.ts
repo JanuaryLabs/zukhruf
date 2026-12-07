@@ -10,6 +10,7 @@ import { LeaseLostError } from '@zukhruf/lease';
 import { PipeEndpoint } from '@zukhruf/pipes';
 import { waitFor } from '@zukhruf/testing/async';
 
+import { directorySocket } from '../../testing/directory-socket.ts';
 import { onUnixSockets } from '../../testing/on-unix-sockets.ts';
 import { LockServer } from './lock-server.ts';
 import { type SocketRole, SocketStore } from './socket-store.ts';
@@ -94,7 +95,7 @@ describe('Lock server', () => {
     'a lock server whose term is lost closes without close(), and a follower then leads at a higher epoch',
     onUnixSockets,
     async (t) => {
-      // Arrange: a server for a term its backend can take away, and a store that follows it.
+      // Arrange: a server for a term its backend can take away, on the socket of the directory, and a store that follows it.
       await using directory = await new TemporaryFiles().directory(
         'mutex-test-',
       );
@@ -105,9 +106,7 @@ describe('Lock server', () => {
       ).campaign();
       assert.ok(term, 'The first campaign in an empty directory must win');
       const server = await LockServer.start(
-        new PipeEndpoint(join(directory.path, 'lock.sock'), {
-          prefix: 'zukhruf-mutex',
-        }),
+        directorySocket(directory.path),
         term,
         { recovery: undefined },
       );

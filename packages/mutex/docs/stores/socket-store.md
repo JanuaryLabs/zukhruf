@@ -8,7 +8,7 @@ A host lock store with a coordinator. The processes that use it elect one leader
 
 ## What
 
-All processes that use `SocketStore` with the same directory are candidates. The first process that needs a key when no leader exists wins the election ([ADR 0001](../adr/0001-every-process-is-a-candidate.md)). It becomes the coordinator and listens on the socket of the directory: `<directory>/lock.sock` on macOS and Linux, or a named pipe on Windows. All processes, the leader also, ask the leader for keys through that socket.
+All processes that use `SocketStore` with the same directory are candidates. The first process that needs a key when no leader exists wins the election ([ADR 0001](../adr/0001-every-process-is-a-candidate.md)). It becomes the coordinator and listens on the socket of the directory. All processes, the leader also, ask the leader for keys through that socket. The socket is not in the directory: its name is the first 32 hex digits of the SHA-256 of the real path of the directory, in the folder of [`@zukhruf/pipes`](../../../pipes/README.md). On macOS and Linux, it is `/tmp/zukhruf-mutex-<uid>/<hash>`; on Windows, it is the named pipe `\\.\pipe\zukhruf-mutex-<hash>`. Thus a directory of any length works, and each spelling of one directory (a symlink, or another case on macOS) gives one socket ([ADR 0046](../adr/0046-the-socket-of-a-directory-is-a-plain-pipe-named-by-a-hash-of-the-folder.md)).
 
 ```ts
 import { Mutex } from '@zukhruf/mutex';
@@ -37,13 +37,12 @@ The leader is a normal app process. You do not start or watch a separate server.
 ## When not
 
 - One process does all the writes. Use [MemoryStore](./memory-store.md).
-- On macOS and Linux, the directory path is long. The absolute socket path `<directory>/lock.sock` must be 103 bytes or less on macOS, and 107 bytes or less on Linux. (Windows has no such limit.) [`@zukhruf/pipes`](../../../pipes/README.md) checks it when the store is made.
 - Your processes start and stop very often while other processes hold keys. Each stop of the leader causes a failover, and the new leader grants nothing until its recovery ends when the old leader did not shut down cleanly.
 - Your processes often freeze or block their event loop for a long time. A process that is frozen during a failover delays each grant of the directory up to its `leaseDuration`, also when it holds no key.
 
 ## How it works
 
-1. A process needs a key and connects to the socket of the directory. On Windows, the socket is the named pipe `\\.\pipe\zukhruf-mutex-<hash of the socket path>` ([`@zukhruf/pipes` ADR 0005](../../../pipes/docs/adr/0005-a-rooted-name-on-windows-is-a-pipe-named-by-a-hash-of-its-path.md)). Versions up to 0.8.18 used `\\.\pipe\mutex-<hash of the directory>`, so they do not meet later versions on Windows. Windows removes a named pipe when its process stops, so a new leader has no stale socket file to remove.
+1. A process needs a key and connects to the socket of the directory. The store makes the directory when it is made, because the name of the socket comes from the real path of the directory. Windows removes a named pipe when its process stops, so a new leader has no stale socket file to remove.
 2. Before its first connection, the store records its **session**: it takes its presence, a kernel lock on `<directory>/sessions/<id>.presence`, and then writes `<directory>/sessions/<id>.json` with its `leaseDuration`. The id is random for each store object. When the store is disposed, it deletes the record and then frees the presence. The next leader learns from these records which sessions can hold keys ([ADR 0033](../adr/0033-a-new-leader-grants-nothing-until-each-recorded-session-reasserted-its-keys-stopped-or-missed-its-lease.md)).
 3. If no process listens, the process starts a campaign. The election is `SqliteElection` of [`@zukhruf/election`](../../../election/docs/concepts/leader-election.md), with the claim file `<directory>/leader.lock` and the epoch file `<directory>/leader.epoch`. If the process wins, it starts the server and connects to itself.
 4. The leader grants keys in the order of the requests. Each fencing token contains the epoch of the leader, so a new leader's tokens are higher than all tokens of earlier leaders.

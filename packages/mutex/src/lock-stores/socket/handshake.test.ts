@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { type Socket, connect, createServer } from 'node:net';
-import { join } from 'node:path';
+import { type Socket, connect } from 'node:net';
 import { describe } from 'node:test';
 
 import { Latch, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
-import { PipeEndpoint } from '@zukhruf/pipes';
 import { waitFor } from '@zukhruf/testing/async';
 
+import { directorySocket } from '../../testing/directory-socket.ts';
 import { linesOf } from '../../testing/lines-of.ts';
 import { onUnixSockets } from '../../testing/on-unix-sockets.ts';
 import { outcome } from '../../testing/outcome.ts';
@@ -31,13 +30,11 @@ const standInLeader = (
 ) =>
   new Server((peer) => {
     linesOf(peer).on('line', (line) => answer(peer, line));
-  }).serve(
-    new PipeEndpoint(join(directory, 'lock.sock'), { prefix: 'zukhruf-mutex' }),
-  );
+  }).serve(directorySocket(directory));
 
 /** Sends `line` to the leader on the socket path, and reads its one answer before the connection ends. */
 async function askLeader(directory: string, line: string, signal: AbortSignal) {
-  const socket = connect(join(directory, 'lock.sock'));
+  const socket = connect(directorySocket(directory).address.path);
   await once(socket, 'connect');
   socket.write(`${line}\n`);
   const lines: string[] = [];
@@ -389,7 +386,7 @@ describe('Socket store protocol handshake', () => {
         clock: globalThis,
       });
       await (await leader.acquire('warm-up'))[Symbol.asyncDispose]();
-      const socket = connect(join(directory.path, 'lock.sock'));
+      const socket = connect(directorySocket(directory.path).address.path);
       await once(socket, 'connect');
       const answers: string[] = [];
       linesOf(socket).on('line', (line) => answers.push(line));
@@ -463,7 +460,7 @@ describe('Socket store protocol handshake', () => {
       });
       await (await leader.acquire('warm-up'))[Symbol.asyncDispose]();
       const socket = connect({
-        path: join(directory.path, 'lock.sock'),
+        path: directorySocket(directory.path).address.path,
         allowHalfOpen: true,
       });
       await once(socket, 'connect');

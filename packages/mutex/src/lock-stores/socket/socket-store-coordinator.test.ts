@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { hash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir } from 'node:fs/promises';
 import { connect } from 'node:net';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { type TestContext, describe } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -15,6 +15,7 @@ import { test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { isRecord } from '../../shared/is-record.ts';
+import { directorySocket } from '../../testing/directory-socket.ts';
 import { grantedWithin } from '../../testing/granted-within.ts';
 import { linesOf } from '../../testing/lines-of.ts';
 import { settle } from '../../testing/timing.ts';
@@ -22,18 +23,6 @@ import { PROTOCOL_VERSION } from './handshake.ts';
 import { LockServerWarning, SocketStore } from './index.ts';
 import { SessionDirectory } from './session-directory.ts';
 import { socketElection } from './socket-election.ts';
-
-/**
- * Where a store meets its leader: `lock.sock` in the directory, or on Windows
- * the pipe named for that socket path
- * (wire-compatibility.test.ts pins both).
- */
-function publishedSocketPath(directory: string) {
-  const socketPath = resolve(directory, 'lock.sock');
-  if (process.platform !== 'win32') return socketPath;
-  const id = hash('sha256', socketPath.toLowerCase()).slice(0, 32);
-  return `\\\\.\\pipe\\zukhruf-mutex-${id}`;
-}
 
 /** Makes `store` the leader of `directory` with its first call, and owns both. */
 async function serving<Extra extends object>(
@@ -110,7 +99,7 @@ async function rawPeer(
   directory: string,
   session: string = randomUUID(),
 ) {
-  const socket = connect(publishedSocketPath(directory));
+  const socket = connect(directorySocket(directory).address.path);
   socket.on('error', () => {});
   await once(socket, 'connect');
   const received: Record<string, unknown>[] = [];

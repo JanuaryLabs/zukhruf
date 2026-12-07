@@ -69,11 +69,11 @@ Backlog #2899 is about this code. A third dialect with a pool is the time to mov
 - Same: each helper reads the queue file and counts its tickets.
 - Differs: the copy in `presence.test.ts` gives 0 for a missing file, and counts line ends. The copy in `ticket-queue-file-store.test.ts` throws an error for a missing file, and counts lines that are not empty.
 
-**The published socket path (test helper).**
+**The socket of a directory (test helper).**
 
-- Places: `publishedSocketPath` in `socket/socket-store-coordinator.test.ts` and in `socket/socket-store-reconnect.test.ts`.
-- Same: nothing differs.
-- Not counted: `PipeEndpoint` of `@zukhruf/pipes` makes the path that the store uses, and it is the code under test. `pipeFor` in `socket/wire-compatibility.test.ts` spells out the published name, because that test pins it.
+- Places: one, `directorySocket` in `src/testing/directory-socket.ts`. The stand-in leaders and peers of `socket/handshake.test.ts`, `socket/socket-store.test.ts`, `socket/socket-store-coordinator.test.ts`, `socket/socket-store-reconnect.test.ts` and `socket/wire-compatibility.test.ts` import it.
+- What it spells out: the name of the socket, the first 32 hex digits of the SHA-256 of the real path of the directory ([ADR 0046](./adr/0046-the-socket-of-a-directory-is-a-plain-pipe-named-by-a-hash-of-the-folder.md)). The store makes the same name, but the tests do not import it from the store: the name is part of the wire.
+- Not counted: `PipeEndpoint` of `@zukhruf/pipes` puts the name in its folder, and it is the code under test for that rule. `pipeFor` in `socket/wire-compatibility.test.ts` spells out the whole Windows pipe name, because that test pins it.
 
 **The file stores of a test (test helper).**
 

@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { type Socket, createServer } from 'node:net';
-import { resolve } from 'node:path';
+import type { Socket } from 'node:net';
 import { type TestContext, describe } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { aborted } from 'node:util';
@@ -11,12 +9,12 @@ import type { FencedLease } from '@zukhruf/fencing';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
-import { PipeEndpoint } from '@zukhruf/pipes';
 import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { LeaseLostError, type LockHandle, Mutex } from '../../index.ts';
 import { isRecord } from '../../shared/is-record.ts';
+import { directorySocket } from '../../testing/directory-socket.ts';
 import { linesOf } from '../../testing/lines-of.ts';
 import { settle } from '../../testing/timing.ts';
 import { watch } from '../../testing/watch.ts';
@@ -71,11 +69,7 @@ async function standInLeader(directory: string) {
         side.markers.push(side.requests.length);
       } else side.requests.push(isRecord(message) ? message : { line });
     });
-  }).serve(
-    new PipeEndpoint(resolve(directory, 'lock.sock'), {
-      prefix: 'zukhruf-mutex',
-    }),
-  );
+  }).serve(directorySocket(directory));
   return { connections, [Symbol.asyncDispose]: () => serving.close() };
 }
 
