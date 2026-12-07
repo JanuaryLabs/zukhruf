@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { type Socket, connect, createServer } from 'node:net';
+import { connect } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { describe } from 'node:test';
@@ -11,11 +11,14 @@ import type { TestContext } from 'node:test';
 
 import { Latch, untilAborted } from '@zukhruf/async';
 import { FileLock, TemporaryFiles } from '@zukhruf/fs';
+import { Server } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
+import { NodeCommand } from '@zukhruf/process';
 import { UnchangedJournal, open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { ProtocolVersionError, SingleFlight } from './index.ts';
+import { directorySocket } from './testing/directory-socket.ts';
 
 // Processes of different versions of this package meet on the wire, so these
 // tests speak it byte by byte, as such a process would.
@@ -43,9 +46,9 @@ async function coordinatorOf(directory: string) {
   return flights;
 }
 
-/** A process of another version on `<directory>/flight.sock`: it sends lines and keeps every byte it gets back. */
+/** A process of another version on the socket of `directory`: it sends lines and keeps every byte it gets back. */
 async function peerOf(directory: string) {
-  const socket = connect(join(directory, 'flight.sock'));
+  const socket = connect(directorySocket(directory).address.path);
   socket.on('error', () => {});
   let received = '';
   let closed = false;
@@ -103,7 +106,7 @@ function linesOf(t: TestContext, peer: Peer, count: number) {
   );
 }
 
-/** A welcomed process of another version on `<directory>/flight.sock`. */
+/** A welcomed process of another version on the socket of `directory`. */
 async function welcomedPeerOf(t: TestContext, directory: string) {
   const peer = await peerOf(directory);
   peer.send('{"op":"hello","protocol":"single-flight","version":1}');
@@ -169,23 +172,19 @@ describe('The wire of a single flight', () => {
       });
       claim.exec('BEGIN EXCLUSIVE');
       const hellos: string[] = [];
-      const peers = new Set<Socket>();
-      const server = createServer((peer) => {
-        peers.add(peer);
-        peer.on('error', () => {});
-        // readline emits the socket's errors again, e.g. a reset on Linux when the client closes with unread data.
-        createInterface({ input: peer })
-          .on('error', () => {})
-          .once('line', (line) => {
-            hellos.push(line);
-            peer.end(
-              '{"op":"refused","protocol":"single-flight","version":2}\n',
-            );
-          });
-      });
-      server.listen(join(directory.path, 'flight.sock'));
-      await once(server, 'listening');
       try {
+        await using _coordinator = await new Server((peer) => {
+          peer.on('error', () => {});
+          // readline emits the socket's errors again, e.g. a reset on Linux when the client closes with unread data.
+          createInterface({ input: peer })
+            .on('error', () => {})
+            .once('line', (line) => {
+              hellos.push(line);
+              peer.end(
+                '{"op":"refused","protocol":"single-flight","version":2}\n',
+              );
+            });
+        }).serve(directorySocket(directory.path));
         await using flights = new SingleFlight({
           clock: globalThis,
           directory: directory.path,
@@ -208,8 +207,6 @@ describe('The wire of a single flight', () => {
           '{"op":"hello","protocol":"single-flight","version":1}',
         ]);
       } finally {
-        for (const peer of peers) peer.destroy();
-        await new Promise<void>((resolve) => server.close(() => resolve()));
         claim.exec('ROLLBACK');
         claim.close();
       }
@@ -440,7 +437,7 @@ describe('The wire of a single flight', () => {
       await waitFor(
         () =>
           assert.ok(
-            existsSync(join(directory.path, 'flight.sock')),
+            existsSync(directorySocket(directory.path).address.path),
             'The coordinator must listen',
           ),
         { signal: t.signal },
@@ -979,4 +976,67 @@ describe('The wire of a single flight while a process holds a key', () => {
       }
     },
   );
+});
+
+describe('The wire of a single flight on Windows', () => {
+  test('a coordinator listens on the pipe named for its directory, and answers the published hello there', async (t) => {
+    // Arrange: a relative directory in mixed case, as Windows paths may be.
+    await using scratch = await new TemporaryFiles().directory('flights-');
+    const directory = 'Shared-Flights';
+    const shared = join(scratch.path, directory);
+    await mkdir(shared);
+    // `zukhruf-single-flight-` and the first 32 hex digits of the SHA-256 of the real path of the directory.
+    const pipe = `\\\\.\\pipe\\zukhruf-single-flight-${hash('sha256', realpathSync.native(shared)).slice(0, 32)}`;
+
+    // Act: a child that runs as on Windows coordinates, and a process of a published version says hello on the pipe.
+    // Outside Windows, `node:net` makes a Unix socket for a pipe name: a file of that name in the working directory.
+    await using coordinator = await new NodeCommand(
+      `
+        import { connect } from 'node:net';
+        import { SingleFlight } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
+        process.chdir(${JSON.stringify(scratch.path)});
+        const flights = new SingleFlight({
+          clock: globalThis,
+          directory: ${JSON.stringify(directory)},
+          codec: { encode: (value) => value, decode: (text) => text },
+        });
+        await flights.run('warm-up', async () => 'warm');
+        const peer = connect(${JSON.stringify(pipe)});
+        let received = '';
+        peer.setEncoding('utf8');
+        peer.on('data', (chunk) => {
+          received += chunk;
+          if (received.includes('\\n')) process.send({ type: 'answer', received });
+        });
+        peer.on('error', (error) => process.send({ type: 'failed', message: String(error) }));
+        peer.write('{"op":"hello","protocol":"single-flight","version":1}\\n');
+      `,
+      {
+        name: 'windows-coordinator',
+        env: process.env,
+        clock: globalThis,
+        nodeOptions: [
+          '--import',
+          `data:text/javascript,${encodeURIComponent(
+            "Object.defineProperty(process, 'platform', { value: 'win32' });",
+          )}`,
+        ],
+      },
+    ).start({ signal: t.signal });
+    // An answer, a failure or an exit; the assertion below says which.
+    await Promise.race([
+      coordinator.next(({ type }) => type === 'answer' || type === 'failed', {
+        signal: t.signal,
+      }),
+      coordinator.process.ended,
+    ]);
+
+    // Assert
+    assert.equal(
+      coordinator.messages.find((message) => message.type === 'answer')
+        ?.received,
+      '{"op":"welcome"}\n',
+      `Messages: ${JSON.stringify(coordinator.messages)} ${coordinator.process.stderrTail()}`,
+    );
+  });
 });

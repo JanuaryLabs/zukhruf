@@ -1,18 +1,17 @@
 import assert from 'node:assert/strict';
 import type { Socket } from 'node:net';
-import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { describe, test } from 'node:test';
 
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
-import { PipeEndpoint } from '@zukhruf/pipes';
 import { NodeCommand } from '@zukhruf/process';
 
 import { flightElection } from './connection/flight-election.ts';
 import { SingleFlight } from './index.ts';
 import { isRecord } from './shared/is-record.ts';
+import { directorySocket } from './testing/directory-socket.ts';
 
 const indexUrl = new URL('./index.ts', import.meta.url);
 
@@ -158,11 +157,7 @@ describe('A follower process of a single flight', () => {
         }
         if (op === 'land') landed.resolve({ peer, id });
       });
-    }).serve(
-      new PipeEndpoint(resolve(directory.path, 'flight.sock'), {
-        prefix: 'zukhruf-single-flight',
-      }),
-    );
+    }).serve(directorySocket(directory.path));
     await using follower = await followerProcess(
       directory.path,
       `

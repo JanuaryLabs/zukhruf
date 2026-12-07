@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { readFile, rm } from 'node:fs/promises';
-import { type Socket, createServer } from 'node:net';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { describe, test } from 'node:test';
@@ -12,6 +10,7 @@ import { setTimeout } from 'node:timers/promises';
 import { untilAborted } from '@zukhruf/async';
 import { SqliteElection } from '@zukhruf/election';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
+import { Server } from '@zukhruf/net';
 import { NodeCommand, type NodeProcess } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
@@ -21,6 +20,7 @@ import {
   callerSource,
   journalOf,
 } from './testing/caller.ts';
+import { directorySocket } from './testing/directory-socket.ts';
 import { succeedLastLeader } from './testing/succeed-last-leader.ts';
 
 const flightElectionUrl = new URL(
@@ -324,12 +324,8 @@ async function rejectingSuccessor(
     }).campaign({ timeout: Infinity, signal });
     assert.ok(term, 'The test process must win the next term');
     serving.defer(() => term.resign());
-    const socketPath = join(directory, 'flight.sock');
-    // The dead coordinator left its socket file behind.
-    await rm(socketPath, { force: true });
-    const peers = new Set<Socket>();
-    const server = createServer((peer) => {
-      peers.add(peer);
+    // The endpoint removes the socket file that the dead coordinator left behind.
+    const server = new Server((peer) => {
       peer.on('error', () => {});
       // readline emits the socket's errors again, e.g. a reset on Linux when the client closes with unread data.
       const lines = createInterface({ input: peer }).on('error', () => {});
@@ -351,12 +347,7 @@ async function rejectingSuccessor(
         }
       });
     });
-    serving.defer(async () => {
-      for (const peer of peers) peer.destroy();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    });
-    server.listen(socketPath);
-    await once(server, 'listening');
+    serving.use(await server.serve(directorySocket(directory)));
   } finally {
     for (const worker of frozen) worker.process.signal('SIGCONT');
   }
@@ -494,6 +485,10 @@ describe('A single flight across processes when the coordinator disposes', () =>
       await heard(t, joiner, 'joined', 'j');
       // Larger than a socket buffer, so most of the landing waits in this process while the joiner is frozen.
       const report = 'x'.repeat(2 * 1024 * 1024);
+      assert.ok(
+        existsSync(directorySocket(directory.path).address.path),
+        'The coordinator must listen on the socket of its directory',
+      );
 
       // Act: the leader lands, and its process stops coordinating at once.
       joiner.process.signal('SIGSTOP');
@@ -506,7 +501,7 @@ describe('A single flight across processes when the coordinator disposes', () =>
         await waitFor(
           () =>
             assert.equal(
-              existsSync(join(directory.path, 'flight.sock')),
+              existsSync(directorySocket(directory.path).address.path),
               false,
             ),
           { signal: t.signal },

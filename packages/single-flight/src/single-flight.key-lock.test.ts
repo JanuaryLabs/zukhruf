@@ -1,32 +1,19 @@
 import assert from 'node:assert/strict';
-import { hash } from 'node:crypto';
-import { once } from 'node:events';
 import { readFile, rm, writeFile } from 'node:fs/promises';
-import { type Socket, createServer } from 'node:net';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 
 import { SqliteElection } from '@zukhruf/election';
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Server } from '@zukhruf/net';
 import { NodeCommand, type NodeProcess } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { callerSource, journalOf } from './testing/caller.ts';
+import { directorySocket } from './testing/directory-socket.ts';
 import { succeedLastLeader } from './testing/succeed-last-leader.ts';
-
-/**
- * Where the processes on `directory` meet their coordinator: `flight.sock` in
- * the directory, or on Windows a named pipe whose name comes from that socket
- * path, as this protocol names it.
- */
-function socketPathOf(directory: string) {
-  const socketPath = resolve(directory, 'flight.sock');
-  if (process.platform !== 'win32') return socketPath;
-  const id = hash('sha256', socketPath.toLowerCase()).slice(0, 32);
-  return `\\\\.\\pipe\\zukhruf-single-flight-${id}`;
-}
 
 /** A caller process on `directory`, ready for orders. */
 async function caller(t: TestContext, directory: string, name: string) {
@@ -106,10 +93,8 @@ async function leadingCoordinator(directory: string) {
   assert.ok(term, 'The first campaign in an empty directory must win');
   serving.defer(() => term.resign());
   const connections: string[][] = [];
-  const peers = new Set<Socket>();
   let sequence = 0n;
-  const server = createServer((peer) => {
-    peers.add(peer);
+  const server = new Server((peer) => {
     peer.on('error', () => {});
     const requests: string[] = [];
     connections.push(requests);
@@ -133,12 +118,7 @@ async function leadingCoordinator(directory: string) {
       if (request.op === 'land') peer.write(`{"op":"ack","id":${id}}\n`);
     });
   });
-  serving.defer(async () => {
-    for (const peer of peers) peer.destroy();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  });
-  server.listen(socketPathOf(directory));
-  await once(server, 'listening');
+  serving.use(await server.serve(directorySocket(directory)));
   const served = serving.move();
   return {
     connections,

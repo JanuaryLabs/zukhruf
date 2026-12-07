@@ -12,6 +12,7 @@ import { waitFor } from '@zukhruf/testing/async';
 
 import { LeaseLostError, SingleFlight } from '../index.ts';
 import { KeyLocks } from '../key-lock/key-locks.ts';
+import { directorySocket } from '../testing/directory-socket.ts';
 import { FlightServer } from './flight-server.ts';
 
 /**
@@ -122,9 +123,7 @@ describe('Flight server', () => {
       ).campaign();
       assert.ok(term, 'The first campaign in an empty directory must win');
       const server = await FlightServer.start(
-        new PipeEndpoint(join(directory.path, 'flight.sock'), {
-          prefix: 'zukhruf-single-flight',
-        }),
+        directorySocket(directory.path),
         term,
         { locks: new KeyLocks(directory.path, 10, globalThis) },
       );

@@ -23,6 +23,7 @@ import {
   NetworkDirectoryError,
   SingleFlight,
 } from './index.ts';
+import { directorySocket } from './testing/directory-socket.ts';
 
 const realStatfs = fsPromises.statfs;
 
@@ -756,7 +757,7 @@ describe('A single flight in its directory', () => {
       await waitFor(
         () =>
           assert.ok(
-            existsSync(join(directory.path, 'flight.sock')),
+            existsSync(directorySocket(directory.path).address.path),
             'The second term must start serving',
           ),
         { signal: t.signal },
@@ -781,6 +782,90 @@ describe('A single flight in its directory', () => {
     );
     assert.deepEqual(result, { value: 'done', joined: false });
   });
+
+  test('two single flights on a directory too long for a socket path share one flight', async (t) => {
+    // Arrange: a directory of 200 bytes, longer than sun_path on every system, that does not exist yet.
+    await using scratch = await new TemporaryFiles().directory('flights-');
+    const directory = join(
+      scratch.path,
+      'x'.repeat(200 - scratch.path.length - 1),
+    );
+    await using leader = new SingleFlight({
+      clock: globalThis,
+      directory,
+      codec: asText,
+    });
+    await using joiner = new SingleFlight({
+      clock: globalThis,
+      directory,
+      codec: asText,
+    });
+    const sync = controlledWork<string>();
+
+    // Act
+    const led = settle(leader.run('sync', sync.work));
+    await sync.started;
+    const joining = Promise.withResolvers<void>();
+    const joined = settle(
+      joiner.run('sync', neverRuns, { onJoin: joining.resolve }),
+    );
+    // A joiner that led instead settles at once, with the error of neverRuns.
+    await untilAborted(Promise.race([joining.promise, joined]), t.signal);
+    sync.finish('done');
+
+    // Assert
+    assert.deepEqual(await Promise.all([led, joined]), [
+      { value: { value: 'done', joined: false } },
+      { value: { value: 'done', joined: true } },
+    ]);
+  });
+
+  // A socket inside the directory met through the kernel's symlink lookup; a socket named by a hash meets only if the hash is of the real path.
+  test(
+    'a single flight on a symlink to a directory joins the flight that a single flight on that directory leads',
+    {
+      skip:
+        process.platform === 'win32'
+          ? 'A symlink on Windows needs a privilege that a test run may not have'
+          : false,
+    },
+    async (t) => {
+      // Arrange: one single flight names the directory, and the other names it through a symlink.
+      await using scratch = await new TemporaryFiles().directory('flights-');
+      const directory = join(scratch.path, 'flights');
+      const link = join(scratch.path, 'link');
+      await fsPromises.mkdir(directory);
+      await fsPromises.symlink(directory, link);
+      await using leader = new SingleFlight({
+        clock: globalThis,
+        directory,
+        codec: asText,
+      });
+      await using viaLink = new SingleFlight({
+        clock: globalThis,
+        directory: link,
+        codec: asText,
+      });
+      const sync = controlledWork<string>();
+
+      // Act
+      const led = settle(leader.run('sync', sync.work));
+      await sync.started;
+      const joining = Promise.withResolvers<void>();
+      const joined = settle(
+        viaLink.run('sync', neverRuns, { onJoin: joining.resolve }),
+      );
+      // A caller that led instead settles at once, with the error of neverRuns.
+      await untilAborted(Promise.race([joining.promise, joined]), t.signal);
+      sync.finish('done');
+
+      // Assert
+      assert.deepEqual(await Promise.all([led, joined]), [
+        { value: { value: 'done', joined: false } },
+        { value: { value: 'done', joined: true } },
+      ]);
+    },
+  );
 
   test('a single flight and a socket lock store of @zukhruf/mutex share a directory without meeting', async () => {
     // Arrange

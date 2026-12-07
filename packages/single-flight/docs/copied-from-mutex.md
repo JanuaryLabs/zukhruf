@@ -14,6 +14,8 @@ On 2026-11-09, this package copied the mutex commits `39f1cb3` and `d9a7c36` (ba
 
 On 2026-11-16, this package copied the mutex commit `cc26618` (backlog #4371, step 3c). A follower observes the coordinator with the `LeaderObserver` of `@zukhruf/election`, so a frozen coordinator is ended ([ADR 0011](./adr/0011-a-follower-observes-the-coordinator-so-a-frozen-coordinator-is-ended.md)). The 10 ms waits of the electing connector are gone. `SingleFlightOptions` has `leaseDuration`, as `SocketStoreOptions` has.
 
+On 2026-12-07, this package copied the mutex commit `7fb40a04` (backlog #7552). The flight server listens on a plain `@zukhruf/pipes` name, the first 32 hex digits of the SHA-256 of `realpathSync.native(directory)`, in `/tmp/zukhruf-single-flight-<uid>` (a named pipe on Windows), not on `<directory>/flight.sock`. A directory of any length works ([ADR 0012](./adr/0012-the-socket-of-a-directory-is-a-plain-pipe-named-by-a-hash-of-the-folder.md)). The tests spell the address with `testing/directory-socket.ts`, a copy of the mutex helper.
+
 ## Moved to `@zukhruf/rpc`
 
 The transport is no longer a copy (#4984). `connection/connection.ts`, `connection/connector.ts`, `connection/connection-supervisor.ts` and `connection/connection-closed-error.ts` are deleted: `Connection`, `Connector`, `ConnectionSupervisor` and `ConnectionClosedError` come from `@zukhruf/rpc`, as in the mutex. `Connection.close()` returns a promise here too, so the supervisor waits for it as the mutex's did. `FlightConnection` and `FlightConnector` are in `protocol/flight-protocol.ts`. The map of the runs that wait for an answer is `PendingCalls` of `@zukhruf/rpc`: `FlightClient` keeps only the `onJoin` of each run and its wait for the key's lock beside it. Each run goes again after a loss. The supervisor's `Unavailable` state still cannot occur in this package: `ElectingConnector.connect` never gives `undefined` (backlog #2520).
@@ -70,8 +72,7 @@ The message names the single flight's coordinator, not the socket store's leader
 - In the mutex, `#lead` wraps its own socket in `OwnServerConnection`, so its close waits until the own lock server read the last release ([mutex ADR 0018](../../mutex/docs/adr/0018-the-next-leader-skips-the-grace-window-after-a-clean-shutdown.md)). `#coordinate` uses a plain `SocketConnection`.
 
 **`lock-stores/socket/socket-store.ts` (`socketPathFor`, `SOCKET_PATH_LIMIT`) → `connection/socket-path.ts`.**
-Both copies are gone. `@zukhruf/sqlite-notify` needed the same code, a third place, so it moved to `@zukhruf/pipes` (`88c36cd`). The mutex uses it since `4be9834`, and this package since the commit that removed `connection/socket-path.ts`. `single-flight.ts` makes `new PipeEndpoint(resolve(directory, 'flight.sock'), { prefix: 'zukhruf-single-flight' })`. The Windows pipe is `\\.\pipe\zukhruf-single-flight-<hash of the socket path>`. The limit is 103 bytes on macOS and 107 bytes on Linux.
-Note: on 2026-10-09, on macOS 27 with Node.js 26.10.0, a probe listened and connected on socket paths of 104 to 111 bytes. That is not true on Node.js 26.13.0 or 24.22.2: the same probe on the same computer takes 104 bytes and refuses 105 bytes with `EINVAL` (pool map research 20h, section 2). The limit of 103 bytes keeps one byte less, for the ending zero byte of `sun_path`, as `@zukhruf/pipes` does.
+Both copies are gone. `@zukhruf/sqlite-notify` needed the same code, a third place, so it moved to `@zukhruf/pipes` (`88c36cd`). The mutex uses it since `4be9834`, and this package since the commit that removed `connection/socket-path.ts`. Since backlog #7552, the name of the socket is a hash of the directory, not a path in it, so the socket path limit no longer applies to the directory. The section "The wiring of an electing client" records the name.
 
 **`lock-stores/socket/lock-server.ts` → `coordinator/flight-server.ts`.**
 
@@ -112,14 +113,17 @@ The test helper `listening` is byte-identical in the two files. It connects to a
 
 ## Test helpers copied
 
-The tests start real processes, so this package also copies a helper from `packages/mutex/src/testing`. It is not part of the package: the build leaves `src/testing` out. The stand-in servers of both packages' tests are a `Server` of `@zukhruf/net` on a `PipeEndpoint` since backlog #6078, so `testing/stand-in-server.ts` is no longer a copy.
+The tests start real processes, so this package also copies two helpers from `packages/mutex/src/testing`. It is not part of the package: the build leaves `src/testing` out. The stand-in servers of both packages' tests are a `Server` of `@zukhruf/net` on a `PipeEndpoint` since backlog #6078, so `testing/stand-in-server.ts` is no longer a copy.
 
 **`testing/succeed-last-leader.ts` → `testing/succeed-last-leader.ts`.**
 It wins and resigns a term of `flightElection`, not of `socketElection`. Its comment says coordinator and single flights. The tests that start caller processes dispose it after their processes, so the suite leaves no socket file of an election pipe in the temporary folder of the system.
 
+**`testing/directory-socket.ts` → `testing/directory-socket.ts`.**
+Only the prefix `zukhruf-single-flight` and the words of the comment differ. It spells out the address of the coordinator for the stand-in coordinators and peers of `coordinator/flight-server.test.ts`, `flight-protocol.test.ts`, `single-flight.test.ts`, `single-flight.failover.test.ts`, `single-flight.key-lock.test.ts` and `single-flight.process-exit.test.ts`. The name is part of the wire, so the tests do not import it from `SingleFlight`.
+
 The temporary directory of the tests is not a copy: the tests use `TemporaryFiles` of `@zukhruf/fs`, with the prefix `flights-`. The worker process is not a copy either: the tests use `NodeCommand` of `@zukhruf/process`, as the mutex and the election do. The tests keep no copy of `fact-timeout.ts`: a wait in a test ends at the limit of the test, `t.signal` (backlog #4205).
 
-This helper does not belong in `@zukhruf/coordinator`. It stays a copy. Only a test helper whose knowledge is in three or more repositories goes into `@zukhruf/testing` ([testing ADR 0016](../../testing/docs/adr/0016-a-test-helper-goes-into-an-area-when-three-repositories-have-its-knowledge-and-it-does-not-use-mock.md)). The knowledge of this helper is only in this repository.
+These helpers do not belong in `@zukhruf/coordinator`. They stay copies. Only a test helper whose knowledge is in three or more repositories goes into `@zukhruf/testing` ([testing ADR 0016](../../testing/docs/adr/0016-a-test-helper-goes-into-an-area-when-three-repositories-have-its-knowledge-and-it-does-not-use-mock.md)). The knowledge of these helpers is only in this repository.
 
 ## Not copied
 
@@ -145,6 +149,7 @@ The rules below are not file copies. Each package writes them in its own code, s
 **The wiring of an electing client.**
 
 - Places: the constructor and `[Symbol.asyncDispose]` of `SingleFlight` (`single-flight.ts`), and of `SocketStore` (`lock-stores/socket/socket-store.ts`).
+- Same: the address of the server. The constructor makes the directory, and the endpoint is `new PipeEndpoint(hash('sha256', realpathSync.native(directory)).slice(0, 32), { prefix })`. The prefix is `zukhruf-single-flight` here and `zukhruf-mutex` in the mutex ([ADR 0012](./adr/0012-the-socket-of-a-directory-is-a-plain-pipe-named-by-a-hash-of-the-folder.md), mutex ADR 0046).
 - Same: the client talks through a `ConnectionSupervisor`, a `LocalDirectoryConnector` and an `ElectingConnector`. `serve` starts the server through an `AsyncDisposableStack`, so a failure before the server fully started closes it. The servers of this process are in one stack. The disposal closes the client first, and then the servers.
 - Differs: the flight server gets no recovery. It gets the key locks, and the client gets them too, with a read of the epoch on disk (`lastEpoch` of the election) to find a stale lead ([ADR 0010](./adr/0010-a-leader-holds-a-kernel-lock-on-its-key-until-its-outcome-is-handed-over.md)). The lock server gets a recovery in each term after the first, except after a clean shutdown (mutex ADR 0018, mutex ADR 0033). `SocketStore` is also a session: it makes a random session id, records the session through a `RecordingConnector` between the `LocalDirectoryConnector` and the `ElectingConnector`, and deletes the record after its client closed and before its servers close. Its `leaseDuration` defaults to 15000 in the store, because the record needs the number. `SocketStore` emits its role events: `leader` in `serve`, and `follower` from `connected`. The single flight has no role event. Both give their `leaseDuration` option to the election, and neither has a poll interval for the election. The single flight keeps a constant of 10 milliseconds for its key locks only (backlog #4433).
 
@@ -234,7 +239,7 @@ A third place is the time to move it into `src/testing` (backlog #4087).
 - **As is:** the socket connection. The connection and the connection supervisor are in `@zukhruf/rpc` now.
 - **With parameters:**
   - the election: done in `@zukhruf/election`, where the names of its two files are options. The mutex and this package use it;
-  - the socket path: done in `@zukhruf/pipes`, where the file name and the pipe prefix are what `PipeEndpoint` takes. The mutex and this package use it;
+  - the address of the server: `@zukhruf/pipes` places the socket, and each package names it by the hash of its directory, with its own prefix;
   - the handshake: the protocol name and the version;
   - the electing connector: the `connected` callback, and what wraps the connection. It checks no message: the class that reads the protocol checks it;
   - the server: what serves each connection, and how `close` ends each connection;

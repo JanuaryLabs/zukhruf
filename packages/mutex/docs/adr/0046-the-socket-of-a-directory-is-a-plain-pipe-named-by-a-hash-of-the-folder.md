@@ -20,7 +20,7 @@ new PipeEndpoint(hash('sha256', realpathSync.native(directory)).slice(0, 32), {
 
 The name is plain, so `@zukhruf/pipes` puts it in its folder of the user: `/tmp/zukhruf-mutex-<uid>/<hash>` on macOS and Linux (pipes ADR 0002), and `\\.\pipe\zukhruf-mutex-<hash>` on Windows. The socket path has about 56 bytes for each directory.
 
-The hash is of `realpathSync.native`, not of the JavaScript `realpathSync`. Measured with Node 26.12.1 on macOS (a file system that ignores case): `casedir`, `CASEDIR` and a symlink to the folder `CaseDir` all give `…/CaseDir` with the native call, and the JavaScript call keeps the case that the caller typed. Thus each spelling of one directory gives one socket. The real path needs the directory, so the store makes it first. `KeyLocks` of `@zukhruf/single-flight` also calls `mkdirSync` in its constructor (`src/key-lock/key-locks.ts`).
+The hash is of `realpathSync.native`, not of the JavaScript `realpathSync`. Measured with Node 26.12.1 on macOS (a file system that ignores case): `casedir`, `CASEDIR` and a symlink to the folder `CaseDir` all give `…/CaseDir` with the native call, and the JavaScript call keeps the case that the caller typed. Thus each spelling of one directory gives one socket. The real path needs the directory, so the store makes it first, in its constructor. Before this, the directory was made only at the first campaign of the election. `@zukhruf/single-flight` does the same since its ADR 0012.
 
 The other files stay in the directory: `leader.lock`, `leader.epoch` and the folder `sessions`.
 

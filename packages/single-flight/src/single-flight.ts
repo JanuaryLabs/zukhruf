@@ -1,4 +1,5 @@
-import { resolve } from 'node:path';
+import { hash } from 'node:crypto';
+import { mkdirSync, realpathSync } from 'node:fs';
 
 import { type Clock, untilAborted } from '@zukhruf/async';
 import type { FencedLease } from '@zukhruf/fencing';
@@ -29,12 +30,12 @@ const SEQUENCE_BITS = 32n;
 export interface SingleFlightOptions<T> {
   /**
    * The local folder where the processes that share flights meet. They keep
-   * `flight.lock`, `flight.epoch`, `flight.sock` and the folder
-   * `execution-locks` there, so every process that names the same folder is
-   * in one group, and callers of one key share a flight across that group. There is no default: one shared default would
-   * put every application on the host into one group, and unrelated
-   * applications that use the same key would join each other's flights. It
-   * must be on a local file system.
+   * `flight.lock`, `flight.epoch` and the folder `execution-locks` there, so
+   * every process that names the same folder is in one group, and callers of
+   * one key share a flight across that group. There is no default: one shared
+   * default would put every application on the host into one group, and
+   * unrelated applications that use the same key would join each other's
+   * flights. It must be on a local file system.
    */
   directory: string;
   /** Turns the flight's value into text for the processes that joined it, and back. */
@@ -87,10 +88,15 @@ export class SingleFlight<T> implements AsyncDisposable {
     leaseDuration,
   }: SingleFlightOptions<T>) {
     this.#codec = codec;
-    // A Unix socket file in the directory on macOS and Linux; on Windows, a named pipe named by a hash of that path.
-    const endpoint = new PipeEndpoint(resolve(directory, 'flight.sock'), {
-      prefix: 'zukhruf-single-flight',
-    });
+    // The socket lives in the folder of @zukhruf/pipes, not in `directory`, so
+    // a long directory cannot exceed the socket path limit. Its name hashes the
+    // real path, which has the on-disk case and no symlink: every spelling of
+    // one directory meets at one socket (ADR 0012).
+    mkdirSync(directory, { recursive: true });
+    const endpoint = new PipeEndpoint(
+      hash('sha256', realpathSync.native(directory)).slice(0, 32),
+      { prefix: 'zukhruf-single-flight' },
+    );
     const election = flightElection(directory, clock, leaseDuration);
     const locks = new KeyLocks(directory, POLL_INTERVAL, clock);
     this.#client = new FlightClient(
