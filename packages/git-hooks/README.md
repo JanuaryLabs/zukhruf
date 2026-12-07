@@ -549,11 +549,11 @@ Apart from a migration that throws, the step never stops a push for a reason out
   ```
 
 - When the push does not send the branch that HEAD is on, at HEAD, or when HEAD is on no branch.
-- When a lockfile that the bump would rewrite links a package from another checkout (`file:../<folder>`, `npm link`), such as context-compiler's `@eltjs` links to elt. npm rewrites the lockfile in a snapshot outside the repo, where that link does not resolve, so the bump would drop it. The step reads each `resolved` from the folder of its lockfile, so a project's link to a folder of the repo, such as `../../bundle` from `coding/skills/write-test`, is not such a link: the snapshot holds that folder, and the bump keeps the link (#7164):
+- When npm drops a link to another checkout from a lockfile. The private snapshot gets a copy of the `package.json` of each folder one level above the repo that a lockfile links, such as context-compiler's workspaces `../elt/packages/*`, at the same path, so npm keeps each such link and the bump goes on. The copies are files of the snapshot: the other checkout gets no write, and its pins stay. A folder that this machine lacks, or a folder further up, gets no copy, and npm drops its link (#7579):
 
   ```text
-  bump      skipped: @zukhruf packages are behind, but these lockfiles link packages from another checkout, which a bump in a snapshot would drop; bump them by hand:
-              package-lock.json: 29 links, such as @eltjs/chunking → ../elt/packages/chunking
+  bump      skipped: @zukhruf packages are behind 0.8.390, but npm dropped these links to another checkout, so nothing is committed:
+              package-lock.json: @eltjs/chunking → ../elt/packages/chunking
   ```
 
 Any other failure of `npm install` or `npm update` stops the push, with the output of npm. This step writes to the repo and runs npm with the tool environment through `Push`, as an exception to the rule that a step never writes the working tree ([ADR 0007](./docs/adr/0007-a-pre-push-step-brings-the-repo-to-the-newest-release-of-a-scope.md)).

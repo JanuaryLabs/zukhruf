@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { glob, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -109,25 +109,27 @@ async function registry(
 // @zukhruf/x 1.0.0, @zukhruf/y 1.0.0 and `carrier`, a third party that
 // depends on @zukhruf/y ^1.0.0; it can release @zukhruf/x 1.1.0, whose
 // dependencies are `next`, and @zukhruf/y 1.1.0. With `carrier`, the root
-// also depends on carrier 1.0.0. With `linkedOutside`, the root also depends
-// on `outside`, a folder beside the repo (`file:../outside`), which npm records
-// as a link outside the repo. With `toolLink`, `tool` also depends on a folder
-// by a link: `'repo'` links `shared`, a folder of the repo
-// (`file:../shared`), and `'above'` links `outside`, a folder beside the repo
-// (`file:../../outside`). `onInstall` runs at each request of an
-// `npm install`.
+// also depends on carrier 1.0.0. With `eltWorkspaces`, the root's workspaces
+// are `../elt/packages/*`, the packages @elt/a and @elt/b of a checkout beside
+// the repo, as context-compiler's are, and @elt/a depends on @elt/b. With
+// `toolLink`, `tool` also links a folder: `'repo'` depends on `shared`, a
+// folder of the repo (`file:../shared`), and with `'above'` its workspace is
+// `outside`, a folder beside the folder of the repo (`../../../outside`). npm
+// keeps a `file:` link of the lockfile whose folder it cannot find, but finds a
+// workspace only in its folder.
+// `onInstall` runs at each request of an `npm install`.
 async function releasedRepository(
   top: string,
   {
     next = {},
     carrier = false,
-    linkedOutside = false,
+    eltWorkspaces = false,
     toolLink,
     onInstall = async () => {},
   }: {
     readonly next?: Readonly<Record<string, string>>;
     readonly carrier?: boolean;
-    readonly linkedOutside?: boolean;
+    readonly eltWorkspaces?: boolean;
     readonly toolLink?: 'repo' | 'above';
     readonly onInstall?: () => Promise<void>;
   } = {},
@@ -196,8 +198,8 @@ async function releasedRepository(
         dependencies: {
           '@zukhruf/x': '^1.0.0',
           ...(carrier ? { carrier: '1.0.0' } : {}),
-          ...(linkedOutside ? { outside: 'file:../outside' } : {}),
         },
+        ...(eltWorkspaces ? { workspaces: ['../elt/packages/*'] } : {}),
       },
       null,
       2,
@@ -212,8 +214,8 @@ async function releasedRepository(
         dependencies: {
           '@zukhruf/x': '1.0.0',
           ...(toolLink === 'repo' ? { shared: 'file:../shared' } : {}),
-          ...(toolLink === 'above' ? { outside: 'file:../../outside' } : {}),
         },
+        ...(toolLink === 'above' ? { workspaces: ['../../../outside'] } : {}),
       },
       null,
       2,
@@ -224,10 +226,25 @@ async function releasedRepository(
       'shared/package.json',
       JSON.stringify({ name: 'shared', version: '1.0.0' }),
     );
-  if (linkedOutside || toolLink === 'above') {
-    await mkdir(join(top, 'outside'));
+  if (eltWorkspaces)
+    for (const [name, dependencies] of [
+      ['a', { '@elt/b': '1.0.0' }],
+      ['b', {}],
+    ] as const) {
+      await mkdir(join(top, 'elt/packages', name), { recursive: true });
+      await writeFile(
+        join(top, 'elt/packages', name, 'package.json'),
+        JSON.stringify({
+          name: `@elt/${name}`,
+          version: '1.0.0',
+          dependencies,
+        }),
+      );
+    }
+  if (toolLink === 'above') {
+    await mkdir(join(top, '../outside'));
     await writeFile(
-      join(top, 'outside/package.json'),
+      join(top, '../outside/package.json'),
       JSON.stringify({ name: 'outside', version: '1.0.0' }),
     );
   }
@@ -521,13 +538,64 @@ test('a package of the scope that a third party brings in moves to the newest ve
   assert.equal(await repo.git('status', '--porcelain'), '');
 });
 
-test('a lockfile that links a package from another checkout skips the step and writes nothing, because a bump in a snapshot would drop the link', async () => {
+// The entries of a lockfile of a commit, by key.
+async function lockedEntries(
+  repo: { readonly git: (...args: string[]) => Promise<string> },
+  commit: string,
+  path: string,
+): Promise<Readonly<Record<string, unknown>>> {
+  const lockfile: { readonly packages: Readonly<Record<string, unknown>> } =
+    JSON.parse(await repo.git('show', `${commit}:${path}`));
+  return lockfile.packages;
+}
+
+test('a lockfile whose workspaces are packages of a checkout beside the repo moves to the newest release and keeps each link and each workspace entry, and the other checkout keeps its files', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await releasedRepository(folder.path, { linkedOutside: true });
+  const repo = await releasedRepository(folder.path, { eltWorkspaces: true });
   await using _ = repo.registry;
   repo.registry.release('@zukhruf/x@1.1.0');
-  const lockfile = await readFile(join(repo.root, 'package-lock.json'), 'utf8');
+  const before = await lockedEntries(repo, repo.local, 'package-lock.json');
+  const elt = async () =>
+    (
+      await Array.fromAsync(
+        glob('**', { cwd: join(folder.path, 'elt'), withFileTypes: false }),
+      )
+    ).sort();
+  const eltFiles = await elt();
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+@zukhruf packages moved to 1\.1\.0 in 2 lockfiles as [0-9a-f]{7}; push again$/m,
+  );
+  const bump = await repo.head();
+  assert.equal(await repo.locked(bump, 'package-lock.json'), '1.1.0');
+  const after = await lockedEntries(repo, bump, 'package-lock.json');
+  for (const key of [
+    '../elt/packages/a',
+    '../elt/packages/b',
+    'node_modules/@elt/a',
+    'node_modules/@elt/b',
+  ]) {
+    assert.notEqual(before[key], undefined, key);
+    assert.deepEqual(after[key], before[key], key);
+  }
+  assert.deepEqual(await elt(), eltFiles);
+});
+
+test('a lockfile of a project whose workspace is a folder two folders above the repo root skips the step and writes nothing, because the snapshot has no place beside it for that folder', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const top = join(folder.path, 'top');
+  await mkdir(top);
+  const repo = await releasedRepository(top, { toolLink: 'above' });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
 
   // Act
   const result = await repo.push('--quiet', 'origin', 'main');
@@ -536,13 +604,32 @@ test('a lockfile that links a package from another checkout skips the step and w
   assert.equal(result.code, 0, result.stderr);
   assert.match(
     result.stderr,
-    /^bump\s+skipped: @zukhruf packages are behind, but these lockfiles link packages from another checkout, which a bump in a snapshot would drop; bump them by hand:\n\s+package-lock\.json: 1 link, such as outside → \.\.\/outside$/m,
+    /^bump\s+skipped: @zukhruf packages are behind 1\.1\.0, but npm dropped these links to another checkout, so nothing is committed:\n\s+tool\/package-lock\.json: outside → \.\.\/\.\.\/\.\.\/outside$/m,
   );
+  assert.equal(await repo.head(), repo.local);
+  assert.equal(await repo.git('status', '--porcelain'), '');
+});
+
+test('a lockfile that links a folder of another checkout that this machine does not have skips the step and writes nothing, because npm would drop the link', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, { eltWorkspaces: true });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+  await rm(join(folder.path, 'elt'), { recursive: true });
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+skipped: @zukhruf packages are behind 1\.1\.0, but npm dropped these links to another checkout, so nothing is committed:\n\s+package-lock\.json: @elt\/a → \.\.\/elt\/packages\/a\n\s+package-lock\.json: @elt\/b → \.\.\/elt\/packages\/b$/m,
+  );
+  assert.equal(await repo.head(), repo.local);
+  assert.equal(await repo.git('status', '--porcelain'), '');
   assert.equal(await repo.remoteHead(), repo.local);
-  assert.equal(
-    await readFile(join(repo.root, 'package-lock.json'), 'utf8'),
-    lockfile,
-  );
 });
 
 test('a lockfile of a project that links a folder of the repo moves to the newest release and keeps the link, because the link resolves in the snapshot', async () => {
@@ -570,27 +657,6 @@ test('a lockfile of a project that links a folder of the repo moves to the newes
     resolved: '../shared',
     link: true,
   });
-});
-
-test('a lockfile of a project that links a folder above the repo root skips the step and writes nothing', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await releasedRepository(folder.path, { toolLink: 'above' });
-  await using _ = repo.registry;
-  repo.registry.release('@zukhruf/x@1.1.0');
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'main');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.match(
-    result.stderr,
-    /^\s+tool\/package-lock\.json: 1 link, such as outside → \.\.\/\.\.\/outside$/m,
-  );
-  assert.equal(await repo.head(), repo.local);
-  assert.equal(await repo.git('status', '--porcelain'), '');
-  assert.equal(await repo.remoteHead(), repo.local);
 });
 
 const zukhruf = new URL('../../../', import.meta.url).pathname;

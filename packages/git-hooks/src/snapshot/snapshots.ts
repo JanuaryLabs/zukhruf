@@ -8,6 +8,7 @@ import { FileLock, TemporaryFiles } from '@zukhruf/fs';
 import { type Git, gitIn } from '../git.ts';
 import { hasInstallDrift } from './drift.ts';
 import { installFor, leaseInstall } from './installs.ts';
+import { copyLinkedManifests } from './linked-manifests.ts';
 import { linkPackages } from './packages.ts';
 import { workspaceFolders } from './workspaces.ts';
 
@@ -129,12 +130,18 @@ export class Snapshots implements AsyncDisposable {
 
   // A clone of `commit` with packages that no other caller shares: a step
   // that writes files writes them there, so the steps that read the shared
-  // snapshot never see them. Disposing it deletes the clone.
+  // snapshot never see them. npm rewrites a lockfile there as in the repo,
+  // with the manifest of each folder beside the repo that a lockfile links
+  // (`copyLinkedManifests`). Disposing it deletes the clone.
   async openPrivate(commit: string, name: string): Promise<PrivateClone> {
     const resources = new AsyncDisposableStack();
     try {
       const clone = await this.#clone(commit, resources);
       await this.#link(clone, name, resources);
+      await copyLinkedManifests(this.#root, clone.folder, [
+        '',
+        ...(await nestedProjects(clone)),
+      ]);
       return {
         ...clone,
         relink: async () => {

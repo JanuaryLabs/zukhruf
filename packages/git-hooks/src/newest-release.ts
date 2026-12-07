@@ -126,18 +126,6 @@ export class NewestRelease extends Step<Push> {
       return this.pass(
         `${this.#scope} packages are at ${[...new Set(newest.versions.values())].join(', ')}`,
       );
-    // npm rewrites the lockfile in a snapshot outside the repo, where a link
-    // to another checkout does not resolve, so the bump would drop each such
-    // link: context-compiler lost its 29 @eltjs links in two bump commits on
-    // 2026-12-03 (ADR 0007).
-    const linked = await outsideLinked(snapshot.folder, behind);
-    if (linked.length > 0)
-      return this.skip(
-        [
-          `skipped: ${this.#scope} packages are behind, but these lockfiles link packages from another checkout, which a bump in a snapshot would drop; bump them by hand:`,
-          ...linked.map((line) => `  ${line}`),
-        ].join('\n'),
-      );
     // The newest versions of the packages that are behind.
     const versions = [
       ...new Set(
@@ -177,11 +165,19 @@ export class NewestRelease extends Step<Push> {
             ]);
           }
           migrated.push(...(await migrate(bump, snapshot.folder, behind)));
+          await keptOutsideLinks(snapshot.folder, bump.folder, behind);
         },
       });
     } catch (error) {
       if (error instanceof MigrationError)
         return this.fail(`${error.message}:\n${error.output}`);
+      if (error instanceof DroppedLinksError)
+        return this.skip(
+          [
+            `skipped: ${this.#scope} packages are behind ${versions}, but npm dropped these links to another checkout, so nothing is committed:`,
+            ...error.links.map((line) => `  ${line}`),
+          ].join('\n'),
+        );
       if (!(error instanceof LockfileUpdateError)) throw error;
       if (error.stillReaching)
         return this.skip(
@@ -444,22 +440,43 @@ function firstLine(text: string): string {
   );
 }
 
-// Each lockfile of the folders that links a package to a folder outside the
-// repo, with its first link, as `NoOutsideLinks` reads them.
-async function outsideLinked(
-  root: string,
-  folders: readonly string[],
-): Promise<string[]> {
-  const linked: string[] = [];
-  for (const folder of folders) {
-    const links = Lockfile.parse(
-      await readFile(join(root, folder, 'package-lock.json'), 'utf8'),
-    ).outsideLinks(folder);
-    const [first] = links;
-    if (first !== undefined)
-      linked.push(
-        `${posix.join(folder, 'package-lock.json')}: ${links.length} ${links.length === 1 ? 'link' : 'links'}, such as ${first.name} → ${first.target}`,
-      );
+// npm dropped a link to a folder outside the repo from a lockfile, so nothing
+// is committed: npm drops the link of a folder that the private snapshot
+// lacks (`copyLinkedManifests`). On 2026-12-03, before the snapshot had any,
+// two bump commits in context-compiler (f0c2b80, 3c1f661) each dropped its 29
+// @eltjs links to elt (ADR 0007).
+class DroppedLinksError extends Error {
+  readonly links: readonly string[];
+
+  constructor(links: readonly string[]) {
+    super('npm dropped links to another checkout');
+    this.name = 'DroppedLinksError';
+    this.links = links;
   }
-  return linked;
+}
+
+// Throws DroppedLinksError when a lockfile of the folders in `after` lacks a
+// link to a folder outside the repo that it has in `before`. A bump moves
+// pins of the scope, never a link, so each one stays.
+async function keptOutsideLinks(
+  before: string,
+  after: string,
+  folders: readonly string[],
+): Promise<void> {
+  const dropped: string[] = [];
+  for (const folder of folders) {
+    const links = async (root: string) =>
+      Lockfile.parse(
+        await readFile(join(root, folder, 'package-lock.json'), 'utf8'),
+      ).outsideLinks(folder);
+    const kept = new Set(
+      (await links(after)).map(({ name, target }) => `${name} → ${target}`),
+    );
+    for (const { name, target } of await links(before))
+      if (!kept.has(`${name} → ${target}`))
+        dropped.push(
+          `${posix.join(folder, 'package-lock.json')}: ${name} → ${target}`,
+        );
+  }
+  if (dropped.length > 0) throw new DroppedLinksError(dropped);
 }
