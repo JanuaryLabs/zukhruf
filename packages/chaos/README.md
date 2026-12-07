@@ -58,16 +58,16 @@ Declare the proxy before the serving. `await using` then closes the serving firs
 
 ## Choose a fault
 
-| Fault                                   | Toxic                                                                                                         |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| A slow link                             | `new Latency({ stream, latency })`: each chunk and the end arrive `latency` ms late.                          |
-| A partition                             | `new Timeout({ stream, timeout: 0 })` on both streams: chunks drop, and the proxy closes no socket.           |
-| No answer, then a close                 | `new Timeout({ stream, timeout })`: chunks drop, and the connection closes after `timeout` ms.                |
-| A reset                                 | `new ResetPeer({ stream, timeout })`: at the first chunk, after `timeout` ms, a TCP reset.                    |
-| Small reads                             | `new Slicer({ stream, averageSize, sizeVariation, delay })`                                                   |
-| A stall in the middle of an answer      | `new StallAfter({ stream: 'downstream', bytes })`: after `bytes` bytes, it holds all; `reached` settles then. |
-| A machine that is gone                  | `new Vanish({ stream })` on both streams: no byte, no end and no error reaches the other side.                |
-| A server that accepts and never answers | Not a toxic: `new Server(() => {}).serve(new TcpEndpoint())` of `@zukhruf/net`.                               |
+| Fault                                   | Toxic                                                                                                                             |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| A slow link                             | `new Latency({ stream, latency })`: each chunk and the end arrive `latency` ms late.                                              |
+| A partition                             | `new Timeout({ stream, timeout: 0 })` on both streams: chunks drop, and the proxy closes no socket.                               |
+| No answer, then a close                 | `new Timeout({ stream, timeout })`: chunks drop, and the connection closes after `timeout` ms.                                    |
+| A reset                                 | `new ResetPeer({ stream, timeout })`: at the first chunk, after `timeout` ms, a TCP reset.                                        |
+| Small reads                             | `new Slicer({ stream, averageSize, sizeVariation, delay })`                                                                       |
+| A stall in the middle of an answer      | `new StallAfter({ stream: 'downstream', bytes })`: after `bytes` bytes, it holds all; `reached` settles then.                     |
+| A machine that is gone                  | `new Vanish({ stream })` on both streams: no byte, no end and no reset reaches the other side; another error ends the connection. |
+| A server that accepts and never answers | Not a toxic: `new Server(() => {}).serve(new TcpEndpoint())` of `@zukhruf/net`.                                                   |
 
 `Latency`, `Timeout`, `ResetPeer` and `Slicer` are Toxiproxy's toxics `latency`, `timeout`, `reset_peer` and `slicer`. `StallAfter` and `Vanish` are our own: Toxiproxy's `limit_data` closes the connection, and its README lists no toxic that holds the close of a side ([ADR 0005](./docs/adr/0005-the-toxics-are-latency-timeout-reset-peer-and-slicer-after-toxiproxy-and-stall-after-and-vanish-are-our-own.md)).
 

@@ -33,5 +33,5 @@ A stream that stops after a count of bytes and keeps its connection open. `Stall
 _Avoid_: Limit, freeze
 
 **Vanish**:
-A side of a connection that is gone with no word: no byte, no end and no error of it reaches the other side, as a gateway for a machine that stopped. `Vanish`; our own term (mutex ADR 0035).
+A side of a connection that is gone with no word: no byte, no end and no reset (ECONNRESET) of it reaches the other side, as a gateway for a machine that stopped; any other error of its socket ends the connection. `Vanish`; our own term (mutex ADR 0035).
 _Avoid_: Partition (it forwards the close), disappear

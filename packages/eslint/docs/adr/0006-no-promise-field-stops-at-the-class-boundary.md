@@ -1,5 +1,7 @@
 # no-promise-field looks inside records, and stops at a class
 
+Amended on 2026-12-07 (#6247): the walk does not enter a project interface or type literal that has a method either. Such a type is the contract of an object, as a class is, and the class behind it has its own fields checked: `Coprocess` holds a `PipedProcess`, whose `ended` is a promise getter of the class behind it. A record with a call signature or a getter and no method is still walked, so `{ (): void; done: Promise<void> }` below is still reported.
+
 Amended on 2026-12-07 (#3530) for the exemption of the `Latch`: `zukhruf/base` turns inline config off (`linterOptions.noInlineConfig`), so ESLint ignores an `eslint-disable-next-line` comment, also one with a reason, and reports the rule again. The `Latch` field passes through a file-scoped entry in zukhruf's root `eslint.config.mjs` since b15dab1a, and `reportUnusedDisableDirectives` is gone from `base`.
 
 `zukhruf/no-promise-field` reported a field whose type is a promise, or carries one as a type argument. A promise in a property was not seen. `readonly #ended = Promise.withResolvers<T>()` passed, because the promise of a `PromiseWithResolvers` is in its `promise` property. A map of pending requests, `Map<string, { key: string; answer: PromiseWithResolvers<boolean> }>`, passed too. In `@zukhruf/single-flight`, a field of that form rejected when the work failed, and the process was safe only because another class attached a handler in the same step. `Record<string, Promise<X>>` and intersections passed as well.
