@@ -40,4 +40,4 @@ The runner, not a test file, is the candidate of the `SocketStore`. A test can b
 
 ## Confirmation
 
-- `run.test.ts`: two runs at once with `--test-concurrency=<cpus>` and `cpus + 1` files each run at most `os.availableParallelism()` files at the same time, and that many, and pass with a `--test-timeout` shorter than the last files' wait; a run that a test file starts finishes while the files hold every permit; `cpus` files that kill themselves with SIGKILL give their permits back, so the file after them runs.
+- `run.test.ts`: two runs at once with `--test-concurrency=<cpus>` and `cpus + 1` files each run at most `os.availableParallelism()` files at the same time, and pass with a `--test-timeout` shorter than the last files' wait; two runs of `cpus` files each, where each file waits until `cpus` files have started across both runs, run that many at once (since 998ae881, #7566: a peak count in a fixed 1 s window failed under load); a run that a test file starts finishes while the files hold every permit; `cpus` files that kill themselves with SIGKILL give their permits back, so the file after them runs.
