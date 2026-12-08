@@ -1,7 +1,7 @@
-import type { Ratio, Sample } from '../index.ts';
+import type { Ratio, Sample, Weighted } from '../index.ts';
 
 // One answered sample of a test, with a ratio for each name, in its epoch,
-// with the weight of its case and the metadata the test slices by.
+// with a case of its weight and the metadata the test slices by.
 export const sample = (
   testId: string,
   ratios: Record<string, Ratio>,
@@ -12,17 +12,14 @@ export const sample = (
   }: {
     readonly epoch?: number;
     readonly weight?: number;
-    readonly metadata?: Sample<string, null>['metadata'];
+    readonly metadata?: Sample<string, Weighted>['metadata'];
   } = {},
-): Sample<string, null> => ({
+): Sample<string, Weighted> => ({
   test: testId,
   epoch,
-  weight,
-  case: null,
+  case: { weight },
   scorecard: { ratios: new Map(Object.entries(ratios)) },
   metadata,
-  latencyMs: 0,
-  call: { replayed: false, usage: undefined, responseModel: undefined },
   outcome: 'answered',
   answer: 'an answer',
 });

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { Heatmap, Ratio, RunLog, RunPair } from '../index.ts';
+import { Heatmap, Ratio, RunLog, RunPair, type Weighted } from '../index.ts';
 import { sample } from '../testing/sample.ts';
 import { TestScores } from './index.ts';
 
@@ -14,7 +14,6 @@ const log = (label: string, tests: Epochs) =>
     {
       id: `eval-${label}`,
       label,
-      requestModel: undefined,
       createdAt: new Date('2026-11-30T12:00:00Z'),
     },
     Object.entries(tests).flatMap(([id, ratios]) =>
@@ -33,7 +32,7 @@ const eighths = (values: Record<string, number>): Epochs =>
     Object.entries(values).map(([id, part]) => [id, [new Ratio(part, 8)]]),
   );
 
-const heatmap = (section: TestScores<string, null>) => {
+const heatmap = (section: TestScores<string, Weighted>) => {
   const [primitive, ...rest] = section.primitives;
   assert.ok(primitive instanceof Heatmap && rest.length === 0);
   return primitive;
@@ -91,7 +90,6 @@ test('a test whose epochs give no ratio of the score has an empty cell, not 0', 
         {
           id: 'eval-1',
           label: 'haiku',
-          requestModel: undefined,
           createdAt: new Date(),
         },
         [
@@ -197,7 +195,6 @@ void test.each(
           {
             id: 'eval-1',
             label: 'haiku',
-            requestModel: undefined,
             createdAt: new Date(),
           },
           [sample('a', { recall_at_10: new Ratio(1, 2) })],

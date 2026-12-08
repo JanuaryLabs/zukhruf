@@ -4,7 +4,14 @@ import { test } from '@zukhruf/parameterized-test';
 import { defaultRng } from '@zukhruf/random';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
-import { Bootstrap, Ratio, RunLog, type Sample, Table } from '../index.ts';
+import {
+  Bootstrap,
+  Ratio,
+  RunLog,
+  type Sample,
+  Table,
+  type Weighted,
+} from '../index.ts';
 import { render } from '../testing/render.ts';
 import { sample } from '../testing/sample.ts';
 import { type Score, ValidityGap } from './index.ts';
@@ -13,7 +20,6 @@ import { measure } from './part.ts';
 const info = {
   id: 'eval-1',
   label: 'model',
-  requestModel: undefined,
   createdAt: new Date(0),
 };
 
@@ -32,20 +38,23 @@ const firstTest = () =>
 
 const accuracy: Score = { name: 'accuracy', higherIsBetter: true };
 
-const gap = (samples: Sample<string, null>[], scores: Score[] = [accuracy]) =>
+const gap = (
+  samples: Sample<string, Weighted>[],
+  scores: Score[] = [accuracy],
+) =>
   new ValidityGap(new RunLog(info, samples), {
     validity: 'compliance',
     scores,
     bootstrap: firstTest(),
   });
 
-const table = (section: ValidityGap<string, null>) => {
+const table = (section: ValidityGap<string, Weighted>) => {
   const [primitive] = section.primitives;
   assert.ok(primitive instanceof Table);
   return primitive;
 };
 
-const texts = (section: ValidityGap<string, null>) => {
+const texts = (section: ValidityGap<string, Weighted>) => {
   const { columns, rows } = table(section);
   return { columns, rows: rows.map((cells) => cells.map(({ text }) => text)) };
 };
@@ -183,7 +192,7 @@ void test.each(
     },
   ] satisfies {
     name: string;
-    samples: Sample<string, null>[];
+    samples: Sample<string, Weighted>[];
     claim: string;
   }[],
   ({ name, samples, claim }) =>

@@ -1,5 +1,7 @@
 # A host composes a page of sections, and each section is built from its input
 
+Status update (2026-12-08, #7630): `CostAndLatency` is split into `Latency`, which takes a `RunLog` of calls, and `Cost`, which takes a `RunLog` of model calls, since a building block reads exactly the part it needs ([core ADR 0012](../0012-a-sample-is-a-core-and-the-parts-that-its-runner-knows.md)). Where this ADR names `CostAndLatency`, read those two.
+
 Status: accepted (Ezz, 2026-11-27, #6108: "By input", then "Compose a Page"). `Page` is built in `src/report/page.ts` (7043d988), and these building blocks with it: `Summary`, `Slices`, `RepeatSpread`, `ValidityGap`, `CostAndLatency`, `Verdicts`, `TestsMoved` and `Trend` of `./report`, and `FieldErrors` and `FieldDiff` (of a `RunLog` and of a `RunPair`) of `./structured`.
 
 ## Context

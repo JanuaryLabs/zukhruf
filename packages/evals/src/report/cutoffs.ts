@@ -6,6 +6,7 @@ import {
   RunPair,
   type Section,
   Table,
+  type Weighted,
 } from '../index.ts';
 import { plain, withEnds, withKept } from './data-tables.ts';
 import { type Numbers, measure } from './part.ts';
@@ -26,7 +27,7 @@ const shown = ({ value, ends }: Numbers) => withEnds(value, ends);
 // run by run and cut-off by cut-off, so the bootstrap keeps its state across
 // the calls. A cut-off where a run has no value is a gap in its series. The
 // claim says no more than its numbers (report ADR 0002, report ADR 0007).
-export class Cutoffs<Answer, C> implements Section {
+export class Cutoffs<Answer, C extends Weighted> implements Section {
   readonly id = 'cutoffs';
   readonly claim: string;
   readonly primitives: readonly Primitive[];

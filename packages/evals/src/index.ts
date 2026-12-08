@@ -18,6 +18,7 @@ export { nauc } from './scoring/nauc.ts';
 export { Run } from './scoring/run.ts';
 export {
   type Call,
+  type ModelCall,
   RunLog,
   type RunInfo,
   RunPair,

@@ -2,48 +2,53 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { RunLog, type Sample, Table, type Usage } from '../index.ts';
+import {
+  type Call,
+  type ModelCall,
+  RunLog,
+  type Sample,
+  Table,
+  type Usage,
+  type Weighted,
+} from '../index.ts';
 import { render } from '../testing/render.ts';
-import { CostAndLatency } from './index.ts';
+import { Cost } from './index.ts';
 
 const info = {
   id: 'eval-1',
   label: 'model',
-  requestModel: undefined,
   createdAt: new Date(0),
 };
 
-// One answered sample of a test, with the call that gave its answer and the
-// time it took.
+type Called = Sample<string, Weighted> & { readonly call: ModelCall };
+
+// One answered sample of a test, with the model call that gave its answer,
+// new or replayed, and the usage of the call that first gave it.
 const sample = (
   testId: string,
-  {
-    replayed = false,
-    usage,
-    latencyMs = 0,
-  }: {
-    replayed?: boolean;
-    usage?: Usage;
-    latencyMs?: number;
-  } = {},
-): Sample<string, null> => ({
+  options: { readonly replayed?: boolean; readonly usage?: Usage } = {},
+): Called => ({
   test: testId,
   epoch: 0,
-  weight: 1,
-  case: null,
+  case: { weight: 1 },
   scorecard: { ratios: new Map() },
   metadata: {},
-  latencyMs,
-  call: { replayed, usage, responseModel: undefined },
+  call: {
+    ...(options.replayed === true
+      ? { replayed: true }
+      : { replayed: false, latencyMs: 1000 }),
+    requestModel: 'claude-haiku-5-5',
+    responseModel: undefined,
+    usage: options.usage,
+  },
   outcome: 'answered',
   answer: 'an answer',
 });
 
-const section = (samples: Sample<string, null>[]) =>
-  new CostAndLatency(new RunLog(info, samples));
+const section = (samples: Called[]) => new Cost(new RunLog(info, samples));
 
 // The text of each row of the section's table, by its label.
-const rows = (samples: Sample<string, null>[]) => {
+const rows = (samples: Called[]) => {
   const [table] = section(samples).primitives;
   assert.ok(table instanceof Table);
   return Object.fromEntries(
@@ -72,8 +77,6 @@ test('the table has a row for each number, with a column for the answers and one
         'output tokens',
         'cached input tokens',
         'cost',
-        'latency p50',
-        'latency p90',
       ],
       tones: new Set(['neutral']),
     },
@@ -168,7 +171,7 @@ void test.each(
     },
   ] satisfies {
     name: string;
-    samples: Sample<string, null>[];
+    samples: Called[];
     cost: string[];
   }[],
   ({ name, samples, cost }) =>
@@ -177,80 +180,51 @@ void test.each(
     }),
 );
 
-test('the latency is the Linear p50 and p90 of the new calls in seconds, and a replay is left out', () => {
-  // Sorted, 400, 1000, 1200, 3000, 5000: the median is the value at index 2,
-  // and the 90th percentile is at 3.6, 3000 + 0.6 × 2000 = 4200, as
-  // numpy.percentile gives.
-  const table = rows([
-    sample('a', { latencyMs: 3000 }),
-    sample('b', { latencyMs: 400 }),
-    sample('c', { latencyMs: 5000 }),
-    sample('d', { latencyMs: 1000 }),
-    sample('e', { latencyMs: 1200 }),
-    sample('f', { replayed: true, latencyMs: 1 }),
-    sample('g', { replayed: true, latencyMs: 2 }),
-  ]);
-
-  assert.deepEqual(
-    { p50: table['latency p50'], p90: table['latency p90'] },
-    { p50: ['—', '1.20 s'], p90: ['—', '4.20 s'] },
-  );
-});
-
-test('a latency shows in seconds with two decimals', () => {
-  const table = rows([sample('a', { latencyMs: 1237 })]);
-
-  assert.deepEqual(table['latency p50'], ['—', '1.24 s']);
-});
-
-test('with no new call the latency is a dash', () => {
-  const table = rows([sample('a', { replayed: true, latencyMs: 900 })]);
-
-  assert.deepEqual(
-    { p50: table['latency p50'], p90: table['latency p90'] },
-    { p50: ['—', '—'], p90: ['—', '—'] },
-  );
-});
-
 void test.each(
   [
     {
       name: 'some answers were new calls with a cost',
       samples: [
         sample('a', {
-          latencyMs: 1000,
           usage: { input: 1, output: 1, cachedInput: 0, cost: 0.5 },
         }),
         sample('b', {
-          latencyMs: 2000,
           usage: { input: 1, output: 1, cachedInput: 0, cost: 0.25 },
         }),
         sample('c', {
           replayed: true,
-          latencyMs: 5,
           usage: { input: 1, output: 1, cachedInput: 0, cost: 9 },
         }),
       ],
-      claim:
-        '2 of 3 answers were new calls, which spent $0.75; an answer took 1.50 s at the median and 1.90 s at the 90th percentile',
+      claim: '2 of 3 answers were new calls, which spent $0.75',
     },
     {
       name: 'one of many answers was a new call',
       samples: [
         sample('a', {
-          latencyMs: 1240,
           usage: { input: 1, output: 1, cachedInput: 0, cost: 0.01 },
         }),
         sample('b', { replayed: true }),
       ],
-      claim:
-        '1 of 2 answers was a new call, which spent $0.01; an answer took 1.24 s at the median and 1.24 s at the 90th percentile',
+      claim: '1 of 2 answers was a new call, which spent $0.01',
     },
     {
       name: 'the one answer was a new call with no cost',
-      samples: [sample('a', { latencyMs: 800 })],
+      samples: [sample('a')],
       claim:
-        '1 of 1 answer was a new call, at a price that the run does not know; an answer took 0.80 s at the median and 0.80 s at the 90th percentile',
+        '1 of 1 answer was a new call, at a price that the run does not know',
+    },
+    {
+      name: 'only a replay has a cost',
+      samples: [
+        sample('a'),
+        sample('b', {
+          replayed: true,
+          usage: { input: 1, output: 1, cachedInput: 0, cost: 0.5 },
+        }),
+      ],
+      claim:
+        '1 of 2 answers was a new call, at a price that the run does not know',
     },
     {
       name: 'every answer was replayed',
@@ -258,18 +232,16 @@ void test.each(
         sample('a', { replayed: true }),
         sample('b', { replayed: true }),
       ],
-      claim:
-        'All 2 answers were replayed, so the run spent nothing and its latency cannot be read',
+      claim: 'All 2 answers were replayed, so the run spent nothing',
     },
     {
       name: 'the one answer was replayed',
       samples: [sample('a', { replayed: true })],
-      claim:
-        'The one answer was replayed, so the run spent nothing and its latency cannot be read',
+      claim: 'The one answer was replayed, so the run spent nothing',
     },
   ] satisfies {
     name: string;
-    samples: Sample<string, null>[];
+    samples: Called[];
     claim: string;
   }[],
   ({ name, samples, claim }) =>
@@ -278,10 +250,10 @@ void test.each(
     }),
 );
 
-test('a CostAndLatency section of a log with no samples is a RangeError', () => {
+test('a Cost section of a log with no samples is a RangeError', () => {
   assert.throws(() => section([]), {
     name: 'RangeError',
-    message: 'A CostAndLatency section needs a sample to show',
+    message: 'A Cost section needs a sample to show',
   });
 });
 
@@ -291,7 +263,6 @@ void test.each(
       name: 'with new calls',
       samples: [
         sample('a', {
-          latencyMs: 1000,
           usage: { input: 10, output: 2, cachedInput: 0, cost: undefined },
         }),
         sample('b', { replayed: true }),
@@ -301,9 +272,9 @@ void test.each(
       name: 'with every answer replayed',
       samples: [sample('a', { replayed: true })],
     },
-  ] satisfies { name: string; samples: Sample<string, null>[] }[],
+  ] satisfies { name: string; samples: Called[] }[],
   ({ name, samples }) =>
-    test(`a CostAndLatency section ${name} renders as HTML and Markdown with its claim and with no NaN`, () => {
+    test(`a Cost section ${name} renders as HTML and Markdown with its claim and with no NaN`, () => {
       const built = section(samples);
       const { html, markdown, heading } = render(built);
 
@@ -322,3 +293,28 @@ void test.each(
       );
     }),
 );
+
+test('the types refuse a log whose samples have no call, or a call of no model', () => {
+  const core: Sample<string, Weighted> = {
+    test: 'a',
+    epoch: 0,
+    case: { weight: 1 },
+    scorecard: { ratios: new Map() },
+    metadata: {},
+    outcome: 'answered',
+    answer: 'an answer',
+  };
+  const call: Call = { replayed: false, latencyMs: 1000 };
+
+  // @ts-expect-error A sample with no call has no cost.
+  const withoutCall = () => new Cost(new RunLog(info, [core]));
+  // @ts-expect-error A call of no model has no usage.
+  const withoutModel = () => new Cost(new RunLog(info, [{ ...core, call }]));
+
+  // The claims of this test are the two errors that the type checker must
+  // give.
+  assert.deepEqual(
+    [typeof withoutCall, typeof withoutModel],
+    ['function', 'function'],
+  );
+});

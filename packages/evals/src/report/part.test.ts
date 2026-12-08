@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import { test } from '@zukhruf/parameterized-test';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
-import { Bootstrap, Ratio, RunLog, type Sample } from '../index.ts';
+import {
+  Bootstrap,
+  Ratio,
+  RunLog,
+  type Sample,
+  type Weighted,
+} from '../index.ts';
 import { sample } from '../testing/sample.ts';
 import { seeded } from '../testing/seeded.ts';
 import { measure } from './part.ts';
@@ -11,7 +17,6 @@ import { measure } from './part.ts';
 const info = {
   id: 'eval-1',
   label: 'model',
-  requestModel: undefined,
   createdAt: new Date(0),
 };
 
@@ -72,7 +77,7 @@ void test.each(
         sample('b', { recall: new Ratio(0, 0) }),
       ],
     },
-  ] satisfies { name: string; samples: Sample<string, null>[] }[],
+  ] satisfies { name: string; samples: Sample<string, Weighted>[] }[],
   ({ name, samples }) =>
     test(`a score has no value and no interval, and the bootstrap draws nothing, when ${name}`, () => {
       const log = new RunLog(info, [

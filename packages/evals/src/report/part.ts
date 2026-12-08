@@ -1,6 +1,12 @@
 import type { BootstrapInterval } from '@zukhruf/statistics';
 
-import { type Bootstrap, type Ends, RunLog, type Sample } from '../index.ts';
+import {
+  type Bootstrap,
+  type Ends,
+  RunLog,
+  type Sample,
+  type Weighted,
+} from '../index.ts';
 import type { Score, Slice } from './summary.ts';
 
 // The value and the interval of one score on some samples; a score with no
@@ -28,7 +34,7 @@ const none: Numbers = {
 // value, and the bootstrap is not called for them: its generator keeps its
 // state between calls, so an extra call would shift every later interval. A
 // score with a value has no interval when no resample has a whole (#6267).
-export function measure<Answer, C>(
+export function measure<Answer, C extends Weighted>(
   log: RunLog<Answer, C>,
   samples: readonly Sample<Answer, C>[],
   name: string,
@@ -55,7 +61,7 @@ export function measure<Answer, C>(
 // "values_precision · page = offers", and whether a sample has the bar's key.
 // A bar on no slice reads the whole run and has none. A bar on a slice that
 // the caller did not pass is a RangeError.
-export function barSlice<Answer, C>(
+export function barSlice<Answer, C extends Weighted>(
   score: Score,
   slices: readonly Slice<Answer, C>[],
 ):

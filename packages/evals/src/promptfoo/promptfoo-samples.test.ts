@@ -10,9 +10,11 @@ import {
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
-import { Bootstrap, Ratio, RunLog } from '../index.ts';
+import { Bootstrap, type ModelCall, Ratio, RunLog } from '../index.ts';
 import { TextVarsCase } from '../structured/index.ts';
 import {
+  PromptfooCall,
+  PromptfooModelCall,
   type PromptfooReaders,
   type PromptfooResult,
   PromptfooSamples,
@@ -20,16 +22,21 @@ import {
 } from './index.ts';
 
 // The readers of these tests: the test id is the var q, the case is the
-// expected value of the vars with weight 1, the answer is the output, and no
-// row has a response model.
+// expected value of the vars with weight 1, the answer is the output, and the
+// call is a model call that asked for one model and whose row names no
+// response model.
 const readers: PromptfooReaders<
   unknown,
-  { readonly expected: unknown; readonly weight: number }
+  { readonly expected: unknown; readonly weight: number },
+  ModelCall
 > = {
   test: (result) => String(result.vars['q']),
   cases: { from: (vars) => ({ expected: vars['expected'], weight: 1 }) },
   answer: (output) => output,
-  responseModel: () => undefined,
+  call: new PromptfooModelCall({
+    requestModel: () => 'deepseek/deepseek-v4.1-flash',
+    responseModel: () => undefined,
+  }),
 };
 
 // The files of a promptfoo eval with the provider given as the body of its
@@ -144,30 +151,28 @@ test('an answered row is a sample with its case, its answer, its ratios, its met
     {
       test: sample.test,
       epoch: sample.epoch,
-      weight: sample.weight,
       case: sample.case,
       outcome: sample.outcome,
       answer: sample.answer,
       ratios: sample.scorecard.ratios,
       metadata: sample.metadata,
-      latencyMs: sample.latencyMs,
       call: sample.call,
     },
     {
       test: 'a',
       epoch: 0,
-      weight: 3,
       case: { expected: { a: 1, b: 2 }, weight: 3 },
       outcome: 'answered',
       answer: '{"a": 1}',
       // One of the two expected values is stated.
       ratios: new Map([['recall', new Ratio(1, 2)]]),
       metadata: { labels: 4, split: 'tuning' },
-      latencyMs: row.latencyMs,
       call: {
         replayed: false,
-        usage: { input: 10, output: 5, cachedInput: 3, cost: 0.01 },
+        latencyMs: row.latencyMs,
+        requestModel: 'deepseek/deepseek-v4.1-flash',
         responseModel: undefined,
+        usage: { input: 10, output: 5, cachedInput: 3, cost: 0.01 },
       },
     },
   );
@@ -252,17 +257,27 @@ test('a row that the provider replayed keeps the usage that the provider gave, a
         'a',
         {
           replayed: true,
-          usage: { input: 10, output: 5, cachedInput: 0, cost: 0.01 },
+          requestModel: 'deepseek/deepseek-v4.1-flash',
           responseModel: undefined,
+          usage: { input: 10, output: 5, cachedInput: 0, cost: 0.01 },
         },
       ],
-      ['b', { replayed: true, usage: undefined, responseModel: undefined }],
+      [
+        'b',
+        {
+          replayed: true,
+          requestModel: 'deepseek/deepseek-v4.1-flash',
+          responseModel: undefined,
+          usage: undefined,
+        },
+      ],
       [
         'c',
         {
           replayed: true,
-          usage: { input: 0, output: 0, cachedInput: 0, cost: 0.02 },
+          requestModel: 'deepseek/deepseek-v4.1-flash',
           responseModel: undefined,
+          usage: { input: 0, output: 0, cachedInput: 0, cost: 0.02 },
         },
       ],
     ],
@@ -292,11 +307,14 @@ test('the call of each sample has the model that the host reads from its row, a 
   const samples = [
     ...new PromptfooSamples(summary.results, {
       ...readers,
-      // The host's provider writes the response model under servedModel.
-      responseModel: (result) => {
-        const model = result.response?.metadata?.['servedModel'];
-        return typeof model === 'string' ? model : undefined;
-      },
+      call: new PromptfooModelCall({
+        requestModel: () => 'deepseek/deepseek-v4.1-flash',
+        // The host's provider writes the response model under servedModel.
+        responseModel: (result) => {
+          const model = result.response?.metadata?.['servedModel'];
+          return typeof model === 'string' ? model : undefined;
+        },
+      }),
     }),
   ];
 
@@ -327,7 +345,6 @@ test('the ratio of sums of the samples is the number that promptfoo gives the ru
     {
       id: 'eval',
       label: 'provider',
-      requestModel: undefined,
       createdAt: new Date(0),
     },
     new PromptfooSamples(summary.results, readers),
@@ -408,14 +425,13 @@ export default {
     {
       id: 'eval',
       label: 'provider',
-      requestModel: undefined,
       createdAt: new Date(0),
     },
     new PromptfooSamples(summary.results, {
       test: (result) => String(result.vars['q']),
       cases: new TextVarsCase(),
       answer: (output) => output,
-      responseModel: () => undefined,
+      call: new PromptfooCall(),
     }),
   ).run();
 
@@ -800,7 +816,13 @@ export async function afterAll(context) {
 
   // Act
   const [sample] = [
-    ...new PromptfooSamples(rows, { ...readers, responseModel }),
+    ...new PromptfooSamples(rows, {
+      ...readers,
+      call: new PromptfooModelCall({
+        requestModel: () => 'deepseek/deepseek-v4.1-flash',
+        responseModel,
+      }),
+    }),
   ];
 
   // Assert
@@ -834,14 +856,14 @@ test('the rows that promptfoo hands an afterAll extension, an answered row and a
       // afterAll reads context.results as promptfoo holds them, before JSON
       // drops a key whose value is undefined.
       'extension.ts': `${gradingHook}
-import { PromptfooSamples } from '${new URL('./index.ts', import.meta.url).href}';
+import { PromptfooCall, PromptfooSamples } from '${new URL('./index.ts', import.meta.url).href}';
 
 export async function afterAll(context) {
   const samples = new PromptfooSamples(context.results, {
     test: (result) => String(result.vars.q),
     cases: { from: (vars) => ({ expected: vars.expected, weight: 1 }) },
     answer: (output) => output,
-    responseModel: () => undefined,
+    call: new PromptfooCall(),
   });
   writeFileSync(
     'samples.json',
@@ -894,7 +916,8 @@ test("promptfoo's own rows, of evaluate and of an afterAll extension, are the in
   // reads the test's description, promptfoo's own test id.
   const described: PromptfooReaders<
     unknown,
-    { readonly expected: unknown; readonly weight: number }
+    { readonly expected: unknown; readonly weight: number },
+    ModelCall
   > = { ...readers, test: (result) => result.testCase.description ?? '' };
   const inputs = [
     (results: EvaluateResult[]) => new PromptfooSamples(results, readers),

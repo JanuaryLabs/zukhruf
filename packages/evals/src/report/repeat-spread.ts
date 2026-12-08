@@ -5,6 +5,7 @@ import {
   type Sample,
   type Section,
   Table,
+  type Weighted,
 } from '../index.ts';
 import { fixed, percent, plain } from './data-tables.ts';
 import type { Score } from './summary.ts';
@@ -24,7 +25,10 @@ const tests = (count: number) => `${count} ${count === 1 ? 'test' : 'tests'}`;
 // An epoch whose sample does not give the score, or gives it a ratio of no
 // whole, has no value: Ratio.value gives 0 there, as SOB's ratio() does, and
 // a page would read that 0 as a score (report ADR 0002).
-const value = <Answer, C>({ scorecard }: Sample<Answer, C>, name: string) => {
+const value = <Answer, C extends Weighted>(
+  { scorecard }: Sample<Answer, C>,
+  name: string,
+) => {
   const ratio = scorecard.ratios.get(name);
   return ratio === undefined || ratio.whole === 0 ? Number.NaN : ratio.value;
 };
@@ -38,7 +42,7 @@ const value = <Answer, C>({ scorecard }: Sample<Answer, C>, name: string) => {
 // of each epoch, at most `widest` rows (report ADR 0003). The claim reads the
 // first score and says no more than its numbers (report ADR 0002). Bars are
 // not read: a bar holds for a score over the run, not for one test.
-export class RepeatSpread<Answer, C> implements Section {
+export class RepeatSpread<Answer, C extends Weighted> implements Section {
   readonly id = 'repeat-spread';
   readonly claim: string;
   readonly primitives: readonly Primitive[];

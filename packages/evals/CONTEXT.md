@@ -357,18 +357,29 @@ Every leaf pair of a comparison agrees, and every item has a pair. Under the nul
 > **Design for review (#6108).** The words of [docs/report.md](docs/report.md). With them, the **Runner** above runs the tests and stores the results; it no longer shows them.
 
 **Run log**:
-The record of one run: each answer with its test, epoch, case, scorecard, metadata, latency, usage and response model, and the id, label, request model and time of the run (core ADR 0007). A building block reads a run log. Inspect AI calls it the eval log.
+The record of one run: each sample with the parts of its runner, and the id, label and time of the run (core ADR 0007, ADR 0012). A building block reads a run log. Inspect AI calls it the eval log.
 _Avoid_: results, run (a `Run` holds only the scorecards of ADR 0004)
 
 **Sample**:
-One answer of a run log, to one test, in one epoch. It is answered, with its answer, or failed, with the answer null and its error.
+One answer of a run log, to one test, in one epoch, with its case (whose weight it counts with), scorecard and metadata. It is answered, with its answer, or failed, with the answer null and its error. This core is what every runner knows; a runner that knows more adds a **part**, such as a **call** (core ADR 0012).
 _Avoid_: row, result (runner words)
 
+**Part**:
+What a runner knows of a sample beyond its core, added to the sample's type by intersection, such as `{ readonly call: ModelCall }`. A building block that reads a part takes only a run log whose samples have it (core ADR 0012).
+_Avoid_: extension, optional field
+
+**Call**:
+The call to the system that gave a sample's answer: new, with its latency, or **replayed**, with none. A system read from a file of scores has no call (core ADR 0012).
+_Avoid_: execution, request
+
+**Model call**:
+A call that a model answered, with its **request model**, its **response model** when the response names one, and its usage when the runner measured one (core ADR 0012).
+
 **Replayed**:
-A sample whose answer came from a cache of the runner or the harness, with no new call. It keeps the usage of the call that first gave the answer, and it spent nothing: what a run spent is the usage of its samples that were not replayed. Not the provider's prompt cache, which only lowers the price of the input of a new call.
+A call whose answer came from a cache of the runner or the harness, with no new call. It has no latency, as its time is a cache read. A replayed model call keeps the usage of the call that first gave the answer, and it spent nothing: what a run spent is the usage of its samples that were not replayed. Not the provider's prompt cache, which only lowers the price of the input of a new call.
 
 **Response model** and **request model**:
-The model that generated an answer, as its response names it, and the model that a run asked for (OpenTelemetry GenAI's `gen_ai.response.model` and `gen_ai.request.model`). They differ when a router serves a request with another model. A replayed answer has the response model of the call that first gave it.
+The model that generated an answer, as its response names it, and the model that a call asked for (OpenTelemetry GenAI's `gen_ai.response.model` and `gen_ai.request.model`, both on the span of the call). Both belong to a **model call**. They differ when a router serves a request with another model. A replayed answer has the response model of the call that first gave it.
 _Avoid_: label (the name of a run that a page shows), served model
 
 **Run pair**:

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
 import { RunLog, Totals } from '../index.ts';
-import { PromptfooSamples } from '../promptfoo/index.ts';
+import { PromptfooCall, PromptfooSamples } from '../promptfoo/index.ts';
 import { QrelsVarsCase } from './index.ts';
 
 type Pairs<Value> = readonly (readonly [string, Value])[];
@@ -93,19 +93,18 @@ export default {
     {
       id: 'eval',
       label: 'provider',
-      requestModel: undefined,
       createdAt: new Date(0),
     },
     new PromptfooSamples(summary.results, {
       test: (result) => String(result.vars['q']),
       cases: new QrelsVarsCase(),
       answer: (output) => output,
-      responseModel: () => undefined,
+      call: new PromptfooCall(),
     }),
   );
   const totals = new Totals();
-  for (const { scorecard, weight } of log.samples)
-    totals.add(scorecard, weight);
+  for (const { scorecard, case: testCase } of log.samples)
+    totals.add(scorecard, testCase.weight);
 
   // Assert
   const names = [

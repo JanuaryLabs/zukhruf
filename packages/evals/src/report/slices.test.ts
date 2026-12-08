@@ -4,7 +4,14 @@ import { test } from '@zukhruf/parameterized-test';
 import { defaultRng } from '@zukhruf/random';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
-import { Bootstrap, Ratio, RunLog, type Sample, Table } from '../index.ts';
+import {
+  Bootstrap,
+  Ratio,
+  RunLog,
+  type Sample,
+  Table,
+  type Weighted,
+} from '../index.ts';
 import { render } from '../testing/render.ts';
 import { sample } from '../testing/sample.ts';
 import { type Score, type Slice, Slices } from './index.ts';
@@ -12,15 +19,14 @@ import { type Score, type Slice, Slices } from './index.ts';
 const info = {
   id: 'eval-1',
   label: 'model',
-  requestModel: undefined,
   createdAt: new Date(0),
 };
 
-const page: Slice<string, null> = {
+const page: Slice<string, Weighted> = {
   name: 'page',
   key: (sample) => String(sample.metadata.page),
 };
-const length: Slice<string, null> = {
+const length: Slice<string, Weighted> = {
   name: 'length',
   key: (sample) => String(sample.metadata.length),
 };
@@ -34,7 +40,7 @@ const firstTest = () =>
     interval: new PercentileInterval({ low: 0, high: 1, method: new Linear() }),
   });
 
-const tables = (slices: Slices<string, null>) =>
+const tables = (slices: Slices<string, Weighted>) =>
   slices.primitives.map((primitive) => {
     assert.ok(primitive instanceof Table);
     return {
@@ -352,7 +358,7 @@ void test.each(
   ] satisfies {
     name: string;
     score: Score;
-    samples: Sample<string, null>[];
+    samples: Sample<string, Weighted>[];
     claim: string;
   }[],
   ({ name, score, samples, claim }) =>
@@ -463,7 +469,7 @@ void test.each(
   ] satisfies {
     name: string;
     scores: Score[];
-    slices: Slice<string, null>[];
+    slices: Slice<string, Weighted>[];
     message: string;
   }[],
   ({ name, scores, slices, message }) =>

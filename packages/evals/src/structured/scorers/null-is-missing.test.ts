@@ -320,7 +320,6 @@ test('a scorer and a report block take no null rule of their own', () => {
     {
       id: 'eval-1',
       label: 'model',
-      requestModel: undefined,
       createdAt: new Date(0),
     },
     [],

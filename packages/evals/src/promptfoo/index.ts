@@ -8,6 +8,8 @@ export { BreakdownAssertion } from './breakdown-assertion.ts';
 export { type GradingResult } from './grading-result.ts';
 export { ScorerAssertion } from './scorer-assertion.ts';
 export { FailedCall, type FailedCallResponse } from './failed-call.ts';
+export { PromptfooCall } from './promptfoo-call.ts';
+export { PromptfooModelCall } from './promptfoo-model-call.ts';
 export {
   type PromptfooReaders,
   type PromptfooResult,

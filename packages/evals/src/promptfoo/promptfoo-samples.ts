@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 
 import { Ratio } from '../aggregation/ratio.ts';
-import type { Sample, Usage } from '../scoring/run-log.ts';
+import type { Call, Sample } from '../scoring/run-log.ts';
 import type { CaseReader, Weighted } from '../scoring/scorecard-scorer.ts';
 import { UnscoredAnswerError } from './unscored-answer-error.ts';
 
@@ -52,15 +52,14 @@ const assertFailureReason = 1;
 const errorFailureReason = 2;
 
 // How the samples read a row: its test id (promptfoo has no stable one, ADR
-// 0004, point 1), its case from the vars, its answer from the output, and the
-// model that generated the answer. promptfoo 0.126.0 keeps no response model on
-// a chat row (its OpenRouter and OpenAI chat providers return none), so the
-// host reads it from where its own provider writes it.
-export type PromptfooReaders<Answer, C extends Weighted> = {
+// 0004, point 1), its case from the vars, its answer from the output, and its
+// call. Only the host knows whether its provider calls a model, so it gives
+// PromptfooCall or PromptfooModelCall (ADR 0012).
+export type PromptfooReaders<Answer, C extends Weighted, K extends Call> = {
   readonly test: (result: PromptfooResult) => string;
   readonly cases: CaseReader<C>;
   readonly answer: (output: unknown) => Answer;
-  readonly responseModel: (result: PromptfooResult) => string | undefined;
+  readonly call: { from(result: PromptfooResult): K };
 };
 
 // The samples of one promptfoo run, for new RunLog(info, samples) (ADR
@@ -77,14 +76,16 @@ export type PromptfooReaders<Answer, C extends Weighted> = {
 // retried nor graded, and is a RangeError. A row that promptfoo graded as
 // failed with no named score has no score to read, and is an
 // UnscoredAnswerError.
-export class PromptfooSamples<Answer, C extends Weighted> implements Iterable<
-  Sample<Answer, C>
-> {
-  readonly #samples: readonly Sample<Answer, C>[];
+export class PromptfooSamples<
+  Answer,
+  C extends Weighted,
+  K extends Call,
+> implements Iterable<Sample<Answer, C> & { readonly call: K }> {
+  readonly #samples: readonly (Sample<Answer, C> & { readonly call: K })[];
 
   constructor(
     results: readonly PromptfooResult[],
-    readers: PromptfooReaders<Answer, C>,
+    readers: PromptfooReaders<Answer, C, K>,
   ) {
     const prompts = [...new Set(results.map(({ promptIdx }) => promptIdx))];
     if (prompts.length > 1)
@@ -139,7 +140,7 @@ export class PromptfooSamples<Answer, C extends Weighted> implements Iterable<
       .map((result) => PromptfooSamples.#sample(result, readers));
   }
 
-  [Symbol.iterator](): Iterator<Sample<Answer, C>> {
+  [Symbol.iterator](): Iterator<Sample<Answer, C> & { readonly call: K }> {
     return this.#samples.values();
   }
 
@@ -160,10 +161,10 @@ export class PromptfooSamples<Answer, C extends Weighted> implements Iterable<
     return first;
   }
 
-  static #sample<Answer, C extends Weighted>(
+  static #sample<Answer, C extends Weighted, K extends Call>(
     result: PromptfooResult,
-    readers: PromptfooReaders<Answer, C>,
-  ): Sample<Answer, C> {
+    readers: PromptfooReaders<Answer, C, K>,
+  ): Sample<Answer, C> & { readonly call: K } {
     const testCase = readers.cases.from(result.vars);
     const graded = result.failureReason !== errorFailureReason;
     // promptfoo writes the weight of each named score of a graded row, 1 when
@@ -175,7 +176,6 @@ export class PromptfooSamples<Answer, C extends Weighted> implements Iterable<
     const facts = {
       test: readers.test(result),
       epoch: result.repeatIndex ?? 0,
-      weight: testCase.weight,
       case: testCase,
       scorecard: {
         ratios: new Map(
@@ -195,12 +195,7 @@ export class PromptfooSamples<Answer, C extends Weighted> implements Iterable<
             ['string', 'number', 'boolean'].includes(typeof entry[1]),
         ),
       ),
-      latencyMs: result.latencyMs,
-      call: {
-        replayed: result.response?.cached === true,
-        usage: PromptfooSamples.#usage(result),
-        responseModel: readers.responseModel(result),
-      },
+      call: readers.call.from(result),
     };
     if (!graded) {
       if (typeof result.error !== 'string')
@@ -217,24 +212,5 @@ export class PromptfooSamples<Answer, C extends Weighted> implements Iterable<
           outcome: 'answered',
           answer: readers.answer(result.response?.output),
         };
-  }
-
-  // The usage of the call that gave the answer. A row with no tokens and no
-  // cost has no usage: promptfoo fills the tokens with 0 when a provider
-  // measured none, and a replayed row whose harness kept no usage counts the
-  // whole answer under `cached` (ADR 0009, point 6).
-  static #usage(result: PromptfooResult): Usage | undefined {
-    const tokens = result.tokenUsage;
-    if (tokens === undefined) return undefined;
-    const input = tokens.prompt ?? 0;
-    const output = tokens.completion ?? 0;
-    const hasCost = result.cost !== undefined && result.cost > 0;
-    if (input === 0 && output === 0 && !hasCost) return undefined;
-    return {
-      input,
-      output,
-      cachedInput: tokens.completionDetails?.cacheReadInputTokens ?? 0,
-      cost: result.cost,
-    };
   }
 }

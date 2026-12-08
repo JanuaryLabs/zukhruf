@@ -4,7 +4,7 @@ import { test } from '@zukhruf/parameterized-test';
 import { defaultRng } from '@zukhruf/random';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
-import { Bars, Bootstrap, Ratio, RunLog } from '../index.ts';
+import { Bars, Bootstrap, Ratio, RunLog, type Weighted } from '../index.ts';
 import { render } from '../testing/render.ts';
 import { sample } from '../testing/sample.ts';
 import { type Score, type Slice, Summary } from './index.ts';
@@ -12,11 +12,10 @@ import { type Score, type Slice, Summary } from './index.ts';
 const info = {
   id: 'eval-1',
   label: 'model',
-  requestModel: undefined,
   createdAt: new Date(0),
 };
 
-const pages: Slice<string, null>[] = [
+const pages: Slice<string, Weighted>[] = [
   { name: 'page', key: (sample) => String(sample.metadata.page) },
 ];
 
@@ -47,7 +46,7 @@ const twoTests = (...names: string[]) =>
     ),
   ]);
 
-const parts = (summary: Summary<string, null>) => {
+const parts = (summary: Summary<string, Weighted>) => {
   const [bars, ...rest] = summary.primitives;
   assert.ok(bars instanceof Bars && rest.length === 0);
   return { table: bars.table, bars };

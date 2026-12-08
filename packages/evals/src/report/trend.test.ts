@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { test } from '@zukhruf/parameterized-test';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
-import { Bootstrap, Line, Ratio, RunLog, type Sample } from '../index.ts';
+import {
+  Bootstrap,
+  Line,
+  Ratio,
+  RunLog,
+  type Sample,
+  type Weighted,
+} from '../index.ts';
 import { higher } from '../testing/higher.ts';
 import { render } from '../testing/render.ts';
 import { sample } from '../testing/sample.ts';
@@ -12,12 +19,11 @@ import { Trend } from './index.ts';
 import { measure } from './part.ts';
 
 // A run of the id, created on the day, with the samples.
-const log = (id: string, day: string, samples: Sample<string, null>[]) =>
+const log = (id: string, day: string, samples: Sample<string, Weighted>[]) =>
   new RunLog(
     {
       id,
       label: `model of ${id}`,
-      requestModel: undefined,
       createdAt: new Date(`${day}T12:00:00Z`),
     },
     samples,
@@ -35,7 +41,7 @@ const first = () =>
     interval: new PercentileInterval({ low: 0, high: 1, method: new Linear() }),
   });
 
-const parts = (trend: Trend<string, null>) => {
+const parts = (trend: Trend<string, Weighted>) => {
   const [line, ...rest] = trend.primitives;
   assert.ok(line instanceof Line && rest.length === 0);
   return {
@@ -273,9 +279,9 @@ void test.each(
   ] satisfies {
     name: string;
     runs: readonly [
-      RunLog<string, null>,
-      RunLog<string, null>,
-      ...RunLog<string, null>[],
+      RunLog<string, Weighted>,
+      RunLog<string, Weighted>,
+      ...RunLog<string, Weighted>[],
     ];
     claim: string;
   }[],
@@ -412,7 +418,7 @@ test('a score with a bar on a slice has a line of its own on each run’s sample
   // The pages a and b have offers, the page c is empty.
   const page = {
     name: 'page',
-    key: ({ test: testId }: Sample<string, null>) =>
+    key: ({ test: testId }: Sample<string, Weighted>) =>
       testId === 'c' ? 'empty' : 'offers',
   };
   const runs = [
@@ -478,7 +484,7 @@ test('a score with a bar on a slice has a line of its own on each run’s sample
 test('a run with no sample of a bar’s key is a gap in the line of the slice and a dash in the table', () => {
   const page = {
     name: 'page',
-    key: ({ test: testId }: Sample<string, null>) =>
+    key: ({ test: testId }: Sample<string, Weighted>) =>
       testId === 'c' ? 'empty' : 'offers',
   };
   const runs = [

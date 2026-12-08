@@ -5,6 +5,7 @@ import {
   type Sample,
   type Section,
   Table,
+  type Weighted,
 } from '../index.ts';
 import { pairTests, runTests, testUnit } from '../scoring/run.ts';
 import { fixed, percent, plain, signed } from './data-tables.ts';
@@ -68,7 +69,7 @@ const dashes = (count: number) =>
 // page says when one test carries a lead (#6462).
 // The claim reads the first score over the run and says no more than its
 // numbers (report ADR 0002).
-export class Influence<Answer, C> implements Section {
+export class Influence<Answer, C extends Weighted> implements Section {
   readonly id = 'influence';
   readonly claim: string;
   readonly primitives: readonly Primitive[];
@@ -163,7 +164,7 @@ export class Influence<Answer, C> implements Section {
 
   // The rows of Summary: each score over the run, and a score whose bar is on
   // a slice also on that key.
-  static #rows<Answer, C, R>(
+  static #rows<Answer, C extends Weighted, R>(
     scores: readonly Score[],
     slices: readonly Slice<Answer, C>[],
     row: (
@@ -200,7 +201,7 @@ export class Influence<Answer, C> implements Section {
 
   // A row of no sample that gives the score, or of no whole, has no value
   // (report ADR 0002), so no test can be left out of it.
-  static #row<Answer, C>(
+  static #row<Answer, C extends Weighted>(
     log: RunLog<Answer, C>,
     label: string,
     name: string,
@@ -234,7 +235,7 @@ export class Influence<Answer, C> implements Section {
   // A row where either run has no sample that gives the score, or no whole,
   // has no difference. A test with no whole in either run moves nothing, and
   // one that holds the whole of a run leaves no difference without it.
-  static #pairRow<Answer, C>(
+  static #pairRow<Answer, C extends Weighted>(
     pair: RunPair<Answer, C>,
     label: string,
     name: string,

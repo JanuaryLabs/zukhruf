@@ -4,6 +4,7 @@ import {
   type RunPair,
   type Section,
   Table,
+  type Weighted,
 } from '../index.ts';
 import { pairTests } from '../scoring/run.ts';
 import type { TestEpochs } from '../scoring/test-epochs.ts';
@@ -37,7 +38,7 @@ const tests = (count: number) => `${count} ${count === 1 ? 'test' : 'tests'}`;
 // runs go last, by test id. A test moved when its two values differ at all, as
 // in TestsMoved (report ADR 0007). The claim counts the tests that went up,
 // went down and stayed, and says no more (report ADR 0002).
-export class TestScores<Answer, C> implements Section {
+export class TestScores<Answer, C extends Weighted> implements Section {
   readonly id = 'test-scores';
   readonly claim: string;
   readonly primitives: readonly Primitive[];

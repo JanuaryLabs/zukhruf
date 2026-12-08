@@ -13,6 +13,7 @@ import {
   type Section,
   Table,
   type Tone,
+  type Weighted,
 } from '../index.ts';
 import { fixed, kept, percent, plain, withEnds } from './data-tables.ts';
 import { type Numbers, barSlice, measure } from './part.ts';
@@ -37,7 +38,7 @@ export type Score =
     };
 
 // A key for each sample, such as the kind of its page. The host knows it.
-export type Slice<Answer, C> = {
+export type Slice<Answer, C extends Weighted> = {
   readonly name: string;
   readonly key: (sample: Sample<Answer, C>) => string;
 };
@@ -96,7 +97,7 @@ const list = new Intl.ListFormat('en', { type: 'conjunction' });
 // The claim says what the rows give and never more (report ADR 0002): the
 // bars missed, else the bars within chance, else the bars with no value,
 // else that every bar is met; with no bars, the value of each score.
-export class Summary<Answer, C> implements Section {
+export class Summary<Answer, C extends Weighted> implements Section {
   readonly id = 'summary';
   readonly claim: string;
   readonly primitives: readonly Primitive[];

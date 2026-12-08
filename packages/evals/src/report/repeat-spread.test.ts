@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { Note, Ratio, RunLog, type Sample, Table } from '../index.ts';
+import {
+  Note,
+  Ratio,
+  RunLog,
+  type Sample,
+  Table,
+  type Weighted,
+} from '../index.ts';
 import { render } from '../testing/render.ts';
 import { sample } from '../testing/sample.ts';
 import { RepeatSpread, type Score } from './index.ts';
@@ -10,7 +17,6 @@ import { RepeatSpread, type Score } from './index.ts';
 const info = {
   id: 'eval-1',
   label: 'model',
-  requestModel: undefined,
   createdAt: new Date(0),
 };
 
@@ -25,13 +31,13 @@ const f1: Score[] = [{ name: 'f1', higherIsBetter: true }];
 const cells = (table: Table) =>
   table.rows.map((row) => row.map(({ text }) => text));
 
-const parts = (section: RepeatSpread<string, null>) => {
+const parts = (section: RepeatSpread<string, Weighted>) => {
   const [stability, widest] = section.primitives;
   assert.ok(stability instanceof Table);
   return { stability, widest };
 };
 
-const spreadRows = (section: RepeatSpread<string, null>) => {
+const spreadRows = (section: RepeatSpread<string, Weighted>) => {
   const { widest } = parts(section);
   assert.ok(widest instanceof Table);
   return cells(widest);
@@ -333,7 +339,7 @@ void test.each(
     },
   ] satisfies {
     name: string;
-    samples: Sample<string, null>[];
+    samples: Sample<string, Weighted>[];
     scores: Score[];
     claim: string;
   }[],

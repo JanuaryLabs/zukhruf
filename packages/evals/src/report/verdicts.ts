@@ -10,6 +10,7 @@ import {
   Table,
   type TestedVerdict,
   type UntestedVerdict,
+  type Weighted,
   decide,
 } from '../index.ts';
 import { fixed, kept, plain, signed } from './data-tables.ts';
@@ -72,7 +73,7 @@ const total = (run: Run, name: string) =>
 // shows a bar it could not test: its row has no difference and no p, and Holm
 // corrects only the scores that have a p, so an untested score neither joins
 // the family nor widens its correction.
-export class Verdicts<Answer, C> implements Section {
+export class Verdicts<Answer, C extends Weighted> implements Section {
   readonly id = 'verdicts';
   readonly claim: string;
   readonly primitives: readonly Primitive[];

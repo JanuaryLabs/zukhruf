@@ -5,6 +5,7 @@ import {
   type RunLog,
   type Section,
   Table,
+  type Weighted,
 } from '../index.ts';
 import { fixed, plain, withEnds, withKept } from './data-tables.ts';
 import { measure } from './part.ts';
@@ -31,7 +32,7 @@ const list = new Intl.ListFormat('en', { type: 'conjunction' });
 // it was set on, so Slices reads no bar; Summary does. The claim names the
 // key where the first score is worst, against its value over the run, and
 // says no more (report ADR 0002).
-export class Slices<Answer, C> implements Section {
+export class Slices<Answer, C extends Weighted> implements Section {
   readonly id = 'slices';
   readonly claim: string;
   readonly primitives: readonly Primitive[];
@@ -94,7 +95,7 @@ export class Slices<Answer, C> implements Section {
     );
   }
 
-  static #claim<Answer, C>(
+  static #claim<Answer, C extends Weighted>(
     score: Score,
     parts: readonly Part[],
     whole: number,

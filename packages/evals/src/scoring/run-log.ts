@@ -1,4 +1,5 @@
 import { Run, pairTests } from './run.ts';
+import type { Weighted } from './scorecard-scorer.ts';
 import type { Scorecard } from './scorecard.ts';
 
 // The tokens and the cost of one call (ADR 0007, point 4). cachedInput is the
@@ -11,36 +12,42 @@ export type Usage = {
   readonly cost: number | undefined;
 };
 
-// How the answer of a sample came: from a new call, or replayed from a cache
-// of the runner or the harness, with the usage of the call that gave the
-// answer (for a replay, the first call's) when the runner knows it. A replay
-// spent nothing, so what a run spent is the usage of its calls that were not
-// replayed, as promptfoo keeps a cached answer's tokens and counts its
-// incurred tokens apart (ADR 0007, point 5). responseModel is the model that
-// generated the answer, as the response names it (OpenTelemetry GenAI
-// gen_ai.response.model, Inspect AI's ModelOutput.model), when the runner
-// keeps it; for a replay, the first call's.
-export type Call = {
-  readonly replayed: boolean;
-  readonly usage: Usage | undefined;
+// A part of a sample (ADR 0012): the call to the system that gave the
+// answer, new or replayed from a cache of the runner or the harness. A new
+// call took its latency; a replay has none, as its time is a cache read, not
+// the system's.
+export type Call =
+  | { readonly replayed: false; readonly latencyMs: number }
+  | { readonly replayed: true };
+
+// A part of a sample (ADR 0012): a call that a model answered, with the model
+// it asked for and the model the response names (OpenTelemetry GenAI
+// gen_ai.request.model and gen_ai.response.model on the span). responseModel
+// is undefined when the response named none, such as promptfoo's chat rows,
+// and usage when the runner measured none. A replay keeps its first call's
+// response model and usage; it spent nothing, so what a run spent is the
+// usage of its calls that were not replayed, as promptfoo keeps a cached
+// answer's tokens and counts its incurred tokens apart (ADR 0007, point 5).
+export type ModelCall = Call & {
+  readonly requestModel: string;
   readonly responseModel: string | undefined;
+  readonly usage: Usage | undefined;
 };
 
-type Facts<C> = {
+// What every runner knows of a sample (ADR 0012). The weight is the case's.
+type Facts<C extends Weighted> = {
   readonly test: string;
   readonly epoch: number;
-  readonly weight: number;
   readonly case: C;
   readonly scorecard: Pick<Scorecard, 'ratios'>;
   readonly metadata: Readonly<Record<string, string | number | boolean>>;
-  readonly latencyMs: number;
-  readonly call: Call;
 };
 
 // One answer of a run, to one test, in one epoch (ADR 0007, points 2 and 3):
 // answered, with its answer, or failed, with the answer null and its error
-// (ADR 0005).
-export type Sample<Answer, C> =
+// (ADR 0005). A runner that knows more adds its parts by intersection, such
+// as Sample<Answer, C> & { readonly call: ModelCall } (ADR 0012).
+export type Sample<Answer, C extends Weighted> =
   | (Facts<C> & { readonly outcome: 'answered'; readonly answer: Answer })
   | (Facts<C> & {
       readonly outcome: 'failed';
@@ -49,26 +56,26 @@ export type Sample<Answer, C> =
     });
 
 // The facts of a run: its id, its label (the model or the provider, as the
-// runner names it), the model the run asked for (OpenTelemetry GenAI
-// gen_ai.request.model, Inspect AI's EvalSpec.model; undefined for a system
-// with no model, such as a baseline) and its time.
+// runner names it) and its time.
 export type RunInfo = {
   readonly id: string;
   readonly label: string;
-  readonly requestModel: string | undefined;
   readonly createdAt: Date;
 };
 
-// The record of one run: its facts and its samples, in the order of the
-// iterable that gave them, such as the adapter of a runner (ADR 0007). The
-// iterable is read once. Two samples of one test and epoch are a RangeError,
-// and so are epochs of one test with other weights, which Run refuses when the
-// log builds its run.
-export class RunLog<Answer, C> {
+// The record of one run: its facts and its samples, each with the parts Part
+// of its runner, in the order of the iterable that gave them, such as the
+// adapter of a runner (ADR 0007, ADR 0012). The iterable is read once. Two
+// samples of one test and epoch are a RangeError, and so are epochs of one
+// test with cases of other weights, which Run refuses when the log builds its
+// run. The parameters are covariant (`out`): a log with more parts is a log
+// with fewer, and TypeScript measures Part wrong without the annotation, so a
+// log with no call would pass where one with calls is asked for.
+export class RunLog<out Answer, out C extends Weighted, out Part = unknown> {
   readonly info: RunInfo;
-  readonly samples: readonly Sample<Answer, C>[];
+  readonly samples: readonly (Sample<Answer, C> & Part)[];
 
-  constructor(info: RunInfo, samples: Iterable<Sample<Answer, C>>) {
+  constructor(info: RunInfo, samples: Iterable<Sample<Answer, C> & Part>) {
     this.info = info;
     this.samples = [...samples];
     const seen = new Set<string>();
@@ -91,8 +98,8 @@ export class RunLog<Answer, C> {
   // case, in the order of the samples.
   run(): Run {
     const run = new Run();
-    for (const { test, scorecard, weight } of this.samples)
-      run.add(test, scorecard, weight);
+    for (const { test, scorecard, case: testCase } of this.samples)
+      run.add(test, scorecard, testCase.weight);
     return run;
   }
 }
@@ -101,11 +108,14 @@ export class RunLog<Answer, C> {
 // 8). A test id that one log does not have, or a test with another weight, is
 // a RangeError when the pair is built, so a part that reads a pair never
 // meets two logs with other tests.
-export class RunPair<Answer, C> {
-  readonly baseline: RunLog<Answer, C>;
-  readonly change: RunLog<Answer, C>;
+export class RunPair<out Answer, out C extends Weighted, out Part = unknown> {
+  readonly baseline: RunLog<Answer, C, Part>;
+  readonly change: RunLog<Answer, C, Part>;
 
-  constructor(baseline: RunLog<Answer, C>, change: RunLog<Answer, C>) {
+  constructor(
+    baseline: RunLog<Answer, C, Part>,
+    change: RunLog<Answer, C, Part>,
+  ) {
     pairTests(baseline.run(), change.run(), 'A run pair');
     this.baseline = baseline;
     this.change = change;

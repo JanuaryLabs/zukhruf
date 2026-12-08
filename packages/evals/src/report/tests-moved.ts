@@ -5,6 +5,7 @@ import {
   Scatter,
   type Section,
   Table,
+  type Weighted,
 } from '../index.ts';
 import { pairTests } from '../scoring/run.ts';
 import type { TestEpochs } from '../scoring/test-epochs.ts';
@@ -42,7 +43,7 @@ const better = ({ move, score }: Pointed) =>
 // first, at most `widest` rows (report ADR 0003), as Braintrust's diff of
 // each row. The claim reads the first score and says no more than its
 // numbers (report ADR 0002).
-export class TestsMoved<Answer, C> implements Section {
+export class TestsMoved<Answer, C extends Weighted> implements Section {
   readonly id = 'tests-moved';
   readonly claim: string;
   readonly primitives: readonly Primitive[];

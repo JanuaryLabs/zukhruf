@@ -12,17 +12,15 @@ import {
   type Sample,
   Table,
   type TestedVerdict,
+  type Weighted,
 } from '../index.ts';
 import { higher } from '../testing/higher.ts';
 import { render } from '../testing/render.ts';
 import { sample } from '../testing/sample.ts';
 import { Verdicts } from './index.ts';
 
-const log = (label: string, samples: Sample<string, null>[]) =>
-  new RunLog(
-    { id: label, label, requestModel: undefined, createdAt: new Date(0) },
-    samples,
-  );
+const log = (label: string, samples: Sample<string, Weighted>[]) =>
+  new RunLog({ id: label, label, createdAt: new Date(0) }, samples);
 
 const percentile = new PercentileInterval({
   low: 0.025,
@@ -88,13 +86,13 @@ const scripted = (...against: number[]) => {
   });
 };
 
-const table = (section: Verdicts<string, null>) => {
+const table = (section: Verdicts<string, Weighted>) => {
   const [primitive] = section.primitives;
   assert.ok(primitive instanceof Table);
   return primitive;
 };
 
-const texts = (section: Verdicts<string, null>) => {
+const texts = (section: Verdicts<string, Weighted>) => {
   const { columns, rows } = table(section);
   return { columns, rows: rows.map((cells) => cells.map(({ text }) => text)) };
 };

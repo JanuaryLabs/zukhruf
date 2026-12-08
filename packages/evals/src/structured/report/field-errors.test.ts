@@ -16,7 +16,6 @@ import {
 const info = {
   id: 'eval-1',
   label: 'model',
-  requestModel: undefined,
   createdAt: new Date(0),
 };
 
@@ -29,12 +28,9 @@ const answered = (
 ): Sample<unknown, Case> => ({
   test: testId,
   epoch,
-  weight: 1,
   case: new Case({ expected: JsonValue.from(expected).value, weight: 1 }),
   scorecard: { ratios: new Map() },
   metadata: {},
-  latencyMs: 0,
-  call: { replayed: false, usage: undefined, responseModel: undefined },
   outcome: 'answered',
   answer,
 });

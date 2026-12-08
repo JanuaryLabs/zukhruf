@@ -10,6 +10,7 @@ import {
   type Sample,
   Scatter,
   Table,
+  type Weighted,
 } from '../index.ts';
 import { higher } from '../testing/higher.ts';
 import { render } from '../testing/render.ts';
@@ -20,17 +21,14 @@ type Epochs = Record<string, readonly Record<string, Ratio>[]>;
 
 const log = (label: string, tests: Epochs) =>
   new RunLog(
-    { id: label, label, requestModel: undefined, createdAt: new Date(0) },
+    { id: label, label, createdAt: new Date(0) },
     Object.entries(tests).flatMap(([testId, epochs]) =>
-      epochs.map((ratios, epoch): Sample<string, null> => ({
+      epochs.map((ratios, epoch): Sample<string, Weighted> => ({
         test: testId,
         epoch,
-        weight: 1,
-        case: null,
+        case: { weight: 1 },
         scorecard: { ratios: new Map(Object.entries(ratios)) },
         metadata: {},
-        latencyMs: 0,
-        call: { replayed: false, usage: undefined, responseModel: undefined },
         outcome: 'answered',
         answer: 'an answer',
       })),
@@ -49,10 +47,10 @@ const eighths = (name: string, values: Record<string, number>): Epochs =>
     ]),
   );
 
-const scatters = (section: TestsMoved<string, null>) =>
+const scatters = (section: TestsMoved<string, Weighted>) =>
   section.primitives.filter((primitive) => primitive instanceof Scatter);
 
-const moved = (section: TestsMoved<string, null>) => {
+const moved = (section: TestsMoved<string, Weighted>) => {
   const primitive = section.primitives.at(-1);
   assert.ok(primitive instanceof Table);
   return {

@@ -6,17 +6,17 @@ The answers of evals have different shapes: a structured record, a label, a rank
 
 ## The parts
 
-| Import path                         | Job                                                                                                                                                                                                                                                                                                                                                           |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@zukhruf/evals`                    | The core: scorers, ratios, gates, scorer sets, scorecards, totals, bootstrap intervals, runs and paired bootstraps.                                                                                                                                                                                                                                           |
-| `@zukhruf/evals/promptfoo`          | The adapter that makes a scorer or a scorer set a promptfoo assertion, and reads the rows of a promptfoo run as the samples of a run log.                                                                                                                                                                                                                     |
-| `@zukhruf/evals/structured`         | Compares a structured value with the value that a person labelled.                                                                                                                                                                                                                                                                                            |
-| `@zukhruf/evals/classification`     | Compares the actual labels of an answer with its expected labels, as scikit-learn's `sklearn.metrics` does (ADR 0003).                                                                                                                                                                                                                                        |
-| `@zukhruf/evals/ranking`            | Compares a ranked list with the qrels of its query, as trec_eval 10.0 does through pytrec_eval 0.5.11 (ranking ADRs 0001 and 0002).                                                                                                                                                                                                                           |
-| `@zukhruf/evals/clustering` (later) | Compares a partition with a labelled partition, as the CoNLL reference scorer does.                                                                                                                                                                                                                                                                           |
-| `@zukhruf/evals/report`             | Pages that a host composes from building blocks over one run, a run pair or many runs, and their renderers: `Page`, `HtmlRenderer`, `MarkdownRenderer`, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `CostAndLatency`, `Verdicts`, `TestsMoved`, `Trend`, `Influence`, `Cutoffs` and `TestScores` are built ([docs/report.md](docs/report.md), #6108). |
+| Import path                         | Job                                                                                                                                                                                                                                                                                                                                                            |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@zukhruf/evals`                    | The core: scorers, ratios, gates, scorer sets, scorecards, totals, bootstrap intervals, runs and paired bootstraps.                                                                                                                                                                                                                                            |
+| `@zukhruf/evals/promptfoo`          | The adapter that makes a scorer or a scorer set a promptfoo assertion, and reads the rows of a promptfoo run as the samples of a run log.                                                                                                                                                                                                                      |
+| `@zukhruf/evals/structured`         | Compares a structured value with the value that a person labelled.                                                                                                                                                                                                                                                                                             |
+| `@zukhruf/evals/classification`     | Compares the actual labels of an answer with its expected labels, as scikit-learn's `sklearn.metrics` does (ADR 0003).                                                                                                                                                                                                                                         |
+| `@zukhruf/evals/ranking`            | Compares a ranked list with the qrels of its query, as trec_eval 10.0 does through pytrec_eval 0.5.11 (ranking ADRs 0001 and 0002).                                                                                                                                                                                                                            |
+| `@zukhruf/evals/clustering` (later) | Compares a partition with a labelled partition, as the CoNLL reference scorer does.                                                                                                                                                                                                                                                                            |
+| `@zukhruf/evals/report`             | Pages that a host composes from building blocks over one run, a run pair or many runs, and their renderers: `Page`, `HtmlRenderer`, `MarkdownRenderer`, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `Latency`, `Cost`, `Verdicts`, `TestsMoved`, `Trend`, `Influence`, `Cutoffs` and `TestScores` are built ([docs/report.md](docs/report.md), #6108). |
 
-> **Design for review (#6108).** [docs/report.md](docs/report.md) adds a run log, a run pair, sections and primitives to the core, an adapter of promptfoo runs to `./promptfoo`, `./report` (a page, its renderers and the building blocks of every family), and the building blocks of structured answers to `./structured`. With it, the package also shows the results that the runner stores. Built so far: the run log and run pair of the core, `PromptfooSamples`, the primitives of the core, `Page`, `HtmlRenderer` and `MarkdownRenderer` of `./report`, its building blocks of one run, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `CostAndLatency` and `Influence` (offers-evals #4282), the building blocks of a run pair `Verdicts`, `TestsMoved` and `Influence` (#6462), `Cutoffs` (of one run or a run pair) and `TestScores` (of a run pair) (#6112, report ADR 0007), the building block of many runs `Trend`, and `FieldErrors` and `FieldDiff` (of one run and of a run pair) of `./structured`. Every building block is built; the hosts move onto them next (docs/report.md, "The order of the work", step 7).
+> **Design for review (#6108).** [docs/report.md](docs/report.md) adds a run log, a run pair, sections and primitives to the core, an adapter of promptfoo runs to `./promptfoo`, `./report` (a page, its renderers and the building blocks of every family), and the building blocks of structured answers to `./structured`. With it, the package also shows the results that the runner stores. Built so far: the run log and run pair of the core, `PromptfooSamples`, the primitives of the core, `Page`, `HtmlRenderer` and `MarkdownRenderer` of `./report`, its building blocks of one run, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `Latency`, `Cost` and `Influence` (offers-evals #4282), the building blocks of a run pair `Verdicts`, `TestsMoved` and `Influence` (#6462), `Cutoffs` (of one run or a run pair) and `TestScores` (of a run pair) (#6112, report ADR 0007), the building block of many runs `Trend`, and `FieldErrors` and `FieldDiff` (of one run and of a run pair) of `./structured`. Every building block is built; the hosts move onto them next (docs/report.md, "The order of the work", step 7).
 
 A subpath imports only the core. It never imports another subpath.
 
@@ -748,22 +748,13 @@ export type Usage = {
   readonly cachedInput: number; // read from the provider's prompt cache
   readonly cost: number | undefined;
 };
-/** A new call or a replay, with the usage and the model of the call that gave the answer (a replay's first call). A replay spent nothing. */
-export type Call = {
-  readonly replayed: boolean;
-  readonly usage: Usage | undefined;
-  readonly responseModel: string | undefined; // the model that generated the answer, as the response names it (OpenTelemetry gen_ai.response.model)
-};
-/** One answer of a run, to one test, in one epoch: answered or failed (ADR 0005, ADR 0007). */
-export type Sample<Answer, C> = {
+/** One answer of a run, to one test, in one epoch: answered or failed (ADR 0005, ADR 0007). What every runner knows; the weight is the case's. A runner that knows more adds parts by intersection (ADR 0012). */
+export type Sample<Answer, C extends Weighted> = {
   readonly test: string;
   readonly epoch: number;
-  readonly weight: number;
-  readonly case: C;
+  readonly case: C; // a case with no data of its own is { weight }
   readonly scorecard: Pick<Scorecard, 'ratios'>;
   readonly metadata: Readonly<Record<string, string | number | boolean>>;
-  readonly latencyMs: number;
-  readonly call: Call;
 } & (
   | { readonly outcome: 'answered'; readonly answer: Answer }
   | {
@@ -772,24 +763,36 @@ export type Sample<Answer, C> = {
       readonly error: string;
     }
 );
+/** A part (ADR 0012): the call to the system that gave the answer. A new call took its latency; a replay has none, as its time is a cache read. */
+export type Call =
+  | { readonly replayed: false; readonly latencyMs: number }
+  | { readonly replayed: true };
+/** A part (ADR 0012): a call that a model answered. A replay keeps its first call's response model and usage, and spent nothing. */
+export type ModelCall = Call & {
+  readonly requestModel: string; // the model the call asked for (OpenTelemetry gen_ai.request.model)
+  readonly responseModel: string | undefined; // the model the response names (gen_ai.response.model); undefined when it names none
+  readonly usage: Usage | undefined; // undefined when the runner measured none
+};
 export type RunInfo = {
   readonly id: string;
   readonly label: string;
-  readonly requestModel: string | undefined; // the model the run asked for (OpenTelemetry gen_ai.request.model); undefined for a system with no model
   readonly createdAt: Date;
 };
-/** The record of one run. A RangeError for two samples of one test and epoch, or epochs of one test with other weights. */
-export class RunLog<Answer, C> {
-  constructor(info: RunInfo, samples: Iterable<Sample<Answer, C>>);
+/** The record of one run, its samples with the parts Part of their runner, such as { readonly call: ModelCall }. A RangeError for two samples of one test and epoch, or epochs of one test with cases of other weights. */
+export class RunLog<out Answer, out C extends Weighted, out Part = unknown> {
+  constructor(info: RunInfo, samples: Iterable<Sample<Answer, C> & Part>);
   readonly info: RunInfo;
-  readonly samples: readonly Sample<Answer, C>[];
+  readonly samples: readonly (Sample<Answer, C> & Part)[];
   run(): Run;
 }
 /** Two run logs on the same tests. A RangeError for a test of one log only, or a test with another weight. */
-export class RunPair<Answer, C> {
-  constructor(baseline: RunLog<Answer, C>, change: RunLog<Answer, C>);
-  readonly baseline: RunLog<Answer, C>;
-  readonly change: RunLog<Answer, C>;
+export class RunPair<out Answer, out C extends Weighted, out Part = unknown> {
+  constructor(
+    baseline: RunLog<Answer, C, Part>,
+    change: RunLog<Answer, C, Part>,
+  );
+  readonly baseline: RunLog<Answer, C, Part>;
+  readonly change: RunLog<Answer, C, Part>;
 }
 /** The interval of one name over the tests of a run, with the statistic of Run#total (@zukhruf/statistics, ADR 0010). */
 export class Bootstrap {
@@ -858,18 +861,33 @@ export class Heatmap {
 // @zukhruf/evals/promptfoo
 
 /** The rows of one promptfoo run (afterAll context.results, or results.results of an export) as the samples of a RunLog (ADR 0009). An export of several providers is a run of each: Map.groupBy(results, ({ provider }) => provider.label ?? provider.id) gives the rows of each. */
-export class PromptfooSamples<Answer, C extends Weighted> implements Iterable<
-  Sample<Answer, C>
-> {
+export class PromptfooSamples<
+  Answer,
+  C extends Weighted,
+  K extends Call,
+> implements Iterable<Sample<Answer, C> & { readonly call: K }> {
   constructor(
     results: readonly PromptfooResult[],
     readers: {
       readonly test: (result: PromptfooResult) => string; // promptfoo has no stable test id
       readonly cases: CaseReader<C>; // reads the case from the vars
       readonly answer: (output: unknown) => Answer;
-      readonly responseModel: (result: PromptfooResult) => string | undefined; // promptfoo keeps no response model on a chat row: read it where the provider writes it
+      readonly call: { from(result: PromptfooResult): K }; // PromptfooCall, or PromptfooModelCall when the provider calls a model
     },
   ); // RangeError: rows of more than one prompt, two rows of one test and epoch that promptfoo cannot order, or an error row that was neither retried nor graded by a hook; UnscoredAnswerError: a row that promptfoo graded as failed with no named score
+}
+
+/** The call of a row (ADR 0012): { replayed: true } when promptfoo answered it from its cache, else { replayed: false, latencyMs: result.latencyMs }. */
+export class PromptfooCall {
+  from(result: PromptfooResult): Call;
+}
+/** The call of a row whose provider calls a model (ADR 0012): PromptfooCall's call, the two models the host reads, and the usage of tokenUsage and cost (none for a row with no tokens and no cost). */
+export class PromptfooModelCall {
+  constructor(readers: {
+    readonly requestModel: (result: PromptfooResult) => string;
+    readonly responseModel: (result: PromptfooResult) => string | undefined; // promptfoo keeps no response model on a chat row: read it where the provider writes it
+  });
+  from(result: PromptfooResult): ModelCall;
 }
 
 /** A run with answers that no assertion scored, since an assertion threw or failed with no score: the score of each such test is unknown (ADR 0009). */
@@ -1174,11 +1192,12 @@ The package was built in two items: mutex #3888 (the core, `./promptfoo` and the
 - [ADR 0004: two runs are compared by a paired bootstrap over their tests](docs/adr/0004-two-runs-are-compared-by-a-paired-bootstrap-over-their-tests.md)
 - [ADR 0005: a failed call is the answer null](docs/adr/0005-a-failed-call-is-the-answer-null.md) (superseded in part by structured ADR 0018)
 - [ADR 0006: classification counts only the classes that the caller gives](docs/adr/0006-classification-counts-only-the-classes-that-the-caller-gives.md)
-- [ADR 0007: a run log keeps each answer of a run with its case, scorecard, metadata, usage and latency](docs/adr/0007-a-run-log-keeps-each-answer-of-a-run-with-its-case-scorecard-metadata-usage-and-latency.md)
+- [ADR 0007: a run log keeps each answer of a run with its case, scorecard, metadata, usage and latency](docs/adr/0007-a-run-log-keeps-each-answer-of-a-run-with-its-case-scorecard-metadata-usage-and-latency.md) (superseded in part by ADR 0012)
 - [ADR 0008: primitives are data in the core, and the renderers of `./report` visit them](docs/adr/0008-primitives-are-data-in-the-core-and-the-renderers-of-report-visit-them.md) (superseded in part by ADR 0011)
-- [ADR 0009: the promptfoo adapter gives the samples of a run with the latest result of each answer](docs/adr/0009-the-promptfoo-adapter-gives-the-samples-of-a-run-with-the-latest-result-of-each-answer.md)
+- [ADR 0009: the promptfoo adapter gives the samples of a run with the latest result of each answer](docs/adr/0009-the-promptfoo-adapter-gives-the-samples-of-a-run-with-the-latest-result-of-each-answer.md) (superseded in part by ADR 0012)
 - [ADR 0010: a bootstrap resamples the tests of a run and recomputes the statistic of `Totals`](docs/adr/0010-a-bootstrap-resamples-the-tests-of-a-run-and-recomputes-the-statistic-of-totals.md)
 - [ADR 0011: a chart carries the table that a reader reads in its place](docs/adr/0011-a-chart-carries-the-table-that-a-reader-reads-in-its-place.md)
+- [ADR 0012: a sample is a core and the parts that its runner knows](docs/adr/0012-a-sample-is-a-core-and-the-parts-that-its-runner-knows.md)
 
 **Decisions of `./ranking`**
 

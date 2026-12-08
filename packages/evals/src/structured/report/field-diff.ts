@@ -9,6 +9,7 @@ import {
   type Sample,
   type Section,
   ValuePairs,
+  type Weighted,
 } from '../../index.ts';
 import type { Comparison } from '../comparison/comparison.ts';
 import type {
@@ -39,7 +40,7 @@ type Shown = Compared & { readonly title: string };
 
 // The two answers of a test and epoch, one of each run of a pair.
 type Changed = {
-  readonly sample: Sample<unknown, unknown>;
+  readonly sample: Sample<unknown, Case>;
   readonly baseline: Compared;
   readonly change: Compared;
   readonly gained: number;
@@ -90,7 +91,7 @@ export class FieldDiff<C extends Case> implements Section {
     this.primitives = primitives;
   }
 
-  static #ofLog<C>(
+  static #ofLog<C extends Case>(
     log: RunLog<unknown, C>,
     compare: (sample: Sample<unknown, C>) => Compared,
     worst: number,
@@ -109,7 +110,7 @@ export class FieldDiff<C extends Case> implements Section {
     };
   }
 
-  static #ofPair<C>(
+  static #ofPair<C extends Case>(
     pair: RunPair<unknown, C>,
     compare: (sample: Sample<unknown, C>) => Compared,
     worst: number,
@@ -171,14 +172,14 @@ export class FieldDiff<C extends Case> implements Section {
   // The title of a sample: its test, then the label of its run when it is one
   // of a pair, then its epoch when a test of the samples has more than one.
   static #titles(
-    samples: readonly Pick<Sample<unknown, unknown>, 'test' | 'epoch'>[],
+    samples: readonly Pick<Sample<unknown, Weighted>, 'test' | 'epoch'>[],
   ) {
     const epochs = new Map<string, number>();
     for (const { test } of samples)
       epochs.set(test, (epochs.get(test) ?? 0) + 1);
     const manyEpochs = epochs.values().some((count) => count > 1);
     return (
-      { test, epoch }: Pick<Sample<unknown, unknown>, 'test' | 'epoch'>,
+      { test, epoch }: Pick<Sample<unknown, Weighted>, 'test' | 'epoch'>,
       label?: string,
     ) =>
       [

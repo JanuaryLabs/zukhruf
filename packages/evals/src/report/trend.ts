@@ -5,6 +5,7 @@ import {
   type RunLog,
   type Section,
   Table,
+  type Weighted,
 } from '../index.ts';
 import { plain, withEnds, withKept } from './data-tables.ts';
 import { type Numbers, barSlice, measure } from './part.ts';
@@ -24,7 +25,7 @@ import type { Score, Slice } from './summary.ts';
 // its numbers (report ADR 0002).
 // The bar's number and verdict are not read: a bar holds for a score over one
 // run.
-export class Trend<Answer, C> implements Section {
+export class Trend<Answer, C extends Weighted> implements Section {
   readonly id = 'trend';
   readonly claim: string;
   readonly primitives: readonly Primitive[];

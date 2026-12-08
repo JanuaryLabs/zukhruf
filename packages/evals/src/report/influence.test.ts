@@ -2,14 +2,13 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { Ratio, RunLog, RunPair, Table } from '../index.ts';
+import { Ratio, RunLog, RunPair, Table, type Weighted } from '../index.ts';
 import { sample } from '../testing/sample.ts';
 import { Influence, type Score, type Slice } from './index.ts';
 
 const info = {
   id: 'eval-1',
   label: 'model',
-  requestModel: undefined,
   createdAt: new Date(0),
 };
 
@@ -22,11 +21,11 @@ const recallTest = (testId: string, part: number, whole: number) =>
   );
 
 const recall: Score[] = [{ name: 'recall', higherIsBetter: true }];
-const page: Slice<string, null>[] = [
+const page: Slice<string, Weighted>[] = [
   { name: 'page', key: ({ metadata }) => String(metadata.page) },
 ];
 
-const table = (section: Influence<string, null>) => {
+const table = (section: Influence<string, Weighted>) => {
   const [first] = section.primitives;
   assert.ok(first instanceof Table);
   return {
@@ -254,17 +253,15 @@ test('a score that no sample of the run gives is an error, not a row of dashes',
 const baselineInfo = {
   id: 'eval-b',
   label: 'haiku',
-  requestModel: undefined,
   createdAt: new Date(0),
 };
 const changeInfo = {
   id: 'eval-c',
   label: 'deepseek',
-  requestModel: undefined,
   createdAt: new Date(1),
 };
 
-const pairTable = (section: Influence<string, null>) => {
+const pairTable = (section: Influence<string, Weighted>) => {
   const [first] = section.primitives;
   assert.ok(first instanceof Table);
   return first.rows.map((row) => row.map(({ text }) => text));

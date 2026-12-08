@@ -5,6 +5,7 @@ import {
   type Sample,
   type Section,
   Table,
+  type Weighted,
 } from '../index.ts';
 import { percent, plain, withKept } from './data-tables.ts';
 import { measure } from './part.ts';
@@ -22,7 +23,7 @@ const answers = (count: number) => (count === 1 ? 'answer' : 'answers');
 // the first score and says no more than its numbers (report ADR 0002). Bars
 // are not read: a bar holds for a score over the run, not over the valid
 // answers.
-export class ValidityGap<Answer, C> implements Section {
+export class ValidityGap<Answer, C extends Weighted> implements Section {
   readonly id = 'validity-gap';
   readonly claim: string;
   readonly primitives: readonly Primitive[];

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { Line, Ratio, RunLog, RunPair } from '../index.ts';
+import { Line, Ratio, RunLog, RunPair, type Weighted } from '../index.ts';
 import { sample } from '../testing/sample.ts';
 import { seeded } from '../testing/seeded.ts';
 import { Cutoffs } from './index.ts';
@@ -13,13 +13,12 @@ const log = (label: string, tests: Record<string, Record<string, Ratio>>) =>
     {
       id: `eval-${label}`,
       label,
-      requestModel: undefined,
       createdAt: new Date('2026-11-30T12:00:00Z'),
     },
     Object.entries(tests).map(([id, ratios]) => sample(id, ratios)),
   );
 
-const line = (section: Cutoffs<string, null>) => {
+const line = (section: Cutoffs<string, Weighted>) => {
   const [primitive, ...rest] = section.primitives;
   assert.ok(primitive instanceof Line && rest.length === 0);
   return primitive;
