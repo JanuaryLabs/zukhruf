@@ -347,6 +347,22 @@ test('a judged-only measure removes the documents that the qrels do not hold or 
   });
 });
 
+test('the measures of incomplete qrels take no judgedOnly, and the unjudged share needs its k: such a measure does not compile', () => {
+  // typecheck proves this test: an @ts-expect-error that has no error fails it.
+  const illegal = [
+    // @ts-expect-error The unjudged share of a condensed list is always 0.
+    () => new Unjudged({ k: 10, judgedOnly: true }),
+    // @ts-expect-error The unjudged share has cutoffs only, as trec_eval's unj.
+    () => new Unjudged({}),
+    // @ts-expect-error bpref skips the unjudged documents already.
+    () => new BinaryPreference({ judgedOnly: true }),
+    // @ts-expect-error infAP reads the documents that a condensed list drops.
+    () => new InferredAveragePrecision({ judgedOnly: true }),
+  ];
+
+  assert.equal(illegal.length, 4);
+});
+
 const cutoffClasses = [
   { name: 'RankedMatches', make: (k: number) => new RankedMatches({ k }) },
   { name: 'NormalizedDcg', make: (k: number) => new NormalizedDcg({ k }) },
