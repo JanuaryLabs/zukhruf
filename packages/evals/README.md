@@ -20,7 +20,7 @@ The answers of evals have different shapes: a structured record, a label, a rank
 
 A subpath imports only the core. It never imports another subpath.
 
-The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Run`, `RunLog`, `RunPair` and `PairedBootstrap`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion` and `BreakdownAssertion`. The families are `./structured`, `./classification` and `./ranking`.
+The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Run`, `RunLog`, `RunPair`, `PairedBootstrap` and `PairedVerdicts`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion` and `BreakdownAssertion`. The families are `./structured`, `./classification` and `./ranking`.
 
 ## Score one answer
 
@@ -173,6 +173,22 @@ const brier = paired.verdict(baseline, change, 'brier', {
 
 A run holds the scorecards of one model. It reads only their ratios, as `Totals` does, so a host that scores without a scorer of this package adds `{ ratios }` alone. A second `add` of a test id is one more epoch of that test: startup-credits adds three runs of one model as three epochs of one `Run`. To test many names, call `verdict` once for each name, and correct the p-values, such as with `Holm` of `@zukhruf/statistics`. To test one name, use its p-value as it is.
 
+`PairedVerdicts` does both for a list of scores: the primary score, chosen before the runs, is decided by its own p, and the p-values of the others are corrected together with Holm ([report ADR 0004](docs/adr/report/0004-a-summary-interval-bootstraps-the-statistic-of-the-score-and-verdicts-of-many-scores-are-corrected-with-holm.md), point 3). It draws one verdict for each score in the order of the scores, and Holm corrects only the scores that have a p. `Verdicts` of `./report` renders what it gives (#7631):
+
+```ts
+const verdicts = new PairedVerdicts({
+  scores: [
+    { name: 'recall', higherIsBetter: true },
+    { name: 'brier', higherIsBetter: false },
+  ],
+  primary: 'recall',
+  bootstrap: paired,
+}).verdicts(baseline, change);
+verdicts.primary.result; // 'better', 'worse', 'inconclusive' or 'untested'
+for (const other of verdicts.others)
+  if (other.result !== 'untested') other.holm; // the Holm-adjusted p
+```
+
 ```ts
 // @zukhruf/evals: two runs side by side
 import type {
@@ -228,6 +244,39 @@ export class PairedBootstrap {
     name: string,
     options: { higherIsBetter: boolean },
   ): Verdict;
+}
+
+/** The primary score's verdict, decided by its own p. */
+export type PrimaryVerdict =
+  | {
+      readonly verdict: TestedVerdict;
+      readonly result: TestedVerdict['result'];
+    }
+  | { readonly verdict: UntestedVerdict; readonly result: 'untested' };
+
+/** Another score's verdict, decided by its Holm-adjusted p. */
+export type CorrectedVerdict =
+  | {
+      readonly verdict: TestedVerdict;
+      readonly holm: number;
+      readonly result: TestedVerdict['result'];
+    }
+  | { readonly verdict: UntestedVerdict; readonly result: 'untested' };
+
+export type ComparisonVerdicts = {
+  readonly primary: PrimaryVerdict;
+  readonly others: readonly CorrectedVerdict[];
+};
+
+/** The verdicts of many scores on two runs: the primary alone, the others with Holm. */
+export class PairedVerdicts {
+  constructor(options: {
+    scores: readonly { name: string; higherIsBetter: boolean }[];
+    primary: string;
+    bootstrap: PairedBootstrap;
+  });
+  /** A primary score that is not one of the scores is a RangeError. */
+  verdicts(baseline: Run, change: Run): ComparisonVerdicts;
 }
 ```
 

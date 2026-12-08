@@ -8,6 +8,8 @@ Status, 2026-11-28 (#6108): `Verdicts` is built. Each score's verdict is `Paired
 
 Status, 2026-11-28 (#6267, 75c239dc): a bootstrap resample whose statistic has no value is left out (Ezz's rule B, core ADR 0010), so an interval comes from the resamples that have a value and its table says "from K of N resamples" when K < N, and a p of `PairedBootstrap` is a share of the kept resamples. A score that no resample of the pair tests has the verdict untested, with no difference and no p: `Verdicts` shows it as untested and leaves it out of the Holm family, which corrects only the scores that have a p (core ADR 0004).
 
+Status, 2026-12-08 (#7631): the core's `PairedVerdicts` computes the verdicts of point 3, and `Verdicts` renders them. `new PairedVerdicts({ scores, primary, bootstrap }).verdicts(baseline, change)` gives the primary score's verdict, decided by its own p, and the others' with their Holm-adjusted p, as `Verdicts` computed them before; `new Verdicts(pair, { verdicts })` reads each run's total and label from the pair. A host can compute the verdicts once, keep them and render them later.
+
 ## Context
 
 A score of a run is a ratio of sums over its answers: `Totals`. For a score per item (offers' `values_recall` and `values_precision`), each expected value counts once, so a page with 65 offers weighs 65 times a page with one. For a score per row (`values_f1`), each answer counts once. `Bootstrap` resamples the value of each scorecard, the samples average, so its interval is the interval of a score per item only when each whole is 1 (#4234; found on ipay: 44/45 exact precision gave [12.3%, 21.1%]).

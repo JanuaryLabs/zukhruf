@@ -2,16 +2,18 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 import { defaultRng } from '@zukhruf/random';
-import { Holm, Linear, PercentileInterval } from '@zukhruf/statistics';
+import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
 import {
+  type CorrectedVerdict,
   PairedBootstrap,
+  PairedVerdicts,
+  type PrimaryVerdict,
   Ratio,
   RunLog,
   RunPair,
   type Sample,
   Table,
-  type TestedVerdict,
   type Weighted,
 } from '../index.ts';
 import { higher } from '../testing/higher.ts';
@@ -86,6 +88,19 @@ const scripted = (...against: number[]) => {
   });
 };
 
+// The section of the verdicts that PairedVerdicts gives on the two runs of
+// the pair, as a host composes them.
+const verdictsSection = (
+  pair: RunPair<string, Weighted>,
+  options: ConstructorParameters<typeof PairedVerdicts>[0],
+) =>
+  new Verdicts(pair, {
+    verdicts: new PairedVerdicts(options).verdicts(
+      pair.baseline.run(),
+      pair.change.run(),
+    ),
+  });
+
 const table = (section: Verdicts<string, Weighted>) => {
   const [primitive] = section.primitives;
   assert.ok(primitive instanceof Table);
@@ -97,7 +112,7 @@ const texts = (section: Verdicts<string, Weighted>) => {
   return { columns, rows: rows.map((cells) => cells.map(({ text }) => text)) };
 };
 
-test('each row gives Run#total of each run and PairedBootstrap.verdict on the same runs, drawn in the order of the scores, with the primary score first', () => {
+test('each row gives Run#total of each run and the numbers of its verdict, with the primary score first and the others in the order of the verdicts', () => {
   const ratios = (recall: Ratio, precision: Ratio, f1: Ratio) => ({
     recall,
     precision,
@@ -117,66 +132,55 @@ test('each row gives Run#total of each run and PairedBootstrap.verdict on the sa
       sample('d', ratios(new Ratio(2, 3), new Ratio(5, 5), new Ratio(0, 1))),
     ]),
   );
-  const seeded = () => {
-    const generator = defaultRng(11);
-    return new PairedBootstrap({
+  const generator = defaultRng(11);
+  const baseline = pair.baseline.run();
+  const change = pair.change.run();
+  const verdicts = new PairedVerdicts({
+    scores: [higher('recall'), higher('precision'), higher('f1')],
+    primary: 'precision',
+    bootstrap: new PairedBootstrap({
       nResamples: 200,
       randomIndex: (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
       interval: percentile,
-    });
-  };
-  const expected = seeded();
-  const baseline = pair.baseline.run();
-  const change = pair.change.run();
-  const [recall, precision, f1] = ['recall', 'precision', 'f1'].map((name) =>
-    expected.verdict(baseline, change, name, { higherIsBetter: true }),
-  );
-  assert.ok(recall && precision && f1);
-  assert.ok(
-    recall.result !== 'untested' &&
-      precision.result !== 'untested' &&
-      f1.result !== 'untested',
-  );
-  const [recallHolm, f1Holm] = new Holm().adjust([recall.p, f1.p]);
+    }),
+  }).verdicts(baseline, change);
   const signed = (value: number) =>
     value.toLocaleString('en', {
       signDisplay: 'exceptZero',
       minimumFractionDigits: 3,
       maximumFractionDigits: 3,
     });
-  const row = (
-    name: string,
-    { difference: { observed, low, high }, p }: TestedVerdict,
-    holm: string,
-  ) => [
-    name,
-    baseline.total(name).value.toFixed(3),
-    change.total(name).value.toFixed(3),
-    `${signed(observed)} [${signed(low)}, ${signed(high)}]`,
-    p.toFixed(3),
-    holm,
-  ];
+  const row = (entry: PrimaryVerdict | CorrectedVerdict) => {
+    assert.ok(entry.result !== 'untested');
+    const {
+      name,
+      difference: { observed, low, high },
+      p,
+    } = entry.verdict;
+    return [
+      name,
+      baseline.total(name).value.toFixed(3),
+      change.total(name).value.toFixed(3),
+      `${signed(observed)} [${signed(low)}, ${signed(high)}]`,
+      p.toFixed(3),
+      'holm' in entry ? entry.holm.toFixed(3) : '—',
+    ];
+  };
 
-  const { rows } = texts(
-    new Verdicts(pair, {
-      scores: [higher('recall'), higher('precision'), higher('f1')],
-      primary: 'precision',
-      bootstrap: seeded(),
-    }),
-  );
+  const { rows } = texts(new Verdicts(pair, { verdicts }));
 
   assert.deepEqual(
     rows.map((cells) => cells.slice(0, -1)),
-    [
-      row('precision', precision, '—'),
-      row('recall', recall, recallHolm?.toFixed(3) ?? ''),
-      row('f1', f1, f1Holm?.toFixed(3) ?? ''),
-    ],
+    [verdicts.primary, ...verdicts.others].map(row),
+  );
+  assert.deepEqual(
+    rows.map(([name]) => name),
+    ['precision', 'recall', 'f1'],
   );
 });
 
 test('the columns name each number, and the difference is signed with its interval', () => {
-  const section = new Verdicts(
+  const section = verdictsSection(
     pairOf({ values_f1: 'rises', recall: 'falls' }),
     {
       scores: [higher('values_f1'), higher('recall')],
@@ -221,7 +225,7 @@ test('the columns name each number, and the difference is signed with its interv
 void test.each(
   [
     {
-      name: 'a p of 0.04 among two scores is 0.08 after Holm, so it is not beyond chance',
+      name: 'a p of 0.04 among two scores is 0.08 after Holm',
       against: [2, 2, 10],
       expected: [
         ['primary', '0.040', '—', 'better'],
@@ -230,7 +234,7 @@ void test.each(
       ],
     },
     {
-      name: 'a p of 0.02 among two scores is 0.04 after Holm, so it stays beyond chance',
+      name: 'a p of 0.02 among two scores is 0.04 after Holm',
       against: [2, 1, 10],
       expected: [
         ['primary', '0.040', '—', 'better'],
@@ -240,8 +244,8 @@ void test.each(
     },
   ],
   ({ name, against, expected }) =>
-    test(`the primary score is tested alone and Holm corrects the others: ${name}`, () => {
-      const section = new Verdicts(
+    test(`the primary score's row has no Holm p and each other row shows its Holm p: ${name}`, () => {
+      const section = verdictsSection(
         pairOf({ primary: 'rises', recall: 'rises', precision: 'rises' }),
         {
           scores: [higher('primary'), higher('recall'), higher('precision')],
@@ -309,7 +313,7 @@ void test.each(
   ] as const,
   ({ shape, higherIsBetter, against, verdict, tone }) =>
     test(`a score that ${shape}, better ${higherIsBetter ? 'higher' : 'lower'}, with a p of ${(2 * against) / 100}, reads ${verdict} with the tone ${tone}`, () => {
-      const section = new Verdicts(pairOf({ cost: shape }), {
+      const section = verdictsSection(pairOf({ cost: shape }), {
         scores: [{ name: 'cost', higherIsBetter }],
         primary: 'cost',
         bootstrap: scripted(against),
@@ -373,7 +377,7 @@ void test.each(
   ] as const,
   ({ name, scores, against, claim }) =>
     test(`the claim leads with the primary score: ${name}`, () => {
-      const section = new Verdicts(pairOf(scores), {
+      const section = verdictsSection(pairOf(scores), {
         scores: Object.keys(scores).map(higher),
         primary: 'values_f1',
         bootstrap: scripted(...against),
@@ -383,14 +387,12 @@ void test.each(
     }),
 );
 
-test('a score that no resample gives a whole is untested, with no total, difference or p, and Holm corrects only the scores that have a p', () => {
-  const section = new Verdicts(
+test('the row of an untested score has its totals of no whole, no difference and no p', () => {
+  const section = verdictsSection(
     pairOf({ primary: 'rises', empty: 'empty', recall: 'rises' }),
     {
       scores: [higher('primary'), higher('empty'), higher('recall')],
       primary: 'primary',
-      // recall's p is 0.04: alone in the family it stays 0.04 after Holm,
-      // where a family of two would make it 0.08.
       bootstrap: scripted(2, 0, 2),
     },
   );
@@ -417,24 +419,8 @@ test('a score that no resample gives a whole is untested, with no total, differe
   ]);
 });
 
-test('a primary score that is not one of the scores is a RangeError that names the scores', () => {
-  assert.throws(
-    () =>
-      new Verdicts(pairOf({ recall: 'rises', precision: 'rises' }), {
-        scores: [higher('recall'), higher('precision')],
-        primary: 'values_f1',
-        bootstrap: scripted(0, 0),
-      }),
-    {
-      name: 'RangeError',
-      message:
-        'The primary score is one of the scores, and "values_f1" is not: recall, precision',
-    },
-  );
-});
-
 test('verdicts render as HTML and Markdown with their claim and with no NaN', () => {
-  const section = new Verdicts(
+  const section = verdictsSection(
     pairOf({ values_f1: 'rises', recall: 'falls' }),
     {
       scores: [higher('values_f1'), { name: 'recall', higherIsBetter: false }],
@@ -474,7 +460,7 @@ test('a difference from fewer resamples than the bootstrap drew says how many it
   // [a, a], then [b, b], which has no whole in either run.
   const draws = [0, 0, 1, 1];
 
-  const section = new Verdicts(pair, {
+  const section = verdictsSection(pair, {
     scores: [higher('recall')],
     primary: 'recall',
     bootstrap: new PairedBootstrap({
@@ -489,49 +475,3 @@ test('a difference from fewer resamples than the bootstrap drew says how many it
     ['+1.000 [+1.000, +1.000] from 1 of 2 resamples'],
   );
 });
-
-// A bootstrap p is a share of resamples: 25 of 2000 against recall give
-// p = 2 · 25 / 2000 = 0.025, which Holm doubles beside precision's p of 1 to
-// 0.05 exactly, as `decide` decides it.
-void test.each(
-  [
-    { against: 25, p: '0.025', holm: '0.050', verdict: 'better' },
-    { against: 26, p: '0.026', holm: '0.052', verdict: 'no difference' },
-  ] as const,
-  ({ against, p, holm, verdict }) =>
-    test(`a score whose Holm-adjusted p is ${holm} reads ${verdict}`, () => {
-      const draws = [0, against, 1000].flatMap((count) =>
-        Array.from({ length: 2000 }, (_, resample) =>
-          resample < count ? [0, 0] : [0, 1],
-        ).flat(),
-      );
-      const section = new Verdicts(
-        pairOf({ primary: 'rises', recall: 'rises', precision: 'rises' }),
-        {
-          scores: [higher('primary'), higher('recall'), higher('precision')],
-          primary: 'primary',
-          bootstrap: new PairedBootstrap({
-            nResamples: 2000,
-            randomIndex: () => draws.shift() ?? Number.NaN,
-            interval: percentile,
-          }),
-        },
-      );
-
-      assert.deepEqual(
-        texts(section).rows.map(
-          ([score, , , , actualP, actualHolm, actual]) => [
-            score,
-            actualP,
-            actualHolm,
-            actual,
-          ],
-        ),
-        [
-          ['primary', '0.000', '—', 'better'],
-          ['recall', p, holm, verdict],
-          ['precision', '1.000', '1.000', 'no difference'],
-        ],
-      );
-    }),
-);

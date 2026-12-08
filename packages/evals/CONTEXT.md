@@ -127,6 +127,9 @@ The confidence interval of the paired difference over the resamples, with the ob
 **Verdict**:
 The result of a paired bootstrap for one name: better, worse or inconclusive, with the paired difference, its difference interval, a p-value and the counts of the tests; or untested, with the counts of the tests only, when no resample gives the name a whole in both runs (#6267). The words better, worse and inconclusive come from the `ChangeVerdict.result` of mteb's paired bootstrap test, which #6112 deleted. The p-value has no correction: a caller that tests many names corrects it, such as with Holm.
 
+**Primary score**:
+The one score of a comparison that is chosen before the runs and tested alone at 0.05; the p-values of the other scores are corrected together with Holm (report ADR 0004, point 3). `PairedVerdicts` gives the verdicts of a comparison: the primary score's, decided by its own p, and each other score's, decided by its Holm-adjusted p (#7631). `Verdicts` of `./report` renders them.
+
 **Improvements**, **regressions** and **ties**:
 The tests whose value is better, worse or the same in the change run, by the direction of the name. Braintrust's `summarize()` gives improvements and regressions. "Ties" is the label of this package.
 

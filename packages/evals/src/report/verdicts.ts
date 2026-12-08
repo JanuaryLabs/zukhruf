@@ -1,42 +1,19 @@
-import { Holm } from '@zukhruf/statistics';
-
 import {
   type Cell,
-  type PairedBootstrap,
+  type ComparisonVerdicts,
+  type CorrectedVerdict,
+  type PrimaryVerdict,
   type Primitive,
   type Run,
   type RunPair,
   type Section,
   Table,
   type TestedVerdict,
-  type UntestedVerdict,
   type Weighted,
-  decide,
 } from '../index.ts';
 import { fixed, kept, plain, signed } from './data-tables.ts';
-import type { Score } from './summary.ts';
 
 type Result = TestedVerdict['result'];
-
-// A score with its tested verdict. A Lead adds the result that its raw p
-// gives (the primary score, tested alone); a Corrected adds its Holm-adjusted
-// p and the result that gives (each other score, adjusted as one family). A
-// score with an untested verdict has no p and no result of one.
-type Tested = {
-  readonly score: Score;
-  readonly verdict: TestedVerdict;
-};
-
-type Untested = {
-  readonly score: Score;
-  readonly verdict: UntestedVerdict;
-  readonly result: 'untested';
-};
-
-type Lead = (Tested & { readonly result: Result }) | Untested;
-
-type Corrected =
-  (Tested & { readonly holm: number; readonly result: Result }) | Untested;
 
 // The labels of the two runs of the pair, as TestsMoved heads its columns
 // with them: a claim of better or worse names the run that is better or
@@ -61,18 +38,13 @@ const difference = ({ difference: { observed, low, high } }: TestedVerdict) =>
 const total = (run: Run, name: string) =>
   fixed(run.total(name).ratio.quotient ?? Number.NaN);
 
-// Is the change better than the baseline beyond chance, on each score? Each
-// verdict is PairedBootstrap's on the two runs, in the order of the scores,
-// since the caller's generator keeps its state between them. The primary score,
-// chosen before the runs, is tested alone at 0.05; the p-values of the other
-// scores are adjusted together with Holm, so the chance of one false "better"
-// or "worse" among them stays at 0.05 (report ADR 0004, point 3). The claim
-// leads with the primary score, naming the change and the baseline by their
-// labels when it is better or worse, and counts the others (report ADR 0002). A
-// score that no resample gave a whole in both runs is untested, as Summary
-// shows a bar it could not test: its row has no difference and no p, and Holm
-// corrects only the scores that have a p, so an untested score neither joins
-// the family nor widens its correction.
+// Is the change better than the baseline beyond chance, on each score? The
+// verdicts are PairedVerdicts' on the two runs of the pair: the primary score
+// tested alone, the others corrected with Holm (report ADR 0004, point 3).
+// The claim leads with the primary score, naming the change and the baseline
+// by their labels when it is better or worse, and counts the others (report
+// ADR 0002). An untested score, as Summary shows a bar it could not test, has
+// a row with no difference and no p.
 export class Verdicts<Answer, C extends Weighted> implements Section {
   readonly id = 'verdicts';
   readonly claim: string;
@@ -80,68 +52,17 @@ export class Verdicts<Answer, C extends Weighted> implements Section {
 
   constructor(
     pair: RunPair<Answer, C>,
-    {
-      scores,
-      primary,
-      bootstrap,
-    }: {
-      readonly scores: readonly Score[];
-      readonly primary: string;
-      readonly bootstrap: PairedBootstrap;
-    },
+    { verdicts }: { readonly verdicts: ComparisonVerdicts },
   ) {
     const baseline = pair.baseline.run();
     const change = pair.change.run();
-    const verdicts = scores.map((score) => ({
-      score,
-      verdict: bootstrap.verdict(baseline, change, score.name, {
-        higherIsBetter: score.higherIsBetter,
-      }),
-    }));
-    const primaryVerdict = verdicts.find(({ score }) => score.name === primary);
-    if (primaryVerdict === undefined)
-      throw new RangeError(
-        `The primary score is one of the scores, and "${primary}" is not: ${scores.map(({ name }) => name).join(', ')}`,
-      );
-    const { score: primaryScore, verdict: leadVerdict } = primaryVerdict;
-    const lead: Lead =
-      leadVerdict.result === 'untested'
-        ? { score: primaryScore, verdict: leadVerdict, result: 'untested' }
-        : {
-            score: primaryScore,
-            verdict: leadVerdict,
-            result: decide(
-              leadVerdict.p,
-              leadVerdict.difference.observed,
-              primaryScore.higherIsBetter,
-            ),
-          };
-    const family = verdicts.filter((entry) => entry !== primaryVerdict);
-    const tested = family.flatMap(({ score, verdict }): Tested[] =>
-      verdict.result === 'untested' ? [] : [{ score, verdict }],
-    );
-    const adjusted = new Holm().adjust(tested.map(({ verdict }) => verdict.p));
-    // Holm gives one adjusted p-value for each p-value, in their order.
-    const corrected = tested.flatMap((test, index) =>
-      adjusted.slice(index, index + 1).map((holm) => ({
-        ...test,
-        holm,
-        result: decide(
-          holm,
-          test.verdict.difference.observed,
-          test.score.higherIsBetter,
-        ),
-      })),
-    );
-    const others = family.flatMap(({ score, verdict }): Corrected[] =>
-      verdict.result === 'untested'
-        ? [{ score, verdict, result: 'untested' }]
-        : corrected.filter((test) => test.score === score),
-    );
-    const row = (entry: Lead | Corrected, holm: string): Cell[] => [
-      plain(entry.score.name),
-      plain(total(baseline, entry.score.name)),
-      plain(total(change, entry.score.name)),
+    const row = (
+      entry: PrimaryVerdict | CorrectedVerdict,
+      holm: string,
+    ): Cell[] => [
+      plain(entry.verdict.name),
+      plain(total(baseline, entry.verdict.name)),
+      plain(total(change, entry.verdict.name)),
       ...(entry.result === 'untested'
         ? [plain('—'), plain('—'), plain('—')]
         : [
@@ -151,7 +72,7 @@ export class Verdicts<Answer, C extends Weighted> implements Section {
           ]),
       cells[entry.result],
     ];
-    this.claim = Verdicts.#claim(lead, others, {
+    this.claim = Verdicts.#claim(verdicts, {
       baseline: pair.baseline.info.label,
       change: pair.change.info.label,
     });
@@ -159,8 +80,8 @@ export class Verdicts<Answer, C extends Weighted> implements Section {
       new Table(
         ['score', 'baseline', 'change', 'difference', 'p', 'Holm p', 'verdict'],
         [
-          row(lead, '—'),
-          ...others.map((other) =>
+          row(verdicts.primary, '—'),
+          ...verdicts.others.map((other) =>
             row(other, other.result === 'untested' ? '—' : fixed(other.holm)),
           ),
         ],
@@ -169,11 +90,10 @@ export class Verdicts<Answer, C extends Weighted> implements Section {
   }
 
   static #claim(
-    lead: Lead,
-    others: readonly Corrected[],
+    { primary, others }: ComparisonVerdicts,
     labels: Labels,
   ): string {
-    const led = Verdicts.#led(lead, labels);
+    const led = Verdicts.#led(primary, labels);
     if (others.length === 0) return led;
     const count = (counted: Result | 'untested') =>
       others.filter((other) => other.result === counted).length;
@@ -188,12 +108,12 @@ export class Verdicts<Answer, C extends Weighted> implements Section {
     return `${led}; of the other ${scores}, after Holm, ${tally}`;
   }
 
-  static #led(lead: Lead, { baseline, change }: Labels): string {
-    const { score } = lead;
-    if (lead.result === 'untested')
-      return `${score.name} is untested: no resample gave it a whole in both runs`;
-    if (lead.result === 'inconclusive')
-      return `No difference beyond chance on ${score.name} (${difference(lead.verdict)})`;
-    return `${change} is ${lead.result} than ${baseline} beyond chance on ${score.name}: ${difference(lead.verdict)}`;
+  static #led(primary: PrimaryVerdict, { baseline, change }: Labels): string {
+    const { name } = primary.verdict;
+    if (primary.result === 'untested')
+      return `${name} is untested: no resample gave it a whole in both runs`;
+    if (primary.result === 'inconclusive')
+      return `No difference beyond chance on ${name} (${difference(primary.verdict)})`;
+    return `${change} is ${primary.result} than ${baseline} beyond chance on ${name}: ${difference(primary.verdict)}`;
   }
 }

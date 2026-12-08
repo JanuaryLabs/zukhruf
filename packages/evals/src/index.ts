@@ -33,6 +33,12 @@ export {
   decide,
 } from './scoring/paired-bootstrap.ts';
 export {
+  type ComparisonVerdicts,
+  type CorrectedVerdict,
+  PairedVerdicts,
+  type PrimaryVerdict,
+} from './scoring/paired-verdicts.ts';
+export {
   Bars,
   type Cell,
   type Ends,
