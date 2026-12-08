@@ -127,7 +127,7 @@ export default defineConfig(({ mode }) => {
       // portless.
       host: underPortless ? '127.0.0.1' : 'localhost',
       allowedHosts: ['.localhost', '.trycloudflare.com'],
-      hmr: underPortless ? { clientPort: 443, protocol: 'wss' } : undefined,
+      ws: underPortless ? { clientPort: 443, protocol: 'wss' } : undefined,
       // Forward browser console output and uncaught errors over the HMR socket
       // into this process's stdout, so a transcript of the dev server (see the
       // portless target) is enough to read what the page logged. Vite's default

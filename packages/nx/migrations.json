@@ -104,6 +104,11 @@
       "version": "0.8.386",
       "description": "Vite 8 marks build.commonjsOptions deprecated as a no-op, and @typescript-eslint/no-deprecated fails lint on it: in each vite.config of the repo, the commonjsOptions: { transformMixedEsModules: true } that the react-app and ui-package generators wrote into build goes with its comma, and every other property and the file's formatting stay; a commonjsOptions with any other value is the host's own setting, so it stays and is logged with its file, and each change is logged.",
       "implementation": "./dist/migrations/update-0-8-386/remove-vite-commonjs-options.js"
+    },
+    "move-vite-hmr-options-to-ws": {
+      "version": "0.8.395",
+      "description": "Vite 8 marks clientPort, protocol, host, port, path, timeout and server of server.hmr deprecated in favor of server.ws, and @typescript-eslint/no-deprecated fails lint on them: in each vite.config of the repo, those keys of the server.hmr that the react-app generator wrote move to a server.ws in its place, the other keys (overlay) stay under hmr, and an hmr left empty goes; an hmr whose server already has ws, that spreads another object or whose value is not an object (or condition ? object : undefined) stays and is logged with its file, and each change is logged.",
+      "implementation": "./dist/migrations/update-0-8-395/move-vite-hmr-options-to-ws.js"
     }
   },
   "packageJsonUpdates": {
