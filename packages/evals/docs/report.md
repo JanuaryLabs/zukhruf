@@ -20,6 +20,8 @@ A runner runs the tests and stores what each answer scored. A report reads one s
 
 `./report` imports only the core, as every subpath does ([ADR 0001](adr/0001-one-package-with-a-subpath-for-each-shape-of-answer.md)). A family builds its sections from the primitives of the core, so `./report` never imports a family, and a family never imports `./report`. The host puts the sections of `./report` and of its family on one page.
 
+`./report` needs three peers, `mdast-util-to-markdown`, `mdast-util-gfm-table` and `@types/mdast`. They are required peers of `@zukhruf/evals`, so npm installs them with the package. The index of `./report` exports `MarkdownRenderer`, which imports them at module scope, so a user of `HtmlRenderer` alone needs them too ([report ADR 0003](adr/report/0003-a-page-is-html-or-markdown-text-in-the-base-layer.md)).
+
 ## The building blocks
 
 Two surveys of 2026-11-27 read what structured-output evals show (26 kinds from about 30 sources) and where libraries keep the code of their reports (11 libraries). Ezz chose the kinds below. Each one is a building block, and its input says when it can be built ([report ADR 0001](adr/report/0001-a-host-composes-a-page-of-sections-and-each-section-is-built-from-its-input.md)).

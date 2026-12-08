@@ -93,15 +93,6 @@
     "@cfworker/json-schema": {
       "optional": true
     },
-    "@types/mdast": {
-      "optional": true
-    },
-    "mdast-util-gfm-table": {
-      "optional": true
-    },
-    "mdast-util-to-markdown": {
-      "optional": true
-    },
     "munkres": {
       "optional": true
     }

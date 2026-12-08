@@ -22,6 +22,8 @@ A subpath imports only the core. It never imports another subpath.
 
 The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Run`, `RunLog`, `RunPair`, `PairedBootstrap` and `PairedVerdicts`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion` and `BreakdownAssertion`. The families are `./structured`, `./classification` and `./ranking`.
 
+The package has three required peers, `mdast-util-to-markdown`, `mdast-util-gfm-table` and `@types/mdast`, which npm installs with it: `MarkdownRenderer` of `./report` writes its Markdown with them, and `./report` cannot be imported without them ([report ADR 0003](docs/adr/report/0003-a-page-is-html-or-markdown-text-in-the-base-layer.md)).
+
 ## Score one answer
 
 A family compares an actual answer with its case. The result is the input of its scorers: a `Comparison` in `./structured`, a `LabelComparison` in `./classification`, a `Ranking` in `./ranking`. A scorer reads that input and gives one `Ratio`.

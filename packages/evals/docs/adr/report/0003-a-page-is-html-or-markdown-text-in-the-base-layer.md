@@ -1,5 +1,7 @@
 # A page is HTML or Markdown text, in the base layer
 
+Superseded in part on 2026-12-08 (#7541) for the first consequence. `mdast-util-to-markdown`, `mdast-util-gfm-table` and `@types/mdast` are required peers of `@zukhruf/evals`, not optional ones (Ezz, 2026-12-08). The index of `./report` exports `MarkdownRenderer`, which imports them at module scope, so `import '@zukhruf/evals/report'` failed without them, even for a user of `HtmlRenderer` alone. `render()` is synchronous, so it cannot import them lazily, and point 2 keeps Markdown in the base layer of a page.
+
 Status: accepted (Ezz, 2026-11-27, #6108: "Renderers visit"); `Page`, `HtmlRenderer` and `MarkdownRenderer` are built in `src/report/`. Building them added points 4 and 5.
 
 Status, 2026-11-30 (#6112 S2.4): the copy of point 3 has ended in another way than it says. mteb's report is deleted, not rebuilt from building blocks on a `Page`, so the page shell of `./report` is the only copy, and `docs/copied-code.md` no longer records it. Its depth and queries views are `Cutoffs` and `TestScores` of `./report` (report ADR 0007).
