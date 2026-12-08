@@ -13,13 +13,16 @@ import {
 } from '../index.ts';
 import {
   AveragePrecision,
+  BinaryPreference,
   HitRate,
+  InferredAveragePrecision,
   NormalizedDcg,
   QrelsCase,
   RankedMatches,
   type Ranking,
   RankingComparer,
   ReciprocalRank,
+  Unjudged,
 } from './index.ts';
 
 // The ratio of each scorer for one ranked list against its qrels, through a
@@ -46,6 +49,12 @@ void test.each(
     { name: 'AveragePrecision', scorer: new AveragePrecision(), whole: 0 },
     { name: 'ReciprocalRank', scorer: new ReciprocalRank(), whole: 0 },
     { name: 'HitRate', scorer: new HitRate({ k: 10 }), whole: 0 },
+    { name: 'BinaryPreference', scorer: new BinaryPreference(), whole: 0 },
+    {
+      name: 'InferredAveragePrecision',
+      scorer: new InferredAveragePrecision(),
+      whole: 0,
+    },
     {
       name: 'Precision of RankedMatches',
       scorer: new Precision(new RankedMatches({ k: 10 })),
@@ -201,6 +210,143 @@ test('average precision and the reciprocal rank with no k read the whole list, a
   });
 });
 
+test('the unjudged share at k counts the documents that the qrels do not hold or grade below 0, not those of grade 0, of k, also for a list shorter than k', () => {
+  const scored = ratios(
+    {
+      at2: new Unjudged({ k: 2 }),
+      at3: new Unjudged({ k: 3 }),
+      at10: new Unjudged({ k: 10 }),
+    },
+    ['one', 'unpooled', 'negative', 'zero', 'other'],
+    { one: 1, negative: -1, zero: 0 },
+  );
+
+  assert.deepEqual(Object.fromEntries(scored), {
+    at2: new Ratio(1, 2),
+    at3: new Ratio(2, 3),
+    at10: new Ratio(3, 10),
+  });
+});
+
+test('an empty ranked list gives the unjudged share the part 0 of the whole k', () => {
+  const scored = ratios({ unjudged: new Unjudged({ k: 5 }) }, [], { d1: 1 });
+
+  assert.deepEqual(scored.get('unjudged'), new Ratio(0, 5));
+});
+
+test('bpref stays the same when documents that are not judged join the list, where average precision drops', () => {
+  const qrels = { r1: 1, r2: 1, n1: 0, n2: 0, pooled: -1 };
+  const scorers = { bpref: new BinaryPreference(), ap: new AveragePrecision() };
+
+  const judged = ratios(scorers, ['r1', 'n1', 'r2', 'n2'], qrels);
+  const withHoles = ratios(
+    scorers,
+    ['unpooled1', 'r1', 'pooled', 'n1', 'unpooled2', 'r2', 'n2'],
+    qrels,
+  );
+
+  // r1 has no nonrelevant document above it (1), r2 has n1 (1 - 1/2).
+  assert.deepEqual(
+    { judged: Object.fromEntries(judged), withHoles: withHoles.get('bpref') },
+    {
+      judged: { bpref: new Ratio(1.5, 2), ap: new Ratio(1 + 2 / 3, 2) },
+      withHoles: new Ratio(1.5, 2),
+    },
+  );
+  assert.ok((withHoles.get('ap')?.value ?? 1) < (judged.get('ap')?.value ?? 0));
+});
+
+test('a judged-only measure scores the list without the documents that the qrels do not hold or grade below 0, against the relevant documents and the ideal of the whole qrels', () => {
+  const scored = ratios(
+    {
+      precision: new Precision(new RankedMatches({ k: 2, judgedOnly: true })),
+      recall: new Recall(new RankedMatches({ k: 2, judgedOnly: true })),
+      ndcg: new NormalizedDcg({ k: 2, judgedOnly: true }),
+      rr: new ReciprocalRank({ judgedOnly: true }),
+      hit: new HitRate({ k: 1, judgedOnly: true }),
+      ap: new AveragePrecision({ judgedOnly: true }),
+    },
+    ['unpooled', 'negative', 'zero', 'one'],
+    { negative: -1, zero: 0, one: 1, missing: 2 },
+  );
+
+  assert.deepEqual(Object.fromEntries(scored), {
+    precision: new Ratio(1, 2),
+    recall: new Ratio(1, 2),
+    // 1 / log2(3) of 2 / log2(2) + 1 / log2(3).
+    ndcg: new Ratio(1 / Math.log2(3), 2 + 1 / Math.log2(3)),
+    rr: new Ratio(1, 2),
+    hit: new Ratio(0, 1),
+    ap: new Ratio(0.5, 2),
+  });
+});
+
+test('bpref caps the judged nonrelevant documents above a relevant one and those of the qrels at R, and counts only grade 0 as judged nonrelevant', () => {
+  const fewNonrelevant = ratios(
+    { bpref: new BinaryPreference() },
+    ['n1', 'r1', 'pooled', 'r2', 'r3'],
+    { r1: 1, r2: 1, r3: 1, n1: 0, pooled: -1 },
+  );
+  const manyNonrelevant = ratios(
+    { bpref: new BinaryPreference() },
+    ['n1', 'r1', 'n2', 'n3', 'r2'],
+    { r1: 1, r2: 1, n1: 0, n2: 0, n3: 0 },
+  );
+
+  // R 3 and N 1: each relevant document has n1 above it, 1 - 1/1.
+  // R 2 and N 3: r1 has 1 above it, 1 - 1/2; r2 has 3, 1 - min(3, 2)/2.
+  // pytrec_eval on trec_eval 10.0 gives bpref 0 and 0.25.
+  assert.deepEqual(
+    {
+      fewNonrelevant: fewNonrelevant.get('bpref'),
+      manyNonrelevant: manyNonrelevant.get('bpref'),
+    },
+    { fewNonrelevant: new Ratio(0, 3), manyNonrelevant: new Ratio(0.5, 2) },
+  );
+});
+
+test('infAP skips a document of a negative grade in its counts and adds a 0 for a document that the qrels do not hold, above each relevant one', () => {
+  const scored = ratios(
+    { infAP: new InferredAveragePrecision() },
+    ['unpooled', 'pooled', 'r1', 'n1', 'r2'],
+    { r1: 1, r2: 1, n1: 0, pooled: -1 },
+  );
+
+  // r1 at rank 3: 1/3 + 2/3 x (1 pooled of 2 above) x 0.5 (no judged
+  // document above: epsilon over 2 epsilon). r2 at rank 5: 1/5 + 4/5 x
+  // (3 pooled of 4 above) x (1 + epsilon) / (2 + 2 epsilon). pytrec_eval on
+  // trec_eval 10.0 gives infAP 0.5.
+  assert.deepEqual(scored.get('infAP'), new Ratio(1, 2));
+});
+
+test('a judged-only measure removes the documents that the qrels do not hold or grade below 0 anywhere in the list, then cuts the condensed list at k', () => {
+  const scored = ratios(
+    {
+      precision: new Precision(new RankedMatches({ k: 3, judgedOnly: true })),
+      recall: new Recall(new RankedMatches({ k: 3, judgedOnly: true })),
+      ndcg: new NormalizedDcg({ k: 3, judgedOnly: true }),
+      hit: new HitRate({ k: 1, judgedOnly: true }),
+      rr: new ReciprocalRank({ judgedOnly: true }),
+      ap: new AveragePrecision({ judgedOnly: true }),
+    },
+    ['unpooled1', 'one', 'negative', 'zero', 'unpooled2', 'two'],
+    { one: 1, negative: -1, zero: 0, two: 2 },
+  );
+
+  // The condensed list is one, zero, two; pytrec_eval with
+  // judged_docs_only_flag on trec_eval 10.0 gives the same values.
+  assert.deepEqual(Object.fromEntries(scored), {
+    precision: new Ratio(2, 3),
+    recall: new Ratio(2, 2),
+    // 1 / log2(2) + 2 / log2(4) of 2 / log2(2) + 1 / log2(3).
+    ndcg: new Ratio(2, 2 + 1 / Math.log2(3)),
+    hit: new Ratio(1, 1),
+    rr: new Ratio(1, 1),
+    // one at rank 1 (1/1) and two at rank 3 (2/3).
+    ap: new Ratio(1 + 2 / 3, 2),
+  });
+});
+
 const cutoffClasses = [
   { name: 'RankedMatches', make: (k: number) => new RankedMatches({ k }) },
   { name: 'NormalizedDcg', make: (k: number) => new NormalizedDcg({ k }) },
@@ -210,6 +356,7 @@ const cutoffClasses = [
   },
   { name: 'ReciprocalRank', make: (k: number) => new ReciprocalRank({ k }) },
   { name: 'HitRate', make: (k: number) => new HitRate({ k }) },
+  { name: 'Unjudged', make: (k: number) => new Unjudged({ k }) },
 ];
 
 void test.each(

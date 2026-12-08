@@ -1,19 +1,30 @@
 import { Ratio } from '../aggregation/ratio.ts';
 import type { Scorer } from '../scorers/scorer.ts';
-import { type Ranking, cutoff, isRelevant } from './ranking.ts';
+import { type Ranking, cutoff, isRelevant, scoredRanking } from './ranking.ts';
 
 // The sum of the precision at the rank of each relevant document of the
 // first k ranks, over the relevant documents of the qrels: trec_eval's
 // map_cut_k, and with no k its map, over the whole list. A query with no
 // relevant document gives Ratio(0, 0).
+// With judgedOnly, it scores the condensed list (Ranking.judgedOnly), as
+// ir_measures' judged_only and trec_eval's -J do.
 export class AveragePrecision implements Scorer<Ranking> {
   readonly #k: number;
+  readonly #judgedOnly: boolean;
 
-  constructor({ k }: { readonly k?: number } = {}) {
+  constructor({
+    k,
+    judgedOnly = false,
+  }: {
+    readonly k?: number;
+    readonly judgedOnly?: boolean;
+  } = {}) {
     this.#k = k === undefined ? Infinity : cutoff(k);
+    this.#judgedOnly = judgedOnly;
   }
 
-  score({ grades, relevant }: Ranking): Ratio {
+  score(ranking: Ranking): Ratio {
+    const { grades, relevant } = scoredRanking(ranking, this.#judgedOnly);
     let found = 0;
     let sum = 0;
     for (const [index, grade] of grades.slice(0, this.#k).entries())

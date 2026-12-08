@@ -119,3 +119,20 @@ test('a list of ids keeps its order as the rank, and so does its JSON text', () 
     [2, 3, 1],
   ]);
 });
+
+test('the grade of a document that the qrels do not hold is undefined, and a grade of 0 or below stays itself', () => {
+  const testCase = new QrelsCase({
+    expected: new Map([
+      ['zero', 0],
+      ['negative', -2],
+    ]),
+    weight: 1,
+  });
+
+  const ranking = new RankingComparer().compare(
+    ['zero', 'unpooled', 'negative'],
+    testCase,
+  );
+
+  assert.deepEqual(ranking.grades, [0, undefined, -2]);
+});

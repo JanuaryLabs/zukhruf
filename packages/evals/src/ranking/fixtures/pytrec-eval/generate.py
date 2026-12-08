@@ -1,6 +1,6 @@
 # /// script
 # requires-python = "==3.12.9"
-# dependencies = ["pip==26.3", "setuptools==84.2.1"]
+# dependencies = ["numpy==2.5.4", "pip==26.3", "setuptools==84.2.1"]
 # ///
 # Makes the fixture of the golden test of ./ranking with pytrec_eval 0.5.11
 # built against trec_eval 10.0:
@@ -24,8 +24,12 @@
 # - k: the cutoffs of the case, in their order.
 # - queries: each query that pytrec_eval evaluates (in the run and in the
 #   qrels), in the order of the run, with ndcg_cut, recall, P and map_cut at
-#   each cutoff, map and recip_rank, then success at each cutoff, as
-#   RelevanceEvaluator.evaluate gives them.
+#   each cutoff, map and recip_rank, then success at each cutoff, then unj
+#   at each cutoff, bpref and infAP, as RelevanceEvaluator.evaluate gives
+#   them; then the measures of the first group again under "<name> (-J)",
+#   from an evaluator with judged_docs_only_flag, trec_eval's -J, which
+#   removes the documents that the qrels do not hold or grade below 0 before
+#   any measure. pytrec_eval imports numpy, so the header pins it.
 # - means: the mean of each measure over those queries as MTEB and BEIR
 #   take it, sum(values) / len(values) with CPython's sum.
 # Never edit expected.json by hand: run this script again.
@@ -103,8 +107,20 @@ try:
         names = [f"{measure}_{k}" for measure in ("ndcg_cut", "recall", "P", "map_cut") for k in golden["k"]]
         names += ["map", "recip_rank"]
         names += [f"success_{k}" for k in golden["k"]]
-        queries = [[query, {name: evaluation[query][name] for name in names}]
+        judged_only = pytrec_eval.RelevanceEvaluator(
+            qrels,
+            {f"ndcg_cut.{cutoffs}", f"recall.{cutoffs}", f"P.{cutoffs}", f"map_cut.{cutoffs}", "map", "recip_rank",
+             f"success.{cutoffs}"},
+            judged_docs_only_flag=True,
+        ).evaluate(run)
+        incomplete = pytrec_eval.RelevanceEvaluator(qrels, {f"unj.{cutoffs}", "bpref", "infAP"}).evaluate(run)
+        incomplete_names = [f"unj_{k}" for k in golden["k"]] + ["bpref", "infAP"]
+        assert judged_only.keys() == evaluation.keys() == incomplete.keys()
+        queries = [[query, {**{name: evaluation[query][name] for name in names},
+                            **{name: incomplete[query][name] for name in incomplete_names},
+                            **{f"{name} (-J)": judged_only[query][name] for name in names}}]
                    for query in run if query in evaluation]
+        names += incomplete_names + [f"{name} (-J)" for name in names]
         values = {name: [measures[name] for _, measures in queries] for name in names}
         cases.append({"qrels": golden["qrels"], "run": golden["run"], "k": golden["k"], "queries": queries,
                       "means": {name: sum(values[name]) / len(values[name]) for name in names}})

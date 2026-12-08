@@ -14,18 +14,22 @@ import {
 } from '../index.ts';
 import {
   AveragePrecision,
+  BinaryPreference,
   HitRate,
+  InferredAveragePrecision,
   NormalizedDcg,
   QrelsCase,
   RankedMatches,
   type Ranking,
   RankingComparer,
   ReciprocalRank,
+  Unjudged,
 } from './index.ts';
 
 // fixtures/pytrec-eval/expected.json holds what pytrec_eval 0.5.11, built
 // against trec_eval 10.0, gave for the 44 cases of fixtures/pytrec-eval/
-// cases.json: the measures of each query, and the mean of each measure as
+// cases.json: the measures of each query, each of the first group also
+// under "<name> (-J)" from trec_eval's -J, and the mean of each measure as
 // MTEB and BEIR take it (CPython's sum over the queries, divided by their
 // count).
 // generate.py makes it. A Python dict is a list of [key, value] pairs, so its
@@ -48,25 +52,47 @@ const { cases }: { cases: readonly Golden[] } = JSON.parse(
 
 // The scorers of a case under pytrec_eval's measure names, each the mean
 // over the queries as trec_eval takes it: a query with no relevant document
-// scores 0.
+// scores 0. The measures that take judgedOnly come twice, the second time
+// judged-only under "<name> (-J)".
 function scorers(k: readonly number[]): Record<string, Scorer<Ranking>> {
   const mean = (scorer: Scorer<Ranking>) =>
     new SampleAveraged(scorer, { whenEmpty: 0 });
-  return {
+  const measures = (judgedOnly: boolean, suffix: string) => ({
     ...Object.fromEntries(
       k.flatMap((cutoff) => [
-        [`ndcg_cut_${cutoff}`, mean(new NormalizedDcg({ k: cutoff }))],
         [
-          `recall_${cutoff}`,
-          mean(new Recall(new RankedMatches({ k: cutoff }))),
+          `ndcg_cut_${cutoff}${suffix}`,
+          mean(new NormalizedDcg({ k: cutoff, judgedOnly })),
         ],
-        [`P_${cutoff}`, mean(new Precision(new RankedMatches({ k: cutoff })))],
-        [`map_cut_${cutoff}`, mean(new AveragePrecision({ k: cutoff }))],
-        [`success_${cutoff}`, mean(new HitRate({ k: cutoff }))],
+        [
+          `recall_${cutoff}${suffix}`,
+          mean(new Recall(new RankedMatches({ k: cutoff, judgedOnly }))),
+        ],
+        [
+          `P_${cutoff}${suffix}`,
+          mean(new Precision(new RankedMatches({ k: cutoff, judgedOnly }))),
+        ],
+        [
+          `map_cut_${cutoff}${suffix}`,
+          mean(new AveragePrecision({ k: cutoff, judgedOnly })),
+        ],
+        [
+          `success_${cutoff}${suffix}`,
+          mean(new HitRate({ k: cutoff, judgedOnly })),
+        ],
       ]),
     ),
-    map: mean(new AveragePrecision()),
-    recip_rank: mean(new ReciprocalRank()),
+    [`map${suffix}`]: mean(new AveragePrecision({ judgedOnly })),
+    [`recip_rank${suffix}`]: mean(new ReciprocalRank({ judgedOnly })),
+  });
+  return {
+    ...measures(false, ''),
+    ...Object.fromEntries(
+      k.map((cutoff) => [`unj_${cutoff}`, mean(new Unjudged({ k: cutoff }))]),
+    ),
+    bpref: mean(new BinaryPreference()),
+    infAP: mean(new InferredAveragePrecision()),
+    ...measures(true, ' (-J)'),
   };
 }
 

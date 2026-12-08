@@ -224,7 +224,7 @@ The judgments of one query: the grade of each judged document, by its id. The wo
 _Avoid_: ground truth, labels (a label is a class of `./classification`)
 
 **Ranking**:
-One ranked list compared with the qrels of its query: the grade at each rank, the relevant documents of the qrels, and the ideal grades. `RankingComparer` gives it, and each measure of `./ranking` reads it.
+One ranked list compared with the qrels of its query: the grade at each rank (undefined for a document that the qrels do not hold), the relevant and the judged nonrelevant documents of the qrels, and the ideal grades. `RankingComparer` gives it, and each measure of `./ranking` reads it.
 
 **Cutoff**:
 The number k of the first ranks that a measure reads, such as nDCG@10. A cutoff is a whole number of 1 or more. A cutoff beyond the end of a list reads the whole list. `AveragePrecision` and `ReciprocalRank` with no cutoff read the whole list. trec_eval writes it after the measure: `ndcg_cut_10`.
@@ -232,8 +232,15 @@ The number k of the first ranks that a measure reads, such as nDCG@10. A cutoff 
 **Relevance level**:
 The lowest grade that is relevant. It is 1, trec_eval's and pytrec_eval's default, and no option sets another (ranking ADR 0001). nDCG reads the grades, not the level.
 
+**Pool**:
+The documents that a test collection graded, as trec_eval reads the qrels: each document that the qrels hold. A grade below 0 is in the pool but unjudged, such as a document that a sampled pool did not grade (trec_eval's `RELVALUE_UNJUDGED`); a document that the qrels do not hold is not in the pool (`RELVALUE_NONPOOL`).
+
 **Unjudged document**:
-A document of a ranked list that the qrels do not hold. It is not relevant and gains nothing, as trec_eval reads it, but it takes its rank. A judged document with a grade of 0 or less is not relevant either.
+A document of a ranked list that the qrels do not hold, or that they grade below 0. Most measures read it as not relevant: it gains nothing, but it takes its rank. `Unjudged` gives the share of them in the first k ranks (trec_eval's `unj`).
+_Avoid_: hole (BEIR's word, against the qrels of every query)
+
+**Condensed list**:
+A ranked list without its unjudged documents, in the same order (Sakai 2007). A judged-only measure (`judgedOnly: true`, trec_eval's `-J`) scores it, against the relevant documents and the ideal of the whole qrels. `Ranking.judgedOnly()` gives it.
 
 **Confidence scores**:
 MTEB's three confidences of one query, from the scores of its ranked list: the highest score (`max`), their standard deviation (`std`) and the margin between the two highest (`diff1`). `confidenceScores` gives them.

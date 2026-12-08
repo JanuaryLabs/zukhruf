@@ -12,7 +12,7 @@ The answers of evals have different shapes: a structured record, a label, a rank
 | `@zukhruf/evals/promptfoo`          | The adapter that makes a scorer or a scorer set a promptfoo assertion, and reads the rows of a promptfoo run as the samples of a run log.                                                                                                                                                                                                                      |
 | `@zukhruf/evals/structured`         | Compares a structured value with the value that a person labelled.                                                                                                                                                                                                                                                                                             |
 | `@zukhruf/evals/classification`     | Compares the actual labels of an answer with its expected labels, as scikit-learn's `sklearn.metrics` does (ADR 0003).                                                                                                                                                                                                                                         |
-| `@zukhruf/evals/ranking`            | Compares a ranked list with the qrels of its query, as trec_eval 10.0 does through pytrec_eval 0.5.11 (ranking ADRs 0001 and 0002).                                                                                                                                                                                                                            |
+| `@zukhruf/evals/ranking`            | Compares a ranked list with the qrels of its query, as trec_eval 10.0 does through pytrec_eval 0.5.11 (ranking ADRs 0001, 0002 and 0004).                                                                                                                                                                                                                      |
 | `@zukhruf/evals/clustering` (later) | Compares a partition with a labelled partition, as the CoNLL reference scorer does.                                                                                                                                                                                                                                                                            |
 | `@zukhruf/evals/report`             | Pages that a host composes from building blocks over one run, a run pair or many runs, and their renderers: `Page`, `HtmlRenderer`, `MarkdownRenderer`, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `Latency`, `Cost`, `Verdicts`, `TestsMoved`, `Trend`, `Influence`, `Cutoffs` and `TestScores` are built ([docs/report.md](docs/report.md), #6108). |
 
@@ -407,6 +407,8 @@ A label outside the class set counts in no class, as scikit-learn gives it when 
 
 `./ranking` compares the ranked list of one query with the qrels of that query: the grade of each judged document. Each measure gives a ratio for one query, and the mean over the queries is the mean of the run. The arithmetic follows pytrec_eval 0.5.11, bit for bit, because every MTEB and BEIR number comes from it ([ranking ADR 0001](docs/adr/ranking/0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md)), and the order of scored ids follows trec_eval 10.0, which compares the scores as doubles where pytrec_eval's wheels compare them as C floats ([ranking ADR 0002](docs/adr/ranking/0002-ranking-orders-scored-ids-by-the-exact-score-as-trec-eval-10-does.md)). The golden test compares each number with the output of `src/ranking/fixtures/pytrec-eval/generate.py` (pytrec_eval built against trec_eval 10.0), on the 44 cases of `src/ranking/fixtures/pytrec-eval/cases.json`. A second golden test, `src/ranking/mteb.golden.test.ts`, compares each number with what MTEB 2.26.28 gives through its own functions, from `src/ranking/fixtures/mteb/generate.py`: ties, `skip_first_result`, `top_ranked`, MTEB's cutoffs, a query that judges no document relevant, a query with empty qrels and the mean over the queries. MTEB ranks by the score as a C float in its ndcg, map, recall, precision and hit rate, which come from pytrec_eval's wheel, and as a double in its own MRR@k, so two scores that are one float32 are where `./ranking` differs from those five (ranking ADR 0002). MTEB rounds the means of those five to 5 decimals; `./ranking` gives the mean unrounded. Its nAUC keys come from `nauc` of the core over `confidenceScores` of `./ranking` ([ranking ADR 0003](docs/adr/ranking/0003-nauc-is-in-the-core-and-the-confidence-scores-of-a-query-in-ranking.md)).
 
+Qrels are incomplete: a test collection grades only the documents that the systems of its time found (the pool), so a new system finds documents that nobody graded. `./ranking` measures that coverage and scores around it with trec_eval 10.0's measures: `unj`, `bpref`, `infAP` and the judged-only scoring of `-J` ([ranking ADR 0004](docs/adr/ranking/0004-ranking-scores-incomplete-qrels-as-trec-eval-10-does.md)).
+
 It needs no peer: `npm install @zukhruf/evals`.
 
 ### For each query
@@ -422,8 +424,9 @@ A list that holds a document twice is a `RangeError`, as trec_eval refuses it.
 
 These rules come from trec_eval:
 
-- A grade of 1 or more is relevant (the relevance level 1).
-- A grade of 0, a negative grade, and an unjudged document (a document that the qrels do not hold) are not relevant. Such a document takes its rank, so it pushes the documents after it down.
+- A grade of 1 or more is relevant (the relevance level 1). A grade of 0 is judged nonrelevant.
+- A negative grade is in the pool but unjudged, such as a document that a sampled pool did not grade. A document that the qrels do not hold is not in the pool. Both are unjudged documents.
+- Most measures read a grade of 0 and an unjudged document as not relevant. Such a document takes its rank, so it pushes the documents after it down. `Unjudged`, `BinaryPreference`, `InferredAveragePrecision` and the judged-only measures tell them apart.
 - A query with no relevant document gives a ratio with the whole 0. `new SampleAveraged(scorer, { whenEmpty })` says what it is worth. `whenEmpty: 0` is the rule of trec_eval and pytrec_eval.
 
 | Scorer                                    | Ratio for one query                                                                                                                                                                                | trec_eval    |
@@ -436,8 +439,13 @@ These rules come from trec_eval:
 | `new ReciprocalRank({ k })`               | 1 of the rank of the first relevant document in the first k, else 0 of 1                                                                                                                           | —            |
 | `new ReciprocalRank()`                    | the same, over the whole list                                                                                                                                                                      | `recip_rank` |
 | `new HitRate({ k })`                      | 1 of 1 when a relevant document is in the first k ranks, else 0 of 1                                                                                                                               | `success_k`  |
+| `new Unjudged({ k })`                     | unjudged documents in the first k ranks, of k (judged documents fill a short list)                                                                                                                 | `unj_k`      |
+| `new BinaryPreference()`                  | for each relevant document, 1 − min(judged nonrelevant above it, R) / min(N, R), of R; R and N are the relevant and the judged nonrelevant documents of the qrels; unjudged documents are skipped  | `bpref`      |
+| `new InferredAveragePrecision()`          | average precision estimated from a sampled pool: a negative grade is pooled but unjudged, and a document outside the qrels adds a 0                                                                | `infAP`      |
 
 `k` is a whole number of 1 or more. Any other `k` is a `RangeError`. A `k` beyond the end of the list reads the whole list.
+
+`RankedMatches`, `NormalizedDcg`, `AveragePrecision`, `ReciprocalRank` and `HitRate` take `judgedOnly: true`. The measure then scores the condensed list: the list without its unjudged documents, in the same order, against the same qrels, as trec_eval's `-J` and ir_measures' `judged_only` do. R and the ideal of nDCG stay those of the qrels. Give a measure twice, with and without `judgedOnly`, to see how much the unjudged documents cost a run. trec_eval warns that numbers made with `-J` are easy to take for ordinary ones, so give them their own labels, such as `nDCG'@10`.
 
 ### For a whole run
 
@@ -474,7 +482,7 @@ const perQuery = new ScorerSet(
 );
 ```
 
-The mean of `Totals` is CPython's `sum(values) / len(values)`, which MTEB and BEIR take. pytrec_eval's `compute_aggregated_measure` takes numpy's mean, which differs in the last bit for 76 of the 828 means of the golden cases. A plain `Precision` with no `SampleAveraged` gives the sum of the hits over the sum of the k: the same number in algebra, and other bits in 21 of 148 means.
+The mean of `Totals` is CPython's `sum(values) / len(values)`, which MTEB and BEIR take. pytrec_eval's `compute_aggregated_measure` takes numpy's mean, which differs in the last bit for 178 of the 1,892 means of the golden cases (numpy 2.5.4, measured 2026-12-08). A plain `Precision` with no `SampleAveraged` gives the sum of the hits over the sum of the k: the same number in algebra, and other bits in 21 of 148 means.
 
 ### How well the confidence predicts the score
 
@@ -609,7 +617,7 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `RangeError`          | `ProbabilityComparer` gets a case that does not have exactly one expected label, or a probability outside [0, 1].                                                                                                                                                           |
 | `RangeError`          | `ClassCounts` gets a row of a label indicator matrix that does not hold one 0 or 1 for each column, sides and weights of different lengths, or a multiclass answer with no label or more than one label on a side. `confusionMatrix()` of multilabel counts also throws it. |
 | `RangeError`          | `brierScore.mean` gets weights of another length, or an answer with no probability of the label that it reads.                                                                                                                                                              |
-| `RangeError`          | `RankingComparer` or `Ranking` gets a ranked list that holds a document twice. `RankedMatches`, `NormalizedDcg`, `AveragePrecision`, `ReciprocalRank` or `HitRate` gets a `k` that is not a whole number of 1 or more.                                                      |
+| `RangeError`          | `RankingComparer` or `Ranking` gets a ranked list that holds a document twice. `RankedMatches`, `NormalizedDcg`, `AveragePrecision`, `ReciprocalRank`, `HitRate` or `Unjudged` gets a `k` that is not a whole number of 1 or more.                                          |
 | `UnscoredAnswerError` | `PromptfooSamples` reads a run with answers that no assertion scored, since an assertion threw or failed with no score; `tests` holds each test and epoch with promptfoo's reason.                                                                                          |
 | `Error`               | `totals.get(name)` gets a name that no scorecard gave.                                                                                                                                                                                                                      |
 | `Error`               | `bootstrap.interval` gets a name that a scorecard does not give.                                                                                                                                                                                                            |
@@ -637,6 +645,9 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `ClassCounts`: add, then compute                                                                                | torchmetrics: `update()` and `compute()` over `tp`, `fp`, `tn`, `fn`                                                                                                                                                                                               |
 | `average`, `zeroDivision`, `beta`                                                                               | scikit-learn: `average=`, `zero_division=`, `beta=`                                                                                                                                                                                                                |
 | `NormalizedDcg`, `RankedMatches` with `Recall` and `Precision`, `AveragePrecision`, `ReciprocalRank`, `HitRate` | trec_eval and pytrec_eval: `ndcg_cut`, `recall`, `P`, `map_cut` and `map`, `recip_rank`, `success`; ranx: `ndcg@k`, `recall@k`, `precision@k`, `map@k`, `mrr@k`, `hit_rate@k`; ir_measures: `nDCG@k`, `R@k`, `P@k`, `AP@k`, `RR@k`, `Success@k`; MTEB: `HitRate@k` |
+| `Unjudged`                                                                                                      | trec_eval 10.0: `unj_k`; ir_measures: `Judged@k`, its complement with other rules (of min(k, length); a negative grade is judged); BEIR: `Hole@k`, against the qrels of every query                                                                                |
+| `BinaryPreference`, `InferredAveragePrecision`                                                                  | trec_eval, pytrec_eval and ir_measures: `bpref`, `infAP`; ranx: `bpref`                                                                                                                                                                                            |
+| `judgedOnly`                                                                                                    | trec_eval: `-J`; pytrec_eval: `judged_docs_only_flag`; ir_measures: `judged_only`; Sakai 2007: the condensed list (AP', nDCG')                                                                                                                                     |
 | Qrels, a ranked list of `{ id, score }`                                                                         | trec_eval: the qrels file and the run file; pytrec_eval: the `qrel` and `run` dicts                                                                                                                                                                                |
 | `ScorerAssertion`: `weight`, `threshold`; the named score with the whole as its weight                          | promptfoo: the weight and threshold of an assertion; `namedScores` and `namedScoreWeights` of a GradingResult; DeepEval: a metric's `threshold`                                                                                                                    |
 | `BreakdownAssertion`: a named score for each group                                                              | Inspect AI: the `grouped` metric                                                                                                                                                                                                                                   |
@@ -1173,39 +1184,51 @@ export class QrelsCase implements Weighted {
 /** Reads `vars.expected` (an object of document ids and grades) and `vars.weight` (1 when none). */
 export class QrelsVarsCase implements CaseReader<QrelsCase> {}
 
-/** One ranked list against the qrels of its query. A grade of 1 or more is relevant. */
+/** One ranked list against the qrels of its query. A grade of 1 or more is relevant; a negative grade is pooled but unjudged. */
 export class Ranking {
   constructor(ids: readonly string[], qrels: ReadonlyMap<string, number>);
-  /** The grade at each rank: 0 for an unjudged document. */
-  readonly grades: readonly number[];
+  /** The grade at each rank: undefined for a document that the qrels do not hold. */
+  readonly grades: readonly (number | undefined)[];
   /** The relevant documents of the qrels. */
   readonly relevant: number;
+  /** The judged nonrelevant documents of the qrels (grade 0). */
+  readonly nonrelevant: number;
   /** The positive grades of the qrels, from the highest. */
   readonly ideal: readonly number[];
+  /** The condensed list: the documents of grade 0 or more, in their order, against the same qrels (trec_eval's -J). */
+  judgedOnly(): Ranking;
 }
 /** Reads a list of ids, a list of { id, score } (trec_eval's order), or the JSON text of one. */
 export class RankingComparer implements Comparer<QrelsCase, Ranking> {}
 
 /** hits: relevant in the first k; actual: k; expected: relevant in the qrels. */
 export class RankedMatches implements Matches<Ranking> {
-  constructor(options: { k: number });
+  constructor(options: { k: number; judgedOnly?: boolean });
 }
 /** trec_eval's ndcg_cut_k. */
 export class NormalizedDcg implements Scorer<Ranking> {
-  constructor(options: { k: number });
+  constructor(options: { k: number; judgedOnly?: boolean });
 }
 /** trec_eval's map_cut_k, and map with no k. */
 export class AveragePrecision implements Scorer<Ranking> {
-  constructor(options?: { k?: number });
+  constructor(options?: { k?: number; judgedOnly?: boolean });
 }
 /** Ratio(1, rank) of the first relevant document in the first k, else Ratio(0, 1); trec_eval's recip_rank with no k. */
 export class ReciprocalRank implements Scorer<Ranking> {
-  constructor(options?: { k?: number });
+  constructor(options?: { k?: number; judgedOnly?: boolean });
 }
 /** Ratio(1, 1) when a relevant document is in the first k, else Ratio(0, 1); trec_eval's success_k. */
 export class HitRate implements Scorer<Ranking> {
+  constructor(options: { k: number; judgedOnly?: boolean });
+}
+/** Unjudged documents in the first k, of k; trec_eval's unj_k. */
+export class Unjudged implements Scorer<Ranking> {
   constructor(options: { k: number });
 }
+/** trec_eval's bpref. */
+export class BinaryPreference implements Scorer<Ranking> {}
+/** trec_eval's infAP. */
+export class InferredAveragePrecision implements Scorer<Ranking> {}
 /** MTEB's confidence_scores of one query from its scores in the order of the answer; 0 for each with no scores. */
 export function confidenceScores(scores: readonly number[]): {
   readonly max: number;
@@ -1253,6 +1276,7 @@ The package was built in two items: mutex #3888 (the core, `./promptfoo` and the
 
 **Decisions of `./ranking`**
 
-- [Ranking ADR 0001: ranking follows pytrec_eval per query, and the run takes the mean of the queries](docs/adr/ranking/0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md) (superseded in part by ranking ADRs 0002 and 0003)
+- [Ranking ADR 0001: ranking follows pytrec_eval per query, and the run takes the mean of the queries](docs/adr/ranking/0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md) (superseded in part by ranking ADRs 0002, 0003 and 0004)
 - [Ranking ADR 0002: ranking orders scored ids by the exact score, as trec_eval 10.0 does](docs/adr/ranking/0002-ranking-orders-scored-ids-by-the-exact-score-as-trec-eval-10-does.md)
 - [Ranking ADR 0003: nAUC is in the core, and the confidence scores of a query in ./ranking](docs/adr/ranking/0003-nauc-is-in-the-core-and-the-confidence-scores-of-a-query-in-ranking.md)
+- [Ranking ADR 0004: ranking scores incomplete qrels as trec_eval 10.0 does](docs/adr/ranking/0004-ranking-scores-incomplete-qrels-as-trec-eval-10-does.md)
