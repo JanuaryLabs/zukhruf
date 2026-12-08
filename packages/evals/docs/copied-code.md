@@ -4,11 +4,11 @@ This package keeps one copy of test data. The leaf classes of `FieldErrors` and 
 
 ## No longer copies of mteb
 
-The paired bootstrap, the shell of the report page and the verdicts of `./report` are no longer copies (#6112 S2.4). mteb runs its evals on promptfoo, and its runner, its report (`@zukhruf/mteb/report`) and its paired bootstrap test (`pairedBootstrapTest`, `decide`) are deleted. This package holds the only copy of each:
+The paired bootstrap, the shell of the report page and the verdicts of many scores are no longer copies (#6112 S2.4). mteb runs its evals on promptfoo, and its runner, its report (`@zukhruf/mteb/report`) and its paired bootstrap test (`pairedBootstrapTest`, `decide`) are deleted. This package holds the only copy of each:
 
 - `PairedBootstrap`: the pairing of two runs by test id, `ALPHA` and `decide`, and the two-sided p-value ([ADR 0004](adr/0004-two-runs-are-compared-by-a-paired-bootstrap-over-their-tests.md)). Backlog #4009 closes with no copy to extract.
 - `HtmlRenderer`: the styles, the tooltip script, the escape and the number formats, and the page shell ([report ADR 0003](adr/report/0003-a-page-is-html-or-markdown-text-in-the-base-layer.md)). mteb's depth and queries views are `Cutoffs` and `TestScores` ([report ADR 0007](adr/report/0007-cutoffs-draws-a-score-at-each-cut-off-and-test-scores-draws-each-tests-score-in-two-runs.md)).
-- `Verdicts`: the primary score alone, Holm over the other scores ([report ADR 0004](adr/report/0004-a-summary-interval-bootstraps-the-statistic-of-the-score-and-verdicts-of-many-scores-are-corrected-with-holm.md), point 3). Backlog #6288 closes with no copy to extract.
+- `PairedVerdicts` of the core (since #7631; `Verdicts` of `./report` renders its verdicts): the primary score alone, Holm over the other scores ([report ADR 0004](adr/report/0004-a-summary-interval-bootstraps-the-statistic-of-the-score-and-verdicts-of-many-scores-are-corrected-with-holm.md), point 3). Backlog #6288 closes with no copy to extract.
 
 ## Copies in test files
 
