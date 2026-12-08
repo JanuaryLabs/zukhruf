@@ -816,8 +816,8 @@ export type Sample<Answer, C extends Weighted> = {
 /** A part (ADR 0012): the call to the system that gave the answer. A new call took its latency; a replay has none, as its time is a cache read. */
 export type Call =
   | { readonly replayed: false; readonly latencyMs: number }
-  | { readonly replayed: true };
-/** A part (ADR 0012): a call that a model answered. A replay keeps its first call's response model and usage, and spent nothing. */
+  | { readonly replayed: true; readonly latencyMs?: never }; // never: { replayed: cached, latencyMs } with a boolean cached is no Call
+/** A part (ADR 0012): a call to a model, answered or failed. A replay keeps its first call's response model and usage, and spent nothing. */
 export type ModelCall = Call & {
   readonly requestModel: string; // the model the call asked for (OpenTelemetry gen_ai.request.model)
   readonly responseModel: string | undefined; // the model the response names (gen_ai.response.model); undefined when it names none

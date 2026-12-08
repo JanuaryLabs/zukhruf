@@ -16,21 +16,37 @@ const { format: dollars } = new Intl.NumberFormat('en', {
   maximumFractionDigits: 4,
 });
 
+const sum = (values: readonly number[]) =>
+  values.reduce((total, value) => total + value, 0);
+
+// A cell of a column of calls, where values holds what each call knows: the
+// sum when every call knows its value, "—" when none does, and the sum with
+// the calls it covers when only some do, so an unknown value never reads as
+// zero (report ADR 0002).
+const cell = (
+  values: readonly (number | undefined)[],
+  format: (value: number) => string,
+) => {
+  const known = values.filter((value) => value !== undefined);
+  if (known.length === values.length) return format(sum(known));
+  if (known.length === 0) return '—';
+  return `${format(sum(known))} (${count(known.length)} of ${count(values.length)} calls)`;
+};
+
 const tokens = (
   calls: readonly ModelCall[],
   key: 'input' | 'output' | 'cachedInput',
-) => count(calls.reduce((sum, { usage }) => sum + (usage?.[key] ?? 0), 0));
+) =>
+  cell(
+    calls.map(({ usage }) => usage?.[key]),
+    count,
+  );
 
-// The sum of the calls with a cost; undefined when none has one.
-const cost = (calls: readonly ModelCall[]) => {
-  const costs = calls.flatMap(({ usage }) => {
-    const value = usage?.cost;
-    return value === undefined ? [] : [value];
-  });
-  return costs.length === 0
-    ? undefined
-    : dollars(costs.reduce((sum, value) => sum + value, 0));
-};
+const cost = (calls: readonly ModelCall[]) =>
+  cell(
+    calls.map(({ usage }) => usage?.cost),
+    dollars,
+  );
 
 // What a run cost (Braintrust's Tokens and Cost metrics, Inspect AI's
 // model_usage). A replayed answer keeps the usage of the model call that
@@ -48,8 +64,11 @@ export class Cost<Answer, C extends Weighted> implements Section {
     if (answers.length === 0)
       throw new RangeError('A Cost section needs a sample to show');
     const calls = answers.filter((call) => !call.replayed);
-    const spend = cost(calls);
-    this.claim = Cost.#claim(answers.length, calls.length, spend);
+    this.claim = Cost.#claim(
+      answers.length,
+      calls.length,
+      calls.flatMap(({ usage }) => usage?.cost ?? []),
+    );
     this.primitives = [
       new Table(
         ['', 'answers', 'new calls'],
@@ -62,7 +81,7 @@ export class Cost<Answer, C extends Weighted> implements Section {
             tokens(answers, 'cachedInput'),
             tokens(calls, 'cachedInput'),
           ],
-          ['cost', cost(answers) ?? '—', spend ?? '—'],
+          ['cost', cost(answers), cost(calls)],
         ].map((row) => row.map(plain)),
       ),
     ];
@@ -71,7 +90,7 @@ export class Cost<Answer, C extends Weighted> implements Section {
   static #claim(
     answers: number,
     calls: number,
-    spend: string | undefined,
+    priced: readonly number[],
   ): string {
     if (calls === 0)
       return answers === 1
@@ -79,9 +98,13 @@ export class Cost<Answer, C extends Weighted> implements Section {
         : `All ${answers} answers were replayed, so the run spent nothing`;
     const counted = `${calls} of ${answers} ${answers === 1 ? 'answer' : 'answers'} ${calls === 1 ? 'was a new call' : 'were new calls'}`;
     // Usage#cost is undefined when the runner does not know the price of a
-    // call (run-log.ts); the claim then says that, and names no sum.
-    return spend === undefined
-      ? `${counted}, at a price that the run does not know`
-      : `${counted}, which spent ${spend}`;
+    // call (run-log.ts); the claim names the sum only over the calls whose
+    // price it knows, and says how many those are.
+    if (priced.length === 0)
+      return `${counted}, at a price that the run does not know`;
+    const spent = `${counted}, which spent ${dollars(sum(priced))}`;
+    return priced.length === calls
+      ? spent
+      : `${spent} on the ${priced.length} of ${calls} new calls with a known price`;
   }
 }

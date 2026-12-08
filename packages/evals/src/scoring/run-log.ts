@@ -15,13 +15,15 @@ export type Usage = {
 // A part of a sample (ADR 0012): the call to the system that gave the
 // answer, new or replayed from a cache of the runner or the harness. A new
 // call took its latency; a replay has none, as its time is a cache read, not
-// the system's.
+// the system's. The replay names latencyMs as never, so a call built from a
+// boolean, { replayed: cached, latencyMs }, is not a Call: TypeScript splits
+// the boolean and would accept the true side with the extra latency.
 export type Call =
   | { readonly replayed: false; readonly latencyMs: number }
-  | { readonly replayed: true };
+  | { readonly replayed: true; readonly latencyMs?: never };
 
-// A part of a sample (ADR 0012): a call that a model answered, with the model
-// it asked for and the model the response names (OpenTelemetry GenAI
+// A part of a sample (ADR 0012): a call to a model, answered or failed, with
+// the model it asked for and the model the response names (OpenTelemetry GenAI
 // gen_ai.request.model and gen_ai.response.model on the span). responseModel
 // is undefined when the response named none, such as promptfoo's chat rows,
 // and usage when the runner measured none. A replay keeps its first call's

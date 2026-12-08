@@ -83,34 +83,101 @@ test('the table has a row for each number, with a column for the answers and one
   );
 });
 
-test('a replay counts its tokens in the answers only, and a sample with no usage counts in the samples but not in the sums', () => {
-  const table = rows([
-    sample('a', {
-      usage: { input: 1000, output: 200, cachedInput: 300, cost: undefined },
-    }),
-    sample('b', {
-      replayed: true,
-      usage: { input: 12000, output: 50, cachedInput: 7, cost: undefined },
-    }),
-    sample('c'),
-    sample('d', { replayed: true }),
-  ]);
+void test.each(
+  [
+    {
+      name: 'every call has usage, a replay counted in the answers only',
+      samples: [
+        sample('a', {
+          usage: {
+            input: 1000,
+            output: 200,
+            cachedInput: 300,
+            cost: undefined,
+          },
+        }),
+        sample('b', {
+          replayed: true,
+          usage: { input: 12000, output: 50, cachedInput: 7, cost: undefined },
+        }),
+      ],
+      expected: {
+        samples: ['2', '1'],
+        input: ['13,000', '1,000'],
+        output: ['250', '200'],
+        cached: ['307', '300'],
+      },
+    },
+    {
+      name: 'only some calls have usage, so each sum names the calls it covers',
+      samples: [
+        sample('a', {
+          usage: {
+            input: 1000,
+            output: 200,
+            cachedInput: 300,
+            cost: undefined,
+          },
+        }),
+        sample('b', {
+          replayed: true,
+          usage: { input: 12000, output: 50, cachedInput: 7, cost: undefined },
+        }),
+        sample('c'),
+        sample('d', { replayed: true }),
+      ],
+      expected: {
+        samples: ['4', '2'],
+        input: ['13,000 (2 of 4 calls)', '1,000 (1 of 2 calls)'],
+        output: ['250 (2 of 4 calls)', '200 (1 of 2 calls)'],
+        cached: ['307 (2 of 4 calls)', '300 (1 of 2 calls)'],
+      },
+    },
+    {
+      name: 'no call has usage',
+      samples: [sample('a'), sample('b', { replayed: true })],
+      expected: {
+        samples: ['2', '1'],
+        input: ['—', '—'],
+        output: ['—', '—'],
+        cached: ['—', '—'],
+      },
+    },
+    {
+      name: 'every answer was replayed, so the new calls used no tokens',
+      samples: [
+        sample('a', {
+          replayed: true,
+          usage: { input: 10, output: 2, cachedInput: 1, cost: undefined },
+        }),
+      ],
+      expected: {
+        samples: ['1', '0'],
+        input: ['10', '0'],
+        output: ['2', '0'],
+        cached: ['1', '0'],
+      },
+    },
+  ] satisfies {
+    name: string;
+    samples: Called[];
+    expected: Record<'samples' | 'input' | 'output' | 'cached', string[]>;
+  }[],
+  ({ name, samples, expected }) =>
+    test(`the samples and token rows when ${name}`, () => {
+      const table = rows(samples);
 
-  assert.deepEqual(
-    {
-      samples: table.samples,
-      input: table['input tokens'],
-      output: table['output tokens'],
-      cached: table['cached input tokens'],
-    },
-    {
-      samples: ['4', '2'],
-      input: ['13,000', '1,000'],
-      output: ['250', '200'],
-      cached: ['307', '300'],
-    },
-  );
-});
+      assert.deepEqual(
+        {
+          samples: table.samples,
+          input: table['input tokens'],
+          output: table['output tokens'],
+          cached: table['cached input tokens'],
+        },
+        expected,
+      );
+    }),
+);
 
 void test.each(
   [
@@ -128,7 +195,7 @@ void test.each(
       cost: ['$1.50', '$0.25'],
     },
     {
-      name: 'a sample whose cost is undefined is left out of the sums',
+      name: 'only some calls have a cost, so each sum names the calls it covers',
       samples: [
         sample('a', {
           usage: { input: 1, output: 1, cachedInput: 0, cost: 0.5 },
@@ -136,8 +203,19 @@ void test.each(
         sample('b', {
           usage: { input: 1, output: 1, cachedInput: 0, cost: undefined },
         }),
+        sample('c'),
       ],
-      cost: ['$0.50', '$0.50'],
+      cost: ['$0.50 (1 of 3 calls)', '$0.50 (1 of 3 calls)'],
+    },
+    {
+      name: 'every answer was replayed, so the new calls cost nothing',
+      samples: [
+        sample('a', {
+          replayed: true,
+          usage: { input: 1, output: 1, cachedInput: 0, cost: 1 },
+        }),
+      ],
+      cost: ['$1.00', '$0.00'],
     },
     {
       name: 'no sample has a cost',
@@ -158,7 +236,7 @@ void test.each(
           usage: { input: 1, output: 1, cachedInput: 0, cost: 0.01234 },
         }),
       ],
-      cost: ['$0.0123', '—'],
+      cost: ['$0.0123 (1 of 2 calls)', '—'],
     },
     {
       name: 'a cost of thousands of dollars',
@@ -207,6 +285,24 @@ void test.each(
         sample('b', { replayed: true }),
       ],
       claim: '1 of 2 answers was a new call, which spent $0.01',
+    },
+    {
+      name: 'only some new calls have a known price',
+      samples: [
+        sample('a', {
+          usage: { input: 1, output: 1, cachedInput: 0, cost: 0.5 },
+        }),
+        sample('b', {
+          usage: { input: 1, output: 1, cachedInput: 0, cost: undefined },
+        }),
+        sample('c'),
+        sample('d', {
+          replayed: true,
+          usage: { input: 1, output: 1, cachedInput: 0, cost: 9 },
+        }),
+      ],
+      claim:
+        '3 of 4 answers were new calls, which spent $0.50 on the 1 of 3 new calls with a known price',
     },
     {
       name: 'the one answer was a new call with no cost',

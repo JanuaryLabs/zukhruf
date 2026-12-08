@@ -376,7 +376,7 @@ The call to the system that gave a sample's answer: new, with its latency, or **
 _Avoid_: execution, request
 
 **Model call**:
-A call that a model answered, with its **request model**, its **response model** when the response names one, and its usage when the runner measured one (core ADR 0012).
+A call to a model, answered or failed, with its **request model**, its **response model** when the response names one, and its usage when the runner measured one (core ADR 0012).
 
 **Replayed**:
 A call whose answer came from a cache of the runner or the harness, with no new call. It has no latency, as its time is a cache read. A replayed model call keeps the usage of the call that first gave the answer, and it spent nothing: what a run spent is the usage of its samples that were not replayed. Not the provider's prompt cache, which only lowers the price of the input of a new call.

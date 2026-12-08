@@ -5,6 +5,7 @@ import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
 import {
   Bootstrap,
+  type Call,
   type ModelCall,
   Ratio,
   RunLog,
@@ -279,4 +280,25 @@ test('the types refuse a failed sample with an answer or with no error, and an a
   // The values that the types refuse still build at run time; the claims of
   // this test are the three errors that the type checker must give.
   assert.equal([failed, silent, answered].length, 3);
+});
+
+test('the types refuse a replay with a latency, also when replayed is a boolean, a model call that names no model, and a new call with no latency', () => {
+  const fromBoolean = (cached: boolean, latencyMs: number) => {
+    // @ts-expect-error A replay has no latency, so a call that may be a replay holds none.
+    const call: Call = { replayed: cached, latencyMs };
+    return call;
+  };
+  // @ts-expect-error A model call names the model that it asked for.
+  const unnamed: ModelCall = {
+    replayed: false,
+    latencyMs: 1000,
+    responseModel: undefined,
+    usage: undefined,
+  };
+  // @ts-expect-error A new call took its latency.
+  const unmeasured: Call = { replayed: false };
+
+  // The values that the types refuse still build at run time; the claims of
+  // this test are the three errors that the type checker must give.
+  assert.equal([fromBoolean(true, 5), unnamed, unmeasured].length, 3);
 });

@@ -1,6 +1,6 @@
 # Copied code
 
-This package keeps one copy of test data. The leaf classes of `FieldErrors` and `FieldDiff` are no copy since the walk gives each leaf pair its scoring category ([structured ADR 0017](adr/structured/0017-the-walk-gives-each-leaf-pair-its-muc-5-scoring-category-and-nearness-is-a-comparator-of-each-field.md), #6277). It held copies of the knowledge of `@zukhruf/mteb` until mteb deleted its own (the next section).
+This package keeps copies of source code and of test code and data, each listed below with its places. The leaf classes of `FieldErrors` and `FieldDiff` are no copy since the walk gives each leaf pair its scoring category ([structured ADR 0017](adr/structured/0017-the-walk-gives-each-leaf-pair-its-muc-5-scoring-category-and-nearness-is-a-comparator-of-each-field.md), #6277). It held copies of the knowledge of `@zukhruf/mteb` until mteb deleted its own (the next section).
 
 ## No longer copies of mteb
 
@@ -9,6 +9,15 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - `PairedBootstrap`: the pairing of two runs by test id, `ALPHA` and `decide`, and the two-sided p-value ([ADR 0004](adr/0004-two-runs-are-compared-by-a-paired-bootstrap-over-their-tests.md)). Backlog #4009 closes with no copy to extract.
 - `HtmlRenderer`: the styles, the tooltip script, the escape and the number formats, and the page shell ([report ADR 0003](adr/report/0003-a-page-is-html-or-markdown-text-in-the-base-layer.md)). mteb's depth and queries views are `Cutoffs` and `TestScores` ([report ADR 0007](adr/report/0007-cutoffs-draws-a-score-at-each-cut-off-and-test-scores-draws-each-tests-score-in-two-runs.md)).
 - `PairedVerdicts` of the core (since #7631; `Verdicts` of `./report` renders its verdicts): the primary score alone, Holm over the other scores ([report ADR 0004](adr/report/0004-a-summary-interval-bootstraps-the-statistic-of-the-score-and-verdicts-of-many-scores-are-corrected-with-holm.md), point 3). Backlog #6288 closes with no copy to extract.
+
+## Copies in source files
+
+**The count format of a report section (source code).**
+
+- Places: `src/report/cost.ts` and `src/report/latency.ts` (split from `CostAndLatency`, core ADR 0012, #7630).
+- Same: `const { format: count } = new Intl.NumberFormat('en')`, which writes a count with a thousands separator.
+- Changed: nothing; `cost.ts` also counts the calls that a partial sum covers.
+- A fix to one copy is made in both. A third place moves it into `src/report/data-tables.ts` (#7663).
 
 ## Copies in test files
 
