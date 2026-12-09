@@ -49,8 +49,8 @@ export const appPackageVersions = {
   // node-app: the runtime of the backend, and its build tools.
   '@godaddy/terminus': '4.12.1',
   '@hono/node-server': '2.1.9',
-  '@sdk-it/cli': '0.46.11',
-  '@sdk-it/hono': '0.46.11',
+  '@sdk-it/cli': '0.53.10',
+  '@sdk-it/hono': '0.53.10',
   esbuild: '0.28.2',
   // The Nx generators add these two with a range.
   '@types/node': '26.6.6',

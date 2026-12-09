@@ -171,7 +171,7 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@sdk-it/hono": "0.46.11",
+    "@sdk-it/hono": "0.53.10",
     "@zukhruf/eslint": "^0.8.70",
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
