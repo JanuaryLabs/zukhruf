@@ -201,8 +201,8 @@ class BatchMismatchError extends Error {
 | `@agentproto/batch` 0.2.5 | 2026-12-03   | 2,649            | One contract over Anthropic, OpenRouter and a local queue, with a store and a poll helper. Its requests are raw Anthropic Messages bodies, not AI SDK requests: structured output is a hand-written `output_config` and a hand-parsed reply. It takes no `AbortSignal` and no clock. |
 | `llm-batchkit` 0.3.1      | 2026-11-27   | 121              | Lints, splits and submits JSONL files from a CLI, for OpenAI and Azure.                                                                                                                                                                                                              |
 
-## Who moves onto it
+## Who uses it
 
-| Consumer                                              | Today                                          | After                                        |
-| ----------------------------------------------------- | ---------------------------------------------- | -------------------------------------------- |
-| retrieval-eval `@retrieval-eval/judge` (#7695, #7716) | A working copy in `packages/judge/src/batches` | Installs `@zukhruf/batch`, and its copy goes |
+| Consumer                                                                 | Since                                        | How                                                                                                                                             |
+| ------------------------------------------------------------------------ | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| retrieval-eval `@retrieval-eval/judge` and `apps/scifact` (#7695, #7716) | 0.8.404, retrieval-eval db1cff6 (2026-12-09) | One `ProviderBatch` of Claude Haiku 5.5 with low effort sends UMBRELA's prompt for each pool pair; the working copy that came before is deleted |
