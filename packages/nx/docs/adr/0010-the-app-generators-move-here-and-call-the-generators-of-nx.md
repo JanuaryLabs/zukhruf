@@ -1,6 +1,6 @@
 # The app generators move here and call the generators of Nx
 
-Superseded in part on 2026-12-10 (#7725) for the sdk-it pins and overrides of decision 8. `appPackageVersions` pins `@sdk-it/cli` and `@sdk-it/hono` 0.53.10, and `node-app` writes no `typescript: '$typescript'` overrides for them: 0.53 peers only on the optional `@typescript/native`, so no sdk-it package names `typescript` any more.
+Superseded in part on 2026-12-10 (#7725) for the sdk-it pins and overrides of decision 8. `appPackageVersions` pins `@sdk-it/cli` and `@sdk-it/hono` 0.53.10, and `node-app` writes no `typescript: '$typescript'` overrides for them: 0.53 peers only on the optional `@typescript/native`, so no sdk-it package names `typescript` any more. 0.53 also changed its config, so `node-app` writes what `sdk-it init` 0.53.10 writes: an `openapi.ts` that default-exports `defineOpenApi` of `@sdk-it/openapi` (0.53.10, a root devDependency), and an `sdk-it.config.ts` with `openapi`, `name` and `packageName`, and the client stub has the fast-content-type-parse ^4.0.1 and zod ^4.6.7 that 0.53.10 writes (#7749).
 
 Superseded in part on 2026-11-25 (#5649) for the sdk-it `allowDefaultProject` of decision 6. `node-app` writes `tsconfig.scripts.json` for `sdk-it.config.ts`, and no `allowDefaultProject` ([ADR 0022](./0022-a-tsconfig-type-checks-every-generated-ts-file-and-typed-lint-has-no-default-project.md)).
 

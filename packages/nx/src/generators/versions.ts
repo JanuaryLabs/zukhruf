@@ -51,6 +51,8 @@ export const appPackageVersions = {
   '@hono/node-server': '2.1.9',
   '@sdk-it/cli': '0.53.10',
   '@sdk-it/hono': '0.53.10',
+  // openapi.ts imports defineOpenApi. It releases with the CLI.
+  '@sdk-it/openapi': '0.53.10',
   esbuild: '0.28.2',
   // The Nx generators add these two with a range.
   '@types/node': '26.6.6',
@@ -58,9 +60,9 @@ export const appPackageVersions = {
   evlog: '2.35.1',
   hono: '4.13.20',
   zod: '4.6.7',
-  // pair: the generated client imports it. sdk-it writes ^3.0.0 in the client
-  // manifest, so the web app takes the latest 3.x, not 4.
-  'fast-content-type-parse': '3.0.0',
+  // pair: the generated client imports it. sdk-it 0.53.10 writes ^4.0.1 in
+  // the client manifest, so the web app takes the same version.
+  'fast-content-type-parse': '4.0.1',
   // react-app and ui-package: React, Vite, Tailwind, the React lint plugins
   // that @zukhruf/eslint/react loads and the Tailwind lint plugin that
   // @zukhruf/eslint/tailwind loads.

@@ -16,9 +16,9 @@ export default [
 }
 
 /**
- * The type-check-only tsconfig of sdk-it.config.ts: it is outside src, so this
- * tsconfig is what type-checks it, and the project's tsconfig.json references
- * it (ADR 0022).
+ * The type-check-only tsconfig of sdk-it.config.ts and openapi.ts: they are
+ * outside src, so this tsconfig is what type-checks them, and the project's
+ * tsconfig.json references it (ADR 0022).
  */
 export function scriptsTsconfig(rootOffset: string) {
   return {
@@ -29,7 +29,7 @@ export function scriptsTsconfig(rootOffset: string) {
       tsBuildInfoFile: 'out-tsc/tsconfig.scripts.tsbuildinfo',
       types: ['node'],
     },
-    include: ['sdk-it.config.ts'],
+    include: ['openapi.ts', 'sdk-it.config.ts'],
   };
 }
 
@@ -481,16 +481,44 @@ node_modules
 **/.sdk-it/.project-hash
 `;
 
-export function sdkItConfig(projectName: string, packageName: string): string {
+/**
+ * The OpenAPI definition of the backend, as \`sdk-it init\` (0.53.10) writes
+ * it: sdk-it analyzes the Hono routes that the tsconfig reaches.
+ */
+export function openapiTs(name: string): string {
+  return `import { defineOpenApi } from '@sdk-it/openapi';
+
+// The solution tsconfig.json lists no files, so the routes are read through
+// the app config.
+export default defineOpenApi({
+  tsconfig: new URL('./tsconfig.app.json', import.meta.url),
+  document: {
+    openapi: '3.1.0',
+    info: { title: '${name}', version: '1.0.0' },
+  },
+});
+`;
+}
+
+/**
+ * The sdk-it config, as \`sdk-it init\` (0.53.10) writes it. \`name\` is the
+ * client's name (\`backend\` exports \`createBackend\`), and the client goes to
+ * the default output, ./.sdk-it.
+ */
+export function sdkItConfig(
+  projectName: string,
+  name: string,
+  packageName: string,
+): string {
   return `import { defineConfig } from '@sdk-it/cli';
 
-// Project mode: the Hono routes reachable from tsconfig.app.json are analyzed
-// in memory and compiled into the ./.sdk-it workspace package
-// (\`nx run ${projectName}:sdk\`). The solution tsconfig.json lists no files,
-// so it must be the app config.
+import openapi from './openapi.ts';
+
+// Project mode: the routes of openapi.ts are analyzed in memory and compiled
+// into the ./.sdk-it workspace package (\`nx run ${projectName}:sdk\`).
 export default defineConfig({
-  tsconfig: './tsconfig.app.json',
-  output: './.sdk-it',
+  openapi,
+  name: '${name}',
   packageName: '${packageName}',
 });
 `;
@@ -505,10 +533,13 @@ export default defineConfig({
 export const buildDepsTarget = { dependsOn: ['^build'] };
 
 /**
- * The committed stub of the generated client. \`sdk-it generate\` (0.46.11,
+ * The committed stub of the generated client. \`sdk-it generate\` (0.53.10,
  * project mode) keeps an existing package.json and assigns only its own
- * fields into it, so a stub with each of those keys, and the \`nx\` block that
- * sdk-it never touches, is written back unchanged. With the stub committed,
+ * fields into it: name, version 0.0.1, type, main, module, types,
+ * \`publishConfig.access\`, the two \`exports\` entries, and the dependencies
+ * fast-content-type-parse ^4.0.1 and zod ^4.6.7. A stub with each of those
+ * values, and the \`nx\` block that sdk-it never touches, is written back
+ * unchanged. With the stub committed,
  * \`npm ci\` links the client on a fresh clone before the first \`sdk\` run, and
  * the client is an Nx library whose \`sdk\` target is its build: consumers reach
  * it through the \`^sdk\` target default. sdk-it reads the api's types, and
@@ -538,7 +569,7 @@ export function clientManifest(name: string, apiProjectName: string): string {
         default: './dist/index.js',
       },
     },
-    dependencies: { 'fast-content-type-parse': '^3.0.0', zod: '^4.3.0' },
+    dependencies: { 'fast-content-type-parse': '^4.0.1', zod: '^4.6.7' },
     nx: {
       projectType: 'library',
       implicitDependencies: [apiProjectName],

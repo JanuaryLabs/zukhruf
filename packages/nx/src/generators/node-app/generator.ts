@@ -42,6 +42,7 @@ import {
   eslintConfig,
   healthzRouteTs,
   loggingTs,
+  openapiTs,
   scriptsTsconfig,
   sdkItConfig,
   serverTs,
@@ -165,6 +166,7 @@ export default async function nodeAppGenerator(
   settleRootDependencies(tree, before, {
     devDependencies: {
       '@sdk-it/cli': versions['@sdk-it/cli'],
+      '@sdk-it/openapi': versions['@sdk-it/openapi'],
       '@types/node': versions['@types/node'],
       esbuild: versions.esbuild,
       tslib: versions.tslib,
@@ -378,9 +380,10 @@ interface SdkOptions {
 function wireSdk(tree: Tree, options: SdkOptions): void {
   const { projectRoot, name, projectName, rootOffset, scope } = options;
   const packageName = `@${scope}/${name}-client`;
+  tree.write(`${projectRoot}/openapi.ts`, openapiTs(name));
   tree.write(
     `${projectRoot}/sdk-it.config.ts`,
-    sdkItConfig(projectName, packageName),
+    sdkItConfig(projectName, name, packageName),
   );
   const stubPath = `${projectRoot}/.sdk-it/package.json`;
   if (!tree.exists(stubPath)) {
@@ -429,12 +432,14 @@ function mergeNodeNxJson(tree: Tree): void {
     }));
     addGeneratedSourceDefaults(nxJson);
     addPortlessProxyEnv(nxJson);
-    // sdk-it.config.ts imports the root CLI. Outside production, its closure
-    // stays out of the pruned runtime lockfile of the app.
+    // sdk-it.config.ts imports the root CLI, and openapi.ts the root
+    // @sdk-it/openapi. Outside production, their closure stays out of the
+    // pruned runtime lockfile of the app.
     nxJson.namedInputs ??= {};
     nxJson.namedInputs['production'] = unique([
       ...(nxJson.namedInputs['production'] ?? ['default']),
       '!{projectRoot}/sdk-it.config.{js,ts,mjs,mts}',
+      '!{projectRoot}/openapi.ts',
     ]);
     nxJson.generators = mergeGeneratorDefaults(nxJson.generators, '@nx/node', {
       application: {
