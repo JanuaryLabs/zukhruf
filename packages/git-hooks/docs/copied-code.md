@@ -44,6 +44,13 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Places: `src/no-numeric-pins.ts` (`isWorkflow`) and `src/workflow-checks.ts` (`WORKFLOWS`).
 - Same: a `.yml` or `.yaml` file under `.github/`.
 
+**The npm that a step runs: npm@latest through npx.**
+
+- Places: `npmLatest` in `src/lockfile-sync.ts` (the source, #7717) and the arguments of `npm` in `src/snapshot/installs.ts` (the copy, #7740).
+- Same: `npx --yes npm@latest` before npm's own arguments, with no `--prefer-offline` for npx (ADR 0009).
+- Differs: the npm command. `LockfileSync` runs `npm ci --dry-run` in the snapshot, and the snapshot install runs `npm ci` and `npm rebuild` in its install folder.
+- A fix in one copy goes into the other, and the commit names both files; a third place extracts it.
+
 ## Test helpers of one name, in two places
 
 Found by copy-check's near-copy check (#6122).

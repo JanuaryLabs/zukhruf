@@ -1,6 +1,6 @@
 # The lockfile step runs `npm ci --dry-run` with npm@latest, not with the npm on PATH
 
-Status: Accepted 2026-12-10.
+Status: Accepted 2026-12-10. Extended 2026-12-10 (the owner, #7740): the install of a snapshot with packages runs npm@latest too; see [The snapshot install](#the-snapshot-install).
 
 Decision-makers: the owner, 2026-12-10 (#7717): no npm version number in package.json, so `NoNumericPins` stays as it is and no `devEngines` floor is added; the gate uses npm@latest, the npm that the `pins` policy names and that CI installs.
 
@@ -20,6 +20,10 @@ A probe on the devbox, 2026-12-10, with npm@latest cached: `npx --yes npm@latest
 
 When the dry run refuses, the step runs `npx --yes npm@latest --version` once and names that npm in the message: `npm ci does not accept the staged package-lock.json (npm 12.2.3 ran it)`. A reader on npm 11 learns that their own `npm ci` is not the one that judged. When npx itself fails, the message says `npm@latest`. Each fix in the step's messages is `npx npm@latest install`, since an `npm install` with an older npm on PATH drops the entry again.
 
+### The snapshot install
+
+The install of a snapshot with packages (`src/snapshot/installs.ts`) runs `npx --yes npm@latest ci --ignore-scripts --no-audit --no-fund`, and `npx --yes npm@latest rebuild <names>` after it, with the same npx flags as the dry run. npm 11 does not apply the patches of `patchedDependencies`: on the devbox (npm 11.21.3) the install held each patched package unpatched, so a step that ran the commit's code saw other files than CI, which installs npm@latest. `npm ci` has no `--prefer-offline` here, as before: it reads the cache by the integrity of the lockfile.
+
 ## Considered Options
 
 - **A `devEngines.packageManager` floor (`>=12`) in the root package.json.** npm 11 refuses `npm install` and `npm ci` with it (a probe of the research), so it would stop the install itself, not only the commit. The owner ruled out a number in package.json (2026-12-10). Rejected.
@@ -33,7 +37,10 @@ When the dry run refuses, the step runs `npx --yes npm@latest --version` once an
 - The gate judges with the npm that CI uses, not the npm that wrote the lockfile. A person on an older npm sees the fix as `npx npm@latest install`.
 - Nothing stops the install itself: an `npm install` with npm 11 still drops the entry. The commit stops, and the fix writes it back.
 - The tests of the hook set `HOME` to a temp folder, so each test that reaches the dry run fills its own npm cache with npm@latest from the registry.
+- npx gets npm@latest from the registry of the repo's `.npmrc`. A repo whose registry does not serve `npm`, such as a private registry that does not mirror npmjs, fails the lockfile dry run and the snapshot install; it must mirror `npm` in its registry.
 
 ## Confirmation
 
 `src/lockfile-sync.test.ts` commits, through the real hook, a package.json with `patchedDependencies` for `left-pad@1.3.0` and a version 4 lockfile whose `node_modules/left-pad` has no `patched` entry. The commit stops with npm's "declares a patch for left-pad@1.3.0 that the lock file does not record", and the message names the npm that ran it. With the dry run back on the npm on PATH (npm 11.21.3 on the devbox), the same commit passes, and the test fails.
+
+`src/snapshot-packages.test.ts` ("the install has each file of the commit that npm reads") commits a dependency with a `patchedDependencies` patch, and a step of the hook reads the patched file in the snapshot's install. With the install back on the npm on PATH (npm 11.21.3 on the devbox), the file is unpatched and the test fails.

@@ -77,6 +77,14 @@ async function registry(
           path === `/${name}/-/${name.split('/').at(-1)}-${version}.tgz` &&
           released.has(`${name}@${version}`),
       )?.tarball;
+      // The hook installs a snapshot with `npx npm@latest`, which asks this
+      // registry for npm: its packument and tarballs come from npmjs.
+      if (path === '/npm' || path.startsWith('/npm/-/')) {
+        response.statusCode = 302;
+        response.setHeader('location', `https://registry.npmjs.org${path}`);
+        response.end();
+        return;
+      }
       if (bytes === undefined) {
         response.statusCode = 404;
         response.end('{}');

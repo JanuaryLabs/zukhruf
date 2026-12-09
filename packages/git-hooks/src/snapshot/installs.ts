@@ -169,12 +169,17 @@ async function copyLinkedFolders(
   }
 }
 
+// Runs npm@latest through npx, the npm that CI installs, never the npm on
+// PATH: npm 11 does not apply the patches of `patchedDependencies`, so the
+// install would hold the packages unpatched (ADR 0009, #7740). npx gets no
+// `--prefer-offline`, so it asks the registry whether `latest` moved. A copy
+// of `npmLatest` of lockfile-sync.ts (docs/copied-code.md).
 async function npm(
   cwd: string,
   environment: NodeJS.ProcessEnv,
   ...args: string[]
 ): Promise<void> {
-  const run = await new Command('npm', args, {
+  const run = await new Command('npx', ['--yes', 'npm@latest', ...args], {
     env: environment,
     clock: globalThis,
     cwd,
