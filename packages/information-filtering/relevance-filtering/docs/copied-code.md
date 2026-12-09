@@ -2,7 +2,7 @@
 
 The eval of this package and the eval of `@zukhruf/event-detection` (`packages/information-filtering/event-detection/eval`) both score a frozen design of a package on labelled sets, with roles, frozen label hashes and one exam. This eval keeps its own copy of that knowledge, and does not share it yet.
 
-The reason is the Rule of Three (workspace ADR 0001, rule 2). This is the second place. A third eval of a frozen design starts the extraction, and the three working copies then give the boundary of the shared code (backlog #3261). Until then, make each fix in both copies, and name both files in the commit.
+The reason is the Rule of Three (workspace ADR 0001, rule 2). This is the second place. A third eval of a frozen design starts the extraction (backlog #3261). The count says when, never the shape: the shared code is designed from the leading tools and the copies are forced onto it. Until then, make each fix in both copies, and name both files in the commit.
 
 Paths on the left are in `packages/information-filtering/event-detection/eval`. Paths on the right are in `packages/information-filtering/relevance-filtering/eval`.
 

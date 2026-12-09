@@ -2,7 +2,7 @@
 
 Two rules of the react concept check the same trap in two components of `@zukhruf/shadcn`. Each component's list has no padding of its own, and its group part carries it, so an item placed straight in the list sits off its line. `zukhruf/require-select-group` checks Select. `zukhruf/require-command-group` checks Command, and it copies the first rule's code instead of sharing it.
 
-The reason is the Rule of Three. It counts places, not packages. Code that a second place needs is copied, and it is extracted only when a third place needs it. The boundary of a shared helper then comes from three working copies, not from a guess. When a third rule needs the same bindings and walk, the shared parts move to `src/authoring` (backlog #5041). Until then, a fix in one copy is made in the other copy too, and the commit names both files. This note is the input for that step.
+The reason is the Rule of Three. It counts places, not packages. Code that a second place needs is copied, and it is extracted only when a third place needs it. The count says when, never the shape: the shared code is designed from the leading tools and the copies are forced onto it. When a third rule needs the same bindings and walk, the shared parts move to `src/authoring` (backlog #5041). Until then, a fix in one copy is made in the other copy too, and the commit names both files. This note is the input for that step.
 
 Paths are in `src/react`.
 
