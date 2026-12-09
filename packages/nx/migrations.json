@@ -109,6 +109,11 @@
       "version": "0.8.395",
       "description": "Vite 8 marks clientPort, protocol, host, port, path, timeout and server of server.hmr deprecated in favor of server.ws, and @typescript-eslint/no-deprecated fails lint on them: in each vite.config of the repo, those keys of the server.hmr that the react-app generator wrote move to a server.ws in its place, the other keys (overlay) stay under hmr, and an hmr left empty goes; an hmr whose server already has ws, that spreads another object or whose value is not an object (or condition ? object : undefined) stays and is logged with its file, and each change is logged.",
       "implementation": "./dist/migrations/update-0-8-395/move-vite-hmr-options-to-ws.js"
+    },
+    "add-merge-upstream-to-pre-push": {
+      "version": "0.8.402",
+      "description": "@zukhruf/git-hooks 0.8.401 adds the pre-push step MergeUpstream, which merges the remote branch of HEAD's branch as git pull does and stops the push once (git-hooks ADR 0008), and init's .husky/pre-push.ts runs it first: in a .husky/pre-push.ts that calls prePush([...]) of @zukhruf/git-hooks, MergeUpstream joins that import and new MergeUpstream() becomes the first step, the other steps keep their order; a hook that names MergeUpstream already stays, and one with no such call stays and is logged.",
+      "implementation": "./dist/migrations/update-0-8-402/add-merge-upstream-to-pre-push.js"
     }
   },
   "packageJsonUpdates": {
