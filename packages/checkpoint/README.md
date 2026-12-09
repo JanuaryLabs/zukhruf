@@ -163,6 +163,7 @@ if (position) await context.commit(position);
 `PostgresCheckpointStore.open` and `SqlServerCheckpointStore.open` check the two tables of the store in the schema, which the host applies first (see "Apply the tables before a store opens"; [ADR 0011](./docs/adr/0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md)). An entry of a Postgres index holds about 2700 bytes, and a key of a SQL Server index 900 bytes, so each row is keyed by the SHA-256 of the JSON text of its names. A consumer group, a stream, a partition or a map state key of any length fits. The names are kept as text in columns that no index holds, for `list` and `entries`.
 
 - `entries` of these stores gives the keys in the order of their hashes.
+- A commit writes the state changes in batches of at most 1000 rows and 4 MiB, in its one transaction, so its memory does not grow with the state ([ADR 0015](./docs/adr/0015-a-commit-writes-the-state-changes-in-batches-of-at-most-1000-rows-and-4-mib-in-its-one-transaction.md)). The SQLite store writes one row for each statement.
 - `list` and `reset` find a consumer group and a stream by their hashes, so names that differ only in case or a trailing space stay apart.
 - The tables of a Postgres store before 2026-11-29 (#6505) are keyed by the text of the names. `open` names them as stale. Apply the declaration with `rows: 'replace'`: it makes the tables of the new shape, and each partition then starts with no checkpoint.
 
@@ -479,3 +480,4 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
 - [ADR 0012](./docs/adr/0012-the-package-owns-three-error-classes-one-for-each-next-step.md): the package owns three error classes, one for each next step (superseded in part by ADR 0014).
 - [ADR 0013](./docs/adr/0013-the-package-is-in-the-base-layer.md): the package is in the base layer.
 - [ADR 0014](./docs/adr/0014-a-store-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md): a store checks its tables when it opens, and the host applies the declaration that the store exports.
+- [ADR 0015](./docs/adr/0015-a-commit-writes-the-state-changes-in-batches-of-at-most-1000-rows-and-4-mib-in-its-one-transaction.md): a commit writes the state changes in batches of at most 1000 rows and 4 MiB, in its one transaction.

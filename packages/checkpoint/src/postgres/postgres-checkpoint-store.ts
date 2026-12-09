@@ -3,6 +3,7 @@ import { hash } from 'node:crypto';
 import { FencingToken } from '@zukhruf/fencing';
 import { PostgresDeclaration } from '@zukhruf/schema-drift/postgres';
 
+import { batches } from '../batches.ts';
 import type { CheckpointStore } from '../checkpoint-store.ts';
 import type {
   CheckpointKey,
@@ -192,28 +193,28 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
           signalOf(options),
         );
       for (const [state, keys] of changes.deleted)
-        await session.query(
-          `DELETE FROM ${this.#states} WHERE id = $1 AND state_id = $2 AND key_id = ANY($3::bytea[])`,
-          [id, digest(state), [...keys].map(digest)],
-          signalOf(options),
-        );
-      for (const [state, values] of changes.set) {
-        const entries = [...values];
-        await session.query(
-          `INSERT INTO ${this.#states} (id, state_id, key_id, key, version, value)
-           SELECT $1, $2, i, k, v, j FROM unnest($3::bytea[], $4::text[], $5::integer[], $6::text[]) AS t(i, k, v, j)
-           ON CONFLICT (id, state_id, key_id) DO UPDATE SET version = excluded.version, value = excluded.value`,
-          [
-            id,
-            digest(state),
-            entries.map(([name]) => digest(name)),
-            entries.map(([name]) => JSON.stringify(name)),
-            entries.map(([, stored]) => stored.version),
-            entries.map(([, stored]) => JSON.stringify(stored.json)),
-          ],
-          signalOf(options),
-        );
-      }
+        for (const batch of batches(keys, digest, (keyHash) => keyHash.length))
+          await session.query(
+            `DELETE FROM ${this.#states} WHERE id = $1 AND state_id = $2 AND key_id = ANY($3::bytea[])`,
+            [id, digest(state), batch],
+            signalOf(options),
+          );
+      for (const [state, values] of changes.set)
+        for (const batch of batches(values, stateRow, stateRowBytes))
+          await session.query(
+            `INSERT INTO ${this.#states} (id, state_id, key_id, key, version, value)
+             SELECT $1, $2, i, k, v, j FROM unnest($3::bytea[], $4::text[], $5::integer[], $6::text[]) AS t(i, k, v, j)
+             ON CONFLICT (id, state_id, key_id) DO UPDATE SET version = excluded.version, value = excluded.value`,
+            [
+              id,
+              digest(state),
+              batch.map((written) => written.keyId),
+              batch.map((written) => written.key),
+              batch.map((written) => written.version),
+              batch.map((written) => written.value),
+            ],
+            signalOf(options),
+          );
       await session.query(
         `UPDATE ${this.#checkpoints} SET checkpoint_id = $2, version = $3, position = $4 WHERE id = $1`,
         [
@@ -292,6 +293,27 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
 
 function identifier(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
+}
+
+/** A map state value as one row of the states table. */
+type StateRow = {
+  readonly keyId: Buffer;
+  readonly key: string;
+  readonly version: number;
+  readonly value: string;
+};
+
+function stateRow([name, stored]: readonly [string, StoredValue]): StateRow {
+  return {
+    keyId: digest(name),
+    key: JSON.stringify(name),
+    version: stored.version,
+    value: JSON.stringify(stored.json),
+  };
+}
+
+function stateRowBytes(written: StateRow): number {
+  return Buffer.byteLength(written.key) + Buffer.byteLength(written.value);
 }
 
 /**

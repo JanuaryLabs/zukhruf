@@ -3,6 +3,7 @@ import { hash } from 'node:crypto';
 import { FencingToken } from '@zukhruf/fencing';
 import { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';
 
+import { batches } from '../batches.ts';
 import type { CheckpointStore } from '../checkpoint-store.ts';
 import type {
   CheckpointKey,
@@ -195,35 +196,26 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
           signal,
         );
       for (const [state, keys] of changes.deleted)
-        await session.query(
-          `DELETE FROM ${this.#states}
-           WHERE id = @id AND state_id = @stateId AND key_id IN (SELECT CONVERT(binary(32), value, 2) FROM OPENJSON(@keys))`,
-          { id, stateId: digest(state), keys: hashes([...keys]) },
-          signal,
-        );
+        for (const batch of batches(keys, hex, (keyHash) => keyHash.length))
+          await session.query(
+            `DELETE FROM ${this.#states}
+             WHERE id = @id AND state_id = @stateId AND key_id IN (SELECT CONVERT(binary(32), value, 2) FROM OPENJSON(@keys))`,
+            { id, stateId: digest(state), keys: JSON.stringify(batch) },
+            signal,
+          );
       for (const [state, values] of changes.set)
-        await session.query(
-          `MERGE ${this.#states} WITH (HOLDLOCK) AS s
-           USING (SELECT CONVERT(binary(32), key_id, 2) AS key_id, [key], version, value
-                  FROM OPENJSON(@rows) WITH (key_id char(64), [key] nvarchar(max), version int, value nvarchar(max))) AS r
-           ON s.id = @id AND s.state_id = @stateId AND s.key_id = r.key_id
-           WHEN MATCHED THEN UPDATE SET version = r.version, value = r.value
-           WHEN NOT MATCHED THEN INSERT (id, state_id, key_id, [key], version, value)
-             VALUES (@id, @stateId, r.key_id, r.[key], r.version, r.value);`,
-          {
-            id,
-            stateId: digest(state),
-            rows: JSON.stringify(
-              [...values].map(([name, entry]) => ({
-                key_id: digest(name).toHex(),
-                key: JSON.stringify(name),
-                version: entry.version,
-                value: JSON.stringify(entry.json),
-              })),
-            ),
-          },
-          signal,
-        );
+        for (const batch of batches(values, stateRow, stateRowBytes))
+          await session.query(
+            `MERGE ${this.#states} WITH (HOLDLOCK) AS s
+             USING (SELECT CONVERT(binary(32), key_id, 2) AS key_id, [key], version, value
+                    FROM OPENJSON(@rows) WITH (key_id char(64), [key] nvarchar(max), version int, value nvarchar(max))) AS r
+             ON s.id = @id AND s.state_id = @stateId AND s.key_id = r.key_id
+             WHEN MATCHED THEN UPDATE SET version = r.version, value = r.value
+             WHEN NOT MATCHED THEN INSERT (id, state_id, key_id, [key], version, value)
+               VALUES (@id, @stateId, r.key_id, r.[key], r.version, r.value);`,
+            { id, stateId: digest(state), rows: JSON.stringify(batch) },
+            signal,
+          );
       await session.query(
         `UPDATE ${this.#checkpoints} SET checkpoint_id = @checkpointId, version = @version, position = @position WHERE id = @id`,
         {
@@ -303,7 +295,32 @@ function identifier(name: string): string {
 
 /** The key hashes of `names` as a JSON array of hex text, for OPENJSON. */
 function hashes(names: readonly string[]): string {
-  return JSON.stringify(names.map((name) => digest(name).toHex()));
+  return JSON.stringify(names.map(hex));
+}
+
+function hex(name: string): string {
+  return digest(name).toHex();
+}
+
+/** A map state value as one row of OPENJSON's rows: its names are the columns. */
+type StateRow = {
+  readonly key_id: string;
+  readonly key: string;
+  readonly version: number;
+  readonly value: string;
+};
+
+function stateRow([name, stored]: readonly [string, StoredValue]): StateRow {
+  return {
+    key_id: hex(name),
+    key: JSON.stringify(name),
+    version: stored.version,
+    value: JSON.stringify(stored.json),
+  };
+}
+
+function stateRowBytes(written: StateRow): number {
+  return Buffer.byteLength(written.key) + Buffer.byteLength(written.value);
 }
 
 function sha256OfJson(value: unknown): Buffer {
