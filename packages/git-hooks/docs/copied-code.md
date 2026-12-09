@@ -4,6 +4,13 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 ## In two places
 
+**Is the upstream a rewrite of what this checkout holds.**
+
+- Places: `mergeUpstream`, `droppedCommits` and `rewrittenTwins` in `src/branch-commit.ts` (the source), and agent-plugin `hooks/upstream-notice/notice.ts` (the copy; agent-plugin `docs/copied-code.md` C15).
+- Same: no merge base is a rewrite; a commit that an earlier value of the remote-tracking ref held (its reflog), that HEAD holds and the upstream no longer does, is a rewrite, checked before the behind count; without a reflog, patch twins with equal author date, committer date and message are rewritten twins.
+- Differs: this package refuses the push and also reads the tracking ref from before its own fetch; the copy only tells a Claude Code session at its start.
+- A fix in one copy goes into the other, and the commit names both files; a third place extracts it (agent-plugin #7705).
+
 **The PATH of a hermetic test environment (test helper).**
 
 - Places: `toolFolders` and `isolatedEnvironment` in `src/testing/hooked-repository.ts`, and `toolFolders` and the `PATH` of `workspace` in `packages/nx/src/testing/workspace.ts` (the source, zukhruf 0668519a, #6131).

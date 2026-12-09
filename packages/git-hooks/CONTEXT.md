@@ -49,7 +49,7 @@ The content of one file in the staged tree. It can differ from the file in the w
 _Avoid_: Blob (git's word for any stored content), version
 
 **Working tree**:
-The files on the disk. Other sessions can edit them at the same time as the hook runs, so a step never reads them and never writes them. The hook writes one file there only for a generated file, and only when the working-tree copy still equals the old staged copy. Else it leaves the copy and names it.
+The files on the disk. Other sessions can edit them at the same time as the hook runs, so a step judges snapshots, never the working tree. The hook writes a file there only when the working-tree copy still equals the old copy (`src/old-copy.ts`): a generated file of a pre-commit step, and the files that `NewestRelease` and `MergeUpstream` commit at push time ([ADR 0007](./docs/adr/0007-a-pre-push-step-brings-the-repo-to-the-newest-release-of-a-scope.md), [ADR 0008](./docs/adr/0008-a-pre-push-step-merges-the-upstream-branch.md)); `MergeUpstream` reads each working-tree copy to make that check. Else it leaves the copy and names it.
 _Avoid_: Workspace, checkout
 
 **Generated file**:
@@ -69,7 +69,7 @@ One line that git gives to the pre-push hook: the local ref, the local sha, the 
 _Avoid_: Branch (a ref can also be a tag), change
 
 **Newest release**:
-The version of npm's `latest` dist-tag of a package, as `npm view <name> dist-tags.latest` gives it in a snapshot. `NewestRelease` moves the pins and the lockfiles of the packages of one scope to it, in a commit of its own on the branch that the push sends, and stops the push one time. It is the one step that writes the working tree outside a generated file, and only a file that is still the copy of the commit ([ADR 0007](./docs/adr/0007-a-pre-push-step-brings-the-repo-to-the-newest-release-of-a-scope.md)).
+The version of npm's `latest` dist-tag of a package, as `npm view <name> dist-tags.latest` gives it in a snapshot. `NewestRelease` moves the pins and the lockfiles of the packages of one scope to it, in a commit of its own on the branch that the push sends, and stops the push one time. With `MergeUpstream`, it is one of the two steps that write the working tree outside a generated file, and only a file that is still the copy of the commit ([ADR 0007](./docs/adr/0007-a-pre-push-step-brings-the-repo-to-the-newest-release-of-a-scope.md)).
 _Avoid_: Latest version (a range can name one), upgrade
 
 **Pushed commit**:
