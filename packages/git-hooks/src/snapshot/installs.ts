@@ -17,6 +17,7 @@ import { Presence, isErrno } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { Lockfile } from '../npm/lockfile.ts';
+import { npmLatest } from '../npm/npm-latest.ts';
 import { workspaceFolders } from './workspaces.ts';
 
 // The installs that the hook keeps of each lockfile: the ones that it used
@@ -169,16 +170,23 @@ async function copyLinkedFolders(
   }
 }
 
+// Runs npm@latest, never the npm on PATH: npm 11 does not apply the patches
+// of `patchedDependencies`, so the install would hold the packages unpatched
+// (ADR 0009, #7740).
 async function npm(
   cwd: string,
   environment: NodeJS.ProcessEnv,
   ...args: string[]
 ): Promise<void> {
-  const run = await new Command('npm', args, {
-    env: environment,
-    clock: globalThis,
-    cwd,
-  }).run();
+  const run = await new Command(
+    npmLatest.command,
+    [...npmLatest.args, ...args],
+    {
+      env: environment,
+      clock: globalThis,
+      cwd,
+    },
+  ).run();
   if (run.exitCode !== 0)
     throw new Error(`npm ${args.join(' ')} failed:\n${run.stderr.trimEnd()}`, {
       cause: new ExitError('npm', run),

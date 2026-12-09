@@ -1,5 +1,7 @@
 # The app generators move here and call the generators of Nx
 
+Superseded in part on 2026-12-10 (#7725) for the sdk-it pins and overrides of decision 8. `appPackageVersions` pins `@sdk-it/cli` and `@sdk-it/hono` 0.53.10, and `node-app` writes no `typescript: '$typescript'` overrides for them: 0.53 peers only on the optional `@typescript/native`, so no sdk-it package names `typescript` any more.
+
 Superseded in part on 2026-11-25 (#5649) for the sdk-it `allowDefaultProject` of decision 6. `node-app` writes `tsconfig.scripts.json` for `sdk-it.config.ts`, and no `allowDefaultProject` ([ADR 0022](./0022-a-tsconfig-type-checks-every-generated-ts-file-and-typed-lint-has-no-default-project.md)).
 
 Superseded in part on 2026-11-22 (#5219) for `^sdk` in decision 6. `init` writes it for every reader, and `node-app` gives the rule to the `@nx/esbuild:esbuild` default ([ADR 0019](./0019-a-task-that-reads-generated-code-runs-its-generator-first-and-hashes-its-output.md)).

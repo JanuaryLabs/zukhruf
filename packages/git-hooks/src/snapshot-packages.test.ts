@@ -360,17 +360,21 @@ test('the install has each file of the commit that npm reads: the patch file of 
   await mkdir(root);
   const repo = await repository(root, showPackages);
   const environment = isolatedEnvironment(root);
+  // npm@latest, as the hook installs: npm 11, which the PATH can hold first,
+  // does not apply the patch, and writes no `patched` entry in the lockfile.
   const npm = async (...args: string[]) => {
-    const run = await new Command('npm', [...args, '--no-audit', '--no-fund'], {
-      env: environment,
-      clock: globalThis,
-      cwd: root,
-    }).run();
+    const run = await new Command(
+      'npx',
+      ['--yes', 'npm@latest', ...args, '--no-audit', '--no-fund'],
+      { env: environment, clock: globalThis, cwd: root },
+    ).run();
     if (run.exitCode !== 0) throw new ExitError('npm', run);
   };
-  // npm patches only a dependency from a registry. The registry is a port
-  // that nothing listens on, and the tarball is in the npm cache, which npm
-  // reads by the integrity of the lockfile.
+  // npm patches only a dependency from a registry, and npm 12 refuses a
+  // tarball from another URL, so the lockfile resolves probe-dep from the
+  // default registry, from which npx also gets npm@latest. The tarball is in
+  // the npm cache, which npm reads by the integrity of the lockfile, so no
+  // install fetches it: the setup installs offline.
   const source = join(folder.path, 'probe-dep');
   await mkdir(source);
   await writeFile(
@@ -385,10 +389,7 @@ test('the install has each file of the commit that npm reads: the patch file of 
   ).run();
   if (pack.exitCode !== 0) throw new ExitError('npm pack', pack);
   const tarball = join(folder.path, 'probe-dep-1.0.0.tgz');
-  await repo.write(
-    '.npmrc',
-    `registry=http://127.0.0.1:9/\ncache=${join(folder.path, 'npm-cache')}\n`,
-  );
+  await repo.write('.npmrc', `cache=${join(folder.path, 'npm-cache')}\n`);
   await npm('cache', 'add', tarball);
   await repo.write('.gitignore', 'node_modules\n');
   await repo.write(
@@ -421,14 +422,15 @@ test('the install has each file of the commit that npm reads: the patch file of 
         '': { name: 'probe', dependencies: { 'probe-dep': '1.0.0' } },
         'node_modules/probe-dep': {
           version: '1.0.0',
-          resolved: 'http://127.0.0.1:9/probe-dep/-/probe-dep-1.0.0.tgz',
+          resolved:
+            'https://registry.npmjs.org/probe-dep/-/probe-dep-1.0.0.tgz',
           integrity: `sha512-${hash('sha512', await readFile(tarball), 'base64')}`,
         },
       },
     })}\n`,
   );
   // npm records the hash of the patch and of the extension in the lockfile.
-  await npm('install');
+  await npm('install', '--offline');
   await repo.git(
     'add',
     '.gitignore',

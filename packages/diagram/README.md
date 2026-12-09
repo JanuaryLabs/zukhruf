@@ -459,6 +459,7 @@ The package also exports the types of the props of each primitive, of the IR (`D
 - [ADR 0001](./docs/adr/0001-the-diagram-is-a-zukhruf-package.md): the diagram is a zukhruf package.
 - [ADR 0002](./docs/adr/0002-the-examples-are-a-playground-app-in-zukhruf.md): the examples are a playground app in zukhruf.
 - [ADR 0003](./docs/adr/0003-the-graph-layout-is-a-content-sized-grid.md): the graph layout is a content-sized grid.
+- [ADR 0004](./docs/adr/0004-babel-8-waits-for-the-react-compiler.md): Babel 8 waits for the React Compiler.
 
 **Copied code**
 

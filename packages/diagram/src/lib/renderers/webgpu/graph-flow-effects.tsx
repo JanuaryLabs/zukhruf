@@ -105,6 +105,13 @@ function segmentData(edges: FlowEdge[]) {
   return new Float32Array(values);
 }
 
+// Import only for opted-in diagrams; the browser entry never loads Dawn. The
+// imports sit outside the component: the React Compiler cannot compile an
+// import() expression.
+function importGpu() {
+  return Promise.all([import('vgpu'), import('@vgpu/wgsl/prepare')]);
+}
+
 function GraphFlowEffectsCanvas({
   edges,
   viewBox,
@@ -181,7 +188,9 @@ function GraphFlowEffectsCanvas({
     observer.observe(canvas);
     const sizeObserver = new ResizeObserver(() => {
       try {
-        resize?.();
+        // An if statement, not resize?.(): the React Compiler cannot compile
+        // an optional call inside a try block.
+        if (resize) resize();
         paint();
       } catch (error) {
         fail(error);
@@ -199,9 +208,8 @@ function GraphFlowEffectsCanvas({
         canvas.dataset.diagramEffectsStatus = 'empty';
         return;
       }
-      // Import only for opted-in diagrams; the browser entry never loads Dawn.
       const [{ init, surface, storage, draw, frame }, { prepareShader }] =
-        await Promise.all([import('vgpu'), import('@vgpu/wgsl/prepare')]);
+        await importGpu();
       if (controller.signal.aborted) return;
       gpu = await init({ powerPreference: 'low-power', label: 'diagram-flow' });
       if (controller.signal.aborted) {

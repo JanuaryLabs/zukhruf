@@ -180,13 +180,6 @@ export default async function nodeAppGenerator(
       '@parcel/watcher': false,
       ...fseventsScript,
     },
-    // sdk-it peers on typescript ^6.0.3, and the TypeScript 6 API alias of
-    // the root is 6.0.2, the last @typescript/typescript6. Each edge takes
-    // the root typescript.
-    overrides: {
-      '@sdk-it/cli': { typescript: '$typescript' },
-      '@sdk-it/hono': { typescript: '$typescript' },
-    },
   });
 
   await formatFiles(tree);

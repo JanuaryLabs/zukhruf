@@ -181,10 +181,13 @@ function EditablePreview({
   ...label
 }: Label & { className?: string; children?: ReactNode }): ReactNode {
   const { state, actions, meta } = useEditableContext('Preview');
+  // ref={meta.previewRef} would make the React Compiler take meta for a ref
+  // and refuse each read of meta below as a ref read during render.
+  const { previewRef } = meta;
   if (state.editing) return null;
   return (
     <button
-      ref={meta.previewRef}
+      ref={previewRef}
       type="button"
       {...label}
       dir="auto"
