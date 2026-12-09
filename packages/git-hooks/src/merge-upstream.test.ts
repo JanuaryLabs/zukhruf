@@ -494,12 +494,27 @@ test('a commit that reached the remote outside its remote-tracking ref and came 
   const first = await repo.head();
   await repo.write('b.txt', 'b\n');
   const second = await repo.commit('second');
-  // A push to the URL moves no remote-tracking ref, so its reflog never
-  // names `second`.
+  // A push to the URL moves no remote-tracking ref in git 2.54, but git 2.56
+  // moves the one of the remote whose URL it is, and its reflog names
+  // `second`. Put the ref back and expire its reflog, so the step has no
+  // reflog that names `second` in either version: the case of an expired
+  // reflog that the twin rule covers.
   await repo.git('push', '--quiet', repo.remote, 'main');
+  await repo.git('update-ref', 'refs/remotes/origin/main', first);
+  await repo.git(
+    'reflog',
+    'expire',
+    '--expire=now',
+    '--expire-unreachable=now',
+    'refs/remotes/origin/main',
+  );
   assert.equal(
-    (await repo.git('reflog', 'show', '--format=%H', 'origin/main')).trim(),
+    (await repo.git('rev-parse', 'refs/remotes/origin/main')).trim(),
     first,
+  );
+  assert.doesNotMatch(
+    await repo.git('reflog', 'show', '--format=%H', 'origin/main'),
+    new RegExp(second),
   );
   await repo.gitIn(repo.peer, 'fetch', '--quiet', 'origin');
   const [authored = '', committed = ''] = (
