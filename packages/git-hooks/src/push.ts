@@ -6,7 +6,9 @@ import { Command, ExitError } from '@zukhruf/process';
 import {
   type Branch,
   type BranchCommit,
+  type UpstreamMerge,
   commitToBranch,
+  mergeUpstream,
 } from './branch-commit.ts';
 import { type Git, gitIn } from './git.ts';
 import { type RefUpdate, readRefUpdates } from './ref-update.ts';
@@ -147,6 +149,41 @@ export class Push {
       snapshots: this.#snapshots,
       branch,
       ...options,
+    });
+  }
+
+  // Whether git sends `update` only because the push is forced: the remote
+  // commit is in the repo and is not an ancestor of the local commit. git
+  // leaves such a line out of a push that is not forced
+  // (`pre_push_hook_feed_stdin` in transport.c), so it is the owner's own
+  // rewrite. A remote commit that the repo lacks has another base
+  // (`readRefUpdates`), and git refuses that push as `fetch first`.
+  async forced(update: RefUpdate): Promise<boolean> {
+    if (update.kind !== 'update' || update.base !== update.remoteSha)
+      return false;
+    try {
+      await this.#git(
+        'merge-base',
+        '--is-ancestor',
+        update.remoteSha,
+        update.localSha,
+      );
+      return false;
+    } catch (error) {
+      if (error instanceof ExitError && error.end.exitCode === 1) return true;
+      throw error;
+    }
+  }
+
+  // Fetches the branch of the same name as `branch` on the remote of the
+  // push, and merges it into `branch` as git pull does, without the index or
+  // the working tree. See `mergeUpstream`.
+  mergeUpstream(branch: Branch): Promise<UpstreamMerge> {
+    return mergeUpstream({
+      root: this.#root,
+      environment: this.#environment,
+      branch,
+      remote: this.remote.name,
     });
   }
 

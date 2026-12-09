@@ -4,13 +4,6 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 ## In two places
 
-**Write a working-tree copy only when it is still the old copy.**
-
-- Places: `generate` in `src/commit.ts`, and `commitToBranch` in `src/branch-commit.ts`.
-- Same: the hook updates the index entry and the working-tree file of each path it wrote only when they still hold the old object, because another session may be editing the file; a path it leaves alone becomes a notice.
-- Differs: `generate` stages over the staged tree; `commitToBranch` writes after its commit moved the branch.
-- A third place extracts it (#7027).
-
 **The PATH of a hermetic test environment (test helper).**
 
 - Places: `toolFolders` and `isolatedEnvironment` in `src/testing/hooked-repository.ts`, and `toolFolders` and the `PATH` of `workspace` in `packages/nx/src/testing/workspace.ts` (the source, zukhruf 0668519a, #6131).

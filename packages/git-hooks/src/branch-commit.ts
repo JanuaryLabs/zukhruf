@@ -1,11 +1,19 @@
-import { lstat, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { open, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 
-import { TemporaryFiles, isErrno } from '@zukhruf/fs';
-import { ExitError } from '@zukhruf/process';
+import { delay } from '@zukhruf/async';
+import { TemporaryFiles, createExclusive, isErrno } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 
-import { place, store, written } from './clone-changes.ts';
+import { store, written } from './clone-changes.ts';
 import { type Git, gitIn } from './git.ts';
+import {
+  type Entry,
+  type Placement,
+  WorkingCopies,
+  indexEntries,
+  treeEntries,
+} from './old-copy.ts';
 import { PrivateSnapshot } from './snapshot/snapshot.ts';
 import type { Snapshots } from './snapshot/snapshots.ts';
 
@@ -26,6 +34,8 @@ export type BranchCommit =
   // The branch no longer named the commit when the new commit was to go on
   // it: another session committed while the work ran.
   | { readonly kind: 'moved'; readonly reason: string }
+  // Another git command held index.lock, so nothing is committed.
+  | { readonly kind: 'busy' }
   | {
       readonly kind: 'committed';
       readonly sha: string;
@@ -54,13 +64,14 @@ export interface BranchCommitOptions {
 // Runs `work` in a private snapshot of the commit of `branch`, and commits
 // each path that it wrote there (new, modified and deleted files) on top of
 // that commit, as a commit of its own, without the index or the working tree.
-// The branch moves to the new commit only when it still names the old one
-// (`git update-ref` compares and swaps). Then the index and the working-tree
-// copy of each path get the new content, each only when it is still the old
-// copy, as `generate` writes a generated file: other sessions can edit them
-// while the hook runs. Each path must equal the commit in the index and the
-// working tree: `paths` before the work, and each other path that the work
-// wrote after it.
+// Under the lock of the index, the index entry of each path gets the new
+// content when it is still the old object, and the branch moves to the new
+// commit only when it still names the old one (`git update-ref` compares and
+// swaps). Then the working-tree copy of each path gets the new content when
+// it is still the old copy (`WorkingCopies`): other sessions can edit it
+// while the hook runs. See `advance`.
+// Each path must equal the commit in the index and the working tree: `paths`
+// before the work, and each other path that the work wrote after it.
 export async function commitToBranch({
   root,
   environment,
@@ -71,9 +82,10 @@ export async function commitToBranch({
   work,
 }: BranchCommitOptions): Promise<BranchCommit> {
   const git = gitIn(root, environment);
-  const uncommitted = await changedFrom(git, root, branch.sha, paths);
-  if (uncommitted.length > 0)
-    return { kind: 'uncommitted', paths: uncommitted };
+  const old = await treeEntries(git, branch.sha);
+  const before = await changedFrom(git, root, environment, old, paths);
+  if (before.uncommitted.length > 0)
+    return { kind: 'uncommitted', paths: before.uncommitted };
   await using clone = await snapshots.openPrivate(
     branch.sha,
     branch.sha.slice(0, 7),
@@ -85,35 +97,39 @@ export async function commitToBranch({
     await written(gitIn(clone.folder, clone.environment), clone.folder)
   ).filter(({ path }) => !path.split('/').includes('node_modules'));
   if (entries.length === 0) return { kind: 'unchanged' };
-  const writtenPaths = entries.map(({ path }) => path);
-  const found = await changedFrom(
+  // Each copy is read again after the work, as late as can be before the
+  // branch moves: a path of `paths` that changed while the work ran is left
+  // with a notice, and any other path stops the commit.
+  const after = await changedFrom(
     git,
     root,
-    branch.sha,
-    writtenPaths.filter((path) => !paths.includes(path)),
+    environment,
+    old,
+    entries.map(({ path }) => path),
   );
+  const found = after.uncommitted.filter((path) => !paths.includes(path));
   if (found.length > 0) return { kind: 'uncommitted', paths: found };
-  const old = await objects(git, branch.sha, writtenPaths);
   const changed: Changed[] = [];
+  const placements: Placement[] = [];
   for (const entry of entries) {
     const before = old.get(entry.path)?.object;
     if (entry.change === 'deleted') {
       changed.push({
         path: entry.path,
-        source: undefined,
         before,
         line: `0 ${'0'.repeat(branch.sha.length)}\t${entry.path}`,
       });
+      placements.push({ path: entry.path, source: undefined });
       continue;
     }
     const source = join(clone.folder, entry.path);
     const { mode, object } = await store(root, environment, entry.path, source);
     changed.push({
       path: entry.path,
-      source,
       before,
       line: `${mode} ${object}\t${entry.path}`,
     });
+    placements.push({ path: entry.path, source });
   }
   const commit = await commitOf(
     git,
@@ -123,6 +139,469 @@ export async function commitToBranch({
     changed.map(({ line }) => line),
     message,
   );
+  const advanced = await advance(git, root, environment, {
+    branch,
+    commit,
+    message,
+    changed,
+    copies: after.copies,
+    placements,
+  });
+  if (advanced.kind === 'moved' || advanced.kind === 'busy') return advanced;
+  return {
+    kind: 'committed',
+    sha: commit,
+    paths: changed.map(({ path }) => path),
+    placed: advanced.placed,
+    notices: advanced.notices,
+  };
+}
+
+// The commit that `mergeUpstream` put on the branch.
+interface Advanced {
+  readonly sha: string;
+  // The commits of the remote branch that the branch lacked.
+  readonly count: number;
+  // The paths that the commit changed from the old commit of the branch.
+  readonly paths: readonly string[];
+  // The paths whose working-tree copy got the new content.
+  readonly placed: readonly string[];
+  // Each copy in the index or the working tree that another session changed
+  // while the merge ran, so it kept that copy.
+  readonly notices: readonly string[];
+}
+
+// What `mergeUpstream` did. Only `merged` and `fastForwarded` wrote to the
+// repo.
+export type UpstreamMerge =
+  // git fetch failed: no network, no access, or no such remote branch.
+  | { readonly kind: 'fetchFailed'; readonly reason: string }
+  // The branch has each commit of the remote branch.
+  | { readonly kind: 'current' }
+  // The merge conflicts in `paths`, so nothing is written.
+  | {
+      readonly kind: 'conflict';
+      readonly paths: readonly string[];
+      readonly count: number;
+    }
+  // A path that the merge changes differs from the commit of the branch in
+  // the index or in the working tree: another session is changing it.
+  | { readonly kind: 'uncommitted'; readonly paths: readonly string[] }
+  // The branch no longer named its commit when the merge was to go on it.
+  | { readonly kind: 'moved'; readonly reason: string }
+  // Another git command held the lock of the index, so the branch did not
+  // move and nothing is written.
+  | { readonly kind: 'busy' }
+  // The branch and the remote branch share no history: the remote history
+  // was rewritten. Nothing is written.
+  | { readonly kind: 'unrelated' }
+  // The remote history was rewritten, and the branch holds `count` commits
+  // of the old history: the remote branch dropped them, or holds rewritten
+  // twins of them. Nothing is written.
+  | { readonly kind: 'rewritten'; readonly count: number }
+  // A merge commit with the commit of the branch and the remote branch as
+  // its parents.
+  | ({ readonly kind: 'merged' } & Advanced)
+  // The commit of the branch was an ancestor of the remote branch, so the
+  // branch moved to the remote branch, as git pull fast-forwards.
+  | ({ readonly kind: 'fastForwarded' } & Advanced);
+
+export interface UpstreamMergeOptions {
+  // The repo at `root`, with the hook environment.
+  readonly root: string;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly branch: Branch;
+  // The name of the remote of the push, the first argument of the hook.
+  readonly remote: string;
+}
+
+// Fetches the branch of the same name on `remote` into its remote-tracking
+// ref, and merges it into `branch`, as `git pull --no-rebase` does, without
+// the index or the working tree: `git merge-tree` writes the merged tree, and
+// `git commit-tree` the merge commit, with the message of git pull. When the
+// branch is an ancestor of the remote branch, the branch fast-forwards to it.
+// It never brings back a history that the remote dropped: a remote branch
+// that shares no history with the branch, a remote branch that no longer
+// holds a commit that the remote-tracking ref named and the branch holds,
+// or one whose commits include rewritten twins of commits of the branch.
+// Each path that the merge changes must equal the commit of the branch in the
+// index and the working tree. Then the same tail as `commitToBranch`
+// (`advance`): under the lock of the index, the index entries and the branch
+// move together, the branch by compare and swap, and then the working-tree
+// copy of each path gets the new content when it is still the old copy.
+export async function mergeUpstream({
+  root,
+  environment,
+  branch,
+  remote,
+}: UpstreamMergeOptions): Promise<UpstreamMerge> {
+  const git = gitIn(root, environment);
+  const answer = (...args: string[]) => yesOrNo(root, environment, args);
+  const name = branch.ref.replace(/^refs\/heads\//, '');
+  const tracking = `refs/remotes/${remote}/${name}`;
+  // Exit code 1: no such ref yet, as before the first fetch.
+  const previous = await answer('rev-parse', '--verify', '--quiet', tracking);
+  try {
+    await git(
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      remote,
+      `+${branch.ref}:${tracking}`,
+    );
+  } catch (error) {
+    if (error instanceof ExitError)
+      return { kind: 'fetchFailed', reason: error.stderr.trim() };
+    throw error;
+  }
+  const upstream = (
+    await git('rev-parse', '--verify', `${tracking}^{commit}`)
+  ).trim();
+  // Exit code 1: the two commits share no history. The remote history was
+  // rewritten, and a merge would bring the old history back to it.
+  const base = await answer('merge-base', branch.sha, upstream);
+  if (!base.yes) return { kind: 'unrelated' };
+  const dropped = await droppedCommits(
+    root,
+    environment,
+    tracking,
+    branch.sha,
+    upstream,
+    previous.yes ? [previous.stdout.trim()] : [],
+  );
+  if (dropped > 0) return { kind: 'rewritten', count: dropped };
+  const common = base.stdout.trim();
+  if (common === upstream) return { kind: 'current' };
+  const count = Number(
+    (await git('rev-list', '--count', `${branch.sha}..${upstream}`)).trim(),
+  );
+  const forward = common === branch.sha;
+  let tree: string;
+  if (forward)
+    tree = (await git('rev-parse', '--verify', `${upstream}^{tree}`)).trim();
+  else {
+    const twins = await rewrittenTwins(root, environment, branch.sha, upstream);
+    if (twins > 0) return { kind: 'rewritten', count: twins };
+    // `<tree> NUL <conflicted path> NUL …`; the first line ends with a
+    // newline in some versions of git.
+    const merged = await answer(
+      'merge-tree',
+      '--write-tree',
+      '--name-only',
+      '--no-messages',
+      '-z',
+      branch.sha,
+      upstream,
+    );
+    const [first = '', ...conflicted] = merged.stdout
+      .split(/\0|\n/)
+      .filter((field) => field !== '');
+    if (!merged.yes)
+      return { kind: 'conflict', paths: [...new Set(conflicted)], count };
+    tree = first;
+  }
+  const paths = (
+    await git(
+      'diff-tree',
+      '-r',
+      '-z',
+      '--name-only',
+      '--no-renames',
+      branch.sha,
+      tree,
+    )
+  )
+    .split('\0')
+    .filter((path) => path !== '');
+  const old = await treeEntries(git, branch.sha);
+  const next = await treeEntries(git, tree);
+  // A gitlink (mode 160000) names a commit of a submodule. As git pull does
+  // without --recurse-submodules, the index gets it and the working tree of
+  // the submodule stays, so its copy is neither read nor placed.
+  const gitlinks = new Set(
+    paths.filter(
+      (path) =>
+        old.get(path)?.mode === '160000' || next.get(path)?.mode === '160000',
+    ),
+  );
+  const checked = await changedFrom(
+    git,
+    root,
+    environment,
+    old,
+    paths,
+    gitlinks,
+  );
+  if (checked.uncommitted.length > 0)
+    return { kind: 'uncommitted', paths: checked.uncommitted };
+  const message = `Merge branch '${name}' of ${mergeSource(
+    (await git('remote', 'get-url', remote)).trim(),
+  )}`;
+  // The new files, written by git as a checkout writes them, with their
+  // modes, links and filters, into a folder of their own.
+  await using folder = await new TemporaryFiles().directory('git-hooks-merge-');
+  const index = { ...environment, GIT_INDEX_FILE: join(folder.path, 'index') };
+  await gitIn(root, index)('read-tree', tree);
+  const files = join(folder.path, 'files');
+  const placements: Placement[] = paths
+    .filter((path) => !gitlinks.has(path))
+    .map((path) => ({
+      path,
+      source: next.has(path) ? join(files, path) : undefined,
+    }));
+  const kept = placements.flatMap(({ path, source }) =>
+    source === undefined ? [] : [path],
+  );
+  if (kept.length > 0)
+    await gitIn(root, index, `${kept.join('\0')}\0`)(
+      'checkout-index',
+      '-z',
+      '--stdin',
+      `--prefix=${files}/`,
+    );
+  const changed: Changed[] = paths.map((path) => {
+    const entry = next.get(path);
+    return {
+      path,
+      before: old.get(path)?.object,
+      line:
+        entry === undefined
+          ? `0 ${'0'.repeat(branch.sha.length)}\t${path}`
+          : `${entry.mode} ${entry.object}\t${path}`,
+    };
+  });
+  const commit = forward
+    ? upstream
+    : (
+        await git(
+          'commit-tree',
+          tree,
+          '-p',
+          branch.sha,
+          '-p',
+          upstream,
+          '-m',
+          message,
+        )
+      ).trim();
+  const advanced = await advance(git, root, environment, {
+    branch,
+    commit,
+    message: forward ? `fast-forward to ${remote}/${name}` : message,
+    changed,
+    copies: checked.copies,
+    placements,
+  });
+  if (advanced.kind !== 'advanced') return advanced;
+  return {
+    kind: forward ? 'fastForwarded' : 'merged',
+    sha: commit,
+    count,
+    paths,
+    placed: advanced.placed,
+    notices: advanced.notices,
+  };
+}
+
+// The number of commits of `head` that the remote dropped. Each value that
+// the remote-tracking ref had before (its reflog, which git fetch and git
+// push write, and its value before this fetch) that `head` holds and the
+// remote branch no longer does marks a rewrite, and the commits that `head`
+// holds under those values, and the remote branch lacks, are the old history.
+// One `git rev-list` answers "an ancestor of `head`, and not of the remote
+// branch" for every value at once.
+async function droppedCommits(
+  root: string,
+  environment: NodeJS.ProcessEnv,
+  tracking: string,
+  head: string,
+  upstream: string,
+  earlier: readonly string[],
+): Promise<number> {
+  const git = gitIn(root, environment);
+  const values = new Set([
+    ...earlier,
+    ...lines(await git('reflog', 'show', '--format=%H', tracking, '--')),
+  ]);
+  const local = new Set(lines(await git('rev-list', head, '--not', upstream)));
+  const dropped = [...values.intersection(local)];
+  if (dropped.length === 0) return 0;
+  return Number(
+    (
+      await gitIn(root, environment, `${dropped.join('\n')}\n^${upstream}\n`)(
+        'rev-list',
+        '--count',
+        '--stdin',
+      )
+    ).trim(),
+  );
+}
+
+// The number of commits of `head` that the remote branch lacks and that are
+// rewritten twins of a commit of the remote branch that `head` lacks: the
+// same patch (`git patch-id --stable`), the same author date, the same
+// committer date and the same message, as a rewrite of the author address
+// (filter-repo, filter-branch) keeps them. Two checkouts that make the same
+// change by themselves give two author dates, and two cherry-picks of one
+// commit give two committer dates, so their commits are not twins.
+// `droppedCommits` finds a rewrite first; this finds a rewrite that keeps each
+// patch and that the reflog never saw, as when the old commits reached the
+// remote by another remote, or the reflog expired.
+async function rewrittenTwins(
+  root: string,
+  environment: NodeJS.ProcessEnv,
+  head: string,
+  upstream: string,
+): Promise<number> {
+  const git = gitIn(root, environment);
+  const local = new Set(lines(await git('rev-list', head, '--not', upstream)));
+  // `--cherry-mark` marks a patch-equivalent commit `=` on both sides.
+  const equivalent = lines(
+    await git(
+      'rev-list',
+      '--left-right',
+      '--cherry-mark',
+      `${head}...${upstream}`,
+    ),
+  )
+    .filter((line) => line.startsWith('='))
+    .map((line) => line.slice(1));
+  if (equivalent.length === 0) return 0;
+  const log = (...args: string[]) =>
+    gitIn(root, environment, `${equivalent.join('\n')}\n`)(
+      'log',
+      '--no-walk=unsorted',
+      '--stdin',
+      ...args,
+    );
+  // `<patch id> SP <commit>`
+  const patchIds = new Map(
+    lines(
+      await gitIn(
+        root,
+        environment,
+        await log('-p', '--format=commit %H'),
+      )('patch-id', '--stable'),
+    ).map((line) => {
+      const [id = '', sha = ''] = line.split(' ');
+      return [sha, id];
+    }),
+  );
+  // `<commit> LF <author date> LF <committer date> LF <message>`, one record
+  // per commit.
+  const keys = new Map<string, string>();
+  for (const record of (
+    await log('-z', '--date=raw', '--format=%H%n%ad%n%cd%n%B')
+  ).split('\0')) {
+    if (record === '') continue;
+    const [sha = '', authored = '', committed = '', ...message] =
+      record.split('\n');
+    keys.set(
+      sha,
+      [patchIds.get(sha) ?? sha, authored, committed, ...message].join('\n'),
+    );
+  }
+  const remote = new Set(
+    equivalent.filter((sha) => !local.has(sha)).map((sha) => keys.get(sha)),
+  );
+  return equivalent.filter((sha) => local.has(sha) && remote.has(keys.get(sha)))
+    .length;
+}
+
+// The lines of the output of a git command, without empty ones.
+function lines(output: string): string[] {
+  return output.split('\n').filter((line) => line !== '');
+}
+
+// Runs a git command whose exit code 1 answers no, such as `git merge-base
+// --is-ancestor`. Any other end than 0 or 1 throws an ExitError.
+async function yesOrNo(
+  root: string,
+  environment: NodeJS.ProcessEnv,
+  args: readonly string[],
+): Promise<{ readonly yes: boolean; readonly stdout: string }> {
+  const run = await new Command('git', args, {
+    env: environment,
+    clock: globalThis,
+    cwd: root,
+  }).run();
+  if (run.exitCode !== 0 && run.exitCode !== 1) throw new ExitError('git', run);
+  return { yes: run.exitCode === 0, stdout: run.stdout };
+}
+
+// The URL as git pull names it in a merge message: without the user info,
+// the trailing slashes and `.git` (store_updated_refs in builtin/fetch.c).
+// The user info goes as transport_anonymize_url in transport.c drops it: a
+// local path keeps its `@`; a URL with a scheme drops what comes before the
+// first `@` when no slash after the scheme comes before it; an scp-like
+// `user@host:path` drops `user@`.
+function mergeSource(url: string): string {
+  const colon = url.indexOf(':');
+  const slash = url.indexOf('/');
+  const at = url.indexOf('@');
+  const local = colon === -1 || (slash !== -1 && slash < colon);
+  let anonymous = url;
+  if (!local && at !== -1) {
+    const after = url.slice(at + 1);
+    const scheme = url.indexOf('://');
+    if (scheme === -1) {
+      if (after.includes(':')) anonymous = after;
+    } else if (/^[a-z0-9+.-]*$/i.test(url.slice(0, scheme))) {
+      const pathSlash = url.indexOf('/', scheme + 3);
+      if (pathSlash === -1 || pathSlash > at)
+        anonymous = url.slice(0, scheme + 3) + after;
+    }
+  }
+  const bare = anonymous.replace(/\/+$/, '');
+  return bare.length > 5 && bare.endsWith('.git') ? bare.slice(0, -4) : bare;
+}
+
+// What `advance` did. Only `advanced` wrote to the repo.
+type Advance =
+  | { readonly kind: 'moved'; readonly reason: string }
+  // Another git command held the lock of the index the whole time.
+  | { readonly kind: 'busy' }
+  | {
+      readonly kind: 'advanced';
+      readonly placed: readonly string[];
+      readonly notices: readonly string[];
+    };
+
+// Settles the index before the branch moves, under the lock protocol of git:
+// it takes the lock of the index, gives the copy of the index in the lock the
+// new entry of each changed path whose entry is still the old object, and
+// moves `branch` to `commit` only when it still names its old commit (`git
+// update-ref` compares and swaps). Then the lock goes over the index, so the
+// branch and the index move together, and no other git command can stage a
+// path between the compare and the write. When the branch moved, the lock is
+// deleted and nothing is written; when another command holds the lock, the
+// branch does not move. Last, the working-tree copy of each placement gets its
+// new content when it is still the old copy: other sessions can edit it while
+// the hook runs. `copies` were read before the branch moved, so nothing hashes
+// a file after it.
+async function advance(
+  git: Git,
+  root: string,
+  environment: NodeJS.ProcessEnv,
+  {
+    branch,
+    commit,
+    message,
+    changed,
+    copies,
+    placements,
+  }: {
+    readonly branch: Branch;
+    readonly commit: string;
+    readonly message: string;
+    readonly changed: readonly Changed[];
+    readonly copies: WorkingCopies;
+    readonly placements: readonly Placement[];
+  },
+): Promise<Advance> {
+  await using lock = await IndexLock.take(root, environment);
+  if (lock === undefined) return { kind: 'busy' };
+  const staged = await stage(root, lock.environment, changed);
   try {
     await git(
       'update-ref',
@@ -137,154 +616,158 @@ export async function commitToBranch({
       return { kind: 'moved', reason: error.stderr.trim() };
     throw error;
   }
-  const notices = await stage(git, root, environment, changed);
-  const placed: string[] = [];
-  for (const { path, source, before } of changed) {
-    if ((await workingObject(git, root, path)) !== before) {
-      notices.push(
-        `left the working-tree copy of ${path}: it has edits that are not committed`,
-      );
-      continue;
-    }
-    if (source === undefined) await rm(join(root, path), { force: true });
-    else await place(source, join(root, path));
-    placed.push(path);
-  }
+  await lock.commit();
+  const { placed, left } = await copies.place(placements);
   return {
-    kind: 'committed',
-    sha: commit,
-    paths: changed.map(({ path }) => path),
+    kind: 'advanced',
     placed,
-    notices,
+    notices: [
+      ...staged,
+      ...left.map(
+        (path) =>
+          `left the working-tree copy of ${path}: it has edits that are not committed`,
+      ),
+    ],
   };
 }
 
-// A path that the work changed: its file in the snapshot, or undefined when
-// the work deleted it; its old object, or undefined when the work added it;
-// and its new entry for `git update-index --index-info`.
+// A path that the commit changed: its old object, or undefined when the
+// commit added it, and its new entry for `git update-index --index-info`.
 interface Changed {
   readonly path: string;
-  readonly source: string | undefined;
   readonly before: string | undefined;
   readonly line: string;
 }
 
-// Gives the index the new entry of each path whose index entry is still the
-// old object, and names the others.
+// The lock of the index, taken as git takes it: `index.lock` beside the index
+// (`git rev-parse --git-path index`), created only when no other git command
+// holds it, with a copy of the index in it. Git commands write into the copy
+// through GIT_INDEX_FILE, and `commit` renames it over the index, as git
+// commits a lock. A lock that is not committed is deleted when it is disposed.
+class IndexLock implements AsyncDisposable {
+  // The path of the lock, in GIT_INDEX_FILE.
+  readonly environment: NodeJS.ProcessEnv;
+  readonly #index: string;
+  readonly #path: string;
+  // Deletes the lock; `commit` takes the deletion off, since then another
+  // command can hold a lock at the path.
+  readonly #release = new AsyncDisposableStack();
+
+  private constructor(index: string, environment: NodeJS.ProcessEnv) {
+    this.#index = index;
+    this.#path = `${index}.lock`;
+    this.environment = { ...environment, GIT_INDEX_FILE: this.#path };
+    this.#release.defer(() => rm(this.#path, { force: true }));
+  }
+
+  // Another git command holds the lock for the time of its command, as the
+  // `git status` of an editor does, so the lock is tried 20 times, 50 ms
+  // apart. Undefined when it is still held.
+  static async take(
+    root: string,
+    environment: NodeJS.ProcessEnv,
+  ): Promise<IndexLock | undefined> {
+    const index = resolve(
+      root,
+      (
+        await gitIn(root, environment)('rev-parse', '--git-path', 'index')
+      ).trim(),
+    );
+    const lock = new IndexLock(index, environment);
+    for (
+      let attempt = 1;
+      !(await createExclusive(lock.#path, '', { clock: globalThis }));
+      attempt++
+    ) {
+      if (attempt === 20) return undefined;
+      await delay(50, { clock: globalThis, signal: undefined });
+    }
+    await using taken = new AsyncDisposableStack();
+    taken.use(lock);
+    await lock.#copy(root);
+    taken.move();
+    return lock;
+  }
+
+  async #copy(root: string): Promise<void> {
+    await using index = await open(this.#index, 'r').catch((error: unknown) => {
+      if (isErrno(error, 'ENOENT')) return undefined;
+      throw error;
+    });
+    // git reads a missing index as empty, but an empty file as a broken one.
+    if (index === undefined) {
+      await gitIn(root, this.environment)('read-tree', '--empty');
+      return;
+    }
+    const stats = await index.stat();
+    await writeFile(this.#path, await index.readFile());
+    // git judges an entry as racily clean by the time of the index file that
+    // it read, so the copy keeps the time of the index.
+    await utimes(this.#path, stats.atime, stats.mtime);
+  }
+
+  async commit(): Promise<void> {
+    await rename(this.#path, this.#index);
+    this.#release.move();
+  }
+
+  [Symbol.asyncDispose](): Promise<void> {
+    return this.#release.disposeAsync();
+  }
+}
+
+// Gives the index in GIT_INDEX_FILE of `environment` the new entry of each
+// path whose index entry is still the old object, and names the others.
 async function stage(
-  git: Git,
   root: string,
   environment: NodeJS.ProcessEnv,
   changed: readonly Changed[],
-): Promise<string[]> {
-  const indexed = await indexObjects(
-    git,
-    changed.map(({ path }) => path),
-  );
+): Promise<readonly string[]> {
+  const indexed = await indexEntries(gitIn(root, environment));
   const notices: string[] = [];
-  const lines: string[] = [];
-  for (const { path, before, line } of changed)
-    if (indexed.get(path) === before) lines.push(line);
+  const kept: Changed[] = [];
+  for (const entry of changed)
+    if (indexed.get(entry.path)?.object === entry.before) kept.push(entry);
     else
       notices.push(
-        `left the index entry of ${path}: another session staged a change to it`,
+        `left the index entry of ${entry.path}: another session staged a change to it`,
       );
-  if (lines.length === 0) return notices;
-  try {
+  if (kept.length > 0)
     await gitIn(
       root,
       environment,
-      `${lines.join('\n')}\n`,
+      `${kept.map(({ line }) => line).join('\n')}\n`,
     )('update-index', '--index-info');
-  } catch (error) {
-    if (!(error instanceof ExitError) || !/index\.lock/.test(error.message))
-      throw error;
-    notices.push(
-      `another git process held the lock of the index, so the index keeps the old copies; run git restore --staged ${changed.map(({ path }) => path).join(' ')}`,
-    );
-  }
   return notices;
 }
 
-// The paths that differ from `sha` in the index or in the working tree. A
-// path that `sha` does not have differs when a file is there.
+// Reads the index entry and the working-tree copy of each path, and names
+// the paths that differ from `old`, the tree of a commit. A path that `old`
+// does not have differs when a file is there. The working-tree copy of a
+// gitlink is not read.
 async function changedFrom(
   git: Git,
   root: string,
-  sha: string,
+  environment: NodeJS.ProcessEnv,
+  old: ReadonlyMap<string, Entry>,
   paths: readonly string[],
-): Promise<string[]> {
-  if (paths.length === 0) return [];
-  const names = (output: string) =>
-    output.split('\0').filter((path) => path !== '');
-  const changed = new Set([
-    ...names(await git('diff', '--name-only', '-z', sha, '--', ...paths)),
-    ...names(
-      await git('diff', '--cached', '--name-only', '-z', sha, '--', ...paths),
+  gitlinks: ReadonlySet<string> = new Set(),
+): Promise<{ readonly uncommitted: string[]; readonly copies: WorkingCopies }> {
+  const indexed = await indexEntries(git);
+  const copies = await WorkingCopies.read(
+    root,
+    environment,
+    paths.filter((path) => !gitlinks.has(path)),
+    old,
+  );
+  return {
+    uncommitted: paths.filter(
+      (path) =>
+        indexed.get(path)?.object !== old.get(path)?.object ||
+        (!gitlinks.has(path) && !copies.isOld(path)),
     ),
-  ]);
-  const committed = await objects(git, sha, paths);
-  for (const path of paths)
-    if (
-      !committed.has(path) &&
-      (await workingObject(git, root, path)) !== undefined
-    )
-      changed.add(path);
-  return paths.filter((path) => changed.has(path));
-}
-
-// The mode and the object of each path in the tree of `sha`.
-async function objects(
-  git: Git,
-  sha: string,
-  paths: readonly string[],
-): Promise<Map<string, { mode: string; object: string }>> {
-  const listed = new Map<string, { mode: string; object: string }>();
-  for (const record of (
-    await git('ls-tree', '-z', '--full-tree', sha, '--', ...paths)
-  ).split('\0')) {
-    if (record === '') continue;
-    // `<mode> SP <type> SP <object> TAB <path>`
-    const tab = record.indexOf('\t');
-    const [mode = '', , object = ''] = record.slice(0, tab).split(' ');
-    listed.set(record.slice(tab + 1), { mode, object });
-  }
-  return listed;
-}
-
-// The object of each path in the index, at stage 0.
-async function indexObjects(
-  git: Git,
-  paths: readonly string[],
-): Promise<Map<string, string>> {
-  const indexed = new Map<string, string>();
-  for (const record of (
-    await git('ls-files', '-s', '-z', '--', ...paths)
-  ).split('\0')) {
-    if (record === '') continue;
-    // `<mode> SP <object> SP <stage> TAB <path>`
-    const tab = record.indexOf('\t');
-    const [, object = '', stage = ''] = record.slice(0, tab).split(' ');
-    if (stage === '0') indexed.set(record.slice(tab + 1), object);
-  }
-  return indexed;
-}
-
-// The object of the working-tree copy of `path` as git would store it, or
-// undefined when there is none.
-async function workingObject(
-  git: Git,
-  root: string,
-  path: string,
-): Promise<string | undefined> {
-  const file = join(root, path);
-  try {
-    await lstat(file);
-  } catch (error) {
-    if (isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR')) return undefined;
-    throw error;
-  }
-  return (await git('hash-object', `--path=${path}`, '--', file)).trim();
+    copies,
+  };
 }
 
 // A commit of the tree of `branch` with `lines` (`<mode> SP <object> TAB

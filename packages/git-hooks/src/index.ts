@@ -7,6 +7,7 @@ export { DockerfileInstallsFromLockfile } from './dockerfile-installs.ts';
 export { Format } from './format.ts';
 export { InstallScriptsReviewed } from './install-scripts-reviewed.ts';
 export { LockfileSync } from './lockfile-sync.ts';
+export { MergeUpstream } from './merge-upstream.ts';
 export { NewestRelease } from './newest-release.ts';
 export { NoAttributionTrailer } from './no-attribution-trailer.ts';
 export { NoBreakingChange } from './no-breaking-change.ts';
@@ -21,7 +22,7 @@ export {
   OneRuntimeCopy,
   type OneRuntimeCopyOptions,
 } from './one-runtime-copy.ts';
-export type { Branch, BranchCommit } from './branch-commit.ts';
+export type { Branch, BranchCommit, UpstreamMerge } from './branch-commit.ts';
 export type { Push } from './push.ts';
 export type { RefUpdate } from './ref-update.ts';
 export { commitMsg } from './scripts/commit-msg.ts';
