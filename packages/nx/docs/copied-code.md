@@ -9,7 +9,7 @@ The workspace root is an Nx project when its `package.json` has an `nx` key or i
 
 ## The type-check-only tsconfig of a config file outside src
 
-**`src/generators/node-app/files.ts` (`scriptsTsconfig`, `include: ['sdk-it.config.ts']`) → `src/generators/prisma/files.ts` (`scriptsTsconfig`, `include: ['prisma.config.ts']`).**
+**`src/generators/node-app/files.ts` (`scriptsTsconfig`, `include: ['openapi.ts', 'sdk-it.config.ts']`) → `src/generators/prisma/files.ts` (`scriptsTsconfig`, `include: ['prisma.config.ts']`).**
 A node-app and a db package each type-check a config file outside `src` with a `tsconfig.scripts.json` that writes to `out-tsc/scripts` (ADR 0022). The two differ only in the file they include. The `type-check-config-files` migration imports both, so it is no third copy. A third generator that writes one extracts the function, with the file as its parameter (#5649).
 
 ## Copies shared with other packages
