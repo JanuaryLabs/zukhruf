@@ -46,14 +46,14 @@
     "ml-hclust": "^4.0.0"
   },
   "devDependencies": {
-    "@ai-sdk/openai-compatible": "3.0.94",
+    "@ai-sdk/openai-compatible": "3.0.102",
     "@mozilla/readability": "0.6.0",
     "@zukhruf/embeddings": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70",
     "@zukhruf/statistics": "^0.8.70",
-    "ai": "^7.0.179",
+    "ai": "^7.1.3",
     "linkedom": "0.18.15",
     "ml-matrix": "6.15.1",
     "munkres": "2.1.1"

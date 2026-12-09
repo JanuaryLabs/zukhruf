@@ -52,7 +52,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@ai-sdk/provider": "^4.0.39",
+    "@ai-sdk/provider": "^4.0.40",
     "@zukhruf/schema-drift": "^0.8.70"
   },
   "devDependencies": {
@@ -60,7 +60,7 @@
     "@zukhruf/process": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
-    "ai": "^7.0.179",
+    "ai": "^7.1.3",
     "mssql": "^12.8.0"
   }
 }
