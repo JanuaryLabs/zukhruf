@@ -1,7 +1,9 @@
 import {
   ClosedWorld,
+  MemorySnapshotIndex,
+  type SavedEntry,
+  type SnapshotChanges,
   SnapshotDifferential,
-  type SnapshotState,
 } from '@zukhruf/snapshot-differential';
 
 import type { ChangeEvent } from './change-event.ts';
@@ -12,26 +14,33 @@ import type { KeyedRow, Table } from './tables.ts';
 // one fingerprint for each key.
 type SavedTable = {
   readonly columns: readonly string[];
-  readonly state: SnapshotState;
+  readonly fingerprints: ReadonlyMap<string, string>;
 };
 
-/** The change events of one table in a pass, and its new snapshot. */
+/** The change events of one table in a pass, and what changed in its fingerprints. */
 export type TableChanges = {
   readonly events: ChangeEvent[];
-  readonly state: SnapshotState;
+  readonly fingerprints: {
+    /** The fingerprint of each new or changed key. */
+    readonly put: ReadonlyMap<string, string>;
+    /** Each key that is gone. */
+    readonly remove: ReadonlySet<string>;
+  };
 };
 
-// The change events of one table against what the feed saw of it, and its
-// new snapshot. null: the feed did not see the table, so each row is a read.
+// The change events of one table against what the feed saw of it, and what
+// changed in its fingerprints. null: the feed did not see the table, so each
+// row is a read. The index is in memory: a pass already holds the events of
+// each table, and the fingerprints of a table of an app's database fit there.
 export async function tableChanges(
   table: Table,
   saved: SavedTable | null,
 ): Promise<TableChanges> {
   const events: ChangeEvent[] = [];
-  for await (const change of differentialOf(table).diff(
-    table.rows(),
-    saved?.state ?? null,
-  )) {
+  await using index = new MemorySnapshotIndex(
+    saved === null ? undefined : { snapshot: saved.fingerprints, listed: [] },
+  );
+  for await (const change of differentialOf(table).diff(table.rows(), index)) {
     switch (change.type) {
       case 'insert':
         events.push({
@@ -64,18 +73,37 @@ export async function tableChanges(
         events.push({ table: table.name, op: 'delete', key: change.key });
         break;
       case 'state':
-        return { events, state: change.state };
+        return { events, fingerprints: fingerprintsOf(change.state) };
     }
   }
   throw new TypeError(`The differential of ${table.name} gave no snapshot`);
 }
 
-// The snapshot of one table with no events: it keeps no row, only the
+// The fingerprints of one table with no events: it keeps no row, only the
 // fingerprint of each.
-export async function snapshotOf(table: Table): Promise<SnapshotState> {
-  for await (const change of differentialOf(table).diff(table.rows(), null))
-    if (change.type === 'state') return change.state;
+export async function snapshotOf(
+  table: Table,
+): Promise<TableChanges['fingerprints']> {
+  await using index = new MemorySnapshotIndex();
+  for await (const change of differentialOf(table).diff(table.rows(), index))
+    if (change.type === 'state') return fingerprintsOf(change.state);
   throw new TypeError(`The differential of ${table.name} gave no snapshot`);
+}
+
+// What changed in the fingerprints of a table: the differential's changes of
+// its snapshot, read before the index goes.
+function fingerprintsOf(
+  changes: SnapshotChanges,
+): TableChanges['fingerprints'] {
+  return {
+    put: new Map(
+      Iterator.from(changes.snapshot.put).map(([key, entry]) => [
+        key,
+        fingerprintOf(entry),
+      ]),
+    ),
+    remove: new Set(changes.snapshot.remove),
+  };
 }
 
 function differentialOf(table: Table): SnapshotDifferential<KeyedRow> {
@@ -95,4 +123,12 @@ function keyValueOf(row: KeyedRow, column: string) {
   if (value === undefined)
     throw new TypeError(`A row has no value for the key column ${column}`);
   return value;
+}
+
+// The feed gives the differential no expiresBy, so each entry is a
+// fingerprint alone.
+function fingerprintOf(entry: SavedEntry): string {
+  if (typeof entry !== 'string')
+    throw new TypeError('The feed keeps no expiry');
+  return entry;
 }

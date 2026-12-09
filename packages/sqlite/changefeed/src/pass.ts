@@ -1,5 +1,3 @@
-import type { MapState } from '@zukhruf/checkpoint';
-import type { SnapshotState } from '@zukhruf/snapshot-differential';
 import { Snapshot } from '@zukhruf/sqlite-snapshot';
 
 import type { ChangeEvent } from './change-event.ts';
@@ -48,7 +46,10 @@ export async function pass<W>(
       events.push({ table: table.name, op: 'truncate' });
     const fingerprints = claim.fingerprints(table.name);
     const saved = same
-      ? { columns: shape.columns, state: await stateOf(fingerprints) }
+      ? {
+          columns: shape.columns,
+          fingerprints: new Map(await Array.fromAsync(fingerprints.entries())),
+        }
       : null;
     const changes =
       seen === undefined
@@ -72,11 +73,10 @@ export async function pass<W>(
     writes.push(() => {
       // The fingerprints of other key columns are of other keys.
       if (shape !== undefined && !same) fingerprints.clear();
-      keepChanged(
-        fingerprints,
-        saved === null ? {} : saved.state.snapshot,
-        changes.state,
-      );
+      // Only the rows that changed are written at the commit.
+      for (const key of changes.fingerprints.remove) fingerprints.delete(key);
+      for (const [key, fingerprint] of changes.fingerprints.put)
+        fingerprints.set(key, fingerprint);
     });
   }
   const names = new Set(current.map((table) => table.name));
@@ -91,37 +91,6 @@ export async function pass<W>(
   for (const write of writes) write();
   claim.give({ wal: frames.progress });
   return events;
-}
-
-// The kept fingerprints of one table, in memory, as the differential
-// compares them.
-async function stateOf(fingerprints: MapState<string>): Promise<SnapshotState> {
-  return {
-    snapshot: Object.fromEntries(await Array.fromAsync(fingerprints.entries())),
-  };
-}
-
-// Sets the fingerprint of each new or changed key, and deletes each key that
-// is gone, so a commit writes only the rows that changed.
-function keepChanged(
-  fingerprints: MapState<string>,
-  before: SnapshotState['snapshot'],
-  after: SnapshotState,
-): void {
-  for (const [key, entry] of Object.entries(after.snapshot)) {
-    const fingerprint = fingerprintOf(entry);
-    if (before[key] !== fingerprint) fingerprints.set(key, fingerprint);
-  }
-  for (const key of Object.keys(before))
-    if (!Object.hasOwn(after.snapshot, key)) fingerprints.delete(key);
-}
-
-// The feed gives the differential no expiresBy, so each entry is a
-// fingerprint alone.
-function fingerprintOf(entry: SnapshotState['snapshot'][string]): string {
-  if (typeof entry !== 'string')
-    throw new TypeError('The feed keeps no expiry');
-  return entry;
 }
 
 // The owner can replace the file, and the new file can have another mode.

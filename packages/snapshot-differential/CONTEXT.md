@@ -21,15 +21,23 @@ The SHA-256 of the canonical form of a record: its JSON with sorted object keys,
 _Avoid_: Hash (a hash can be of anything), version
 
 **Snapshot**:
-The keys that the last committed scan saw, each with the fingerprint of its record. The keys that the policy judged unknown stay in it too. The caller saves the snapshot as the state of the diff.
+The keys that the last committed scan saw, each with the fingerprint of its record. The keys that the policy judged unknown stay in it too. A snapshot index holds it for the diff, and the caller saves its snapshot changes.
 _Avoid_: Cache (a cache is one kind of upstream), checkpoint (a checkpoint of `@zukhruf/checkpoint` holds the position and the map states of a reader, and a snapshot is one value of a map state)
 
 **Grouped snapshot**:
-The snapshot of a grouped scan, as three keyed collections: `groups`, each group's key with its fingerprint and the snapshot of its records; `unknown`, each key that belongs to no group; and `listed`, the listed groups. `SnapshotDifferential.noGroups` is the grouped snapshot before the first scan.
-_Avoid_: Grouped state (the state change holds the grouped snapshot and its snapshot changes)
+The snapshot of a grouped scan, as three keyed collections: `groups`, each group's key with its fingerprint and the snapshot of its records; `unknown`, each key that belongs to no group; and `listed`, the listed groups. An empty grouped snapshot index is the grouped snapshot before the first scan.
+_Avoid_: Grouped state (the state change holds only the snapshot changes)
+
+**Snapshot index**:
+The Strategy that holds the snapshot which a diff compares a scan with: `SnapshotIndex` for `diff`, and `GroupedSnapshotIndex` for `diffGroups`. The differential asks it about one key or one group at a time, and writes the edits of the diff into it. When the diff ends, the index makes the edits its snapshot. `MemorySnapshotIndex` and `MemoryGroupedSnapshotIndex` hold the snapshot in `Map`s. `SqliteSnapshotIndex` and `SqliteGroupedSnapshotIndex` hold it in `TEMP` tables of SQLite, on disk, for a snapshot larger than memory (Labio and Garcia-Molina's disk-based algorithms, VLDB 1996).
+_Avoid_: Store (a store saves the snapshot changes between runs), cache, state
+
+**Fill**:
+What a SQLite index does with what a store saved, before its first diff: it writes each saved entry into its tables, one at a time. A memory index takes the saved entries in its constructor.
+_Avoid_: Load (an ELT pipeline loads records into a destination), restore
 
 **Saved entry**:
-One entry of a collection of a grouped snapshot under its key, as a store saves it: a group, an unknown key, or a listed group, which is saved as `true`. `savedGroups` reads the saved entries of each collection back into a grouped snapshot.
+One entry of a collection of a snapshot under its key, as a store saves it: what a scan saw of a key, a group, an unknown key, or a listed key or group, which is saved as `true`. A snapshot index takes the saved entries of each collection, and rejects one that no snapshot differential wrote.
 _Avoid_: Row (a row is in a destination), record (a record is an item of a scan)
 
 **Holder**:
@@ -37,11 +45,11 @@ The group that held a key that waits in `unknown` for the last part's judgment. 
 _Avoid_: Owner, parent
 
 **Change**:
-What a diff yields: an insert, an update, a delete of a key, and the new snapshot last.
+What a diff yields: an insert, an update, a delete of a key, and the snapshot changes last.
 _Avoid_: Event, message (an ELT pipeline's word for what a source yields)
 
 **Snapshot changes**:
-What one grouped diff changed in each collection of the grouped snapshot since the snapshot it got: for each collection, the saved entries to put under their keys, and the keys to remove. A store that applies the snapshot changes of each diff in order has the saved entries of the new grouped snapshot.
+What one diff changed in each collection of the snapshot since the snapshot that its index held: for each collection, the saved entries to put under their keys, and the keys to remove. The collections of `diff` are `snapshot` and `listed`; those of `diffGroups` are `groups`, `unknown` and `listed`. A store that applies the snapshot changes of each diff in order has the saved entries of the new snapshot.
 _Avoid_: Delta, patch, diff (the diff is the comparison of a scan with the snapshot)
 
 **Put**:

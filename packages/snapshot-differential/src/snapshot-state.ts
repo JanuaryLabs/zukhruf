@@ -7,14 +7,6 @@ import { isPlainObject } from './fingerprint.ts';
 export type SavedEntry =
   string | readonly [fingerprint: string, expiresBy: string];
 
-// Each key (the JSON of its primary key values, see keyOf) mapped to what the last
-// committed scan saw of it. Keys judged unknown stay here too. While a scan
-// in parts is open, listed holds the keys its earlier parts listed.
-export type SnapshotState = {
-  readonly snapshot: Readonly<Record<string, SavedEntry>>;
-  readonly listed?: readonly string[];
-};
-
 export type SavedGroup = {
   readonly fingerprint: string | null;
   readonly snapshot: Readonly<Record<string, SavedEntry>>;
@@ -28,21 +20,45 @@ export type UnknownEntry = {
   readonly holder?: string;
 };
 
-// What the last committed grouped scan saw, as three keyed collections: each
-// group's input fingerprint and the snapshot of the records it produced, the
-// keys that belong to no group, and, while a scan in parts is open, the
-// groups its earlier parts listed.
-export type GroupedSnapshot = {
-  readonly groups: ReadonlyMap<string, SavedGroup>;
-  readonly unknown: ReadonlyMap<string, UnknownEntry>;
-  readonly listed: ReadonlySet<string>;
+// The saved entries of one collection of a snapshot, each under its key, as
+// the snapshot changes gave them to a store.
+export type SavedEntries = Iterable<readonly [string, unknown]>;
+
+// Saved entries that a store reads as it goes, such as the rows of a cursor.
+export type StoredEntries =
+  | AsyncIterable<readonly [string, unknown]>
+  | Iterable<readonly [string, unknown]>;
+
+// What a store saved of a snapshot: each key with what the last committed
+// scan saw of it, and, while a scan in parts is open, the keys its earlier
+// parts listed.
+export type SavedSnapshot<Entries = SavedEntries> = {
+  readonly snapshot: Entries;
+  readonly listed: Entries;
+};
+
+// What a store saved of a grouped snapshot: each group, each key that belongs
+// to no group, and, while a scan in parts is open, the groups its earlier
+// parts listed.
+export type SavedGroupedSnapshot<Entries = SavedEntries> = {
+  readonly groups: Entries;
+  readonly unknown: Entries;
+  readonly listed: Entries;
 };
 
 // What one diff changed in one keyed collection: the entries to save under
-// their keys, and the keys to delete.
+// their keys, and the keys to delete. The index reads them as the caller
+// iterates them, so the caller reads them before the next diff of the index.
 export type KeyedChanges<Value> = {
-  readonly put: ReadonlyMap<string, Value>;
-  readonly remove: ReadonlySet<string>;
+  readonly put: Iterable<readonly [string, Value]>;
+  readonly remove: Iterable<string>;
+};
+
+// What one diff changed in each collection of a snapshot. A listed key is
+// saved as true under its key.
+export type SnapshotChanges = {
+  readonly snapshot: KeyedChanges<SavedEntry>;
+  readonly listed: KeyedChanges<true>;
 };
 
 // What one diff changed in each collection of a grouped snapshot. A listed
@@ -53,80 +69,7 @@ export type GroupedSnapshotChanges = {
   readonly listed: KeyedChanges<true>;
 };
 
-// What the state change of a grouped diff gives: the new snapshot, for the
-// next diff in memory, and what changed since the snapshot the diff got, for
-// a store that saves each entry under its key.
-export type GroupedSnapshotState = {
-  readonly snapshot: GroupedSnapshot;
-  readonly changes: GroupedSnapshotChanges;
-};
-
-// The previous snapshot and the keys the open scan's earlier parts listed,
-// as diff wrote them. null when there is none.
-export function readSnapshot(
-  name: string,
-  state: unknown,
-): { snapshot: Map<string, SavedEntry>; listed: Set<string> } {
-  if (state === null) return { snapshot: new Map(), listed: new Set() };
-  if (!isPlainObject(state)) throw invalid(name);
-  return {
-    snapshot: entries(name, state.snapshot),
-    listed: listedKeys(name, state.listed),
-  };
-}
-
-// A grouped snapshot from the entries a store saved of each collection, as
-// the changes of diffGroups gave them. Each group keeps the snapshot object
-// the store gives, so a snapshot as large as a mailbox is not copied. A
-// holder names a group of the snapshot, since an open scan keeps every group
-// until its last part. A listed group need not be in groups: a failed group
-// that the snapshot does not have is listed and keeps nothing.
-export function readGroups(
-  name: string,
-  saved: {
-    readonly groups: ReadonlyMap<string, unknown>;
-    readonly unknown: ReadonlyMap<string, unknown>;
-    readonly listed: ReadonlyMap<string, unknown>;
-  },
-): GroupedSnapshot {
-  const groups = new Map<string, SavedGroup>();
-  for (const [key, group] of saved.groups) {
-    if (
-      !isPlainObject(group) ||
-      (group.fingerprint !== null && typeof group.fingerprint !== 'string') ||
-      !isSnapshot(group.snapshot)
-    )
-      throw invalid(name);
-    groups.set(key, {
-      fingerprint: group.fingerprint,
-      snapshot: group.snapshot,
-    });
-  }
-  const unknown = new Map<string, UnknownEntry>();
-  for (const [key, entry] of saved.unknown) {
-    if (
-      !isPlainObject(entry) ||
-      !isSavedEntry(entry.saved) ||
-      (entry.holder !== undefined &&
-        (typeof entry.holder !== 'string' || !groups.has(entry.holder)))
-    )
-      throw invalid(name);
-    unknown.set(
-      key,
-      entry.holder === undefined
-        ? { saved: entry.saved }
-        : { saved: entry.saved, holder: entry.holder },
-    );
-  }
-  const listed = new Set<string>();
-  for (const [key, value] of saved.listed) {
-    if (value !== true) throw invalid(name);
-    listed.add(key);
-  }
-  return { groups, unknown, listed };
-}
-
-// Sorted by key, so equal scans save byte-identical state.
+// Sorted by key, so equal scans save byte-identical groups.
 export function sorted<Value>(
   values: ReadonlyMap<string, Value>,
 ): Record<string, Value> {
@@ -134,7 +77,7 @@ export function sorted<Value>(
 }
 
 // By UTF-16 code unit, not by locale, so the order never varies by machine.
-function compareKeys(a: string, b: string): number {
+export function compareKeys(a: string, b: string): number {
   if (a < b) return -1;
   if (a > b) return 1;
   return 0;
@@ -142,6 +85,24 @@ function compareKeys(a: string, b: string): number {
 
 export function fingerprintIn(entry: SavedEntry): string {
   return typeof entry === 'string' ? entry : entry[0];
+}
+
+// The expiry that an entry keeps, or null when the snapshot keeps none.
+export function expiryIn(entry: SavedEntry): string | null {
+  return typeof entry === 'string' ? null : entry[1];
+}
+
+// The entry of a fingerprint and the expiry that expiryIn gave.
+export function savedEntryOf(
+  fingerprint: string,
+  expiresBy: string | null,
+): SavedEntry {
+  return expiresBy === null ? fingerprint : [fingerprint, expiresBy];
+}
+
+// Two entries that keep the same fingerprint and expiry.
+export function sameEntry(a: SavedEntry, b: SavedEntry): boolean {
+  return fingerprintIn(a) === fingerprintIn(b) && expiryIn(a) === expiryIn(b);
 }
 
 // A key value as the JSON of a key holds it. Bytes and a bigint are objects,
@@ -178,25 +139,60 @@ export function keyValuesOf(key: string): KeyValue[] {
   });
 }
 
-function entries(name: string, snapshot: unknown): Map<string, SavedEntry> {
-  if (!isPlainObject(snapshot)) throw invalid(name);
-  const saved = new Map<string, SavedEntry>();
-  for (const [key, entry] of Object.entries(snapshot)) {
-    if (!isSavedEntry(entry)) throw invalid(name);
-    saved.set(key, entry);
-  }
-  return saved;
+// The saved entry of a key, as the snapshot changes gave it.
+export function readEntry(
+  collection: string,
+  key: string,
+  value: unknown,
+): SavedEntry {
+  if (!isSavedEntry(value)) throw invalid(collection, key);
+  return value;
+}
+
+// A saved group, as the snapshot changes gave it. It keeps the snapshot
+// object that the store gives, so a group as large as a mailbox is not
+// copied.
+export function readGroup(key: string, value: unknown): SavedGroup {
+  if (
+    !isPlainObject(value) ||
+    (value.fingerprint !== null && typeof value.fingerprint !== 'string') ||
+    !isSnapshot(value.snapshot)
+  )
+    throw invalid('groups', key);
+  return { fingerprint: value.fingerprint, snapshot: value.snapshot };
+}
+
+// A key that belongs to no group, as the snapshot changes gave it. A holder
+// must name a group of the snapshot, which the index checks once it has
+// every group.
+export function readUnknown(key: string, value: unknown): UnknownEntry {
+  if (
+    !isPlainObject(value) ||
+    !isSavedEntry(value.saved) ||
+    (value.holder !== undefined && typeof value.holder !== 'string')
+  )
+    throw invalid('unknown', key);
+  return value.holder === undefined
+    ? { saved: value.saved }
+    : { saved: value.saved, holder: value.holder };
+}
+
+// A listed key or group, which the snapshot changes save as true.
+export function readListed(key: string, value: unknown): true {
+  if (value !== true) throw invalid('listed', key);
+  return value;
+}
+
+// A saved entry that no snapshot differential wrote, such as an entry of
+// another program, or a key that two groups hold.
+export function invalid(collection: string, key: string): TypeError {
+  return new TypeError(
+    `Saved entry ${key} of ${collection} is not one that a snapshot differential wrote`,
+  );
 }
 
 function isSnapshot(value: unknown): value is Record<string, SavedEntry> {
   return isPlainObject(value) && Object.values(value).every(isSavedEntry);
-}
-
-function listedKeys(name: string, listed: unknown): Set<string> {
-  if (listed === undefined) return new Set();
-  if (!Array.isArray(listed) || !listed.every((key) => typeof key === 'string'))
-    throw invalid(name);
-  return new Set(listed);
 }
 
 function isSavedEntry(value: unknown): value is SavedEntry {
@@ -207,8 +203,4 @@ function isSavedEntry(value: unknown): value is SavedEntry {
       typeof value[0] === 'string' &&
       typeof value[1] === 'string')
   );
-}
-
-function invalid(name: string): TypeError {
-  return new TypeError(`Snapshot ${name} state is not a saved snapshot`);
 }

@@ -30,6 +30,12 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./sqlite": {
+      "@zukhruf/source": "./src/sqlite.ts",
+      "types": "./dist/sqlite.d.ts",
+      "import": "./dist/sqlite.js",
+      "default": "./dist/sqlite.js"
     }
   },
   "files": [
@@ -41,9 +47,12 @@
   "publishConfig": {
     "access": "public"
   },
-  "devDependencies": {
-    "@zukhruf/parameterized-test": "^0.8.70",
-    "@zukhruf/process": "^0.8.70",
+  "dependencies": {
     "@zukhruf/sqlite-open": "^0.8.70"
+  },
+  "devDependencies": {
+    "@zukhruf/fs": "^0.8.70",
+    "@zukhruf/parameterized-test": "^0.8.70",
+    "@zukhruf/process": "^0.8.70"
   }
 }

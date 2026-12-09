@@ -1,6 +1,6 @@
 # @zukhruf/snapshot-differential
 
-An upstream with no change log, such as the SQLite store of a desktop app, can give only a list of its records. To load only what changed, you compare each new list with the last one. This package does that comparison: it is a snapshot differential (Labio and Garcia-Molina, "Efficient Snapshot Differential Algorithms for Data Warehousing", VLDB 1996), also known as change data capture by diff compare. A record that is not in the new list is not always deleted. A cache holds only part of its records, and an upstream with a time to live drops old records. Thus a deletion policy judges each such key.
+An upstream with no change log, such as the SQLite store of a desktop app, can give only a list of its records. To load only what changed, you compare each new list with the last one. This package does that comparison: it is a snapshot differential (Labio and Garcia-Molina, "Efficient Snapshot Differential Algorithms for Data Warehousing", VLDB 1996), also known as change data capture by diff compare. A record that is not in the new list is not always deleted. A cache holds only part of its records, and an upstream with a time to live drops old records. Thus a deletion policy judges each such key. The last list, the snapshot, is in a snapshot index: in memory for a small snapshot, or in SQLite for a snapshot larger than memory.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -10,13 +10,13 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 npm install @zukhruf/snapshot-differential
 ```
 
-This program diffs two scans of contacts. It saves the snapshot of the first scan and gives it to the diff of the second scan:
+This program diffs two scans of contacts. The index holds the snapshot of the first scan when the second scan is diffed:
 
 ```ts title="use-it.ts"
 import {
   ClosedWorld,
+  MemorySnapshotIndex,
   SnapshotDifferential,
-  type SnapshotState,
 } from '@zukhruf/snapshot-differential';
 
 type Contact = { id: string; name: string };
@@ -28,7 +28,9 @@ const contacts = new SnapshotDifferential<Contact>({
   policy: new ClosedWorld(),
 });
 
-let saved: SnapshotState | null = null;
+// The snapshot that each diff compares a scan with. A diff makes it the
+// snapshot of its scan.
+await using index = new MemorySnapshotIndex();
 const scans: Contact[][] = [
   [
     { id: '1', name: 'Ada' },
@@ -40,9 +42,9 @@ const scans: Contact[][] = [
   ],
 ];
 for (const scan of scans) {
-  for await (const change of contacts.diff(scan, saved)) {
-    if (change.type === 'state') saved = change.state;
-    else if (change.type === 'delete') console.log('delete', change.key);
+  for await (const change of contacts.diff(scan, index)) {
+    if (change.type === 'state') continue;
+    if (change.type === 'delete') console.log('delete', change.key);
     else console.log(change.type, change.record);
   }
 }
@@ -58,13 +60,14 @@ insert { id: '3', name: 'Edsger' }
 delete { id: '2' }
 ```
 
-## A diff yields the changes, then the snapshot
+## A diff yields the changes, then the snapshot changes
 
-Make one `SnapshotDifferential` for each scan. Give it the primary key fields, a function that gives the primary key values of a record in the same order, and a deletion policy. Then give `diff` the scan and the snapshot that the last committed scan saved:
+Make one `SnapshotDifferential` for each scan. Give it the primary key fields, a function that gives the primary key values of a record in the same order, and a deletion policy. Then give `diff` the scan and the snapshot index that holds what the last committed scan saw:
 
 ```ts
 import {
   ClosedWorld,
+  MemorySnapshotIndex,
   SnapshotDifferential,
 } from '@zukhruf/snapshot-differential';
 
@@ -76,21 +79,43 @@ const differential = new SnapshotDifferential<Contact>({
   key: (contact) => [contact.id],
   policy: new ClosedWorld(),
 });
-for await (const change of differential.diff(contacts, saved)) {
+await using index = new MemorySnapshotIndex(await store.saved());
+for await (const change of differential.diff(contacts, index)) {
   if (change.type === 'insert') await insert(change.record);
   else if (change.type === 'update') await update(change.record);
   else if (change.type === 'delete') await remove(change.key);
-  else await save(change.state);
+  else await store.save(change.state);
 }
 ```
 
-- Give `null` as the snapshot for the first scan.
+- Give a new, empty index for the first scan.
 - The diff yields an insert for each record whose key the snapshot does not have.
 - The diff yields an update for each record whose key the snapshot has with a different fingerprint. The update has `savedFingerprint`, the fingerprint that the snapshot saved for the key.
 - The diff yields nothing for a record that did not change.
-- The diff yields the new snapshot last. Save it only after you applied the changes before it.
-- Equal scans give byte-identical snapshots, in any order of records.
+- The diff yields the snapshot changes last: for each collection, the saved entries to put under their keys and the keys to remove. Save them only after you applied the changes before them. The collections of `diff` are `snapshot`, each key with what the scan saw of it, and `listed`, the listed keys of an open scan in parts.
+- Then the index holds the new snapshot, and the next diff compares with it.
+- A rescan that changed nothing puts and removes nothing.
 - A failed read must throw. An empty scan makes every key a vanished key.
+
+## Choose where the snapshot lives
+
+A snapshot index holds the snapshot that a diff compares a scan with. It is the Strategy of the differential (Gamma et al., _Design Patterns_): the differential keeps every rule of the diff, and asks the index about one key or one group at a time. Each diff writes its edits into the index, and the index makes them the new snapshot when the diff yields its state. Thus a diff that fails, or that the caller stops before its state, changes nothing in the index ([ADR 0012](./docs/adr/0012-the-snapshot-is-in-a-snapshot-index.md)).
+
+| Index                        | Holds                                           | Use it for                                       |
+| ---------------------------- | ----------------------------------------------- | ------------------------------------------------ |
+| `MemorySnapshotIndex`        | the snapshot of `diff` in `Map`s                | a small snapshot, and tests                      |
+| `MemoryGroupedSnapshotIndex` | the snapshot of `diffGroups` in `Map`s          | a small snapshot, and tests                      |
+| `SqliteSnapshotIndex`        | the snapshot of `diff` in SQLite, on disk       | a snapshot that may not fit in the heap          |
+| `SqliteGroupedSnapshotIndex` | the snapshot of `diffGroups` in SQLite, on disk | a snapshot that may not fit in the heap, as Mail |
+
+- A memory index takes what a store saved in its constructor, as `Map`s or other iterables of `[key, value]`. Give no argument for the first scan.
+- A SQLite index is in `@zukhruf/snapshot-differential/sqlite`. Make it with `new SqliteSnapshotIndex()`, then give what a store saved to `await index.fill(saved)` before its first diff. `fill` takes iterables or async iterables, such as the rows of a cursor, and holds one entry at a time.
+- A SQLite index keeps its tables in an anonymous temporary file of SQLite: a `TEMP` table with `PRAGMA temp_store = FILE`. SQLite removes the name of the file when it makes it, so the file goes when the index is disposed, and also when the process dies. Set `SQLITE_TMPDIR` to choose its folder.
+- The heap of a diff holds one key, or one group, at a time with a SQLite index. With a memory index, it holds the whole snapshot.
+- Dispose of an index with `await using`.
+- The snapshot changes of a SQLite index are read from the index. Read them before the next diff of that index begins. Then they throw a `TypeError`.
+
+[Recipe: Diff a scan with each snapshot index](./docs/recipes/diff-a-scan-with-each-snapshot-index.md) runs the same scans with both grouped indexes.
 
 ## You can give the fingerprint
 
@@ -105,7 +130,7 @@ const rows = new SnapshotDifferential<Row>({
   policy: new ClosedWorld(),
 });
 
-for await (const change of rows.diff(records, state))
+for await (const change of rows.diff(records, index))
   if (change.type === 'update')
     compare(change.savedFingerprint, hashOfEachField(change.record));
 ```
@@ -179,7 +204,7 @@ The snapshot keeps each unknown key. Thus the snapshot grows with the records th
 
 ## A group with the same fingerprint is not read
 
-When a scan comes from inputs that you can fingerprint cheaply, such as files by their size and time, give `diffGroups` one group for each input:
+When a scan comes from inputs that you can fingerprint cheaply, such as files by their size and time, give `diffGroups` one group for each input, and a grouped snapshot index:
 
 ```ts
 for await (const change of differential.diffGroups(
@@ -188,14 +213,13 @@ for await (const change of differential.diffGroups(
     fingerprint: `${file.size}:${file.mtimeMs}`,
     records: () => parse(file.path),
   })),
-  snapshot,
+  index,
 )) {
   // …
 }
 ```
 
-- Give `SnapshotDifferential.noGroups` as the snapshot for the first scan. Each read of `noGroups` gives a new empty snapshot.
-
+- Give a new, empty grouped index for the first scan.
 - A group with the same fingerprint as in the snapshot keeps its records. The diff does not call its `records`.
 - A group with a `null` fingerprint is always read.
 - A kept group, `{ key, kept: true }`, keeps its saved fingerprint and records. Give it when you know that the input did not change but you cannot fingerprint it, such as a page that a crawl did not request. A kept group that the snapshot does not have is an error ([ADR 0004](./docs/adr/0004-a-scan-can-keep-a-group-without-reading-it.md)).
@@ -205,19 +229,22 @@ for await (const change of differential.diffGroups(
 
 ## Save only the entries of a grouped snapshot that changed
 
-A grouped snapshot is three keyed collections: `groups` (each group key and what the group saved), `unknown` (each key that belongs to no group) and `listed` (the groups that the open scan in parts listed). The state change of `diffGroups` gives the new snapshot and what changed in each collection since the snapshot that the diff got:
+A grouped snapshot is three keyed collections: `groups` (each group key and what the group saved), `unknown` (each key that belongs to no group) and `listed` (the groups that the open scan in parts listed). The state change of `diffGroups` gives what changed in each collection since the snapshot that the index held:
 
 ```ts
-let snapshot = SnapshotDifferential.noGroups;
-for await (const change of differential.diffGroups(pages, snapshot)) {
+await using index = new SqliteGroupedSnapshotIndex();
+await index.fill({
+  groups: store.entries('groups'),
+  unknown: store.entries('unknown'),
+  listed: store.entries('listed'),
+});
+for await (const change of differential.diffGroups(pages, index)) {
   if (change.type !== 'state') continue; // the inserts, updates and deletes come first
-  const { changes } = change.state;
   for (const name of ['groups', 'unknown', 'listed'] as const) {
-    for (const key of changes[name].remove) await store.remove(name, key);
-    for (const [key, value] of changes[name].put)
+    for (const key of change.state[name].remove) await store.remove(name, key);
+    for (const [key, value] of change.state[name].put)
       await store.put(name, key, value);
   }
-  snapshot = change.state.snapshot;
 }
 ```
 
@@ -225,16 +252,16 @@ for await (const change of differential.diffGroups(pages, snapshot)) {
 - A group that the diff did not change is not in `put`: a group with the same fingerprint, a kept group, a failed group, and a group that an open scan has not reached. A group that a record moved out of, also a failed group, is in `put` without that record. The records of each group are sorted by key.
 - A part of a scan in parts puts the groups that it read and lists only its own groups. The last part removes every listed group, and every group that the scan did not list and did not fail to read. Thus a part writes about what it read, not the whole snapshot ([ADR 0011](./docs/adr/0011-a-grouped-diff-gives-what-changed-in-each-keyed-collection.md)).
 - A listed group is saved as `true`.
-- To diff again in the same process, give `change.state.snapshot` to the next diff. To diff after a restart, read the saved entries of each collection into a `Map`, and give the three maps to `savedGroups`. The next diff is the same in both cases. `savedGroups` keeps the snapshot object of each group as you give it, and does not copy it.
+- To diff again in the same process, as the next part of a scan in parts, give the same index to the next diff. To diff after a restart, give the saved entries of each collection to a new index. The next diff is the same in both cases. A memory index keeps the snapshot object of each group as you give it, and does not copy it.
 - Apply the changes of each state in order, and only after you applied the inserts, updates and deletes before them.
-- Do not change a snapshot or the entries of its changes. Two snapshots share each group that the diff did not change, and `diffGroups` never changes the snapshot that it gets ([ADR 0011](./docs/adr/0011-a-grouped-diff-gives-what-changed-in-each-keyed-collection.md)).
+- An index does not change the saved entries that you give it. Do not change the entries of the changes.
 
 ## A lookback window keeps only what the next scan reads again
 
 Some scans read a window, and the next scan reads only part of it again, such as the days that an upstream can still restate. Give `diff` a `rereads` function. Only the records that it accepts stay in the snapshot. A record outside the window leaves the snapshot, and the diff never deletes it.
 
 ```ts
-differential.diff(days, saved, {
+differential.diff(days, index, {
   rereads: (day) => day.date >= settled,
 });
 ```
@@ -245,7 +272,7 @@ Some upstreams cannot list all their records in one call: an API that pages slow
 
 ```ts
 for await (const page of profile.pages(after)) {
-  for await (const change of differential.diff(page.posts, saved, {
+  for await (const change of differential.diff(page.posts, index, {
     continues: page.hasNext,
   })) {
     // …
@@ -258,7 +285,7 @@ for await (const page of profile.pages(after)) {
 - The last part judges each saved key that no part of the scan listed.
 - In `diffGroups`, a record that leaves a group that a part reads again waits in `unknown` for the last part's judgment, with the group that held it.
 - Two parts can list the same key. One part cannot list a key twice.
-- The parts can be in different runs. Save the snapshot after each part, and give it to the next part.
+- The parts can be in different runs. Save the snapshot changes after each part. Give the same index to the next part, or a new index with the saved entries in the next run.
 - The next scan starts with no listed keys.
 
 ## A record and a key can hold bytes
@@ -307,32 +334,37 @@ See [ADR 0007](./docs/adr/0007-a-record-and-a-key-can-hold-a-bigint.md).
 
 ## Errors
 
-Each failure is a `TypeError`. A diff that fails yields no snapshot. The tests in `src/snapshot-differential.test.ts` check each message but the one of a saved key that does not match the primary key (`src/snapshot-differential.ts`, `#keyObject`).
+Each failure is a `TypeError`. A diff that fails yields no snapshot changes, and changes nothing in its index. The tests in `src/snapshot-differential.test.ts` check each message but the one of a saved key that does not match the primary key (`src/snapshot-differential.ts`, `#keyObject`).
 
-| Error       | When                                                                                                                                                                                                                                                                                                                                                                                       |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `TypeError` | One call lists one key twice: `Snapshot <name> returned <key> twice in one scan`. In a scan in parts, this applies to each part.                                                                                                                                                                                                                                                           |
-| `TypeError` | `diffGroups` gets one group key twice: `Snapshot <name> returned group <key> twice in one scan`.                                                                                                                                                                                                                                                                                           |
-| `TypeError` | `diffGroups` gets a kept group that the snapshot does not have: `Snapshot <name> kept group <key>, which its snapshot does not have` ([ADR 0004](./docs/adr/0004-a-scan-can-keep-a-group-without-reading-it.md)).                                                                                                                                                                          |
-| `TypeError` | A record has a value that JSON cannot hold without a change and that is not bytes or a `bigint`, such as `undefined`, a `Date`, a `Map`, an instance of a class or a `Uint16Array`: `Snapshot <name> records must be losslessly JSON serializable, or bytes, to diff snapshots`. An object with a `null` prototype, such as a row from `node:sqlite`, is a plain object and does not fail. |
-| `TypeError` | A record has no timestamp in its `expiresBy` field, in the format of `Date#toISOString`: `Snapshot <name> records must carry <field> as a timestamp to expire`.                                                                                                                                                                                                                            |
-| `TypeError` | The saved state that `diff` gets, or a saved entry that `savedGroups` gets, is not one that this package wrote: `Snapshot <name> state is not a saved snapshot`.                                                                                                                                                                                                                           |
-| `TypeError` | A vanished key of the saved snapshot has fewer values than `primaryKey` has fields, such as a key saved before a field was added to `primaryKey`: `Snapshot key <key> does not match <name>'s primary key`.                                                                                                                                                                                |
-| `TypeError` | `Retention` gets a horizon that is not a timestamp: `Retention horizon <horizon> is not a timestamp`.                                                                                                                                                                                                                                                                                      |
+| Error       | When                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TypeError` | One call lists one key twice: `Snapshot <name> returned <key> twice in one scan`. In a scan in parts, this applies to each part.                                                                                                                                                                                                                                                                                           |
+| `TypeError` | `diffGroups` gets one group key twice: `Snapshot <name> returned group <key> twice in one scan`.                                                                                                                                                                                                                                                                                                                           |
+| `TypeError` | `diffGroups` gets a kept group that the snapshot does not have: `Snapshot <name> kept group <key>, which its snapshot does not have` ([ADR 0004](./docs/adr/0004-a-scan-can-keep-a-group-without-reading-it.md)).                                                                                                                                                                                                          |
+| `TypeError` | A record has a value that JSON cannot hold without a change and that is not bytes or a `bigint`, such as `undefined`, a `Date`, a `Map`, an instance of a class or a `Uint16Array`: `Snapshot <name> records must be losslessly JSON serializable, or bytes, to diff snapshots`. An object with a `null` prototype, such as a row from `node:sqlite`, is a plain object and does not fail.                                 |
+| `TypeError` | A group key, a group fingerprint or a record fingerprint is not well-formed Unicode (`String#isWellFormed`), since a SQLite index saves its text in UTF-8: `Snapshot <name> returned group <key as JSON>, whose key is not well-formed Unicode`, `Snapshot <name> returned group <key> with a fingerprint that is not well-formed Unicode`, or `Snapshot <name> gave <key> a fingerprint that is not well-formed Unicode`. |
+| `TypeError` | A record has no timestamp in its `expiresBy` field, in the format of `Date#toISOString`: `Snapshot <name> records must carry <field> as a timestamp to expire`.                                                                                                                                                                                                                                                            |
+| `TypeError` | A saved entry that an index gets is not one that this package wrote, also a key that a saved snapshot holds twice or that two groups hold, or a holder that names no group of the snapshot: `Saved entry <key> of <collection> is not one that a snapshot differential wrote`.                                                                                                                                             |
+| `TypeError` | A SQLite index gets a fill after its first diff: `A SqliteSnapshotIndex fills before its first diff`, or the same of `SqliteGroupedSnapshotIndex`.                                                                                                                                                                                                                                                                         |
+| `TypeError` | A caller reads the snapshot changes of a SQLite index after the next diff of that index began: `The changes of a diff are read before the next diff of its index`.                                                                                                                                                                                                                                                         |
+| `TypeError` | A vanished key of the saved snapshot has fewer values than `primaryKey` has fields, such as a key saved before a field was added to `primaryKey`: `Snapshot key <key> does not match <name>'s primary key`.                                                                                                                                                                                                                |
+| `TypeError` | `Retention` gets a horizon that is not a timestamp: `Retention horizon <horizon> is not a timestamp`.                                                                                                                                                                                                                                                                                                                      |
 
 ## The same concepts in other systems
 
-| This package              | Other systems                                                                                                                                                                                                                    |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Snapshot differential     | Labio and Garcia-Molina, VLDB 1996; change data capture by diff compare in Kimball and Caserta, _The Data Warehouse ETL Toolkit_                                                                                                 |
-| `DeletionPolicy`          | The Strategy pattern of Gamma et al., _Design Patterns_, which also names it Policy                                                                                                                                              |
-| `deleted`, `ClosedWorld`  | The closed-world assumption of Reiter, "On Closed World Data Bases" (1978)                                                                                                                                                       |
-| `unknown`, `Coverage`     | The open-world assumption                                                                                                                                                                                                        |
-| `expired`, `Retention`    | Cassandra's TTL; Kafka's `retention.ms`                                                                                                                                                                                          |
-| `rereads`                 | The lookback of dbt incremental models; the re-sync window of Fivetran                                                                                                                                                           |
-| `continues`               | The incremental marking of a mark-and-sweep garbage collector: each part marks, and the last part sweeps                                                                                                                         |
-| Groups and fingerprints   | The up-to-date checks of Make and Bazel                                                                                                                                                                                          |
-| `changes` of `diffGroups` | The offsets of Kafka Connect's `OffsetStorageWriter`, which flushes only the partitions written since the last flush; the incremental checkpoint of Flink's `RocksIncrementalSnapshotStrategy`, which uploads only new SST files |
+| This package             | Other systems                                                                                                                                                                                                                                                                           |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Snapshot differential    | Labio and Garcia-Molina, VLDB 1996; change data capture by diff compare in Kimball and Caserta, _The Data Warehouse ETL Toolkit_                                                                                                                                                        |
+| `DeletionPolicy`         | The Strategy pattern of Gamma et al., _Design Patterns_, which also names it Policy                                                                                                                                                                                                     |
+| `deleted`, `ClosedWorld` | The closed-world assumption of Reiter, "On Closed World Data Bases" (1978)                                                                                                                                                                                                              |
+| `unknown`, `Coverage`    | The open-world assumption                                                                                                                                                                                                                                                               |
+| `expired`, `Retention`   | Cassandra's TTL; Kafka's `retention.ms`                                                                                                                                                                                                                                                 |
+| `rereads`                | The lookback of dbt incremental models; the re-sync window of Fivetran                                                                                                                                                                                                                  |
+| `continues`              | The incremental marking of a mark-and-sweep garbage collector: each part marks, and the last part sweeps                                                                                                                                                                                |
+| Groups and fingerprints  | The up-to-date checks of Make and Bazel                                                                                                                                                                                                                                                 |
+| Snapshot changes         | The offsets of Kafka Connect's `OffsetStorageWriter`, which flushes only the partitions written since the last flush; the incremental checkpoint of Flink's `RocksIncrementalSnapshotStrategy`, which uploads only new SST files                                                        |
+| `SnapshotIndex`          | The Strategy pattern of Gamma et al., _Design Patterns_                                                                                                                                                                                                                                 |
+| `SqliteSnapshotIndex`    | The disk-based algorithms of Labio and Garcia-Molina, VLDB 1996; Scrapy 2.20's `DiskDupeFilter`, a set of seen fingerprints in SQLite (scrapy/scrapy@d890731b, `scrapy/dupefilters.py` lines 185-240); Heritrix's `BdbUriUniqFilter` in BerkeleyDB (internetarchive/heritrix3@ccce7884) |
 
 Airbyte has no equivalent. Outside change data capture, it deletes only when it replaces a complete stream, and its state decides what to read again, never what to delete.
 
@@ -403,35 +435,112 @@ type SnapshotChange<Data, State> =
     }
   | { readonly type: 'state'; readonly state: State }; // last
 
-type SnapshotState = {
-  readonly snapshot: Readonly<Record<string, SavedEntry>>;
-  readonly listed?: readonly string[]; // while a scan in parts is open
+// What a scan saw of one key: its fingerprint, with its expiry when the differential has expiresBy.
+type SavedEntry = string | readonly [fingerprint: string, expiresBy: string];
+
+type SavedGroup = {
+  readonly fingerprint: string | null;
+  readonly snapshot: Readonly<Record<string, SavedEntry>>; // sorted by key
 };
 
-type GroupedSnapshot = {
-  readonly groups: ReadonlyMap<string, SavedGroup>;
-  readonly unknown: ReadonlyMap<string, UnknownEntry>; // the holder: while a scan in parts is open
-  readonly listed: ReadonlySet<string>; // while a scan in parts is open
+type UnknownEntry = {
+  readonly saved: SavedEntry;
+  readonly holder?: string; // while a scan in parts is open
 };
 
 type KeyedChanges<Value> = {
-  readonly put: ReadonlyMap<string, Value>;
-  readonly remove: ReadonlySet<string>;
+  readonly put: Iterable<readonly [string, Value]>;
+  readonly remove: Iterable<string>;
+};
+
+type SnapshotChanges = {
+  readonly snapshot: KeyedChanges<SavedEntry>;
+  readonly listed: KeyedChanges<true>; // while a scan in parts is open
 };
 
 type GroupedSnapshotChanges = {
   readonly groups: KeyedChanges<SavedGroup>;
   readonly unknown: KeyedChanges<UnknownEntry>;
-  readonly listed: KeyedChanges<true>;
+  readonly listed: KeyedChanges<true>; // while a scan in parts is open
 };
 
-type GroupedSnapshotState = {
-  readonly snapshot: GroupedSnapshot; // for the next diff
-  readonly changes: GroupedSnapshotChanges; // since the snapshot the diff got
+type SavedEntries = Iterable<readonly [string, unknown]>;
+type StoredEntries =
+  | AsyncIterable<readonly [string, unknown]>
+  | Iterable<readonly [string, unknown]>;
+
+type SavedSnapshot<Entries = SavedEntries> = {
+  readonly snapshot: Entries;
+  readonly listed: Entries;
 };
+
+type SavedGroupedSnapshot<Entries = SavedEntries> = {
+  readonly groups: Entries;
+  readonly unknown: Entries;
+  readonly listed: Entries;
+};
+
+// The Strategies: the differential calls them; a caller makes, fills and disposes of them.
+interface SnapshotIndex extends AsyncDisposable {
+  begin(): void;
+  saved(key: string): SavedEntry | undefined;
+  see(key: string): boolean; // false: this diff listed the key before
+  put(key: string, entry: SavedEntry): void;
+  drop(key: string): void;
+  unseen(): Iterable<UnseenKey>; // in key order
+  finish(continues: boolean): SnapshotChanges; // the edits become the snapshot
+}
+
+interface GroupedSnapshotIndex extends AsyncDisposable {
+  begin(): void;
+  list(group: string, failed: boolean): boolean; // false: this diff listed the group before
+  group(group: string): IndexedGroup | undefined;
+  saved(key: string): SavedEntry | undefined;
+  see(key: string): boolean;
+  put(group: string, saved: SavedGroup): void;
+  drop(group: string): void;
+  unread(): Iterable<UnreadGroup>;
+  movedFrom(): Iterable<MovedFromGroup>;
+  vanished(): Iterable<VanishedKey>;
+  wait(key: string, entry: UnknownEntry): void; // in no group of the new snapshot
+  finish(continues: boolean): GroupedSnapshotChanges;
+}
+
+type UnseenKey = {
+  readonly key: string;
+  readonly saved: SavedEntry;
+  readonly listed: boolean;
+};
+type IndexedGroup = {
+  readonly fingerprint: string | null;
+  records(): Iterable<readonly [string, SavedEntry]>;
+};
+type UnreadGroup = {
+  readonly key: string;
+  readonly listed: boolean;
+  readonly failed: boolean;
+};
+type MovedFromGroup = {
+  readonly key: string;
+  readonly fingerprint: string | null;
+  readonly rest: readonly (readonly [string, SavedEntry])[];
+};
+type VanishedKey = {
+  readonly key: string;
+  readonly saved: SavedEntry;
+  readonly holder:
+    { readonly key: string; readonly listed: boolean } | undefined;
+};
+
+class MemorySnapshotIndex implements SnapshotIndex {
+  constructor(saved?: SavedSnapshot); // TypeError: an entry that diff did not write
+}
+
+class MemoryGroupedSnapshotIndex implements GroupedSnapshotIndex {
+  constructor(saved?: SavedGroupedSnapshot); // TypeError: an entry that diffGroups did not write
+}
 
 class SnapshotDifferential<Data extends Record<string, unknown>> {
-  static get noGroups(): GroupedSnapshot; // a new empty snapshot, for the first grouped scan
   constructor(options: SnapshotDifferentialOptions<Data>);
   readonly name: string;
   readonly primaryKey: readonly string[];
@@ -439,34 +548,44 @@ class SnapshotDifferential<Data extends Record<string, unknown>> {
   readonly policy: DeletionPolicy;
   diff(
     records: AsyncIterable<Data> | Iterable<Data>,
-    state: unknown, // null for the first scan
+    index: SnapshotIndex,
     options?: {
       readonly rereads?: (record: Data) => boolean;
       readonly continues?: boolean; // default: false
     },
-  ): AsyncGenerator<SnapshotChange<Data, SnapshotState>>;
+  ): AsyncGenerator<SnapshotChange<Data, SnapshotChanges>>;
   diffGroups(
     groups:
       | AsyncIterable<SnapshotGroup<Data> | KeptGroup | FailedGroup>
       | Iterable<SnapshotGroup<Data> | KeptGroup | FailedGroup>,
-    snapshot: GroupedSnapshot, // SnapshotDifferential.noGroups for the first scan
+    index: GroupedSnapshotIndex,
     options?: { readonly continues?: boolean }, // default: false
-  ): AsyncGenerator<SnapshotChange<Data, GroupedSnapshotState>>;
-  savedGroups(saved: {
-    readonly groups: ReadonlyMap<string, unknown>;
-    readonly unknown: ReadonlyMap<string, unknown>;
-    readonly listed: ReadonlyMap<string, unknown>;
-  }): GroupedSnapshot; // TypeError: an entry that diffGroups did not write
+  ): AsyncGenerator<SnapshotChange<Data, GroupedSnapshotChanges>>;
 }
 ```
 
-`SavedEntry`, `SavedGroup` and `UnknownEntry` are not exported. Save the state of `diff` and each entry of the changes of `diffGroups` as the diff gives them, and give them back unchanged.
+`@zukhruf/snapshot-differential/sqlite`:
+
+```ts
+class SqliteSnapshotIndex implements SnapshotIndex {
+  constructor(); // TEMP tables in an anonymous temporary file of SQLite
+  fill(saved: SavedSnapshot<StoredEntries>): Promise<void>; // before the first diff
+}
+
+class SqliteGroupedSnapshotIndex implements GroupedSnapshotIndex {
+  constructor();
+  fill(saved: SavedGroupedSnapshot<StoredEntries>): Promise<void>; // before the first diff
+}
+```
+
+Save each entry of the snapshot changes as the diff gives it, and give it back unchanged.
 
 ## Documentation
 
 **Recipes**
 
 - [Report only the records that changed since the last check](./docs/recipes/report-only-what-changed-since-the-last-check.md)
+- [Diff a scan with each snapshot index](./docs/recipes/diff-a-scan-with-each-snapshot-index.md)
 
 **Decisions**
 
@@ -480,7 +599,12 @@ class SnapshotDifferential<Data extends Record<string, unknown>> {
 - [ADR 0008: The caller can give the fingerprint](./docs/adr/0008-the-caller-can-give-the-fingerprint.md)
 - [ADR 0009: A vanished key names the group that held it](./docs/adr/0009-a-vanished-key-names-the-group-that-held-it.md)
 - [ADR 0010: A scan keeps a group that it failed to read](./docs/adr/0010-a-scan-keeps-a-group-that-it-failed-to-read.md)
-- [ADR 0011: A grouped diff gives what changed in each keyed collection](./docs/adr/0011-a-grouped-diff-gives-what-changed-in-each-keyed-collection.md)
+- [ADR 0011: A grouped diff gives what changed in each keyed collection](./docs/adr/0011-a-grouped-diff-gives-what-changed-in-each-keyed-collection.md) (superseded in part by ADR 0012)
+- [ADR 0012: The snapshot is in a snapshot index](./docs/adr/0012-the-snapshot-is-in-a-snapshot-index.md)
+
+**Copied code**
+
+- [Code copied in this package](./docs/copied-code.md)
 
 ## Development
 
@@ -494,7 +618,12 @@ npx nx run snapshot-differential:typecheck   # formats, lints, then type checks
 ```
 src/
   snapshot-differential.ts   SnapshotDifferential: diff, diffGroups, and the judgment of vanished keys
-  snapshot-state.ts          the saved snapshots, the changes of a grouped snapshot, and their guards
+  snapshot-index.ts          SnapshotIndex and GroupedSnapshotIndex, the Strategies that hold the snapshot
+  memory-snapshot-index.ts   MemorySnapshotIndex
+  memory-grouped-snapshot-index.ts   MemoryGroupedSnapshotIndex
+  sqlite.ts                  the exports of @zukhruf/snapshot-differential/sqlite
+  sqlite/                    SqliteSnapshotIndex and SqliteGroupedSnapshotIndex
+  snapshot-state.ts          the saved entries, the snapshot changes, and their guards
   deletion-policy.ts         DeletionPolicy, VanishedRecord, Verdict
   closed-world.ts            ClosedWorld
   retention.ts               Retention

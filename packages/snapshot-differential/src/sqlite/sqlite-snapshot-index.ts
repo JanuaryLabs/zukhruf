@@ -1,0 +1,261 @@
+import type { DatabaseSync, StatementSync } from 'node:sqlite';
+
+import { open } from '@zukhruf/sqlite-open';
+
+import type { SnapshotIndex, UnseenKey } from '../snapshot-index.ts';
+import {
+  type SavedEntry,
+  type SavedSnapshot,
+  type SnapshotChanges,
+  type StoredEntries,
+  expiryIn,
+  fingerprintIn,
+  invalid,
+  readEntry,
+  readListed,
+  savedEntryOf,
+} from '../snapshot-state.ts';
+
+// The snapshot and its listed keys; the edits of the diff that runs; and
+// what the last finished diff changed, which its changes read. Each table is
+// TEMP, so SQLite keeps it in an anonymous temporary file that the system
+// removes when the connection closes or the process dies.
+const schema = `
+  CREATE TEMP TABLE saved (key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, expires_by TEXT) WITHOUT ROWID;
+  CREATE TEMP TABLE listed (key TEXT PRIMARY KEY) WITHOUT ROWID;
+  CREATE TEMP TABLE seen (key TEXT PRIMARY KEY) WITHOUT ROWID;
+  CREATE TEMP TABLE put (key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, expires_by TEXT) WITHOUT ROWID;
+  CREATE TEMP TABLE dropped (key TEXT PRIMARY KEY) WITHOUT ROWID;
+  CREATE TEMP TABLE put_changes (key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, expires_by TEXT) WITHOUT ROWID;
+  CREATE TEMP TABLE remove_changes (key TEXT PRIMARY KEY) WITHOUT ROWID;
+  CREATE TEMP TABLE listed_put_changes (key TEXT PRIMARY KEY) WITHOUT ROWID;
+  CREATE TEMP TABLE listed_remove_changes (key TEXT PRIMARY KEY) WITHOUT ROWID;
+`;
+
+// A SnapshotIndex in SQLite, for a snapshot larger than memory (Labio and
+// Garcia-Molina's disk-based snapshot differential). Fill it with what a
+// store saved before its first diff. A diff writes its edits in one
+// transaction, so the heap holds one key at a time, and a diff that fails or
+// stops before its end leaves the snapshot as it was.
+export class SqliteSnapshotIndex implements SnapshotIndex {
+  readonly #database: DatabaseSync;
+  readonly #statements: Statements;
+  // Counts the diffs: the changes of a diff read the tables only until the
+  // next one begins, and only an index that no diff used takes a fill.
+  #diffs = 0;
+
+  constructor() {
+    this.#database = open(':memory:');
+    this.#database.exec('PRAGMA temp_store = FILE');
+    this.#database.exec(schema);
+    this.#statements = new Statements(this.#database);
+  }
+
+  // Writes what a store saved, one entry at a time, in one transaction: a
+  // fill that fails leaves the index as it was.
+  async fill(saved: SavedSnapshot<StoredEntries>): Promise<void> {
+    if (this.#diffs > 0)
+      throw new TypeError('A SqliteSnapshotIndex fills before its first diff');
+    const statements = this.#statements;
+    this.#database.exec('BEGIN');
+    try {
+      for await (const [key, value] of saved.snapshot) {
+        const entry = readEntry('snapshot', key, value);
+        if (
+          statements.fill.run(key, fingerprintIn(entry), expiryIn(entry))
+            .changes === 0
+        )
+          throw invalid('snapshot', key);
+      }
+      for await (const [key, value] of saved.listed) {
+        readListed(key, value);
+        statements.fillListed.run(key);
+      }
+      this.#database.exec('COMMIT');
+    } catch (error) {
+      this.#database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  begin(): void {
+    // A diff that did not finish holds its transaction: its edits go.
+    if (this.#database.isTransaction) this.#database.exec('ROLLBACK');
+    this.#diffs++;
+    this.#database.exec(`
+      BEGIN;
+      DELETE FROM put_changes;
+      DELETE FROM remove_changes;
+      DELETE FROM listed_put_changes;
+      DELETE FROM listed_remove_changes;
+    `);
+  }
+
+  saved(key: string): SavedEntry | undefined {
+    const row = this.#statements.saved.get(key);
+    return row === undefined ? undefined : entryOf(row);
+  }
+
+  see(key: string): boolean {
+    return this.#statements.see.run(key).changes === 1;
+  }
+
+  put(key: string, entry: SavedEntry): void {
+    this.#statements.put.run(key, fingerprintIn(entry), expiryIn(entry));
+  }
+
+  drop(key: string): void {
+    this.#statements.drop.run(key);
+  }
+
+  *unseen(): Generator<UnseenKey> {
+    for (const row of this.#statements.unseen.iterate())
+      yield {
+        key: text(row.key),
+        saved: entryOf(row),
+        listed: row.listed === 1,
+      };
+  }
+
+  // Keeps what the diff changed, makes its edits the snapshot, and commits.
+  finish(continues: boolean): SnapshotChanges {
+    this.#database.exec(`
+      INSERT INTO put_changes
+        SELECT p.key, p.fingerprint, p.expires_by FROM put p
+        LEFT JOIN saved s ON s.key = p.key
+        WHERE s.key IS NULL
+          OR s.fingerprint IS NOT p.fingerprint
+          OR s.expires_by IS NOT p.expires_by;
+      INSERT INTO remove_changes
+        SELECT d.key FROM dropped d
+        WHERE EXISTS (SELECT 1 FROM saved s WHERE s.key = d.key);
+      ${
+        continues
+          ? `INSERT INTO listed_put_changes
+               SELECT key FROM seen
+               WHERE NOT EXISTS (SELECT 1 FROM listed l WHERE l.key = seen.key);
+             INSERT INTO listed SELECT key FROM listed_put_changes;`
+          : `INSERT INTO listed_remove_changes SELECT key FROM listed;
+             DELETE FROM listed;`
+      }
+      DELETE FROM saved WHERE key IN (SELECT key FROM dropped);
+      INSERT OR REPLACE INTO saved SELECT key, fingerprint, expires_by FROM put;
+      DELETE FROM seen;
+      DELETE FROM put;
+      DELETE FROM dropped;
+      COMMIT;
+    `);
+    const statements = this.#statements;
+    const rows = this.#rows.bind(this);
+    return {
+      snapshot: {
+        put: rows(statements.putChanges, (row) => [
+          text(row.key),
+          entryOf(row),
+        ]),
+        remove: rows(statements.removeChanges, (row) => text(row.key)),
+      },
+      listed: {
+        put: rows(statements.listedPutChanges, (row) => [text(row.key), true]),
+        remove: rows(statements.listedRemoveChanges, (row) => text(row.key)),
+      },
+    };
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    if (this.#database.isOpen) this.#database.close();
+  }
+
+  // The rows of a statement as the caller iterates them, while the diff that
+  // gave them is the last one.
+  #rows<Value>(
+    statement: StatementSync,
+    value: (row: Row) => Value,
+  ): Iterable<Value> {
+    const diff = this.#diffs;
+    const current = () => {
+      if (diff !== this.#diffs)
+        throw new TypeError(
+          'The changes of a diff are read before the next diff of its index',
+        );
+    };
+    return {
+      *[Symbol.iterator]() {
+        current();
+        for (const row of statement.iterate()) {
+          current();
+          yield value(row);
+        }
+      },
+    };
+  }
+}
+
+type Row = Record<string, unknown>;
+
+class Statements {
+  readonly fill: StatementSync;
+  readonly fillListed: StatementSync;
+  readonly saved: StatementSync;
+  readonly see: StatementSync;
+  readonly put: StatementSync;
+  readonly drop: StatementSync;
+  readonly unseen: StatementSync;
+  readonly putChanges: StatementSync;
+  readonly removeChanges: StatementSync;
+  readonly listedPutChanges: StatementSync;
+  readonly listedRemoveChanges: StatementSync;
+
+  constructor(database: DatabaseSync) {
+    this.fill = database.prepare(
+      'INSERT INTO saved (key, fingerprint, expires_by) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
+    );
+    this.fillListed = database.prepare(
+      'INSERT INTO listed (key) VALUES (?) ON CONFLICT DO NOTHING',
+    );
+    this.saved = database.prepare(
+      'SELECT fingerprint, expires_by FROM saved WHERE key = ?',
+    );
+    this.see = database.prepare(
+      'INSERT INTO seen (key) VALUES (?) ON CONFLICT DO NOTHING',
+    );
+    this.put = database.prepare(
+      'INSERT INTO put (key, fingerprint, expires_by) VALUES (?, ?, ?)',
+    );
+    this.drop = database.prepare(
+      'INSERT INTO dropped (key) VALUES (?) ON CONFLICT DO NOTHING',
+    );
+    this.unseen = database.prepare(`
+      SELECT s.key, s.fingerprint, s.expires_by,
+        EXISTS (SELECT 1 FROM listed l WHERE l.key = s.key) AS listed
+      FROM saved s
+      WHERE NOT EXISTS (SELECT 1 FROM seen WHERE seen.key = s.key)
+      ORDER BY s.key
+    `);
+    this.putChanges = database.prepare(
+      'SELECT key, fingerprint, expires_by FROM put_changes ORDER BY key',
+    );
+    this.removeChanges = database.prepare(
+      'SELECT key FROM remove_changes ORDER BY key',
+    );
+    this.listedPutChanges = database.prepare(
+      'SELECT key FROM listed_put_changes ORDER BY key',
+    );
+    this.listedRemoveChanges = database.prepare(
+      'SELECT key FROM listed_remove_changes ORDER BY key',
+    );
+  }
+}
+
+function entryOf(row: Row): SavedEntry {
+  return savedEntryOf(
+    text(row.fingerprint),
+    row.expires_by === null ? null : text(row.expires_by),
+  );
+}
+
+function text(value: unknown): string {
+  if (typeof value !== 'string')
+    throw new TypeError(`SQLite gave ${String(value)} for a text`);
+  return value;
+}
