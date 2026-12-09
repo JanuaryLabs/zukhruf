@@ -206,7 +206,10 @@ test('a hand-written allowDefaultProject block stays, the files it names get no 
   assert.match(hand ?? '', /eslint\.config\.mjs:\d+/);
   assert.match(hand ?? '', /tsconfig\.scripts\.json/);
   assert.match(backend ?? '', /with 'apps\/\*\/sdk-it\.config\.ts'/);
-  assert.match(backend ?? '', /"include":\["sdk-it\.config\.ts"\]/);
+  assert.match(
+    backend ?? '',
+    /"include":\["openapi\.ts","sdk-it\.config\.ts"\]/,
+  );
   assert.match(hooks ?? '', /with '\.husky\/\*\.ts'/);
 });
 

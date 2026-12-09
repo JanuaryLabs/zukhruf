@@ -149,14 +149,15 @@ test('the tsconfigs keep type-check output out of dist', async () => {
   ]);
 });
 
-test('sdk-it.config.ts is type-checked by tsconfig.scripts.json, not by the default project of typed lint', async () => {
+test('sdk-it.config.ts and openapi.ts are type-checked by tsconfig.scripts.json, not by the default project of typed lint', async () => {
   const tree = generatorTree();
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
   assert.ok(tree.exists('apps/backend/sdk-it.config.ts'));
+  assert.ok(tree.exists('apps/backend/openapi.ts'));
   const scripts = readJson(tree, 'apps/backend/tsconfig.scripts.json');
-  assert.deepEqual(scripts.include, ['sdk-it.config.ts']);
+  assert.deepEqual(scripts.include, ['openapi.ts', 'sdk-it.config.ts']);
   assert.match(scripts.compilerOptions.outDir, /^out-tsc\//);
   assert.match(scripts.compilerOptions.tsBuildInfoFile, /^out-tsc\//);
   assert.ok(
@@ -335,8 +336,13 @@ test('each app gets an sdk-it client package with a committed stub', async () =>
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
   const config = tree.read('apps/backend/sdk-it.config.ts', 'utf-8') ?? '';
-  assert.match(config, /tsconfig: '\.\/tsconfig\.app\.json'/);
+  assert.match(config, /^import openapi from '\.\/openapi\.ts';$/m);
+  assert.match(config, /name: 'backend'/);
   assert.match(config, /packageName: '@acme\/backend-client'/);
+  assert.match(
+    tree.read('apps/backend/openapi.ts', 'utf-8') ?? '',
+    /tsconfig: new URL\('\.\/tsconfig\.app\.json', import\.meta\.url\)/,
+  );
   assert.equal(
     tree.read('apps/backend/.sdk-it/package.json', 'utf-8'),
     clientManifest('@acme/backend-client', '@acme/backend'),
@@ -362,6 +368,67 @@ test('a client stub that was edited by hand stays', async () => {
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
   assert.equal(tree.read('apps/backend/.sdk-it/package.json', 'utf-8'), stub);
+});
+
+// The pinned sdk-it runs the sdk target of a new app on disk: the app and the
+// base tsconfig that node-app and init write, with the packages that the app,
+// its sdk-it config and the generated client import linked from this repo
+// (#7749).
+test('the sdk target of a new app generates its client and writes the committed stub back unchanged', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const files: Record<string, string> = {};
+  for (const change of tree.listChanges()) {
+    if (
+      change.type !== 'DELETE' &&
+      (change.path.startsWith('apps/backend/') ||
+        change.path === 'tsconfig.base.json')
+    ) {
+      files[change.path] = change.content?.toString() ?? '';
+    }
+  }
+  const stub =
+    files['apps/backend/.sdk-it/package.json'] ??
+    assert.fail('node-app wrote no client stub');
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
+    files,
+  });
+  for (const name of [
+    '@sdk-it/cli',
+    '@sdk-it/hono',
+    '@sdk-it/openapi',
+    '@types/node',
+    'fast-content-type-parse',
+    'hono',
+    'zod',
+  ]) {
+    const manifest =
+      findPackageJSON(name, import.meta.url) ??
+      assert.fail(`${name} is not installed`);
+    const link = join(folder.path, 'node_modules', name);
+    await mkdir(dirname(link), { recursive: true });
+    await symlink(dirname(manifest), link);
+  }
+  const { command, options } = JSON.parse(stub).nx.targets.sdk;
+  const [program, ...args] = command.split(' ');
+  assert.equal(program, 'sdk-it');
+  const cli = join(folder.path, 'node_modules/@sdk-it/cli');
+  const { bin } = JSON.parse(await readFile(join(cli, 'package.json'), 'utf8'));
+  const client = join(folder.path, 'apps/backend/.sdk-it');
+
+  const run = await new Command(
+    process.execPath,
+    [join(cli, bin['sdk-it']), ...args],
+    {
+      env: options.env,
+      clock: globalThis,
+      cwd: options.cwd.replace('{projectRoot}', client),
+    },
+  ).run();
+
+  assert.equal(run.exitCode, 0, `${run.stdout}\n${run.stderr}`);
+  assert.ok((await readdir(join(client, 'dist/api'))).includes('health.js'));
+  assert.equal(await readFile(join(client, 'package.json'), 'utf8'), stub);
 });
 
 test('a second app adds no line and no workspace twice', async () => {

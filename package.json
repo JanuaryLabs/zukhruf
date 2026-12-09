@@ -90,6 +90,18 @@
   "overrides": {
     "@nx/react": {
       "express": "5.3.0"
+    },
+    "@sdk-it/cli": {
+      "@zukhruf/async": "^0.8.70",
+      "@zukhruf/fs": "^0.8.70"
+    },
+    "@sdk-it/core": {
+      "@zukhruf/async": "^0.8.70",
+      "@zukhruf/fs": "^0.8.70"
+    },
+    "@sdk-it/spec": {
+      "@zukhruf/async": "^0.8.70",
+      "@zukhruf/fs": "^0.8.70"
     }
   },
   "patchedDependencies": {
