@@ -3,6 +3,7 @@ import { access, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
+import { createAnthropic } from '@ai-sdk/anthropic';
 import type {
   Experimental_BatchV4,
   Experimental_BatchV4ItemResult,
@@ -15,7 +16,7 @@ import { z } from 'zod';
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { BatchMismatchError } from './batch-mismatch-error.ts';
-import type { BatchRequest } from './batch.ts';
+import type { BatchRequest, BatchResult } from './batch.ts';
 import { ProviderBatch } from './provider-batch.ts';
 
 const score = z.object({ score: z.literal([0, 1, 2, 3]) });
@@ -821,5 +822,171 @@ describe('ProviderBatch', () => {
     // Assert
     await assert.rejects(second, BatchMismatchError);
     assert.equal(fake.started.length, 1);
+  });
+
+  test("through @ai-sdk/anthropic, the Message Batches create holds each request with its custom_id, the batch's model and the output's schema, and the results JSONL comes back by id, parsed, after the batch ended", async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const batches = 'https://api.anthropic.com/v1/messages/batches';
+    const resultsUrl = `${batches}/msgbatch_01/results`;
+    // A Message Batches answer, as the Anthropic API documents it.
+    function messageBatch(status: 'in_progress' | 'ended') {
+      const ended = status === 'ended';
+      return {
+        id: 'msgbatch_01',
+        type: 'message_batch',
+        processing_status: status,
+        request_counts: {
+          processing: ended ? 0 : 2,
+          succeeded: ended ? 2 : 0,
+          errored: 0,
+          canceled: 0,
+          expired: 0,
+        },
+        created_at: '2026-12-09T10:00:00Z',
+        expires_at: '2026-12-10T10:00:00Z',
+        archived_at: null,
+        cancel_initiated_at: null,
+        ended_at: ended ? '2026-12-09T10:05:00Z' : null,
+        results_url: ended ? resultsUrl : null,
+      };
+    }
+    function message(text: string) {
+      return {
+        id: 'msg_01',
+        type: 'message',
+        role: 'assistant',
+        model: 'claude-haiku-4-5',
+        content: [{ type: 'text', text }],
+        stop_reason: 'end_turn',
+        stop_sequence: null,
+        usage: { input_tokens: 10, output_tokens: 3 },
+      };
+    }
+    // The results in another order than the requests, so a result found by
+    // its place and not by its custom_id would carry the other output.
+    const lines = [
+      {
+        custom_id: 'q2',
+        result: { type: 'succeeded', message: message('{"score":1}') },
+      },
+      {
+        custom_id: 'q1',
+        result: { type: 'succeeded', message: message('{"score":3}') },
+      },
+    ];
+    const events: string[] = [];
+    const created: unknown[] = [];
+    const firstCheck = Promise.withResolvers<void>();
+    let checks = 0;
+    async function messageBatches(
+      input: string | URL | Request,
+      init?: RequestInit,
+    ): Promise<Response> {
+      const request = new Request(input, init);
+      const route = `${request.method} ${request.url}`;
+      if (route === `POST ${batches}`) {
+        created.push(await request.json());
+        events.push('create');
+        return Response.json(messageBatch('in_progress'));
+      }
+      if (route === `GET ${batches}/msgbatch_01`) {
+        checks++;
+        const status = checks === 1 ? 'in_progress' : 'ended';
+        events.push(`status ${status}`);
+        firstCheck.resolve();
+        return Response.json(messageBatch(status));
+      }
+      if (route === `GET ${resultsUrl}`) {
+        events.push('results');
+        return new Response(
+          lines.map((line) => JSON.stringify(line)).join('\n'),
+        );
+      }
+      throw new TypeError(`No Message Batches route for ${route}`);
+    }
+    const clock = createClock();
+    const batch = new ProviderBatch({
+      provider: createAnthropic({ apiKey: 'test', fetch: messageBatches }),
+      model: 'claude-haiku-4-5',
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock,
+    });
+    const results: BatchResult[] = [];
+
+    // Act
+    const sent = (async () => {
+      for await (const result of batch.send({
+        requests: [
+          { id: 'q1', type: 'text', prompt: 'grade q1' },
+          { id: 'q2', type: 'text', prompt: 'grade q2' },
+        ],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      })) {
+        events.push(`result ${result.id}`);
+        results.push(result);
+      }
+    })();
+    await firstCheck.promise;
+    await clock.tickAsync(1_000);
+    await sent;
+
+    // Assert
+    const encoded = z
+      .object({
+        requests: z.array(
+          z.object({
+            custom_id: z.string(),
+            params: z.object({
+              model: z.string(),
+              output_config: z.object({ format: z.unknown() }),
+            }),
+          }),
+        ),
+      })
+      .parse(created[0]);
+    const format = {
+      type: 'json_schema',
+      schema: {
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+        properties: { score: { type: 'number', enum: [0, 1, 2, 3] } },
+        required: ['score'],
+        additionalProperties: false,
+      },
+    };
+    assert.deepEqual(
+      encoded.requests.map(({ custom_id, params }) => [
+        custom_id,
+        params.model,
+        params.output_config.format,
+      ]),
+      [
+        ['q1', 'claude-haiku-4-5', format],
+        ['q2', 'claude-haiku-4-5', format],
+      ],
+    );
+    assert.deepEqual(
+      results.map((result) =>
+        result.status === 'succeeded'
+          ? [result.id, result.output]
+          : [result.id, result.status],
+      ),
+      [
+        ['q2', { score: 1 }],
+        ['q1', { score: 3 }],
+      ],
+    );
+    assert.deepEqual(events, [
+      'create',
+      'status in_progress',
+      'status ended',
+      'status ended',
+      'results',
+      'result q2',
+      'result q1',
+    ]);
   });
 });
