@@ -1,6 +1,6 @@
 # @zukhruf/batch
 
-`@zukhruf/batch` sends many AI SDK text requests and gives one result for each request. Each request carries its own model and settings, as in the AI SDK. The batch holds only how the requests travel:
+`@zukhruf/batch` sends many AI SDK text requests and gives one result for each request. Each request carries its own prompt and settings, as in the AI SDK. The batch holds how the requests travel, and the model and provider options that a request without its own goes to ([ADR 0007](./docs/adr/0007-a-batch-holds-the-default-model-and-provider-options-and-a-request-may-replace-them.md)):
 
 - **`ProviderBatch`** sends them through the provider's batch API, such as Anthropic's Message Batches or OpenAI's Batch API. The provider runs them at its batch price, which is usually half the normal price, within 24 hours.
 - **`LocalBatch`** sends each request as its own `generateText` call, at most `concurrency` at once, for a provider with no batch API, such as OpenRouter or a local model server. It costs the full price and has no wait.
@@ -18,6 +18,8 @@ import { ProviderBatch } from '@zukhruf/batch';
 
 const batch = new ProviderBatch({
   provider: anthropic,
+  model: 'claude-haiku-5-5',
+  providerOptions: { anthropic: { effort: 'low' } },
   reference: 'reviews.batch.json',
   interval: 30_000,
   clock: globalThis,
@@ -31,9 +33,7 @@ const results = batch.send({
   requests: reviews.map((review) => ({
     id: review.id,
     type: 'text',
-    model: 'claude-haiku-5-5',
     prompt: `Classify the sentiment of: ${review.text}`,
-    providerOptions: { anthropic: { effort: 'low' } },
   })),
   output: Output.object({ schema: sentiment }),
   signal: undefined,
@@ -47,6 +47,27 @@ for await (const result of results) {
 }
 ```
 
+### Send one request to another model
+
+With the `ProviderBatch` above, a request's own `model` or `providerOptions` replaces the batch's. The two are not merged: a request with `providerOptions` sends only those.
+
+```ts
+batch.send({
+  requests: [
+    { id: 'easy', type: 'text', prompt: 'Classify: great' },
+    {
+      id: 'hard',
+      type: 'text',
+      model: 'claude-sonnet-5',
+      providerOptions: { anthropic: { effort: 'high' } },
+      prompt: 'Classify: not bad, not great',
+    },
+  ],
+  output: Output.object({ schema: sentiment }),
+  signal: undefined,
+});
+```
+
 ### Send through a provider with no batch API
 
 ```ts
@@ -56,6 +77,7 @@ import { LocalBatch } from '@zukhruf/batch';
 
 const batch = new LocalBatch({
   provider: createOpenRouter({}),
+  model: 'deepseek/deepseek-v4.1-flash-1017',
   concurrency: 4,
 });
 // batch.send({ requests, output, signal }) is unchanged: the same requests give results of the same shape.
@@ -63,17 +85,18 @@ const batch = new LocalBatch({
 
 ### Resume after a crash
 
-`ProviderBatch` writes the running batch to `reference` before it starts to wait. When the process ends during the wait, run the same `send` again: it finds the file, attaches to the same batch, and starts no new one, so nothing is paid twice. The file is deleted after the last result was read.
+`ProviderBatch` writes the running batch to `reference` before it starts to wait. When the process ends during the wait, run the same `send` again: it finds the file, attaches to the same batch, and starts no new one, so nothing is paid twice. The file is deleted after the last result was read. The file's sha256 is taken of the requests with the batch's model and provider options filled in, so a `send` from a batch with another `model` or `providerOptions` is a `BatchMismatchError`, not an attach to the old batch.
 
 ## What a call does underneath
 
-| Call                                                          | What happens                                                                                                                                                                                                                                                                  |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new ProviderBatch({ provider, reference, interval, clock })` | Keeps the four inputs. Nothing is sent.                                                                                                                                                                                                                                       |
-| `ProviderBatch.send(...)`, no file at `reference`             | `startBatch` of the AI SDK with the given provider, then the file `{ batch, sha256 }`, then `poll` of `@zukhruf/async` calls `getBatchStatus` every `interval` on `clock` until the status is not `pending`, then each item of `getBatchResults`, then the file is deleted.   |
-| `ProviderBatch.send(...)`, a file at `reference`              | When its `sha256` is the sha256 of these requests and the output's JSON schema, the same steps from the wait on. Else `BatchMismatchError`, and nothing is sent.                                                                                                              |
-| `new LocalBatch({ provider, concurrency })`                   | Keeps the two inputs. Nothing is sent.                                                                                                                                                                                                                                        |
-| `LocalBatch.send(...)`                                        | `ErrGroup.map` of `@zukhruf/async` runs `generateText` for each request through `provider.languageModel(request.model)`, at most `concurrency` at once, each as a `LocalCall` that turns its reply or its error into a result. Each result is given as soon as its call ends. |
+| Call                                                                                  | What happens                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new ProviderBatch({ provider, model, providerOptions, reference, interval, clock })` | Keeps the inputs. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                           |
+| `ProviderBatch.send(...)`, no requests                                                | Gives no result and ends. No AI SDK function is called (`startBatch` refuses an empty list), and the file at `reference` is neither read nor written ([ADR 0008](./docs/adr/0008-an-empty-send-gives-no-result.md)).                                                                                                                                                                         |
+| `ProviderBatch.send(...)`, no file at `reference`                                     | Each request without its own `model` or `providerOptions` takes the batch's, then `startBatch` of the AI SDK with the given provider, then the file `{ batch, sha256 }`, then `poll` of `@zukhruf/async` calls `getBatchStatus` every `interval` on `clock` until the status is not `pending`, then each item of `getBatchResults`, then the file is deleted.                                |
+| `ProviderBatch.send(...)`, a file at `reference`                                      | When its `sha256` is the sha256 of these requests (with the batch's model and provider options filled in) and the output's JSON schema, the same steps from the wait on. Else `BatchMismatchError`, and nothing is sent.                                                                                                                                                                     |
+| `new LocalBatch({ provider, model, providerOptions, concurrency })`                   | Keeps the inputs. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                           |
+| `LocalBatch.send(...)`                                                                | Each request without its own `model` or `providerOptions` takes the batch's, then `ErrGroup.map` of `@zukhruf/async` runs `generateText` for each request through `provider.languageModel(model)`, at most `concurrency` at once, each as a `LocalCall` that turns its reply or its error into a result. Each result is given as soon as its call ends. No requests: no result, and no call. |
 
 ## Results
 
@@ -88,11 +111,13 @@ Each result is the AI SDK's `TextBatchItemResult`, keyed by the request's `id`, 
 
 A result that is not `succeeded` stops nothing: the other requests go on.
 
+A `send` with no requests gives no result and ends, from either batch ([ADR 0008](./docs/adr/0008-an-empty-send-gives-no-result.md)).
+
 ## Errors
 
 | Error                                                          | When                                                                                                                                                                                            | What the caller does                   |
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| `BatchMismatchError`                                           | `reference` holds a batch that was started for other requests or another output.                                                                                                                | Delete the file, or give another path. |
+| `BatchMismatchError`                                           | `reference` holds a batch that was started for other requests, another output, or another batch `model` or `providerOptions`.                                                                   | Delete the file, or give another path. |
 | The `signal`'s reason                                          | The signal aborted. A provider batch keeps running at the provider, and its file stays, so the next `send` resumes it. A local batch starts no new call, and the calls in flight get the abort. | Nothing, or send again.                |
 | Any error that is not an AI SDK error in `LocalBatch`          | A defect, such as a `TypeError`. It stops the batch.                                                                                                                                            | Fix the defect.                        |
 | Errors of `startBatch`, `getBatchStatus` and `getBatchResults` | The provider cannot start or read the batch.                                                                                                                                                    | As the AI SDK documents them.          |
@@ -120,11 +145,11 @@ A result that is not `succeeded` stops nothing: the other requests go on.
 ## API
 
 ```ts
-// One AI SDK text request with no tools.
+// One AI SDK text request with no tools, whose model may be left to the batch.
 type BatchRequest = Omit<
   Experimental_TextBatchRequest,
-  'tools' | 'toolChoice' | 'toolOrder' | 'toolsContext'
->;
+  'tools' | 'toolChoice' | 'toolOrder' | 'toolsContext' | 'model'
+> & { readonly model?: string };
 
 type BatchOptions = {
   readonly requests: readonly BatchRequest[];
@@ -144,6 +169,8 @@ interface Batch {
 class ProviderBatch implements Batch {
   constructor(options: {
     readonly provider: Experimental_BatchProvider;
+    readonly model: string;
+    readonly providerOptions?: ProviderOptions;
     readonly reference: string;
     readonly interval: number;
     readonly clock: Clock;
@@ -153,6 +180,8 @@ class ProviderBatch implements Batch {
 class LocalBatch implements Batch {
   constructor(options: {
     readonly provider: LanguageModelProvider; // Pick<Provider, 'languageModel'>
+    readonly model: string;
+    readonly providerOptions?: ProviderOptions;
     readonly concurrency: number;
   });
 }
@@ -162,7 +191,7 @@ class BatchMismatchError extends Error {
 }
 ```
 
-`output` is required: `Output.text()` for plain text. `signal` is required, with `undefined` for none, as `poll` and `ErrGroup` of `@zukhruf/async` take their signal.
+`model` is the model id that a request without its own `model` goes to; `providerOptions` are the AI SDK's provider options that a request without its own takes whole. `output` is required: `Output.text()` for plain text. `signal` is required, with `undefined` for none, as `poll` and `ErrGroup` of `@zukhruf/async` take their signal.
 
 ## Why not an npm package
 

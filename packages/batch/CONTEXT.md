@@ -5,7 +5,7 @@ Many AI SDK text requests sent together, and one result for each request. The wo
 ## Language
 
 **Request**:
-One AI SDK text request: its own `id`, `model`, prompt or messages, and settings. It has no tools.
+One AI SDK text request: its own `id`, prompt or messages, and settings, and its own `model` and `providerOptions` when they differ from the batch's. It has no tools.
 _Avoid_: Job, task, call
 
 **Result**:
@@ -13,7 +13,7 @@ The AI SDK's batch item for one request, keyed by its `id`: succeeded (with an o
 _Avoid_: Response, answer
 
 **Batch**:
-How many requests travel. A batch knows nothing of what the requests ask.
+How many requests travel, and the model and provider options that a request without its own goes to. A batch knows nothing of what the requests ask.
 _Avoid_: Sender, grading, driver, queue
 
 **Provider batch**:
@@ -25,7 +25,7 @@ A batch that runs each request as its own call from this process, a limited numb
 _Avoid_: Fallback, emulated batch, live batch
 
 **Reference**:
-The file that holds a running provider batch and the sha256 of its requests and output, so that a new process can attach to the same batch.
+The file that holds a running provider batch and the sha256 of its requests (with the batch's model and provider options filled in) and output, so that a new process can attach to the same batch.
 _Avoid_: Checkpoint, state file, handle
 
 **Output**:

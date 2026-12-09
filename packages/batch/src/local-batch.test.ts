@@ -58,6 +58,7 @@ describe('LocalBatch', () => {
           }),
         },
       }),
+      model: 'm',
       concurrency: 2,
     });
 
@@ -87,6 +88,7 @@ describe('LocalBatch', () => {
     // Arrange
     const batch = new LocalBatch({
       provider: new MockProviderV4({ languageModels: {} }),
+      model: 'm',
       concurrency: 1,
     });
 
@@ -114,6 +116,7 @@ describe('LocalBatch', () => {
           }),
         },
       }),
+      model: 'm',
       concurrency: 1,
     });
 
@@ -144,6 +147,7 @@ describe('LocalBatch', () => {
           }),
         },
       }),
+      model: 'm',
       concurrency: 1,
     });
 
@@ -173,6 +177,7 @@ describe('LocalBatch', () => {
           }),
         },
       }),
+      model: 'm',
       concurrency: 1,
     });
 
@@ -199,6 +204,7 @@ describe('LocalBatch', () => {
     });
     const batch = new LocalBatch({
       provider: new MockProviderV4({ languageModels: { first, second } }),
+      model: 'm',
       concurrency: 2,
     });
 
@@ -265,6 +271,7 @@ describe('LocalBatch', () => {
           }),
         },
       }),
+      model: 'm',
       concurrency: 2,
     });
 
@@ -308,6 +315,7 @@ describe('LocalBatch', () => {
           }),
         },
       }),
+      model: 'm',
       concurrency: 2,
     });
 
@@ -357,6 +365,7 @@ describe('LocalBatch', () => {
           }),
         },
       }),
+      model: 'm',
       concurrency: 1,
     });
     const controller = new AbortController();
@@ -380,5 +389,120 @@ describe('LocalBatch', () => {
     // Assert
     await assert.rejects(sent, reason);
     assert.equal(calls, 1);
+  });
+
+  test('an empty send gives no result and calls no model', async () => {
+    // Arrange
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => reply('{"score":1}'),
+    });
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({ languageModels: { m: model } }),
+      model: 'm',
+      concurrency: 1,
+    });
+
+    // Act
+    const results = await collect(
+      batch.send({
+        requests: [],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.deepEqual(results, []);
+    assert.equal(model.doGenerateCalls.length, 0);
+  });
+
+  test("a request with no model goes to the batch's model with the batch's providerOptions", async () => {
+    // Arrange
+    const batchModel = new MockLanguageModelV4({
+      doGenerate: async () => reply('{"score":1}'),
+    });
+    const other = new MockLanguageModelV4({
+      doGenerate: async () => reply('{"score":2}'),
+    });
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({
+        languageModels: { 'batch-model': batchModel, other },
+      }),
+      model: 'batch-model',
+      providerOptions: { openai: { reasoningEffort: 'low' } },
+      concurrency: 1,
+    });
+
+    // Act
+    const [result] = await collect(
+      batch.send({
+        requests: [{ id: 'q1', type: 'text', prompt: 'p', temperature: 0 }],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.equal(result?.status, 'succeeded');
+    assert.deepEqual(result.output, { score: 1 });
+    assert.deepEqual(
+      batchModel.doGenerateCalls.map(({ providerOptions, temperature }) => ({
+        providerOptions,
+        temperature,
+      })),
+      [
+        {
+          providerOptions: { openai: { reasoningEffort: 'low' } },
+          temperature: 0,
+        },
+      ],
+    );
+    assert.equal(other.doGenerateCalls.length, 0);
+  });
+
+  test("a request's own model and providerOptions replace the batch's, with no merge", async () => {
+    // Arrange
+    const batchModel = new MockLanguageModelV4({
+      doGenerate: async () => reply('{"score":1}'),
+    });
+    const own = new MockLanguageModelV4({
+      doGenerate: async () => reply('{"score":2}'),
+    });
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({
+        languageModels: { 'batch-model': batchModel, own },
+      }),
+      model: 'batch-model',
+      providerOptions: {
+        openai: { reasoningEffort: 'low', parallelToolCalls: false },
+      },
+      concurrency: 1,
+    });
+
+    // Act
+    const [result] = await collect(
+      batch.send({
+        requests: [
+          {
+            id: 'q1',
+            type: 'text',
+            model: 'own',
+            prompt: 'p',
+            providerOptions: { openai: { reasoningEffort: 'high' } },
+          },
+        ],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.equal(result?.status, 'succeeded');
+    assert.deepEqual(result.output, { score: 2 });
+    assert.deepEqual(
+      own.doGenerateCalls.map(({ providerOptions }) => providerOptions),
+      [{ openai: { reasoningEffort: 'high' } }],
+    );
+    assert.equal(batchModel.doGenerateCalls.length, 0);
   });
 });

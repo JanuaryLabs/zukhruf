@@ -13,18 +13,26 @@ import { z } from 'zod';
 
 import { type Clock, poll } from '@zukhruf/async';
 
+import { BatchDefaults } from './batch-defaults.ts';
 import { BatchMismatchError } from './batch-mismatch-error.ts';
-import type { Batch, BatchOptions, BatchResult } from './batch.ts';
+import type {
+  Batch,
+  BatchOptions,
+  BatchResult,
+  ModelRequest,
+  ProviderOptions,
+} from './batch.ts';
 
 // Sends the requests through the provider's batch API (Anthropic's Message
 // Batches, OpenAI's Batch API) at its batch price, waits until the batch
-// ends, and gives its results. The running batch is saved to reference,
-// with the SHA-256 of its requests and output, so a rerun after a crash
-// reattaches to it and pays nothing twice; the file is deleted once every
-// result was read. provider is always given: startBatch with no provider
-// sends to the Vercel AI Gateway.
+// ends, and gives its results. The running batch is saved to reference, with
+// the SHA-256 of its requests (the batch's model and provider options filled
+// in) and output, so a rerun after a crash reattaches to it and pays nothing
+// twice; the file is deleted once every result was read. provider is always
+// given: startBatch with no provider sends to the Vercel AI Gateway.
 export class ProviderBatch implements Batch {
   readonly #provider: Experimental_BatchProvider;
+  readonly #defaults: BatchDefaults;
   readonly #reference: string;
   readonly #interval: number;
   readonly #clock: Clock;
@@ -34,13 +42,17 @@ export class ProviderBatch implements Batch {
     reference,
     interval,
     clock,
+    ...defaults
   }: {
     readonly provider: Experimental_BatchProvider;
+    readonly model: string;
+    readonly providerOptions?: ProviderOptions;
     readonly reference: string;
     readonly interval: number;
     readonly clock: Clock;
   }) {
     this.#provider = provider;
+    this.#defaults = new BatchDefaults(defaults);
     this.#reference = reference;
     this.#interval = interval;
     this.#clock = clock;
@@ -51,10 +63,17 @@ export class ProviderBatch implements Batch {
     output,
     signal,
   }: BatchOptions): AsyncIterable<BatchResult> {
+    // startBatch refuses an empty list, and an empty send has nothing to pay
+    // for or to resume, so it touches neither the provider nor the file.
+    if (requests.length === 0) return;
     const provider = this.#provider;
     // The AI SDK names the signal `abortSignal`.
     const abort = signal === undefined ? {} : { abortSignal: signal };
-    const batch = await this.#start({ requests, output, signal });
+    const batch = await this.#start({
+      requests: requests.map((request) => this.#defaults.request(request)),
+      output,
+      signal,
+    });
     await poll(
       async () => {
         const { status } = await getBatchStatus({ provider, batch, ...abort });
@@ -84,7 +103,11 @@ export class ProviderBatch implements Batch {
     requests,
     output,
     signal,
-  }: BatchOptions): Promise<Experimental_BatchReference> {
+  }: {
+    readonly requests: readonly ModelRequest[];
+    readonly output: BatchOptions['output'];
+    readonly signal: AbortSignal | undefined;
+  }): Promise<Experimental_BatchReference> {
     const sha256 = hash(
       'sha256',
       JSON.stringify({

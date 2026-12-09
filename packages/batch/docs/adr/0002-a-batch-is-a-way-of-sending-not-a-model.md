@@ -2,6 +2,8 @@
 
 Status: accepted by Ezz on 2026-12-09 (#7713).
 
+Superseded in part on 2026-12-09 for the model. A batch now also holds a default `model` and default `providerOptions`, and a request without its own goes to them ([ADR 0007](./0007-a-batch-holds-the-default-model-and-provider-options-and-a-request-may-replace-them.md)). The first two items below no longer hold as written. The way of sending, the `Batch` interface and the caller's choice of class stay true.
+
 The first design of the judge held the way of sending inside a model class: `AnthropicModel` sent through promptfoo, and a later draft had `BatchGrading` and `CallGrading`. Ezz refused each one ("you still mixing classes", "why you still couple them?"). The model, the settings and what the requests ask are not the business of the code that sends them.
 
 Inspect AI makes batching a run option (`eval(..., batch=True)`), apart from the model. `@agentproto/batch` says in its README: "Batch is not a model — it's a delivery mode."

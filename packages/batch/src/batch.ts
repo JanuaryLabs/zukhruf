@@ -6,13 +6,24 @@ import type {
   ToolSet,
 } from 'ai';
 
-// One AI SDK text request, with its own id, model and settings, and no tools:
-// a provider batch never runs a tool, so a batch carries none. The omit runs
-// on each member of the request's union (a prompt, or messages), so both
-// stay.
-export type BatchRequest = Experimental_TextBatchRequest extends infer Request
+// One AI SDK text request as it travels, with its model, and no tools: a
+// provider batch never runs a tool, so a batch carries none. The omit runs on
+// each member of the request's union (a prompt, or messages), so both stay.
+export type ModelRequest = Experimental_TextBatchRequest extends infer Request
   ? Request extends unknown
     ? Omit<Request, 'tools' | 'toolChoice' | 'toolOrder' | 'toolsContext'>
+    : never
+  : never;
+
+// The AI SDK's provider options, which the ai package does not export by
+// name.
+export type ProviderOptions = NonNullable<ModelRequest['providerOptions']>;
+
+// One request as the caller writes it: a request with no model goes to the
+// batch's model, and one with no providerOptions takes the batch's.
+export type BatchRequest = ModelRequest extends infer Request
+  ? Request extends ModelRequest
+    ? Omit<Request, 'model'> & { readonly model?: string }
     : never
   : never;
 

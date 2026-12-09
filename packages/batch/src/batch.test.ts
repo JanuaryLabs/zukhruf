@@ -28,6 +28,7 @@ describe('the batch types', () => {
     // Arrange
     const batch = new LocalBatch({
       provider: new MockProviderV4({ languageModels: {} }),
+      model: 'm',
       concurrency: 1,
     });
 
@@ -65,6 +66,7 @@ describe('the batch types', () => {
           }),
         },
       }),
+      model: 'm',
       concurrency: 1,
     });
 

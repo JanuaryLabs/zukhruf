@@ -9,9 +9,9 @@ import {
 } from 'ai';
 
 import type {
-  BatchRequest,
   BatchResult,
   LanguageModelProvider,
+  ModelRequest,
 } from './batch.ts';
 
 // One request sent as its own generateText call (Command): its result is the
@@ -20,7 +20,7 @@ import type {
 // caller.
 export class LocalCall {
   readonly #provider: LanguageModelProvider;
-  readonly #request: BatchRequest;
+  readonly #request: ModelRequest;
   readonly #output: Output.Output<unknown>;
   readonly #signal: AbortSignal;
 
@@ -31,7 +31,7 @@ export class LocalCall {
     signal,
   }: {
     readonly provider: LanguageModelProvider;
-    readonly request: BatchRequest;
+    readonly request: ModelRequest;
     readonly output: Output.Output<unknown>;
     readonly signal: AbortSignal;
   }) {
