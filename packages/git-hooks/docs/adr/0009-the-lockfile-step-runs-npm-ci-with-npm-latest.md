@@ -1,6 +1,6 @@
 # The lockfile step runs `npm ci --dry-run` with npm@latest, not with the npm on PATH
 
-Status: Accepted 2026-12-10. Extended 2026-12-10 (the owner, #7740): the install of a snapshot with packages runs npm@latest too; see [The snapshot install](#the-snapshot-install).
+Status: Accepted 2026-12-10. Extended 2026-12-10 (the owner, #7740): the install of a snapshot with packages runs npm@latest too; see [The snapshot install](#the-snapshot-install). Extended 2026-12-10 (the owner, #7743): the working-tree install of `MergeUpstream` and `NewestRelease` runs npm@latest too; see [The working-tree install](#the-working-tree-install).
 
 Decision-makers: the owner, 2026-12-10 (#7717): no npm version number in package.json, so `NoNumericPins` stays as it is and no `devEngines` floor is added; the gate uses npm@latest, the npm that the `pins` policy names and that CI installs.
 
@@ -23,6 +23,10 @@ When the dry run refuses, the step runs `npx --yes npm@latest --version` once an
 ### The snapshot install
 
 The install of a snapshot with packages (`src/snapshot/installs.ts`) runs `npx --yes npm@latest ci --ignore-scripts --no-audit --no-fund`, and `npx --yes npm@latest rebuild <names>` after it, with the same npx flags as the dry run. npm 11 does not apply the patches of `patchedDependencies`: on the devbox (npm 11.21.3) the install held each patched package unpatched, so a step that ran the commit's code saw other files than CI, which installs npm@latest. `npm ci` has no `--prefer-offline` here, as before: it reads the cache by the integrity of the lockfile.
+
+### The working-tree install
+
+When `MergeUpstream` or `NewestRelease` moves a lockfile of the working tree, `Push.installWorkingTree` runs `npx --yes npm@latest ci --include=dev --no-audit --no-fund` in each project whose lockfile changed, with the same npx flags as the dry run (#7743, the owner 2026-12-10). With the npm on PATH (npm 11.21.3 on the devbox), a merge that brought a lockfile with a `patchedDependencies` patch installed the dependency unpatched, so the commands of the repo loaded other files than CI. The three places share one module, `src/npm/npm-latest.ts`: the command `npx` and its leading arguments `--yes npm@latest`.
 
 ## Considered Options
 

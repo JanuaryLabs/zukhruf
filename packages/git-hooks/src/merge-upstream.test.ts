@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { hash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   chmod,
@@ -289,6 +290,94 @@ test('a merge that brings a changed lockfile runs npm ci in its folder of the wo
     (await lstat(join(repo.root, 'node_modules/shared'))).isSymbolicLink(),
   );
   assert.equal(await repo.git('status', '--porcelain'), '');
+});
+
+test('a merge that brings a changed lockfile with patchedDependencies installs the dependency patched in the working tree', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await upstreamRepository(folder.path);
+  // npm@latest, as CI installs: npm 11, which the PATH can hold first, does
+  // not apply the patch, and writes no `patched` entry in the lockfile.
+  const npm = async (...args: string[]) => {
+    const run = await new Command(
+      'npx',
+      ['--yes', 'npm@latest', ...args, '--no-audit', '--no-fund'],
+      { env: repo.environment, clock: globalThis, cwd: repo.peer },
+    ).run();
+    if (run.exitCode !== 0) throw new ExitError('npm', run);
+  };
+  // npm patches only a dependency from a registry, so the lockfile resolves
+  // probe-dep from the default registry; its tarball is in the npm cache of
+  // the .npmrc, which npm reads by the integrity of the lockfile, so no
+  // install fetches it.
+  const source = join(folder.path, 'probe-dep');
+  await mkdir(source);
+  await writeFile(
+    join(source, 'package.json'),
+    JSON.stringify({ name: 'probe-dep', version: '1.0.0', main: 'index.js' }),
+  );
+  await writeFile(join(source, 'index.js'), "exports.v = 'original';\n");
+  const pack = await new Command(
+    'npm',
+    ['pack', '--offline', '--pack-destination', folder.path],
+    { env: repo.environment, clock: globalThis, cwd: source },
+  ).run();
+  if (pack.exitCode !== 0) throw new ExitError('npm pack', pack);
+  const tarball = join(folder.path, 'probe-dep-1.0.0.tgz');
+  await repo.peerWrite('.npmrc', `cache=${join(folder.path, 'npm-cache')}\n`);
+  await npm('cache', 'add', tarball);
+  await repo.peerWrite(
+    'package.json',
+    `${JSON.stringify({
+      name: 'probe',
+      private: true,
+      type: 'module',
+      dependencies: { 'probe-dep': '1.0.0' },
+      patchedDependencies: {
+        'probe-dep@1.0.0': 'patches/probe-dep@1.0.0.patch',
+      },
+    })}\n`,
+  );
+  await repo.peerWrite(
+    'patches/probe-dep@1.0.0.patch',
+    "--- a/index.js\n+++ b/index.js\n@@ -1 +1 @@\n-exports.v = 'original';\n+exports.v = 'patched';\n",
+  );
+  await repo.peerWrite(
+    'package-lock.json',
+    `${JSON.stringify({
+      name: 'probe',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { name: 'probe', dependencies: { 'probe-dep': '1.0.0' } },
+        'node_modules/probe-dep': {
+          version: '1.0.0',
+          resolved:
+            'https://registry.npmjs.org/probe-dep/-/probe-dep-1.0.0.tgz',
+          integrity: `sha512-${hash('sha512', await readFile(tarball), 'base64')}`,
+        },
+      },
+    })}\n`,
+  );
+  // npm records the hash of the patch in the lockfile.
+  await npm('install', '--offline');
+  await repo.peerPush('peer');
+  await repo.write('b.txt', 'b\n');
+  await repo.commit('second');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.match(
+    result.stderr,
+    /^pull\s+merged 1 commit from origin\/main as [0-9a-f]{7}; push again$/m,
+  );
+  assert.doesNotMatch(result.stderr, /npm ci failed/);
+  assert.equal(
+    await repo.read('node_modules/probe-dep/index.js'),
+    "exports.v = 'patched';\n",
+  );
 });
 
 test('a push of a branch that is an ancestor of its remote branch fast-forwards to it as git pull does, without a merge commit', async () => {

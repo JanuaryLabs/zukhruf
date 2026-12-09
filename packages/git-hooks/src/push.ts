@@ -11,6 +11,7 @@ import {
   mergeUpstream,
 } from './branch-commit.ts';
 import { type Git, gitIn } from './git.ts';
+import { npmLatest } from './npm/npm-latest.ts';
 import { type RefUpdate, readRefUpdates } from './ref-update.ts';
 import {
   PackagedSnapshot,
@@ -189,15 +190,16 @@ export class Push {
 
   // Runs `npm ci --include=dev` in each folder of the working tree, with the
   // tool environment, so the commands of the repo load the packages of its
-  // lockfile.
+  // lockfile. It runs npm@latest, never the npm on PATH: npm 11 does not
+  // apply the patches of `patchedDependencies` (ADR 0009, #7743).
   async installWorkingTree(
     folders: readonly string[],
   ): Promise<readonly ProcessResult[]> {
     const results: ProcessResult[] = [];
     for (const folder of folders) {
       const run = await new Command(
-        'npm',
-        ['ci', '--include=dev', '--no-audit', '--no-fund'],
+        npmLatest.command,
+        [...npmLatest.args, 'ci', '--include=dev', '--no-audit', '--no-fund'],
         {
           env: this.#snapshots.toolEnvironment,
           clock: globalThis,

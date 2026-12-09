@@ -4,15 +4,9 @@ import {
   Lockfile,
   dependencySpecs,
 } from './npm/lockfile.ts';
+import { npmLatest } from './npm/npm-latest.ts';
 import { type Outcome, Step } from './step.ts';
 import type { Tree } from './tree.ts';
-
-// npx runs the newest npm: `--yes` installs it without a prompt. npx asks
-// the registry for the `latest` tag on each run, a revalidation of the
-// cached packument, and runs the npm of its cache while the tag still names
-// it; a new latest is installed once into that cache. Offline, the cached
-// packument answers.
-const npmLatest = ['--yes', 'npm@latest'];
 
 const install =
   'Run `npx npm@latest install`, stage package-lock.json, and commit again.';
@@ -59,8 +53,8 @@ export class LockfileSync extends Step<Commit> {
         ].join('\n'),
       );
     const snapshot = await commit.snapshot();
-    const { status, stderr } = await snapshot.run('npx', [
-      ...npmLatest,
+    const { status, stderr } = await snapshot.run(npmLatest.command, [
+      ...npmLatest.args,
       'ci',
       '--dry-run',
       '--ignore-scripts',
@@ -69,7 +63,10 @@ export class LockfileSync extends Step<Commit> {
       '--prefer-offline',
     ]);
     if (status !== 0) {
-      const version = await snapshot.run('npx', [...npmLatest, '--version']);
+      const version = await snapshot.run(npmLatest.command, [
+        ...npmLatest.args,
+        '--version',
+      ]);
       const npm =
         version.status === 0 ? `npm ${version.stdout.trim()}` : 'npm@latest';
       return this.fail(
