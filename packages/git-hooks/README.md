@@ -98,9 +98,9 @@ await preCommit([new Sync(), new Format(), new NoNumericPins()]);
 `LockfileSync` runs when a commit changes a `package.json`, `package-lock.json` or `.npmrc`, a deletion included. The commit stops when the staged lockfile does not record the staged manifests, so CI and each image install the commit with `npm ci`:
 
 - each dependency of a staged `package.json` must have the spec that the lockfile recorded for its project. `npm ci` accepts a range edit that the locked version still satisfies, such as `^1.0.0` to `^1.2.0` with `1.3.0` locked, so the lockfile would keep the old range;
-- then `npm ci --dry-run` runs in the snapshot of the staged commit: npm's own check that the lockfile holds each dependency of each `package.json`, such as a new workspace package. It reads the npm cache first and the registry only for what the cache does not hold.
+- then `npm ci --dry-run` runs in the snapshot of the staged commit: npm's own check that the lockfile holds each dependency of each `package.json`, such as a new workspace package. It reads the npm cache first and the registry only for what the cache does not hold. It runs with `npx --yes npm@latest`, the npm that CI installs, never the `npm` on PATH: npm 12 refuses a lockfile that lost the `patched` entry of a `patchedDependencies` patch, and npm 11 accepts it ([ADR 0009](./docs/adr/0009-the-lockfile-step-runs-npm-ci-with-npm-latest.md)). The message names the npm version that refused.
 
-A commit with a `package.json` and no `package-lock.json` stops too. The fix for each case is the same: run `npm install`, stage `package-lock.json`, and commit again.
+A commit with a `package.json` and no `package-lock.json` stops too. The fix for each case is the same: run `npx npm@latest install`, stage `package-lock.json`, and commit again.
 
 ```ts
 import { LockfileSync, NpmrcPolicy, preCommit } from '@zukhruf/git-hooks';
@@ -1170,5 +1170,6 @@ function commitMsg(
 - [ADR 0005](./docs/adr/0005-install-rules-are-read-from-the-staged-lockfile.md): two install rules of the monorepo standard are read from the staged lockfile.
 - [ADR 0007](./docs/adr/0007-a-pre-push-step-brings-the-repo-to-the-newest-release-of-a-scope.md): a pre-push step brings the repo to the newest release of a scope.
 - [ADR 0008](./docs/adr/0008-a-pre-push-step-merges-the-upstream-branch.md): a pre-push step merges the remote branch into the branch that HEAD is on.
+- [ADR 0009](./docs/adr/0009-the-lockfile-step-runs-npm-ci-with-npm-latest.md): the lockfile step runs `npm ci --dry-run` with npm@latest, not with the npm on PATH.
 
 **Copied code**: [Code copied in this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks. [Code copied from @zukhruf/nx](./docs/copied-from-nx.md) records the pin rule that `NewestRelease` copies.

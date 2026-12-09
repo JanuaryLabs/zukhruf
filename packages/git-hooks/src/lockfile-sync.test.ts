@@ -217,3 +217,65 @@ test('a staged package.json that is not JSON is stopped, and the hook names it w
   assert.match(result.stderr, /packages\/a\/package\.json {2}is not JSON/);
   assert.doesNotMatch(result.stderr, /\n\s+at /);
 });
+
+test('a lockfile that lost the patched entry of a patchedDependencies patch is stopped by npm@latest, even where the npm on PATH accepts it', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, lockfileOnly);
+  await mkdir(join(repo.root, 'patches'));
+  await repo.write(
+    'patches/left-pad@1.3.0.patch',
+    [
+      'diff --git a/index.js b/index.js',
+      '--- a/index.js',
+      '+++ b/index.js',
+      '@@ -1,1 +1,1 @@',
+      "-'use strict';",
+      "+'use strict'; // patched",
+      '',
+    ].join('\n'),
+  );
+  await repo.write(
+    'package.json',
+    json({
+      name: 'probe',
+      dependencies: { 'left-pad': '^1.0.0' },
+      patchedDependencies: { 'left-pad@1.3.0': 'patches/left-pad@1.3.0.patch' },
+    }),
+  );
+  // As npm 11 writes back the lockfile that npm 12 wrote: lockfileVersion 4
+  // kept, the `patched` entry of node_modules/left-pad gone. npm 11 runs
+  // `npm ci` of it without an error; no registry here.
+  await repo.write(
+    'package-lock.json',
+    json({
+      name: 'probe',
+      lockfileVersion: 4,
+      requires: true,
+      packages: {
+        '': { name: 'probe', dependencies: { 'left-pad': '^1.0.0' } },
+        'node_modules/left-pad': {
+          version: '1.3.0',
+          resolved: 'https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz',
+          integrity:
+            'sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQEbP7qtGhMhQ0QgIP/vdkgm8yT+hjNyaLkaF0hCVUG4TBAg==',
+        },
+      },
+    }),
+  );
+  await repo.git('add', '.');
+
+  // Act
+  const result = await repo.commit('drop the patched entry');
+
+  // Assert
+  assert.notEqual(result.code, 0);
+  assert.match(
+    result.stderr,
+    /npm ci does not accept the staged package-lock\.json \(npm \d+\.\d+\.\d+ ran it\)/,
+  );
+  assert.match(
+    result.stderr,
+    /declares a patch for left-pad@1\.3\.0 that the lock file does not record/,
+  );
+});
