@@ -1,6 +1,6 @@
 # A batch is a way of sending, not a model
 
-Status: proposed, for review (#7713).
+Status: accepted by Ezz on 2026-12-09 (#7713).
 
 The first design of the judge held the way of sending inside a model class: `AnthropicModel` sent through promptfoo, and a later draft had `BatchGrading` and `CallGrading`. Ezz refused each one ("you still mixing classes", "why you still couple them?"). The model, the settings and what the requests ask are not the business of the code that sends them.
 

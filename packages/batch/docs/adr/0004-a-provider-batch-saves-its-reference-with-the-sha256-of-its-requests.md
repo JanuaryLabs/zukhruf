@@ -1,6 +1,6 @@
 # A provider batch saves its reference with the sha256 of its requests
 
-Status: proposed, for review (#7713).
+Status: accepted by Ezz on 2026-12-09 (#7713).
 
 A provider batch can run for hours. When the process ends during the wait, a new `startBatch` pays for every request again. The AI SDK gives a reference that can be written to a file (`BatchReference`: `version`, `id`, `provider`), but it does not say which requests the batch holds. A rerun with changed requests would read the old batch's answers as answers to the new requests.
 

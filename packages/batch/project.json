@@ -1,0 +1,7 @@
+{
+  "name": "batch",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/batch/src",
+  "projectType": "library",
+  "tags": ["layer:island", "std:base"]
+}

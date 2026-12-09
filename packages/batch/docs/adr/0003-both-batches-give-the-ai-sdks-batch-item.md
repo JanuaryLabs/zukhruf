@@ -1,6 +1,6 @@
 # Both batches give the AI SDK's batch item
 
-Status: proposed, for review (#7713).
+Status: accepted by Ezz on 2026-12-09 (#7713).
 
 A local batch calls `generateText`, which throws `NoObjectGeneratedError` for the whole call when the reply does not fit the output. A provider batch reads its results with `getBatchResults`, which gives such a reply as `succeeded` with an `outputError`, and keeps its text and usage (`parseBatchOutput` in `ai` 7.1.3: "Failures are reported as `outputError` so that one malformed item does not affect the rest of the batch or discard the item's text and usage").
 

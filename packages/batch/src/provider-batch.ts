@@ -1,0 +1,134 @@
+import { hash } from 'node:crypto';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+
+import {
+  type Experimental_BatchProvider,
+  type Experimental_BatchReference,
+  experimental_getBatchResults as getBatchResults,
+  experimental_getBatchStatus as getBatchStatus,
+  experimental_startBatch as startBatch,
+} from 'ai';
+import { z } from 'zod';
+
+import { type Clock, poll } from '@zukhruf/async';
+
+import { BatchMismatchError } from './batch-mismatch-error.ts';
+import type { Batch, BatchOptions, BatchResult } from './batch.ts';
+
+// Sends the requests through the provider's batch API (Anthropic's Message
+// Batches, OpenAI's Batch API) at its batch price, waits until the batch
+// ends, and gives its results. The running batch is saved to reference,
+// with the SHA-256 of its requests and output, so a rerun after a crash
+// reattaches to it and pays nothing twice; the file is deleted once every
+// result was read. provider is always given: startBatch with no provider
+// sends to the Vercel AI Gateway.
+export class ProviderBatch implements Batch {
+  readonly #provider: Experimental_BatchProvider;
+  readonly #reference: string;
+  readonly #interval: number;
+  readonly #clock: Clock;
+
+  constructor({
+    provider,
+    reference,
+    interval,
+    clock,
+  }: {
+    readonly provider: Experimental_BatchProvider;
+    readonly reference: string;
+    readonly interval: number;
+    readonly clock: Clock;
+  }) {
+    this.#provider = provider;
+    this.#reference = reference;
+    this.#interval = interval;
+    this.#clock = clock;
+  }
+
+  async *send({
+    requests,
+    output,
+    signal,
+  }: BatchOptions): AsyncIterable<BatchResult> {
+    const provider = this.#provider;
+    // The AI SDK names the signal `abortSignal`.
+    const abort = signal === undefined ? {} : { abortSignal: signal };
+    const batch = await this.#start({ requests, output, signal });
+    await poll(
+      async () => {
+        const { status } = await getBatchStatus({ provider, batch, ...abort });
+        return status === 'pending' ? undefined : status;
+      },
+      { interval: this.#interval, signal, clock: this.#clock },
+    );
+    for await (const result of getBatchResults({
+      provider,
+      batch,
+      output,
+      ...abort,
+    })) {
+      // Only text requests were sent, so no other item comes back.
+      if (result.type !== 'text')
+        throw new TypeError(
+          `Batch ${batch.id} gave a ${result.type} result for request ${result.id}`,
+        );
+      yield result;
+    }
+    await rm(this.#reference);
+  }
+
+  // The saved batch of these requests, or a new batch, saved before its first
+  // wait.
+  async #start({
+    requests,
+    output,
+    signal,
+  }: BatchOptions): Promise<Experimental_BatchReference> {
+    const sha256 = hash(
+      'sha256',
+      JSON.stringify({
+        requests,
+        format: await output.responseFormat,
+      }),
+    );
+    const saved = await this.#saved();
+    if (saved !== undefined) {
+      if (saved.sha256 !== sha256)
+        throw new BatchMismatchError(this.#reference);
+      return saved.batch;
+    }
+    const { version, id, provider } = await startBatch({
+      provider: this.#provider,
+      requests,
+      output,
+      ...(signal === undefined ? {} : { abortSignal: signal }),
+    });
+    const batch = { version, id, provider };
+    await mkdir(dirname(this.#reference), { recursive: true });
+    await writeFile(
+      this.#reference,
+      `${JSON.stringify({ batch, sha256 }, undefined, 2)}\n`,
+    );
+    return batch;
+  }
+
+  async #saved(): Promise<z.infer<typeof saved> | undefined> {
+    try {
+      return saved.parse(JSON.parse(await readFile(this.#reference, 'utf8')));
+    } catch (error) {
+      if (Error.isError(error) && 'code' in error && error.code === 'ENOENT')
+        return undefined;
+      throw error;
+    }
+  }
+}
+
+const saved = z.object({
+  batch: z.object({
+    version: z.literal(2),
+    id: z.string(),
+    provider: z.string(),
+  }),
+  sha256: z.string(),
+});

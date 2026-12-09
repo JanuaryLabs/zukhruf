@@ -1,6 +1,6 @@
 # A provider batch waits with poll on a clock that the caller gives
 
-Status: proposed, for review (#7713).
+Status: accepted by Ezz on 2026-12-09 (#7713).
 
 A provider batch ends between minutes and 24 hours after it starts. zukhruf ADR 0004 says that a library that waits takes the clock as an input, so a test can move a fake clock instead of waiting.
 

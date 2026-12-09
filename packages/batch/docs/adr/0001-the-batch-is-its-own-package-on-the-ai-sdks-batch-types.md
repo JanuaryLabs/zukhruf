@@ -1,6 +1,6 @@
 # The batch is its own package, on the AI SDK's batch types
 
-Status: proposed, for review (#7713).
+Status: accepted by Ezz on 2026-12-09 (#7713).
 
 retrieval-eval's judge grades about 3,700 query and document pairs with an LLM. Claude grades them through Anthropic's Message Batches at half price, and DeepSeek grades the pairs that Claude refuses through OpenRouter, which has no batch for it at a lower price. Both need the same thing: send many requests, get one result for each.
 

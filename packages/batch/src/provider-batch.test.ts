@@ -1,0 +1,557 @@
+import assert from 'node:assert/strict';
+import { access, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { describe, test } from 'node:test';
+
+import type {
+  Experimental_BatchV4,
+  Experimental_BatchV4ItemResult,
+  Experimental_BatchV4StartOptions,
+} from '@ai-sdk/provider';
+import { createClock } from '@sinonjs/fake-timers';
+import { APICallError, Output } from 'ai';
+import { z } from 'zod';
+
+import { TemporaryFiles } from '@zukhruf/fs';
+
+import { BatchMismatchError } from './batch-mismatch-error.ts';
+import type { BatchRequest } from './batch.ts';
+import { ProviderBatch } from './provider-batch.ts';
+
+const score = z.object({ score: z.literal([0, 1, 2, 3]) });
+
+// A model reply as a provider's batch gives it: its text, and 10 input and 3
+// output tokens.
+function reply(text: string) {
+  return {
+    content: [{ type: 'text' as const, text }],
+    finishReason: { unified: 'stop' as const, raw: 'end_turn' },
+    usage: {
+      inputTokens: {
+        total: 10,
+        noCache: 10,
+        cacheRead: undefined,
+        cacheWrite: undefined,
+      },
+      outputTokens: { total: 3, text: 3, reasoning: undefined },
+    },
+    warnings: [],
+  };
+}
+
+// A provider batch API that runs no model. It keeps the requests of each
+// batch it starts, answers `pending` to the first pendingChecks status checks
+// and then `ending`, and gives each request the item that answer builds.
+// checked(n) resolves once n status checks happened, so a test moves the
+// fake clock only after the wait has begun.
+function scriptedProvider({
+  pendingChecks,
+  ending,
+  answer,
+}: {
+  readonly pendingChecks: number;
+  readonly ending: 'completed' | 'failed';
+  readonly answer: (id: string) => Experimental_BatchV4ItemResult;
+}) {
+  const started: Experimental_BatchV4StartOptions[] = [];
+  const waits: { readonly count: number; readonly resolve: () => void }[] = [];
+  let checks = 0;
+  const provider: Experimental_BatchV4 = {
+    specificationVersion: 'v4',
+    provider: 'scripted',
+    supportedUrls: {},
+    async doStartBatch(options) {
+      started.push(options);
+      return {
+        batchId: `batch-${started.length}`,
+        status: 'pending',
+        warnings: [],
+      };
+    },
+    async doGetBatchStatus() {
+      checks++;
+      for (const wait of waits) if (checks >= wait.count) wait.resolve();
+      return { status: checks > pendingChecks ? ending : 'pending' };
+    },
+    async doGetBatchResults({ batchId }) {
+      const batch = started[Number(batchId.slice('batch-'.length)) - 1];
+      if (batch === undefined)
+        throw new TypeError(`No batch ${batchId} was started`);
+      return ReadableStream.from(batch.requests.map(({ id }) => answer(id)));
+    },
+  };
+  return {
+    provider,
+    started,
+    checks: () => checks,
+    checked(count: number): Promise<void> {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      waits.push({ count, resolve });
+      if (checks >= count) resolve();
+      return promise;
+    },
+  };
+}
+
+function succeeded(id: string): Experimental_BatchV4ItemResult {
+  return {
+    type: 'text',
+    id,
+    status: 'succeeded',
+    result: reply('{"score":3}'),
+  };
+}
+
+const requests: readonly BatchRequest[] = [
+  { id: 'q1', type: 'text', model: 'claude-haiku-5-5', prompt: 'grade q1' },
+  { id: 'q2', type: 'text', model: 'claude-haiku-5-5', prompt: 'grade q2' },
+];
+
+describe('ProviderBatch', () => {
+  test('a second send with other requests, after a first send stopped during its wait, throws BatchMismatchError and starts no batch', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    const fake = scriptedProvider({
+      // Pending at the first check, so the first send waits; a second send that
+      // attached by mistake would end and fail the rejects check below.
+      pendingChecks: 1,
+      ending: 'completed',
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const batch = new ProviderBatch({
+      provider: fake.provider,
+      reference,
+      interval: 1_000,
+      clock,
+    });
+    const controller = new AbortController();
+    const first = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: controller.signal,
+      }),
+    );
+    await fake.checked(1);
+    controller.abort(new Error('the process ended'));
+    await assert.rejects(first);
+
+    // Act
+    const second = Array.fromAsync(
+      batch.send({
+        requests: [{ id: 'other', type: 'text', model: 'm', prompt: 'p' }],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    await assert.rejects(second, BatchMismatchError);
+    assert.equal(fake.started.length, 1);
+  });
+
+  test('a second send with the same requests and another output throws BatchMismatchError', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    const fake = scriptedProvider({
+      // Pending at the first check, so the first send waits; a second send that
+      // attached by mistake would end and fail the rejects check below.
+      pendingChecks: 1,
+      ending: 'completed',
+      answer: succeeded,
+    });
+    const batch = new ProviderBatch({
+      provider: fake.provider,
+      reference,
+      interval: 1_000,
+      clock: createClock(),
+    });
+    const controller = new AbortController();
+    const first = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: controller.signal,
+      }),
+    );
+    await fake.checked(1);
+    controller.abort(new Error('the process ended'));
+    await assert.rejects(first);
+
+    // Act
+    const second = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: z.object({ label: z.string() }) }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    await assert.rejects(second, BatchMismatchError);
+    assert.equal(fake.started.length, 1);
+  });
+
+  test('a rerun with the same requests after the reader stopped early attaches to the same batch, gives every result and deletes the file', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    const fake = scriptedProvider({
+      pendingChecks: 0,
+      ending: 'completed',
+      answer: succeeded,
+    });
+    const options = {
+      provider: fake.provider,
+      reference,
+      interval: 1_000,
+      clock: createClock(),
+    };
+    for await (const result of new ProviderBatch(options).send({
+      requests,
+      output: Output.object({ schema: score }),
+      signal: undefined,
+    })) {
+      assert.equal(result.id, 'q1');
+      break;
+    }
+
+    // Act
+    const results = await Array.fromAsync(
+      new ProviderBatch(options).send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.equal(fake.started.length, 1);
+    assert.deepEqual(
+      results.map(({ id }) => id),
+      ['q1', 'q2'],
+    );
+    await assert.rejects(access(reference), { code: 'ENOENT' });
+  });
+
+  test('an abort during the wait rejects with its reason and keeps the file, and the next send resumes the batch', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'nested', 'job.batch.json');
+    const fake = scriptedProvider({
+      pendingChecks: 1,
+      ending: 'completed',
+      answer: succeeded,
+    });
+    const options = {
+      provider: fake.provider,
+      reference,
+      interval: 1_000,
+      clock: createClock(),
+    };
+    const controller = new AbortController();
+    const reason = new Error('the caller stopped');
+
+    // Act
+    const sent = Array.fromAsync(
+      new ProviderBatch(options).send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: controller.signal,
+      }),
+    );
+    await fake.checked(1);
+    const during = JSON.parse(await readFile(reference, 'utf8'));
+    controller.abort(reason);
+    await assert.rejects(sent, reason);
+    const resumed = await Array.fromAsync(
+      new ProviderBatch(options).send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.equal(during.batch.id, 'batch-1');
+    assert.equal(fake.started.length, 1);
+    assert.deepEqual(
+      resumed.map(({ id }) => id),
+      ['q1', 'q2'],
+    );
+  });
+
+  test('no result comes before the provider ends the batch, and the status is checked every interval on the given clock', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const fake = scriptedProvider({
+      pendingChecks: 2,
+      ending: 'completed',
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const batch = new ProviderBatch({
+      provider: fake.provider,
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock,
+    });
+    let arrived = 0;
+
+    // Act
+    const sent = (async () => {
+      for await (const _ of batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }))
+        arrived++;
+    })();
+    await fake.checked(1);
+    await clock.tickAsync(999);
+    const checksBeforeTheInterval = fake.checks();
+    await clock.tickAsync(1);
+    await fake.checked(2);
+    const arrivedWhilePending = arrived;
+    await clock.tickAsync(1_000);
+    await sent;
+
+    // Assert
+    assert.equal(checksBeforeTheInterval, 1);
+    assert.equal(arrivedWhilePending, 0);
+    assert.equal(fake.checks(), 3);
+    assert.equal(arrived, 2);
+  });
+
+  test('a batch that the provider ends as failed still gives its results', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const fake = scriptedProvider({
+      pendingChecks: 0,
+      ending: 'failed',
+      answer: (id) => ({
+        type: 'text',
+        id,
+        status: 'expired',
+      }),
+    });
+    const batch = new ProviderBatch({
+      provider: fake.provider,
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+
+    // Act
+    const results = await Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.deepEqual(
+      results.map(({ id, status }) => [id, status]),
+      [
+        ['q1', 'expired'],
+        ['q2', 'expired'],
+      ],
+    );
+  });
+
+  test('results carry the parsed output, an unfit reply as an outputError, and failed and expired items, one for each request', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const items: Record<string, Experimental_BatchV4ItemResult> = {
+      fits: succeeded('fits'),
+      unfit: {
+        type: 'text',
+        id: 'unfit',
+        status: 'succeeded',
+        result: reply('not json'),
+      },
+      refused: {
+        type: 'text',
+        id: 'refused',
+        status: 'failed',
+        error: { message: 'refused', type: 'invalid_request_error' },
+      },
+      late: { type: 'text', id: 'late', status: 'expired' },
+    };
+    const fake = scriptedProvider({
+      pendingChecks: 0,
+      ending: 'completed',
+      answer: (id) => {
+        const item = items[id];
+        if (item === undefined) throw new TypeError(`No item for ${id}`);
+        return item;
+      },
+    });
+    const batch = new ProviderBatch({
+      provider: fake.provider,
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+
+    // Act
+    const results = await Array.fromAsync(
+      batch.send({
+        requests: Object.keys(items).map((id) => ({
+          id,
+          type: 'text' as const,
+          model: 'm',
+          prompt: 'p',
+        })),
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    const byId = new Map(results.map((result) => [result.id, result]));
+    assert.deepEqual([...byId.keys()].sort(), [
+      'fits',
+      'late',
+      'refused',
+      'unfit',
+    ]);
+    assert.equal(results.length, 4);
+    const fits = byId.get('fits');
+    assert.equal(fits?.status, 'succeeded');
+    assert.deepEqual(fits.output, { score: 3 });
+    const unfit = byId.get('unfit');
+    assert.equal(unfit?.status, 'succeeded');
+    assert.equal(unfit.outputError?.type, 'AI_NoObjectGeneratedError');
+    const refused = byId.get('refused');
+    assert.equal(refused?.status, 'failed');
+    assert.equal(refused.error.message, 'refused');
+    assert.equal(byId.get('late')?.status, 'expired');
+  });
+
+  test('the provider receives every request with its model, its settings and the output as its response format', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const fake = scriptedProvider({
+      pendingChecks: 0,
+      ending: 'completed',
+      answer: succeeded,
+    });
+    const batch = new ProviderBatch({
+      provider: fake.provider,
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+
+    // Act
+    await Array.fromAsync(
+      batch.send({
+        requests: [
+          {
+            id: 'q1',
+            type: 'text',
+            model: 'claude-haiku-5-5',
+            prompt: 'grade',
+            temperature: 0,
+            providerOptions: { anthropic: { effort: 'low' } },
+          },
+        ],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    const [sent] = fake.started[0]?.requests ?? [];
+    assert.equal(sent?.type, 'text');
+    assert.equal(sent.id, 'q1');
+    assert.equal(sent.modelId, 'claude-haiku-5-5');
+    assert.equal(sent.options.temperature, 0);
+    assert.deepEqual(sent.options.providerOptions, {
+      anthropic: { effort: 'low' },
+    });
+    const format = sent.options.responseFormat;
+    assert.equal(format?.type, 'json');
+    assert.ok(format.schema?.properties);
+    assert.deepEqual(Object.keys(format.schema.properties), ['score']);
+  });
+
+  test('a provider that cannot start the batch rejects the send, and no file is written', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    const fake = scriptedProvider({
+      pendingChecks: 0,
+      ending: 'completed',
+      answer: succeeded,
+    });
+    const refusing: Experimental_BatchV4 = {
+      ...fake.provider,
+      async doStartBatch() {
+        throw new APICallError({
+          message: 'batches are not enabled',
+          url: 'https://provider.test/v1/batches',
+          requestBodyValues: {},
+          statusCode: 403,
+          isRetryable: false,
+        });
+      },
+    };
+    const batch = new ProviderBatch({
+      provider: refusing,
+      reference,
+      interval: 1_000,
+      clock: createClock(),
+    });
+
+    // Act
+    const sent = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    await assert.rejects(sent, { statusCode: 403 });
+    await assert.rejects(access(reference), { code: 'ENOENT' });
+  });
+  test('a reference file that is not a saved batch rejects the send, and starts no batch', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    // A file a person edited by hand, or that another tool wrote.
+    await writeFile(reference, '{ "batch": "not a batch" }');
+    const fake = scriptedProvider({
+      pendingChecks: 0,
+      ending: 'completed',
+      answer: succeeded,
+    });
+    const batch = new ProviderBatch({
+      provider: fake.provider,
+      reference,
+      interval: 1_000,
+      clock: createClock(),
+    });
+
+    // Act
+    const sent = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    await assert.rejects(sent);
+    assert.equal(fake.started.length, 0);
+  });
+});

@@ -1,13 +1,11 @@
 # @zukhruf/batch
 
-> **Design for review (backlog #7713).** This folder holds the API on paper. No code exists here yet. A working copy runs in retrieval-eval (`packages/judge/src/batches`), proved by a mock probe and by a live Anthropic Message Batch and live OpenRouter calls on 2026-12-09. The code moves here only after the owner rules on this paper.
-
 `@zukhruf/batch` sends many AI SDK text requests and gives one result for each request. Each request carries its own model and settings, as in the AI SDK. The batch holds only how the requests travel:
 
 - **`ProviderBatch`** sends them through the provider's batch API, such as Anthropic's Message Batches or OpenAI's Batch API. The provider runs them at its batch price, which is usually half the normal price, within 24 hours.
 - **`LocalBatch`** sends each request as its own `generateText` call, at most `concurrency` at once, for a provider with no batch API, such as OpenRouter or a local model server. It costs the full price and has no wait.
 
-Both give the AI SDK's own batch item for each request, so one batch replaces the other and the code that reads the results does not change.
+Both give the AI SDK's own batch item for each request, so one batch replaces the other and the code that reads the results does not change. The item's output is `unknown`: the caller narrows it with its own schema where it reads it ([ADR 0006](./docs/adr/0006-a-result-carries-its-output-as-unknown-and-the-caller-narrows-it.md)).
 
 ## Use it
 
@@ -25,6 +23,10 @@ const batch = new ProviderBatch({
   clock: globalThis,
 });
 
+const sentiment = z.object({
+  sentiment: z.enum(['positive', 'negative', 'neutral']),
+});
+
 const results = batch.send({
   requests: reviews.map((review) => ({
     id: review.id,
@@ -33,11 +35,7 @@ const results = batch.send({
     prompt: `Classify the sentiment of: ${review.text}`,
     providerOptions: { anthropic: { effort: 'low' } },
   })),
-  output: Output.object({
-    schema: z.object({
-      sentiment: z.enum(['positive', 'negative', 'neutral']),
-    }),
-  }),
+  output: Output.object({ schema: sentiment }),
   signal: undefined,
 });
 
@@ -45,7 +43,7 @@ for await (const result of results) {
   if (result.status !== 'succeeded') console.error(result.id, result.status);
   else if (result.outputError !== undefined)
     console.error(result.id, result.outputError);
-  else console.log(result.id, result.output.sentiment);
+  else console.log(result.id, sentiment.parse(result.output).sentiment);
 }
 ```
 
@@ -69,13 +67,13 @@ const batch = new LocalBatch({
 
 ## What a call does underneath
 
-| Call                                                          | What happens                                                                                                                                                                                                                                                                |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new ProviderBatch({ provider, reference, interval, clock })` | Keeps the four inputs. Nothing is sent.                                                                                                                                                                                                                                     |
-| `ProviderBatch.send(...)`, no file at `reference`             | `startBatch` of the AI SDK with the given provider, then the file `{ batch, sha256 }`, then `poll` of `@zukhruf/async` calls `getBatchStatus` every `interval` on `clock` until the status is not `pending`, then each item of `getBatchResults`, then the file is deleted. |
-| `ProviderBatch.send(...)`, a file at `reference`              | When its `sha256` is the sha256 of these requests and the output's JSON schema, the same steps from the wait on. Else `BatchMismatchError`, and nothing is sent.                                                                                                            |
-| `new LocalBatch({ provider, concurrency })`                   | Keeps the two inputs. Nothing is sent.                                                                                                                                                                                                                                      |
-| `LocalBatch.send(...)`                                        | `ErrGroup.map` of `@zukhruf/async` runs `generateText` for each request through `provider.languageModel(request.model)`, at most `concurrency` at once. Each result is given as soon as its call ends.                                                                      |
+| Call                                                          | What happens                                                                                                                                                                                                                                                                  |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new ProviderBatch({ provider, reference, interval, clock })` | Keeps the four inputs. Nothing is sent.                                                                                                                                                                                                                                       |
+| `ProviderBatch.send(...)`, no file at `reference`             | `startBatch` of the AI SDK with the given provider, then the file `{ batch, sha256 }`, then `poll` of `@zukhruf/async` calls `getBatchStatus` every `interval` on `clock` until the status is not `pending`, then each item of `getBatchResults`, then the file is deleted.   |
+| `ProviderBatch.send(...)`, a file at `reference`              | When its `sha256` is the sha256 of these requests and the output's JSON schema, the same steps from the wait on. Else `BatchMismatchError`, and nothing is sent.                                                                                                              |
+| `new LocalBatch({ provider, concurrency })`                   | Keeps the two inputs. Nothing is sent.                                                                                                                                                                                                                                        |
+| `LocalBatch.send(...)`                                        | `ErrGroup.map` of `@zukhruf/async` runs `generateText` for each request through `provider.languageModel(request.model)`, at most `concurrency` at once, each as a `LocalCall` that turns its reply or its error into a result. Each result is given as soon as its call ends. |
 
 ## Results
 
@@ -83,7 +81,7 @@ Each result is the AI SDK's `TextBatchItemResult`, keyed by the request's `id`, 
 
 | `status`                       | Meaning                                                                                                          | From `LocalBatch`                                                                           |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `succeeded` with `output`      | The reply fits the output.                                                                                       | `generateText` gave an output.                                                              |
+| `succeeded` with `output`      | The reply fits the output; `output` is `unknown` until the caller narrows it.                                    | `generateText` gave an output.                                                              |
 | `succeeded` with `outputError` | The model replied, but the reply does not fit the output, or it ended with no text. Its `text` and `usage` stay. | `NoObjectGeneratedError` or `NoOutputGeneratedError`.                                       |
 | `failed` with `error`          | The provider refused or failed the request.                                                                      | Any other error of the AI SDK (`AISDKError`), such as `APICallError` with its `statusCode`. |
 | `cancelled` or `expired`       | The provider did not run the request before the batch ended.                                                     | Never.                                                                                      |
@@ -92,12 +90,12 @@ A result that is not `succeeded` stops nothing: the other requests go on.
 
 ## Errors
 
-| Error                                                          | When                                                                                                                   | What the caller does                   |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| `BatchMismatchError`                                           | `reference` holds a batch that was started for other requests or another output.                                       | Delete the file, or give another path. |
-| The `signal`'s reason                                          | The signal aborted. A provider batch keeps running at the provider, and its file stays, so the next `send` resumes it. | Nothing, or send again.                |
-| Any error that is not an AI SDK error in `LocalBatch`          | A defect, such as a `TypeError`. It stops the batch.                                                                   | Fix the defect.                        |
-| Errors of `startBatch`, `getBatchStatus` and `getBatchResults` | The provider cannot start or read the batch.                                                                           | As the AI SDK documents them.          |
+| Error                                                          | When                                                                                                                                                                                            | What the caller does                   |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `BatchMismatchError`                                           | `reference` holds a batch that was started for other requests or another output.                                                                                                                | Delete the file, or give another path. |
+| The `signal`'s reason                                          | The signal aborted. A provider batch keeps running at the provider, and its file stays, so the next `send` resumes it. A local batch starts no new call, and the calls in flight get the abort. | Nothing, or send again.                |
+| Any error that is not an AI SDK error in `LocalBatch`          | A defect, such as a `TypeError`. It stops the batch.                                                                                                                                            | Fix the defect.                        |
+| Errors of `startBatch`, `getBatchStatus` and `getBatchResults` | The provider cannot start or read the batch.                                                                                                                                                    | As the AI SDK documents them.          |
 
 ## What the package does not do
 
@@ -128,19 +126,19 @@ type BatchRequest = Omit<
   'tools' | 'toolChoice' | 'toolOrder' | 'toolsContext'
 >;
 
-type BatchOptions<OUTPUT extends Output.Output | undefined> = {
+type BatchOptions = {
   readonly requests: readonly BatchRequest[];
-  readonly output: OUTPUT;
+  readonly output: Output.Output<unknown>;
   readonly signal: AbortSignal | undefined;
 };
 
-type BatchResult<OUTPUT extends Output.Output | undefined> =
-  Experimental_TextBatchItemResult<ToolSet, OUTPUT>;
+type BatchResult = Experimental_TextBatchItemResult<
+  ToolSet,
+  Output.Output<unknown>
+>;
 
 interface Batch {
-  send<OUTPUT extends Output.Output | undefined>(
-    options: BatchOptions<OUTPUT>,
-  ): AsyncIterable<BatchResult<OUTPUT>>;
+  send(options: BatchOptions): AsyncIterable<BatchResult>;
 }
 
 class ProviderBatch implements Batch {
@@ -154,7 +152,7 @@ class ProviderBatch implements Batch {
 
 class LocalBatch implements Batch {
   constructor(options: {
-    readonly provider: Provider;
+    readonly provider: LanguageModelProvider; // Pick<Provider, 'languageModel'>
     readonly concurrency: number;
   });
 }
@@ -164,7 +162,7 @@ class BatchMismatchError extends Error {
 }
 ```
 
-`output` and `signal` are required, with `undefined` for none, as `poll` and `ErrGroup` of `@zukhruf/async` take their signal.
+`output` is required: `Output.text()` for plain text. `signal` is required, with `undefined` for none, as `poll` and `ErrGroup` of `@zukhruf/async` take their signal.
 
 ## Why not an npm package
 
@@ -176,6 +174,6 @@ class BatchMismatchError extends Error {
 
 ## Who moves onto it
 
-| Consumer                                       | Today                                          | After                                        |
-| ---------------------------------------------- | ---------------------------------------------- | -------------------------------------------- |
-| retrieval-eval `@retrieval-eval/judge` (#7695) | A working copy in `packages/judge/src/batches` | Installs `@zukhruf/batch`, and its copy goes |
+| Consumer                                              | Today                                          | After                                        |
+| ----------------------------------------------------- | ---------------------------------------------- | -------------------------------------------- |
+| retrieval-eval `@retrieval-eval/judge` (#7695, #7716) | A working copy in `packages/judge/src/batches` | Installs `@zukhruf/batch`, and its copy goes |
