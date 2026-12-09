@@ -197,6 +197,10 @@ export class NewestRelease extends Step<Push> {
         return this.skip(
           `skipped: ${this.#scope} packages are behind ${versions}, but no pin and no lockfile moved: a range of another package excludes the newest version`,
         );
+      case 'busy':
+        return this.skip(
+          `skipped: ${this.#scope} packages are behind ${versions}, but another git command holds index.lock, so nothing is committed`,
+        );
       case 'moved':
         return this.skip(
           `skipped: ${branchName} moved while the step ran, so nothing is committed: ${result.reason}`,

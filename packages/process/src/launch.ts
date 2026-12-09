@@ -7,7 +7,6 @@ import { type Options, execa } from 'execa';
 import { type Clock, untilAborted } from '@zukhruf/async';
 
 import type { Completed, End, Environment } from './end.ts';
-import { errorCode } from './error-code.ts';
 import { findFile } from './file.ts';
 import { KEEPER, environmentFixes } from './keeper.ts';
 import { StartError } from './start-error.ts';
@@ -80,6 +79,7 @@ export async function runUnderKeeper(
     throw signal.reason;
   }
   stopped?.[Symbol.dispose]();
+  throwIfNotStarted(target, result);
   return completedFrom(result);
 }
 
@@ -262,12 +262,34 @@ async function runOnWindows(
     maxBuffer: Infinity,
   });
   if (signal?.aborted) throw signal.reason;
-  const code = errorCode(result.cause);
-  if (result.failed && (code === 'ENOENT' || code === 'EACCES'))
+  throwIfNotStarted(target, result);
+  return completedFrom(result);
+}
+
+/**
+ * Throws a `StartError` when the process never started: execa failed
+ * and the result has no exit code and no signal, as at a spawn that the
+ * system refuses (`E2BIG` for arguments past its limit, `EAGAIN`, `ENOMEM`,
+ * or on Windows `ENOENT`). Without it the run would read as exit code 0 with
+ * no output.
+ */
+function throwIfNotStarted(
+  target: Target,
+  result: {
+    readonly failed: boolean;
+    readonly exitCode?: number | undefined;
+    readonly signal?: NodeJS.Signals | undefined;
+    readonly cause?: unknown;
+  },
+): void {
+  if (
+    result.failed &&
+    result.exitCode === undefined &&
+    result.signal === undefined
+  )
     throw new StartError(`${target.name} could not start`, {
       cause: result.cause,
     });
-  return completedFrom(result);
 }
 
 /** Stops the group of the program at an abort of `signal`. */

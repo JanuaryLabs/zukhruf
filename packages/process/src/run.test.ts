@@ -370,3 +370,30 @@ test('a name on the PATH whose file is not executable rejects with StartError, w
     return true;
   });
 });
+
+test('a run whose arguments pass the limit of the system rejects with StartError, whose cause is E2BIG, naming the command but not its arguments', async () => {
+  // Arrange
+  const limit = Number(
+    execFileSync('getconf', ['ARG_MAX'], { encoding: 'utf8' }),
+  );
+  const args = Array.from(
+    { length: Math.ceil(limit / 1024) + 1 },
+    () => `--token=${'x'.repeat(1016)}`,
+  );
+
+  // Act
+  const run = new Command(process.execPath, args, {
+    clock: globalThis,
+    env: {},
+    name: 'the uploader',
+  }).run();
+
+  // Assert
+  await assert.rejects(run, (error) => {
+    assert.ok(error instanceof StartError);
+    assert.equal(Reflect.get(Object(error.cause), 'code'), 'E2BIG');
+    assert.ok(error.message.includes('the uploader'));
+    assert.ok(!error.message.includes('--token'));
+    return true;
+  });
+});

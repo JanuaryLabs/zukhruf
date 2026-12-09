@@ -1,12 +1,12 @@
-import type { Stats } from 'node:fs';
-import { copyFile, lstat, readlink, rm } from 'node:fs/promises';
+import { copyFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { ExitError } from '@zukhruf/process';
 
-import { place, store, written } from './clone-changes.ts';
+import { store, written } from './clone-changes.ts';
 import { type Git, gitIn } from './git.ts';
+import { type Placement, WorkingCopies, indexEntries } from './old-copy.ts';
 import { PackagedSnapshot, Snapshot } from './snapshot/snapshot.ts';
 import type { Snapshots } from './snapshot/snapshots.ts';
 import { type DiffEntry, Tree, changesBetween, matches } from './tree.ts';
@@ -143,15 +143,21 @@ export class Commit {
       await written(gitIn(clone.folder, clone.environment), clone.folder)
     ).filter(({ path }) => matches(path, globs));
     if (entries.length === 0) return { kind: 'staged', entries };
+    const staged = await indexEntries(this.#git);
+    const copies = await WorkingCopies.read(
+      this.#root,
+      this.#environment,
+      entries.map(({ path }) => path),
+      staged,
+    );
     const lines: string[] = [];
+    const placements: Placement[] = [];
     for (const entry of entries) {
-      const staged = await this.#revision(`:${entry.path}`);
-      const copy = await this.#workingObject(entry.path);
       if (entry.change === 'deleted') {
-        lines.push(`0 ${'0'.repeat(this.#nullLength(staged))}\t${entry.path}`);
-        if (copy === staged)
-          await rm(join(this.#root, entry.path), { force: true });
-        else this.#leftAlone(entry.path);
+        lines.push(
+          `0 ${'0'.repeat(this.#nullLength(staged.get(entry.path)?.object))}\t${entry.path}`,
+        );
+        placements.push({ path: entry.path, source: undefined });
         continue;
       }
       const source = join(clone.folder, entry.path);
@@ -162,9 +168,10 @@ export class Commit {
         source,
       );
       lines.push(`${mode} ${object}\t${entry.path}`);
-      if (copy === staged) await place(source, join(this.#root, entry.path));
-      else this.#leftAlone(entry.path);
+      placements.push({ path: entry.path, source });
     }
+    for (const path of (await copies.place(placements)).left)
+      this.#leftAlone(path);
     if (isPartialCommit(this.#environment))
       return {
         kind: 'not-staged',
@@ -178,37 +185,6 @@ export class Commit {
     await this.#updateIndex(`${lines.join('\n')}\n`);
     this.#generated(await this.#stagedTree());
     return { kind: 'staged', entries };
-  }
-
-  // The object of the working-tree copy of `path` as git would store it, or
-  // undefined when there is none.
-  async #workingObject(path: string): Promise<string | undefined> {
-    const file = join(this.#root, path);
-    let stats: Stats;
-    try {
-      stats = await lstat(file);
-    } catch (error) {
-      // ENOENT: no file at the path; ENOTDIR: a file where a folder of the
-      // path should be.
-      if (
-        Error.isError(error) &&
-        'code' in error &&
-        (error.code === 'ENOENT' || error.code === 'ENOTDIR')
-      )
-        return undefined;
-      throw error;
-    }
-    if (stats.isSymbolicLink())
-      return (
-        await gitIn(
-          this.#root,
-          this.#environment,
-          await readlink(file),
-        )('hash-object', '--stdin')
-      ).trim();
-    return (
-      await this.#git('hash-object', `--path=${path}`, '--', file)
-    ).trim();
   }
 
   // A null object id is all zeros, as long as the ids of the repo: 40 for

@@ -1,6 +1,6 @@
 # @zukhruf/git-hooks
 
-Git hooks written in TypeScript. A pre-commit hook runs steps in order against the staged commit. `Format` checks the staged copy of each file with Prettier and changes nothing. `Sync` runs `nx sync` on the staged commit and stages only the files that sync wrote. `Codegen` builds generated files when nx says that their projects are affected. Other steps stop the commit: `NoNumericPins` when a file writes a Node or npm version as a number, `NpmrcPolicy` when `.npmrc` does not decide how npm installs, `LockfileSync` when `package-lock.json` does not record each `package.json`, `OneRuntimeCopy` when the lockfile installs a runtime package in more than one folder, `NoOutsideLinks` when the repo uses a package from another checkout, `InstallScriptsReviewed` when a package has an install script that `allowScripts` does not decide, and `DockerfileInstallsFromLockfile` when a Dockerfile installs packages without the lockfile. `DependencyChecks` lints the `package.json` of each touched project, and `WorkflowChecks` lints the staged workflows, with the ESLint of the commit. A step reads a tree of the commit, and runs its tools in a snapshot of the commit, never in the working tree. A pre-push hook runs steps in order against the push. Its build step builds each pushed commit in a snapshot, never the working tree. `NewestRelease` moves the packages of a scope to their newest release in a commit of its own, and stops the push one time. A commit-msg hook runs steps in order against the message of the commit. Its scope step stops a subject that nx release reads with the wrong scope. Its breaking step stops a message that nx release reads as a breaking change. Its trailer step stops a message that ends with an attribution trailer, Co-authored-by or Claude-Session. A repo adds a step of its own as a class.
+Git hooks written in TypeScript. A pre-commit hook runs steps in order against the staged commit. `Format` checks the staged copy of each file with Prettier and changes nothing. `Sync` runs `nx sync` on the staged commit and stages only the files that sync wrote. `Codegen` builds generated files when nx says that their projects are affected. Other steps stop the commit: `NoNumericPins` when a file writes a Node or npm version as a number, `NpmrcPolicy` when `.npmrc` does not decide how npm installs, `LockfileSync` when `package-lock.json` does not record each `package.json`, `OneRuntimeCopy` when the lockfile installs a runtime package in more than one folder, `NoOutsideLinks` when the repo uses a package from another checkout, `InstallScriptsReviewed` when a package has an install script that `allowScripts` does not decide, and `DockerfileInstallsFromLockfile` when a Dockerfile installs packages without the lockfile. `DependencyChecks` lints the `package.json` of each touched project, and `WorkflowChecks` lints the staged workflows, with the ESLint of the commit. A step reads a tree of the commit, and runs its tools in a snapshot of the commit, never in the working tree. A pre-push hook runs steps in order against the push. Its build step builds each pushed commit in a snapshot, never the working tree. `MergeUpstream` merges the remote branch of HEAD's branch when the branch lacks its commits, as git pull does, and stops the push one time, so no agent runs git pull. `NewestRelease` moves the packages of a scope to their newest release in a commit of its own, and stops the push one time. A commit-msg hook runs steps in order against the message of the commit. Its scope step stops a subject that nx release reads with the wrong scope. Its breaking step stops a message that nx release reads as a breaking change. Its trailer step stops a message that ends with an attribution trailer, Co-authored-by or Claude-Session. A repo adds a step of its own as a class.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -482,9 +482,89 @@ The hook uses `await` at the top level, so Node must read it as a module. When `
 
 Git gives the hook the name and the URL of the remote, and one line for each ref that the push changes. `prePush` reads them into a `Push`. It runs the steps in order and prints the outcome of each step. At the first fail, the push stops.
 
+## Merge the remote branch before a push
+
+`MergeUpstream` brings the branch that HEAD is on up to its branch on the remote of the push, so no human and no agent runs `git pull`. Put it first:
+
+```ts
+import {
+  Build,
+  MergeUpstream,
+  NewestRelease,
+  prePush,
+} from '@zukhruf/git-hooks';
+
+await prePush([
+  new MergeUpstream(),
+  new NewestRelease({ scope: '@zukhruf' }),
+  new Build(),
+]);
+```
+
+The step fetches the branch of the same name from the remote of the push, such as `git fetch origin +refs/heads/main:refs/remotes/origin/main`. It does not read the lines that git gives the hook: when the repo already has the commit of the remote branch, and the branch lacks it, git gives the hook no line for the branch (`pre_push_hook_feed_stdin` in git's `transport.c` leaves out a rejected ref). When the branch has each commit of the remote branch, the step passes:
+
+```text
+pull      up to date with origin/main
+```
+
+Else the step merges the remote branch as `git pull --no-rebase` does, without the index or the working tree: `git merge-tree --write-tree` writes the merged tree, and `git commit-tree` a commit with the commit of the branch and the remote branch as its parents, and git pull's message, such as `Merge branch 'main' of https://github.com/owner/repo`, with the fetch URL of the remote (`git remote get-url`) without its user, as git pull names it. When the branch is an ancestor of the remote branch, it moves to the remote branch, as git pull fast-forwards. The step takes the lock of the index as git does (`index.lock`), gives the index entry of each file that the merge changed the new content when it is still the old one, and moves the branch only when it still names the old commit; then it puts the index in place, so the branch and the index move together. The working-tree copy of each file that the merge changed gets the new content when it is still the old copy, and `npm ci --include=dev` runs in each project whose lockfile changed. Each working-tree copy is read before the branch moves, in one `git hash-object --stdin-paths`, a link from its target; no path goes into the arguments of a program, so a merge of any number of files fits. The folder of a submodule stays as it is: the index gets the new commit of its gitlink, as git pull without `--recurse-submodules` does. Then the push stops:
+
+```text
+pull      merged 3 commits from origin/main as a1b2c3d; push again
+✖ push stopped by the pre-push hook
+```
+
+The merge commit gets no commit-msg hook: `git commit-tree` runs none.
+
+When another git command holds the lock of the index for longer than a second, as `git commit -- <paths>` does for the time of its pre-commit hooks, the step writes nothing and stops the push, which then only needs to run again:
+
+```text
+pull      the index is busy (another git command holds index.lock); nothing was merged; push again
+```
+
+A forced push of the branch (`git push --force`, after an amend or a rewind of a pushed commit) skips the step: git gives the hook the line of a non-fast-forward ref only when the push is forced, so it is the owner's own rewrite.
+
+The step stops the push, and writes nothing, when the merge needs a human:
+
+- When the merge conflicts. HEAD, the index and the working tree stay, and no merge is in progress:
+
+  ```text
+  pull      origin/main has 2 commits that main lacks, and the merge conflicts in these files, so nothing is written; run git pull --no-rebase, resolve them, commit, and push again:
+              src/index.ts
+  ```
+
+- When a file that the merge changes has changes that are not committed, in the index or in the working tree. Another session is changing it:
+
+  ```text
+  pull      origin/main has commits that main lacks, but the merge changes these files, which have changes that are not committed; commit or drop them, then push again:
+              src/index.ts
+  ```
+
+- When the remote history was rewritten, so a merge or the push would bring the old history back to the remote: the remote branch shares no commit with the branch; or the remote-tracking ref named a commit before (its reflog, which `git fetch` and `git push` write, or its value before the step's fetch) that the branch holds and the remote branch no longer does, as after a squash or a rewrite of the author; or, for a rewrite that keeps each patch and that the reflog never saw, a commit of the branch has a twin on the remote branch with the same patch, author date, committer date and message. Two checkouts that make the same change by themselves give two author dates, and two cherry-picks of one commit give two committer dates, so they merge. The reflog rule sees only what the reflog holds: with `core.logAllRefUpdates=false` or an expired reflog, a squash that a plain `git fetch` brought in before the push merges; and when the fetch URL is a mirror that lags the push URL, a commit that this checkout pushed reads as dropped:
+
+  ```text
+  pull      origin/main shares no history with main: the remote history was rewritten. Merging would bring the old history back; move this checkout onto origin/main instead (re-sync).
+  pull      main holds 863 commits that origin/main dropped or rewrote: the remote history was rewritten. Merging would bring the old history back; move this checkout onto origin/main instead (re-sync).
+  ```
+
+Else the step never stops a push for a reason outside the push. It skips, writes nothing, and the push goes on:
+
+- When git cannot fetch: no network, no access, or no such branch on the remote, as for the first push of a branch:
+
+  ```text
+  pull      skipped: git fetch of origin/main failed; the push goes on: fatal: couldn't find remote ref refs/heads/main
+  ```
+
+- When another session commits on the branch while the step runs. The branch keeps that commit.
+- When HEAD is on no branch.
+- When the push names refs and none of them is HEAD's branch, or sends HEAD's branch only to a remote ref of another name, such as `git push origin main:release`. `git push origin HEAD`, `HEAD:main` and `@` send HEAD's branch.
+- When the push names a URL instead of a remote: there is no remote-tracking ref to fetch into.
+
+This step writes to the repo through `Push`, as an exception to the rule that a step never writes the working tree ([ADR 0008](./docs/adr/0008-a-pre-push-step-merges-the-upstream-branch.md)).
+
 ## Bring the repo to the newest release of a scope
 
-`NewestRelease` keeps a repo on the newest release of the packages of one npm scope. When the push sends a commit whose lockfiles install an older version, the step moves the pins and the lockfiles, commits that as a commit of its own on the branch, and stops the push one time. The next push sends the new commit. Put it first:
+`NewestRelease` keeps a repo on the newest release of the packages of one npm scope. When the push sends a commit whose lockfiles install an older version, the step moves the pins and the lockfiles, commits that as a commit of its own on the branch, and stops the push one time. The next push sends the new commit. Put it before `Build`, after `MergeUpstream` when the hook has it:
 
 ```ts
 import { Build, NewestRelease, prePush } from '@zukhruf/git-hooks';
@@ -546,6 +626,12 @@ Apart from a migration that throws, the step never stops a push for a reason out
 
   ```text
   bump      skipped: main moved while the step ran, so nothing is committed: fatal: …
+  ```
+
+- When another git command holds the lock of the index, as `git commit -- <paths>` does for the time of its pre-commit hooks:
+
+  ```text
+  bump      skipped: @zukhruf packages are behind 0.8.314, but another git command holds index.lock, so nothing is committed
   ```
 
 - When the push does not send the branch that HEAD is on, at HEAD, or when HEAD is on no branch.
@@ -861,6 +947,7 @@ class DependencyChecks extends Step<Commit> {} // name: 'dependencies'
 class WorkflowChecks extends Step<Commit> {} // name: 'workflows'
 
 // Pre-push steps.
+class MergeUpstream extends Step<Push> {} // name: 'pull'
 class NewestRelease extends Step<Push> {
   constructor(options: { readonly scope: string }); // such as '@zukhruf'
 } // name: 'bump'
@@ -924,6 +1011,7 @@ interface Push {
       readonly work: (snapshot: PrivateSnapshot) => Promise<void>; // every new, changed or deleted file is committed
     },
   ): Promise<BranchCommit>;
+  mergeUpstream(branch: Branch): Promise<UpstreamMerge>; // fetches and merges the branch of the same name on the remote
   installWorkingTree(
     folders: readonly string[],
   ): Promise<readonly ProcessResult[]>; // npm ci --include=dev, tool environment
@@ -938,9 +1026,31 @@ type BranchCommit =
   | { readonly kind: 'uncommitted'; readonly paths: readonly string[] } // changes in the index or the working tree
   | { readonly kind: 'unchanged' }
   | { readonly kind: 'moved'; readonly reason: string } // the branch moved: nothing written
+  | { readonly kind: 'busy' } // another git command holds index.lock: nothing written
   | {
       readonly kind: 'committed';
       readonly sha: string;
+      readonly paths: readonly string[];
+      readonly placed: readonly string[]; // the working-tree copies that got the new content
+      readonly notices: readonly string[];
+    };
+
+type UpstreamMerge =
+  | { readonly kind: 'fetchFailed'; readonly reason: string } // nothing written
+  | { readonly kind: 'current' }
+  | {
+      readonly kind: 'conflict'; // nothing written
+      readonly paths: readonly string[];
+      readonly count: number; // the commits of the remote branch that the branch lacks
+    }
+  | { readonly kind: 'uncommitted'; readonly paths: readonly string[] } // changes in the index or the working tree
+  | { readonly kind: 'moved'; readonly reason: string } // the branch moved: nothing written
+  | { readonly kind: 'unrelated' } // no merge base: the remote history was rewritten
+  | { readonly kind: 'rewritten'; readonly count: number } // commits of the branch that the remote dropped or rewrote
+  | {
+      readonly kind: 'merged' | 'fastForwarded';
+      readonly sha: string;
+      readonly count: number;
       readonly paths: readonly string[];
       readonly placed: readonly string[]; // the working-tree copies that got the new content
       readonly notices: readonly string[];
@@ -1058,5 +1168,6 @@ function commitMsg(
 - [ADR 0004](./docs/adr/0004-a-step-reads-a-tree-and-runs-its-tools-in-a-snapshot.md): a step reads a tree, and runs its tools in a snapshot without the git variables of the repo.
 - [ADR 0005](./docs/adr/0005-install-rules-are-read-from-the-staged-lockfile.md): two install rules of the monorepo standard are read from the staged lockfile.
 - [ADR 0007](./docs/adr/0007-a-pre-push-step-brings-the-repo-to-the-newest-release-of-a-scope.md): a pre-push step brings the repo to the newest release of a scope.
+- [ADR 0008](./docs/adr/0008-a-pre-push-step-merges-the-upstream-branch.md): a pre-push step merges the remote branch into the branch that HEAD is on.
 
 **Copied code**: [Code copied in this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks. [Code copied from @zukhruf/nx](./docs/copied-from-nx.md) records the pin rule that `NewestRelease` copies.
