@@ -163,9 +163,7 @@ The table `tags` has no primary key, so its key is the `rowid`. The owner droppe
 
 ## Who uses it
 
-| Consumer                                    | How                                                                                                                                                                                                                                                                                                                                                          | Record                                   |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------- |
-| Context Compiler's Ambient (`apps/ambient`) | `followWarehouse` makes one feed for each selected import with `start: new Baseline()`, and reads `watch({ interval: 1000, signal, clock: globalThis })`. Its journal takes each `ChangeEvent`. Ambient used the feed from its first commit, so the feed replaced no code. It moves to `checkpoints`, `stream` and `commit()` after the release of ADR 0012. | context-compiler 673c1ae, 1d27435, #6285 |
+No consumer. Its one consumer, Context Compiler's Ambient (`apps/ambient`, context-compiler 673c1ae, 1d27435, #6285), was removed in context-compiler e0e310f (2026-12-07).
 
 ## The same concepts in other systems
 
