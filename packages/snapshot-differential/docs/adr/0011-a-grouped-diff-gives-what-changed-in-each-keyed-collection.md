@@ -1,5 +1,7 @@
 # A grouped diff gives what changed in each keyed collection
 
+Superseded in part on 2026-12-10 (#7611) for points 5 and 6. The caller gives a grouped snapshot index in place of a `GroupedSnapshot`, and the state change gives the snapshot changes alone; `noGroups` and `savedGroups` are gone. The index changes to the new snapshot when a diff ends, and a diff that fails changes nothing in it ([ADR 0012](./0012-the-snapshot-is-in-a-snapshot-index.md)).
+
 Status: Accepted 2026-11-25 (backlog #4468).
 
 Decision-makers: the elt session that designed step 4 of #4468 ("2026-11-25 STEP 4 DESIGN"), from the evidence and the precedents below.

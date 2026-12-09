@@ -6,6 +6,8 @@ export {
   type VanishedRecord,
   type Verdict,
 } from './deletion-policy.ts';
+export { MemoryGroupedSnapshotIndex } from './memory-grouped-snapshot-index.ts';
+export { MemorySnapshotIndex } from './memory-snapshot-index.ts';
 export { Retention } from './retention.ts';
 export {
   type FailedGroup,
@@ -16,9 +18,23 @@ export {
   type SnapshotGroup,
 } from './snapshot-differential.ts';
 export type {
-  GroupedSnapshot,
+  GroupedSnapshotIndex,
+  IndexedGroup,
+  MovedFromGroup,
+  SnapshotIndex,
+  UnreadGroup,
+  UnseenKey,
+  VanishedKey,
+} from './snapshot-index.ts';
+export type {
   GroupedSnapshotChanges,
-  GroupedSnapshotState,
   KeyedChanges,
-  SnapshotState,
+  SavedEntries,
+  SavedEntry,
+  SavedGroup,
+  SavedGroupedSnapshot,
+  SavedSnapshot,
+  SnapshotChanges,
+  StoredEntries,
+  UnknownEntry,
 } from './snapshot-state.ts';

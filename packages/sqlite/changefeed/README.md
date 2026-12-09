@@ -195,7 +195,7 @@ This package needed five changes in other packages. All five are done:
 
 ## API
 
-`KeyValue` and `SnapshotState` are the types of `@zukhruf/snapshot-differential`, `WallClock` is the type of `@zukhruf/async`, and `ConsumerGroup` is the class of `@zukhruf/checkpoint`.
+`KeyValue` is the type of `@zukhruf/snapshot-differential`, `WallClock` is the type of `@zukhruf/async`, and `ConsumerGroup` is the class of `@zukhruf/checkpoint`.
 
 ```ts
 type Key = Readonly<Record<string, KeyValue>>; // the values of the key columns, by column
@@ -255,7 +255,10 @@ type Table = {
 
 type TableChanges = {
   readonly events: ChangeEvent[];
-  readonly state: SnapshotState;
+  readonly fingerprints: {
+    readonly put: ReadonlyMap<string, string>; // the fingerprint of each new or changed key
+    readonly remove: ReadonlySet<string>; // each key that is gone
+  };
 };
 
 interface Start {

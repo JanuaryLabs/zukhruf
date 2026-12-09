@@ -8,6 +8,6 @@ import type { Table } from './tables.ts';
  */
 export class Baseline implements Start {
   async table(table: Table): Promise<TableChanges> {
-    return { events: [], state: await snapshotOf(table) };
+    return { events: [], fingerprints: await snapshotOf(table) };
   }
 }
