@@ -1,0 +1,17 @@
+# A provider batch saves its reference with the sha256 of its requests
+
+Status: proposed, for review (#7713).
+
+A provider batch can run for hours. When the process ends during the wait, a new `startBatch` pays for every request again. The AI SDK gives a reference that can be written to a file (`BatchReference`: `version`, `id`, `provider`), but it does not say which requests the batch holds. A rerun with changed requests would read the old batch's answers as answers to the new requests.
+
+## Decision
+
+- `ProviderBatch` takes `reference`, the path of a file. Before its first wait it writes `{ batch, sha256 }` there: the reference, and the sha256 of the requests and of the output's JSON schema.
+- A `send` that finds the file attaches to its batch when the sha256 is the same, and throws `BatchMismatchError` when it is not. It sends nothing in either case.
+- The file is deleted after the last result was read. A caller that stops reading early keeps the file, so the next `send` reads the same batch again.
+
+The probe of 2026-12-09 started one batch, stopped after the first result, and the rerun attached to the same batch (one start). A file with another sha256 gave `BatchMismatchError` and no start.
+
+## Rejected
+
+- **A store of batches, as `@agentproto/batch`'s `BatchStore`**: the caller has one file of its own for each job. A store with a folder for each batch would keep requests and results that the caller already has.

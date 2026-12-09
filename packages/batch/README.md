@@ -1,0 +1,181 @@
+# @zukhruf/batch
+
+> **Design for review (backlog #7713).** This folder holds the API on paper. No code exists here yet. A working copy runs in retrieval-eval (`packages/judge/src/batches`), proved by a mock probe and by a live Anthropic Message Batch and live OpenRouter calls on 2026-12-09. The code moves here only after the owner rules on this paper.
+
+`@zukhruf/batch` sends many AI SDK text requests and gives one result for each request. Each request carries its own model and settings, as in the AI SDK. The batch holds only how the requests travel:
+
+- **`ProviderBatch`** sends them through the provider's batch API, such as Anthropic's Message Batches or OpenAI's Batch API. The provider runs them at its batch price, which is usually half the normal price, within 24 hours.
+- **`LocalBatch`** sends each request as its own `generateText` call, at most `concurrency` at once, for a provider with no batch API, such as OpenRouter or a local model server. It costs the full price and has no wait.
+
+Both give the AI SDK's own batch item for each request, so one batch replaces the other and the code that reads the results does not change.
+
+## Use it
+
+```ts
+import { anthropic } from '@ai-sdk/anthropic';
+import { Output } from 'ai';
+import { z } from 'zod';
+
+import { ProviderBatch } from '@zukhruf/batch';
+
+const batch = new ProviderBatch({
+  provider: anthropic,
+  reference: 'reviews.batch.json',
+  interval: 30_000,
+  clock: globalThis,
+});
+
+const results = batch.send({
+  requests: reviews.map((review) => ({
+    id: review.id,
+    type: 'text',
+    model: 'claude-haiku-5-5',
+    prompt: `Classify the sentiment of: ${review.text}`,
+    providerOptions: { anthropic: { effort: 'low' } },
+  })),
+  output: Output.object({
+    schema: z.object({
+      sentiment: z.enum(['positive', 'negative', 'neutral']),
+    }),
+  }),
+  signal: undefined,
+});
+
+for await (const result of results) {
+  if (result.status !== 'succeeded') console.error(result.id, result.status);
+  else if (result.outputError !== undefined)
+    console.error(result.id, result.outputError);
+  else console.log(result.id, result.output.sentiment);
+}
+```
+
+### Send through a provider with no batch API
+
+```ts
+import { createOpenRouter } from '@openrouter/ai-sdk-provider';
+
+import { LocalBatch } from '@zukhruf/batch';
+
+const batch = new LocalBatch({
+  provider: createOpenRouter({}),
+  concurrency: 4,
+});
+// batch.send({ requests, output, signal }) is unchanged: the same requests give results of the same shape.
+```
+
+### Resume after a crash
+
+`ProviderBatch` writes the running batch to `reference` before it starts to wait. When the process ends during the wait, run the same `send` again: it finds the file, attaches to the same batch, and starts no new one, so nothing is paid twice. The file is deleted after the last result was read.
+
+## What a call does underneath
+
+| Call                                                          | What happens                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new ProviderBatch({ provider, reference, interval, clock })` | Keeps the four inputs. Nothing is sent.                                                                                                                                                                                                                                     |
+| `ProviderBatch.send(...)`, no file at `reference`             | `startBatch` of the AI SDK with the given provider, then the file `{ batch, sha256 }`, then `poll` of `@zukhruf/async` calls `getBatchStatus` every `interval` on `clock` until the status is not `pending`, then each item of `getBatchResults`, then the file is deleted. |
+| `ProviderBatch.send(...)`, a file at `reference`              | When its `sha256` is the sha256 of these requests and the output's JSON schema, the same steps from the wait on. Else `BatchMismatchError`, and nothing is sent.                                                                                                            |
+| `new LocalBatch({ provider, concurrency })`                   | Keeps the two inputs. Nothing is sent.                                                                                                                                                                                                                                      |
+| `LocalBatch.send(...)`                                        | `ErrGroup.map` of `@zukhruf/async` runs `generateText` for each request through `provider.languageModel(request.model)`, at most `concurrency` at once. Each result is given as soon as its call ends.                                                                      |
+
+## Results
+
+Each result is the AI SDK's `TextBatchItemResult`, keyed by the request's `id`, in the order the results arrive:
+
+| `status`                       | Meaning                                                                                                          | From `LocalBatch`                                                                           |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `succeeded` with `output`      | The reply fits the output.                                                                                       | `generateText` gave an output.                                                              |
+| `succeeded` with `outputError` | The model replied, but the reply does not fit the output, or it ended with no text. Its `text` and `usage` stay. | `NoObjectGeneratedError` or `NoOutputGeneratedError`.                                       |
+| `failed` with `error`          | The provider refused or failed the request.                                                                      | Any other error of the AI SDK (`AISDKError`), such as `APICallError` with its `statusCode`. |
+| `cancelled` or `expired`       | The provider did not run the request before the batch ended.                                                     | Never.                                                                                      |
+
+A result that is not `succeeded` stops nothing: the other requests go on.
+
+## Errors
+
+| Error                                                          | When                                                                                                                   | What the caller does                   |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `BatchMismatchError`                                           | `reference` holds a batch that was started for other requests or another output.                                       | Delete the file, or give another path. |
+| The `signal`'s reason                                          | The signal aborted. A provider batch keeps running at the provider, and its file stays, so the next `send` resumes it. | Nothing, or send again.                |
+| Any error that is not an AI SDK error in `LocalBatch`          | A defect, such as a `TypeError`. It stops the batch.                                                                   | Fix the defect.                        |
+| Errors of `startBatch`, `getBatchStatus` and `getBatchResults` | The provider cannot start or read the batch.                                                                           | As the AI SDK documents them.          |
+
+## What the package does not do
+
+- It prices nothing: each result has the AI SDK's `usage`, and the caller turns tokens into a cost.
+- It has no default provider. The AI SDK's batch functions send to the Vercel AI Gateway when no provider is given, so `provider` is required.
+- It runs no tools: a provider batch never runs a tool, so `BatchRequest` has no `tools`.
+- It does not split a job that is bigger than the provider's limit (Anthropic: 100,000 requests or 256 MB in one batch).
+- It does not cancel a provider batch when the signal aborts.
+- It has no HTTP client of its own: the AI SDK providers talk to the APIs.
+
+## The same concepts in other systems
+
+| System              | Provider batch                                                                           | Local batch                                  |
+| ------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------- |
+| AI SDK 7            | `experimental_startBatch`, `experimental_getBatchStatus`, `experimental_getBatchResults` | None                                         |
+| Inspect AI          | `eval(..., batch=True)`: a run option, ignored by a provider with no batch API           | `max_connections`                            |
+| LangChain JS        | None                                                                                     | `Runnable.batch(inputs, { maxConcurrency })` |
+| `@agentproto/batch` | `anthropicBatchDriver`, `openrouterBatchDriver`                                          | `localQueueDriver`                           |
+| Anthropic Go SDK    | `client.Messages.Batches.New`                                                            | None                                         |
+| OpenAI .NET         | `OpenAI.Batch.BatchClient`                                                               | None                                         |
+
+## API
+
+```ts
+// One AI SDK text request with no tools.
+type BatchRequest = Omit<
+  Experimental_TextBatchRequest,
+  'tools' | 'toolChoice' | 'toolOrder' | 'toolsContext'
+>;
+
+type BatchOptions<OUTPUT extends Output.Output | undefined> = {
+  readonly requests: readonly BatchRequest[];
+  readonly output: OUTPUT;
+  readonly signal: AbortSignal | undefined;
+};
+
+type BatchResult<OUTPUT extends Output.Output | undefined> =
+  Experimental_TextBatchItemResult<ToolSet, OUTPUT>;
+
+interface Batch {
+  send<OUTPUT extends Output.Output | undefined>(
+    options: BatchOptions<OUTPUT>,
+  ): AsyncIterable<BatchResult<OUTPUT>>;
+}
+
+class ProviderBatch implements Batch {
+  constructor(options: {
+    readonly provider: Experimental_BatchProvider;
+    readonly reference: string;
+    readonly interval: number;
+    readonly clock: Clock;
+  });
+}
+
+class LocalBatch implements Batch {
+  constructor(options: {
+    readonly provider: Provider;
+    readonly concurrency: number;
+  });
+}
+
+class BatchMismatchError extends Error {
+  readonly path: string;
+}
+```
+
+`output` and `signal` are required, with `undefined` for none, as `poll` and `ErrGroup` of `@zukhruf/async` take their signal.
+
+## Why not an npm package
+
+| Candidate                 | Last release | Downloads a week | Why not                                                                                                                                                                                                                                                                              |
+| ------------------------- | ------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ai` 7.1.3 alone          | 2026-12-09   | —                | Has the provider batch functions, but no local batch, no wait and no resume file: each caller writes them.                                                                                                                                                                           |
+| `@agentproto/batch` 0.2.5 | 2026-12-03   | 2,649            | One contract over Anthropic, OpenRouter and a local queue, with a store and a poll helper. Its requests are raw Anthropic Messages bodies, not AI SDK requests: structured output is a hand-written `output_config` and a hand-parsed reply. It takes no `AbortSignal` and no clock. |
+| `llm-batchkit` 0.3.1      | 2026-11-27   | 121              | Lints, splits and submits JSONL files from a CLI, for OpenAI and Azure.                                                                                                                                                                                                              |
+
+## Who moves onto it
+
+| Consumer                                       | Today                                          | After                                        |
+| ---------------------------------------------- | ---------------------------------------------- | -------------------------------------------- |
+| retrieval-eval `@retrieval-eval/judge` (#7695) | A working copy in `packages/judge/src/batches` | Installs `@zukhruf/batch`, and its copy goes |

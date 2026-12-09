@@ -1,0 +1,37 @@
+# Batch
+
+Many AI SDK text requests sent together, and one result for each request. The words below have one meaning each in the documents of this package.
+
+## Language
+
+**Request**:
+One AI SDK text request: its own `id`, `model`, prompt or messages, and settings. It has no tools.
+_Avoid_: Job, task, call
+
+**Result**:
+The AI SDK's batch item for one request, keyed by its `id`: succeeded (with an output or an output error), failed, cancelled or expired.
+_Avoid_: Response, answer
+
+**Batch**:
+How many requests travel. A batch knows nothing of what the requests ask.
+_Avoid_: Sender, grading, driver, queue
+
+**Provider batch**:
+A batch that the provider runs through its batch API, at its batch price, within its batch window.
+_Avoid_: Async batch, offline batch
+
+**Local batch**:
+A batch that runs each request as its own call from this process, a limited number at once, at the full price.
+_Avoid_: Fallback, emulated batch, live batch
+
+**Reference**:
+The file that holds a running provider batch and the sha256 of its requests and output, so that a new process can attach to the same batch.
+_Avoid_: Checkpoint, state file, handle
+
+**Output**:
+The AI SDK structured output that every request of one send answers in.
+_Avoid_: Schema, format
+
+**Output error**:
+Why a succeeded result has no output: its reply does not fit the output, or it ended with no text.
+_Avoid_: Parse error, invalid result
