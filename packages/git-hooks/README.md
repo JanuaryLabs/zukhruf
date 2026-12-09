@@ -1045,6 +1045,7 @@ type UpstreamMerge =
     }
   | { readonly kind: 'uncommitted'; readonly paths: readonly string[] } // changes in the index or the working tree
   | { readonly kind: 'moved'; readonly reason: string } // the branch moved: nothing written
+  | { readonly kind: 'busy' } // another git command holds index.lock: nothing written
   | { readonly kind: 'unrelated' } // no merge base: the remote history was rewritten
   | { readonly kind: 'rewritten'; readonly count: number } // commits of the branch that the remote dropped or rewrote
   | {

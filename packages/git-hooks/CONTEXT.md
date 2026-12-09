@@ -1,6 +1,6 @@
 # Git hooks
 
-Git hooks written in TypeScript. A pre-commit hook runs steps in order against the commit that git is about to make. A commit-msg hook runs steps in order against the message of that commit. A pre-push hook runs steps in order against the commits that git is about to send. A step reads a tree of the commit, never the working tree. A step runs its tools in a snapshot, with the tool environment. A pre-commit step stages only generated files.
+Git hooks written in TypeScript. A pre-commit hook runs steps in order against the commit that git is about to make. A commit-msg hook runs steps in order against the message of that commit. A pre-push hook runs steps in order against the commits that git is about to send. A step reads a tree of the commit, not the working tree; only a step that writes the working tree reads a working-tree copy, to check that it is still the old copy (Working tree, below). A step runs its tools in a snapshot, with the tool environment. A pre-commit step stages only generated files.
 
 ## Language
 
