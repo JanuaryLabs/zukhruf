@@ -4,6 +4,9 @@
 // checkout, and each push sends every local commit: Build proves each of them
 // in a snapshot, not the working tree that peers are editing. The push releases,
 // so lint and typecheck are proven here too; tests stay in CI.
-import { Build, prePush } from '@zukhruf/git-hooks';
+import { Build, MergeUpstream, prePush } from '@zukhruf/git-hooks';
 
-await prePush([new Build({ targets: ['lint', 'typecheck', 'build'] })]);
+await prePush([
+  new MergeUpstream(),
+  new Build({ targets: ['lint', 'typecheck', 'build'] }),
+]);
