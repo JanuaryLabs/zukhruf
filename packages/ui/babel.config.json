@@ -1,6 +1,6 @@
 {
   "plugins": [
-    "babel-plugin-react-compiler",
+    ["babel-plugin-react-compiler", { "panicThreshold": "all_errors" }],
     ["@babel/plugin-transform-react-jsx", { "runtime": "automatic" }]
   ],
   "presets": [

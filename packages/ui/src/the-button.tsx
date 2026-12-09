@@ -279,11 +279,13 @@ export function TheButton({
   delay = 300,
   icon,
   tooltip,
-  spinner = <Spinner />,
+  spinner,
   size,
   ...props
 }: TheButtonProps) {
   const showSpinner = useDelayedLoading(loading, delay);
+  // Not a parameter default: the React Compiler cannot compile a JSX default.
+  const shownSpinner = spinner === undefined ? <Spinner /> : spinner;
   const isIconButton = size?.startsWith('icon');
 
   return (
@@ -297,13 +299,13 @@ export function TheButton({
         {isIconButton ? (
           <IconButtonContent
             icon={icon}
-            spinner={spinner}
+            spinner={shownSpinner}
             showSpinner={showSpinner}
           />
         ) : (
           <TextButtonContent
             icon={icon}
-            spinner={spinner}
+            spinner={shownSpinner}
             showSpinner={showSpinner}
           >
             {children}

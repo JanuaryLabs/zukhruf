@@ -12,3 +12,4 @@ The root keeps `@babel/cli`, `@babel/core`, `@babel/plugin-transform-react-jsx` 
 
 - The bump to Babel 8 is blocked on the compiler, not on zukhruf.
 - The source does not change to suit the compiler under Babel 8: prop defaults stay in the destructuring.
+- Both packages build with `panicThreshold: 'all_errors'`, so a component the compiler cannot compile fails the build instead of shipping without memoization (#7725, Ezz 2026-12-10).
