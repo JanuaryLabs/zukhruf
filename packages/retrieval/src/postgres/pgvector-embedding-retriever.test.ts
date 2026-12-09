@@ -651,7 +651,9 @@ test('with an HNSW index, a search for an identity of few of the rows gives topK
   // Arrange: elt's HNSW index on the vectors of 4,000 passages; 1 in 20 is
   // of the queried identity, spread among the others by angle. The index
   // gives its 40 nearest (hnsw.ef_search) before the model filter, about 2 of
-  // them of that identity.
+  // them of that identity. The session sets hnsw.iterative_scan to off, not
+  // the search's strict_order, whatever pgvector's default is (1.0.0 made it
+  // strict_order).
   await using database = await server().database();
   const pool = database.pool();
   await pool.query(`
@@ -668,6 +670,7 @@ test('with an HNSW index, a search for an identity of few of the rows gives topK
   `);
   const client = await pool.connect();
   try {
+    await client.query("SET hnsw.iterative_scan = 'off'");
     const retriever = new PgvectorEmbeddingRetriever({
       search: new HnswSearch(
         new PostgresPassageVectors({
