@@ -715,3 +715,29 @@ test('a started process gets the given environment and nothing else', async () =
   // Assert
   assert.deepEqual(lines, ['ZUKHRUF_GIVEN=yes']);
 });
+
+test('a start whose arguments pass the limit of the system rejects with StartError, whose cause is E2BIG, naming the command', async () => {
+  // Arrange
+  const limit = Number(
+    execFileSync('getconf', ['ARG_MAX'], { encoding: 'utf8' }),
+  );
+  const args = Array.from(
+    { length: Math.ceil(limit / 1024) + 1 },
+    () => `--token=${'x'.repeat(1016)}`,
+  );
+
+  // Act
+  const started = new Command(process.execPath, args, {
+    clock: globalThis,
+    env: {},
+    name: 'the uploader',
+  }).start();
+
+  // Assert
+  await assert.rejects(started, (error) => {
+    assert.ok(error instanceof StartError);
+    assert.equal(Reflect.get(Object(error.cause), 'code'), 'E2BIG');
+    assert.ok(error.message.includes('the uploader'));
+    return true;
+  });
+});
