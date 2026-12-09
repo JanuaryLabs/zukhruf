@@ -2575,7 +2575,7 @@ void test.each(strategies, (strategy) =>
 );
 
 void test.each(strategies, (strategy) =>
-  test(`${strategy.name}: a group key, a group fingerprint or a record fingerprint that is not well-formed Unicode fails, since a SQLite index saves its text in UTF-8`, async () => {
+  test(`${strategy.name}: a group key, a group fingerprint or a record fingerprint that is not well-formed Unicode fails, since a SQLite index saves its text in UTF-8, and a group fingerprint that is not a string fails`, async () => {
     const policy = new ClosedWorld();
     const byValue = new SnapshotDifferential<Item>({
       name: 'items',
@@ -2587,6 +2587,10 @@ void test.each(strategies, (strategy) =>
     await using groupKey = await strategy.grouped();
     await using failedKey = await strategy.grouped();
     await using groupFingerprint = await strategy.grouped();
+    await using dateFingerprint = await strategy.grouped();
+    // A fingerprint as a source in JavaScript can send it, past the type.
+    const dated = group('d', 'v1', []);
+    Reflect.set(dated, 'fingerprint', new Date(0));
     await using recordFingerprint = await strategy.plain();
     await using groupedRecordFingerprint = await strategy.grouped();
 
@@ -2605,6 +2609,10 @@ void test.each(strategies, (strategy) =>
       [
         items(policy).diffGroups([group('g', 'f\uD800', [])], groupFingerprint),
         /^TypeError: Snapshot items returned group g with a fingerprint that is not well-formed Unicode$/,
+      ],
+      [
+        items(policy).diffGroups([dated], dateFingerprint),
+        /^TypeError: Snapshot items returned group d with a fingerprint that is not a string$/,
       ],
       [
         byValue.diff([{ id: 'a', value: '\uDC00' }], recordFingerprint),

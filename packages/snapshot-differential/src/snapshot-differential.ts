@@ -274,11 +274,13 @@ export class SnapshotDifferential<Data extends Record<string, unknown>> {
       throw new TypeError(
         `Snapshot ${this.name} returned group ${JSON.stringify(group.key)}, whose key is not well-formed Unicode`,
       );
-    if (
-      'fingerprint' in group &&
-      group.fingerprint !== null &&
-      !group.fingerprint.isWellFormed()
-    )
+    if (!('fingerprint' in group) || group.fingerprint === null) return;
+    // A source in JavaScript can send a value past the type, such as a Date.
+    if (typeof group.fingerprint !== 'string')
+      throw new TypeError(
+        `Snapshot ${this.name} returned group ${group.key} with a fingerprint that is not a string`,
+      );
+    if (!group.fingerprint.isWellFormed())
       throw new TypeError(
         `Snapshot ${this.name} returned group ${group.key} with a fingerprint that is not well-formed Unicode`,
       );
