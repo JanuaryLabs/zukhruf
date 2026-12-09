@@ -14,6 +14,7 @@ import {
 import { checkpointStoreWriteContract } from '../testing/contract/checkpoint-store-write.ts';
 import { checkpointStoreContract } from '../testing/contract/checkpoint-store.ts';
 import { position, text } from '../testing/formats.ts';
+import { inSmallHeap } from '../testing/small-heap.ts';
 
 // The session a host writes over mssql: queries on the pool, and a
 // transaction of mssql.Transaction.
@@ -53,6 +54,7 @@ async function connected() {
   ).connect();
   return {
     pool,
+    connectionString: database.connectionString,
     [Symbol.asyncDispose]: async () => {
       await pool.close();
       await database[Symbol.asyncDispose]();
@@ -260,4 +262,113 @@ test('a stored position that is not JSON makes the claim reject with CorruptChec
     assert.deepEqual(error.key, { consumerGroup: 'copy', ...inbox });
     return true;
   });
+});
+
+// A host's commit over mssql (the session of this file, in JavaScript), in a
+// process: `KEYS` values of `SIZE` characters in one map state. The values
+// share one string, so the state itself takes one value of the heap. On
+// 2026-12-10 the commit in batches needed 24 to 32 MB of heap, whatever the
+// number of values, and the commit of all values in one statement more than
+// 48 MB from 12 values of 1 MiB on.
+const largeCommit = `
+  const { default: mssql } = await import(process.env.MSSQL);
+  const { ConsumerGroup } = await import(process.env.ENTRY);
+  const { SqlServerCheckpointStore } = await import(process.env.STORE);
+  const pool = await new mssql.ConnectionPool(process.env.CONNECTION).connect();
+  const run = async (request, sql, parameters) => {
+    for (const [name, value] of Object.entries(parameters)) request.input(name, value);
+    return (await request.query(sql)).recordset ?? [];
+  };
+  const session = {
+    query: (sql, parameters) => run(pool.request(), sql, parameters),
+    transaction: async (work) => {
+      const transaction = new mssql.Transaction(pool);
+      await transaction.begin();
+      try {
+        const inner = {
+          query: (sql, parameters) => run(new mssql.Request(transaction), sql, parameters),
+          transaction: async (nested) => nested(inner),
+        };
+        await work(inner);
+        await transaction.commit();
+      } catch (error) {
+        await transaction.rollback();
+        throw error;
+      }
+    },
+  };
+  const format = { version: 1, encode: (value) => value, decode: (version, json) => json };
+  try {
+    const group = new ConsumerGroup('copy', await SqlServerCheckpointStore.open({ session }));
+    const context = await group.claim({ stream: 'messages', partition: 'inbox' }, format);
+    const body = 'x'.repeat(Number(process.env.SIZE));
+    const seen = context.state('seen', format);
+    for (let key = 0; key < Number(process.env.KEYS); key++) seen.set(String(key), body);
+    await context.commit(1);
+  } finally {
+    await pool.close();
+  }
+`;
+
+test('a commit of a map state larger than the heap commits in a heap of 48 MB, and every value reads back', async () => {
+  await using database = await connected();
+  await SqlServerCheckpointStore.declaration().apply(session(database.pool), {
+    rows: 'keep',
+  });
+  const keys = 24;
+  const size = 1024 * 1024;
+
+  await inSmallHeap(largeCommit, 48, 'sqlserver', {
+    MSSQL: import.meta.resolve('mssql'),
+    // A batch of 4 MiB is 8 MB of UTF-16, which a slow link to the server,
+    // such as Docker over SSH, carries past mssql's request timeout of 15 s.
+    CONNECTION: `${database.connectionString}Request Timeout=0;`,
+    KEYS: String(keys),
+    SIZE: String(size),
+  });
+
+  const reader = await new ConsumerGroup(
+    'copy',
+    await SqlServerCheckpointStore.open({ session: session(database.pool) }),
+  ).claim(inbox, position);
+  assert.deepEqual(reader.checkpoint, { position: 1, checkpointId: 1 });
+  const body = 'x'.repeat(size);
+  // One value at a time: a page of `entries` holds up to 1000 values, and
+  // all of them in one response outlast mssql's request timeout of 15 s on
+  // a slow link to the server.
+  for (let key = 0; key < keys; key++)
+    assert.ok(
+      (await reader.state('seen', text).get(String(key))) === body,
+      `the value of ${key} is not the one committed`,
+    );
+});
+
+test('a commit whose last batch the table refuses writes none of its batches, and keeps the checkpoint and the map state as they were', async () => {
+  await using database = await connected();
+  await SqlServerCheckpointStore.declaration().apply(session(database.pool), {
+    rows: 'keep',
+  });
+  const group = new ConsumerGroup(
+    'copy',
+    await SqlServerCheckpointStore.open({ session: session(database.pool) }),
+  );
+  const first = await group.claim(inbox, position);
+  first.state('seen', text).set('kept', 'committed');
+  await first.commit(1);
+  const context = await group.claim(inbox, position);
+  // 2500 values take three batches of at most 1000 rows. The key set last is
+  // in the last batch, and its version is out of the range of the int
+  // column, so the table refuses that batch only.
+  for (let key = 0; key < 2500; key++)
+    context.state('seen', text).set(String(key), 'new');
+  context.state('seen', { ...text, version: 2 ** 31 }).set('last', 'refused');
+
+  await assert.rejects(context.commit(2), /overflow/);
+
+  const reader = await group.claim(inbox, position);
+  assert.deepEqual(reader.checkpoint, { position: 1, checkpointId: 1 });
+  assert.deepEqual(
+    await Array.fromAsync(reader.state('seen', text).entries()),
+    [['kept', 'committed']],
+  );
 });

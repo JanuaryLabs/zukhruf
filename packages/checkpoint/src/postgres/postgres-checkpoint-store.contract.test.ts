@@ -11,6 +11,7 @@ import { PostgresCheckpointStore, type PostgresSession } from '../postgres.ts';
 import { checkpointStoreWriteContract } from '../testing/contract/checkpoint-store-write.ts';
 import { checkpointStoreContract } from '../testing/contract/checkpoint-store.ts';
 import { position, text } from '../testing/formats.ts';
+import { inSmallHeap } from '../testing/small-heap.ts';
 
 // The session a host writes over node-postgres: queries on the pool, and a
 // transaction on one client of it.
@@ -247,4 +248,116 @@ test('a stored position that is not JSON makes the claim reject with CorruptChec
     assert.deepEqual(error.key, { consumerGroup: 'copy', ...inbox });
     return true;
   });
+});
+
+// A host's commit over node-postgres (the session of this file, in
+// JavaScript), in a process: `KEYS` values of `SIZE` characters in one map
+// state. The values share one string, so the state itself takes one value of
+// the heap. On 2026-12-10 the commit in batches needed 12 to 16 MB of heap,
+// whatever the number of values, and the commit of all values in one
+// statement more than 24 MB from 12 values of 1 MiB on.
+const largeCommit = `
+  const { default: pg } = await import(process.env.PG);
+  const { ConsumerGroup } = await import(process.env.ENTRY);
+  const { PostgresCheckpointStore } = await import(process.env.STORE);
+  const pool = new pg.Pool({ connectionString: process.env.CONNECTION });
+  const session = {
+    query: async (sql, parameters) => (await pool.query(sql, [...parameters])).rows,
+    transaction: async (work) => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const inner = {
+          query: async (sql, parameters) => (await client.query(sql, [...parameters])).rows,
+          transaction: async (nested) => nested(inner),
+        };
+        await work(inner);
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+  };
+  const format = { version: 1, encode: (value) => value, decode: (version, json) => json };
+  try {
+    const group = new ConsumerGroup('copy', await PostgresCheckpointStore.open({ session }));
+    const context = await group.claim({ stream: 'messages', partition: 'inbox' }, format);
+    const body = 'x'.repeat(Number(process.env.SIZE));
+    const seen = context.state('seen', format);
+    for (let key = 0; key < Number(process.env.KEYS); key++) seen.set(String(key), body);
+    await context.commit(1);
+  } finally {
+    await pool.end();
+  }
+`;
+
+test('a commit of a map state larger than the heap commits in a heap of 24 MB, and every value reads back', async () => {
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const pool = database.pool();
+  await PostgresCheckpointStore.declaration().apply(session(pool), {
+    rows: 'keep',
+  });
+  const keys = 24;
+  const size = 1024 * 1024;
+
+  await inSmallHeap(largeCommit, 24, 'postgres', {
+    PG: import.meta.resolve('pg'),
+    CONNECTION: database.connectionString,
+    KEYS: String(keys),
+    SIZE: String(size),
+  });
+
+  const reader = await new ConsumerGroup(
+    'copy',
+    await PostgresCheckpointStore.open({ session: session(pool) }),
+  ).claim(inbox, position);
+  assert.deepEqual(reader.checkpoint, { position: 1, checkpointId: 1 });
+  const body = 'x'.repeat(size);
+  const read = new Set<string>();
+  for await (const [key, value] of reader.state('seen', text).entries()) {
+    assert.ok(value === body, `the value of ${key} is not the one committed`);
+    read.add(key);
+  }
+  assert.deepEqual(
+    read,
+    new Set(Array.from({ length: keys }, (_, key) => String(key))),
+  );
+});
+
+test('a commit whose last batch the table refuses writes none of its batches, and keeps the checkpoint and the map state as they were', async () => {
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const pool = database.pool();
+  await PostgresCheckpointStore.declaration().apply(session(pool), {
+    rows: 'keep',
+  });
+  const group = new ConsumerGroup(
+    'copy',
+    await PostgresCheckpointStore.open({ session: session(pool) }),
+  );
+  const first = await group.claim(inbox, position);
+  first.state('seen', text).set('kept', 'committed');
+  await first.commit(1);
+  const context = await group.claim(inbox, position);
+  // 2500 values take three batches of at most 1000 rows. The key set last is
+  // in the last batch, and its version is out of the range of the integer
+  // column, so the table refuses that batch only.
+  for (let key = 0; key < 2500; key++)
+    context.state('seen', text).set(String(key), 'new');
+  context.state('seen', { ...text, version: 2 ** 31 }).set('last', 'refused');
+
+  await assert.rejects(context.commit(2), /out of range for type integer/);
+
+  const reader = await group.claim(inbox, position);
+  assert.deepEqual(reader.checkpoint, { position: 1, checkpointId: 1 });
+  assert.deepEqual(
+    await Array.fromAsync(reader.state('seen', text).entries()),
+    [['kept', 'committed']],
+  );
 });
