@@ -18,6 +18,13 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Differs: the programs. This copy names git, npm and tar, which the hook and its tests start; nx names basename, mkdir and rm, which its fixtures' scripts run.
 - Until a third place needs it, a fix in one copy goes into the other, and the commit names both files.
 
+**A patched probe dependency from a registry (test helper).**
+
+- Places: the arrange step of "the install has each file of the commit that npm reads: the patch file of patchedDependencies and .npm-extension.cjs" in `src/snapshot-packages.test.ts` (the source, #7740), and of "a merge that brings a changed lockfile with patchedDependencies installs the dependency patched in the working tree" in `src/merge-upstream.test.ts` (the copy, #7743).
+- Same: `probe-dep` 1.0.0 with `exports.v = 'original'`, packed with `npm pack --offline` into the npm cache that the `.npmrc` names, so the lockfile resolves it from the default registry and npm applies its patch (npm patches only a dependency from a registry) without a fetch.
+- Differs: the source installs it in the commit's snapshot; the copy installs it in the peer clone, then in the working tree after the merge.
+- Until a third place needs it, a fix in one copy goes into the other, and the commit names both files.
+
 **The packages of a probe workspace (test helper).**
 
 - Places: `src/build.test.ts` and `src/push.test.ts`.
