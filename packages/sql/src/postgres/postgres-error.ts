@@ -45,7 +45,7 @@ export class PostgresDatabaseAlreadyExistsError extends PostgresError {}
 /** The server has no free connection: 53300. */
 export class PostgresTooManyConnectionsError extends PostgresError {}
 
-/** The network or the server ended the connection under the call (Prisma kind ConnectionClosed): the server sent no SQLSTATE. */
+/** The network or the server ended the connection under the call, or the host ended the driver's pool (Prisma kind ConnectionClosed): the server sent no SQLSTATE. */
 export class PostgresConnectionClosedError extends Error {
   override readonly cause: unknown;
 
@@ -104,13 +104,30 @@ const TRANSIENT = new Set([
 ]);
 
 /**
- * The codes of a connection that the network or the server ended: Node's
- * ECONNRESET, which pg gives as it is and Prisma's pg adapter maps to
- * ConnectionClosed (@prisma/adapter-pg 7.10.1, dist/index.mjs:554-557), and
- * postgres.js's CONNECTION_CLOSED, whose cause is the socket's error
- * (postgres/src/connection.js:841).
+ * The codes of a connection that ended under a call or before it:
+ *
+ * - ECONNRESET: Node's, which pg gives as it is and Prisma's pg adapter maps
+ *   to ConnectionClosed (@prisma/adapter-pg 7.10.1, dist/index.mjs:554-557).
+ * - CONNECTION_CLOSED: postgres.js's, when the network or the server ended
+ *   the connection; its cause is the socket's error
+ *   (postgres/src/connection.js:841).
+ * - CONNECTION_ENDED: postgres.js's, for a query after `sql.end()`
+ *   (postgres/src/pool.js:81, :686, :808), as mssql's ECONNCLOSED marks a
+ *   call on a pool that is closed (ADR 0013).
+ * - CONNECTION_DESTROYED: postgres.js's, when `sql.end({ timeout })` ran out
+ *   and destroyed the connections (postgres/src/pool.js:186, :826,
+ *   postgres/src/connection.js:841), or a connect that the pool's end
+ *   stopped (postgres/src/startup.js:34). postgres.js also destroys a
+ *   connection whose cancel got no answer, with CANCEL_UNANSWERED as the
+ *   cause (postgres/src/connection.js:730, :753, :773); that cancel comes
+ *   from an abort, and the adapter rejects with the signal's reason first.
  */
-const CLOSED = new Set(['ECONNRESET', 'CONNECTION_CLOSED']);
+const CLOSED = new Set([
+  'ECONNRESET',
+  'CONNECTION_CLOSED',
+  'CONNECTION_ENDED',
+  'CONNECTION_DESTROYED',
+]);
 
 /**
  * The package's error of an error that a Postgres driver threw, named after

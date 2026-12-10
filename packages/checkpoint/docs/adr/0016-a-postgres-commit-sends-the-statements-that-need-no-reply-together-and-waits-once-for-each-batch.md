@@ -1,6 +1,6 @@
 # A Postgres commit sends the statements that need no reply together, and waits once for each batch
 
-Amended on 2026-12-10 (#6882): the port of point 6 is `PostgresQueryable` of `@zukhruf/sql/postgres`, in place of `PostgresSession`. Its adapters run the queries of one transaction in the order sent, as pg and postgres.js do on one connection. The arrays of a batch go as JSON arrays, since the port takes no array parameter.
+Amended on 2026-12-10 (#6882): the port of point 6 is `PostgresQueryable` of `@zukhruf/sql/postgres`, in place of `PostgresSession`. Its adapters run the queries of one transaction in the order sent, as pg and postgres.js do on one connection. The arrays of a batch go as Postgres arrays (`bytea[]`, `text[]`, `integer[]`), as before the move: the port takes an array parameter.
 
 Status: Accepted 2026-12-10 (elt backlog #7644, change 1; zukhruf backlog #7652).
 

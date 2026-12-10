@@ -121,6 +121,9 @@ const BACKENDS = new WeakMap<pg.PoolClient, number>();
  */
 function droppedSocket(): void {}
 
+/** The failure of a connect whose call an abort already rejected. */
+function lateConnectFailed(): void {}
+
 /**
  * A client of the pool, with its backend process id. An abort while the pool
  * connects rejects at once with the reason, and the client that comes later
@@ -135,15 +138,13 @@ async function borrow(
     return await untilAborted(connecting, signal);
   } catch (error) {
     if (error === signal?.reason)
-      // The caller already has the abort, so a failure of the late connect
-      // reaches nobody. Any other error propagates.
-      connecting.then(
-        (late) => late.giveBack(),
-        (failed: unknown) => {
-          if (expected(failed)) return;
-          throw failed;
-        },
-      );
+      // The caller already has the abort, so the late connect has no caller:
+      // its client goes back to the pool, and its failure is dropped. pg
+      // fails a connect with errors that carry no code, as "Connection
+      // terminated unexpectedly" (pg/lib/client.js:204) and pg-pool's
+      // "timeout exceeded when trying to connect" (pg-pool/index.js:224), and
+      // a rejection with no caller would end the host's process.
+      connecting.then((late) => late.giveBack(), lateConnectFailed);
     throw error;
   }
 }

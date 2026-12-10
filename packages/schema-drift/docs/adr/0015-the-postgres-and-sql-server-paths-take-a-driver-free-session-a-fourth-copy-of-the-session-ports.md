@@ -1,6 +1,6 @@
 # The Postgres and SQL Server paths take a driver-free session, a fourth copy of the session ports
 
-Superseded on 2026-12-10 (#6882): the copy goes. The Postgres and SQL Server paths take `PostgresQueryable` and `SqlServerQueryable` of `@zukhruf/sql`; `drift` and `check` take `Pick<…, 'query'>` of them. The paths still import no driver. On Postgres, a failed read of the ledger is caught by the error classes of the port (`PostgresTableDoesNotExistError`, `PostgresColumnNotFoundError`); on SQL Server by the server number (208, 207) that `SqlServerError` carries, since a value import of its classes would load mssql. The arrays of the Postgres path go as JSON arrays.
+Superseded on 2026-12-10 (#6882): the copy goes. The Postgres and SQL Server paths take `PostgresQueryable` and `SqlServerQueryable` of `@zukhruf/sql`; `drift` and `check` take `Pick<…, 'query'>` of them. A failed read of the ledger is caught by the error classes of the port: `PostgresTableDoesNotExistError` and `PostgresColumnNotFoundError` on Postgres, `SqlServerTableDoesNotExistError` and `SqlServerColumnNotFoundError` on SQL Server. The Postgres path still imports no driver. The SQL Server path loads mssql through those classes, about 80 ms once (measured 76-99 ms), and a process that reaches a server has loaded mssql already; a host's own adapter throws them with `mapDriverError` of `@zukhruf/sql/sqlserver`. The arrays of the Postgres path go as Postgres arrays (`text[]`), which the port takes.
 
 > **Design accepted 2026-12-01.** Built on Postgres and SQL Server.
 

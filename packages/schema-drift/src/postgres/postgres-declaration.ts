@@ -120,9 +120,8 @@ type Removed = {
 // The relkinds of pg_class of each kind that a ledger row names.
 const LEDGER_RELKINDS = `CASE l.kind WHEN 'table' THEN 'rp' WHEN 'index' THEN 'iI' WHEN 'view' THEN 'v' WHEN 'sequence' THEN 'S' END`;
 
-// The declared objects as rows of (kind, name): $2 the kinds, $3 the names,
-// each a JSON array.
-const NAMED = `SELECT * FROM ROWS FROM (pg_catalog.json_array_elements_text($2::json), pg_catalog.json_array_elements_text($3::json))`;
+// The declared objects as rows of (kind, name): $2 the kinds, $3 the names.
+const NAMED = `SELECT * FROM ROWS FROM (pg_catalog.unnest($2::text[]), pg_catalog.unnest($3::text[]))`;
 
 // The object in the catalog of the ledger row l: its schema, its name and,
 // for a trigger, its table; no row when the catalog does not store it.
@@ -314,8 +313,8 @@ FROM (SELECT pg_catalog.to_regclass($1) AS oid) AS r`,
         queryOptions,
       );
       const named = [
-        JSON.stringify(this.#statements.map(({ kind }) => kind)),
-        JSON.stringify(this.#statements.map(({ qualified }) => qualified)),
+        this.#statements.map(({ kind }) => kind),
+        this.#statements.map(({ qualified }) => qualified),
       ];
       if (ledger)
         // Each object that the name owns and the declaration no longer names
@@ -355,10 +354,10 @@ FROM (SELECT pg_catalog.to_regclass($1) AS oid) AS r`,
       // The ledger row of a dropped one, which an older version wrote.
       if (ledger && undeclared.length > 0)
         await transaction.query(
-          `DELETE FROM ${this.#ledger} WHERE owner IS NULL AND (kind, name) IN (SELECT * FROM ROWS FROM (pg_catalog.json_array_elements_text($1::json), pg_catalog.json_array_elements_text($2::json)))`,
+          `DELETE FROM ${this.#ledger} WHERE owner IS NULL AND (kind, name) IN (SELECT * FROM ROWS FROM (pg_catalog.unnest($1::text[]), pg_catalog.unnest($2::text[])))`,
           [
-            JSON.stringify(undeclared.map(({ kind }) => kind)),
-            JSON.stringify(undeclared.map(({ qualified }) => qualified)),
+            undeclared.map(({ kind }) => kind),
+            undeclared.map(({ qualified }) => qualified),
           ],
           queryOptions,
         );
@@ -489,11 +488,11 @@ ORDER BY 1, 6, 7`,
         statement.kind === 'table' || statement.kind === 'view',
     );
     if (relations.length === 0) return [];
-    const declared = `WITH d (schema, name, relkinds) AS (SELECT * FROM ROWS FROM (pg_catalog.json_array_elements_text($1::json), pg_catalog.json_array_elements_text($2::json), pg_catalog.json_array_elements_text($3::json)))`;
+    const declared = `WITH d (schema, name, relkinds) AS (SELECT * FROM ROWS FROM (pg_catalog.unnest($1::text[]), pg_catalog.unnest($2::text[]), pg_catalog.unnest($3::text[])))`;
     const parameters = [
-      JSON.stringify(relations.map(({ object }) => object.schema)),
-      JSON.stringify(relations.map(({ object }) => object.name)),
-      JSON.stringify(relations.map(({ kind }) => RELKINDS[kind])),
+      relations.map(({ object }) => object.schema),
+      relations.map(({ object }) => object.name),
+      relations.map(({ kind }) => RELKINDS[kind]),
       ...(ledger ? [this.#name] : []),
     ];
     const others = (kind: string, name: string) =>

@@ -3,7 +3,10 @@ import { Connection, Request, TYPES } from 'tedious';
 import type { Clock } from '@zukhruf/async';
 import { Proxy, Timeout } from '@zukhruf/chaos';
 import { Server as NetServer, TcpEndpoint } from '@zukhruf/net';
-import type { SqlServerQueryable as SchemaDriftSession } from '@zukhruf/sql/sqlserver';
+import {
+  type SqlServerQueryable as SchemaDriftSession,
+  mapDriverError,
+} from '@zukhruf/sql/sqlserver';
 import type { DatabaseOptions } from '@zukhruf/testing/postgres';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
@@ -87,7 +90,8 @@ export async function sqlServerSession(
  * The session of schema-drift that a host writes over one tedious connection
  * for `SqlServerStore.install`. Its transaction is T-SQL on the connection;
  * apply runs with XACT_ABORT on, so after an error the server may have rolled
- * it back already.
+ * it back already. It throws tedious's errors as the classes of
+ * `@zukhruf/sql`, by which schema-drift knows a missing ledger.
  */
 export function installSession(connection: Connection): SchemaDriftSession {
   // A transaction statement runs as a batch of its own: execSql sends each
@@ -96,11 +100,19 @@ export function installSession(connection: Connection): SchemaDriftSession {
   const control = (text: string) =>
     new Promise<void>((resolve, reject) =>
       connection.execSqlBatch(
-        new Request(text, (error) => (error ? reject(error) : resolve())),
+        new Request(text, (error) =>
+          error ? reject(mapDriverError(error)) : resolve(),
+        ),
       ),
     );
   const session: SchemaDriftSession = {
-    query: (text, parameters) => batch(connection, text, parameters),
+    query: async (text, parameters) => {
+      try {
+        return await batch(connection, text, parameters);
+      } catch (error) {
+        throw mapDriverError(error);
+      }
+    },
     transaction: async (work) => {
       await control('BEGIN TRANSACTION');
       try {

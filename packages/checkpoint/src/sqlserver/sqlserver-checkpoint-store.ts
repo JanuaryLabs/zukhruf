@@ -2,7 +2,10 @@ import { hash } from 'node:crypto';
 
 import { FencingToken } from '@zukhruf/fencing';
 import { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';
-import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
+import {
+  type SqlServerQueryable,
+  quoteIdentifier,
+} from '@zukhruf/sql/sqlserver';
 
 import { batches } from '../batches.ts';
 import type { CheckpointStore } from '../checkpoint-store.ts';
@@ -34,8 +37,8 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
 
   private constructor(queryable: SqlServerQueryable, schema: string) {
     this.#queryable = queryable;
-    this.#checkpoints = `${identifier(schema)}.zukhruf_checkpoints`;
-    this.#states = `${identifier(schema)}.zukhruf_checkpoint_states`;
+    this.#checkpoints = `${quoteIdentifier(schema)}.zukhruf_checkpoints`;
+    this.#states = `${quoteIdentifier(schema)}.zukhruf_checkpoint_states`;
   }
 
   /**
@@ -46,8 +49,8 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
   static declaration(schema = 'dbo'): SqlServerDeclaration {
     return new SqlServerDeclaration(
       [
-        `CREATE TABLE ${identifier(schema)}.zukhruf_checkpoints (id binary(32) NOT NULL PRIMARY KEY, consumer_group nvarchar(max) NOT NULL, stream nvarchar(max) NOT NULL, partition nvarchar(max) NOT NULL, group_id binary(32) NOT NULL, stream_id binary(32) NOT NULL, epoch bigint NOT NULL, checkpoint_id bigint NULL, version int NULL, position nvarchar(max) NULL)`,
-        `CREATE TABLE ${identifier(schema)}.zukhruf_checkpoint_states (id binary(32) NOT NULL, state_id binary(32) NOT NULL, key_id binary(32) NOT NULL, [key] nvarchar(max) NOT NULL, version int NOT NULL, value nvarchar(max) NOT NULL, PRIMARY KEY (id, state_id, key_id))`,
+        `CREATE TABLE ${quoteIdentifier(schema)}.zukhruf_checkpoints (id binary(32) NOT NULL PRIMARY KEY, consumer_group nvarchar(max) NOT NULL, stream nvarchar(max) NOT NULL, partition nvarchar(max) NOT NULL, group_id binary(32) NOT NULL, stream_id binary(32) NOT NULL, epoch bigint NOT NULL, checkpoint_id bigint NULL, version int NULL, position nvarchar(max) NULL)`,
+        `CREATE TABLE ${quoteIdentifier(schema)}.zukhruf_checkpoint_states (id binary(32) NOT NULL, state_id binary(32) NOT NULL, key_id binary(32) NOT NULL, [key] nvarchar(max) NOT NULL, version int NOT NULL, value nvarchar(max) NOT NULL, PRIMARY KEY (id, state_id, key_id))`,
       ],
       { name: '@zukhruf/checkpoint/sqlserver', ledgerSchema: schema },
     );
@@ -268,10 +271,6 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
       );
     });
   }
-}
-
-function identifier(name: string): string {
-  return `[${name.replaceAll(']', ']]')}]`;
 }
 
 /** The key hashes of `names` as a JSON array of hex text, for OPENJSON. */

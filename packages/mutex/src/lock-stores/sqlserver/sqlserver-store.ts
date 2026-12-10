@@ -4,7 +4,11 @@ import { type Clock, delay, timeout, untilAborted } from '@zukhruf/async';
 import { FencingToken } from '@zukhruf/fencing';
 import { LeaseController } from '@zukhruf/lease';
 import { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';
-import type { SqlServerQueryable as SchemaDriftSession } from '@zukhruf/sql/sqlserver';
+import {
+  type SqlServerQueryable as SchemaDriftSession,
+  mapDriverError,
+  quoteIdentifier,
+} from '@zukhruf/sql/sqlserver';
 
 import type { LockHandle } from '../../mutex/lease.ts';
 import type { AcquireOptions, LockStore } from '../../mutex/lock-store.ts';
@@ -58,12 +62,10 @@ export interface SqlServerStoreOptions {
   signal?: AbortSignal;
 }
 
-const quoted = (name: string) => `[${name.replaceAll(']', ']]')}]`;
-
 /** The lease table and the token sequence of the store in a schema. */
 const objectsIn = (schema: string) => ({
-  table: `${quoted(schema)}.zukhruf_mutex_leases`,
-  sequence: `${quoted(schema)}.zukhruf_mutex_tokens`,
+  table: `${quoteIdentifier(schema)}.zukhruf_mutex_leases`,
+  sequence: `${quoteIdentifier(schema)}.zukhruf_mutex_tokens`,
 });
 
 /**
@@ -84,25 +86,31 @@ const declaration = (schema: string) => {
 
 /**
  * The session of the store as schema-drift's check reads through it: each
- * parameter as the `nvarchar` that the session sends, and a query that stops
- * when the signal aborts.
+ * parameter as the `nvarchar` that the session sends, a query that stops
+ * when the signal aborts, and the driver's error as the class of
+ * `@zukhruf/sql`, by which schema-drift knows a missing table.
  */
 const checkedThrough = (
   session: SqlServerSession,
 ): Pick<SchemaDriftSession, 'query'> => ({
-  query: (sql, parameters, options) =>
-    untilAborted(
-      session.query(
-        sql,
-        Object.fromEntries(
-          Object.entries(parameters).map(([name, value]) => [
-            name,
-            String(value),
-          ]),
+  query: async (sql, parameters, options) => {
+    try {
+      return await untilAborted(
+        session.query(
+          sql,
+          Object.fromEntries(
+            Object.entries(parameters).map(([name, value]) => [
+              name,
+              String(value),
+            ]),
+          ),
         ),
-      ),
-      options?.signal,
-    ),
+        options?.signal,
+      );
+    } catch (error) {
+      throw mapDriverError(error);
+    }
+  },
 });
 
 type Objects = ReturnType<typeof objectsIn>;

@@ -1,9 +1,12 @@
 import { randomBytes } from 'node:crypto';
 
-import type {
-  SqlServerParameters,
-  SqlServerQueryable,
-  SqlServerRow,
+import {
+  SqlServerColumnNotFoundError,
+  type SqlServerParameters,
+  type SqlServerQueryable,
+  type SqlServerRow,
+  SqlServerTableDoesNotExistError,
+  quoteIdentifier,
 } from '@zukhruf/sql/sqlserver';
 
 import type {
@@ -196,28 +199,12 @@ FROM @deleted AS l
 OUTER APPLY (${CATALOG_OBJECT}) AS x
 ORDER BY l.kind, l.name`;
 
-function quote(identifier: string): string {
-  return `[${identifier.replaceAll(']', ']]')}]`;
-}
-
 function qualify({ schema, name }: CatalogName): string {
-  return `${quote(schema)}.${quote(name)}`;
+  return `${quoteIdentifier(schema)}.${quoteIdentifier(name)}`;
 }
 
 function sameName(a: CatalogName, b: CatalogName): boolean {
   return a.schema === b.schema && a.name === b.name;
-}
-
-// The error of a query with the SQL Server error number. The error classes
-// of @zukhruf/sql/sqlserver carry it, and a value import of them would load
-// mssql, so the path keeps importing no driver.
-function hasNumber(error: unknown, number: number): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'number' in error &&
-    error.number === number
-  );
 }
 
 /**
@@ -510,7 +497,7 @@ DELETE FROM ${this.#ledger} WHERE kind = @kind AND name = @name AND owner = @own
         statement.kind === 'fulltext catalog'
           ? [
               'EXISTS (SELECT 1 FROM sys.fulltext_catalogs WHERE name = @object)',
-              `DROP FULLTEXT CATALOG ${quote(statement.name)}`,
+              `DROP FULLTEXT CATALOG ${quoteIdentifier(statement.name)}`,
             ]
           : [
               `EXISTS (SELECT 1 FROM sys.fulltext_indexes WHERE object_id = OBJECT_ID(@object, N'U'))`,
@@ -552,9 +539,10 @@ END`,
       // A ledger that a version before the owner wrote has no owner column
       // (207), so it shows no leftover; a database with no ledger (208) has
       // none either.
-      if (hasNumber(error, 207))
+      if (error instanceof SqlServerColumnNotFoundError)
         return this.#read(queryable, 'checksum', options);
-      if (hasNumber(error, 208)) return this.#read(queryable, 'none', options);
+      if (error instanceof SqlServerTableDoesNotExistError)
+        return this.#read(queryable, 'none', options);
       throw error;
     }
   }
@@ -835,7 +823,9 @@ ORDER BY 1, 3, 4, 5`,
             statement.indexes.includes(name),
         )
       ) {
-        await this.query(`DROP INDEX ${quote(name)} ON ${qualify(table)}`);
+        await this.query(
+          `DROP INDEX ${quoteIdentifier(name)} ON ${qualify(table)}`,
+        );
         dropped.push(['index', `${table.schema}.${table.name}.${name}`]);
       }
     }
@@ -907,7 +897,7 @@ ORDER BY 1, 3, 4, 5`,
     for (const { object, table } of present('index'))
       if (table !== null)
         await this.query(
-          `DROP INDEX ${quote(object.name)} ON ${qualify({ schema: object.schema, name: table })}`,
+          `DROP INDEX ${quoteIdentifier(object.name)} ON ${qualify({ schema: object.schema, name: table })}`,
         );
     // A removed table goes after run, so that a declared table that referred
     // to it is rebuilt without the reference first, as a schema compare drops
@@ -1006,7 +996,7 @@ WHERE EXISTS (SELECT 1 FROM sys.sql_expression_dependencies AS d WHERE d.referen
         return;
       case 'index':
         await this.query(
-          `DROP INDEX ${quote(statement.object.name)} ON ${qualify(statement.table)}`,
+          `DROP INDEX ${quoteIdentifier(statement.object.name)} ON ${qualify(statement.table)}`,
         );
         break;
       case 'function':
@@ -1075,7 +1065,7 @@ WHERE k.referenced_object_id = OBJECT_ID(@table) AND k.parent_object_id <> k.ref
     ]);
     for (const { table, name } of foreignKeys)
       await this.query(
-        `ALTER TABLE ${qualify(table)} DROP CONSTRAINT ${quote(name)}`,
+        `ALTER TABLE ${qualify(table)} DROP CONSTRAINT ${quoteIdentifier(name)}`,
       );
     const kept = new Map<TransactionalStatement, CatalogName>();
     if (this.#rows === 'keep')
@@ -1115,11 +1105,11 @@ WHERE k.referenced_object_id = OBJECT_ID(@table) AND k.parent_object_id <> k.ref
     }
     for (const { table, name, definition, disabled } of foreignKeys) {
       await this.query(
-        `ALTER TABLE ${qualify(table)} WITH CHECK ADD CONSTRAINT ${quote(name)} ${definition}`,
+        `ALTER TABLE ${qualify(table)} WITH CHECK ADD CONSTRAINT ${quoteIdentifier(name)} ${definition}`,
       );
       if (disabled)
         await this.query(
-          `ALTER TABLE ${qualify(table)} NOCHECK CONSTRAINT ${quote(name)}`,
+          `ALTER TABLE ${qualify(table)} NOCHECK CONSTRAINT ${quoteIdentifier(name)}`,
         );
     }
     await this.#views(views);
@@ -1142,9 +1132,13 @@ ORDER BY n.column_id`,
       { table: qualify(table), old: qualify(old) },
     );
     if (columns.length === 0) return;
-    const names = columns.map(({ name }) => quote(String(name))).join(', ');
+    const names = columns
+      .map(({ name }) => quoteIdentifier(String(name)))
+      .join(', ');
     const order =
-      key.length === 0 ? '' : ` ORDER BY ${key.map(quote).join(', ')}`;
+      key.length === 0
+        ? ''
+        : ` ORDER BY ${key.map(quoteIdentifier).join(', ')}`;
     const insert = `INSERT INTO ${qualify(table)} (${names}) SELECT ${names} FROM ${qualify(old)}${order};`;
     await this.query(
       columns.some(({ identity }) => identity === true)
@@ -1268,7 +1262,7 @@ ORDER BY ic.key_ordinal`,
           table: catalogName(first ?? {}),
           name: String(first?.constraint),
           disabled: first?.disabled === true,
-          definition: `FOREIGN KEY (${columns.map(({ column }) => quote(String(column))).join(', ')}) REFERENCES ${name} (${columns.map(({ referenced }) => quote(String(referenced))).join(', ')}) ON DELETE ${action(first?.on_delete)} ON UPDATE ${action(first?.on_update)}`,
+          definition: `FOREIGN KEY (${columns.map(({ column }) => quoteIdentifier(String(column))).join(', ')}) REFERENCES ${name} (${columns.map(({ referenced }) => quoteIdentifier(String(referenced))).join(', ')}) ON DELETE ${action(first?.on_delete)} ON UPDATE ${action(first?.on_update)}`,
         };
       }),
       constraints: constraints.map(({ name }) => String(name)),

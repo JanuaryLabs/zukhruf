@@ -20,6 +20,7 @@ export {
   SqlServerTransactionWriteConflictError,
   SqlServerUniqueConstraintViolationError,
   SqlServerValueOutOfRangeError,
+  mapDriverError,
 } from './sqlserver-error.ts';
 export type {
   SqlServerDataSourceOptions,

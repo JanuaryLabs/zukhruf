@@ -2,7 +2,7 @@ import { addAbortListener } from 'node:events';
 
 import mssql from 'mssql';
 
-import { requestFailure } from './sqlserver-error.ts';
+import { mapDriverError } from './sqlserver-error.ts';
 import type {
   SqlServerParameters,
   SqlServerRow,
@@ -36,6 +36,6 @@ export async function send(
     // (mssql/lib/base/request.js:543, `recordsets && recordsets[0]`).
     return result.recordset ?? [];
   } catch (error) {
-    throw requestFailure(error);
+    throw mapDriverError(error);
   }
 }

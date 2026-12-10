@@ -5,7 +5,7 @@ import { Lock, untilAborted } from '@zukhruf/async';
 import {
   SqlServerConnectionClosedError,
   SqlServerError,
-  requestFailure,
+  mapDriverError,
 } from './sqlserver-error.ts';
 import type {
   SqlServerIsolationLevel,
@@ -70,7 +70,7 @@ export class OpenTransaction {
     const begun = this.#transaction
       .begin(level === undefined ? undefined : ISOLATION_LEVELS[level])
       .catch((error: unknown) => {
-        throw requestFailure(error);
+        throw mapDriverError(error);
       });
     try {
       await untilAborted(begun, signal);
@@ -132,7 +132,7 @@ export class OpenTransaction {
         try {
           await this.#transaction.commit();
         } catch (error) {
-          throw requestFailure(error);
+          throw mapDriverError(error);
         }
       },
       { signal: undefined },
@@ -151,7 +151,7 @@ export class OpenTransaction {
         try {
           await this.#transaction.rollback();
         } catch (error) {
-          const failure = requestFailure(error);
+          const failure = mapDriverError(error);
           if (failure instanceof SqlServerConnectionClosedError) return;
           throw failure;
         }

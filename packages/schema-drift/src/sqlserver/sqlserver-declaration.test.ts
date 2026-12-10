@@ -1093,27 +1093,21 @@ const watching = (
 ) => {
   const signals: (AbortSignal | undefined)[] = [];
   const sent: string[] = [];
-  const watch =
-    (query: SqlServerQueryable['query']): SqlServerQueryable['query'] =>
-    async (sql, parameters, options) => {
+  const watch = (on: SqlServerQueryable): SqlServerQueryable => ({
+    query: async (sql, parameters, options) => {
       signals.push(options?.signal);
-      const result = await query(sql, parameters, options);
+      const result = await on.query(sql, parameters, options);
       sent.push(sql);
       afterSent(sql);
       return result;
-    };
-  // The work of a transaction gets the SqlServerTransaction itself, so its
-  // query is watched in place.
-  const session: SqlServerQueryable = {
-    query: watch(source.query.bind(source)),
+    },
     transaction: (work, options) =>
-      source.transaction((transaction) => {
+      on.transaction((transaction) => {
         sent.push('BEGIN TRANSACTION');
-        transaction.query = watch(transaction.query.bind(transaction));
-        return work(transaction);
+        return work(watch(transaction));
       }, options),
-  };
-  return { session, signals, sent };
+  });
+  return { session: watch(source), signals, sent };
 };
 
 const tables = (source: SqlServerDataSource) =>
@@ -1973,23 +1967,15 @@ function counting(inner: SqlServerQueryable): {
   queries: () => number;
 } {
   let sent = 0;
-  const count =
-    (query: SqlServerQueryable['query']): SqlServerQueryable['query'] =>
-    (sql, parameters, options) => {
+  const count = (on: SqlServerQueryable): SqlServerQueryable => ({
+    query: (sql, parameters, options) => {
       sent += 1;
-      return query(sql, parameters, options);
-    };
-  // The work of a transaction gets the SqlServerTransaction itself, so its
-  // query is counted in place.
-  const session: SqlServerQueryable = {
-    query: count(inner.query.bind(inner)),
+      return on.query(sql, parameters, options);
+    },
     transaction: (work, options) =>
-      inner.transaction((transaction) => {
-        transaction.query = count(transaction.query.bind(transaction));
-        return work(transaction);
-      }, options),
-  };
-  return { session, queries: () => sent };
+      on.transaction((transaction) => work(count(transaction)), options),
+  });
+  return { session: count(inner), queries: () => sent };
 }
 
 // A declaration of a schema with its tables, an index on each, a view, a

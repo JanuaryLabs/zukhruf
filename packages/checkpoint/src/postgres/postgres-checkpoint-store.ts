@@ -123,8 +123,8 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
   ): Promise<ReadonlyMap<string, StoredValue>> {
     const rows = await this.#queryable.query(
       `SELECT key, version, value FROM ${this.#states}
-       WHERE id = $1 AND state_id = $2 AND key_id IN (SELECT pg_catalog.decode(h, 'hex') FROM pg_catalog.json_array_elements_text($3::json) AS h)`,
-      [checkpointId(key), digest(state), hexes(keys.map(digest))],
+       WHERE id = $1 AND state_id = $2 AND key_id = ANY($3::bytea[])`,
+      [checkpointId(key), digest(state), keys.map(digest)],
       signalOf(options),
     );
     return new Map(rows.map((row) => [named(key, row), value(key, row)]));
@@ -193,8 +193,8 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
       if (changes.cleared.size > 0)
         pending.push(
           send(
-            `DELETE FROM ${this.#states} WHERE id = $1 AND state_id IN (SELECT pg_catalog.decode(h, 'hex') FROM pg_catalog.json_array_elements_text($2::json) AS h)`,
-            [id, hexes([...changes.cleared].map(digest))],
+            `DELETE FROM ${this.#states} WHERE id = $1 AND state_id = ANY($2::bytea[])`,
+            [id, [...changes.cleared].map(digest)],
           ),
         );
       for (const batch of batches(keyChanges(changes), (row) => row, bytesOf)) {
@@ -203,12 +203,12 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
         if (deleted.length > 0)
           pending.push(
             send(
-              `DELETE FROM ${this.#states} AS s USING ROWS FROM (pg_catalog.json_array_elements_text($2::json), pg_catalog.json_array_elements_text($3::json)) AS t(state_id, key_id)
-               WHERE s.id = $1 AND s.state_id = pg_catalog.decode(t.state_id, 'hex') AND s.key_id = pg_catalog.decode(t.key_id, 'hex')`,
+              `DELETE FROM ${this.#states} AS s USING unnest($2::bytea[], $3::bytea[]) AS t(state_id, key_id)
+               WHERE s.id = $1 AND s.state_id = t.state_id AND s.key_id = t.key_id`,
               [
                 id,
-                hexes(deleted.map((row) => row.stateId)),
-                hexes(deleted.map((row) => row.keyId)),
+                deleted.map((row) => row.stateId),
+                deleted.map((row) => row.keyId),
               ],
             ),
           );
@@ -216,16 +216,15 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
           pending.push(
             send(
               `INSERT INTO ${this.#states} (id, state_id, key_id, key, version, value)
-               SELECT $1, pg_catalog.decode(s, 'hex'), pg_catalog.decode(i, 'hex'), k, v::integer, j
-               FROM ROWS FROM (pg_catalog.json_array_elements_text($2::json), pg_catalog.json_array_elements_text($3::json), pg_catalog.json_array_elements_text($4::json), pg_catalog.json_array_elements_text($5::json), pg_catalog.json_array_elements_text($6::json)) AS t(s, i, k, v, j)
+               SELECT $1, s, i, k, v, j FROM unnest($2::bytea[], $3::bytea[], $4::text[], $5::integer[], $6::text[]) AS t(s, i, k, v, j)
                ON CONFLICT (id, state_id, key_id) DO UPDATE SET version = excluded.version, value = excluded.value`,
               [
                 id,
-                hexes(set.map((row) => row.stateId)),
-                hexes(set.map((row) => row.keyId)),
-                JSON.stringify(set.map((row) => row.key)),
-                JSON.stringify(set.map((row) => row.version)),
-                JSON.stringify(set.map((row) => row.value)),
+                set.map((row) => row.stateId),
+                set.map((row) => row.keyId),
+                set.map((row) => row.key),
+                set.map((row) => row.version),
+                set.map((row) => row.value),
               ],
             ),
           );
@@ -301,14 +300,6 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
 
 function identifier(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
-}
-
-/**
- * Hashes as a JSON array of hex text: the port takes no array, so the SQL
- * decodes each element back to bytea.
- */
-function hexes(hashes: readonly Buffer[]): string {
-  return JSON.stringify(hashes.map((value) => value.toHex()));
 }
 
 /** A key that a commit deletes from a map state, or sets in it, as one row of a batch. */

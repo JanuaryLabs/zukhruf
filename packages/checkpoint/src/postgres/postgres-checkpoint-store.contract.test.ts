@@ -359,7 +359,7 @@ test('a commit whose last batch the table refuses writes none of its batches, an
 // a transaction that the store sends while no other query of it waits for
 // its reply starts a round trip. `roundTrips` holds the round trips of each
 // transaction in order, and `rowsInFlight` the most rows that the unanswered
-// queries held at once, a JSON array parameter of a query being its rows.
+// queries held at once, an array parameter of a query being its rows.
 function observed(inner: PostgresQueryable) {
   const roundTrips: number[] = [];
   let rowsInFlight = 0;
@@ -373,7 +373,12 @@ function observed(inner: PostgresQueryable) {
         const counted: PostgresQueryable = {
           query: async (sql, parameters, queryOptions) => {
             if (waiting === 0) trips += 1;
-            const held = Math.max(0, ...parameters.map(heldRows));
+            const held = Math.max(
+              0,
+              ...parameters.map((parameter) =>
+                Array.isArray(parameter) ? parameter.length : 0,
+              ),
+            );
             waiting += 1;
             rows += held;
             rowsInFlight = Math.max(rowsInFlight, rows);
@@ -394,13 +399,6 @@ function observed(inner: PostgresQueryable) {
       }, options),
   };
   return { queryable, roundTrips, rowsInFlight: () => rowsInFlight };
-}
-
-// The rows that a parameter holds: the elements of a JSON array, or none.
-function heldRows(parameter: unknown): number {
-  if (typeof parameter !== 'string' || !parameter.startsWith('[')) return 0;
-  const parsed: unknown = JSON.parse(parameter);
-  return Array.isArray(parsed) ? parsed.length : 0;
 }
 
 test('a commit that sets, deletes and clears in three map states waits for two replies: the fence, then the position and every change at once', async () => {

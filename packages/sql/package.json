@@ -55,7 +55,8 @@
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
     "pg": "^8.23.1",
-    "postgres": "^4.3.0"
+    "postgres": "^4.3.0",
+    "tedious": "^20.4.1"
   },
   "peerDependencies": {
     "@types/pg": "^8.23.1",

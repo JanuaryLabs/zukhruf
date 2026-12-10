@@ -385,6 +385,16 @@ export default defineConfig(
     files: ['packages/sql/**'],
     rules: { 'zukhruf/no-mssql': 'off' },
   },
+  // Two test files drive tedious itself: @zukhruf/sql's test proves that
+  // mapDriverError reads tedious's own errors, and mutex's SQL Server lease
+  // session wraps a tedious Connection by design (mutex ADR 0035).
+  {
+    files: [
+      'packages/sql/src/sqlserver/sqlserver-data-source.test.ts',
+      'packages/mutex/src/testing/subjects/sqlserver.ts',
+    ],
+    rules: { 'zukhruf/no-tedious': 'off' },
+  },
   // The Latch is the one-shot gate that zukhruf/no-promise-field tells code
   // to wait on, so its promise must live in its field. It never rejects and
   // is never replaced, so no hazard of the rule applies.

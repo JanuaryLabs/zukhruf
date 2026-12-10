@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { Socket, createServer } from 'node:net';
+import { setImmediate } from 'node:timers/promises';
 
 import postgres from 'postgres';
 
 import { suite, test } from '@zukhruf/parameterized-test';
+import { waitFor } from '@zukhruf/testing/async';
 import {
   Postgres,
   type PostgresDatabase,
@@ -567,3 +569,138 @@ void test.each(drivers, (driver) =>
     assert.equal(mapped.cause, thrown);
   }),
 );
+
+test("a query after postgres.js's end rejects with PostgresConnectionClosedError of CONNECTION_ENDED", async () => {
+  // Arrange
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const sql = postgres({
+    host: database.host,
+    port: database.port,
+    user: database.user,
+    password: database.password,
+    database: database.database,
+    max: 1,
+  });
+  const queryable = new PostgresJsQueryable(sql);
+  await queryable.query('SELECT 1 AS one', []);
+  await sql.end();
+
+  // Act
+  const outcome = queryable.query('SELECT 1 AS one', []);
+
+  // Assert
+  await assert.rejects(outcome, (error) => {
+    assert.ok(error instanceof PostgresConnectionClosedError);
+    assert.ok(
+      typeof error.cause === 'object' &&
+        error.cause !== null &&
+        'code' in error.cause,
+    );
+    assert.equal(error.cause.code, 'CONNECTION_ENDED');
+    return true;
+  });
+});
+
+test("a query that postgres.js's end destroys when its timeout runs out rejects with PostgresConnectionClosedError of CONNECTION_DESTROYED", async () => {
+  // Arrange
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const sql = postgres({
+    host: database.host,
+    port: database.port,
+    user: database.user,
+    password: database.password,
+    database: database.database,
+    max: 1,
+  });
+  const queryable = new PostgresJsQueryable(sql);
+  await using observer = postgresPool({
+    host: database.host,
+    port: database.port,
+    user: database.user,
+    password: database.password,
+    database: database.database,
+    max: 1,
+  });
+  const marker = `marker_${randomBytes(4).toHex()}`;
+  const outcome = queryable.query(`SELECT pg_sleep(60) /* ${marker} */`, []);
+  outcome.catch(() => {});
+  for (;;) {
+    const { rows } = await observer.pool.query<{ running: number }>(
+      `SELECT count(*)::int AS running FROM pg_stat_activity WHERE state = 'active' AND query LIKE $1 AND pid <> pg_backend_pid()`,
+      [`%${marker}%`],
+    );
+    if (rows[0]?.running === 1) break;
+  }
+
+  try {
+    // Act
+    await sql.end({ timeout: 0.1 });
+
+    // Assert
+    await assert.rejects(outcome, (error) => {
+      assert.ok(error instanceof PostgresConnectionClosedError);
+      assert.ok(
+        typeof error.cause === 'object' &&
+          error.cause !== null &&
+          'code' in error.cause,
+      );
+      assert.equal(error.cause.code, 'CONNECTION_DESTROYED');
+      return true;
+    });
+  } finally {
+    await observer.pool.query(
+      'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE $1 AND pid <> pg_backend_pid()',
+      [`%${marker}%`],
+    );
+  }
+});
+
+test('a connect of NodePostgresQueryable that fails after an abort rejected the call reaches nobody', async (t) => {
+  // Arrange: a server that takes the connection and never answers the startup.
+  const sockets: Socket[] = [];
+  await using server = createServer((socket) => {
+    sockets.push(socket);
+    socket.on('error', () => {});
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address !== null && typeof address === 'object');
+  await using owned = postgresPool({
+    host: '127.0.0.1',
+    port: address.port,
+    user: 'host',
+    password: 'secret',
+    database: 'app',
+    max: 1,
+  });
+  const queryable = new NodePostgresQueryable(owned.pool);
+  const controller = new AbortController();
+  const reason = new Error('the caller left');
+  const outcome = queryable.query('SELECT 1 AS one', [], {
+    signal: controller.signal,
+  });
+  await waitFor(() => assert.equal(sockets.length, 1), { signal: t.signal });
+  controller.abort(reason);
+  await assert.rejects(outcome, (error) => error === reason);
+  const unhandled: unknown[] = [];
+  const keep = (rejection: unknown) => unhandled.push(rejection);
+  process.on('unhandledRejection', keep);
+
+  try {
+    // Act: the server ends the connection before the startup ends.
+    for (const socket of sockets) socket.destroy();
+
+    // Assert
+    await waitFor(() => assert.equal(owned.pool.totalCount, 0), {
+      signal: t.signal,
+    });
+    await setImmediate();
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', keep);
+  }
+});

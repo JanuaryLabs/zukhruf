@@ -3,6 +3,9 @@ import { once } from 'node:events';
 import { type Socket, createServer } from 'node:net';
 import { setImmediate } from 'node:timers/promises';
 
+import mssql from 'mssql';
+import { Connection, Request, RequestError } from 'tedious';
+
 import { untilAborted } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
@@ -29,6 +32,7 @@ import {
   SqlServerTransactionWriteConflictError,
   SqlServerUniqueConstraintViolationError,
   SqlServerValueOutOfRangeError,
+  mapDriverError,
 } from './index.ts';
 
 const image = 'mcr.microsoft.com/mssql/server:2025-latest';
@@ -850,4 +854,172 @@ test('the options take none of the settings that the data source forces', async 
 
   // Assert
   for (const source of sources) await source[Symbol.asyncDispose]();
+});
+
+/** A tedious connection of a host's own adapter, with no package between. */
+async function tediousConnection(
+  database: SqlServerDatabase,
+): Promise<Connection & AsyncDisposable> {
+  const connection = new Connection({
+    server: database.host,
+    authentication: {
+      type: 'default',
+      options: { userName: database.user, password: database.password },
+    },
+    options: {
+      port: database.port,
+      database: database.database,
+      encrypt: false,
+      trustServerCertificate: true,
+    },
+  });
+  await new Promise<void>((resolve, reject) =>
+    connection.connect((error) => (error ? reject(error) : resolve())),
+  );
+  return Object.assign(connection, {
+    [Symbol.asyncDispose]: async () => {
+      if (connection.closed) return;
+      const ended = once(connection, 'end');
+      connection.close();
+      await ended;
+    },
+  });
+}
+
+/** The error that tedious rejects one statement with. */
+const tediousRejection = (connection: Connection, sql: string) =>
+  new Promise<unknown>((resolve, reject) =>
+    connection.execSql(
+      new Request(sql, (error) =>
+        error
+          ? resolve(error)
+          : reject(new Error(`the statement resolved: ${sql}`)),
+      ),
+    ),
+  );
+
+const duplicateCodes =
+  'CREATE TABLE dbo.codes (code int); INSERT INTO dbo.codes VALUES (1), (1)';
+// SQL Server sends 1505, the duplicate key, then 1750, "Could not create
+// constraint or index".
+const uniqueCode =
+  'ALTER TABLE dbo.codes ADD CONSTRAINT unique_code UNIQUE (code)';
+
+void test.each(
+  [
+    {
+      driver: "tedious's RequestError of one server error",
+      Kind: SqlServerTableDoesNotExistError,
+      number: 208,
+      thrown: async (database: SqlServerDatabase) => {
+        await using connection = await tediousConnection(database);
+        const thrown = await tediousRejection(
+          connection,
+          'SELECT * FROM dbo.missing',
+        );
+        assert.ok(thrown instanceof RequestError);
+        return thrown;
+      },
+    },
+    {
+      driver: "tedious's AggregateError of two server errors",
+      Kind: SqlServerUniqueConstraintViolationError,
+      number: 1505,
+      thrown: async (database: SqlServerDatabase) => {
+        await using source = dataSource(database);
+        await source.query(duplicateCodes, {});
+        await using connection = await tediousConnection(database);
+        const thrown = await tediousRejection(connection, uniqueCode);
+        assert.ok(thrown instanceof AggregateError);
+        return thrown;
+      },
+    },
+    {
+      driver: "mssql's RequestError of two server errors",
+      Kind: SqlServerUniqueConstraintViolationError,
+      number: 1505,
+      thrown: async (database: SqlServerDatabase) => {
+        await using source = dataSource(database);
+        await source.query(duplicateCodes, {});
+        const pool = new mssql.ConnectionPool({
+          server: database.host,
+          port: database.port,
+          user: database.user,
+          password: database.password,
+          database: database.database,
+          options: { encrypt: false, trustServerCertificate: true },
+        });
+        try {
+          await pool.connect();
+          const thrown = await pool
+            .request()
+            .query(uniqueCode)
+            .then(
+              () => assert.fail('the statement resolved'),
+              (error: unknown) => error,
+            );
+          assert.ok(thrown instanceof mssql.RequestError);
+          return thrown;
+        } finally {
+          await pool.close();
+        }
+      },
+    },
+  ],
+  ({ driver, Kind, number, thrown }) =>
+    test(
+      `mapDriverError gives ${Kind.name} with the number of the first server error of ${driver}, with that error as its cause`,
+      { skip: emulation },
+      async () => {
+        // Arrange
+        await using database = await new SqlServer({
+          environment: process.env,
+          image,
+        }).database();
+        const error = await thrown(database);
+
+        // Act
+        const mapped = mapDriverError(error);
+
+        // Assert
+        assert.ok(mapped instanceof Kind);
+        assert.equal(mapped.number, number);
+        assert.equal(mapped.cause, error);
+      },
+    ),
+);
+
+test(
+  'mapDriverError gives SqlServerConnectionClosedError of a statement that tedious refuses on a closed connection',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+      image,
+    }).database();
+    await using connection = await tediousConnection(database);
+    const ended = once(connection, 'end');
+    connection.close();
+    await ended;
+    const error = await tediousRejection(connection, 'SELECT 1 AS one');
+
+    // Act
+    const mapped = mapDriverError(error);
+
+    // Assert
+    assert.ok(mapped instanceof SqlServerConnectionClosedError);
+    assert.equal(mapped.cause, error);
+  },
+);
+
+test('mapDriverError gives back a value that no driver threw', () => {
+  // Arrange
+  const reason = new Error('the caller left');
+
+  // Act
+  const mapped = mapDriverError(reason);
+
+  // Assert
+  assert.equal(mapped, reason);
 });

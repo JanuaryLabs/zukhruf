@@ -72,12 +72,12 @@ export class SqlServerLockTimeoutError extends SqlServerError {}
 /** The login has no permission: 229, 230, 262. */
 export class SqlServerPermissionDeniedError extends SqlServerError {}
 
-/** The server or the network ended the session: SQL Server's 596, or mssql's ECONNRESET, EINVALIDSTATE, ECONNCLOSED or ESOCKET. The package does not borrow again. */
+/** The server or the network ended the session: SQL Server's 596, or the driver's ECONNRESET, EINVALIDSTATE, ECONNCLOSED or ESOCKET. The package does not borrow again. */
 export class SqlServerConnectionClosedError extends Error {
   override readonly cause: unknown;
 
-  constructor(cause: mssql.MSSQLError) {
-    super(cause.message, { cause });
+  constructor(message: string, cause: unknown) {
+    super(message, { cause });
     this.name = new.target.name;
     this.cause = cause;
   }
@@ -155,8 +155,9 @@ const TRANSIENT = new Set([
 ]);
 
 /**
- * The codes of a call on a session that the server or the network ended. mssql
- * gives its error the code of tedious's error (mssql/lib/error/mssql-error.js:13).
+ * The codes of a call on a session that the server or the network ended, on
+ * tedious's error or on mssql's, which takes the code of tedious's error
+ * (mssql/lib/error/mssql-error.js:13).
  *
  * - ECONNRESET: the socket ended under a running request. tedious makes the
  *   error (tedious/lib/connection.js:1482-1485) and fails the request with it
@@ -183,15 +184,16 @@ const CLOSED = new Set([
 const KILL_STATE = 596;
 
 /**
- * mssql gives an error of the server as a RequestError whose number is a
- * number; tedious's own errors, such as a cancel, carry none
- * (mssql/lib/error/request-error.js:27-29).
+ * An error that the server sent: tedious's RequestError, which carries the
+ * fields of the server's message (tedious/lib/token/handler.js:317-325), or
+ * mssql's RequestError, which copies them (mssql/lib/error/request-error.js:27-35).
+ * tedious's own errors, such as a cancel, carry no number.
  */
-function serverMessage(
-  error: unknown,
-): error is mssql.RequestError & SqlServerMessage {
+function serverMessage(error: unknown): error is Error & SqlServerMessage {
   return (
-    error instanceof mssql.RequestError && typeof error.number === 'number'
+    Error.isError(error) &&
+    'number' in error &&
+    typeof error.number === 'number'
   );
 }
 
@@ -236,43 +238,54 @@ export function connectFailure(error: unknown): unknown {
 }
 
 /**
- * The error that mssql rejects a statement with: the last error that the
- * server sent for it, with the earlier ones in `precedingErrors`, in the
- * server's order (mssql/lib/tedious/request.js:625-627). @types/mssql does
- * not declare the field.
+ * The errors that the server sent for one request, in the server's order, or
+ * none when the error did not come from the server.
+ *
+ * - mssql's RequestError is the last of them, with the earlier ones in
+ *   `precedingErrors` (mssql/lib/tedious/request.js:403-406, :625-627,
+ *   :1043-1046). mssql sets the field only when the server sent errors and
+ *   the request does not stream, and @types/mssql does not declare it.
+ * - tedious's RequestError is the one error of a request
+ *   (tedious/lib/token/handler.js:317-325).
+ * - tedious's AggregateError holds those RequestErrors when the server sent a
+ *   request more than one (tedious/lib/token/handler.js:326-327).
  */
-function statementFailure(
-  error: unknown,
-): error is mssql.RequestError &
-  SqlServerMessage & { readonly precedingErrors: readonly unknown[] } {
-  return (
-    serverMessage(error) &&
-    'precedingErrors' in error &&
-    Array.isArray(error.precedingErrors)
-  );
+function serverMessages(error: unknown): readonly SqlServerMessage[] {
+  if (error instanceof AggregateError)
+    return error.errors.filter(serverMessage);
+  if (!serverMessage(error)) return [];
+  if (!('precedingErrors' in error && Array.isArray(error.precedingErrors)))
+    return [error];
+  return [...error.precedingErrors.filter(serverMessage), error];
 }
 
 /**
- * The error of a request, a begin, a commit or a rollback, after the connect.
- * The first error of the statement gives the class and the number, as
- * SqlClient's `SqlException.Number` is the number of `Errors[0]`: the server
- * sends the cause first, as 1505 before 1750 "could not create constraint or
- * index". The cause is mssql's error, the last one, whose `precedingErrors`
- * keeps the others (ADR 0010).
+ * The package's error of an error that mssql or tedious threw, named after
+ * Prisma's mapDriverError (ADR 0010): the package's own calls and a host's
+ * adapter over tedious read errors through it. The first error of a request
+ * gives the class and the number, as SqlClient's `SqlException.Number` is the
+ * number of `Errors[0]`: the server sends the cause first, as 1505 before
+ * 1750 "could not create constraint or index". A 596 among them, or a code of
+ * a session that ended, gives `SqlServerConnectionClosedError`. Any other
+ * value comes back as it is. The cause is the driver's error.
  */
-export function requestFailure(error: unknown): unknown {
-  if (statementFailure(error)) {
-    const preceding = error.precedingErrors.filter(serverMessage);
-    const messages = [...preceding, error];
-    // 596, "the session is in the kill state": the server ended the session,
-    // as a closed socket says when the KILL wins the race.
-    if (messages.some(({ number }) => number === KILL_STATE))
-      return new SqlServerConnectionClosedError(error);
-    const first = preceding[0] ?? error;
+export function mapDriverError(error: unknown): unknown {
+  const messages = serverMessages(error);
+  // 596, "the session is in the kill state": the server ended the session,
+  // as a closed socket says when the KILL wins the race.
+  const kill = messages.find(({ number }) => number === KILL_STATE);
+  if (kill) return new SqlServerConnectionClosedError(kill.message, error);
+  const [first] = messages;
+  if (first) {
     const Kind = KINDS.get(first.number) ?? SqlServerError;
     return new Kind(first, error);
   }
-  if (error instanceof mssql.MSSQLError && CLOSED.has(error.code))
-    return new SqlServerConnectionClosedError(error);
+  if (
+    Error.isError(error) &&
+    'code' in error &&
+    typeof error.code === 'string' &&
+    CLOSED.has(error.code)
+  )
+    return new SqlServerConnectionClosedError(error.message, error);
   return error;
 }
