@@ -6,7 +6,7 @@ import type {
   Score,
   UntestedScore,
 } from './many-to-one-verdicts.ts';
-import { type PairedBootstrap, decide } from './paired-bootstrap.ts';
+import { type PairedComparison, decide } from './paired-comparison.ts';
 
 // The verdict of second against first: the paired difference is second − first.
 export type PairVerdict = {
@@ -21,22 +21,23 @@ export type PairVerdict = {
 // makes a second AllPairsVerdicts.
 export class AllPairsVerdicts {
   readonly #score: Score;
-  readonly #bootstrap: PairedBootstrap;
+  readonly #comparison: PairedComparison;
 
   constructor({
     score,
-    bootstrap,
+    comparison,
   }: {
     readonly score: Score;
-    readonly bootstrap: PairedBootstrap;
+    readonly comparison: PairedComparison;
   }) {
     this.#score = score;
-    this.#bootstrap = bootstrap;
+    this.#comparison = comparison;
   }
 
   // The pairs (i, j) with i < j in the order of the runs: (0, 1), (0, 2),
-  // ..., (1, 2), and so on, drawn in that order. Two runs with one id are a
-  // RangeError.
+  // ..., (1, 2), and so on, drawn in that order: for each pair the
+  // bootstrap's draws, then the permutation test's. Two runs with one id are
+  // a RangeError.
   verdicts(
     runs: readonly [IdentifiedRun, IdentifiedRun, ...IdentifiedRun[]],
   ): readonly PairVerdict[] {
@@ -52,7 +53,7 @@ export class AllPairsVerdicts {
       runs.slice(at + 1).map((second) => ({
         first: first.id,
         second: second.id,
-        verdict: this.#bootstrap.verdict(
+        verdict: this.#comparison.verdict(
           first.run,
           second.run,
           this.#score.name,

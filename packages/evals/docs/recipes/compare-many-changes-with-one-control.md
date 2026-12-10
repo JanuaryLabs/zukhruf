@@ -2,7 +2,7 @@
 
 **Use case.** An experiment runs one baseline and k changes on the same tests, and asks for each change: "Is it better than the baseline beyond chance?" A host that compares the baseline with each change on its own tests each primary score at 0.05. With k = 3 changes, the chance of at least one false "better" on the primary score grows to 1 - 0.95³ = 0.1426. `PairedVerdicts`, the class that did that until #7746, also tested the other scores when the primary score did not pass: in the probe of 2026-12-10, a change whose primary score was worse (p = 0, observed -0.2687) still got "better" on its two other scores (`~/.claude/scratch/reviews/repro-7746.md`, finding 1). The SciFact verdicts file shows the same: nDCG@10 is worse, and MRR and R@100 are still reported with a result.
 
-**What you need.** The runs of one baseline and of each change, each with an id, on the same tests; a primary score, chosen before the runs; the secondary scores; and a `PairedBootstrap`. The design is [ADR 0013](../adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md).
+**What you need.** The runs of one baseline and of each change, each with an id, on the same tests; a primary score, chosen before the runs; the secondary scores; and a `PairedComparison`. The design is [ADR 0013](../adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md).
 
 ## The steps
 
@@ -16,20 +16,28 @@
 The program compares two changes with one baseline on the same tests, and prints each change's verdicts.
 
 ```ts title="compare-two-changes.ts"
-import { ManyToOneVerdicts, PairedBootstrap, Ratio, Run } from '@zukhruf/evals';
+import {
+  ManyToOneVerdicts,
+  PairedComparison,
+  Ratio,
+  Run,
+} from '@zukhruf/evals';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
+// The nDCG@10 of bm25 on 12 tests. Its MRR@10 is 0.1 above it.
+const bm25 = [0.4, 0.6, 0.3, 0.5, 0.7, 0.2, 0.45, 0.55, 0.35, 0.65, 0.25, 0.5];
+
 // Each run holds a score per test as Ratio(value, 1), so its ratio of sums is
-// the mean over the tests.
-const run = (scores: readonly (readonly [number, number])[]) => {
+// the mean over the tests. A change moves each score of bm25 on each test.
+const run = (ndcgMove: number, mrrMove: number) => {
   const result = new Run();
-  for (const [index, [ndcg, mrr]] of scores.entries())
+  for (const [index, ndcg] of bm25.entries())
     result.add(
       `q${index}`,
       {
         ratios: new Map([
-          ['nDCG@10', new Ratio(ndcg, 1)],
-          ['MRR@10', new Ratio(mrr, 1)],
+          ['nDCG@10', new Ratio(ndcg + ndcgMove, 1)],
+          ['MRR@10', new Ratio(ndcg + 0.1 + mrrMove, 1)],
         ]),
       },
       1,
@@ -46,7 +54,7 @@ const randomIndex = (n: number) => {
 const verdicts = new ManyToOneVerdicts({
   primary: { name: 'nDCG@10', higherIsBetter: true },
   secondaries: [{ name: 'MRR@10', higherIsBetter: true }],
-  bootstrap: new PairedBootstrap({
+  comparison: new PairedComparison({
     nResamples: 2000,
     randomIndex,
     interval: new PercentileInterval({
@@ -56,31 +64,10 @@ const verdicts = new ManyToOneVerdicts({
     }),
   }),
 }).verdicts({
-  baseline: {
-    id: 'bm25',
-    run: run([
-      [0.4, 0.5],
-      [0.6, 0.7],
-      [0.3, 0.2],
-    ]),
-  },
+  baseline: { id: 'bm25', run: run(0, 0) },
   changes: [
-    {
-      id: 'unicode61',
-      run: run([
-        [0.5, 0.6],
-        [0.7, 0.8],
-        [0.4, 0.3],
-      ]),
-    },
-    {
-      id: 'porter',
-      run: run([
-        [0.3, 0.6],
-        [0.5, 0.8],
-        [0.2, 0.3],
-      ]),
-    },
+    { id: 'unicode61', run: run(0.1, 0.1) },
+    { id: 'porter', run: run(-0.1, 0.1) },
   ],
 });
 
@@ -100,16 +87,16 @@ Output:
 
 ```
 unicode61 against bm25 (family 2, gate open): better
-  MRR@10: better, p 0.0000, adjusted p 0.0000
+  MRR@10: better, p 0.0020, adjusted p 0.0020
 porter against bm25 (family 2, gate closed): worse
-  MRR@10: inconclusive, p 0.0000, adjusted p 1.0000
+  MRR@10: inconclusive, p 0.0010, adjusted p 1.0000
 ```
 
 ## What the output shows
 
-- **The family is 2 changes.** Each primary score starts with 0.05 / 2. unicode61 rises by 0.1 on each of the three tests, so no resample gives it a difference of 0 or less: p is 0, and it is better.
+- **The family is 2 changes.** Each primary score starts with 0.05 / 2. unicode61 rises by 0.1 on each of the 12 tests. 2^12 swap patterns are more than 2000 resamples, so the paired permutation test draws them. Almost no resample is as extreme as the observed difference, so p is close to its least value, 2 / 2001, and it is better.
 - **unicode61's gate is open**, so MRR@10 is tested with the weight that nDCG@10 passed on to it: better.
-- **porter falls on nDCG@10**: worse. A worse primary score hands its weight to the other changes' primary scores and none to its own secondary scores, so MRR@10, which rises by 0.1 on each test and has a raw p of 0, has an adjusted p of 1: inconclusive. Before #7746 that score read "better" beside a worse primary score.
+- **porter falls on nDCG@10**: worse. A worse primary score hands its weight to the other changes' primary scores and none to its own secondary scores, so MRR@10, which rises by 0.1 on each test and has a raw p of 0.0010, has an adjusted p of 1: inconclusive. Before #7746 that score read "better" beside a worse primary score.
 
 ## Things to know
 
@@ -118,7 +105,7 @@ porter against bm25 (family 2, gate closed): worse
 - **Every score is drawn and has an adjusted p.** Behind an inconclusive primary score, a secondary score's adjusted p is above its primary score's, as the textbook sweep gives it (`GraphicalBonferroni` of `@zukhruf/statistics`); behind a worse one it is 1. "Untested" stays the word for a score that no resample could test.
 - **An untested score leaves the family.** A change whose primary score is untested has `family` of the others only, its gate is closed, and its secondary scores have an adjusted p of 1.
 - **A worse primary score's weight goes to the other changes.** With no secondary score, the primary scores are corrected as Holm corrects them: same decisions, values within a few machine epsilons ([ADR 0013](../adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md), points 3 and 12).
-- **A score passes when the graph rejects it.** The decision is graphicalMCP's: the adjusted p, rounded to 10 decimals, at most 0.05. The weight that a change's 1/3 edges carry back is a hair below its exact value, so a p of 0.05, which `PairedBootstrap` can return, can read an adjusted p of 0.05000000000048254 and still be better ([ADR 0013](../adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md), point 12).
+- **A score passes when the graph rejects it.** The decision is graphicalMCP's: the adjusted p, rounded to 10 decimals, at most 0.05. The weight that a change's 1/3 edges carry back is a hair below its exact value, so a p of 0.05, which `PairedComparison` can return, can read an adjusted p of 0.05000000000048254 and still be better ([ADR 0013](../adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md), point 12).
 - **`verdict.p` and `verdict.result` stay the raw ones.** Read `adjusted` and the outer `result`.
 - **All pairs is another class.** `AllPairsVerdicts` compares every pair of two or more runs on one score, as one Holm family, with no baseline and no gate.
 - **The baseline and the changes keep the glossary's words** (CONTEXT.md, "Baseline run and change run"), not control and treatment. Dunnett's control is the baseline.

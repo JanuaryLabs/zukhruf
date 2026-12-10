@@ -12,7 +12,7 @@ import { type Run, runUnits } from './run.ts';
 // draws as many tests as the run has, with replacement, in the order of their
 // first add. A test is the mean of its epochs times the weight of its case,
 // and the statistic is the ratio of sums of those ratios: Run#total, and the
-// statistic of PairedBootstrap for one run. The scorer decides the average,
+// statistic of PairedComparison for one run. The scorer decides the average,
 // so the bootstrap never changes a ratio. A resample whose drawn tests have
 // no whole has no statistic, and the interval comes from the resamples that
 // have one, as R boot's boot.ci keeps only the finite statistics; it says

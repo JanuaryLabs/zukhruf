@@ -101,10 +101,10 @@ _Avoid_: macro average (that is the mean over the classes)
 The interval of a score of one run: many resamples draw the tests of the run again, with replacement (each test the mean of its epochs times its weight), `Run#total`, the ratio of sums of those test units, gives each resample a value (it equals `Totals` of the scorecards only when every test has the same number of epochs), and two quantiles of those values are its ends (ADR 0010). A resample whose tests have no whole has no value and is left out; the interval says how many resamples it kept (#6267).
 
 **Run**:
-The scorecards that one model gives on many tests of one harness, each with its test id and its weight. A paired bootstrap reads two runs (ADR 0004).
+The scorecards that one model gives on many tests of one harness, each with its test id and its weight. A paired comparison reads two runs (ADR 0004).
 
 **Baseline run** and **change run**:
-The two runs of a paired bootstrap: the run to compare against, and the run with the change, such as another model. Braintrust's "baseline experiment" uses the same words.
+The two runs of a paired comparison: the run to compare against, and the run with the change, such as another model. Braintrust's "baseline experiment" uses the same words.
 _Avoid_: control and treatment, before and after
 
 **Test id**:
@@ -115,17 +115,24 @@ _Avoid_: row id (a case is not a row)
 One answer of one run to one test. A run can have many epochs of a test, and it takes their mean, name by name. The word is Inspect AI's: promptfoo calls it a repeat, and Braintrust calls it a trial.
 _Avoid_: repeat, trial
 
+**Paired comparison**:
+The comparison of two runs on the same tests for one name: the paired bootstrap gives the difference interval, and the paired permutation test gives the p (ADR 0014). `PairedComparison` gives a verdict for one name. It draws the bootstrap first, then the permutation test, from one generator.
+
 **Paired bootstrap**:
-The bootstrap of two runs on the same tests: each resample draws the tests with replacement, and both runs read the same draw (Koehn 2004; Efron and Tibshirani 1993). `PairedBootstrap` gives a verdict for one name.
+The bootstrap of two runs on the same tests: each resample draws the tests with replacement, and both runs read the same draw (Koehn 2004; Efron and Tibshirani 1993). It gives the difference interval of a verdict.
+
+**Paired permutation test**:
+The randomization test of two runs on the same tests: each resample swaps the baseline and the change of each test, or keeps them, and the p is the share of resamples whose paired difference is as extreme as the observed one (Smucker et al. 2007; ranx's `fisher`). `PairedPermutation` of @zukhruf/statistics is scipy's `permutation_test` with `permutation_type='samples'`, two-sided. A drawn test counts the observed difference as one resample, so its p is never 0. It gives the p of a verdict (ADR 0014).
+_Avoid_: bootstrap p (the p no longer comes from the bootstrap)
 
 **Paired difference**:
 For one name, the ratio of sums over the change run minus the ratio of sums over the baseline run, on the same tests (Koehn 2004). When each whole and each weight is 1, it is the mean of the differences of the tests.
 
 **Difference interval**:
-The confidence interval of the paired difference over the resamples, with the observed paired difference: `DifferenceInterval` of @zukhruf/statistics. The verdict does not read it: it follows p (`decide`: inconclusive when p is above 0.05, else better or worse by the sign of the observed difference in the direction of the name, ADR 0004).
+The confidence interval of the paired difference over the bootstrap resamples, with the observed paired difference: `DifferenceInterval` of @zukhruf/statistics. The verdict does not read it: it follows p (`decide`: inconclusive when p is above 0.05, else better or worse by the sign of the observed difference in the direction of the name, ADR 0004).
 
 **Verdict**:
-The result of a paired bootstrap for one name: better, worse or inconclusive, with the paired difference, its difference interval, a p-value and the counts of the tests; or untested, with the counts of the tests only, when no resample gives the name a whole in both runs (#6267). The words better, worse and inconclusive come from the `ChangeVerdict.result` of mteb's paired bootstrap test, which #6112 deleted. The p-value has no correction: a caller that tests many names corrects it, such as with Holm.
+The result of a paired comparison for one name: better, worse or inconclusive, with the paired difference, its difference interval, the p of the paired permutation test and the counts of the tests; or untested, with the counts of the tests only, when the runs have fewer than two tests or no resample gives the name a whole in both runs (#6267, #7757). The words better, worse and inconclusive come from the `ChangeVerdict.result` of mteb's paired bootstrap test, which #6112 deleted. The p-value has no correction: a caller that tests many names corrects it, such as with Holm.
 
 **Primary score**:
 The one score of a comparison that is chosen before the runs, and that a ship decision reads first. In a family of k changes it starts with 0.05 / k, and the secondary scores of its change wait for it (ADR 0013). `ManyToOneVerdicts` gives the verdicts of each change, and `Verdicts` of `./report` renders those of one change.

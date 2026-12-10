@@ -2,29 +2,38 @@
 # requires-python = "==3.12.9"
 # dependencies = ["numpy==2.5.4"]
 # ///
-# Makes the fixture of paired-bootstrap.golden.test.ts with NumPy:
-# uv run packages/evals/src/scoring/fixtures/paired-bootstrap/generate.py
+# Makes the fixture of paired-comparison.golden.test.ts with NumPy:
+# uv run packages/evals/src/scoring/fixtures/paired-comparison/generate.py
 #
 # expected.json holds cases of two runs on the same tests. Each case has the
 # adds of the baseline run and of the change run, in the order of the adds:
 # [test id, {name: [part, whole]}, weight]. The baseline adds epoch by epoch,
 # and the change adds in a shuffled order, so the join must follow the
 # baseline. A scorecard without the name holds only "other". Each case also
-# has the paired bootstrap of the README of @zukhruf/evals ("Compare two
+# has the paired comparison of the README of @zukhruf/evals ("Compare two
 # runs"), as this script computes it:
 # - the mean of the epochs of each test: Ratio(sum parts / k, sum wholes / k);
 # - the statistic: the ratio of sums of the change minus that of the baseline,
 #   each ratio times its weight. The sums are the built-in sum() of CPython,
 #   which Totals gives (RatioOfSums). A ratio of sums with no whole has no
 #   value (None), so a statistic where either run has no whole has none;
-# - the resamples: numpy.random.default_rng(seed).integers(0, n, n) for each
-#   resample, in the order of the baseline's first adds;
-# - a resample whose statistic has no value is left out, as R boot's boot.ci
-#   keeps only the finite statistics (#6267), and "resamples" counts the kept;
+# - the bootstrap resamples: numpy.random.default_rng(seed).integers(0, n, n)
+#   for each resample, in the order of the baseline's first adds;
+# - a bootstrap resample whose statistic has no value is left out, as R
+#   boot's boot.ci keeps only the finite statistics (#6267), and "resamples"
+#   counts the kept;
 # - the interval: numpy.quantile(..., [0.025, 0.975], method="linear") of the
 #   kept statistics;
-# - p: min(1, 2 * min(share <= 0, share >= 0)), each share of the kept
-#   statistics;
+# - the permutation resamples, from the same generator after the bootstrap's
+#   draws: rng.integers(0, 2) for each pair, in order, resample by resample,
+#   where 1 swaps the baseline and the change of the pair. These are the draws
+#   of PairedPermutation of @zukhruf/statistics, not scipy's, which draws
+#   whole permutations. A resample whose statistic has no value is left out;
+# - p: the two-sided p of scipy 1.18.0's permutation_test
+#   (scipy/stats/_resampling.py, lines 2118-2150) on the kept statistics: 1
+#   added to each count and to the divisor, since the resamples are drawn, a
+#   tolerance gamma = |100 eps * observed|, and 2 times the smaller side,
+#   capped at 1;
 # - the result: inconclusive when p is above 0.05, else better or worse by the
 #   sign of the observed statistic in the direction of the name (#6367);
 # - the counts by the sign of (change value - baseline value), with the
@@ -42,6 +51,7 @@ assert np.__version__ == "2.5.4", np.__version__
 
 HERE = Path(__file__).resolve().parent
 N_RESAMPLES = 2000
+EPS = sys.float_info.epsilon
 data = np.random.default_rng(3870)
 
 
@@ -91,10 +101,19 @@ def verdict(case, baseline_adds, change_adds, name, higher_is_better, seed):
             distribution.append(drawn)
     low, high = np.quantile(np.array(distribution), [0.025, 0.975], method="linear")
     low, high = float(low), float(high)
-    share_at_or_below = sum(1 for item in distribution if item <= 0) / len(distribution)
-    share_at_or_above = sum(1 for item in distribution if item >= 0) / len(distribution)
-    p = min(1.0, 2 * min(share_at_or_below, share_at_or_above))
     observed = statistic(pairs)
+    # Every case draws: 2^n swap patterns are more than N_RESAMPLES.
+    assert 2 ** n > N_RESAMPLES, n
+    null = []
+    for _ in range(N_RESAMPLES):
+        swaps = [int(rng.integers(0, 2)) for _ in pairs]
+        drawn = statistic([(c, b, w) if swap else (b, c, w) for (b, c, w), swap in zip(pairs, swaps)])
+        if drawn is not None:
+            null.append(drawn)
+    gamma = abs(EPS * 100 * observed)
+    less = (sum(1 for item in null if item <= observed + gamma) + 1) / (len(null) + 1)
+    greater = (sum(1 for item in null if item >= observed - gamma) + 1) / (len(null) + 1)
+    p = min(min(less, greater) * 2, 1.0)
     direction = 1 if higher_is_better else -1
     signs = [(value(*c) - value(*b)) * direction for b, c, _ in pairs]
     return {
@@ -206,7 +225,7 @@ cases.append(verdict(
 ))
 
 # A change with the answers of the baseline: each difference is 0, so each
-# resample is at or below 0 and at or above 0, and p is 1: inconclusive.
+# resample of either kind gives 0, and p is 1: inconclusive.
 same = {page: float(data.random() < 0.9) for page in pages}
 cases.append(verdict(
     "page kinds: the change has the answers of the baseline",

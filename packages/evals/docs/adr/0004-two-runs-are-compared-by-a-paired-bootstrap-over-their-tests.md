@@ -1,5 +1,7 @@
 # Two runs are compared by a paired bootstrap over their tests
 
+Superseded in part on 2026-12-10 (#7757) for point 7 and the class. A verdict's p is the two-sided p of the paired permutation test, `PairedPermutation` of `@zukhruf/statistics`, and it is never 0. The interval stays the paired bootstrap's. `PairedBootstrap` is `PairedComparison`, and a comparison of fewer than two tests is untested ([ADR 0014](./0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)).
+
 Status: accepted (2026-11-08, backlog #3870). Ezz decided the p-value, and he approved the design on 2026-11-08. The other decisions come from the review of the owner of `@zukhruf/statistics` (session statistics-bootstrap-consolidation, ADR 0001 of that package).
 
 Status, 2026-11-30 (#6112 S2.4): `@zukhruf/mteb` no longer has `pairedBootstrapTest` or the `verdicts` of its report: mteb runs its evals on promptfoo, and its runner, report and paired bootstrap are deleted. So the pairing that refuses a one-sided key, the verdict rule and the two-sided p-value are in one place, this core, and no longer strike-2 copies: `docs/copied-code.md` no longer records them, and backlog #4009 closes with no copy to extract. The mteb places in the context and in the table below are as read on 2026-11-07.

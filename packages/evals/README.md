@@ -8,7 +8,7 @@ The answers of evals have different shapes: a structured record, a label, a rank
 
 | Import path                         | Job                                                                                                                                                                                                                                                                                                                                                                        |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@zukhruf/evals`                    | The core: scorers, ratios, gates, scorer sets, scorecards, totals, bootstrap intervals, runs and paired bootstraps.                                                                                                                                                                                                                                                        |
+| `@zukhruf/evals`                    | The core: scorers, ratios, gates, scorer sets, scorecards, totals, bootstrap intervals, runs and paired comparisons.                                                                                                                                                                                                                                                       |
 | `@zukhruf/evals/promptfoo`          | The adapter that makes a scorer or a scorer set a promptfoo assertion, and reads the rows of a promptfoo run as the samples of a run log.                                                                                                                                                                                                                                  |
 | `@zukhruf/evals/structured`         | Compares a structured value with the value that a person labelled.                                                                                                                                                                                                                                                                                                         |
 | `@zukhruf/evals/classification`     | Compares the actual labels of an answer with its expected labels, as scikit-learn's `sklearn.metrics` does (ADR 0003).                                                                                                                                                                                                                                                     |
@@ -20,7 +20,7 @@ The answers of evals have different shapes: a structured record, a label, a rank
 
 A subpath imports only the core. It never imports another subpath.
 
-The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Run`, `RunLog`, `RunPair`, `PairedBootstrap`, `ManyToOneVerdicts` and `AllPairsVerdicts`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion` and `BreakdownAssertion`. The families are `./structured`, `./classification` and `./ranking`.
+The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Run`, `RunLog`, `RunPair`, `PairedComparison`, `ManyToOneVerdicts` and `AllPairsVerdicts`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion` and `BreakdownAssertion`. The families are `./structured`, `./classification` and `./ranking`.
 
 The package has three required peers, `mdast-util-to-markdown`, `mdast-util-gfm-table` and `@types/mdast`, which npm installs with it: `MarkdownRenderer` of `./report` writes its Markdown with them, and `./report` cannot be imported without them ([report ADR 0003](docs/adr/report/0003-a-page-is-html-or-markdown-text-in-the-base-layer.md)).
 
@@ -123,12 +123,12 @@ A test with 3 epochs is one unit of a resample, so its answers are not counted a
 
 ## Compare two runs
 
-The package has `Run` and `PairedBootstrap` (backlog #3870, [ADR 0004](docs/adr/0004-two-runs-are-compared-by-a-paired-bootstrap-over-their-tests.md)).
+The package has `Run` and `PairedComparison` (backlog #3870, [ADR 0004](docs/adr/0004-two-runs-are-compared-by-a-paired-bootstrap-over-their-tests.md); #7757, [ADR 0014](docs/adr/0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)).
 
-A caller runs one harness two times on the same tests: once with the baseline model and once with a change, such as another model. Two means side by side do not say if the change is better. `PairedBootstrap` gives one verdict for each name: better, worse or inconclusive, with the difference, its interval and a p-value; or untested, with none of them, when no resample gives the name a whole in both runs (#6267).
+A caller runs one harness two times on the same tests: once with the baseline model and once with a change, such as another model. Two means side by side do not say if the change is better. `PairedComparison` gives one verdict for each name: better, worse or inconclusive, with the difference, its interval from a paired bootstrap and a p-value from a paired permutation test; or untested, with none of them, when the runs have fewer than two tests or no resample gives the name a whole in both runs (#6267, #7757).
 
 ```ts
-import { PairedBootstrap, Run } from '@zukhruf/evals';
+import { PairedComparison, Run } from '@zukhruf/evals';
 import { defaultRng } from '@zukhruf/random';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
@@ -148,7 +148,7 @@ for (const answer of changeAnswers)
   );
 
 const generator = defaultRng(31957);
-const paired = new PairedBootstrap({
+const paired = new PairedComparison({
   nResamples: 2000,
   randomIndex: (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
   interval: new PercentileInterval({
@@ -164,8 +164,8 @@ const recall = paired.verdict(baseline, change, 'recall', {
 recall.result; // 'better', 'worse', 'inconclusive' or 'untested'
 if (recall.result === 'untested') throw new Error('no resample had a whole');
 recall.difference.observed; // Totals of the change minus Totals of the baseline
-recall.difference.low; // the 2.5% quantile of the resample differences
-recall.p; // the two-sided p-value of the same resamples
+recall.difference.low; // the 2.5% quantile of the bootstrap differences
+recall.p; // the two-sided p-value of the paired permutation test
 recall.improvements; // the tests whose value is higher in the change
 
 const brier = paired.verdict(baseline, change, 'brier', {
@@ -181,7 +181,7 @@ A run holds the scorecards of one model. It reads only their ratios, as `Totals`
 const [verdicts] = new ManyToOneVerdicts({
   primary: { name: 'recall', higherIsBetter: true },
   secondaries: [{ name: 'brier', higherIsBetter: false }],
-  bootstrap: paired,
+  comparison: paired,
 }).verdicts({
   baseline: { id: 'haiku', run: baseline },
   changes: [{ id: 'deepseek', run: change }],
@@ -223,26 +223,26 @@ type Counts = {
 
 export type TestedVerdict = Counts & {
   readonly result: 'better' | 'worse' | 'inconclusive';
-  /** change − baseline: its observed value and its interval. */
+  /** change − baseline: its observed value and its bootstrap interval. */
   readonly difference: DifferenceInterval;
-  /** The two-sided percentile-bootstrap p-value, with no correction. */
+  /** The two-sided paired-permutation p of scipy's permutation_test, with no correction. It is never 0. */
   readonly p: number;
-  /** The resamples where both runs have a whole, of the nResamples drawn. */
+  /** The bootstrap resamples where both runs have a whole, of the nResamples drawn. */
   readonly resamples: number;
   readonly nResamples: number;
 };
 
-/** No resample, or not the two runs themselves, gave the name a whole in both runs: no difference, no interval, no p. */
+/** Fewer than two tests, or no resample, or not the two runs themselves, gave the name a whole in both runs: no difference, no interval, no p. */
 export type UntestedVerdict = Counts & { readonly result: 'untested' };
 
-/** The paired bootstrap of two runs on the same tests (Koehn 2004). */
-export class PairedBootstrap {
+/** Two runs on the same tests: the interval of a paired bootstrap (Koehn 2004) and the p of a paired permutation test. */
+export class PairedComparison {
   constructor(options: {
     nResamples: number;
     randomIndex: (n: number) => number;
     interval: ConfidenceIntervalMethod;
   });
-  /** A test id in one run only, or a test with two weights, is a RangeError. A name that one run does not give is an Error. */
+  /** The bootstrap draws first, then the permutation test. A test id in one run only, or a test with two weights, is a RangeError. A name that one run does not give is an Error. */
   verdict(
     baseline: Run,
     change: Run,
@@ -266,7 +266,7 @@ export type AdjustedVerdict<
   readonly result: R;
 };
 
-/** A score that no resample gave a whole in both runs. */
+/** An untested score: no p, no adjusted p. */
 export type UntestedScore = {
   readonly verdict: UntestedVerdict;
   readonly result: 'untested';
@@ -304,7 +304,7 @@ export class ManyToOneVerdicts {
   constructor(options: {
     primary: Score;
     secondaries: readonly Score[];
-    bootstrap: PairedBootstrap;
+    comparison: PairedComparison;
   });
   /** One entry for each change, in their order. Two runs with one id are a RangeError. */
   verdicts(runs: {
@@ -321,7 +321,7 @@ export type PairVerdict = {
 
 /** Every pair of the runs on one score, as one Holm family. */
 export class AllPairsVerdicts {
-  constructor(options: { score: Score; bootstrap: PairedBootstrap });
+  constructor(options: { score: Score; comparison: PairedComparison });
   /** The pairs (i, j) with i < j in the order of the runs. Two runs with one id are a RangeError. */
   verdicts(
     runs: readonly [IdentifiedRun, IdentifiedRun, ...IdentifiedRun[]],
@@ -334,13 +334,13 @@ export class AllPairsVerdicts {
 | `run.add(testId, scorecard, weight)`        | Keeps the scorecard as one epoch of the test. The weight belongs to the case, so another weight for the same test id throws.                                                                                                                                                                                                                                                                                                                                                        |
 | `paired.verdict(baseline, change, …)`: join | Pairs the tests by test id, in the order in which the baseline run first got them. A test id in one run only throws, with each such id. A test whose weight differs between the two runs throws.                                                                                                                                                                                                                                                                                    |
 | reduce                                      | Takes the mean of the epochs of each test, name by name: Ratio(sum of the parts / k, sum of the wholes / k) for k epochs (Miller 2024, §3.1). A scorecard without the name counts as Ratio(0, 0), as in `Totals`.                                                                                                                                                                                                                                                                   |
-| resample                                    | `IidBootstrap` of `@zukhruf/statistics` draws the pairs of tests `nResamples` times. Each resample takes one `randomIndex` for each test.                                                                                                                                                                                                                                                                                                                                           |
+| resample                                    | `IidBootstrap` of `@zukhruf/statistics` draws the pairs of tests `nResamples` times. Each resample takes one `randomIndex` for each test. Fewer than two tests give an untested verdict and draw nothing.                                                                                                                                                                                                                                                                           |
 | statistic                                   | On the same resampled tests: the ratio of sums of the name over the change, minus the same over the baseline, with each weight (Koehn 2004). `difference.observed` is the same statistic on all the tests.                                                                                                                                                                                                                                                                          |
 | interval and verdict                        | The `ConfidenceIntervalMethod` gives the interval of the resamples where both runs have a whole. The verdict is `decide(p, observed, higherIsBetter)`: inconclusive when p is above 0.05, else better or worse by the sign of the observed difference in the direction of the name; the interval is there to read, since at p = 0.05 exactly a percentile bound can reach 0 (#6367). With no such resample, or no whole in a run on all the tests, the verdict is untested (#6267). |
-| p                                           | Two times the smaller share of the resample differences that are at or below 0 and at or above 0, at most 1, of the resamples where both runs have a whole (`resamples` of `nResamples`; #6267). The caller applies a correction, such as Holm.                                                                                                                                                                                                                                     |
+| p                                           | `PairedPermutation` of `@zukhruf/statistics`, after the bootstrap's draws: each of `nResamples` resamples swaps the baseline and the change of each test, or keeps them, with one `randomIndex(2)` for each test, and the p is scipy's two-sided p, never 0 when drawn. With 2^n patterns at most `nResamples`, it takes every pattern and draws nothing. The caller applies a correction, such as Holm (ADR 0014).                                                                 |
 | counts                                      | Counts the tests by the sign of (change value − baseline value), with the direction: improvements, regressions and ties.                                                                                                                                                                                                                                                                                                                                                            |
 
-`Bootstrap` and `PairedBootstrap` use one statistic, the ratio of sums of `Run#total` over the units of the tests of their runs: `Bootstrap` for one run, `PairedBootstrap` for the difference of two (ADR 0004, ADR 0010). So the interval of `Bootstrap` is the interval of `Run#total`, which equals the number of `Totals` when each test has the same number of epochs, and the interval of `PairedBootstrap` is the interval of its observed difference.
+`Bootstrap` and `PairedComparison` use one statistic, the ratio of sums of `Run#total` over the units of the tests of their runs: `Bootstrap` for one run, `PairedComparison` for the difference of two (ADR 0004, ADR 0010). So the interval of `Bootstrap` is the interval of `Run#total`, which equals the number of `Totals` when each test has the same number of epochs, and the interval of `PairedComparison` is the interval of its observed difference.
 
 The design does not resample clustered tests, such as many questions about one page, and it reduces the epochs only by the mean.
 
@@ -498,7 +498,7 @@ A measure with `relevanceLevel` reads a grade of that level or more as relevant,
 
 ### For a whole run
 
-Every leader takes the mean over the queries: trec_eval, pytrec_eval, ranx and ir_measures. Give each measure to `SampleAveraged`, so its ratio is its value over 1. `Totals`, the column of promptfoo, `Bootstrap` and `PairedBootstrap` then read the mean over the queries.
+Every leader takes the mean over the queries: trec_eval, pytrec_eval, ranx and ir_measures. Give each measure to `SampleAveraged`, so its ratio is its value over 1. `Totals`, the column of promptfoo, `Bootstrap` and `PairedComparison` then read the mean over the queries.
 
 ```ts
 import {
@@ -1337,7 +1337,7 @@ The package was built in two items: mutex #3888 (the core, `./promptfoo` and the
 - [ADR 0001: one package, with a subpath for each shape of answer](docs/adr/0001-one-package-with-a-subpath-for-each-shape-of-answer.md)
 - [ADR 0002: the core is generic over the answer](docs/adr/0002-the-core-is-generic-over-the-answer.md) (superseded in part by structured ADR 0018)
 - [ADR 0003: classification follows scikit-learn, from the counts of each class](docs/adr/0003-classification-follows-scikit-learn-from-the-counts-of-each-class.md)
-- [ADR 0004: two runs are compared by a paired bootstrap over their tests](docs/adr/0004-two-runs-are-compared-by-a-paired-bootstrap-over-their-tests.md)
+- [ADR 0004: two runs are compared by a paired bootstrap over their tests](docs/adr/0004-two-runs-are-compared-by-a-paired-bootstrap-over-their-tests.md) (superseded in part by ADR 0014)
 - [ADR 0005: a failed call is the answer null](docs/adr/0005-a-failed-call-is-the-answer-null.md) (superseded in part by structured ADR 0018)
 - [ADR 0006: classification counts only the classes that the caller gives](docs/adr/0006-classification-counts-only-the-classes-that-the-caller-gives.md)
 - [ADR 0007: a run log keeps each answer of a run with its case, scorecard, metadata, usage and latency](docs/adr/0007-a-run-log-keeps-each-answer-of-a-run-with-its-case-scorecard-metadata-usage-and-latency.md) (superseded in part by ADR 0012)
@@ -1346,7 +1346,8 @@ The package was built in two items: mutex #3888 (the core, `./promptfoo` and the
 - [ADR 0010: a bootstrap resamples the tests of a run and recomputes the statistic of `Totals`](docs/adr/0010-a-bootstrap-resamples-the-tests-of-a-run-and-recomputes-the-statistic-of-totals.md)
 - [ADR 0011: a chart carries the table that a reader reads in its place](docs/adr/0011-a-chart-carries-the-table-that-a-reader-reads-in-its-place.md)
 - [ADR 0012: a sample is a core and the parts that its runner knows](docs/adr/0012-a-sample-is-a-core-and-the-parts-that-its-runner-knows.md)
-- [ADR 0013: many changes are compared with one baseline as one family, whose secondary scores wait for their primary](docs/adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md)
+- [ADR 0013: many changes are compared with one baseline as one family, whose secondary scores wait for their primary](docs/adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md) (superseded in part by ADR 0014)
+- [ADR 0014: a verdict's p comes from the paired permutation test](docs/adr/0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)
 
 **Decisions of `./ranking`**
 

@@ -26,12 +26,12 @@ export {
   type Usage,
 } from './scoring/run-log.ts';
 export {
-  PairedBootstrap,
+  PairedComparison,
   type TestedVerdict,
   type UntestedVerdict,
   type Verdict,
   decide,
-} from './scoring/paired-bootstrap.ts';
+} from './scoring/paired-comparison.ts';
 export {
   type AdjustedVerdict,
   type ChangeVerdicts,

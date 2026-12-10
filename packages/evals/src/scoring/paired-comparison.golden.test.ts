@@ -6,13 +6,15 @@ import { test } from '@zukhruf/parameterized-test';
 import { defaultRng } from '@zukhruf/random';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
-import { PairedBootstrap, Ratio, Run, type Scorecard } from '../index.ts';
+import { PairedComparison, Ratio, Run, type Scorecard } from '../index.ts';
 
-// fixtures/paired-bootstrap/expected.json holds the paired bootstrap of the
-// README ("Compare two runs") as NumPy 2.5.4 and CPython 3.12.9 compute it:
-// generate.py makes it. Its cases give a better, a worse and an inconclusive
-// verdict, for a name where higher is better and for one where lower is
-// better, and an interval of [0, 0]. Each add is [test id, {name: [part, whole]}, weight].
+// fixtures/paired-comparison/expected.json holds the paired comparison of
+// the README ("Compare two runs") as NumPy 2.5.4 and CPython 3.12.9 compute
+// it: generate.py makes it, the bootstrap's draws first and the permutation
+// test's next, from one generator, with the p rule of scipy 1.18.0. Its cases
+// give a better, a worse and an inconclusive verdict, for a name where higher
+// is better and for one where lower is better, and an interval of [0, 0].
+// Each add is [test id, {name: [part, whole]}, weight].
 type Add = readonly [
   string,
   Readonly<Record<string, [number, number]>>,
@@ -43,7 +45,7 @@ type Case = {
 };
 const { cases }: { readonly cases: readonly Case[] } = JSON.parse(
   readFileSync(
-    join(import.meta.dirname, 'fixtures/paired-bootstrap/expected.json'),
+    join(import.meta.dirname, 'fixtures/paired-comparison/expected.json'),
     'utf8',
   ),
 );
@@ -69,9 +71,9 @@ const runOf = (adds: readonly Add[]) => {
 };
 
 void test.each(cases, (fixture) =>
-  test(`PairedBootstrap gives the verdict of NumPy to the last bit: ${fixture.case}`, () => {
+  test(`PairedComparison gives the verdict of NumPy to the last bit: ${fixture.case}`, () => {
     const generator = defaultRng(fixture.seed);
-    const paired = new PairedBootstrap({
+    const paired = new PairedComparison({
       nResamples: fixture.nResamples,
       randomIndex: (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
       interval: new PercentileInterval({

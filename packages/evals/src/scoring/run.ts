@@ -3,8 +3,9 @@ import type { Ratio } from '../aggregation/ratio.ts';
 import type { Scorecard } from './scorecard.ts';
 import { TestEpochs } from './test-epochs.ts';
 
-// The tests of each run, in the order of their first add. PairedBootstrap of
-// this package reads them through runTests; the package does not export it.
+// The tests of each run, in the order of their first add. PairedComparison
+// of this package reads them through runTests; the package does not export
+// it.
 const testsOfRun = new WeakMap<Run, Map<string, TestEpochs>>();
 const testsOf = (run: Run) =>
   testsOfRun.getOrInsertComputed(run, () => new Map());
@@ -42,7 +43,7 @@ export function runTests(run: Run): ReadonlyMap<string, TestEpochs> {
 }
 
 // The unit of one test for a name (ADR 0010): the mean of its epochs times
-// the weight of its case. Run#total, Bootstrap and PairedBootstrap of this
+// the weight of its case. Run#total, Bootstrap and PairedComparison of this
 // package add these units; the package does not export it.
 export function testUnit(test: TestEpochs, name: string): Ratio {
   return test.mean(name).times(test.weight);
@@ -64,8 +65,9 @@ export function runUnits(run: Run, name: string): Ratio[] {
 // The tests of two runs, paired by test id in the order of the baseline's
 // first adds. The pairing refuses a test id that one run does not have, and
 // a test whose weight is not the same in the two runs. The subject names what
-// needs the pairing, such as a paired bootstrap or a run pair. PairedBootstrap
-// and RunPair of this package pair through it; the package does not export it.
+// needs the pairing, such as a paired comparison or a run pair.
+// PairedComparison and RunPair of this package pair through it; the package
+// does not export it.
 export function pairTests(
   baseline: Run,
   change: Run,

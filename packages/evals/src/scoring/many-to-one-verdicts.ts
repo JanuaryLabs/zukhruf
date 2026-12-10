@@ -2,15 +2,15 @@ import { GraphicalBonferroni } from '@zukhruf/statistics';
 
 import {
   ALPHA,
-  type PairedBootstrap,
+  type PairedComparison,
   type TestedVerdict,
   type UntestedVerdict,
   type Verdict,
   resultOf,
-} from './paired-bootstrap.ts';
+} from './paired-comparison.ts';
 import type { Run } from './run.ts';
 
-// A score and its direction, as PairedBootstrap.verdict reads them.
+// A score and its direction, as PairedComparison.verdict reads them.
 export type Score = {
   readonly name: string;
   readonly higherIsBetter: boolean;
@@ -25,14 +25,14 @@ type Decided = TestedVerdict['result'];
 // A tested verdict, the adjusted p of the graph, and the result of the
 // graph's test at 0.05: inconclusive when it does not reject the score, else
 // better or worse by the sign of the observed difference.
-// verdict.p and verdict.result stay the raw ones of PairedBootstrap.
+// verdict.p and verdict.result stay the raw ones of PairedComparison.
 export type AdjustedVerdict<R extends Decided = Decided> = {
   readonly verdict: TestedVerdict;
   readonly adjusted: number;
   readonly result: R;
 };
 
-// A score that no resample gave a whole in both runs: no p, no adjusted p.
+// An untested score (PairedComparison says when): no p, no adjusted p.
 export type UntestedScore = {
   readonly verdict: UntestedVerdict;
   readonly result: 'untested';
@@ -170,30 +170,31 @@ const adjustedOf = (
 // hands its weight straight to the other primary scores, so its secondary
 // scores never get any (rule (c)). Two runs with different tests, a score
 // that a run does not give, and two runs with one id are errors:
-// PairedBootstrap throws the first two, and verdicts throws a RangeError for
+// PairedComparison throws the first two, and verdicts throws a RangeError for
 // the third.
 export class ManyToOneVerdicts {
   readonly #primary: Score;
   readonly #secondaries: readonly Score[];
-  readonly #bootstrap: PairedBootstrap;
+  readonly #comparison: PairedComparison;
 
   constructor({
     primary,
     secondaries,
-    bootstrap,
+    comparison,
   }: {
     readonly primary: Score;
     readonly secondaries: readonly Score[];
-    readonly bootstrap: PairedBootstrap;
+    readonly comparison: PairedComparison;
   }) {
     this.#primary = primary;
     this.#secondaries = secondaries;
-    this.#bootstrap = bootstrap;
+    this.#comparison = comparison;
   }
 
   // One entry for each change, in the order of the changes. The scores are
   // drawn change by change: the primary score, then the secondary scores in
-  // their order, so a seeded bootstrap repeats.
+  // their order, and for each score the bootstrap's draws, then the
+  // permutation test's, so a seeded comparison repeats.
   verdicts({
     baseline,
     changes,
@@ -211,7 +212,7 @@ export class ManyToOneVerdicts {
     }
     const draw = (change: IdentifiedRun, score: Score): Scored => ({
       score,
-      verdict: this.#bootstrap.verdict(baseline.run, change.run, score.name, {
+      verdict: this.#comparison.verdict(baseline.run, change.run, score.name, {
         higherIsBetter: score.higherIsBetter,
       }),
     });

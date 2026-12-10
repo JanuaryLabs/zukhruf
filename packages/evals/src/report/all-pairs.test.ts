@@ -6,7 +6,7 @@ import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
 import {
   AllPairsVerdicts,
-  PairedBootstrap,
+  PairedComparison,
   Ratio,
   RunLog,
   Table,
@@ -16,11 +16,14 @@ import { render } from '../testing/render.ts';
 import { sample } from '../testing/sample.ts';
 import { AllPairs } from './index.ts';
 
-// The parts of a score on tests a and b, each of a whole of 4: a run one part
-// above another on both tests is above it by 0.25 in every resample, so its p
-// is 0 whatever the resamples draw, and two runs of the same parts differ by 0
-// in every resample, so their p is 1. An empty run has no whole on either
-// test, so no pair of it is tested.
+// The parts of a score on 8 tests, the first parts on tests a, c, e and g and
+// the second on b, d, f and h, each of a whole of 4. A run one part above
+// another on every test is above it by 0.25 in every bootstrap resample. The
+// permutation test takes each of the 2^8 swap patterns, as 256 resamples
+// allow, and only the pattern that swaps no pair is as extreme as the runs
+// themselves, so its p is 2 / 256, about 0.008. Two runs of the same parts
+// differ by 0 in every resample, so their p is 1. An empty run has no whole
+// on any test, so no pair of it is tested.
 const runs = {
   low: [1, 2],
   mid: [2, 3],
@@ -33,10 +36,12 @@ type Parts = (typeof runs)[keyof typeof runs];
 const logOf = (label: string, parts: Parts) =>
   new RunLog(
     { id: label, label, createdAt: new Date(0) },
-    (['a', 'b'] as const).map((testId, at) =>
+    (['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const).map((testId, at) =>
       sample(testId, {
         ndcg:
-          parts === 'empty' ? new Ratio(0, 0) : new Ratio(parts[at] ?? 0, 4),
+          parts === 'empty'
+            ? new Ratio(0, 0)
+            : new Ratio(parts[at % 2] ?? 0, 4),
       }),
     ),
   );
@@ -49,7 +54,7 @@ const percentile = new PercentileInterval({
 
 // The section that a host composes: AllPairsVerdicts over the runs of the
 // logs, in their order, and AllPairs over the logs and the verdicts. The
-// resamples take the tests in turn.
+// bootstrap resamples take the tests in turn, so each is the whole run.
 const sectionOf = (
   logs: readonly [
     RunLog<string, Weighted>,
@@ -66,8 +71,8 @@ const sectionOf = (
   const [first, second, ...rest] = logs;
   const verdicts = new AllPairsVerdicts({
     score: { name: 'ndcg', higherIsBetter },
-    bootstrap: new PairedBootstrap({
-      nResamples: 20,
+    comparison: new PairedComparison({
+      nResamples: 256,
       randomIndex: (n) => drawn++ % n,
       interval: percentile,
     }),
@@ -104,11 +109,11 @@ test('a table gives the total of each run and the runs it is better than, and a 
         'unicode61',
         'bm25',
         '+0.500 [+0.500, +0.500]',
-        '0.000',
-        '0.000',
+        '0.008',
+        '0.023',
         'better',
       ],
-      ['porter', 'bm25', '+0.500 [+0.500, +0.500]', '0.000', '0.000', 'better'],
+      ['porter', 'bm25', '+0.500 [+0.500, +0.500]', '0.008', '0.023', 'better'],
       [
         'porter',
         'unicode61',
@@ -304,9 +309,9 @@ test('each pair shows the p and the Holm-adjusted p of its verdict', () => {
     logWith('unicode61', 0.04),
     logWith('porter', 0.08),
   ] as const;
-  const bootstrap = (seed: number) => {
+  const comparison = (seed: number) => {
     const generator = defaultRng(seed);
-    return new PairedBootstrap({
+    return new PairedComparison({
       nResamples: 500,
       randomIndex: (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
       interval: percentile,
@@ -318,7 +323,7 @@ test('each pair shows the p and the Holm-adjusted p of its verdict', () => {
   });
   const verdicts = new AllPairsVerdicts({
     score: { name: 'ndcg', higherIsBetter: true },
-    bootstrap: bootstrap(3),
+    comparison: comparison(3),
   }).verdicts([identified(logs[0]), identified(logs[1]), identified(logs[2])]);
 
   const [, pairs] = tablesOf(new AllPairs(logs, { verdicts }));
@@ -341,11 +346,12 @@ test('a difference from fewer resamples than the bootstrap drew says how many it
       sample('b', { recall: new Ratio(0, 0) }),
     ]);
   const logs = [logWith('bm25', 0), logWith('porter', 1)] as const;
-  // [a, a], then [b, b], which has no whole in either run.
-  const draws = [0, 0, 1, 1];
+  // The bootstrap's [a, a], then [b, b], which has no whole in either run;
+  // then the permutation test's 2 resamples, which swap no pair.
+  const draws = [0, 0, 1, 1, 0, 0, 0, 0];
   const verdicts = new AllPairsVerdicts({
     score: { name: 'recall', higherIsBetter: true },
-    bootstrap: new PairedBootstrap({
+    comparison: new PairedComparison({
       nResamples: 2,
       randomIndex: () => draws.shift() ?? Number.NaN,
       interval: percentile,
@@ -420,7 +426,7 @@ void test.each(
       );
       const verdicts = new AllPairsVerdicts({
         score: { name: 'ndcg', higherIsBetter: true },
-        bootstrap: new PairedBootstrap({
+        comparison: new PairedComparison({
           nResamples: 2,
           randomIndex: () => 0,
           interval: percentile,
@@ -483,16 +489,16 @@ test('the section renders as HTML and Markdown with its claim, its two tables an
             'unicode61',
             'bm25',
             '+0.500 [+0.500, +0.500]',
-            '0.000',
-            '0.000',
+            '0.008',
+            '0.023',
             '✓ better',
           ],
           [
             'porter',
             'bm25',
             '+0.500 [+0.500, +0.500]',
-            '0.000',
-            '0.000',
+            '0.008',
+            '0.023',
             '✓ better',
           ],
           [
@@ -533,8 +539,8 @@ test('the claim and the tables name each run by its label, not its id', () => {
             'porter',
             'bm25',
             '+0.500 [+0.500, +0.500]',
-            '0.000',
-            '0.000',
+            '0.008',
+            '0.008',
             'better',
           ],
         ],

@@ -2,6 +2,7 @@ import {
   type ConfidenceIntervalMethod,
   DifferenceInterval,
   IidBootstrap,
+  PairedPermutation,
 } from '@zukhruf/statistics';
 
 import { RatioOfSums } from '../aggregation/ratio-of-sums.ts';
@@ -10,10 +11,9 @@ import { type Run, pairTests, runTests, testUnit } from './run.ts';
 
 // The verdict of a name on two runs. A tested verdict's result comes from its
 // p and the sign of its observed difference (decide), and its interval is
-// there to read; an untested verdict has no difference, no interval and no p,
-// since no resample, or not the two runs themselves, gave the name a whole in
-// both runs (#6267). Both count the tests that the change improves, regresses
-// and ties.
+// there to read; an untested verdict has no difference, no interval and no p
+// (PairedComparison says when). Both count the tests that the change
+// improves, regresses and ties.
 export type Verdict = TestedVerdict | UntestedVerdict;
 
 type Counts = {
@@ -26,12 +26,13 @@ type Counts = {
 
 export type TestedVerdict = Counts & {
   readonly result: 'better' | 'worse' | 'inconclusive';
-  // change − baseline: its observed value and its interval.
+  // change − baseline: its observed value and its bootstrap interval.
   readonly difference: DifferenceInterval;
-  // The two-sided percentile-bootstrap p-value, with no correction.
+  // The two-sided paired-permutation p of scipy's permutation_test, with no
+  // correction. It is never 0.
   readonly p: number;
-  // The resamples that the interval and p come from: those where both runs
-  // have a value, of the nResamples drawn.
+  // The bootstrap resamples that the interval comes from: those where both
+  // runs have a value, of the nResamples drawn.
   readonly resamples: number;
   readonly nResamples: number;
 };
@@ -71,31 +72,24 @@ type Pair = {
   readonly change: Ratio;
 };
 
-// Two times the smaller share of the differences at or below 0 and at or
-// above 0, at most 1. A share is of the resamples that have a difference.
-const pOf = (distribution: readonly number[]): number => {
-  const share = (side: (value: number) => boolean) =>
-    distribution.filter(side).length / distribution.length;
-  return Math.min(
-    1,
-    2 *
-      Math.min(
-        share((value) => value <= 0),
-        share((value) => value >= 0),
-      ),
-  );
+// The ratio of sums of the change minus that of the baseline. No value when
+// either has no whole.
+const differenceOf = (
+  baseline: readonly Ratio[],
+  change: readonly Ratio[],
+): number | undefined => {
+  const changeQuotient = RatioOfSums.of(change).ratio.quotient;
+  const baselineQuotient = RatioOfSums.of(baseline).ratio.quotient;
+  return changeQuotient === undefined || baselineQuotient === undefined
+    ? undefined
+    : changeQuotient - baselineQuotient;
 };
 
-// No value when either run has no whole on the pairs.
-const differenceOf = (pairs: readonly Pair[]): number | undefined => {
-  const change = RatioOfSums.of(pairs.map((pair) => pair.change)).ratio
-    .quotient;
-  const baseline = RatioOfSums.of(pairs.map((pair) => pair.baseline)).ratio
-    .quotient;
-  return change === undefined || baseline === undefined
-    ? undefined
-    : change - baseline;
-};
+const pairDifference = (pairs: readonly Pair[]): number | undefined =>
+  differenceOf(
+    pairs.map((pair) => pair.baseline),
+    pairs.map((pair) => pair.change),
+  );
 
 // The tests of the two runs, paired by test id in the order of the
 // baseline's first adds (pairTests).
@@ -104,7 +98,7 @@ const joinedTests = (
   change: Run,
   name: string,
 ): ReturnType<typeof pairTests> => {
-  const joined = pairTests(baseline, change, 'A paired bootstrap');
+  const joined = pairTests(baseline, change, 'A paired comparison');
   const baselineTests = runTests(baseline);
   const changeTests = runTests(change);
   for (const [run, tests] of [
@@ -118,20 +112,30 @@ const joinedTests = (
   return joined;
 };
 
-// The paired bootstrap of two runs on the same tests (Koehn 2004): each
-// resample draws as many tests as there are, with replacement, and gives the
-// ratio of sums of the name over the change minus the same over the baseline,
-// on the same tests. The result is decide(p, observed), in the direction of
-// the name (ADR 0004), not the side of 0 that the interval lies on: at
-// p = 0.05 exactly (50 of 2000 resamples on one side) a percentile bound can
-// reach 0 while p counts (#6367). A resample where either run has no whole
-// has no difference and is left out, as Bootstrap leaves it out (#6267): the
-// interval and p come from the resamples that have one, and p divides by
-// their count. Two runs with no such resample, or with no whole in either run
-// on all the tests, give an untested verdict. The generator keeps its state
-// between calls, so the order of the calls is the order of the draws.
-export class PairedBootstrap {
+// Two runs on the same tests, compared on a name (ADR 0004, ADR 0014). The
+// statistic is the ratio of sums of the name over the change minus the same
+// over the baseline. Its interval is the paired bootstrap's (Koehn 2004):
+// each resample draws as many tests as there are, with replacement. Its p is
+// the paired permutation test's (PairedPermutation of @zukhruf/statistics,
+// scipy's permutation_test with permutation_type='samples'): each resample
+// swaps the baseline and the change of each test, or keeps them. The result is
+// decide(p, observed), in the direction of the name, not the side of 0 that
+// the interval lies on (#6367). A resample of either kind where a run has no
+// whole has no difference and is left out (#6267).
+//
+// A verdict is untested in four cases: the runs have fewer than two tests (a
+// permutation test needs two pairs, as scipy's does), the bootstrap kept no
+// resample, either run has no whole on all the tests, so the observed
+// difference has no value, or the permutation test kept no resample. Fewer
+// than two tests draw nothing.
+//
+// The bootstrap draws first and the permutation test next, from the same
+// generator, which keeps its state between calls: the order of the calls is
+// the order of the draws. A verdict that the bootstrap leaves untested draws
+// nothing for the permutation test.
+export class PairedComparison {
   readonly #bootstrap: IidBootstrap;
+  readonly #permutation: PairedPermutation;
   readonly #interval: ConfidenceIntervalMethod;
   readonly #nResamples: number;
 
@@ -145,6 +149,7 @@ export class PairedBootstrap {
     readonly interval: ConfidenceIntervalMethod;
   }) {
     this.#bootstrap = new IidBootstrap({ nResamples, randomIndex });
+    this.#permutation = new PairedPermutation({ nResamples, randomIndex });
     this.#interval = interval;
     this.#nResamples = nResamples;
   }
@@ -160,7 +165,6 @@ export class PairedBootstrap {
       baseline: testUnit(test.baseline, name),
       change: testUnit(test.change, name),
     }));
-    const distribution = this.#bootstrap.distribution(pairs, differenceOf);
     const direction = higherIsBetter ? 1 : -1;
     const signs = joined.map((test) =>
       Math.sign(
@@ -175,21 +179,23 @@ export class PairedBootstrap {
       ties: signs.filter((sign) => sign === 0).length,
       tests: pairs.length,
     };
-    const observed = differenceOf(pairs);
-    if (observed === undefined || distribution.length === 0)
-      return { ...counts, result: 'untested' };
-    const interval = this.#interval.of(distribution);
-    const p = pOf(distribution);
-    const difference = new DifferenceInterval(
-      interval.low,
-      interval.high,
-      observed,
+    const untested: UntestedVerdict = { ...counts, result: 'untested' };
+    if (pairs.length < 2) return untested;
+    const distribution = this.#bootstrap.distribution(pairs, pairDifference);
+    const observed = pairDifference(pairs);
+    if (observed === undefined || distribution.length === 0) return untested;
+    const permutation = this.#permutation.test(
+      pairs.map((pair) => pair.baseline),
+      pairs.map((pair) => pair.change),
+      differenceOf,
     );
+    if (permutation === undefined) return untested;
+    const interval = this.#interval.of(distribution);
     return {
       ...counts,
-      result: decide(p, observed, higherIsBetter),
-      difference,
-      p,
+      result: decide(permutation.p, observed, higherIsBetter),
+      difference: new DifferenceInterval(interval.low, interval.high, observed),
+      p: permutation.p,
       resamples: distribution.length,
       nResamples: this.#nResamples,
     };
