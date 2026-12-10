@@ -49,7 +49,7 @@ The words of a statement before its body: `CREATE`, the optional `OR REPLACE`, `
 _Avoid_: Prefix, signature (the signature of a function is its arguments)
 
 **Qualified name**:
-The name of an object with its schema, as `_warehouse.extraction_coverage`. An index takes the schema of its table. On SQL Server, the qualified name of an index also has its table: `dbo.runs.runs_by_name`. On SQLite, the name has no schema.
+The name of an object with its schema, as `_warehouse.extraction_coverage`. An index takes the schema of its table. On SQL Server, the qualified name of an index also has its table: `dbo.runs.runs_by_name`; a full-text catalog has no schema (`docs_catalog`), and a full-text index is named by its table (`app.docs`). On SQLite, the name has no schema.
 _Avoid_: Full name, path, identifier (an identifier is one part of a name)
 
 ### Drift
