@@ -12,6 +12,9 @@
     },
     {
       "path": "../../packages/fs"
+    },
+    {
+      "path": "../../packages/parameterized-test"
     }
   ]
 }

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
 const main = fileURLToPath(new URL('main.ts', import.meta.url));
@@ -118,48 +118,67 @@ async function split(
   return { machines: Number(output['machines']), include: matrix.include };
 }
 
-test('a node --test task longer than the target is split with --test-shard, one shard on each machine', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('test-split-', {
-    files: profiles({
-      '101': { 'test-1': [event('nx', 8), event('async', 1)] },
+// The test commands that @zukhruf/nx/test infers (packages/nx/src/test/
+// plugin.ts): in zukhruf, the runner's source with the source condition; in a
+// repo that installs @zukhruf/nx, the runner of its build.
+const reporters =
+  '--test-timeout=300000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results.xml --selection="src/**/*.test.ts" {args}';
+const sharded = [
+  { machine: 1, projects: 'nx', shard: '1/2' },
+  { machine: 2, projects: 'nx', shard: '2/2' },
+  { machine: 3, projects: 'async', shard: '' },
+];
+const whole = [
+  { machine: 1, projects: 'nx', shard: '' },
+  { machine: 2, projects: 'async', shard: '' },
+];
+
+void test.each(
+  [
+    {
+      runs: 'node --test',
+      command: 'node --test --no-warnings {args}',
+      include: sharded,
+    },
+    {
+      runs: "the runner of @zukhruf/nx's source, after a flag of Node",
+      command: `node --conditions=@zukhruf/source "../nx/src/test/run.ts" --test --no-warnings --failed-first="../../node_modules/.cache/@zukhruf/nx/test/packages/nx/failed-first.json" ${reporters}`,
+      include: sharded,
+    },
+    {
+      runs: "the runner of @zukhruf/nx's build",
+      command: `node "../../node_modules/@zukhruf/nx/dist/test/run.js" --test --no-warnings --failed-first="../../node_modules/.cache/@zukhruf/nx/test/packages/nx/failed-first.json" ${reporters}`,
+      include: sharded,
+    },
+    { runs: 'vitest', command: 'vitest run', include: whole },
+    {
+      runs: 'a script of its own that takes --test',
+      command: 'node "scripts/seed.ts" --test {args}',
+      include: whole,
+    },
+  ],
+  (row) =>
+    test(`a task longer than the target whose command runs ${row.runs} is ${row.include === sharded ? 'split with --test-shard, one shard on each machine' : 'kept whole'}`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('test-split-', {
+        files: profiles({
+          '101': { 'test-1': [event('nx', 8), event('async', 1)] },
+        }),
+      });
+
+      // Act
+      const plan = await split(
+        taskGraph([{ name: 'nx', command: row.command }, { name: 'async' }]),
+        folder.path,
+      );
+
+      // Assert
+      assert.deepStrictEqual(plan, {
+        machines: row.include.length,
+        include: row.include,
+      });
     }),
-  });
-
-  // Act
-  const plan = await split(
-    taskGraph([{ name: 'nx' }, { name: 'async' }]),
-    folder.path,
-  );
-
-  // Assert
-  assert.deepStrictEqual(plan, {
-    machines: 3,
-    include: [
-      { machine: 1, projects: 'nx', shard: '1/2' },
-      { machine: 2, projects: 'nx', shard: '2/2' },
-      { machine: 3, projects: 'async', shard: '' },
-    ],
-  });
-});
-
-test('a long task whose target is not node --test stays whole', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('test-split-', {
-    files: profiles({ '101': { 'test-1': [event('ui', 8)] } }),
-  });
-
-  // Act
-  const plan = await split(
-    taskGraph([{ name: 'ui', command: 'vitest run' }]),
-    folder.path,
-  );
-
-  // Assert
-  assert.deepStrictEqual(plan.include, [
-    { machine: 1, projects: 'ui', shard: '' },
-  ]);
-});
+);
 
 test('the plan takes the fewest machines that keep each within the target, and runs every task once', async () => {
   // Arrange
