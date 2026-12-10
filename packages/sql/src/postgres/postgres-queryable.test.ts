@@ -659,6 +659,37 @@ test("a query that postgres.js's end destroys when its timeout runs out rejects 
   }
 });
 
+test('a call of NodePostgresQueryable with a signal that already aborted rejects with its reason and opens no connection', async () => {
+  // Arrange: a server that counts the connections it takes.
+  const sockets: Socket[] = [];
+  await using server = createServer((socket) => {
+    sockets.push(socket);
+    socket.on('error', () => {});
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address !== null && typeof address === 'object');
+  await using owned = postgresPool({
+    host: '127.0.0.1',
+    port: address.port,
+    user: 'host',
+    password: 'secret',
+    database: 'app',
+    max: 1,
+  });
+  const queryable = new NodePostgresQueryable(owned.pool);
+  const reason = new Error('the caller left');
+
+  // Act
+  const outcome = queryable.query('SELECT 1 AS one', [], {
+    signal: AbortSignal.abort(reason),
+  });
+
+  // Assert: pg-pool counts a client from the moment a connect starts.
+  await assert.rejects(outcome, (error) => error === reason);
+  assert.equal(owned.pool.totalCount, 0);
+});
+
 test('a connect of NodePostgresQueryable that fails after an abort rejected the call reaches nobody', async (t) => {
   // Arrange: a server that takes the connection and never answers the startup.
   const sockets: Socket[] = [];

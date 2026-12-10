@@ -133,18 +133,21 @@ async function borrow(
   pool: pg.Pool,
   signal: AbortSignal | undefined,
 ): Promise<Borrowed> {
+  signal?.throwIfAborted();
   const connecting = connect(pool);
   try {
     return await untilAborted(connecting, signal);
   } catch (error) {
     if (error === signal?.reason)
       // The caller already has the abort, so the late connect has no caller:
-      // its client goes back to the pool, and its failure is dropped. pg
-      // fails a connect with errors that carry no code, as "Connection
-      // terminated unexpectedly" (pg/lib/client.js:204) and pg-pool's
-      // "timeout exceeded when trying to connect" (pg-pool/index.js:224), and
-      // a rejection with no caller would end the host's process.
-      connecting.then((late) => late.giveBack(), lateConnectFailed);
+      // its client goes back to the pool, and a failure is dropped. pg fails
+      // a connect with errors that carry no code, as "Connection terminated
+      // unexpectedly" (pg/lib/client.js:204) and pg-pool's "timeout exceeded
+      // when trying to connect" (pg-pool/index.js:224), and the give-back
+      // throws "Release called on client which has already been released"
+      // when the host ended its pool first (pg-pool/index.js:27). A
+      // rejection with no caller would end the host's process.
+      connecting.then((late) => late.giveBack()).catch(lateConnectFailed);
     throw error;
   }
 }
