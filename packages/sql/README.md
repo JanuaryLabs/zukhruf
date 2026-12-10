@@ -446,6 +446,10 @@ export class PostgresTooManyConnectionsError extends PostgresError {} // 53300
 
 ## Documentation
 
+**Recipes**
+
+- [Share one data source between a store and your own queries](./docs/recipes/share-one-data-source-between-a-store-and-your-own-queries.md)
+
 **Decisions**
 
 - [ADR 0001](./docs/adr/0001-one-package-zukhruf-sql-gives-the-sql-server-and-postgres-ports-and-clients-under-an-engine-subpath.md): one package, @zukhruf/sql, gives the SQL Server and Postgres ports and clients under an engine subpath (superseded in part by ADR 0013).
