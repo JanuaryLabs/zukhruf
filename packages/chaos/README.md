@@ -203,7 +203,9 @@ export class ResetPeer implements Toxic {
 export class Slicer implements Toxic {
   constructor(options: {
     readonly stream: Stream;
+    /** Whole bytes; more than 0. */
     readonly averageSize: number;
+    /** Whole bytes; from 0 to averageSize. */
     readonly sizeVariation: number;
     /** Milliseconds between two pieces. */
     readonly delay: number;

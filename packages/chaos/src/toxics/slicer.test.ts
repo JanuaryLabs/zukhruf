@@ -59,6 +59,9 @@ void test.each(
     { averageSize: 0, sizeVariation: 0 },
     { averageSize: 4, sizeVariation: -1 },
     { averageSize: 4, sizeVariation: 5 },
+    { averageSize: 0.5, sizeVariation: 0 },
+    { averageSize: 4.5, sizeVariation: 0 },
+    { averageSize: 4, sizeVariation: 1.5 },
   ],
   (options) =>
     test(`refuses ${JSON.stringify(options)} with a RangeError, as Toxiproxy's Validate`, () => {

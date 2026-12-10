@@ -1,5 +1,7 @@
 # The toxics are Latency, Timeout, ResetPeer and Slicer after Toxiproxy, and StallAfter and Vanish are our own
 
+Amended on 2026-12-10 (#7793): `Slicer` refuses with a `RangeError` an `averageSize` or a `sizeVariation` that is not a whole number, as Toxiproxy's `SlicerToxic` holds both as `int`. Its `delay` stays any number of milliseconds: Toxiproxy's is a whole number of microseconds, a finer step than one millisecond.
+
 Amended on 2026-12-07 (#3530, 22bcc494): `Vanish` drops each chunk and the end of its input, and of its errors only a reset (`ECONNRESET`, the code a probe showed when the gone side resets). Any other error of its input ends the connection, so the table's "drops the end and the error of its input" holds for a reset only.
 
 Confirmed on 2026-11-30 (#6078): elt's move (elt 8e50f20a) proved the count for each connection enough, so no consequence below names a gap; see the README, "Decided in the review", items 8 and 9.
