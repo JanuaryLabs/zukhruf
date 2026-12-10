@@ -2206,7 +2206,7 @@ async function scanned<Data extends Record<string, unknown>>(
   await using index = await strategy.plain(store);
   const yielded: unknown[] = [];
   for await (const change of differential.diff(records, index))
-    if (change.type === 'state') {
+    if ('state' in change) {
       fold(store.snapshot, read(change.state.snapshot));
       fold(store.listed, read(change.state.listed));
     } else if (change.type === 'delete') yielded.push(change.key.id);
@@ -2769,7 +2769,7 @@ test('MemoryGroupedSnapshotIndex reads its saved snapshot where it lies, so a la
     async function saved() {
       await using index = new MemoryGroupedSnapshotIndex();
       for await (const change of headers.diffGroups(mailbox(0, 49_999), index))
-        if (change.type === 'state')
+        if (change.type === 'finish')
           return new Map([...change.state.groups.put].map(([key, group]) => [key, JSON.stringify(group)]));
     }
     // The groups as the store reads them back, with its rows let go.
@@ -3035,7 +3035,7 @@ test('a SQLite index gives the changes of a diff until the next diff of the inde
     [{ id: 'a', value: '1' }],
     index,
   ))
-    if (change.type === 'state') state = change.state;
+    if (change.type === 'finish') state = change.state;
   assert.ok(state !== undefined, 'the diff gave its state');
   const { put } = state.snapshot;
   const before = [...put].map(([key]) => key);
@@ -3086,7 +3086,7 @@ function noChanges(): Piece {
   return { inserted: [], updated: [], deleted: [] };
 }
 
-// What a diff yields before it fails: the id of each insert, and 'state' for
+// What a diff yields before it fails: the id of each insert, and the type of
 // each state.
 async function beforeFailure(
   diff: AsyncIterable<SnapshotChange<Item, unknown>>,
@@ -3095,7 +3095,7 @@ async function beforeFailure(
   try {
     for await (const change of diff)
       if (change.type === 'insert') yielded.push(change.record.id);
-      else if (change.type === 'state') yielded.push('state');
+      else if ('state' in change) yielded.push(change.type);
   } catch (error) {
     return { yielded, error };
   }
@@ -3249,7 +3249,7 @@ void test.each(
     test(`${strategy.name}: ${scan.name} listed twice in one scan fails also when a state came between the two`, async () => {
       const { yielded, error } = await beforeFailure(scan.diff(strategy));
 
-      assert.deepEqual(yielded, ['a', 'b', 'state', 'c']);
+      assert.deepEqual(yielded, ['a', 'b', 'flush', 'c']);
       assert.ok(error instanceof TypeError);
       assert.match(error.message, scan.error);
     }),
@@ -3441,7 +3441,7 @@ void test.each(strategies, (strategy) =>
       stateEvery: 1,
     }))
       if (change.type === 'update') updated.push(change.record.id);
-      else if (change.type === 'state') {
+      else if (change.type === 'flush') {
         commitPlain(store)(change.state);
         break;
       }
@@ -3499,7 +3499,7 @@ void test.each(strategies, (strategy) =>
       stateEvery: 1,
     }))
       if (change.type === 'update') updated.push(change.record.id);
-      else if (change.type === 'state') {
+      else if (change.type === 'flush') {
         state = commitGrouped(store)(change.state);
         break;
       }
@@ -3562,6 +3562,186 @@ void test.each([0, -1, 1.5, Number.NaN], (stateEvery) =>
   }),
 );
 
+// The type of each change that a diff yields, in order.
+async function typesOf(
+  diff: AsyncIterable<SnapshotChange<Item, unknown>>,
+): Promise<string[]> {
+  return Array.fromAsync(diff, (change) => change.type);
+}
+
+void test.each(strategies, (strategy) =>
+  test(`${strategy.name}: a diff with stateEvery yields each state before its end as a flush, and one finish last`, async () => {
+    const policy = new ClosedWorld();
+    await using plain = await strategy.plain();
+    await using grouped = await strategy.grouped();
+
+    const plainTypes = await typesOf(
+      items(policy).diff(
+        ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, value: '1' })),
+        plain,
+        { stateEvery: 2 },
+      ),
+    );
+    const groupedTypes = await typesOf(
+      items(policy).diffGroups(
+        [
+          group('one', 'v1', [
+            { id: 'a', value: '1' },
+            { id: 'b', value: '1' },
+          ]),
+          group('two', 'v1', [{ id: 'c', value: '1' }]),
+          group('three', 'v1', [
+            { id: 'd', value: '1' },
+            { id: 'e', value: '1' },
+          ]),
+        ],
+        grouped,
+        { stateEvery: 2 },
+      ),
+    );
+
+    assert.deepEqual(plainTypes, [
+      ...['insert', 'insert', 'flush'],
+      ...['insert', 'insert', 'flush'],
+      ...['insert', 'finish'],
+    ]);
+    assert.deepEqual(groupedTypes, [
+      ...['insert', 'insert', 'flush'],
+      ...['insert', 'insert', 'insert', 'flush'],
+      'finish',
+    ]);
+  }),
+);
+
+void test.each(strategies, (strategy) =>
+  test(`${strategy.name}: a diff with no stateEvery yields one state, a finish, after its deletes`, async () => {
+    const policy = new ClosedWorld();
+    await using plain = await strategy.plain();
+    await using grouped = await strategy.grouped();
+    await changes(
+      items(policy).diff(
+        [
+          { id: 'a', value: '1' },
+          { id: 'b', value: '1' },
+        ],
+        plain,
+      ),
+    );
+    await groupChanges(
+      items(policy).diffGroups(
+        [
+          group('one', 'v1', [
+            { id: 'a', value: '1' },
+            { id: 'b', value: '1' },
+          ]),
+        ],
+        grouped,
+      ),
+    );
+
+    const plainTypes = await typesOf(
+      items(policy).diff(
+        [
+          { id: 'a', value: '2' },
+          { id: 'c', value: '1' },
+        ],
+        plain,
+      ),
+    );
+    const groupedTypes = await typesOf(
+      items(policy).diffGroups(
+        [
+          group('one', 'v2', [{ id: 'a', value: '2' }]),
+          group('two', 'v1', [{ id: 'c', value: '1' }]),
+        ],
+        grouped,
+      ),
+    );
+    const plainRescan = await typesOf(
+      items(policy).diff(
+        [
+          { id: 'a', value: '2' },
+          { id: 'c', value: '1' },
+        ],
+        plain,
+      ),
+    );
+
+    for (const types of [plainTypes, groupedTypes])
+      assert.deepEqual(types, ['update', 'insert', 'delete', 'finish']);
+    assert.deepEqual(plainRescan, ['finish']);
+  }),
+);
+
+void test.each(strategies, (strategy) =>
+  test(`${strategy.name}: each part of a scan in parts ends with a finish that saves its listed keys, after a flush for each stateEvery changes`, async () => {
+    const policy = new ClosedWorld();
+    await using plain = await strategy.plain();
+    await using grouped = await strategy.grouped();
+    const types: string[] = [];
+    const listed: string[][] = [];
+    // The type of each change, and the listed keys or groups that each
+    // state puts.
+    async function part(
+      diff: AsyncIterable<
+        SnapshotChange<Item, SnapshotChanges | GroupedSnapshotChanges>
+      >,
+    ): Promise<void> {
+      for await (const change of diff) {
+        types.push(change.type);
+        if ('state' in change)
+          listed.push([...read(change.state.listed).put.keys()].sort());
+      }
+    }
+
+    await part(
+      items(policy).diff(
+        [
+          { id: 'a', value: '1' },
+          { id: 'b', value: '1' },
+        ],
+        plain,
+        { continues: true, stateEvery: 1 },
+      ),
+    );
+    await part(
+      items(policy).diff([{ id: 'c', value: '1' }], plain, {
+        stateEvery: 1,
+      }),
+    );
+    await part(
+      items(policy).diffGroups(
+        [
+          group('one', 'v1', [{ id: 'a', value: '1' }]),
+          group('two', 'v1', [{ id: 'b', value: '1' }]),
+        ],
+        grouped,
+        { continues: true, stateEvery: 1 },
+      ),
+    );
+    await part(
+      items(policy).diffGroups(
+        [group('three', 'v1', [{ id: 'c', value: '1' }])],
+        grouped,
+        { stateEvery: 1 },
+      ),
+    );
+
+    assert.deepEqual(types, [
+      ...['insert', 'flush', 'insert', 'flush', 'finish'],
+      ...['insert', 'flush', 'finish'],
+      ...['insert', 'flush', 'insert', 'flush', 'finish'],
+      ...['insert', 'flush', 'finish'],
+    ]);
+    assert.deepEqual(listed, [
+      ...[[], [], ['["a"]', '["b"]']],
+      ...[[], []],
+      ...[[], [], ['one', 'two']],
+      ...[[], []],
+    ]);
+  }),
+);
+
 test('a SQLite index gives the changes of a state until its diff yields the next state', async () => {
   await using index = new SqliteSnapshotIndex();
   const states: SnapshotChanges[] = [];
@@ -3573,7 +3753,7 @@ test('a SQLite index gives the changes of a state until its diff yields the next
     index,
     { stateEvery: 1 },
   ))
-    if (change.type === 'state') states.push(change.state);
+    if ('state' in change) states.push(change.state);
   const [earlier] = states;
   const last = states.at(-1);
   assert.ok(

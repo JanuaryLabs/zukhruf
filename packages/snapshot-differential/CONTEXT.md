@@ -45,12 +45,20 @@ The group that held a key that waits in `unknown` for the last part's judgment. 
 _Avoid_: Owner, parent
 
 **Change**:
-What a diff yields: an insert, an update, a delete of a key, and a state.
+What a diff yields: an insert, an update, a delete of a key, and a state (a flush or a finish).
 _Avoid_: Event, message (an ELT pipeline's word for what a source yields)
 
 **State**:
-The change that gives the snapshot changes. A diff yields one at its end, and, with `stateEvery`, one after every `stateEvery` inserts and updates. A state before the last one leaves the scan open: the keys and groups it listed stay listed, and no vanished key is judged until the last state.
+The change that gives the snapshot changes: a flush or a finish. A diff yields one finish at its end, and, with `stateEvery`, a flush after every `stateEvery` inserts and updates.
 _Avoid_: Part (a part is one call of a scan in parts), checkpoint, batch
+
+**Flush**:
+A state before the end of a diff, of type `'flush'`. It leaves the diff open: the keys and groups it listed stay listed, and no vanished key is judged until the finish. Only a diff with `stateEvery` yields one. The index makes it with `flush()`.
+_Avoid_: Intermediate state, partial state
+
+**Finish**:
+The state that ends a diff, of type `'finish'`, and the last change that the diff yields. Each diff yields exactly one. It judges the vanished keys of a whole scan, or, in a part that continues the scan, saves the keys and groups that the part listed. A caller that keeps its own state with the snapshot, such as a cursor of the upstream, moves it only with the finish. The index makes it with `finish(continues)`.
+_Avoid_: Last state (with a scan in parts, the last state of the scan is the finish of its last part), end
 
 **Snapshot changes**:
 What one state of a diff changed in each collection of the snapshot since the snapshot that its index held: for each collection, the saved entries to put under their keys, and the keys to remove. The collections of `diff` are `snapshot` and `listed`; those of `diffGroups` are `groups`, `unknown` and `listed`. A store that applies the snapshot changes of each state in order has the saved entries of the new snapshot.
