@@ -14,10 +14,10 @@ import {
 } from '../docker/service-container.ts';
 import { DockerTestbed, type ServiceOptions } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
-import { KIND_LABEL } from './collector.ts';
+import { KIND_LABEL, dropDatabase } from './collector.ts';
 import { createSharedDatabase } from './database-record.ts';
 import type { Database, DatabaseOptions } from './database.ts';
-import { engineShare } from './engine-share.ts';
+import { dataMebibytes, engineShare } from './engine-share.ts';
 import { type OwnedPool, OwnedPools, disposablePool } from './owned-pools.ts';
 import { postgres } from './postgres-collector.ts';
 import {
@@ -90,7 +90,7 @@ function dataMount(options: string): DataMount {
  * than 512 MB, so Postgres failed with "No space left on device" (#6217).
  */
 function engineDataMount(share: number): DataMount {
-  const mebibytes = Math.max(MIN_DATA_MIB, Math.floor(share / 2 ** 20));
+  const mebibytes = dataMebibytes(share, MIN_DATA_MIB);
   return { options: `rw,size=${mebibytes}m`, bytes: mebibytes * 2 ** 20 };
 }
 
@@ -275,7 +275,8 @@ export class Postgres {
       runId,
       postgres,
       container.container,
-      this.#options.user,
+      (name) =>
+        dropDatabase(postgres, container.container, this.#options.user, name),
       (name) => this.#sql(container, `CREATE DATABASE ${name}`, cancel),
       cancel,
     );
@@ -325,7 +326,8 @@ export class Postgres {
       runId,
       postgres,
       container.container,
-      this.#options.user,
+      (name) =>
+        dropDatabase(postgres, container.container, this.#options.user, name),
       (name) =>
         this.#session(
           container,
@@ -354,7 +356,13 @@ export class Postgres {
           runId,
           postgres,
           container.container,
-          this.#options.user,
+          (name) =>
+            dropDatabase(
+              postgres,
+              container.container,
+              this.#options.user,
+              name,
+            ),
           (name) => session.query(`CREATE DATABASE "${name}"`),
           cancel,
         );

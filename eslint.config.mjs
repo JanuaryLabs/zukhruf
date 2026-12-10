@@ -385,6 +385,14 @@ export default defineConfig(
     files: ['packages/sql/**'],
     rules: { 'zukhruf/no-mssql': 'off' },
   },
+  // The SQL Server fixture of @zukhruf/testing reaches its server through
+  // mssql, not through @zukhruf/sql: sql's tests use the fixture, so an import
+  // of sql would make the build cycle sql -> testing -> sql (docs/adr/0001;
+  // testing ADR 0038 keeps its own Postgres lock for the same reason).
+  {
+    files: ['packages/testing/src/databases/**'],
+    rules: { 'zukhruf/no-mssql': 'off' },
+  },
   // Two test files drive tedious itself: @zukhruf/sql's test proves that
   // mapDriverError reads tedious's own errors, and mutex's SQL Server lease
   // session wraps a tedious Connection by design (mutex ADR 0035).

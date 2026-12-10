@@ -6,7 +6,7 @@ import {
   SqlServerDataSource,
   type SqlServerQueryable,
 } from '@zukhruf/sql/sqlserver';
-import { SqlServer, type SqlServerDatabase } from '@zukhruf/testing/sqlserver';
+import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import { ConsumerGroup, CorruptCheckpointError } from '../index.ts';
 import { SqlServerCheckpointStore } from '../sqlserver.ts';
@@ -15,22 +15,12 @@ import { checkpointStoreContract } from '../testing/contract/checkpoint-store.ts
 import { position, text } from '../testing/formats.ts';
 import { inSmallHeap } from '../testing/small-heap.ts';
 
-// The options of a data source over the database of a test.
-const options = (database: SqlServerDatabase) => ({
-  server: database.host,
-  port: database.port,
-  user: database.user,
-  password: database.password,
-  database: database.database,
-  options: { encrypt: false, trustServerCertificate: true },
-});
-
 async function connected() {
   const database = await new SqlServer({ environment: process.env }).database();
-  const source = new SqlServerDataSource(options(database));
+  const source = new SqlServerDataSource(database.config);
   return {
     source,
-    options: options(database),
+    options: database.config,
     [Symbol.asyncDispose]: async () => {
       await source[Symbol.asyncDispose]();
       await database[Symbol.asyncDispose]();

@@ -28,14 +28,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource({
-      server: database.host,
-      port: database.port,
-      user: database.user,
-      password: database.password,
-      database: database.database,
-      options: { encrypt: false, trustServerCertificate: true },
-    });
+    await using source = new SqlServerDataSource(database.config);
     await source.query(
       `
       CREATE TABLE docs_passages (id NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY, source NVARCHAR(400) NOT NULL, seq INT NOT NULL, start INT NOT NULL, [end] INT NOT NULL, text NVARCHAR(MAX) NOT NULL);

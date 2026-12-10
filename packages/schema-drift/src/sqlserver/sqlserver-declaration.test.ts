@@ -6,22 +6,12 @@ import {
   type SqlServerQueryable,
 } from '@zukhruf/sql/sqlserver';
 import { waitFor } from '@zukhruf/testing/async';
-import { SqlServer, type SqlServerDatabase } from '@zukhruf/testing/sqlserver';
+import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import { SchemaDriftError } from '../index.ts';
 import { SqlServerDeclaration } from '../sqlserver.ts';
 
 const database = () => new SqlServer({ environment: process.env }).database();
-
-const dataSource = (db: SqlServerDatabase) =>
-  new SqlServerDataSource({
-    server: db.host,
-    port: db.port,
-    user: db.user,
-    password: db.password,
-    database: db.database,
-    options: { encrypt: false, trustServerCertificate: true },
-  });
 
 async function rows(
   source: SqlServerDataSource,
@@ -32,7 +22,7 @@ async function rows(
 
 test('a new database stores none of a declaration, and apply makes each object and its ledger row in the ledger schema', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const declaration = new SqlServerDeclaration(
     [
       'CREATE SCHEMA app',
@@ -99,7 +89,7 @@ test('a new database stores none of a declaration, and apply makes each object a
 
 test('a table that older code made behind a guard has no ledger row, so it is stale, and check throws SchemaDriftError naming each object', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await rows(
     source,
     "IF OBJECT_ID(N'dbo.extraction_coverage', N'U') IS NULL CREATE TABLE dbo.extraction_coverage (stream nvarchar(200) PRIMARY KEY, target_schema nvarchar(200) NOT NULL)",
@@ -137,7 +127,7 @@ test('a table that older code made behind a guard has no ledger row, so it is st
 
 test('apply with rows keep repairs a warehouse that an older version made: the rows stay, the new column gets its default, and check passes', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await rows(source, 'CREATE SCHEMA _warehouse');
   await rows(
     source,
@@ -173,7 +163,7 @@ test('apply with rows keep repairs a warehouse that an older version made: the r
 
 test('a changed statement makes its object stale, and the other objects still fit', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     [
       'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
@@ -199,7 +189,7 @@ test('a changed statement makes its object stale, and the other objects still fi
 
 test('an applied object that a person drops by hand is missing, though its ledger row stays', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const declaration = new SqlServerDeclaration(
     [
       'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
@@ -219,7 +209,7 @@ test('an applied object that a person drops by hand is missing, though its ledge
 
 test('a change that a person makes by hand after apply is not seen: the drift stays fits', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const declaration = new SqlServerDeclaration(
     ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
     { name: 'test' },
@@ -283,7 +273,7 @@ void test.each(
   (row) =>
     test(`the checksum of a statement: ${row.change} is ${row.drift.length === 0 ? 'not drift' : 'drift'}`, async () => {
       await using db = await database();
-      await using source = dataSource(db);
+      await using source = new SqlServerDataSource(db.config);
       await new SqlServerDeclaration(notes, { name: 'test' }).apply(source, {
         rows: 'replace',
       });
@@ -424,7 +414,7 @@ test('the constructor refuses two procedures of one qualified name', () => {
 
 test('apply with rows replace drops the rows of a stale table and of the declared table that refers to it, and the undeclared views on it read the new table', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     [
       'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
@@ -470,7 +460,7 @@ test('apply with rows replace drops the rows of a stale table and of the declare
 
 test('apply with rows keep makes a declared index of a rebuilt table again, so the declaration fits', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     [
       'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100))',
@@ -497,7 +487,7 @@ test('apply with rows keep makes a declared index of a rebuilt table again, so t
 
 test('apply with rows keep copies the columns that both tables have: a column that the declaration drops loses its values, and a new one gets its default', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     [
       'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100) NOT NULL, legacy nvarchar(100))',
@@ -524,7 +514,7 @@ test('apply with rows keep copies the columns that both tables have: a column th
 
 test('after apply with rows keep, the constraint names are those of a new database: the declared names, and system names for the rest', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const statement =
     "CREATE TABLE dbo.runs (id int IDENTITY CONSTRAINT runs_key PRIMARY KEY, code nvarchar(10) CONSTRAINT runs_code UNIQUE, status nvarchar(10) CONSTRAINT runs_status DEFAULT N'done', size int CHECK (size > 0), parent int CONSTRAINT runs_parent REFERENCES dbo.runs (id))";
   await new SqlServerDeclaration([statement], { name: 'test' }).apply(source, {
@@ -566,7 +556,7 @@ test('after apply with rows keep, the constraint names are those of a new databa
 
 test('apply with rows keep makes again an undeclared view, a schema-bound view and a foreign key of an undeclared table, and not an index or a trigger on the table that the declaration does not name', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     ['CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100) NOT NULL)'],
     { name: 'test' },
@@ -625,7 +615,7 @@ test('apply with rows keep makes again an undeclared view, a schema-bound view a
 
 test('apply with rows keep makes a disabled foreign key of an undeclared table again disabled', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
     { name: 'test' },
@@ -675,7 +665,7 @@ const chats = [
 void test.each(['keep', 'replace'] as const, (rowsOption) =>
   test(`apply with rows ${rowsOption} drops an index and a trigger that a person made on a declared table, keeps the declared trigger and the rows, and the drift fits`, async () => {
     await using db = await database();
-    await using source = dataSource(db);
+    await using source = new SqlServerDataSource(db.config);
     const declaration = new SqlServerDeclaration(
       [
         ...chats,
@@ -721,7 +711,7 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
 void test.each(['keep', 'replace'] as const, (rowsOption) =>
   test(`apply with rows ${rowsOption} drops a trigger that a person made on a declared view, and a declared trigger's name on another declared table, which it then makes on its own`, async () => {
     await using db = await database();
-    await using source = dataSource(db);
+    await using source = new SqlServerDataSource(db.config);
     const declaration = new SqlServerDeclaration(
       [
         ...chats,
@@ -759,7 +749,7 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
 
 test('apply keeps an index and a trigger on a table that the declaration does not name, and a view on a declared table', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const declaration = new SqlServerDeclaration(chats, { name: 'test' });
   await declaration.apply(source, { rows: 'replace' });
   await rows(
@@ -791,7 +781,7 @@ test('apply keeps an index and a trigger on a table that the declaration does no
 
 test('apply keeps the constraints that the CREATE TABLE of a declared table makes, their indexes, and an index that it names, when it drops an index that a person made', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const declaration = new SqlServerDeclaration(
     [
       'CREATE TABLE dbo.users (id int CONSTRAINT users_pkey PRIMARY KEY)',
@@ -828,7 +818,7 @@ test('apply keeps the constraints that the CREATE TABLE of a declared table make
 
 test('apply with rows keep keeps the stored identity values, and the next insert gets a larger id', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     [
       'CREATE TABLE dbo.runs (id int IDENTITY PRIMARY KEY, name nvarchar(10) NOT NULL)',
@@ -867,7 +857,7 @@ void test.each(
   (row) =>
     test(`a stale sequence applied with rows ${row.rows} gives ${row.next} next`, async () => {
       await using db = await database();
-      await using source = dataSource(db);
+      await using source = new SqlServerDataSource(db.config);
       await new SqlServerDeclaration(
         ['CREATE SEQUENCE dbo.numbers AS bigint START WITH 1'],
         { name: 'test' },
@@ -892,7 +882,7 @@ void test.each(
 
 test('a stale view, function and procedure are made from their new statements, and a schema-bound view on the view reads the new one', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     [
       'CREATE VIEW dbo.answer WITH SCHEMABINDING AS SELECT 1 AS value',
@@ -929,7 +919,7 @@ test('a stale view, function and procedure are made from their new statements, a
 
 test('a stored row that does not fit the declared table makes apply fail with the error of the database, and the database stays as it was', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     ['CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(10))'],
     { name: 'test' },
@@ -962,7 +952,7 @@ test('a stored row that does not fit the declared table makes apply fail with th
 
 test('two applies at the same time on a stale database end with one rebuild and the drift fits', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await rows(
     source,
     `CREATE TABLE dbo.runs (id int PRIMARY KEY);
@@ -997,7 +987,7 @@ test('two applies at the same time on a stale database end with one rebuild and 
 
 test('apply with no rows throws TypeError and changes nothing', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const declaration = new SqlServerDeclaration(
     ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
     { name: 'test' },
@@ -1039,7 +1029,7 @@ async function holdTheLock(source: SqlServerDataSource) {
 
 test('apply waits while another transaction holds the lock of the package', async (t) => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const declaration = new SqlServerDeclaration(
     ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
     { name: 'test' },
@@ -1069,7 +1059,7 @@ test('apply waits while another transaction holds the lock of the package', asyn
 
 test('check does not wait while another transaction holds the lock of the package', async (t) => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await using _held = await holdTheLock(source);
   const declaration = new SqlServerDeclaration(
     ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
@@ -1143,7 +1133,7 @@ void test.each(
   ([name, run]) =>
     test(`${name} with an aborted signal rejects with its reason and sends no statement`, async () => {
       await using db = await database();
-      await using source = dataSource(db);
+      await using source = new SqlServerDataSource(db.config);
       const host = watching(source);
       const declaration = new SqlServerDeclaration(
         ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
@@ -1163,7 +1153,7 @@ void test.each(
 
 test('a signal that aborts while apply makes the objects rejects apply with its reason, and the transaction leaves nothing applied', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const controller = new AbortController();
   const reason = new Error('the host stops');
   // apply makes each object with sp_executesql: the first one made is runs.
@@ -1191,7 +1181,7 @@ test('a signal that aborts while apply makes the objects rejects apply with its 
 
 test('drift, check and apply give their signal to each query they send: the apply of a new database, the apply that keeps the rows of a stale table, and the check after it', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const host = watching(source);
   const { signal } = new AbortController();
   const made = new SqlServerDeclaration(
@@ -1264,7 +1254,7 @@ test('a declaration that composes two declarations of one object is refused by t
 
 test('a stale function that a schema-bound view calls is replaced, and the views read the new function: an old database with no ledger', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await rows(
     source,
     "CREATE FUNCTION dbo.version() RETURNS nvarchar(10) WITH SCHEMABINDING AS BEGIN RETURN N'old'; END",
@@ -1298,7 +1288,7 @@ test('a stale function that a schema-bound view calls is replaced, and the views
 
 test('drift and check need only the query of the session: a session with no transaction checks the tables that apply made', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const table = new SqlServerDeclaration(
     ['CREATE TABLE dbo.notes (id int PRIMARY KEY)'],
     { name: 'test' },
@@ -1336,7 +1326,7 @@ async function audit(source: SqlServerDataSource): Promise<unknown[]> {
 
 test('a new database has none of the declared triggers, and apply makes each one with its ledger row, so check passes and each trigger fires', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const declaration = new SqlServerDeclaration(audited, {
     name: 'test',
     ledgerSchema: 'app',
@@ -1371,7 +1361,7 @@ test('a new database has none of the declared triggers, and apply makes each one
 
 test('a declared trigger whose name another table holds in its schema is missing', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const declaration = new SqlServerDeclaration(audited, { name: 'test' });
   await declaration.apply(source, { rows: 'replace' });
   await rows(
@@ -1419,7 +1409,7 @@ void test.each(
 
 test('a changed trigger statement makes only the trigger stale, and apply replaces it, so the new trigger fires', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(audited, { name: 'test' }).apply(source, {
     rows: 'replace',
   });
@@ -1443,7 +1433,7 @@ test('a changed trigger statement makes only the trigger stale, and apply replac
 
 test('a declared trigger that a person drops by hand is missing, one that a person disables is stale, and apply makes each fire again', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const declaration = new SqlServerDeclaration(audited, { name: 'test' });
   await declaration.apply(source, { rows: 'replace' });
   await rows(
@@ -1475,7 +1465,7 @@ test('a declared trigger that a person drops by hand is missing, one that a pers
 void test.each(['keep', 'replace'] as const, (rowsOption) =>
   test(`a stale table that apply with rows ${rowsOption} makes again gets its declared triggers again, which do not fire for the rows that apply copies`, async () => {
     await using db = await database();
-    await using source = dataSource(db);
+    await using source = new SqlServerDataSource(db.config);
     await new SqlServerDeclaration(audited, { name: 'test' }).apply(source, {
       rows: 'replace',
     });
@@ -1509,7 +1499,7 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
 
 test('a declared INSTEAD OF trigger on a stale view is made again after apply replaces the view', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const view = (columns: string) => [
     'CREATE SCHEMA app',
     'CREATE TABLE app.runs (id int PRIMARY KEY, name nvarchar(100) NOT NULL)',
@@ -1599,7 +1589,7 @@ test('the constructor takes a name of 400 characters', () => {
 
 test('an apply adds the owner to a ledger that an older version wrote and claims its rows, though nothing drifted', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const declaration = new SqlServerDeclaration(
     [
       'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
@@ -1627,7 +1617,7 @@ test('an apply adds the owner to a ledger that an older version wrote and claims
 
 test('an apply drops an index that an older version made and its ledger row, which has no owner, when the declaration no longer names it', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     [
       'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(50))',
@@ -1652,7 +1642,7 @@ test('an apply drops an index that an older version made and its ledger row, whi
 
 test('apply refuses a declaration that names an object of another declaration, and changes nothing', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'],
     { name: '@zukhruf/runs/sqlserver' },
@@ -1681,7 +1671,7 @@ test('apply refuses a declaration that names an object of another declaration, a
 
 test('apply takes a schema that another declaration made, as several Helm releases install into one namespace, and each declaration fits', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const runs = new SqlServerDeclaration(
     ['CREATE SCHEMA app', 'CREATE TABLE app.runs (id int PRIMARY KEY)'],
     { name: '@zukhruf/runs/sqlserver' },
@@ -1705,7 +1695,7 @@ test('apply takes a schema that another declaration made, as several Helm releas
 
 test('apply with rows keep drops each object that the declaration no longer names: a view, a function, a procedure, a sequence, an index, a trigger and an empty table, and keeps the rows of the tables it names', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const runs = 'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(50))';
   await new SqlServerDeclaration(
     [
@@ -1738,7 +1728,7 @@ test('apply with rows keep drops each object that the declaration no longer name
 
 test('apply with rows keep refuses a removed table that has rows with SchemaDriftError naming the table and its rows, and changes nothing', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     [
       'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
@@ -1780,7 +1770,7 @@ test('apply with rows keep refuses a removed table that has rows with SchemaDrif
 
 test('apply with rows replace drops a removed table that has rows, and the removed table that refers to it', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     [
       'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
@@ -1809,7 +1799,7 @@ test('apply with rows replace drops a removed table that has rows, and the remov
 
 test('apply never drops a schema that the declaration no longer names: it forgets its ledger row', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     ['CREATE SCHEMA app', 'CREATE TABLE app.runs (id int PRIMARY KEY)'],
     { name: 'runs' },
@@ -1835,7 +1825,7 @@ test('apply never drops a schema that the declaration no longer names: it forget
 
 test('apply drops a removed table after the declared schema-bound view that read it, and makes the view from its new statement', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     [
       'CREATE TABLE dbo.old_runs (id int PRIMARY KEY)',
@@ -1871,7 +1861,7 @@ test('apply drops a removed table after the declared schema-bound view that read
 
 test('a view that no declaration names on a removed table makes apply fail with the error of the database, and the database stays as it was', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     [
       'CREATE TABLE dbo.runs (id int PRIMARY KEY)',
@@ -1901,7 +1891,7 @@ test('a view that no declaration names on a removed table makes apply fail with 
 
 test("a declaration that composes another package's statements owns them under its own name: the other declaration's apply refuses them, and the composite drops them when it stops naming them", async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const store = new SqlServerDeclaration(
     ['CREATE TABLE dbo.checkpoints (id nvarchar(50) PRIMARY KEY)'],
     { name: '@zukhruf/checkpoint/sqlserver' },
@@ -1940,7 +1930,7 @@ test("a declaration that composes another package's statements owns them under i
 
 test('apply keeps an index that another declaration owns on a declared table', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const chats = new SqlServerDeclaration(
     ['CREATE TABLE dbo.chats (id int PRIMARY KEY, userId nvarchar(50))'],
     { name: 'chats' },
@@ -2019,7 +2009,7 @@ test('drift sends two queries to a new database, check and drift one and apply f
     ['many', 12],
   ] as const) {
     await using db = await database();
-    await using source = dataSource(db);
+    await using source = new SqlServerDataSource(db.config);
     const declaration = sized(schema, count);
     const fresh = await sent(source, (s) => declaration.drift(s));
     await declaration.apply(source, { rows: 'replace' });
@@ -2039,7 +2029,7 @@ test('drift sends two queries to a new database, check and drift one and apply f
 
 test('apply of one stale table sends as many queries for 12 declared tables as for 2', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const counts = [];
 
   for (const [schema, count] of [
@@ -2064,7 +2054,7 @@ test('apply of one stale table sends as many queries for 12 declared tables as f
 
 test('apply drops a table that the declaration no longer names after it rebuilds a declared table that referred to it, and the rows of the declared table stay', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   await new SqlServerDeclaration(
     [
       'CREATE TABLE dbo.kinds (id int PRIMARY KEY)',
@@ -2090,7 +2080,7 @@ test('apply drops a table that the declaration no longer names after it rebuilds
 
 test('drift lists an object that the name owns and no longer names as a leftover, its drift stays fits, and check passes', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const runs = 'CREATE TABLE dbo.runs (id int PRIMARY KEY, name nvarchar(100))';
   await new SqlServerDeclaration(
     [
@@ -2115,7 +2105,7 @@ test('drift lists an object that the name owns and no longer names as a leftover
 
 test('drift of a ledger that a version before the owner wrote lists no leftover', async () => {
   await using db = await database();
-  await using source = dataSource(db);
+  await using source = new SqlServerDataSource(db.config);
   const runs = 'CREATE TABLE dbo.runs (id int PRIMARY KEY)';
   await new SqlServerDeclaration(
     [runs, 'CREATE TABLE dbo.archive (id int PRIMARY KEY)'],
@@ -2154,7 +2144,7 @@ test(
   { skip: emulation },
   async () => {
     await using db = await database();
-    await using source = dataSource(db);
+    await using source = new SqlServerDataSource(db.config);
     // A key index must be unique (error 7653).
     const declaration = new SqlServerDeclaration(
       [
@@ -2185,7 +2175,7 @@ test(
   { skip: emulation },
   async () => {
     await using db = await database();
-    await using source = dataSource(db);
+    await using source = new SqlServerDataSource(db.config);
     const declaration = new SqlServerDeclaration(
       ['CREATE SCHEMA app', DOCS, CATALOG, FULL_TEXT_INDEX],
       { name: 'test' },
@@ -2250,7 +2240,7 @@ void test.each(
       { skip: emulation },
       async () => {
         await using db = await database();
-        await using source = dataSource(db);
+        await using source = new SqlServerDataSource(db.config);
         await new SqlServerDeclaration(
           ['CREATE SCHEMA app', DOCS, CATALOG, FULL_TEXT_INDEX],
           { name: 'test' },
@@ -2285,7 +2275,7 @@ void test.each(
       { skip: emulation },
       async () => {
         await using db = await database();
-        await using source = dataSource(db);
+        await using source = new SqlServerDataSource(db.config);
         const fullTextIndex = (changeTracking: string) =>
           `CREATE FULLTEXT INDEX ON app.docs (body) KEY INDEX docs_key ON docs_catalog WITH CHANGE_TRACKING ${changeTracking}`;
         await new SqlServerDeclaration(
@@ -2330,7 +2320,7 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
     { skip: emulation },
     async () => {
       await using db = await database();
-      await using source = dataSource(db);
+      await using source = new SqlServerDataSource(db.config);
       await new SqlServerDeclaration(
         ['CREATE SCHEMA app', DOCS, CATALOG, FULL_TEXT_INDEX],
         { name: 'test' },
@@ -2370,7 +2360,7 @@ test(
   { skip: emulation },
   async () => {
     await using db = await database();
-    await using source = dataSource(db);
+    await using source = new SqlServerDataSource(db.config);
     await new SqlServerDeclaration(
       ['CREATE SCHEMA app', DOCS, CATALOG, FULL_TEXT_INDEX],
       { name: 'test' },

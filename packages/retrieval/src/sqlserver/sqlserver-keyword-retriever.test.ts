@@ -6,7 +6,7 @@ import {
   type SqlServerQueryable,
 } from '@zukhruf/sql/sqlserver';
 import { waitFor } from '@zukhruf/testing/async';
-import { SqlServer, type SqlServerDatabase } from '@zukhruf/testing/sqlserver';
+import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import { FieldCollapse, InnerHits, SumScore } from '../index.ts';
 import {
@@ -37,19 +37,6 @@ const server = () =>
 // engine emulates amd64 (#5469), so a test that runs it runs only where the
 // engine runs amd64 natively, as on CI.
 const emulation = await SqlServer.emulation({ environment: process.env });
-
-// The data source a host makes from its own connection. It sets no time
-// limit on a query, so a server under load runs a batch to its end (#7321);
-// each query of the arrange ends on the signal, the bound of the test.
-const dataSource = (database: SqlServerDatabase) =>
-  new SqlServerDataSource({
-    server: database.host,
-    port: database.port,
-    user: database.user,
-    password: database.password,
-    database: database.database,
-    options: { encrypt: false, trustServerCertificate: true },
-  });
 
 // The passages and the keyword index as elt writes them: a full-text index
 // on the text of the passages table, whose key is the binary passage id. The
@@ -163,7 +150,7 @@ test(
     // lower RANK of its words, so `b` holds each word twice to rank above
     // them (64 against 32 on SQL Server 2025 RTM-CU11).
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [
@@ -237,7 +224,7 @@ test(
     // a full-text index needs. `B` sorts after `a` in the collation of the
     // passages.
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await source.query(
       `
     CREATE TABLE docs_passages (id NVARCHAR(450) NOT NULL, source NVARCHAR(400) NOT NULL, seq INT NOT NULL, start INT NOT NULL, [end] INT NOT NULL, text NVARCHAR(MAX) NOT NULL);
@@ -285,7 +272,7 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [
@@ -330,7 +317,7 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [
@@ -377,7 +364,7 @@ test(
     // Arrange: 'reversed' and 'apart' hold every word of the keywords, but
     // not side by side in their order.
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [
@@ -440,7 +427,7 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [
@@ -495,7 +482,7 @@ test(
     // Arrange: the same passages under an index without a stoplist and under
     // one with the system stoplist, in two schemas of one database.
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     const rows = [
       { id: 'the', text: 'the black cat' },
       { id: 'dog', text: 'a dog' },
@@ -552,7 +539,7 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [
@@ -662,7 +649,7 @@ test(
     // which gives an AND no rows, and refuses an empty or blank condition of
     // CONTAINSTABLE and of FREETEXTTABLE (error 7645).
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(source, [{ id: 'a', text: 'rotate the key' }], t.signal);
     const index = new SqlServerKeywordIndex({
       store: new SqlServerPassageStore({
@@ -718,7 +705,7 @@ test(
     // Arrange: the driver binds a text over 4,000 characters as NVARCHAR(MAX),
     // which CONTAINSTABLE and FREETEXTTABLE refuse.
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(source, [{ id: 'a', text: 'rotate the key' }], t.signal);
     const index = new SqlServerKeywordIndex({
       store: new SqlServerPassageStore({
@@ -750,7 +737,7 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       Array.from({ length: 12 }, (_, i) => ({
@@ -804,7 +791,7 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(source, [{ id: 'a', text: 'rotate the key' }], t.signal);
     const retriever = new SqlServerKeywordRetriever({
       matching: new FreeText(
@@ -838,7 +825,7 @@ test(
     // through a view, and the table of the index holds the text. The table
     // name `docs ]parts]` has the closing bracket of a T-SQL identifier.
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await source.query(
       `
     CREATE TABLE [docs ]]parts]]] (id NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL CONSTRAINT pk_docs_parts PRIMARY KEY, source NVARCHAR(400) NOT NULL, seq INT NOT NULL, start INT NOT NULL, [end] INT NOT NULL, text NVARCHAR(MAX) NOT NULL);
@@ -900,7 +887,7 @@ test(
     // Arrange: the same contract in dbo, the default schema of the user, and
     // in a second schema, each with passages and a full-text index of its own.
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(source, [{ id: 'dbo-a', text: 'rotate the key' }], t.signal);
     // CREATE SCHEMA is the only statement of its batch.
     await source.query('CREATE SCHEMA rag', {}, { signal: t.signal });
@@ -966,8 +953,8 @@ test(
     // Arrange: both stores exist before either retriever, and their rows differ.
     await using first = await server().database();
     await using second = await server().database();
-    await using firstSource = dataSource(first);
-    await using secondSource = dataSource(second);
+    await using firstSource = new SqlServerDataSource(first.config);
+    await using secondSource = new SqlServerDataSource(second.config);
     await contract(
       firstSource,
       [{ id: 'first-a', text: 'rotate the key' }],
@@ -1019,7 +1006,7 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [
@@ -1085,7 +1072,7 @@ test(
   async (t) => {
     // Arrange: the session records the signal of each query.
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(source, [{ id: 'a', text: 'rotate the key' }], t.signal);
     const signals: (AbortSignal | undefined)[] = [];
     const host = source;
@@ -1303,7 +1290,7 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [
@@ -1361,7 +1348,7 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [
@@ -1407,7 +1394,7 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [
@@ -1454,7 +1441,7 @@ test(
     // Arrange: the vault passages hold key twice and rank above the consul
     // ones, so a cut to the two best matches before the filter keeps none.
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       Array.from({ length: 8 }, (_, i) => ({
@@ -1508,7 +1495,7 @@ test(
     // ones, and the view of the passages shows only consul, so a cut to the
     // two best matches of the table before the join keeps none.
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       Array.from({ length: 8 }, (_, i) => ({
@@ -1558,7 +1545,7 @@ test(
     // population of a filled table would see the rows in the order of the
     // clustered key, the binary id, whatever order they came in.
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(source, [], t.signal);
     await insert(
       source,
@@ -1715,7 +1702,7 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [{ id: 'k', text: 'rotate the signing key' }],
@@ -1776,7 +1763,7 @@ test(
   async (t) => {
     // Arrange: a1..a4 of source A outrank b1 and c1.
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [
@@ -1836,7 +1823,7 @@ test(
   async (t) => {
     // Arrange: m1 is the best passage; source S has three that are each worse.
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [
@@ -1893,7 +1880,7 @@ test(
     // Arrange: sources S1 and S2 are of product p, S3 of product q. Under a
     // sum S1 outranks S2, whose one passage is the best of all.
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [
@@ -1974,7 +1961,7 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [
@@ -2013,7 +2000,7 @@ test(
     // Arrange: h1 is in groups z and a, z2 in z only, so under a sum z
     // outranks a, and h1, the best passage, heads both.
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [
@@ -2080,7 +2067,7 @@ test(
   async (t) => {
     // Arrange
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [{ id: 'k', source: 'K', text: 'rotate the signing key' }],
@@ -2126,7 +2113,7 @@ test(
   async (t) => {
     // Arrange: a1..a4 of source A outrank b1 and c1.
     await using database = await server().database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await contract(
       source,
       [

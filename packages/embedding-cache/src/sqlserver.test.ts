@@ -9,7 +9,7 @@ import {
   SqlServerDataSource,
   type SqlServerQueryable,
 } from '@zukhruf/sql/sqlserver';
-import { SqlServer, type SqlServerDatabase } from '@zukhruf/testing/sqlserver';
+import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import { embeddingCacheMiddleware } from './index.ts';
 import { SqlServerEmbeddingCacheStore } from './sqlserver.ts';
@@ -34,18 +34,6 @@ function model(
   });
 }
 
-// The data source a host makes from its own connection; apply of the
-// declaration runs in its transaction, and the store sends only queries.
-const dataSource = (database: SqlServerDatabase) =>
-  new SqlServerDataSource({
-    server: database.host,
-    port: database.port,
-    user: database.user,
-    password: database.password,
-    database: database.database,
-    options: { encrypt: false, trustServerCertificate: true },
-  });
-
 // The store over a table that the host applied first.
 async function applied(
   source: SqlServerDataSource,
@@ -62,7 +50,7 @@ test('a hit from the SQL Server store gives exactly the numbers that the model g
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  await using source = dataSource(database);
+  await using source = new SqlServerDataSource(database.config);
   const numbers = [
     0.1,
     1 / 3,
@@ -99,7 +87,7 @@ test('open on a database with no table throws SchemaDriftError that names it as 
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  await using source = dataSource(database);
+  await using source = new SqlServerDataSource(database.config);
   // Act
   const opened = SqlServerEmbeddingCacheStore.open({
     queryable: source,
@@ -122,7 +110,7 @@ test('open on the table that an earlier version made throws SchemaDriftError tha
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  await using source = dataSource(database);
+  await using source = new SqlServerDataSource(database.config);
   // The DDL of the earlier store: the same shape, and no ledger row.
   const k = 'e'.repeat(64);
   await source.query(
@@ -159,7 +147,7 @@ test('the declaration of a table in another schema makes the table and the ledge
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  await using source = dataSource(database);
+  await using source = new SqlServerDataSource(database.config);
   await source.query('CREATE SCHEMA cache', {});
   const store = await applied(source, 'cache.embedding_cache');
   // A key of the middleware is a sha256 in hex, 64 characters.
@@ -219,7 +207,7 @@ test('a new SQL Server store on the same database reads the entries of an earlie
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  await using source = dataSource(database);
+  await using source = new SqlServerDataSource(database.config);
   await embedMany({
     model: wrapEmbeddingModel({
       model: model({ a: [0.1, 0.2] }),
@@ -252,7 +240,7 @@ test('a reserved word such as order works as the table name of the SQL Server st
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  await using source = dataSource(database);
+  await using source = new SqlServerDataSource(database.config);
   const fake = model({ a: [1, 0] });
   const cached = wrapEmbeddingModel({
     model: fake,
@@ -275,7 +263,7 @@ test('the SQL Server store keeps the first vector that it got for a key', async 
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  await using source = dataSource(database);
+  await using source = new SqlServerDataSource(database.config);
   const store = await applied(source, 'dbo.embedding_cache');
   // A key of the middleware is a sha256 in hex, 64 characters.
   const k = 'f'.repeat(64);
@@ -321,7 +309,7 @@ test('a short key round-trips through the SQL Server store and is found by the s
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  await using source = dataSource(database);
+  await using source = new SqlServerDataSource(database.config);
   const store = await applied(source, 'dbo.embedding_cache');
   await store.set(new Map([['k', [1, 0]]]));
 

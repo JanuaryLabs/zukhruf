@@ -1,5 +1,7 @@
 # A connection to a SQL Server that fails after its readiness rejects with the state and the last lines of the output of its container
 
+Amended on 2026-12-10 by [ADR 0052](./0052-a-sql-server-keeps-a-stock-of-databases-made-ahead-and-database-takes-one-by-a-rename.md): a `SqlServer` handle has no `pool()`, so the connects that the package owns after readiness are the connections to master of `start()` and `database()` (the take, the refill and the create). They still reject with the state and the output of the container.
+
 Status: Accepted 2026-12-03 (backlog #7105).
 
 Decision-makers: Ezz decided the behavior: a connect that fails after readiness in `SqlServer.start()` and `database()` carries the state of the container and the last lines of its output, and the caller sees the error of the connection as the `cause` (2026-12-03). The zukhruf session of #7105 part B chose where it lives, from the code.

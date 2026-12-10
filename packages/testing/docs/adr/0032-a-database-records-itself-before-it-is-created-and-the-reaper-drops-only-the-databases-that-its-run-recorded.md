@@ -1,5 +1,7 @@
 # A database records itself before it is created, and the reaper drops only the databases that its run recorded
 
+Amended on 2026-12-10 by [ADR 0052](./0052-a-sql-server-keeps-a-stock-of-databases-made-ahead-and-database-takes-one-by-a-rename.md): `database()` of `SqlServer` takes a database of its stock by a rename, or creates one when the stock is empty. It writes the record before the take, under the database's final name, and the disposal drops the database through mssql. Decisions 1 to 4 hold.
+
 Status: Accepted 2026-11-26 (backlog #5739, #5751).
 
 Decision-makers: the zukhruf session mutex-63, from the top performers, in the paper that Ezz accepted on 2026-11-26 ("Approve, build it"), after he asked for the reaper to "avoid limits and let it be natural"; the zukhruf session mutex-db, from the evidence, for the id of the server in the record and for a paused server.

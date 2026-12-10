@@ -1,5 +1,7 @@
 # A database handle owns its pools, and its disposal ends them before it drops the database
 
+Superseded in part on 2026-12-10 by [ADR 0052](./0052-a-sql-server-keeps-a-stock-of-databases-made-ahead-and-database-takes-one-by-a-rename.md) for SQL Server (decision 9). A `SqlServer` handle gives `config`, the options that `new SqlServerDataSource(config)` of `@zukhruf/sql` and `new sql.ConnectionPool(config)` take as they are, and no `pool()`; `SqlServerPoolOptions` and the handle's owned pools are gone. The test owns each client it builds, and the drop ends a session that it left open (`ROLLBACK IMMEDIATE`). Postgres, MySQL and MariaDB keep their pools.
+
 Status: Accepted 2026-11-19 (Ezz). Built for `Postgres` (backlog #3759, step 1), for `Mysql` and `Mariadb` (step 2, decision 8), and for `SqlServer` (step 3, decision 9). The list of pools and the order of the disposal are one module, `owned-pools.ts` (decision 10).
 
 Amended on 2026-12-10 by [ADR 0051](./0051-a-sql-server-runs-one-image-sql-server-2025-cu11-by-digest-with-full-text-search-as-express.md): the SQL Server 2022 of the tests below is gone. Every `SqlServer` runs SQL Server 2025 CU11 by digest with Full-Text Search, and decision 9 holds for it.

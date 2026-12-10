@@ -1,5 +1,5 @@
-import { hash } from 'node:crypto';
-import { addAbortListener, once } from 'node:events';
+import { hash, randomUUID } from 'node:crypto';
+import { addAbortListener } from 'node:events';
 import { readFile } from 'node:fs/promises';
 
 import sql from 'mssql';
@@ -22,10 +22,10 @@ import {
   type ServiceOptions,
 } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
-import { KIND_LABEL } from './collector.ts';
+import { ENDED, KIND_LABEL } from './collector.ts';
 import { createSharedDatabase } from './database-record.ts';
 import type { Database, DatabaseOptions } from './database.ts';
-import { type OwnedPool, OwnedPools } from './owned-pools.ts';
+import { dataMebibytes, engineShare } from './engine-share.ts';
 import {
   type SqlServerServer,
   connectionString,
@@ -45,6 +45,24 @@ const NATIVE_ARCHITECTURES = new Set(['x86_64', 'amd64']);
 
 /** The application lock in master that each CREATE DATABASE of a server takes first. */
 const CREATE_DATABASE_LOCK = '@zukhruf/testing CREATE DATABASE';
+
+/** The prefix of the name of a database of the stock: made ahead, empty, and taken by a rename (ADR 0052). */
+const STOCK_PREFIX = 'zukhruf_stock_';
+
+/** The prefix of a database of the stock while it is made: it takes the stock's name once AUTO_CLOSE is off. */
+const MAKING_PREFIX = 'zukhruf_making_';
+
+/** The LIKE pattern of the names that start with `prefix`, whose underscores match only themselves. */
+const startingWith = (prefix: string) =>
+  `N'${prefix.replaceAll('_', '\\_')}%' ESCAPE '\\'`;
+
+/**
+ * The errors of a rename that lost the take of a database of the stock to
+ * another session: 911, the database no longer has the name, and 1205, the
+ * rename was the victim of a deadlock with the rename that won. 30 sessions
+ * that took from one stock of 20 at once met only these two (ADR 0052).
+ */
+const LOST_TAKE = new Set([911, 1205]);
 
 const FULL_TEXT_SEARCH_DOCKERFILE = new URL(
   'sqlserver-full-text-search.Dockerfile',
@@ -90,8 +108,20 @@ async function serverImage(
 /** The server's tmpfs mount, the data directory with its databases and their logs. */
 const DATA_DIRECTORY = '/var/opt/mssql';
 
-/** The size of the data directory: a database the fixture creates takes about 17 MB of it (#6893). */
-const DISK_BYTES = 2 * 1024 ** 3;
+/** The size of a new database, in MiB: 8 MB of data and 8 MB of log, copied from model (ADR 0052). */
+const DATABASE_MIB = 16;
+
+/** The smallest data directory, in MiB: the fixed 2 GiB that it had, which held 120 databases at once (ADR 0052). */
+const MIN_DISK_MIB = 2048;
+
+/**
+ * The databases that the stock of a server holds: a quarter of the
+ * databases that its data directory holds. The other three quarters hold the
+ * databases that tests took, each with the stock database that replaced it,
+ * and the system databases with tempdb, which holds the row versions of
+ * READ_COMMITTED_SNAPSHOT (ADR 0052).
+ */
+const stockSize = (disk: number): number => Math.floor(disk / DATABASE_MIB / 4);
 
 /** The memory of an idle server, in MiB: it used 700 MB of a 2048 MB limit and 949 MB of a 4096 MB limit (#6893). */
 const BASE_MIB = 1024;
@@ -130,32 +160,30 @@ function memoryLimitMb(cpus: number): number {
 }
 
 /**
- * The options of a pool of a handle: the handle names the database and the
- * user. The options name the rest, also the server and the port, so a test
- * can route a pool through a proxy.
+ * The connection options of a database, which `new SqlServerDataSource(config)`
+ * of `@zukhruf/sql` and `new sql.ConnectionPool(config)` of mssql take as they
+ * are. The server runs no TLS of its own, so the options turn encryption off.
  */
-export type SqlServerPoolOptions = Omit<
-  sql.config,
-  | 'server'
-  | 'database'
-  | 'user'
-  | 'password'
-  | 'domain'
-  | 'authentication'
-  | 'options'
-> & {
-  server?: string;
-  options?: Omit<sql.IOptions, 'database'>;
-};
+export interface SqlServerConfig {
+  readonly server: string;
+  readonly port: number;
+  readonly user: string;
+  readonly password: string;
+  readonly database: string;
+  readonly options: {
+    readonly encrypt: false;
+    readonly trustServerCertificate: true;
+  };
+}
 
-/** A handle of a SQL Server database that owns the pools it gives. */
+/** A handle of a SQL Server database. */
 export interface SqlServerDatabase extends Database {
   /**
-   * A connected pool of this database; the disposal of the handle closes it
-   * before the drop. It resolves once the pool is connected: mssql makes the
-   * tarn pool, whose events the disposal reads, only in `connect()`.
+   * The connection options of this database. The test owns each client it
+   * builds from them, and closes it before the handle's disposal drops the
+   * database (ADR 0052).
    */
-  pool(options?: SqlServerPoolOptions): Promise<sql.ConnectionPool>;
+  readonly config: SqlServerConfig;
 }
 
 /**
@@ -199,77 +227,49 @@ async function failedConnection(
   );
 }
 
-/** A tedious connection of a pool, as tarn gives it. */
-type PoolConnection = Parameters<sql.ConnectionPool['pool']['release']>[0];
+/** Whether `container` is gone or stopped, so it took its databases with it. */
+async function ended(container: Container): Promise<boolean> {
+  try {
+    const { State } = await container.inspect();
+    return State?.Status !== undefined && ENDED.has(State.Status);
+  } catch (error) {
+    if (error instanceof ContainerNotFoundError) return true;
+    throw error;
+  }
+}
 
 /**
- * Closes the pool fully, and resolves with the number of connections that it
- * closed while they were checked out. `close()` resolves once each idle
- * connection's socket has closed (tedious `end`), but it waits for a
- * checked-out connection with no limit; so each of those is closed first and
- * given back to tarn. tarn counts a connection as used while mssql validates
- * it, and reports it (`acquireSuccess`) only after that, so a connection that
- * tarn gives out during the disposal is closed when tarn reports it.
- * `close()` can run again after the test closed the pool: it joins a close
- * that is running, and resolves at once after one.
+ * The first error of a failed batch. SQL Server reports the cause first and
+ * later errors after it (1807, then 1802 "CREATE DATABASE failed", then 5069
+ * of the ALTER on a database that does not exist), and mssql rejects with the
+ * last error and keeps the earlier ones in `precedingErrors`.
  */
-function owned(config: sql.config): OwnedPool<Promise<sql.ConnectionPool>> {
-  const pool = new sql.ConnectionPool(config);
-  const ending = new AbortController();
-  const checkedOut = new Set<PoolConnection>();
-  const forced: Promise<void>[] = [];
-  const forceClose = (
-    tarn: sql.ConnectionPool['pool'],
-    connection: PoolConnection,
-  ) =>
-    forced.push(
-      (async () => {
-        // tedious emits `end` once, when it closes the connection.
-        if (!connection.closed) {
-          const ended = once(connection, 'end');
-          connection.close();
-          await ended;
-        }
-        tarn.release(connection);
-      })(),
-    );
-  const connected = pool.connect().then(() => {
-    const tarn = pool.pool;
-    tarn.on('acquireSuccess', (_id, connection) => {
-      if (ending.signal.aborted) forceClose(tarn, connection);
-      else checkedOut.add(connection);
-    });
-    tarn.on('release', (connection) => checkedOut.delete(connection));
-    return tarn;
-  });
-  return {
-    pool: connected.then(() => pool),
-    async end() {
-      const tarn = await connected.catch(() => undefined);
-      // A pool that did not connect has no connection to close.
-      if (tarn === undefined) return 0;
-      ending.abort();
-      for (const connection of [...checkedOut]) forceClose(tarn, connection);
-      await pool.close();
-      await Promise.all(forced);
-      return forced.length;
-    },
-  };
+function firstError(error: unknown): unknown {
+  const [cause] =
+    Error.isError(error) &&
+    'precedingErrors' in error &&
+    Array.isArray(error.precedingErrors)
+      ? error.precedingErrors
+      : [];
+  return Error.isError(cause) ? cause : error;
 }
 
 /**
  * SQL Server test configuration: one image on every engine, SQL Server 2025
  * CU11 by digest with Full-Text Search, run as Express (ADR 0051). It is
  * emulated on arm64: Microsoft builds it only for amd64. It holds the
- * `sqlcmd` that an exec needs.
+ * `sqlcmd` that the reaper's exec needs.
  */
 export class SqlServer {
   readonly #docker: DockerTestbed;
   readonly #options;
-  /** The memory limit of this instance's servers, from the engine's CPUs once. */
-  readonly #memoryLimitMb = pMemoize(async () => {
+  /** The resources of this instance's servers, from the engine once: the memory limit from its CPUs, the data directory from its memory. */
+  readonly #resources = pMemoize(async () => {
     const { NCPU = 0 } = await (await this.#docker.client()).info();
-    return memoryLimitMb(NCPU);
+    return {
+      memoryLimitMb: memoryLimitMb(NCPU),
+      diskMib: dataMebibytes(await engineShare(this.#docker), MIN_DISK_MIB),
+    };
   });
 
   constructor({
@@ -299,22 +299,39 @@ export class SqlServer {
     return `the engine runs ${Architecture} and emulates the ${PLATFORM} of SQL Server, which Microsoft does not support`;
   }
 
-  /** Create an isolated database on the persistent shared server. The signal ends each wait of the call. */
+  /**
+   * Takes an isolated database of the persistent shared server from its stock,
+   * or creates one when the stock is empty, and then refills the stock in the
+   * background (ADR 0052). The signal ends each wait of the call.
+   */
   async database(cancel: CancelOptions = {}): Promise<SqlServerDatabase> {
     const image = await serverImage(this.#docker, cancel);
     const container = await this.#docker.reuse(
       ...(await this.#request(image, cancel)),
     );
-    const database = await createSharedDatabase(
-      this.#docker,
-      runId,
-      sqlserver,
-      container.container,
-      this.#options.password,
-      (name) => this.#createDatabase(container, name, cancel),
-      cancel,
-    );
-    return this.#handle(container, image, database.name, () => database.drop());
+    const { diskMib } = await this.#resources();
+    const master = await this.#master(container, cancel);
+    let database;
+    try {
+      database = await createSharedDatabase(
+        this.#docker,
+        runId,
+        sqlserver,
+        container.container,
+        (name) => this.#drop(container, name),
+        (name) => this.#take(master, name, cancel.signal),
+        cancel,
+      );
+    } catch (error) {
+      await master.close();
+      throw error;
+    }
+    const restocking = this.#restock(master, stockSize(diskMib));
+    const { name } = database;
+    return this.#handle(container, image, name, async () => {
+      await restocking.stop();
+      await database.drop();
+    });
   }
 
   /** Start a dedicated server; the returned handle owns its container. The signal ends each wait of the call. */
@@ -325,7 +342,12 @@ export class SqlServer {
       ...(await this.#request(image, cancel)),
     );
     try {
-      await this.#createDatabase(container, database, cancel);
+      const master = await this.#master(container, cancel);
+      try {
+        await this.#create(master, database, cancel.signal);
+      } finally {
+        await master.close();
+      }
       return this.#handle(container, image, database, () =>
         container.cleanup(),
       );
@@ -341,6 +363,45 @@ export class SqlServer {
 
   #connectionString(container: ServiceContainer, database: string): string {
     return connectionString(this.#server(container), database);
+  }
+
+  #config({ host, port }: ServiceContainer, database: string): SqlServerConfig {
+    return {
+      server: host,
+      port,
+      user: 'sa',
+      password: this.#options.password,
+      database,
+      options: { encrypt: false, trustServerCertificate: true },
+    };
+  }
+
+  /**
+   * A connected pool of master with no request time limit: a CREATE DATABASE
+   * waits for the lock of the creates as long as it takes. A connect that
+   * fails rejects with the state and the output of the container (ADR 0046).
+   * mssql emits `error` where it also rejects the call that failed with the
+   * same error (mssql/lib/base/connection-pool.js:418-421,
+   * lib/tedious/connection-pool.js:108-114); with no listener the process
+   * ends, also for the refill that no call awaits.
+   */
+  async #master(
+    container: ServiceContainer,
+    cancel: CancelOptions,
+  ): Promise<sql.ConnectionPool> {
+    const { signal } = cancel;
+    signal?.throwIfAborted();
+    const pool = new sql.ConnectionPool({
+      ...this.#config(container, 'master'),
+      requestTimeout: 0,
+    });
+    pool.on('error', () => {});
+    try {
+      return await pool.connect();
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw await failedConnection(container.container, error, cancel);
+    }
   }
 
   /**
@@ -366,7 +427,12 @@ export class SqlServer {
     });
   }
 
-  /** One login to master and the statements of `#ping`. */
+  /**
+   * One login to master and the statements of `#ping`. A new database takes
+   * READ_COMMITTED_SNAPSHOT and ALLOW_SNAPSHOT_ISOLATION from model, so the
+   * first readiness of a server turns both on in model, before any process
+   * creates a database in it (ADR 0052).
+   */
   async #query(
     container: ServiceContainer,
     image: string,
@@ -388,9 +454,51 @@ export class SqlServer {
         throw new Error(
           `The server of the image ${image} has no Full-Text Search: FULLTEXTSERVICEPROPERTY('IsFullTextInstalled') is ${String(recordset[0]?.installed)}`,
         );
+      await pool.request()
+        .query(`IF EXISTS (SELECT 1 FROM sys.databases WHERE name = N'model' AND (is_read_committed_snapshot_on = 0 OR snapshot_isolation_state = 0))
+BEGIN
+  ALTER DATABASE model SET READ_COMMITTED_SNAPSHOT ON;
+  ALTER DATABASE model SET ALLOW_SNAPSHOT_ISOLATION ON;
+END`);
     } finally {
       await pool.close();
     }
+  }
+
+  /**
+   * Gives a database of the stock the name `database`: it renames the oldest
+   * database of the stock, and tries the next one when another session took
+   * it first. A rename needs no lock but the database's own and runs in about
+   * 2 ms, also while a CREATE holds model. With the stock empty, it creates
+   * the database (ADR 0052).
+   */
+  async #take(
+    master: sql.ConnectionPool,
+    database: string,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    signal?.throwIfAborted();
+    const { recordset } = await master.request().query<{
+      name: string;
+    }>(`SELECT name FROM sys.databases WHERE name LIKE ${startingWith(STOCK_PREFIX)} ORDER BY create_date, name`);
+    for (const { name } of recordset) {
+      signal?.throwIfAborted();
+      try {
+        await master
+          .request()
+          .query(`ALTER DATABASE [${name}] MODIFY NAME = [${database}]`);
+        return;
+      } catch (error) {
+        if (
+          error instanceof sql.RequestError &&
+          error.number !== undefined &&
+          LOST_TAKE.has(error.number)
+        )
+          continue;
+        throw error;
+      }
+    }
+    await this.#create(master, database, signal);
   }
 
   /**
@@ -399,41 +507,26 @@ export class SqlServer {
    * with error 1807. So the creates of a server wait for each other on an
    * application lock in master, which has no time limit, and one at a time
    * waits for model (ADR 0044). A CREATE that fails leaves the release to
-   * the end of the session. SQL Server reports the cause first and later
-   * errors after it (1807, then 1802 "CREATE DATABASE failed", then 5069 of
-   * the ALTER on a database that does not exist), and mssql rejects with the
-   * last error and keeps the earlier ones in `precedingErrors`, so the call
-   * rejects with the first error of the batch. An abort cancels the batch, also its wait for
-   * the lock, and the call rejects with its reason. A connect that fails
-   * rejects with the state and the output of the container (ADR 0046).
-   * Express creates each database with AUTO_CLOSE on, whatever model says:
-   * the database then shuts down when its last connection closes, and the
-   * next login waits for its start and recovery, seconds on a loaded runner
-   * (#7143). So the create turns AUTO_CLOSE off.
+   * the end of the session, and the call rejects with the first error of the
+   * batch. An abort cancels the batch, also its wait for the lock, and the
+   * call rejects with its reason. Express creates each database with
+   * AUTO_CLOSE on, whatever model says: the database then shuts down when its
+   * last connection closes, and the next login waits for its start and
+   * recovery, seconds on a loaded runner (#7143). So the create turns
+   * AUTO_CLOSE off.
    */
-  async #createDatabase(
-    container: ServiceContainer,
+  async #create(
+    master: sql.ConnectionPool,
     database: string,
-    cancel: CancelOptions,
+    signal: AbortSignal | undefined,
   ): Promise<void> {
-    const { signal } = cancel;
     signal?.throwIfAborted();
-    const pool = new sql.ConnectionPool(
-      `${this.#connectionString(container, 'master')}Request Timeout=0;`,
-    );
+    const request = master.request();
+    using _cancelling =
+      signal === undefined
+        ? undefined
+        : addAbortListener(signal, () => request.cancel());
     try {
-      await pool.connect();
-    } catch (error) {
-      signal?.throwIfAborted();
-      throw await failedConnection(container.container, error, cancel);
-    }
-    try {
-      signal?.throwIfAborted();
-      const request = pool.request();
-      using _cancelling =
-        signal === undefined
-          ? undefined
-          : addAbortListener(signal, () => request.cancel());
       await request.query(
         `DECLARE @locked int;
 EXEC @locked = sys.sp_getapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = -1;
@@ -444,13 +537,115 @@ EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 
       );
     } catch (error) {
       signal?.throwIfAborted();
-      const [cause] =
-        Error.isError(error) &&
-        'precedingErrors' in error &&
-        Array.isArray(error.precedingErrors)
-          ? error.precedingErrors
-          : [];
-      throw Error.isError(cause) ? cause : error;
+      throw firstError(error);
+    }
+  }
+
+  /**
+   * Refills the stock of the server of `master` in the background, then
+   * closes `master`. The test does not wait for it: a refill that fails ends
+   * with a process warning, and the next take refills the stock, or creates
+   * its database when the stock is empty (ADR 0052). `stop()` ends the refill
+   * after the database it makes now and closes `master`, so the disposal of
+   * the handle leaves no connection that keeps the process alive.
+   */
+  #restock(
+    master: sql.ConnectionPool,
+    size: number,
+  ): { stop(): Promise<void> } {
+    const stopping = new AbortController();
+    const refilling = this.#refill(master, size, stopping.signal).catch(
+      (error: unknown) => {
+        process.emitWarning(
+          'A refill of the stock of SQL Server test databases failed, so the next take refills it.',
+          {
+            type: 'ZukhrufTestingWarning',
+            code: 'ZUKHRUF_TESTING_SQLSERVER_STOCK_REFILL',
+            detail: String(error),
+          },
+        );
+      },
+    );
+    return {
+      async stop() {
+        stopping.abort();
+        await refilling;
+      },
+    };
+  }
+
+  /** Makes databases of the stock one at a time until it holds `size` or `signal` aborts, then closes `master`. */
+  async #refill(
+    master: sql.ConnectionPool,
+    size: number,
+    signal: AbortSignal,
+  ): Promise<void> {
+    try {
+      let made = true;
+      while (made && !signal.aborted)
+        made = await this.#makeStock(master, size);
+    } finally {
+      await master.close();
+    }
+  }
+
+  /**
+   * Makes one database of the stock under the lock of the creates, when the
+   * stock holds fewer than `size`, and answers whether it made one. The
+   * database takes the stock's name only once AUTO_CLOSE is off, so a take
+   * never gets a database that shuts down. A process that ended during a make
+   * left a database of the making prefix; no make runs beside the one that
+   * holds the lock, so the make drops it first.
+   */
+  async #makeStock(master: sql.ConnectionPool, size: number): Promise<boolean> {
+    const id = randomUUID().replaceAll('-', '');
+    const making = `${MAKING_PREFIX}${id}`;
+    const { recordset } = await master.request().query<{ made: boolean }>(
+      `DECLARE @locked int;
+EXEC @locked = sys.sp_getapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = -1;
+IF @locked < 0 THROW 50000, 'sp_getapplock did not grant the lock of CREATE DATABASE', 1;
+DECLARE @leftover sysname, @drop nvarchar(300);
+WHILE 1 = 1
+BEGIN
+  SET @leftover = NULL;
+  SELECT TOP (1) @leftover = name FROM sys.databases WHERE name LIKE ${startingWith(MAKING_PREFIX)};
+  IF @leftover IS NULL BREAK;
+  SET @drop = N'DROP DATABASE ' + QUOTENAME(@leftover);
+  EXEC (@drop);
+END;
+DECLARE @made bit = 0;
+IF (SELECT COUNT(*) FROM sys.databases WHERE name LIKE ${startingWith(STOCK_PREFIX)}) < ${size}
+BEGIN
+  CREATE DATABASE [${making}];
+  ALTER DATABASE [${making}] SET AUTO_CLOSE OFF;
+  ALTER DATABASE [${making}] MODIFY NAME = [${STOCK_PREFIX}${id}];
+  SET @made = 1;
+END;
+EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 'Session';
+SELECT @made AS made;`,
+    );
+    return recordset[0]?.made === true;
+  }
+
+  /**
+   * Drops the database `name` through mssql: it ends the sessions in it, then
+   * drops it. A server that is gone or stopped took its databases with it, so
+   * that drop resolves; a paused server still holds them, so that drop
+   * rejects (ADR 0032). Only the reaper of a dead process drops with `sqlcmd`
+   * in the server (ADR 0020 item 8).
+   */
+  async #drop(container: ServiceContainer, name: string): Promise<void> {
+    const pool = new sql.ConnectionPool({
+      ...this.#config(container, 'master'),
+      requestTimeout: 0,
+    });
+    pool.on('error', () => {});
+    try {
+      await pool.connect();
+      await pool.request().query(sqlserver.drop(name));
+    } catch (error) {
+      if (await ended(container.container)) return;
+      throw error;
     } finally {
       await pool.close();
     }
@@ -462,7 +657,10 @@ EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 
     cancel: CancelOptions,
   ): Promise<[EngineApi.ContainerCreateRequest, ServiceOptions]> {
     const { password, labels } = this.#options;
-    const limitMb = await untilAborted(this.#memoryLimitMb(), cancel.signal);
+    const { memoryLimitMb, diskMib } = await untilAborted(
+      this.#resources(),
+      cancel.signal,
+    );
     return [
       {
         Image: image,
@@ -470,15 +668,18 @@ EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 
         Env: [
           'ACCEPT_EULA=Y',
           `MSSQL_SA_PASSWORD=${password}`,
-          `MSSQL_MEMORY_LIMIT_MB=${limitMb}`,
+          `MSSQL_MEMORY_LIMIT_MB=${memoryLimitMb}`,
           'MSSQL_PID=Express',
         ],
         HostConfig: {
-          Tmpfs: { [DATA_DIRECTORY]: `rw,size=${DISK_BYTES},mode=1777` },
+          Tmpfs: { [DATA_DIRECTORY]: `rw,size=${diskMib}m,mode=1777` },
         },
       },
       {
         internalPort: 1433,
+        // SQL Server 2025 sometimes crashes at its own start on a native
+        // amd64 runner and a new container starts (#6213, ADR 0053).
+        startupAttempts: 3,
         ...cancel,
         // SQL Server prints `SQL Server is now ready for client connections`
         // first, and `Recovery is complete` when its databases are up.
@@ -499,46 +700,19 @@ EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 
     database: string,
     release: () => Promise<void>,
   ): SqlServerDatabase {
-    const { password } = this.#options;
-    const { host, port } = container;
-    const user = 'sa';
-    const pools = new OwnedPools<Promise<sql.ConnectionPool>>('connection');
-    const cleanup = () => pools.dispose(release);
+    const config = this.#config(container, database);
     return {
       connectionString: this.#connectionString(container, database),
+      config,
       image,
-      user,
-      password,
+      user: config.user,
+      password: config.password,
       database,
       containerId: container.container.id,
-      host,
-      port,
-      // async: once the disposal started, the promise rejects.
-      pool: async (options) => {
-        const connected = pools.add(() =>
-          owned({
-            server: host,
-            port,
-            ...options,
-            options: {
-              encrypt: false,
-              trustServerCertificate: true,
-              ...options?.options,
-              database,
-            },
-            database,
-            user,
-            password,
-          }),
-        );
-        try {
-          return await connected;
-        } catch (error) {
-          throw await failedConnection(container.container, error, {});
-        }
-      },
-      cleanup,
-      [Symbol.asyncDispose]: cleanup,
+      host: config.server,
+      port: config.port,
+      cleanup: release,
+      [Symbol.asyncDispose]: release,
     };
   }
 }

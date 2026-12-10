@@ -1,5 +1,7 @@
 # A reaper container removes a run's engine objects when the attach that holds it closes, and recovery keeps the local records
 
+Superseded in part on 2026-12-10 by [ADR 0052](./0052-a-sql-server-keeps-a-stock-of-databases-made-ahead-and-database-takes-one-by-a-rename.md) for the disposal of a SQL Server database. The disposal drops it through mssql, live, and no longer runs `sqlcmd` in the server, which crashed with 139 and 134 (#6803, #7475). Item 8 keeps `sqlcmd` for the reaper of a dead process only.
+
 Superseded in part on 2026-12-10 by [ADR 0051](./0051-a-sql-server-runs-one-image-sql-server-2025-cu11-by-digest-with-full-text-search-as-express.md) for item 8's "`SqlServer` runs the full image on every engine" and its export `SQL_SERVER_FULL_IMAGE` (2022): every `SqlServer` runs SQL Server 2025 CU11 by digest with Full-Text Search. That image holds `/opt/mssql-tools18/bin/sqlcmd` too, so the drop by exec of item 8 holds.
 
 Superseded in part on 2026-12-04 (#7229) for the consequence "Each engine runs one more small container while a run uses it". A test process that no global setup started is a run of its own, so with no global setup each such process that creates on an engine runs one reaper there; with the setup, one reaper serves the run as before ([ADR 0048](./0048-a-test-process-that-no-global-setup-started-is-a-run-of-its-own-and-holds-its-own-reaper.md)).

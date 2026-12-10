@@ -1,30 +1,43 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import sql from 'mssql';
 
-import { Latency, Proxy } from '@zukhruf/chaos';
-import { Server, TcpEndpoint } from '@zukhruf/net';
+import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 
 import { waitFor } from '../async/wait-for.ts';
 import { DockerTestbed } from '../docker/index.ts';
+import { childEnvironment } from '../testing/child-process.ts';
 import { VERIFICATION, removeScope } from '../testing/verification-scope.ts';
 import { SqlServer, type SqlServerDatabase } from './sqlserver.ts';
 
 const sqlServer = new SqlServer({ environment: process.env });
 const docker = new DockerTestbed({ environment: process.env });
 
-/** A tedious connection of a pool, as tarn gives it. */
-type PoolConnection = Parameters<sql.ConnectionPool['pool']['release']>[0];
+/** A connected pool of `config`, which `await using` closes. */
+async function connect(
+  config: sql.config,
+): Promise<sql.ConnectionPool & AsyncDisposable> {
+  const pool = await new sql.ConnectionPool(config).connect();
+  return Object.assign(pool, {
+    [Symbol.asyncDispose]: () => pool.close(),
+  });
+}
+
+/** A connected pool of master on the server of `database`. */
+const master = (database: SqlServerDatabase) =>
+  connect({ ...database.config, database: 'master' });
 
 /** Whether the server of `observer` has a database named `name`. */
 async function exists(
   observer: SqlServerDatabase,
   name: string,
 ): Promise<boolean> {
-  const pool = await observer.pool();
+  await using pool = await master(observer);
   const { recordset } = await pool
     .request()
     .input('name', name)
@@ -32,37 +45,67 @@ async function exists(
   return recordset[0]?.id !== null;
 }
 
-/** Records each connection that `pool` makes from now on, and each error of the pool and of its connections. */
-function watch(pool: sql.ConnectionPool) {
-  const errors: Error[] = [];
-  const connections: PoolConnection[] = [];
-  pool.on('error', (error: Error) => errors.push(error));
-  pool.pool.on('createSuccess', (_id, connection) => {
-    connections.push(connection);
-    connection.on('error', (error) => errors.push(error));
-  });
-  return { errors, connections };
+/** The databases of the stock on the server of `observer` (ADR 0052). */
+const STOCK = "name LIKE N'zukhruf\\_stock\\_%' ESCAPE '\\'";
+
+/** The number of databases in the stock of the server of `observer`. */
+async function stocked(observer: SqlServerDatabase): Promise<number> {
+  await using pool = await master(observer);
+  const { recordset } = await pool
+    .request()
+    .query<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM sys.databases WHERE ${STOCK}`,
+    );
+  return recordset[0]?.count ?? 0;
 }
 
-/** Runs `count` statements at once, so the pool makes `count` connections. */
-const busy = (pool: sql.ConnectionPool, count: number) =>
-  Promise.all(
-    Array.from({ length: count }, () =>
-      pool.request().query("WAITFOR DELAY '00:00:00.200'"),
-    ),
-  );
+/** Drops every database of the stock of the server of `observer`. */
+async function emptyStock(observer: SqlServerDatabase): Promise<void> {
+  await using pool = await master(observer);
+  await pool.request().batch(`DECLARE @name sysname, @drop nvarchar(300);
+WHILE 1 = 1
+BEGIN
+  SET @name = NULL;
+  SELECT TOP (1) @name = name FROM sys.databases WHERE ${STOCK};
+  IF @name IS NULL BREAK;
+  SET @drop = N'DROP DATABASE ' + QUOTENAME(@name);
+  EXEC (@drop);
+END`);
+}
 
-test("a shared server keeps the default workers of the engine's CPUs, with 1024 MB and 4 MiB for each worker as its memory limit, a 2 GiB disk, and no memory limit on its container", async () => {
+/** The data directory of a shared server on this engine, in MiB: an eighth of its memory, at least 2 GiB. */
+async function diskMib(): Promise<number> {
+  const { MemTotal = 0 } = await (await docker.client()).info();
+  return Math.max(2048, Math.floor(MemTotal / 8 / 2 ** 20));
+}
+
+/** A session in model, which holds model until the pool closes: a CREATE DATABASE then waits for it. */
+async function holdModel(
+  database: SqlServerDatabase,
+): Promise<sql.ConnectionPool & AsyncDisposable> {
+  const pool = await connect({
+    ...database.config,
+    database: 'model',
+    // The pool would close its idle session after 30 s, and so free model before the hold ends.
+    pool: { min: 1 },
+  });
+  // A connected pool keeps its session only once a request has run on it.
+  await pool.request().query('SELECT 1');
+  return pool;
+}
+
+test("a shared server keeps the default workers of the engine's CPUs, with 1024 MB and 4 MiB for each worker as its memory limit, an eighth of the engine's memory as its disk, at least 2 GiB, and no memory limit on its container", async () => {
   // Arrange: Microsoft's default for 64 bits, which a limit of 2048 MB or less halves.
   const { NCPU = 0 } = await (await docker.client()).info();
   const workers = NCPU <= 4 ? 512 : 512 + (NCPU - 4) * (NCPU <= 64 ? 16 : 32);
   const limitMb = 1024 + workers * 4;
+  const disk = await diskMib();
 
   // Act
   await using database = await sqlServer.database();
 
   // Assert
-  const pool = await database.pool();
+  await using pool = await connect(database.config);
   const { recordset } = await pool
     .request()
     .query<{ workers: number; memory: number }>(
@@ -84,7 +127,7 @@ test("a shared server keeps the default workers of the engine's CPUs, with 1024 
     {
       workers,
       memory: limitMb,
-      diskKib: 2 * 1024 ** 2,
+      diskKib: disk * 1024,
       container: 0,
     },
   );
@@ -95,7 +138,7 @@ test('a SQL Server database stays open with no connection: its create turns off 
   await using database = await sqlServer.database();
 
   // Assert
-  const pool = await database.pool();
+  await using pool = await connect(database.config);
   const { recordset } = await pool
     .request()
     .query<{ autoClose: boolean }>(
@@ -104,309 +147,275 @@ test('a SQL Server database stays open with no connection: its create turns off 
   assert.deepEqual(recordset, [{ autoClose: false }]);
 });
 
-test('the disposal of a SQL Server database closes every connection of its pools before the drop, so no connection gets the error of the drop', async () => {
-  // Arrange: four idle connections of a pool that reaches the server through a proxy that forwards their goodbye 1 s late.
-  await using observer = await sqlServer.database();
-  await using proxy = new Proxy(observer, { clock: globalThis });
-  let accepted = 0;
-  await using hop = await new Server(
-    (socket) => {
-      accepted += 1;
-      proxy.forward(socket);
-    },
-    { allowHalfOpen: true },
-  ).serve(new TcpEndpoint());
-  let name: string;
-  let watched: ReturnType<typeof watch>;
-  {
-    await using database = await sqlServer.database();
-    name = database.database;
-    const pool = await database.pool({
-      server: hop.address.address,
-      port: hop.address.port,
-      pool: { max: 4 },
-    });
-    watched = watch(pool);
-    await busy(pool, 4);
-    assert.equal(
-      accepted,
-      5,
-      'The pool must reach the server through the proxy: the probe of connect() and four connections',
-    );
-    proxy.add(new Latency({ stream: 'upstream', latency: 1_000 }));
-
-    // Act: the end of the scope disposes the database.
-  }
-
-  // Assert
-  assert.deepEqual(
-    watched.errors.map((error) => error.message),
-    [],
-    'A connection of the pool got an error while the database was dropped',
-  );
-  assert.deepEqual(
-    watched.connections.map((connection) => connection.closed),
-    [true, true, true, true],
-  );
-  assert.equal(await exists(observer, name), false);
-});
-
-test('the disposal of a SQL Server database closes the connections that are still checked out, drops the database, and then rejects with their count', async (t) => {
-  // Arrange: one leaked connection holds a transaction, and one waits in a statement that does not end.
-  await using observer = await sqlServer.database();
-  const database = await sqlServer.database();
-  const pool = await database.pool({ requestTimeout: 0 });
-  await pool.transaction().begin();
-  const waiting = pool
-    .request()
-    .query("WAITFOR DELAY '00:10:00'")
-    .catch((error: unknown) => error);
-  await waitFor(() => assert.equal(pool.borrowed, 2), { signal: t.signal });
-
+test('a SQL Server database has READ_COMMITTED_SNAPSHOT and ALLOW_SNAPSHOT_ISOLATION on, as Azure SQL Database has', async () => {
   // Act
-  const disposal = database.cleanup();
+  await using database = await sqlServer.database();
 
   // Assert
-  await assert.rejects(disposal, {
-    message:
-      'The disposal destroyed 2 connections of a pool of this database that were still checked out.',
-  });
-  assert.ok(Error.isError(await waiting));
-  assert.equal(await exists(observer, database.database), false);
+  await using pool = await connect(database.config);
+  const { recordset } = await pool.request().query<{
+    readCommittedSnapshot: boolean;
+    snapshotIsolation: number;
+  }>('SELECT is_read_committed_snapshot_on AS readCommittedSnapshot, snapshot_isolation_state AS snapshotIsolation FROM sys.databases WHERE name = DB_NAME()');
+  assert.deepEqual(recordset, [
+    { readCommittedSnapshot: true, snapshotIsolation: 1 },
+  ]);
 });
 
-test('the disposal of a SQL Server database does not fail when the test closed a pool itself', async () => {
-  // Arrange
+test('the disposal of a SQL Server database ends the sessions in it and drops it: no database and no session of it stays', async () => {
+  // Arrange: a session in the database that the test leaves open.
   await using observer = await sqlServer.database();
-  let name: string;
-  {
-    await using database = await sqlServer.database();
-    name = database.database;
-    const pool = await database.pool();
-    await pool.request().query('SELECT 1');
-    await pool.close();
-
-    // Act: the end of the scope disposes the database.
-  }
-
-  // Assert: the disposal resolved.
-  assert.equal(await exists(observer, name), false);
-});
-
-test('a SQL Server database whose disposal started gives no pool', async () => {
-  // Arrange
   const database = await sqlServer.database();
-  await database[Symbol.asyncDispose]();
+  const left = new sql.ConnectionPool({ ...database.config, pool: { min: 1 } });
+  // The drop ends the session, and mssql emits that as an error of the pool.
+  left.on('error', () => {});
+  await left.connect();
+  try {
+    const { recordset } = await left.request().query<{
+      session: number;
+      login: Date;
+    }>('SELECT session_id AS session, login_time AS login FROM sys.dm_exec_sessions WHERE session_id = @@SPID');
+    const [session] = recordset;
+    assert.ok(session);
 
-  // Act & Assert
-  await assert.rejects(database.pool(), {
-    message: 'The disposal of this database has started.',
-  });
-});
+    // Act
+    await database.cleanup();
 
-test('a dedicated SQL Server closes the pools of its handle before it removes its container', async () => {
-  // Arrange
-  let watched: ReturnType<typeof watch>;
-  {
-    await using server = await new SqlServer({
-      environment: process.env,
-    }).start();
-    const pool = await server.pool({ pool: { max: 3 } });
-    watched = watch(pool);
-    await busy(pool, 3);
-
-    // Act: the end of the scope disposes the server.
-  }
-
-  // Assert
-  assert.deepEqual(
-    watched.errors.map((error) => error.message),
-    [],
-    'A connection of the pool lost its server while the container was removed',
-  );
-  assert.deepEqual(
-    watched.connections.map((connection) => connection.closed),
-    [true, true, true],
-  );
-});
-
-test(
-  "while a session holds model past mssql's 15 s request timeout, a burst of databases on one shared server waits with one CREATE DATABASE in the queue of model's lock, and each database is created once model is free",
-  { todo: '#7297' },
-  async (t) => {
-    // Arrange: a shared server of this test's own scope, and a session in model. SQL Server copies model into each new database under an exclusive lock on model, and a CREATE DATABASE that waits about 20.6 s for that lock fails with error 1807 (#7297).
-    const scope = randomUUID();
-    const scoped = new SqlServer({
-      environment: process.env,
-      labels: { [VERIFICATION]: scope },
-    });
-    // Each step names itself in the test's output and in its failure, since a wait of one step can last until the test's limit.
-    const step = async <T>(name: string, run: () => Promise<T>): Promise<T> => {
-      t.diagnostic(name);
-      try {
-        return await run();
-      } catch (error) {
-        throw new Error(`The step "${name}" failed`, { cause: error });
-      }
-    };
-    try {
-      await using observer = await step('create the observer', () =>
-        scoped.database({ signal: t.signal }),
+    // Assert
+    await using pool = await master(observer);
+    const { recordset: after } = await pool
+      .request()
+      .input('session', session.session)
+      .input('login', session.login)
+      .input('name', database.database)
+      .query<{
+        database: number | null;
+        sessions: number;
+      }>(
+        'SELECT DB_ID(@name) AS [database], (SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE session_id = @session AND login_time = @login) AS sessions',
       );
-      const observing = await observer.pool();
-      const holder = await step('hold a session in model', async () => {
-        const pool = await new sql.ConnectionPool({
-          server: observer.host,
-          port: observer.port,
-          user: observer.user,
-          password: observer.password,
-          database: 'model',
-          options: { encrypt: false, trustServerCertificate: true },
-          // The pool would close its idle session after 30 s, and so free model before the hold ends.
-          pool: { min: 1 },
-        }).connect();
-        // A connected pool keeps its session only once a request has run on it.
-        await pool.request().query('SELECT 1');
-        return pool;
-      });
-      const size = 5;
-      let burst: Promise<SqlServerDatabase>[] = [];
-      try {
-        // Act
-        burst = Array.from({ length: size }, () =>
-          scoped.database({ signal: t.signal }),
-        );
-        // Only the sessions of this process count: SQL Server's own sessions also wait on locks in master. waited: how long the create on model has waited by SQL Server's own clock, as the observer's polls can lag behind it.
-        const count = async () => {
-          const { recordset } = await observing
-            .request()
-            .input('process', process.pid).query<{
-            model: number;
-            behind: number;
-            waited: number | null;
-          }>(`SELECT
-  COUNT(DISTINCT CASE WHEN locks.resource_type = 'DATABASE' AND locks.resource_database_id = DB_ID('model') THEN locks.request_session_id END) AS model,
-  COUNT(DISTINCT CASE WHEN NOT (locks.resource_type = 'DATABASE' AND locks.resource_database_id = DB_ID('model')) THEN locks.request_session_id END) AS behind,
-  CAST(MAX(CASE WHEN locks.resource_type = 'DATABASE' AND locks.resource_database_id = DB_ID('model') THEN tasks.wait_duration_ms END) AS int) AS waited
-FROM sys.dm_tran_locks AS locks
-JOIN sys.dm_exec_sessions AS sessions ON sessions.session_id = locks.request_session_id
-LEFT JOIN sys.dm_os_waiting_tasks AS tasks ON tasks.resource_address = locks.lock_owner_address
-WHERE locks.request_status = 'WAIT' AND sessions.host_process_id = @process`);
-          const [counted] = recordset;
-          assert.ok(counted);
-          return counted;
-        };
-        // A create that rejects before one waits on model ends the wait. The poll then stops, and its last check ends before the observer closes its pool.
-        const polling = new AbortController();
-        let checking: Promise<unknown> = Promise.resolve();
-        // 17.5 s of the first create's wait on model: past mssql's 15 s, before SQL Server's 20.6 s. The wait was at most `waited` when the read was sent, so model is free before 17.5 s of it however late the read returns.
-        const release = await step(
-          'wait until a create waits on model',
-          async () => {
-            try {
-              return await Promise.race([
-                waitFor(
-                  async () => {
-                    const sent = performance.now();
-                    const counted = count();
-                    checking = counted;
-                    const { model, waited } = await counted;
-                    assert.notEqual(model, 0);
-                    assert.ok(waited !== null);
-                    return sent + 17_500 - waited;
-                  },
-                  {
-                    signal: AbortSignal.any([t.signal, polling.signal]),
-                    interval: 10,
-                  },
-                ),
-                Promise.all(burst).then(() => {
-                  throw new Error(
-                    'Each create of the burst ended before one waited on model',
-                  );
-                }),
-              ]);
-            } finally {
-              polling.abort();
-              await checking.catch(() => undefined);
-            }
-          },
-        );
-        await step("hold model past mssql's request timeout", () =>
-          setTimeout(release - performance.now(), undefined, {
-            signal: t.signal,
-          }),
-        );
-        const waits = await step('count the creates that wait', count);
-        await holder.close();
-        const settled = await step('settle the burst', () =>
-          Promise.allSettled(burst),
-        );
+    assert.deepEqual(after, [{ database: null, sessions: 0 }]);
+  } finally {
+    await left.close();
+  }
+});
 
-        // Assert
-        assert.deepEqual(
-          {
-            model: waits.model,
-            behind: waits.behind >= 1,
-            rejected: settled.flatMap((result) =>
-              result.status === 'rejected' ? [String(result.reason)] : [],
-            ),
-          },
-          { model: 1, behind: true, rejected: [] },
-          `${waits.behind} sessions waited behind the create in the queue of model's lock`,
-        );
-        for (const result of settled)
-          if (result.status === 'fulfilled')
-            assert.equal(await exists(observer, result.value.database), true);
-      } finally {
-        await holder.close();
-        await Promise.all(
-          (await Promise.allSettled(burst)).flatMap((result) =>
-            result.status === 'fulfilled' ? [result.value.cleanup()] : [],
-          ),
-        );
-      }
-    } finally {
-      await removeScope(scope);
-    }
-  },
-);
-
-test("a SQL Server database whose CREATE DATABASE waits on model past SQL Server's 20.6 s rejects with error 1807 of the CREATE, not with the error of a statement after it", async (t) => {
-  // Arrange: a shared server of this test's own scope, and a session in model until the create ends.
+test('the disposal of a SQL Server database whose shared server the engine removed resolves, and removes the record of the database', async (t) => {
+  // Arrange: a shared server of this test's own scope; the engine removes a shared server when it stops.
   const scope = randomUUID();
   const scoped = new SqlServer({
     environment: process.env,
     labels: { [VERIFICATION]: scope },
   });
   try {
+    const database = await scoped.database({ signal: t.signal });
+    const client = await docker.client();
+    const container = await client.containers.find(database.containerId);
+    assert.ok(container, 'The shared server must have a container');
+    const removed = container.wait({ condition: 'removed', signal: t.signal });
+    await container.kill();
+    await removed;
+
+    // Act
+    await database.cleanup();
+
+    // Assert
+    assert.deepEqual(
+      await client.volumes.list({
+        filters: {
+          label: [`dev.zukhruf.testing.database=${database.database}`],
+        },
+      }),
+      [],
+    );
+  } finally {
+    await removeScope(scope);
+  }
+});
+
+test('while a session holds model, a burst of databases on one shared server takes each from the stock: no CREATE DATABASE waits on model', async (t) => {
+  // Arrange: a shared server of this test's own scope whose stock holds the burst, and a session in model. A CREATE DATABASE would wait for model, and fail with 1807 after about 20.6 s.
+  const scope = randomUUID();
+  const scoped = new SqlServer({
+    environment: process.env,
+    labels: { [VERIFICATION]: scope },
+  });
+  const size = 5;
+  try {
     await using observer = await scoped.database({ signal: t.signal });
-    const holder = await new sql.ConnectionPool({
-      server: observer.host,
-      port: observer.port,
-      user: observer.user,
-      password: observer.password,
-      database: 'model',
-      options: { encrypt: false, trustServerCertificate: true },
-      // The pool would close its idle session after 30 s, and so free model before the create gives up.
-      pool: { min: 1 },
-    }).connect();
+    await waitFor(async () => assert.ok((await stocked(observer)) >= size), {
+      signal: t.signal,
+      interval: 100,
+    });
+    let burst: PromiseSettledResult<SqlServerDatabase>[] = [];
     try {
-      // A connected pool keeps its session only once a request has run on it.
-      await holder.request().query('SELECT 1');
+      await using _model = await holdModel(observer);
 
       // Act
-      const created = scoped.database({ signal: t.signal });
+      burst = await Promise.allSettled(
+        Array.from({ length: size }, () =>
+          scoped.database({ signal: t.signal }),
+        ),
+      );
 
       // Assert
-      await assert.rejects(created, {
-        number: 1807,
-        message:
-          "Could not obtain exclusive lock on database 'model'. Retry the operation later.",
-      });
+      assert.deepEqual(
+        burst.flatMap((result) =>
+          result.status === 'rejected' ? [String(result.reason)] : [],
+        ),
+        [],
+      );
     } finally {
-      await holder.close();
+      await Promise.all(
+        burst.flatMap((result) =>
+          result.status === 'fulfilled' ? [result.value.cleanup()] : [],
+        ),
+      );
     }
+  } finally {
+    await removeScope(scope);
+  }
+});
+
+/** Runs `file` with `node --test`, and gives its end and output. */
+const runFile = (file: string) =>
+  new Command(process.execPath, ['--test', file], {
+    env: childEnvironment(),
+    clock: globalThis,
+  }).run();
+
+test('two processes that take databases from one stock at once get different databases', async (t) => {
+  // Arrange: a shared server of this test's own scope whose stock holds every database of both processes, and two test files that each take five at once.
+  await using directory = await new TemporaryFiles().directory(
+    'zukhruf-testing-sqlserver-stock-',
+  );
+  const scope = randomUUID();
+  const labels = { [VERIFICATION]: scope };
+  const scoped = new SqlServer({ environment: process.env, labels });
+  const each = 5;
+  try {
+    await using observer = await scoped.database({ signal: t.signal });
+    await waitFor(
+      async () => assert.ok((await stocked(observer)) >= 2 * each),
+      { signal: t.signal, interval: 100 },
+    );
+    const files = ['first', 'second'].map((name) => ({
+      test: join(directory.path, `${name}.test.ts`),
+      output: join(directory.path, `${name}.json`),
+    }));
+    for (const file of files)
+      await writeFile(
+        file.test,
+        `
+  import { test } from 'node:test';
+  import { writeFile } from 'node:fs/promises';
+  import sql from ${JSON.stringify(import.meta.resolve('mssql'))};
+  import { SqlServer } from ${JSON.stringify(new URL('./sqlserver.ts', import.meta.url).href)};
+  test('takes ${each} databases at once', { timeout: 300000 }, async () => {
+    const fixture = new SqlServer({ environment: process.env, labels: ${JSON.stringify(labels)} });
+    const databases = await Promise.all(Array.from({ length: ${each} }, () => fixture.database()));
+    const taken = [];
+    for (const database of databases) {
+      const pool = await new sql.ConnectionPool(database.config).connect();
+      try {
+        const { recordset } = await pool.request().query("SELECT CONCAT(DB_ID(), '/', CONVERT(nvarchar(30), create_date, 126)) AS id FROM sys.databases WHERE name = DB_NAME()");
+        taken.push(recordset[0].id);
+      } finally {
+        await pool.close();
+      }
+    }
+    await writeFile(${JSON.stringify(file.output)}, JSON.stringify(taken));
+    await Promise.all(databases.map((database) => database.cleanup()));
+  });
+`,
+      );
+
+    // Act
+    const runs = await Promise.all(files.map((file) => runFile(file.test)));
+
+    // Assert: a database keeps its id and its create date through the rename of the take.
+    for (const run of runs) assert.equal(run.exitCode, 0, run.output);
+    const taken = (
+      await Promise.all(
+        files.map(async (file) =>
+          JSON.parse(await readFile(file.output, 'utf8')),
+        ),
+      )
+    ).flat();
+    assert.equal(taken.length, 2 * each);
+    assert.equal(new Set(taken).size, 2 * each, taken.join('\n'));
+  } finally {
+    await removeScope(scope);
+  }
+});
+
+test('with the stock of its shared server empty, database() creates its database', async (t) => {
+  // Arrange: a shared server of this test's own scope whose stock is full, then emptied.
+  const scope = randomUUID();
+  const scoped = new SqlServer({
+    environment: process.env,
+    labels: { [VERIFICATION]: scope },
+  });
+  const size = Math.floor((await diskMib()) / 16 / 4);
+  try {
+    await using observer = await scoped.database({ signal: t.signal });
+    await waitFor(async () => assert.equal(await stocked(observer), size), {
+      signal: t.signal,
+      interval: 100,
+    });
+    await emptyStock(observer);
+    await using clock = await master(observer);
+    const { recordset } = await clock
+      .request()
+      .query<{ now: Date }>('SELECT SYSDATETIME() AS now');
+    const before = recordset[0]?.now;
+    assert.ok(before);
+
+    // Act
+    await using database = await scoped.database({ signal: t.signal });
+
+    // Assert
+    const { recordset: created } = await clock
+      .request()
+      .input('name', database.database)
+      .query<{
+        created: Date;
+      }>('SELECT create_date AS created FROM sys.databases WHERE name = @name');
+    assert.ok(
+      created[0] !== undefined && created[0].created >= before,
+      `The database must be created after the call, at ${before.toISOString()} or later: ${String(created[0]?.created.toISOString())}`,
+    );
+  } finally {
+    await removeScope(scope);
+  }
+});
+
+test("with the stock empty, a database() whose CREATE DATABASE waits on model past SQL Server's 20.6 s rejects with error 1807 of the CREATE, not with the error of a statement after it", async (t) => {
+  // Arrange: a shared server of this test's own scope whose stock is full, a session in model until the create ends, then the stock emptied.
+  const scope = randomUUID();
+  const scoped = new SqlServer({
+    environment: process.env,
+    labels: { [VERIFICATION]: scope },
+  });
+  const size = Math.floor((await diskMib()) / 16 / 4);
+  try {
+    await using observer = await scoped.database({ signal: t.signal });
+    await waitFor(async () => assert.equal(await stocked(observer), size), {
+      signal: t.signal,
+      interval: 100,
+    });
+    await using _model = await holdModel(observer);
+    await emptyStock(observer);
+
+    // Act
+    const created = scoped.database({ signal: t.signal });
+
+    // Assert
+    await assert.rejects(created, {
+      number: 1807,
+      message:
+        "Could not obtain exclusive lock on database 'model'. Retry the operation later.",
+    });
   } finally {
     await removeScope(scope);
   }
@@ -419,35 +428,8 @@ const rejection = (promise: Promise<unknown>): Promise<unknown> =>
     (error: unknown) => error,
   );
 
-test('a connection to a dedicated SQL Server whose container died after start() resolved rejects with the exit code and the last lines of the output of its container, with the error of the connection as its cause', async (t) => {
-  // Arrange
-  await using server = await new SqlServer({
-    environment: process.env,
-  }).start({ signal: t.signal });
-  const container = await (
-    await docker.client()
-  ).containers.find(server.containerId);
-  assert.ok(container, 'The dedicated server must have a container');
-  await container.kill();
-  await container.wait({ signal: t.signal });
-  // The whole output must be longer than the 100 lines that the error keeps.
-  assert.ok((await container.logs()).output.split('\n').length > 100);
-  const { output } = await container.logs({ tail: 100 });
-
-  // Act
-  const error = await rejection(server.pool());
-
-  // Assert
-  assert.ok(Error.isError(error));
-  assert.equal(
-    error.message,
-    `A connection to container ${server.containerId} failed. The container exited with code 137. The last lines of its output:\n${output}`,
-  );
-  assert.ok(error.cause instanceof sql.ConnectionError);
-});
-
-test("a database() whose CREATE DATABASE connection the running shared server refuses after its readiness rejects with the container's state and the last lines of its output, with the error of the connection as its cause", async (t) => {
-  // Arrange: a shared server of this test's own scope, and a logon trigger that refuses the third login of mssql after it exists. connect() of mssql logs in twice, once for a test connection that it closes and once for the connection of its first request, so the readiness query of the next database() makes the first two logins and its CREATE DATABASE connection the third. A sequence counts them, since the refusal rolls back a write to a table.
+test("a database() whose connection to master the running shared server refuses after its readiness rejects with the container's state and the last lines of its output, with the error of the connection as its cause", async (t) => {
+  // Arrange: a shared server of this test's own scope, and a logon trigger that refuses the third login of mssql after it exists. connect() of mssql logs in twice, once for a test connection that it closes and once for the connection of its first request, so the readiness query of the next database() makes the first two logins and its connection to master the third. A sequence counts them, since the refusal rolls back a write to a table.
   const scope = randomUUID();
   const scoped = new SqlServer({
     environment: process.env,
@@ -455,13 +437,18 @@ test("a database() whose CREATE DATABASE connection the running shared server re
   });
   try {
     let containerId: string;
+    let config: SqlServerDatabase['config'];
     {
       await using armed = await scoped.database({ signal: t.signal });
       containerId = armed.containerId;
-      const pool = await armed.pool();
+      config = armed.config;
+    }
+    // The drop of the disposal logs in through mssql, so the trigger comes after it.
+    {
+      await using pool = await connect({ ...config, database: 'master' });
       await pool
         .request()
-        .batch('USE master; CREATE SEQUENCE dbo.mssql_logins START WITH 1;');
+        .batch('CREATE SEQUENCE dbo.mssql_logins START WITH 1;');
       await pool.request()
         .batch(`CREATE TRIGGER refuse_third_mssql_login ON ALL SERVER FOR LOGON AS
 BEGIN
@@ -497,53 +484,14 @@ END`);
   }
 });
 
-test('a connection to a shared SQL Server that its engine removed after it died rejects with that removal, with the error of the connection as its cause', async (t) => {
-  // Arrange: a shared server of this test's own scope; the engine removes a shared server when it stops.
-  const scope = randomUUID();
-  const scoped = new SqlServer({
-    environment: process.env,
-    labels: { [VERIFICATION]: scope },
-  });
-  try {
-    await using database = await scoped.database({ signal: t.signal });
-    const container = await (
-      await docker.client()
-    ).containers.find(database.containerId);
-    assert.ok(container, 'The shared server must have a container');
-    const removed = container.wait({ condition: 'removed', signal: t.signal });
-    await container.kill();
-    await removed;
-
-    // Act
-    const error = await rejection(database.pool());
-
-    // Assert
-    assert.ok(Error.isError(error));
-    assert.equal(
-      error.message,
-      `A connection to container ${database.containerId} failed. The engine removed the container.`,
-    );
-    assert.ok(error.cause instanceof sql.ConnectionError);
-  } finally {
-    await removeScope(scope);
-  }
-});
-
-// Compile-only assertions: deliberately invalid calls must never execute.
-async function checkTypes(database: SqlServerDatabase) {
-  // A store that takes a ConnectionPool, and tests instanceof, takes it.
-  const pool: sql.ConnectionPool = await database.pool();
-  // @ts-expect-error The disposal of the handle closes the pool, not `await using`.
-  await using closed = await database.pool();
-  // @ts-expect-error The handle names the database of its pools.
-  await database.pool({ database: 'other' });
-  // @ts-expect-error The tedious options cannot name another database either.
-  await database.pool({ options: { database: 'other' } });
-  // @ts-expect-error The handle names the user of its pools.
-  await database.pool({ user: 'other' });
-  // @ts-expect-error The pool is there once the promise resolves, connected.
-  database.pool().request();
-  void pool;
-  void closed;
+// Compile-only assertions: deliberately invalid code must never execute.
+function checkTypes(database: SqlServerDatabase) {
+  // mssql takes the config as it is.
+  const config: sql.config = database.config;
+  // @ts-expect-error The handle gives no pool: the test owns each client it builds.
+  void database.pool;
+  // @ts-expect-error The config names the database of the handle.
+  database.config.database = 'other';
+  void config;
 }
 void checkTypes;

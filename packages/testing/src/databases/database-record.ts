@@ -1,12 +1,7 @@
 import type { CancelOptions, Container } from '@zukhruf/docker';
 
 import type { DockerTestbed } from '../docker/testbed.ts';
-import {
-  type Collector,
-  KIND_LABEL,
-  databaseName,
-  dropDatabase,
-} from './collector.ts';
+import { type Collector, KIND_LABEL, databaseName } from './collector.ts';
 
 /** The label of a database record: the name of its database (ADR 0032). */
 export const DATABASE_LABEL = 'dev.zukhruf.testing.database';
@@ -38,7 +33,9 @@ export interface SharedDatabase {
  * (ownerReferences), so no object exists that no owner names. The record holds
  * the server's id, not its fingerprint: a server that a later process starts
  * with the same fingerprint does not hold this database. A `create` that
- * rejects drops the database if it exists and removes the record, then rejects.
+ * rejects drops the database with `drop` if it exists and removes the record,
+ * then rejects. `drop` drops the database `name` if it exists, and resolves
+ * when the server is gone or stopped, which took its databases with it.
  * The signal ends the waits before the write of the record, and `create`
  * takes it itself. The create of the record takes none: an abort after the
  * engine made it would leave it, and a `create` that rejects removes it.
@@ -48,7 +45,7 @@ export async function createSharedDatabase(
   runId: string,
   collector: Collector,
   server: Container,
-  credential: string,
+  drop: (name: string) => Promise<void>,
   create: (name: string) => Promise<unknown>,
   cancel: CancelOptions = {},
 ): Promise<SharedDatabase> {
@@ -57,7 +54,7 @@ export async function createSharedDatabase(
   const database: SharedDatabase = {
     name,
     async drop() {
-      await dropDatabase(collector, server, credential, name);
+      await drop(name);
       await record.remove();
     },
     async orphan() {

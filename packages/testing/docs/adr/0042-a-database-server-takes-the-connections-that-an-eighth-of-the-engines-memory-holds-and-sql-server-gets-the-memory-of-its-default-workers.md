@@ -1,5 +1,7 @@
 # A database server takes the connections that an eighth of the engine's memory holds, and SQL Server gets the memory of its default workers
 
+Superseded in part on 2026-12-10 by [ADR 0052](./0052-a-sql-server-keeps-a-stock-of-databases-made-ahead-and-database-takes-one-by-a-rename.md) for SQL Server's disk. The data directory of a SQL Server is an eighth of the engine's memory, at least 2 GiB (7728 MiB on devbox), and a quarter of it holds the stock of databases made ahead. The consequence "SQL Server's 2 GiB disk stays fixed" no longer holds: 120 databases at once filled it with 1802 (#7159).
+
 Superseded in part on 2026-12-04 (#7036) for the memory limits of the containers. No container has a memory limit; the connections, the disks and SQL Server's `MSSQL_MEMORY_LIMIT_MB` stay as this ADR decides ([ADR 0047](./0047-a-test-container-gets-no-memory-limit-cpu-weight-or-cpu-quota-from-the-testbed.md)).
 
 Status: Accepted 2026-12-02 (backlog #6893).

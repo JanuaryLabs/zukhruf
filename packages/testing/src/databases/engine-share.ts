@@ -12,3 +12,11 @@ export async function engineShare(docker: DockerTestbed): Promise<number> {
   const { MemTotal = 0 } = await (await docker.client()).info();
   return MemTotal / 8;
 }
+
+/**
+ * The data directory of a shared server, in MiB: the engine's share, and
+ * never less than the engine's own minimum (ADR 0037, ADR 0042, ADR 0052).
+ */
+export function dataMebibytes(share: number, minimum: number): number {
+  return Math.max(minimum, Math.floor(share / 2 ** 20));
+}

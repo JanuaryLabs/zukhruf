@@ -3,7 +3,7 @@ import { hash, randomUUID } from 'node:crypto';
 import { addAbortListener } from 'node:events';
 import { readFile } from 'node:fs/promises';
 
-import type sql from 'mssql';
+import sql from 'mssql';
 
 import { Docker, type EngineApi } from '@zukhruf/docker';
 import { test } from '@zukhruf/parameterized-test';
@@ -17,20 +17,29 @@ import { SqlServer, type SqlServerDatabase } from './sqlserver.ts';
 const emulation = await SqlServer.emulation({ environment: process.env });
 
 /**
- * Gives a runner of requests to a pool of the database. Each request ends on
- * the signal, the bound of the test, and not on mssql's 15 s requestTimeout:
- * an emulated engine under load runs a batch longer.
+ * Gives a runner of requests to a pool of the database, which `await using`
+ * closes. Each request ends on the signal, the bound of the test, and not on
+ * mssql's 15 s requestTimeout: an emulated engine under load runs a batch
+ * longer.
  */
 async function boundedRequests(
   database: SqlServerDatabase,
   signal: AbortSignal,
 ) {
-  const pool = await database.pool({ requestTimeout: 0 });
-  return async <T>(run: (request: sql.Request) => Promise<T>): Promise<T> => {
+  const pool = await new sql.ConnectionPool({
+    ...database.config,
+    requestTimeout: 0,
+  }).connect();
+  const run = async <T>(
+    requests: (request: sql.Request) => Promise<T>,
+  ): Promise<T> => {
     const request = pool.request();
     using _cancel = addAbortListener(signal, () => request.cancel());
-    return await run(request);
+    return await requests(request);
   };
+  return Object.assign(run, {
+    [Symbol.asyncDispose]: () => pool.close(),
+  });
 }
 
 test(
@@ -42,7 +51,7 @@ test(
 
     // Act
     await using database = await sqlServer.start();
-    const bounded = await boundedRequests(database, t.signal);
+    await using bounded = await boundedRequests(database, t.signal);
     const { recordset } = await bounded((request) =>
       request.query<{ installed: number; version: string }>(
         "SELECT FULLTEXTSERVICEPROPERTY('IsFullTextInstalled') AS installed, CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(32)) AS version",
@@ -63,7 +72,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).start();
-    const bounded = await boundedRequests(database, t.signal);
+    await using bounded = await boundedRequests(database, t.signal);
     await bounded((request) =>
       request.batch(`
     CREATE TABLE passage (id int NOT NULL CONSTRAINT pk_passage PRIMARY KEY, body nvarchar(200) NOT NULL);
@@ -117,7 +126,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).start();
-    const bounded = await boundedRequests(database, t.signal);
+    await using bounded = await boundedRequests(database, t.signal);
     await bounded((request) =>
       request.batch(`
     CREATE TABLE embedding (id int NOT NULL PRIMARY KEY, vector VECTOR(3) NOT NULL);

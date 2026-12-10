@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
-import { SqlServer, type SqlServerDatabase } from '@zukhruf/testing/sqlserver';
+import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import {
   HalfVector,
@@ -18,16 +18,6 @@ import { fromSql, sqlType, toSql } from './sqlserver.ts';
 // engine runs amd64 natively, as on CI.
 const emulation = await SqlServer.emulation({ environment: process.env });
 
-const dataSource = (database: SqlServerDatabase) =>
-  new SqlServerDataSource({
-    server: database.host,
-    port: database.port,
-    user: database.user,
-    password: database.password,
-    database: database.database,
-    options: { encrypt: false, trustServerCertificate: true },
-  });
-
 const wave = (seed: number, dimensions: number) =>
   Array.from(
     { length: dimensions },
@@ -42,7 +32,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     const vectors = Array.from({ length: 50 }, (_, row) =>
       Vector.from(wave(row, 384)),
     );
@@ -71,7 +61,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     // Platform setup that no operation of the package exposes: SQL Server 2025
     // keeps float16 vectors behind PREVIEW_FEATURES; Azure SQL has them by default.
     await source.query(
@@ -100,7 +90,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     const vector = Vector.from(wave(3, 384));
     await source.query(
       'CREATE TABLE chunks (id INT PRIMARY KEY, embedding VECTOR(384) NOT NULL)',
@@ -157,7 +147,7 @@ void test.each(
         await using database = await new SqlServer({
           environment: process.env,
         }).database();
-        await using source = dataSource(database);
+        await using source = new SqlServerDataSource(database.config);
         const rows: [string, Vector][] = [
           ['a', Vector.from([1, 0, 0])],
           ['b', Vector.from([0, 1, 0])],
@@ -225,7 +215,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     // Platform setup that no operation of the package exposes: SQL Server 2025
     // keeps float16 vectors behind PREVIEW_FEATURES; Azure SQL has them by default.
     await source.query(

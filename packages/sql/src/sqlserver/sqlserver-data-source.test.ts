@@ -16,7 +16,6 @@ import {
   SqlServerColumnNotFoundError,
   SqlServerConnectionClosedError,
   SqlServerDataSource,
-  type SqlServerDataSourceOptions,
   SqlServerDatabaseAlreadyExistsError,
   SqlServerDatabaseDoesNotExistError,
   SqlServerDatabaseNotReachableError,
@@ -40,23 +39,6 @@ import {
 // engine runs amd64 natively, as on CI.
 const emulation = await SqlServer.emulation({ environment: process.env });
 
-const dataSource = (
-  database: SqlServerDatabase,
-  options: Pick<
-    SqlServerDataSourceOptions,
-    'pool' | 'password' | 'database' | 'port'
-  > = {},
-) =>
-  new SqlServerDataSource({
-    server: database.host,
-    port: database.port,
-    user: database.user,
-    password: database.password,
-    database: database.database,
-    options: { encrypt: false, trustServerCertificate: true },
-    ...options,
-  });
-
 test(
   'a SET option and a #temp table of one query are gone at the next query on the same session',
   { skip: emulation },
@@ -65,7 +47,10 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database, { pool: { max: 1 } });
+    await using source = new SqlServerDataSource({
+      ...database.config,
+      pool: { max: 1 },
+    });
 
     // Act
     const [first] = await source.query(
@@ -95,8 +80,8 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database);
-    await using killer = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
+    await using killer = new SqlServerDataSource(database.config);
     await source.query('CREATE TABLE dbo.messages (id int)', {});
 
     // Act
@@ -120,8 +105,8 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database);
-    await using killer = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
+    await using killer = new SqlServerDataSource(database.config);
 
     // Act
     const outcome = source.transaction(async (transaction) => {
@@ -175,7 +160,10 @@ void test.each(calls, ({ call, start }) =>
       await using database = await new SqlServer({
         environment: process.env,
       }).database();
-      await using source = dataSource(database, { pool: { max: 1 } });
+      await using source = new SqlServerDataSource({
+        ...database.config,
+        pool: { max: 1 },
+      });
       const holds = Promise.withResolvers<void>();
       const held = Promise.withResolvers<void>();
       const holding = source.transaction(async () => {
@@ -256,8 +244,11 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database, { pool: { max: 1 } });
-    await using observer = dataSource(database);
+    await using source = new SqlServerDataSource({
+      ...database.config,
+      pool: { max: 1 },
+    });
+    await using observer = new SqlServerDataSource(database.config);
     await source.query('CREATE TABLE dbo.reached (id int)', {});
     const [row] = await source.query('SELECT @@SPID AS spid', {});
     const spid = Number(row?.['spid']);
@@ -368,7 +359,7 @@ void test.each<{
           'CREATE TABLE dbo.pair (id int PRIMARY KEY, v int); INSERT INTO dbo.pair VALUES (1, 0), (2, 0)',
           {},
         );
-        await using other = dataSource(database);
+        await using other = new SqlServerDataSource(database.config);
         const first = Promise.withResolvers<void>();
         const second = Promise.withResolvers<void>();
         // Each transaction takes one row, then the row that the other took.
@@ -447,7 +438,7 @@ void test.each<{
           'CREATE TABLE dbo.held (id int PRIMARY KEY, v int); INSERT INTO dbo.held VALUES (1, 0)',
           {},
         );
-        await using other = dataSource(database);
+        await using other = new SqlServerDataSource(database.config);
         await source.transaction(async (holder) => {
           await holder.query('UPDATE dbo.held SET v = 1 WHERE id = 1', {});
           await other.query(
@@ -493,7 +484,7 @@ void test.each<{
         await using database = await new SqlServer({
           environment: process.env,
         }).database();
-        await using source = dataSource(database);
+        await using source = new SqlServerDataSource(database.config);
 
         // Act
         const outcome = act(source, database);
@@ -517,7 +508,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     const at = new Date('2026-12-10T10:00:00.001Z');
 
     // Act
@@ -539,7 +530,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await source.query(
       'CREATE TABLE dbo.codes (code int); INSERT INTO dbo.codes VALUES (1), (1)',
       {},
@@ -587,7 +578,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     const id = 2n ** 53n + 1n;
 
     // Act
@@ -609,7 +600,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await source.query('CREATE TABLE dbo.messages (id int PRIMARY KEY)', {});
     await source.query('INSERT INTO dbo.messages (id) VALUES (1)', {});
     const insert = 'INSERT INTO dbo.messages (id) VALUES (@id)';
@@ -640,7 +631,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await source.query('CREATE TABLE dbo.messages (id int PRIMARY KEY)', {});
     const insert = 'INSERT INTO dbo.messages (id) VALUES (@id)';
     const caught: unknown[] = [];
@@ -670,7 +661,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await source.query(
       'CREATE TABLE dbo.messages (seq int IDENTITY PRIMARY KEY, id int)',
       {},
@@ -700,7 +691,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
     await source.query('CREATE TABLE dbo.messages (id int)', {});
     const insert = 'INSERT INTO dbo.messages (id) VALUES (@id)';
     const failure = new Error('the outer work failed');
@@ -731,7 +722,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database);
+    await using source = new SqlServerDataSource(database.config);
 
     // Act
     const outcome = source.transaction(async (outer) => {
@@ -769,7 +760,10 @@ void test.each(
         await using database = await new SqlServer({
           environment: process.env,
         }).database();
-        await using source = dataSource(database, options);
+        await using source = new SqlServerDataSource({
+          ...database.config,
+          ...options,
+        });
 
         // Act
         const outcome = source.query('SELECT 1 AS one', {});
@@ -791,7 +785,10 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = dataSource(database, { port: 1 });
+    await using source = new SqlServerDataSource({
+      ...database.config,
+      port: 1,
+    });
 
     // Act
     const outcome = source.query('SELECT 1 AS one', {});
@@ -908,7 +905,7 @@ void test.each(
       Kind: SqlServerUniqueConstraintViolationError,
       number: 1505,
       thrown: async (database: SqlServerDatabase) => {
-        await using source = dataSource(database);
+        await using source = new SqlServerDataSource(database.config);
         await source.query(duplicateCodes, {});
         await using connection = await tediousConnection(database);
         const thrown = await tediousRejection(connection, uniqueCode);
@@ -921,7 +918,7 @@ void test.each(
       Kind: SqlServerUniqueConstraintViolationError,
       number: 1505,
       thrown: async (database: SqlServerDatabase) => {
-        await using source = dataSource(database);
+        await using source = new SqlServerDataSource(database.config);
         await source.query(duplicateCodes, {});
         const pool = new mssql.ConnectionPool({
           server: database.host,

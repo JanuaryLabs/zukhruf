@@ -11,10 +11,10 @@ import {
 } from '../docker/service-container.ts';
 import { DockerTestbed, type ServiceOptions } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
-import { KIND_LABEL } from './collector.ts';
+import { KIND_LABEL, dropDatabase } from './collector.ts';
 import { createSharedDatabase } from './database-record.ts';
 import type { Database, DatabaseOptions } from './database.ts';
-import { engineShare } from './engine-share.ts';
+import { dataMebibytes, engineShare } from './engine-share.ts';
 import { type MysqlFamilyCollector, user } from './mysql-family-collector.ts';
 import { type OwnedPool, OwnedPools } from './owned-pools.ts';
 import { succeeded } from './succeeded.ts';
@@ -57,7 +57,7 @@ interface ServerResources {
  * its binlog_error_action is ABORT_SERVER.
  */
 function serverResources(share: number): ServerResources {
-  const mebibytes = Math.max(MIN_DATA_MIB, Math.floor(share / 2 ** 20));
+  const mebibytes = dataMebibytes(share, MIN_DATA_MIB);
   const connections = Math.max(
     MIN_CONNECTIONS,
     Math.floor(share / CONNECTION_BYTES),
@@ -142,7 +142,13 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
       runId,
       this.collector,
       container.container,
-      this.#options.password,
+      (name) =>
+        dropDatabase(
+          this.collector,
+          container.container,
+          this.#options.password,
+          name,
+        ),
       (name) => this.#sql(container, `CREATE DATABASE \`${name}\``, cancel),
       cancel,
     );
