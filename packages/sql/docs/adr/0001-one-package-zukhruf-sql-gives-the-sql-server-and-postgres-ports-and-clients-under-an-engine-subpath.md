@@ -2,6 +2,8 @@
 
 Superseded in part on 2026-12-10 by [ADR 0013](./0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md): the dependency is `mssql`, not `tedious` and `tarn`. zukhruf's `eslint.config.mjs` turns `no-mssql` off for this package, and `no-tedious` holds everywhere.
 
+Amended on 2026-12-10 (1a04b038): `no-tedious` is off in zukhruf's `eslint.config.mjs` for two test files that drive tedious itself: this package's `src/sqlserver/sqlserver-data-source.test.ts`, which proves that `mapDriverError` reads tedious's own errors, and mutex's `src/testing/subjects/sqlserver.ts`, its lease session over a tedious `Connection`. The package's code still imports no tedious.
+
 Status: Accepted 2026-12-10 (backlog #6882).
 
 Decision-makers: Ezz, on 2026-12-10. He ruled on four forks: one port `SqlServerQueryable`, a class per error kind, `XACT_ABORT ON` in every session, and the name `SqlServerDataSource`. The other decisions follow the survey of the leaders (`~/.claude/scratch/research/sqlserver-2026-12-10/`), and were shown to him in chat before he ruled.

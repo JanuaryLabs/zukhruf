@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-28 (backlog #6201).
 
+Amended on 2026-12-10 (zukhruf e09073e0, 1a04b038): the Postgres and SQL Server stores take the ports of `@zukhruf/sql` (`queryable`) and still open no connection of their own. The SQL Server store value-imports `quoteIdentifier` of `@zukhruf/sql/sqlserver` and `SqlServerDeclaration` of `@zukhruf/schema-drift/sqlserver`, and both load mssql, a dependency of `@zukhruf/sql`. The package stays in the base layer.
+
 Decision-makers: the zukhruf session mutex-d0, from root ADR 0001.
 
 Root ADR 0001: "A base package imports Node.js, other base packages and npm packages, and never a package of another layer", and "The layer of a package follows what it imports". A new package gets its layer tag before its first import of another package.
