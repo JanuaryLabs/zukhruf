@@ -132,7 +132,7 @@
     "@zukhruf/net": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
     "mariadb": "^3.5.5",
-    "mssql": "^12.8.0",
+    "mssql": "^12.8.4",
     "msw": "^3.0.7",
     "mysql2": "^3.24.6",
     "pg": "^8.23.1",

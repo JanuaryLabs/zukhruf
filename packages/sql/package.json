@@ -1,0 +1,51 @@
+{
+  "name": "@zukhruf/sql",
+  "version": "0.8.70",
+  "description": "A SQL Server client built on mssql, with a signal on each call, a class per error kind and quoteIdentifier, and the ports that the stores of zukhruf call to run SQL.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JanuaryLabs/zukhruf",
+    "directory": "packages/sql"
+  },
+  "bugs": {
+    "url": "https://github.com/JanuaryLabs/zukhruf/issues"
+  },
+  "homepage": "https://github.com/JanuaryLabs/zukhruf/tree/main/packages/sql#readme",
+  "keywords": [
+    "sql",
+    "sql-server",
+    "mssql",
+    "data-source",
+    "transaction",
+    "abort-signal"
+  ],
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json",
+    "./sqlserver": {
+      "@zukhruf/source": "./src/sqlserver/index.ts",
+      "types": "./dist/sqlserver/index.d.ts",
+      "import": "./dist/sqlserver/index.js",
+      "default": "./dist/sqlserver/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/spec/**",
+    "!**/*.tsbuildinfo",
+    "!**/*.test.*"
+  ],
+  "dependencies": {
+    "@types/mssql": "^12.3.2",
+    "@zukhruf/async": "^0.8.70",
+    "mssql": "^12.8.4"
+  },
+  "devDependencies": {
+    "@zukhruf/parameterized-test": "^0.8.70",
+    "@zukhruf/testing": "^0.8.70"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

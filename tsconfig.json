@@ -181,6 +181,9 @@
     },
     {
       "path": "./packages/incremental"
+    },
+    {
+      "path": "./packages/sql"
     }
   ]
 }

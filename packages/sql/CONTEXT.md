@@ -55,7 +55,7 @@ A subclass of `SqlServerError` or `PostgresError` for the numbers that need the 
 _Avoid_: Error code, error type, category
 
 **Transient**:
-A SQL Server error that can succeed when the caller runs the same work again, such as a deadlock (1205) or a database that is not available yet (40613). `isTransient` reads EF Core's list of 177 numbers (`SqlServerTransientExceptionDetector`). .NET's `DbException.IsTransient`. The caller decides on a retry.
+A SQL Server error that can succeed when the caller runs the same work again, such as a deadlock (1205) or a database that is not available yet (40613). `isTransient` reads EF Core's list (`SqlServerTransientExceptionDetector`): 175 numbers, without 203, which EF Core counts only with a Win32Exception inside. .NET's `DbException.IsTransient`. The caller decides on a retry.
 _Avoid_: Retryable (the package does not retry), temporary, recoverable
 
 **Quote identifier**:
