@@ -40,3 +40,17 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - Same: the `test.each` of a log with new calls and a log with every answer replayed, which renders the section with `render` of `src/testing/render.ts` and checks the claim in the HTML, the Markdown heading and no NaN.
 - Changed: the name of the section in the test's title, and each file's own `sample` builder.
 - A fix to one copy is made in both. A third place moves it into `src/testing/`.
+
+**The texts of a section's table (test code).**
+
+- Places: `src/report/verdicts.test.ts` and `src/report/validity-gap.test.ts`.
+- Same: `texts(section)`, the section's table from the file's own `table`, with each cell given as its text.
+- Changed: the type of the section it takes.
+- A fix to one copy is made in both. A third place moves it into `src/testing/`.
+
+**A scripted paired bootstrap (test code).**
+
+- Places: `src/report/verdicts.test.ts` and `src/scoring/many-to-one-verdicts.test.ts` (#7746).
+- Same: a `PairedBootstrap` whose `randomIndex` replays its draws: for the i-th verdict, the first `against[i]` resamples are `[a, a]` and the others `[a, b]`, so its p is 2 · `against[i]` / resamples (at most 1).
+- Changed: the many-to-one copy takes the number of resamples and counts the indices drawn; the verdicts copy fixes 100 resamples.
+- A fix to one copy is made in both. A third place moves it into `src/testing/`.

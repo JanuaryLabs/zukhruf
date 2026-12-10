@@ -3,7 +3,6 @@ import {
   type Cell,
   type ChangeVerdicts,
   type Primitive,
-  type Run,
   type RunPair,
   type Section,
   Table,
@@ -11,7 +10,14 @@ import {
   type UntestedScore,
   type Weighted,
 } from '../index.ts';
-import { fixed, kept, plain, signed } from './data-tables.ts';
+import {
+  difference,
+  fixed,
+  kept,
+  plain,
+  total,
+  verdictCells,
+} from './data-tables.ts';
 
 type Result = TestedVerdict['result'];
 
@@ -19,24 +25,6 @@ type Result = TestedVerdict['result'];
 // with them: a claim of better or worse names the run that is better or
 // worse, and the run it is compared with.
 type Labels = { readonly baseline: string; readonly change: string };
-
-// The verdict cell of each result: an inconclusive test reads "no
-// difference" on the page.
-const cells: Readonly<Record<Result | 'untested', Cell>> = {
-  better: { text: 'better', tone: 'good' },
-  worse: { text: 'worse', tone: 'bad' },
-  inconclusive: { text: 'no difference', tone: 'neutral' },
-  untested: { text: 'untested', tone: 'neutral' },
-};
-
-// change − baseline with its interval, such as +0.024 [+0.004, +0.046].
-const difference = ({ difference: { observed, low, high } }: TestedVerdict) =>
-  `${signed(observed)} [${signed(low)}, ${signed(high)}]`;
-
-// The total of a score on a run; a total of no whole has no value, where
-// Ratio.value would show SOB's 0 (#6267).
-const total = (run: Run, name: string) =>
-  fixed(run.total(name).ratio.quotient ?? Number.NaN);
 
 // ", corrected for 3 changes" when the family holds more than one change.
 const corrected = (family: number) =>
@@ -119,7 +107,7 @@ export class Verdicts<Answer, C extends Weighted> implements Section {
               plain(fixed(entry.adjusted)),
             ]
           : [plain('—'), plain('—'), plain('—')]),
-        cells[entry.result],
+        verdictCells[entry.result],
       ];
     };
     this.claim = claimOf(verdicts, {

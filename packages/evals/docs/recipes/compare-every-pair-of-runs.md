@@ -1,0 +1,116 @@
+# Recipe: Compare every pair of runs
+
+**Use case.** An experiment runs k systems on the same tests and has no baseline: it asks, for each pair, "Is one better than the other beyond chance?" With 3 systems there are 3 pairs, and testing each at 0.05 would raise the chance of at least one false "better" to about 1 - 0.95³ = 0.1426. `AllPairsVerdicts` tests the pairs as one Holm family, and `AllPairs` of `./report` shows them as one section: the total of each run with the runs it is better than, as ranx's `compare` report shows them, and each pair with its difference, p and Holm-adjusted p, as PyTerrier's `Experiment` with a correction shows them.
+
+**What you need.** The `RunLog` of each run, on the same tests, each with its own `info.id`; the score and its direction; and a `PairedBootstrap`. The design is [ADR 0013](../adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md), point 10, and [report ADR 0009](../adr/report/0009-an-all-pairs-family-shows-each-run-with-the-runs-it-is-better-than-and-each-pair-with-its-holm-adjusted-p.md).
+
+## The steps
+
+1. Give each run an id: the `info.id` of its `RunLog`, so that `AllPairs` can check that the verdicts are of its runs.
+2. Call `verdicts` of `AllPairsVerdicts` once, with every run, in the order the page lists them.
+3. Pass the logs in that same order and the verdicts to `new AllPairs(logs, { verdicts })`, and add the section to a `Page`.
+
+## The program
+
+The program compares three tokenizers on five queries and prints the section as Markdown.
+
+```ts title="compare-every-pair.ts"
+import {
+  AllPairsVerdicts,
+  PairedBootstrap,
+  Ratio,
+  RunLog,
+  type Sample,
+  type Weighted,
+} from '@zukhruf/evals';
+import { AllPairs, MarkdownRenderer, Page } from '@zukhruf/evals/report';
+import { Linear, PercentileInterval } from '@zukhruf/statistics';
+
+// A run of nDCG@10 on five queries: one sample per query, its score as
+// Ratio(value, 1), so the run's total is the mean over the queries.
+const log = (id: string, scores: readonly number[]) =>
+  new RunLog(
+    { id, label: id, createdAt: new Date('2026-12-10') },
+    scores.map((score, at): Sample<string, Weighted> => ({
+      test: `q${at}`,
+      epoch: 0,
+      case: { weight: 1 },
+      scorecard: { ratios: new Map([['nDCG@10', new Ratio(score, 1)]]) },
+      metadata: {},
+      outcome: 'answered',
+      answer: `ranking ${at}`,
+    })),
+  );
+
+const logs = [
+  log('bm25', [0.41, 0.52, 0.33, 0.6, 0.45]),
+  log('unicode61', [0.5, 0.61, 0.43, 0.68, 0.55]),
+  log('porter', [0.52, 0.6, 0.45, 0.7, 0.54]),
+] as const;
+
+// The run of each log, with the id that names it in the verdicts.
+const identified = (each: (typeof logs)[number]) => ({
+  id: each.info.id,
+  run: each.run(),
+});
+
+let seed = 42;
+const randomIndex = (n: number) => {
+  seed = (seed * 1_664_525 + 1_013_904_223) >>> 0;
+  return Math.floor((seed / 2 ** 32) * n);
+};
+
+const verdicts = new AllPairsVerdicts({
+  score: { name: 'nDCG@10', higherIsBetter: true },
+  bootstrap: new PairedBootstrap({
+    nResamples: 2000,
+    randomIndex,
+    interval: new PercentileInterval({
+      low: 0.025,
+      high: 0.975,
+      method: new Linear(),
+    }),
+  }),
+}).verdicts([identified(logs[0]), identified(logs[1]), identified(logs[2])]);
+
+console.log(
+  new MarkdownRenderer().render(
+    new Page('Tokenizers on five queries', [new AllPairs(logs, { verdicts })]),
+  ),
+);
+```
+
+Output:
+
+```md
+# Tokenizers on five queries
+
+## Beyond chance on nDCG@10, corrected for 3 pairs: unicode61 is better than bm25; porter is better than bm25; 1 pair with no difference
+
+| run       | nDCG@10 | better than |
+| --------- | ------- | ----------- |
+| bm25      | 0.462   | —           |
+| unicode61 | 0.554   | bm25        |
+| porter    | 0.562   | bm25        |
+
+| run       | against   | difference               | p     | Holm-adjusted p | verdict       |
+| --------- | --------- | ------------------------ | ----- | --------------- | ------------- |
+| unicode61 | bm25      | +0.092 \[+0.086, +0.098] | 0.000 | 0.000           | ✓ better      |
+| porter    | bm25      | +0.100 \[+0.088, +0.112] | 0.000 | 0.000           | ✓ better      |
+| porter    | unicode61 | +0.008 \[-0.004, +0.020] | 0.170 | 0.170           | no difference |
+```
+
+## What the output shows
+
+- **The family is 3 pairs.** Holm corrects the three p-values together; the claim says "corrected for 3 pairs".
+- **unicode61 and porter are each better than bm25.** Each rises on every query, so no resample gives a difference of 0 or less: p is 0, and so is its adjusted p. The first table lists bm25 under "better than" in both rows.
+- **porter and unicode61 show no difference.** porter is ahead by +0.008, but the interval reaches below 0, and the p of 0.170 is the largest of the family, so Holm leaves it as it is.
+- **A row reads "run against".** The difference is the run minus the run it is compared with, and "better" says that the run is better than the other one.
+
+## Things to know
+
+- **The logs and the verdicts must match.** `AllPairs` checks that the verdicts are the pairs (0, 1), (0, 2), …, (1, 2), … of the logs' ids in their order; any other set of pairs is a `RangeError`.
+- **The page names each run by its label**, the `info.label` of its log, as `Verdicts` does.
+- **One section is one score.** `AllPairsVerdicts` has one score; a page that compares the runs on a second score adds a second `AllPairsVerdicts` and a second `AllPairs`.
+- **An untested pair is in the table with no difference and no p**, and leaves the family: the claim counts it as untested.
+- **With a baseline, use many-to-one.** When one run is the baseline and the others are changes, `ManyToOneVerdicts` and `Verdicts` test k pairs, not k(k − 1)/2 ([recipe](compare-many-changes-with-one-control.md)).

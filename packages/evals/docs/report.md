@@ -6,17 +6,18 @@ A runner runs the tests and stores what each answer scored. A report reads one s
 
 ## The parts
 
-| Part                                                                                                                                           | Import path                 | Job                                                                                                                    |
-| ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `RunLog`, `Sample`, `Call`, `ModelCall`, `Usage`                                                                                               | `@zukhruf/evals`            | The record of one run: each answer with its test, epoch, case, scorecard and metadata, and the parts of its runner.    |
-| `RunPair`                                                                                                                                      | `@zukhruf/evals`            | Two run logs on the same tests. A pair of runs with other tests cannot be built.                                       |
-| `ManyToOneVerdicts`, `ChangeVerdicts`                                                                                                          | `@zukhruf/evals`            | The verdicts of one or more changes against one baseline: one family, the secondary scores behind their primary score. |
-| `Section`                                                                                                                                      | `@zukhruf/evals`            | What a building block gives: a claim and the primitives that show its numbers.                                         |
-| `Table`, `Bars`, `Scatter`, `Line`, `Heatmap`, `ValuePairs`, `Note`                                                                            | `@zukhruf/evals`            | The primitives: data to draw, with no HTML. Each chart carries the table that a reader reads in its place (ADR 0011).  |
-| `PromptfooSamples`, `PromptfooCall`, `PromptfooModelCall`                                                                                      | `@zukhruf/evals/promptfoo`  | Adapts the results of a promptfoo run (`afterAll` or `promptfoo export`) into the samples of a run log.                |
-| `Page`, `HtmlRenderer`, `MarkdownRenderer`                                                                                                     | `@zukhruf/evals/report`     | A page of sections, and the renderers that draw each primitive.                                                        |
-| `Summary`, `ValidityGap`, `Slices`, `RepeatSpread`, `Latency`, `Cost`, `Influence`, `Verdicts`, `TestsMoved`, `Trend`, `Cutoffs`, `TestScores` | `@zukhruf/evals/report`     | The building blocks of every family.                                                                                   |
-| `FieldErrors`, `FieldDiff`                                                                                                                     | `@zukhruf/evals/structured` | The building blocks of structured answers.                                                                             |
+| Part                                                                                                                                                       | Import path                 | Job                                                                                                                    |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `RunLog`, `Sample`, `Call`, `ModelCall`, `Usage`                                                                                                           | `@zukhruf/evals`            | The record of one run: each answer with its test, epoch, case, scorecard and metadata, and the parts of its runner.    |
+| `RunPair`                                                                                                                                                  | `@zukhruf/evals`            | Two run logs on the same tests. A pair of runs with other tests cannot be built.                                       |
+| `ManyToOneVerdicts`, `ChangeVerdicts`                                                                                                                      | `@zukhruf/evals`            | The verdicts of one or more changes against one baseline: one family, the secondary scores behind their primary score. |
+| `AllPairsVerdicts`, `PairVerdict`                                                                                                                          | `@zukhruf/evals`            | The verdicts of every pair of two or more runs on one score: one Holm family.                                          |
+| `Section`                                                                                                                                                  | `@zukhruf/evals`            | What a building block gives: a claim and the primitives that show its numbers.                                         |
+| `Table`, `Bars`, `Scatter`, `Line`, `Heatmap`, `ValuePairs`, `Note`                                                                                        | `@zukhruf/evals`            | The primitives: data to draw, with no HTML. Each chart carries the table that a reader reads in its place (ADR 0011).  |
+| `PromptfooSamples`, `PromptfooCall`, `PromptfooModelCall`                                                                                                  | `@zukhruf/evals/promptfoo`  | Adapts the results of a promptfoo run (`afterAll` or `promptfoo export`) into the samples of a run log.                |
+| `Page`, `HtmlRenderer`, `MarkdownRenderer`                                                                                                                 | `@zukhruf/evals/report`     | A page of sections, and the renderers that draw each primitive.                                                        |
+| `Summary`, `ValidityGap`, `Slices`, `RepeatSpread`, `Latency`, `Cost`, `Influence`, `Verdicts`, `AllPairs`, `TestsMoved`, `Trend`, `Cutoffs`, `TestScores` | `@zukhruf/evals/report`     | The building blocks of every family.                                                                                   |
+| `FieldErrors`, `FieldDiff`                                                                                                                                 | `@zukhruf/evals/structured` | The building blocks of structured answers.                                                                             |
 
 `./report` imports only the core, as every subpath does ([ADR 0001](adr/0001-one-package-with-a-subpath-for-each-shape-of-answer.md)). A family builds its sections from the primitives of the core, so `./report` never imports a family, and a family never imports `./report`. The host puts the sections of `./report` and of its family on one page.
 
@@ -26,22 +27,23 @@ A runner runs the tests and stores what each answer scored. A report reads one s
 
 Two surveys of 2026-11-27 read what structured-output evals show (26 kinds from about 30 sources) and where libraries keep the code of their reports (11 libraries). Ezz chose the kinds below. Each one is a building block, and its input says when it can be built ([report ADR 0001](adr/report/0001-a-host-composes-a-page-of-sections-and-each-section-is-built-from-its-input.md)).
 
-| Building block | Input                   | Question                                                       | Who shows it                                                                                                 |
-| -------------- | ----------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `Summary`      | `RunLog`                | How good is this run on each score, and does it meet a bar?    | SOB Table 2 (each metric with its 95% interval); Braintrust summary; Inspect AI's headline                   |
-| `ValidityGap`  | `RunLog`                | Does a valid answer hide wrong values?                         | SOB Figure 2 (JSON pass rate beside value accuracy); ExtractBench Table 5                                    |
-| `Slices`       | `RunLog`                | Where does a score drop?                                       | SOB by schema complexity; ExtractBench by domain; Kleister by length                                         |
-| `RepeatSpread` | `RunLog`                | Do the epochs of a test agree?                                 | Inspect AI epochs; Braintrust "Group by input"; Kleister ± SD over 3 runs                                    |
-| `Latency`      | `RunLog` of calls       | How long does an answer take?                                  | Braintrust Duration metric; Phoenix; micro1 (p50, p90)                                                       |
-| `Cost`         | `RunLog` of model calls | What does a run cost?                                          | Braintrust Tokens and Cost metrics; Inspect AI `model_usage`                                                 |
-| `Influence`    | `RunLog` or `RunPair`   | Does one test carry a score?                                   | R boot's `jack.after.boot` (Efron 1992); statsmodels' `OLSInfluence` (leave one observation out)             |
-| `FieldErrors`  | `RunLog`                | Which fields and items fail, and how?                          | nervaluate (correct, incorrect, partial, missed, spurious); Kleister per field; LLMStructBench (MK, MV, WV)  |
-| `FieldDiff`    | `RunLog` or `RunPair`   | What exactly is wrong in this answer?                          | SOB Table 10 (by hand). No surveyed tool has a diff that knows the fields; each one diffs text.              |
-| `Verdicts`     | `RunPair`               | Is the change better than the baseline beyond chance?          | Braintrust improvements and regressions; Miller 2024 (paired difference with its interval)                   |
-| `TestsMoved`   | `RunPair`               | Which tests moved, and how far?                                | Weave's scatter of two runs; Braintrust's diff of each row                                                   |
-| `Trend`        | many `RunLog`s          | Where do the scores go over the runs?                          | Phoenix's chart strip; LangSmith; HELM                                                                       |
-| `Cutoffs`      | `RunLog` or `RunPair`   | How does a score grow as a reader reads further down the list? | the depth view of the deleted `@zukhruf/mteb/report` (recall at each k); trec_eval's measure at each cut-off |
-| `TestScores`   | `RunPair`               | How does each test score in each run?                          | the query-by-query heatmap of the deleted `@zukhruf/mteb/report`                                             |
+| Building block | Input                   | Question                                                       | Who shows it                                                                                                                       |
+| -------------- | ----------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `Summary`      | `RunLog`                | How good is this run on each score, and does it meet a bar?    | SOB Table 2 (each metric with its 95% interval); Braintrust summary; Inspect AI's headline                                         |
+| `ValidityGap`  | `RunLog`                | Does a valid answer hide wrong values?                         | SOB Figure 2 (JSON pass rate beside value accuracy); ExtractBench Table 5                                                          |
+| `Slices`       | `RunLog`                | Where does a score drop?                                       | SOB by schema complexity; ExtractBench by domain; Kleister by length                                                               |
+| `RepeatSpread` | `RunLog`                | Do the epochs of a test agree?                                 | Inspect AI epochs; Braintrust "Group by input"; Kleister ± SD over 3 runs                                                          |
+| `Latency`      | `RunLog` of calls       | How long does an answer take?                                  | Braintrust Duration metric; Phoenix; micro1 (p50, p90)                                                                             |
+| `Cost`         | `RunLog` of model calls | What does a run cost?                                          | Braintrust Tokens and Cost metrics; Inspect AI `model_usage`                                                                       |
+| `Influence`    | `RunLog` or `RunPair`   | Does one test carry a score?                                   | R boot's `jack.after.boot` (Efron 1992); statsmodels' `OLSInfluence` (leave one observation out)                                   |
+| `FieldErrors`  | `RunLog`                | Which fields and items fail, and how?                          | nervaluate (correct, incorrect, partial, missed, spurious); Kleister per field; LLMStructBench (MK, MV, WV)                        |
+| `FieldDiff`    | `RunLog` or `RunPair`   | What exactly is wrong in this answer?                          | SOB Table 10 (by hand). No surveyed tool has a diff that knows the fields; each one diffs text.                                    |
+| `Verdicts`     | `RunPair`               | Is the change better than the baseline beyond chance?          | Braintrust improvements and regressions; Miller 2024 (paired difference with its interval)                                         |
+| `TestsMoved`   | `RunPair`               | Which tests moved, and how far?                                | Weave's scatter of two runs; Braintrust's diff of each row                                                                         |
+| `AllPairs`     | many `RunLog`s          | Which runs are better than which beyond chance?                | ranx's `compare` report (each run with the runs it beats); PyTerrier's `Experiment` with a correction (each p and its corrected p) |
+| `Trend`        | many `RunLog`s          | Where do the scores go over the runs?                          | Phoenix's chart strip; LangSmith; HELM                                                                                             |
+| `Cutoffs`      | `RunLog` or `RunPair`   | How does a score grow as a reader reads further down the list? | the depth view of the deleted `@zukhruf/mteb/report` (recall at each k); trec_eval's measure at each cut-off                       |
+| `TestScores`   | `RunPair`               | How does each test score in each run?                          | the query-by-query heatmap of the deleted `@zukhruf/mteb/report`                                                                   |
 
 Later: a page of more than two runs side by side, a source view that marks each value in the input (Google LangExtract; it needs a quote or an offset in each answer), and clusters of errors. Never: a server, a viewer app, a runner, a store, or an LLM judge.
 
@@ -203,6 +205,18 @@ const page = new Page('offers over the climb', [
 ```
 
 `Trend` keeps the order that the caller gives, and takes two runs or more (a tuple type). It takes the scores and slices that `Summary` takes, so a host passes both the same values. It gives one primitive, its line, which carries the table of the runs (ADR 0011). Each score shows its value and its interval in each run, over all its samples. A score whose bar is on a slice also gets a series right after its own, from each run's samples of that key, named as `Summary` names that row, such as `values_precision · page = offers` (#6410). A run with no sample of the key has no value in that series: a gap in the line and a dash in the table. The claim reads the first score over the whole run. A test that only some runs have counts in each run that has it, and the page says how many tests each run has.
+
+`AllPairs` shows the verdicts of one `AllPairsVerdicts` over the runs of the logs, in the order of the logs: a table of each run with its total and the runs it is better than beyond chance, as ranx's `compare` report marks them, and a table of each pair with its difference, p, Holm-adjusted p and verdict, as PyTerrier's `Experiment` adds a corrected p ([report ADR 0009](adr/report/0009-an-all-pairs-family-shows-each-run-with-the-runs-it-is-better-than-and-each-pair-with-its-holm-adjusted-p.md), [recipe](recipes/compare-every-pair-of-runs.md)). Logs whose pairs are not the verdicts' are a `RangeError`.
+
+```ts
+const verdicts = new AllPairsVerdicts({
+  score: { name: 'nDCG@10', higherIsBetter: true },
+  bootstrap: paired,
+}).verdicts([identified(bm25), identified(unicode61), identified(porter)]);
+const page = new Page('tokenizers', [
+  new AllPairs([bm25, unicode61, porter], { verdicts }),
+]);
+```
 
 ## When each page is written
 

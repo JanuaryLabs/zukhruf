@@ -8,6 +8,7 @@ export { ValidityGap } from './validity-gap.ts';
 export { Latency } from './latency.ts';
 export { Cost } from './cost.ts';
 export { Verdicts } from './verdicts.ts';
+export { AllPairs } from './all-pairs.ts';
 export { TestsMoved } from './tests-moved.ts';
 export { Trend } from './trend.ts';
 export { Influence } from './influence.ts';

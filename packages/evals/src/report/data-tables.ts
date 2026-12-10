@@ -1,4 +1,4 @@
-import type { Cell, Ends, Mark, Tone } from '../index.ts';
+import type { Cell, Ends, Mark, Run, TestedVerdict, Tone } from '../index.ts';
 import type { Numbers } from './part.ts';
 
 // A cell of text with no tone, as most cells of a table are.
@@ -62,3 +62,25 @@ export const withEnds = (value: number, ends: Ends | undefined) =>
 // A value with its interval and the resamples the interval keeps (#6267).
 export const withKept = ({ value, ends, interval }: Numbers) =>
   `${withEnds(value, ends)}${kept(interval)}`;
+
+// The verdict cell of each result of a paired verdict, as Verdicts and
+// AllPairs show it: an inconclusive test reads "no difference" on the page.
+export const verdictCells: Readonly<
+  Record<TestedVerdict['result'] | 'untested', Cell>
+> = {
+  better: { text: 'better', tone: 'good' },
+  worse: { text: 'worse', tone: 'bad' },
+  inconclusive: { text: 'no difference', tone: 'neutral' },
+  untested: { text: 'untested', tone: 'neutral' },
+};
+
+// The paired difference of a verdict with its interval, such as
+// +0.024 [+0.004, +0.046].
+export const difference = ({
+  difference: { observed, low, high },
+}: TestedVerdict) => `${signed(observed)} [${signed(low)}, ${signed(high)}]`;
+
+// The total of a score on a run; a total of no whole has no value, where
+// Ratio.value would show SOB's 0 (#6267).
+export const total = (run: Run, name: string) =>
+  fixed(run.total(name).ratio.quotient ?? Number.NaN);
