@@ -217,7 +217,7 @@ await using server = await new Postgres({
 
 ### Clone each database from a template
 
-A test whose schema is large spends most of its time on the migrations, because each `database()` starts empty. Meddit runs 73 migration files, 25 MB of SQL, in each test database: 6.5 s with no other load and 24-37 s while other tests run (#5682). A template database holds the schema once, and each test gets a clone of it in about 30 ms:
+A test whose schema is large spends most of its time on the migrations, because each `database()` starts empty. Meddit ran 73 migration files, 25 MB of SQL, in each test database: 6.5 s with no other load and 24-37 s while other tests ran (#5682). Since 2026-12-10 it clones each one from a template, as below (meddit #5683, #7781). A template database holds the schema once, and each test gets a clone of it in about 30 ms:
 
 ```ts
 import { hash } from 'node:crypto';
