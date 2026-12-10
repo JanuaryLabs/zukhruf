@@ -1,6 +1,6 @@
 # The promptfoo adapter gives the samples of a run, with the latest result of each answer
 
-Changed 2026-12-10, #7501 step 0: Run is Experiment. The scorecard class `Run` is `Experiment`, Braintrust's and LangSmith's word for one scored pass over a dataset, so that "run" can mean the TREC run (test-collections design ADR 0007). `IdentifiedRun` is `IdentifiedExperiment`, whose field is `experiment`, `RunLog#run()` is `RunLog#experiment()`, and `src/scoring/run.ts` is `src/scoring/experiment.ts`. The text below keeps the names of its date.
+Changed 2026-12-10, #7501 step 0: Run is Experiment. The scorecard class `Run` is `Experiment`, Braintrust's and LangSmith's word for one scored pass over a dataset, so that "run" can mean the TREC run (ranking ADR 0009). `IdentifiedRun` is `IdentifiedExperiment`, whose field is `experiment`, `RunLog#run()` is `RunLog#experiment()`, and `src/scoring/run.ts` is `src/scoring/experiment.ts`. The text below keeps the names of its date.
 
 Superseded in part on 2026-12-08 (#7630) for the readers. `PromptfooReaders` has `call: { from(result): K }` in place of `responseModel(result)`, and `PromptfooSamples<Answer, C, K extends Call>` gives each sample `call: K`. The host gives `new PromptfooCall()` (replayed when `response.cached`, else the row's `latencyMs`) or `new PromptfooModelCall({ requestModel, responseModel })`, which adds the two models and the usage of point 6 ([ADR 0012](./0012-a-sample-is-a-core-and-the-parts-that-its-runner-knows.md)).
 

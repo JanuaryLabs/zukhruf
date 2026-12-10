@@ -1,8 +1,6 @@
 import { QrelsCase } from './qrels-case.ts';
+import { trecId, trecLines } from './trec-lines.ts';
 
-// trec_eval splits a line on C's isspace (get_qrels.c:230-281).
-const TREC_SPACE = /[ \t\n\v\f\r]+/;
-const BYTE_ORDER_MARK = String.fromCodePoint(0xfeff);
 // trec_eval reads a grade with strtol, and pytrec_eval, ranx and BEIR with
 // int(): a whole number in decimal digits with an optional sign.
 const WHOLE_NUMBER = /^[+-]?[0-9]+$/;
@@ -37,20 +35,18 @@ export class Qrels {
   /** Reads TREC qrels lines, `query iteration document grade`, as trec_eval reads them. */
   static fromTrec(text: string): Qrels {
     const grades = new Judgments('the TREC qrels');
-    // trec_eval's main branch (5a3423cf) skips a UTF-8 byte order mark
-    // (input_utils.c:224-233).
-    const lines = (
-      text.startsWith(BYTE_ORDER_MARK) ? text.slice(1) : text
-    ).split('\n');
-    for (const [index, line] of lines.entries()) {
-      const fields = line.split(TREC_SPACE).filter((field) => field !== '');
+    for (const { number, text: line, fields } of trecLines(text)) {
       const [query, , document, grade] = fields;
-      if (query === undefined || query.startsWith('#')) continue;
-      if (fields.length !== 4 || document === undefined || grade === undefined)
+      if (
+        fields.length !== 4 ||
+        query === undefined ||
+        document === undefined ||
+        grade === undefined
+      )
         throw new RangeError(
-          `Line ${index + 1} of the TREC qrels has 4 fields, query iteration document grade, not ${fields.length}: ${JSON.stringify(line)}`,
+          `Line ${number} of the TREC qrels has 4 fields, query iteration document grade, not ${fields.length}: ${JSON.stringify(line)}`,
         );
-      grades.add(index + 1, query, document, grade);
+      grades.add(number, query, document, grade);
     }
     return grades.qrels();
   }
@@ -194,24 +190,6 @@ function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
 
 function upperFirst(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-// Each character that a TREC reader splits on: trec_eval's isspace, and
-// Python's str.isspace of pytrec_eval's, ranx's and ir_measures' split(),
-// which also holds U+001C to U+001F, U+0085 and the Unicode spaces.
-function splitByAReader(character: string): boolean {
-  const code = character.codePointAt(0) ?? 0;
-  return (
-    /\s/u.test(character) || (code >= 0x1c && code <= 0x1f) || code === 0x85
-  );
-}
-
-function trecId(id: string): string {
-  if (id === '' || [...id].some(splitByAReader))
-    throw new RangeError(
-      `A TREC file cannot hold the id ${JSON.stringify(id)}: a reader splits a line on white space`,
-    );
-  return id;
 }
 
 // Python's text mode reads \r as a line break too, and BEIR's csv.reader

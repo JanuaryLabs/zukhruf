@@ -1,10 +1,10 @@
 # The samples of a run take a scorer and name trec_eval's query set
 
-Status: Proposed 2026-12-10 (backlog #7501).
+Status: Accepted 2026-12-10 by Ezz ("Build it", backlog #7501).
 
 Decision-makers: the zukhruf session 0271221c, from core ADR 0012, the `PromptfooSamples` adapter and trec_eval's source.
 
-A **sample** is one answer of a run to one test, in one epoch ([core ADR 0012](../../../adr/0012-a-sample-is-a-core-and-the-parts-that-its-runner-knows.md)). Its core holds `test`, `epoch`, `case`, `scorecard`, `metadata` and `outcome` (`src/scoring/run-log.ts:142-160`). `RunLog` takes the samples and builds the scorecards of the run from them. `PromptfooSamples` is the adapter that gives the samples of a promptfoo run: a class that is `Iterable` over the samples, built from the rows and a set of readers (`src/promptfoo/promptfoo-samples.ts:58-63`, `:79-145`). promptfoo has scored each row, so the adapter reads the scorecard from `namedScores`.
+A **sample** is one answer of a run to one test, in one epoch ([core ADR 0012](../0012-a-sample-is-a-core-and-the-parts-that-its-runner-knows.md)). Its core holds `test`, `epoch`, `case`, `scorecard`, `metadata` and `outcome` (`src/scoring/run-log.ts:142-160`). `RunLog` takes the samples and builds the scorecards of the run from them. `PromptfooSamples` is the adapter that gives the samples of a promptfoo run: a class that is `Iterable` over the samples, built from the rows and a set of readers (`src/promptfoo/promptfoo-samples.ts:58-63`, `:79-145`). promptfoo has scored each row, so the adapter reads the scorecard from `namedScores`.
 
 A TREC run holds no scores of measures. Its samples need a scorer to give each scorecard. The first draft of this paper gave `rankings.samples({ qrels, weight })`, which cannot build a core sample.
 
@@ -47,15 +47,14 @@ In both sets, a query of the run that the qrels lack is not scored. The two copi
 - **A default query set.** trec_eval defaults to the intersection, and both copies use `-c`. Each default is wrong for some caller, and the two sets give other numbers with no error. A required option makes the choice show in the code.
 - **A boolean `complete`.** The word for the other mode would be missing, and a reader of `complete: false` must know trec_eval to read it.
 - **A weight for each query.** No leader and no copy weighs queries. It stays out until a caller needs it.
-- **A class with a scorer and a named query set.** This option is proposed.
+- **A class with a scorer and a named query set.** This option is chosen.
 
 ## Consequences
 
 - The scorer is the host's: usually a `ScorerSet` of `./ranking`'s measures with `RankingComparer`, as the recipe "Score a ranked list at a relevance level" builds it.
-- memory-curator's second 0/1 `QrelsCase` (`score.ts:137-147`, for the grade 2 and up) goes away. One raw `QrelsCase` for each query is enough, because each binary measure takes its `relevanceLevel` ([ranking ADR 0005](../../../adr/ranking/0005-a-binary-measure-reads-its-relevance-level-and-ndcg-reads-the-grade.md)).
-- When Ezz accepts the paper, this ADR moves to `docs/adr/ranking/` as ranking ADR 0011.
+- memory-curator's second 0/1 `QrelsCase` (`score.ts:137-147`, for the grade 2 and up) goes away. One raw `QrelsCase` for each query is enough, because each binary measure takes its `relevanceLevel` ([ranking ADR 0005](./0005-a-binary-measure-reads-its-relevance-level-and-ndcg-reads-the-grade.md)).
 
 ## Confirmation
 
-- A golden test scores one run and one qrels with a query missing from the run. With `'intersection'`, the mean of each measure equals trec_eval 10.0 without `-c`. With `'complete'`, it equals trec_eval `-c`.
-- A test gives the samples to `RunLog`, and the log builds the scorecards of the run with no error.
+- `src/ranking/run.golden.test.ts` scores `src/fixtures/test-collections/inputs/sets` (a qrels query that the run lacks, a run query that the qrels lack, a query with no relevant document) through `RunLog` with AP, RR, P@5, R@5 and nDCG@5. With `'intersection'`, each sample and the mean of each measure equal trec_eval at 5a3423cf without `-c`, to its 4 printed decimals; with `'complete'`, they equal trec_eval `-c`.
+- `src/ranking/run-samples.test.ts` checks each part of a sample: the test, the epoch 0, the case, the answer, the scorecard, `metadata` `{}`, no call, the order of the qrels, and the empty answer of a missing query in `'complete'`.

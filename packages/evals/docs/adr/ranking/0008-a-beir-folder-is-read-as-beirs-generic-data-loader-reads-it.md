@@ -1,6 +1,6 @@
 # A BEIR folder is read as BEIR's GenericDataLoader reads it
 
-Status: Proposed 2026-12-10 (backlog #7501).
+Status: Accepted 2026-12-10 by Ezz ("Build it", backlog #7501).
 
 Decision-makers: the zukhruf session 0271221c, from the sources of the leaders below. No split is left for Ezz.
 
@@ -20,14 +20,14 @@ ir_datasets 0.6.3 asserts the exact header (`datasets/beir.py:239`). memory-cura
 
 1. `corpus.jsonl`: `_id` and `text` are JSON strings, and `title` is a JSON string or missing. Other fields, such as `metadata`, are ignored.
 2. `queries.jsonl`: `_id` and `text` are JSON strings. Other fields, such as `metadata`, are ignored.
-3. `qrels/<split>.tsv`: the first line is skipped, as BEIR's `next(reader)` skips it, whatever it holds. Each other line is split on a tab, and a CR is stripped. The first three fields are the query, the document and the grade. The grade follows [design ADR 0005](0005-trec-files-are-read-as-trec-eval-reads-them.md), rule 4 (a `TypeError` when it is not a whole number), and a pair listed twice is a `RangeError`, as in rule 7.
+3. `qrels/<split>.tsv`: the first line is skipped, as BEIR's `next(reader)` skips it, whatever it holds. Each other line is split on a tab, and a CR is stripped. The first three fields are the query, the document and the grade. The grade follows [ranking ADR 0007](./0007-trec-files-are-read-as-trec-eval-reads-them.md), rule 4 (a `TypeError` when it is not a whole number), and a pair listed twice is a `RangeError`, as in rule 7.
 4. The collection keeps only the queries that the qrels hold, as BEIR does.
 5. An `_id` that is a JSON number is cast to its string, as BEIR's Hugging Face loader (`data_loader_hf.py:119`, `:142`) and mteb's `beir.ts:35` cast it: two of the three readers do, and the qrels hold every id as text. An `_id` of any other JSON type is a `TypeError`. A number `1` and a string `"1"` in one file give one id twice, which rule 6 refuses.
 6. An `_id` listed twice in `corpus.jsonl` or in `queries.jsonl` is a `RangeError`. BEIR overwrites it. No leader refuses it, but two documents under one id is the same error as a pair listed twice in qrels, which the package refuses.
 
 `testCollection.write(directory, { format: 'beir', split })` writes the same three files. A document without a title is written without `title`, so a read gives the same corpus back. The qrels file starts with the header `query-id\tcorpus-id\tscore`, as BEIR's `write_to_tsv` writes it. An id that holds a tab or a line break is a `RangeError`.
 
-The other form of the folder, `{ format: 'json' }`, reads and writes `qrels.json` in place of `qrels/<split>.tsv` ([design ADR 0008](0008-qrels-on-disk-are-ranxs-qrels-json.md)). Rules 1, 2, 4, 5 and 6 are the same.
+The other form of the folder, `{ format: 'json' }`, reads and writes `qrels.json` in place of `qrels/<split>.tsv` ([ranking ADR 0010](./0010-qrels-on-disk-are-ranxs-qrels-json.md)). Rules 1, 2, 4, 5 and 6 are the same.
 
 ## Considered Options
 
@@ -35,7 +35,7 @@ The other form of the folder, `{ format: 'json' }`, reads and writes `qrels.json
 - **Refuse a number `_id` (BEIR's generic loader keeps the JSON type).** One reader of three. Its kept number never matches the text id of a qrels line, so a lookup fails with no error.
 - **Require `title` (memory-curator).** BEIR reads it with `.get`, so a corpus without titles is valid BEIR.
 - **Also read MTEB's JSON Lines qrels now.** `@zukhruf/mteb` already reads them. It stays on the map as later.
-- **The BEIR layout as BEIR reads it.** This option is proposed.
+- **The BEIR layout as BEIR reads it.** This option is chosen.
 
 ## Consequences
 

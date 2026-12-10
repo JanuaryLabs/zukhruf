@@ -1,0 +1,8 @@
+q1 Q0 d3 1 0.9 bm25
+q1 Q0 d9 2 0.8 bm25
+q1 Q0 d1 3 0.8 bm25
+q1 Q0 d2 4 0.1 bm25
+q2 Q0 d8 1 1 bm25
+q2 Q0 d4 2 0.5 bm25
+q4 Q0 d7 1 1 bm25
+q9 Q0 d1 1 1 bm25

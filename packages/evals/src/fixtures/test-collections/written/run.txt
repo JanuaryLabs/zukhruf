@@ -1,0 +1,10 @@
+q1 Q0 d2 1 0.5 last
+q1 Q0 d10 2 0.5 last
+q1 Q0 d1 3 0.5 last
+q1 Q0 d3 4 1e-7 last
+q2 Q0 café 1 2 last
+q2 Q0 cafe 2 2 last
+q2 Q0 b 3 2 last
+q2 Q0 a 4 -1.5 last
+q10 Q0 z 1 3 last
+q10 Q0 y 2 0.25 last

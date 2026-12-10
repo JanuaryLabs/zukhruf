@@ -1,6 +1,6 @@
 # The caller gives the bootstrap its interval, and @zukhruf/statistics draws it
 
-Changed 2026-12-10, #7501 step 0: Run is Experiment. The scorecard class `Run` is `Experiment`, Braintrust's and LangSmith's word for one scored pass over a dataset, so that "run" can mean the TREC run (test-collections design ADR 0007). `IdentifiedRun` is `IdentifiedExperiment`, whose field is `experiment`, `RunLog#run()` is `RunLog#experiment()`, and `src/scoring/run.ts` is `src/scoring/experiment.ts`. The text below keeps the names of its date.
+Changed 2026-12-10, #7501 step 0: Run is Experiment. The scorecard class `Run` is `Experiment`, Braintrust's and LangSmith's word for one scored pass over a dataset, so that "run" can mean the TREC run (ranking ADR 0009). `IdentifiedRun` is `IdentifiedExperiment`, whose field is `experiment`, `RunLog#run()` is `RunLog#experiment()`, and `src/scoring/run.ts` is `src/scoring/experiment.ts`. The text below keeps the names of its date.
 
 `Bootstrap` gave the interval of SOB's `percentile_bounds`: the estimates at floor(0.025(n − 1)) and ceil(0.975(n − 1)), and `[0, 0]` for no scorecards. Those are SOB's choices, and ADR 0005 keeps a benchmark's choices in its caller. Five other places also computed a percentile interval of a bootstrap, so the loop and the quantile methods moved to `@zukhruf/statistics` (its ADR 0001, backlog #3819).
 

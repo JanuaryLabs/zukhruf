@@ -1,17 +1,12 @@
-import { compareStrings } from '@zukhruf/python';
-
 import type { Comparer } from '../scoring/comparer.ts';
 import type { QrelsCase } from './qrels-case.ts';
 import { Ranking } from './ranking.ts';
-
-type Scored = { readonly id: string; readonly score: number };
+import { type ScoredDocument, inTrecOrder } from './scored-document.ts';
 
 // Reads the ranked list of an answer and gives its Ranking against the qrels
 // of the case (Strategy). An answer is a list of ids, whose order is the
-// rank, or a list of scored ids ({ id, score }), which trec_eval 10.0's order
-// ranks: the score as a double from the highest, then the greater id by code
-// points (form_res_rels.c; ranking ADR 0002). JSON text of either is read as
-// it.
+// rank, or a list of scored ids ({ id, score }), which inTrecOrder ranks
+// (ranking ADR 0002). JSON text of either is read as it.
 export class RankingComparer implements Comparer<QrelsCase, Ranking> {
   compare(actual: unknown, testCase: QrelsCase): Ranking {
     return new Ranking(RankingComparer.#ids(actual), testCase.expected);
@@ -22,13 +17,7 @@ export class RankingComparer implements Comparer<QrelsCase, Ranking> {
       typeof actual === 'string' ? RankingComparer.#parse(actual) : actual;
     if (Array.isArray(value)) {
       if (value.every((id) => typeof id === 'string')) return value;
-      if (value.every(isScored))
-        return value
-          .toSorted(
-            (left, right) =>
-              right.score - left.score || compareStrings(right.id, left.id),
-          )
-          .map(({ id }) => id);
+      if (value.every(isScored)) return inTrecOrder(value).map(({ id }) => id);
     }
     throw new TypeError(
       `An actual answer is a list of ids or of { id, score }, or its JSON text, not ${JSON.stringify(actual)}`,
@@ -45,7 +34,7 @@ export class RankingComparer implements Comparer<QrelsCase, Ranking> {
   }
 }
 
-function isScored(value: unknown): value is Scored {
+function isScored(value: unknown): value is ScoredDocument {
   return (
     typeof value === 'object' &&
     value !== null &&

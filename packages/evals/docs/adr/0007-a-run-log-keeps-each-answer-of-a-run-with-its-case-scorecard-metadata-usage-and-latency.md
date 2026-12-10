@@ -1,6 +1,6 @@
 # A run log keeps each answer of a run with its case, scorecard, metadata, usage and latency
 
-Changed 2026-12-10, #7501 step 0: Run is Experiment. The scorecard class `Run` is `Experiment`, Braintrust's and LangSmith's word for one scored pass over a dataset, so that "run" can mean the TREC run (test-collections design ADR 0007). `IdentifiedRun` is `IdentifiedExperiment`, whose field is `experiment`, `RunLog#run()` is `RunLog#experiment()`, and `src/scoring/run.ts` is `src/scoring/experiment.ts`. The text below keeps the names of its date.
+Changed 2026-12-10, #7501 step 0: Run is Experiment. The scorecard class `Run` is `Experiment`, Braintrust's and LangSmith's word for one scored pass over a dataset, so that "run" can mean the TREC run (ranking ADR 0009). `IdentifiedRun` is `IdentifiedExperiment`, whose field is `experiment`, `RunLog#run()` is `RunLog#experiment()`, and `src/scoring/run.ts` is `src/scoring/experiment.ts`. The text below keeps the names of its date.
 
 Superseded in part on 2026-12-08 (#7630) for points 2 and 5 and the status update of 2026-12-01. A sample is a core (test, epoch, case, scorecard, metadata, outcome) with no weight, latency or call: the weight is `case.weight`. A runner adds a `call: Call` (new with its `latencyMs`, or replayed with none) or a `call: ModelCall` (a `Call` with `requestModel`, `responseModel` and `usage`), and `RunInfo` has no `requestModel` ([ADR 0012](./0012-a-sample-is-a-core-and-the-parts-that-its-runner-knows.md)).
 

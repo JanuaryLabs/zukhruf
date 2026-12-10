@@ -1,6 +1,6 @@
 # One promptfoo assertion grades a scorer as a GradingResult weighted by its whole, and a breakdown is its own assertion
 
-Changed 2026-12-10, #7501 step 0: Run is Experiment. The scorecard class `Run` is `Experiment`, Braintrust's and LangSmith's word for one scored pass over a dataset, so that "run" can mean the TREC run (test-collections design ADR 0007). `IdentifiedRun` is `IdentifiedExperiment`, whose field is `experiment`, `RunLog#run()` is `RunLog#experiment()`, and `src/scoring/run.ts` is `src/scoring/experiment.ts`. The text below keeps the names of its date.
+Changed 2026-12-10, #7501 step 0: Run is Experiment. The scorecard class `Run` is `Experiment`, Braintrust's and LangSmith's word for one scored pass over a dataset, so that "run" can mean the TREC run (ranking ADR 0009). `IdentifiedRun` is `IdentifiedExperiment`, whose field is `experiment`, `RunLog#run()` is `RunLog#experiment()`, and `src/scoring/run.ts` is `src/scoring/experiment.ts`. The text below keeps the names of its date.
 
 Status: Accepted 2026-12-01 (backlog #6809). Supersedes in part [ADR 0006](0006-with-promptfoo-each-metric-is-one-assertion-that-reads-the-vars-of-its-test.md), [ADR 0007](0007-a-metric-assertion-is-a-promptfoo-assertion-object-in-a-typescript-config.md) and [ADR 0013](0013-a-scorer-assertion-reaches-promptfoo-as-a-file-reference-to-a-function-of-its-assertion-module.md).
 

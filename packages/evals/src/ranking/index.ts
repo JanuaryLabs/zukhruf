@@ -11,5 +11,8 @@ export { RankedMatches } from './ranked-matches.ts';
 export type { Ranking } from './ranking.ts';
 export { RankingComparer } from './ranking-comparer.ts';
 export { ReciprocalRank } from './reciprocal-rank.ts';
+export { Run } from './run.ts';
+export { RunSamples } from './run-samples.ts';
+export type { ScoredDocument } from './scored-document.ts';
 export { TestCollection } from './test-collection.ts';
 export { Unjudged } from './unjudged.ts';

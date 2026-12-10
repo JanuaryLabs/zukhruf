@@ -1,6 +1,6 @@
 # Many changes are compared with one baseline as one family, whose secondary scores wait for their primary
 
-Changed 2026-12-10, #7501 step 0: Run is Experiment. The scorecard class `Run` is `Experiment`, Braintrust's and LangSmith's word for one scored pass over a dataset, so that "run" can mean the TREC run (test-collections design ADR 0007). `IdentifiedRun` is `IdentifiedExperiment`, whose field is `experiment`, `RunLog#run()` is `RunLog#experiment()`, and `src/scoring/run.ts` is `src/scoring/experiment.ts`. The text below keeps the names of its date.
+Changed 2026-12-10, #7501 step 0: Run is Experiment. The scorecard class `Run` is `Experiment`, Braintrust's and LangSmith's word for one scored pass over a dataset, so that "run" can mean the TREC run (ranking ADR 0009). `IdentifiedRun` is `IdentifiedExperiment`, whose field is `experiment`, `RunLog#run()` is `RunLog#experiment()`, and `src/scoring/run.ts` is `src/scoring/experiment.ts`. The text below keeps the names of its date.
 
 Superseded in part on 2026-12-10 (#7757) for point 9 and the classes. `ManyToOneVerdicts` and `AllPairsVerdicts` take `comparison: PairedComparison`, where they took `bootstrap: PairedBootstrap`. Each score draws the bootstrap, then the paired permutation test, from one generator, in the order of point 9, and its p is the permutation test's ([ADR 0014](./0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)).
 

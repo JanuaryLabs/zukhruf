@@ -1,6 +1,6 @@
 # TREC files are read as trec_eval reads them
 
-Status: Proposed 2026-12-10 (backlog #7501).
+Status: Accepted 2026-12-10 by Ezz ("Build it", backlog #7501).
 
 Decision-makers: the zukhruf session 0271221c, from the sources of the leaders below. No split is left for Ezz.
 
@@ -21,14 +21,14 @@ Read:
 2. A qrels line has exactly 4 fields: the query, the iteration, the document and the grade. The iteration is dropped.
 3. A run line has 6 fields or more: the query, the iteration, the document, the rank, the score and the name. The iteration and the rank are dropped. A field after the name is ignored, as trec_eval does.
 4. The grade is a whole number, and a negative grade stays. A grade that is not a whole number is the `TypeError` that `QrelsCase` throws (`src/ranking/qrels-case.ts:32-36`). One class, for every reader and the constructor.
-5. The score is a finite double, read with `Number`. `1e-7` is a score: `strtod` reads the exponent form (`input_utils.c:46-76`), so JavaScript's `String(1e-7)` writes a score that trec_eval reads.
+5. The score is a finite decimal number: an optional sign, digits with an optional fraction, and an optional exponent. Both trec_eval's `strtod` and Python's `float()`, the reader of pytrec_eval, ranx and ir_measures, read this form whole and to the same double. `1e-7` is a score: `strtod` reads the exponent form (`input_utils.c:46-76`), so JavaScript's `String(1e-7)` writes a score that trec_eval reads. Any other text is a `RangeError`: `inf`, `nan`, a number that overflows to infinity, and the forms that only one of the two reads, such as hex (`0x10`: `strtod` reads 16, `float()` refuses it) and underscores (`1_000`: `float()` reads 1000, `strtod` reads 1).
 6. The name of the run is the name of the last line, as trec_eval keeps it. A file whose lines have other names is not refused: no leader refuses it.
 7. A pair listed twice in qrels is a `RangeError`, as pytrec_eval refuses it. A document listed twice for one query of a run is a `RangeError`, as trec_eval and pytrec_eval refuse it.
 8. A file with no line is a `RangeError`, as trec_eval refuses it.
 
 Order:
 
-9. A run is ordered by **trec_eval's order**: the score from the highest, then the greater document id by code points (`form_res_rels.c`; [ranking ADR 0002](../../../adr/ranking/0002-ranking-orders-scored-ids-by-the-exact-score-as-trec-eval-10-does.md)). One private function of `./ranking` holds this rule. `RankingComparer` (today the private `RankingComparer.#ids`, `src/ranking/ranking-comparer.ts:25-31`), `run.ranked(query)` and `run.toTrec()` call it. retrieval-eval's `RunFile.write` (`packages/run/src/run-file.ts:18-22`) holds a second copy today, and it goes away when retrieval-eval writes with `run.toTrec()`.
+9. A run is ordered by **trec_eval's order**: the score from the highest, then the greater document id by code points (`form_res_rels.c`; [ranking ADR 0002](./0002-ranking-orders-scored-ids-by-the-exact-score-as-trec-eval-10-does.md)). One function of `./ranking`, `inTrecOrder` (`src/ranking/scored-document.ts`), holds this rule, and the package does not export it. `RankingComparer`, `run.ranked(query)` and `run.toTrec()` call it. retrieval-eval's `RunFile.write` (`packages/run/src/run-file.ts:18-22`) holds a second copy today, and it goes away when retrieval-eval writes with `run.toTrec()`.
 
 Write:
 
@@ -46,16 +46,18 @@ Write:
 - **Keep a duplicate qrels pair (trec_eval) or overwrite it (BEIR, ranx, ir_measures).** Two grades for one pair is a judging error. pytrec_eval's refusal is the only rule that shows it.
 - **Keep the iteration column (ir_measures `Qrel.iteration`, ir_datasets `TrecQrel.iteration`).** trec_eval, pytrec_eval and ranx drop it, and no measure of `./ranking` reads it.
 - **Make up scores from the order (npm `retrieval-eval` writes `length - index`).** The package would invent data that the file then shows as the system's scores.
-- **Any white space, order by score, trec_eval's rules.** This option is proposed.
+- **Any white space, order by score, trec_eval's rules.** This option is chosen.
 
 ## Consequences
 
 - memory-curator's runs (6 single-space fields on each line, device survey probe) read unchanged.
-- trec_eval reads `inf` as a `sim` (`strtod`). This reader refuses it, because `RankingComparer` reads finite scores only (`ranking-comparer.ts:48-57`). No copy writes `inf`.
+- trec_eval's main branch reads `inf` as a `sim` (`str_to_double(sim_str, TRUE, …)`, `get_trec_results.c:288`) and reads a score such as `1.5x` as 1.5 with a warning ("partially read", `input_utils.c:76-78`). This reader refuses both, because `RankingComparer` reads finite scores only and a score that trec_eval reads in part is a file error. No copy writes either.
+- trec_eval's main branch refuses a qrels pair listed twice when it scores the query ("duplicate docs", `form_res_rels.c:141-151`), although `get_qrels.c` reads it: rule 7 agrees with it there too.
 - A `Run` refuses a query with no documents: a TREC file cannot hold it, so a write and a read would lose it.
-- The open point of the first draft (does trec_eval read `1e-7`) is closed by the source. The golden test below proves it on the binary.
+- The open point of the first draft (does trec_eval read `1e-7`) is closed by the source, and the golden test below proves it on the binary.
 
 ## Confirmation
 
-- A golden test writes qrels and a run with `Qrels.toTrec` and `Run.toTrec`, with scores such as `1e-7` and ties, and compares each measure of `./ranking` with trec_eval 10.0 (5a3423cf) `-q` and with pytrec_eval 0.5.11, as `src/ranking/pytrec-eval.golden.test.ts` does today.
+- `src/ranking/run.golden.test.ts` reads `src/fixtures/test-collections/inputs/run.txt` (a byte order mark, tabs, runs of spaces, CRLF, `#` and blank lines, a seventh field, `1e-7`, `+3`, `.25`, ties, `café` beside `cafe`, two names) and the run that `Run.toTrec` writes from it, and each gives the order, the count and the name that trec_eval at 5a3423cf gives (its `recip_rank` against a qrels that judges one document at a time, its `num_ret` and its `runid`). pytrec_eval 0.5.11's `parse_run` and ranx 0.3.21's `Run.from_file` read the written run to the same scores, and ranx to the same name. `generate.py` beside the fixture builds trec_eval from its pinned archive and makes `expected.json`.
+- `src/ranking/qrels.golden.test.ts` does the same for qrels (part A).
 - Each rule above has a test through the public surface: two spaces and a tab, CRLF, a `#` line, 7 run fields, a grade of `1.5` (`TypeError`), a pair twice and a document twice (`RangeError`), an empty file, two names (the last wins).

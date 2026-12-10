@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/evals",
   "version": "0.8.70",
-  "description": "Scores the answers of an eval against their labels and shows runs on pages: a core of ratios and totals, ./structured for structured values, ./classification as scikit-learn scores labels, ./ranking as trec_eval scores ranked lists, ./promptfoo, ./report.",
+  "description": "Scores the answers of an eval against their labels and shows runs on pages: a core of ratios and totals, ./structured, ./classification as scikit-learn, ./ranking as trec_eval with TREC, BEIR and ranx files, ./promptfoo, ./report.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -22,6 +22,8 @@
     "scikit-learn",
     "ranking",
     "trec_eval",
+    "qrels",
+    "beir",
     "ndcg",
     "precision",
     "recall",

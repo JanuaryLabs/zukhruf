@@ -1,6 +1,6 @@
 # @zukhruf/evals
 
-An eval sends inputs to a harness and scores each answer against its label. This package scores the answers and shows them: `./report` draws a page of one run, a run pair or many runs. It does not run the harness, load the dataset or store the results. A runner does that work, and the package has an adapter for promptfoo.
+An eval sends inputs to a harness and scores each answer against its label. This package scores the answers and shows them: `./report` draws a page of one run, a run pair or many runs. It does not run the harness or store the results: a runner does that work, and the package has an adapter for promptfoo. `./ranking` reads and writes the files of a test collection, its qrels, its runs and BEIR folders, as trec_eval, ranx and BEIR read them ([ranking ADR 0006](docs/adr/ranking/0006-test-collection-files-live-in-ranking-the-subpath-of-the-ranked-list-answer.md)).
 
 The answers of evals have different shapes: a structured record, a label, a ranked list, a partition. Each shape has its own rules, so each shape has its own subpath. All subpaths share one core: a scorer gives a ratio for one answer, and a runner adds the ratios of many answers. The words are defined in [CONTEXT.md](CONTEXT.md).
 
@@ -12,7 +12,7 @@ The answers of evals have different shapes: a structured record, a label, a rank
 | `@zukhruf/evals/promptfoo`          | The adapter that makes a scorer or a scorer set a promptfoo assertion, and reads the rows of a promptfoo run as the samples of a run log.                                                                                                                                                                                                                                  |
 | `@zukhruf/evals/structured`         | Compares a structured value with the value that a person labelled.                                                                                                                                                                                                                                                                                                         |
 | `@zukhruf/evals/classification`     | Compares the actual labels of an answer with its expected labels, as scikit-learn's `sklearn.metrics` does (ADR 0003).                                                                                                                                                                                                                                                     |
-| `@zukhruf/evals/ranking`            | Compares a ranked list with the qrels of its query, as trec_eval 10.0 does through pytrec_eval 0.5.11 (ranking ADRs 0001, 0002 and 0004).                                                                                                                                                                                                                                  |
+| `@zukhruf/evals/ranking`            | Compares a ranked list with the qrels of its query, as trec_eval 10.0 does through pytrec_eval 0.5.11 (ranking ADRs 0001, 0002 and 0004), and reads and writes TREC qrels and runs, ranx's qrels JSON and BEIR folders (ranking ADRs 0006 to 0011).                                                                                                                        |
 | `@zukhruf/evals/clustering` (later) | Compares a partition with a labelled partition, as the CoNLL reference scorer does.                                                                                                                                                                                                                                                                                        |
 | `@zukhruf/evals/report`             | Pages that a host composes from building blocks over one run, a run pair or many runs, and their renderers: `Page`, `HtmlRenderer`, `MarkdownRenderer`, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `Latency`, `Cost`, `Verdicts`, `AllPairs`, `TestsMoved`, `Trend`, `Influence`, `Cutoffs` and `TestScores` are built ([docs/report.md](docs/report.md), #6108). |
 
@@ -557,6 +557,71 @@ nauc(confidences, ndcgAt10); // MTEB's nauc_ndcg_at_10_max
 
 With promptfoo, one test is one query: `vars.expected` holds its qrels, and the output is its ranked list. Give `ScorerAssertion` the comparer and `new QrelsVarsCase()`, as in [Use it with promptfoo](#use-it-with-promptfoo).
 
+### Read and write test collections
+
+A **test collection** is what a retrieval eval needs on disk: the **corpus** (the documents), the **queries** and the **qrels** (for each query, the grade of each judged document). A **run** is one system's scored documents for each query, and its name. `./ranking` reads and writes them in the formats that the leaders read:
+
+- **TREC files**, as trec_eval reads them ([ranking ADR 0007](docs/adr/ranking/0007-trec-files-are-read-as-trec-eval-reads-them.md)): qrels lines `query 0 document grade`, run lines `query Q0 document rank score name`, with the fields split on any white space.
+- **ranx's qrels JSON** ([ranking ADR 0010](docs/adr/ranking/0010-qrels-on-disk-are-ranxs-qrels-json.md)): `{ query: { document: grade } }`. It is the on-disk qrels of an eval.
+- **BEIR folders**, as BEIR's `GenericDataLoader` reads them ([ranking ADR 0008](docs/adr/ranking/0008-a-beir-folder-is-read-as-beirs-generic-data-loader-reads-it.md)): `corpus.jsonl`, `queries.jsonl` and `qrels/<split>.tsv`, or `qrels.json` in place of the TSV.
+
+A TREC run is `Run`, after ranx's `Run` and trec_eval's `run_id`; the core's class of scorecards is `Experiment` ([ranking ADR 0009](docs/adr/ranking/0009-a-trec-run-is-a-run-and-the-cores-scorecard-run-takes-another-name.md)). A run against its qrels gives the samples of a `RunLog` ([ranking ADR 0011](docs/adr/ranking/0011-the-samples-of-a-run-take-a-scorer-and-name-trec-evals-query-set.md)). The caller names the **query set**: `'intersection'`, trec_eval's default, the queries of the qrels that the run holds, or `'complete'`, trec_eval's `-c`, every query of the qrels, where a query that the run lacks scores 0.
+
+```ts
+import { readFile, writeFile } from 'node:fs/promises';
+
+import { RunLog, ScorerSet } from '@zukhruf/evals';
+import {
+  NormalizedDcg,
+  Qrels,
+  RankingComparer,
+  Run,
+  RunSamples,
+  TestCollection,
+} from '@zukhruf/evals/ranking';
+
+const qrels = Qrels.fromJson(await readFile('qrels.json', 'utf8'));
+const run = Run.fromTrec(await readFile('bm25.run', 'utf8'));
+
+await writeFile('qrels.txt', qrels.toTrec());
+await writeFile('bm25.run', run.toTrec());
+
+const log = new RunLog(
+  { id: 'bm25-2026-12-10', label: run.name, createdAt: new Date() },
+  new RunSamples(run, {
+    qrels,
+    scorer: new ScorerSet(
+      { 'nDCG@10': new NormalizedDcg({ k: 10 }) },
+      { comparer: new RankingComparer() },
+    ),
+    queries: 'complete', // trec_eval -c: a query that the run lacks scores 0
+  }),
+);
+
+const scifact = await TestCollection.read('scifact', {
+  format: 'beir',
+  split: 'test',
+});
+// scifact.corpus: Map<id, { title, text }>, scifact.queries: Map<id, text>, scifact.qrels: Qrels
+```
+
+| Call                                              | What happens                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Qrels.fromTrec(text)`                            | skips a byte order mark, blank lines and `#` lines; splits each other line on any white space (CRLF too) into exactly 4 fields; drops the iteration; a grade that is not a whole number is a `TypeError`; a negative grade stays (unjudged); a pair listed twice is a `RangeError` (pytrec_eval); a file with no line is a `RangeError` (trec_eval)                              |
+| `Qrels.fromBeir(tsv)`                             | skips the first line, whatever it holds, as BEIR's `next(reader)` does; splits each other line on a tab; the first three fields are the query, the document and the grade; the grade and pair rules of `fromTrec`                                                                                                                                                                |
+| `Qrels.fromJson(text)`                            | `JSON.parse`, then an object of objects of whole-number grades; another JSON type is a `TypeError`; no query, or a query with no documents, is a `RangeError`                                                                                                                                                                                                                    |
+| `qrels.case(query)`                               | the `QrelsCase` of the query, with the weight 1; a query that the qrels lack is a `RangeError`                                                                                                                                                                                                                                                                                   |
+| `Run.fromTrec(text)`                              | the line rules of `Qrels.fromTrec`, with 6 fields or more and the fields after the sixth ignored (trec_eval); drops the iteration and the rank; the score is a finite decimal number, such as `1e-7`, which trec_eval's `strtod` and Python's `float()` both read whole; the name is the one of the last line; a document listed twice for a query is a `RangeError` (trec_eval) |
+| `new Run(documents, { name })`                    | refuses with a `RangeError` a run with no query, a query with no documents, a document listed twice, a score that is not finite, and a name that is empty or holds white space                                                                                                                                                                                                   |
+| `run.ranked(query)` / `run.toTrec()`              | trec_eval's order: the score from the highest, then the greater id by code points, the rule that `RankingComparer` also applies (ranking ADR 0002); `toTrec` writes `query Q0 document rank score name`, the rank from 1; `ranked` of a query that the run lacks is a `RangeError`                                                                                               |
+| `qrels.toTrec()` / `toBeir()` / `toJson()`        | `query 0 document grade` lines / the header `query-id\tcorpus-id\tscore`, then tab rows / ranx's JSON with a 2-space indent; each ends with a newline                                                                                                                                                                                                                            |
+| any TREC or TSV writer                            | an id that holds white space (a tab, a line break or a leading double quote for TSV) is a `RangeError`: no reader could read it back                                                                                                                                                                                                                                             |
+| `new RunSamples(run, { qrels, scorer, queries })` | one answered sample for each query of the query set, in the order of the qrels: its `test` is the query, its `epoch` 0, its `case` `qrels.case(query)`, its `answer` `run.ranked(query)` (`[]` for a query that the run lacks, in `'complete'`), its `scorecard` `scorer.score(answer, case)`, its `metadata` `{}`; no call part, as a run file holds no latency (core ADR 0012) |
+| `TestCollection.read(directory, options)`         | reads `corpus.jsonl` (`_id`, `title` optional, `text`), `queries.jsonl` (`_id`, `text`), and `qrels/<split>.tsv` or `qrels.json`; ignores other fields, such as `metadata`; keeps only the queries that the qrels hold, as BEIR does; a number `_id` is read as its string; an `_id` of another JSON type is a `TypeError`; an `_id` listed twice is a `RangeError`              |
+| `testCollection.write(directory, options)`        | writes the same files; a document without a title is written without `title`                                                                                                                                                                                                                                                                                                     |
+
+The golden tests read and write each format against its owner: trec_eval at 5a3423cf, built by `src/fixtures/test-collections/generate.py`, for the order, the count and the name of a run and for both query sets; pytrec_eval 0.5.11 and ranx 0.3.21 for TREC qrels, runs and qrels JSON; BEIR 2.2.0 for BEIR folders. The recipe [Score a TREC run against its qrels](docs/recipes/score-a-trec-run-against-its-qrels.md) writes both files, reads them back and scores them in both query sets.
+
 ## Use it with promptfoo
 
 `ScorerAssertion` and `BreakdownAssertion` are in `./promptfoo`. Each takes the comparer and the case reader of a family, and reads the case from the vars of the test. The sample below scores labels. [docs/structured.md](docs/structured.md) has a structured sample.
@@ -662,34 +727,39 @@ An assertion that throws is not a failed call either: it is a defect of the scor
 
 The package throws the built-in error classes, and `UnscoredAnswerError` of `./promptfoo`. A `RangeError` is a value outside the rules of a part. An `Error` is a name that no scorecard gives, or a case field that a case reader cannot read. A `TypeError` is a value of the wrong type.
 
-| Error                 | When                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RangeError`          | `run.add` gets another weight for a test id that the run has.                                                                                                                                                                                                                                                                                                                                                          |
-| `RangeError`          | `paired.verdict` gets a test id that is in one run only, or a test whose weight differs between the two runs.                                                                                                                                                                                                                                                                                                          |
-| `RangeError`          | `verdicts` of `ManyToOneVerdicts` or `AllPairsVerdicts` gets two runs with one id; `new Verdicts(pair, { verdicts })` gets a pair whose ids are not the verdicts' ids; `new AllPairs(logs, { verdicts })` gets logs whose pairs are not the verdicts' pairs.                                                                                                                                                           |
-| `RangeError`          | A penalty of `Penalized` gives a factor outside [0, 1].                                                                                                                                                                                                                                                                                                                                                                |
-| `RangeError`          | `ShortfallPenalty` gets a target or a power that is not more than 0.                                                                                                                                                                                                                                                                                                                                                   |
-| `RangeError`          | `BinaryAverage` reads multilabel counts, a class set of more than two classes, or a positive label outside the class set.                                                                                                                                                                                                                                                                                              |
-| `RangeError`          | `ProbabilityComparer` gets a case that does not have exactly one expected label, or a probability outside [0, 1].                                                                                                                                                                                                                                                                                                      |
-| `RangeError`          | `ClassCounts` gets a row of a label indicator matrix that does not hold one 0 or 1 for each column, sides and weights of different lengths, or a multiclass answer with no label or more than one label on a side. `confusionMatrix()` of multilabel counts also throws it.                                                                                                                                            |
-| `RangeError`          | `brierScore.mean` gets weights of another length, or an answer with no probability of the label that it reads.                                                                                                                                                                                                                                                                                                         |
-| `RangeError`          | `RankingComparer` or `Ranking` gets a ranked list that holds a document twice. `RankedMatches`, `NormalizedDcg`, `AveragePrecision`, `ReciprocalRank`, `HitRate` or `Unjudged` gets a `k` that is not a whole number of 1 or more. `RankedMatches`, `AveragePrecision`, `ReciprocalRank`, `HitRate`, `BinaryPreference` or `InferredAveragePrecision` gets a `relevanceLevel` that is not a whole number of 1 or more. |
-| `UnscoredAnswerError` | `PromptfooSamples` reads a run with answers that no assertion scored, since an assertion threw or failed with no score; `tests` holds each test and epoch with promptfoo's reason.                                                                                                                                                                                                                                     |
-| `Error`               | `totals.get(name)` gets a name that no scorecard gave.                                                                                                                                                                                                                                                                                                                                                                 |
-| `Error`               | `bootstrap.interval` gets a name that a scorecard does not give.                                                                                                                                                                                                                                                                                                                                                       |
-| `Error`               | `paired.verdict` gets a name that no scorecard of the baseline experiment or of the change experiment gives.                                                                                                                                                                                                                                                                                                           |
-| `Error`               | `LabelVarsCase` reads an expected value that is not a label or a list of labels. `LabelVarsCase` reads a `vars.weight` that is not a number.                                                                                                                                                                                                                                                                           |
-| `TypeError`           | `BrierScore` without a `positiveLabel` sorts the labels of an answer, and they mix a number and a string, which scikit-learn refuses.                                                                                                                                                                                                                                                                                  |
-| `TypeError`           | `LabelComparer` gets an actual answer that is not a label, a list of labels or text, such as a `Map` or a `Set`.                                                                                                                                                                                                                                                                                                       |
-| `TypeError`           | `ProbabilityComparer` gets an actual answer that is not a `Map`, a plain object or the JSON text of an object.                                                                                                                                                                                                                                                                                                         |
-| `TypeError`           | `RankingComparer` gets an actual answer that is not a list of ids, a list of `{ id, score }` with a finite score, or the JSON text of one.                                                                                                                                                                                                                                                                             |
-| `TypeError`           | `QrelsVarsCase` reads a `vars.expected` that is missing or not an object, or a `vars.weight` that is not a number. `QrelsCase` gets a grade that is not a whole number; the message names the document.                                                                                                                                                                                                                |
+| Error                 | When                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RangeError`          | `run.add` gets another weight for a test id that the run has.                                                                                                                                                                                                                                                                                                                                                              |
+| `RangeError`          | `paired.verdict` gets a test id that is in one run only, or a test whose weight differs between the two runs.                                                                                                                                                                                                                                                                                                              |
+| `RangeError`          | `verdicts` of `ManyToOneVerdicts` or `AllPairsVerdicts` gets two runs with one id; `new Verdicts(pair, { verdicts })` gets a pair whose ids are not the verdicts' ids; `new AllPairs(logs, { verdicts })` gets logs whose pairs are not the verdicts' pairs.                                                                                                                                                               |
+| `RangeError`          | A penalty of `Penalized` gives a factor outside [0, 1].                                                                                                                                                                                                                                                                                                                                                                    |
+| `RangeError`          | `ShortfallPenalty` gets a target or a power that is not more than 0.                                                                                                                                                                                                                                                                                                                                                       |
+| `RangeError`          | `BinaryAverage` reads multilabel counts, a class set of more than two classes, or a positive label outside the class set.                                                                                                                                                                                                                                                                                                  |
+| `RangeError`          | `ProbabilityComparer` gets a case that does not have exactly one expected label, or a probability outside [0, 1].                                                                                                                                                                                                                                                                                                          |
+| `RangeError`          | `ClassCounts` gets a row of a label indicator matrix that does not hold one 0 or 1 for each column, sides and weights of different lengths, or a multiclass answer with no label or more than one label on a side. `confusionMatrix()` of multilabel counts also throws it.                                                                                                                                                |
+| `RangeError`          | `brierScore.mean` gets weights of another length, or an answer with no probability of the label that it reads.                                                                                                                                                                                                                                                                                                             |
+| `RangeError`          | `RankingComparer` or `Ranking` gets a ranked list that holds a document twice. `RankedMatches`, `NormalizedDcg`, `AveragePrecision`, `ReciprocalRank`, `HitRate` or `Unjudged` gets a `k` that is not a whole number of 1 or more. `RankedMatches`, `AveragePrecision`, `ReciprocalRank`, `HitRate`, `BinaryPreference` or `InferredAveragePrecision` gets a `relevanceLevel` that is not a whole number of 1 or more.     |
+| `RangeError`          | A test-collection file or object out of its format: a TREC line with too few fields (qrels: not 4, run: under 6); a run score that is not a finite decimal number; a pair, a run document or an `_id` listed twice; a file, run or qrels with no query; a query with no documents; an id with white space on write; a run name that is empty or holds white space; `qrels.case` or `run.ranked` of a query that they lack. |
+| `UnscoredAnswerError` | `PromptfooSamples` reads a run with answers that no assertion scored, since an assertion threw or failed with no score; `tests` holds each test and epoch with promptfoo's reason.                                                                                                                                                                                                                                         |
+| `Error`               | `totals.get(name)` gets a name that no scorecard gave.                                                                                                                                                                                                                                                                                                                                                                     |
+| `Error`               | `bootstrap.interval` gets a name that a scorecard does not give.                                                                                                                                                                                                                                                                                                                                                           |
+| `Error`               | `paired.verdict` gets a name that no scorecard of the baseline experiment or of the change experiment gives.                                                                                                                                                                                                                                                                                                               |
+| `Error`               | `LabelVarsCase` reads an expected value that is not a label or a list of labels. `LabelVarsCase` reads a `vars.weight` that is not a number.                                                                                                                                                                                                                                                                               |
+| `TypeError`           | `BrierScore` without a `positiveLabel` sorts the labels of an answer, and they mix a number and a string, which scikit-learn refuses.                                                                                                                                                                                                                                                                                      |
+| `TypeError`           | `LabelComparer` gets an actual answer that is not a label, a list of labels or text, such as a `Map` or a `Set`.                                                                                                                                                                                                                                                                                                           |
+| `TypeError`           | `ProbabilityComparer` gets an actual answer that is not a `Map`, a plain object or the JSON text of an object.                                                                                                                                                                                                                                                                                                             |
+| `TypeError`           | `RankingComparer` gets an actual answer that is not a list of ids, a list of `{ id, score }` with a finite score, or the JSON text of one.                                                                                                                                                                                                                                                                                 |
+| `TypeError`           | `QrelsVarsCase` reads a `vars.expected` that is missing or not an object, or a `vars.weight` that is not a number. `QrelsCase` gets a grade that is not a whole number; the message names the document.                                                                                                                                                                                                                    |
+| `TypeError`           | A JSON value of another type in a test collection, such as a `true` `_id` or a qrels value that is not an object. A grade that is not a whole number in a qrels file.                                                                                                                                                                                                                                                      |
+| `SyntaxError`         | A line of `corpus.jsonl` or `queries.jsonl`, or a `qrels.json`, that is not JSON. A missing file of a test collection is the `fs` error (`ENOENT`), unwrapped.                                                                                                                                                                                                                                                             |
 
 ## What the package does not do
 
-- It does not run a harness, load a dataset or store results. promptfoo does that. It shows them: `./report` draws a page of a run ([docs/report.md](docs/report.md), #6108).
+- It does not run a harness or store results. promptfoo does that. It shows them: `./report` draws a page of a run ([docs/report.md](docs/report.md), #6108).
 - It has no benchmark. A benchmark, such as SOB, is a composition of scorers that its caller keeps.
 - It has no LLM judge.
+- `./ranking` reads and writes test-collection files, but downloads no collection, writes no trec_eval `-q` scores file and pools no runs. It writes no run from an order alone: trec_eval needs a score on each line, so a host that has only an order gives each document a score that falls with its place, such as `-place`.
+- It weighs no query of a run: each case of `RunSamples` weighs 1, as trec_eval's mean gives each query the same weight.
 - A subpath never imports another subpath.
 
 ## The same concepts in other systems
@@ -705,7 +775,12 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `BinaryPreference`, `InferredAveragePrecision`                                                                  | trec_eval, pytrec_eval and ir_measures: `bpref`, `infAP`; ranx: `bpref`                                                                                                                                                                                            |
 | `relevanceLevel`                                                                                                | trec_eval: `-l`; pytrec_eval: `relevance_level`, one for each evaluator; ir_measures: `rel` of each measure, `RR(rel=2)`; ranx: the suffix `-l2`, also on nDCG, where it drops the grades below the level                                                          |
 | `judgedOnly`                                                                                                    | trec_eval: `-J`; pytrec_eval: `judged_docs_only_flag`; ir_measures: `judged_only`; Sakai 2007: the condensed list (AP', nDCG')                                                                                                                                     |
-| Qrels, a ranked list of `{ id, score }`                                                                         | trec_eval: the qrels file and the run file; pytrec_eval: the `qrel` and `run` dicts                                                                                                                                                                                |
+| `Qrels`                                                                                                         | trec_eval: the qrels file (`get_qrels.c`); pytrec_eval: `parse_qrel`, the `qrel` dict; ir_measures: `read_trec_qrels`; ranx: `Qrels`, `Qrels.from_file`; BEIR: `qrels/<split>.tsv`                                                                                 |
+| `Run`, `ScoredDocument`                                                                                         | trec_eval: the run file and its `run_id` (`get_trec_results.c`); pytrec_eval: `parse_run`, the `run` dict; ir_measures: `read_trec_run`, `ScoredDoc`; ranx: `Run`, `Run.name`; BEIR: `save_runfile`                                                                |
+| trec_eval's order                                                                                               | trec_eval: the score, then the docno (`form_res_rels.c`); ranx: `np.argsort`, reversed; ir_measures: the file's order                                                                                                                                              |
+| The query set, `'intersection'` or `'complete'`                                                                 | trec_eval: its default and `-c`; pytrec_eval: the run's queries; ranx: `make_comparable`                                                                                                                                                                           |
+| `RunSamples`                                                                                                    | pytrec_eval: `RelevanceEvaluator.evaluate(run)`; ranx: `evaluate(qrels, run)`                                                                                                                                                                                      |
+| `TestCollection`                                                                                                | BEIR: `GenericDataLoader.load(split)`; ir_datasets: a dataset's `docs`, `queries` and `qrels`                                                                                                                                                                      |
 | `ScorerAssertion`: `weight`, `threshold`; the named score with the whole as its weight                          | promptfoo: the weight and threshold of an assertion; `namedScores` and `namedScoreWeights` of a GradingResult; DeepEval: a metric's `threshold`                                                                                                                    |
 | `BreakdownAssertion`: a named score for each group                                                              | Inspect AI: the `grouped` metric                                                                                                                                                                                                                                   |
 | `AssertionModule`: `file://<module>:<name>`                                                                     | promptfoo: a `javascript` assertion whose `value` is a file reference                                                                                                                                                                                              |
@@ -1258,6 +1333,83 @@ export class Ranking {
 /** Reads a list of ids, a list of { id, score } (trec_eval's order), or the JSON text of one. */
 export class RankingComparer implements Comparer<QrelsCase, Ranking> {}
 
+/** Query relevance judgments (trec_eval get_qrels.c, ranx Qrels). */
+export class Qrels {
+  constructor(grades: ReadonlyMap<string, ReadonlyMap<string, number>>);
+  /** query 0 document grade */
+  static fromTrec(text: string): Qrels;
+  /** a header, then query<TAB>document<TAB>grade */
+  static fromBeir(tsv: string): Qrels;
+  /** ranx: { query: { document: grade } } */
+  static fromJson(text: string): Qrels;
+  readonly queries: ReadonlySet<string>;
+  /** The case that RankingComparer scores, with the weight 1. */
+  case(query: string): QrelsCase;
+  toTrec(): string;
+  toBeir(): string;
+  toJson(): string;
+}
+/** One document of a run and its score (ir_measures' ScoredDoc). */
+export type ScoredDocument = { readonly id: string; readonly score: number };
+/** One system's scored documents for each query, and the run's name (ranx Run, trec_eval run_id). */
+export class Run {
+  constructor(
+    documents: ReadonlyMap<string, readonly ScoredDocument[]>,
+    options: { readonly name: string },
+  );
+  /** query Q0 document rank score name; the name of the last line. */
+  static fromTrec(text: string): Run;
+  readonly name: string;
+  readonly queries: ReadonlySet<string>;
+  /** trec_eval's order: the score from the highest, then the greater id. */
+  ranked(query: string): readonly ScoredDocument[];
+  /** trec_eval's order, the rank from 1. */
+  toTrec(): string;
+}
+/** The samples of a run against its qrels, for new RunLog(info, samples). */
+export class RunSamples implements Iterable<
+  Sample<readonly ScoredDocument[], QrelsCase>
+> {
+  constructor(
+    run: Run,
+    options: {
+      readonly qrels: Qrels;
+      readonly scorer: ScorecardScorer<QrelsCase>;
+      /** trec_eval's default | its -c */
+      readonly queries: 'intersection' | 'complete';
+    },
+  );
+}
+/** The corpus, the queries and the qrels of a retrieval eval (BEIR GenericDataLoader). */
+export class TestCollection {
+  constructor(parts: {
+    readonly corpus: ReadonlyMap<
+      string,
+      { readonly title: string | undefined; readonly text: string }
+    >;
+    readonly queries: ReadonlyMap<string, string>;
+    readonly qrels: Qrels;
+  });
+  static read(
+    directory: string,
+    options:
+      | { readonly format: 'beir'; readonly split: string }
+      | { readonly format: 'json' },
+  ): Promise<TestCollection>;
+  readonly corpus: ReadonlyMap<
+    string,
+    { readonly title: string | undefined; readonly text: string }
+  >;
+  readonly queries: ReadonlyMap<string, string>;
+  readonly qrels: Qrels;
+  write(
+    directory: string,
+    options:
+      | { readonly format: 'beir'; readonly split: string }
+      | { readonly format: 'json' },
+  ): Promise<void>;
+}
+
 /** hits: relevant in the first k; actual: k; expected: relevant in the qrels. */
 export class RankedMatches implements Matches<Ranking> {
   constructor(options: {
@@ -1327,7 +1479,21 @@ The consumers below come from the search of 2026-11-06 (eight evals in four repo
 | relevance-filtering eval                     | `./ranking` (`AveragePrecision` with no k: the AP of each ranked list, before its own `nanmean`)   | mutex #5420                   |
 | event-detection eval                         | nothing yet: its MUC, B³, CEAF-e and BLANC wait for `./clustering`                                 | —                             |
 
-The package was built in two items: mutex #3888 (the core, `./promptfoo` and the move of `./structured`) and mutex #3889 (the generic core, the F-measure form and `./classification`). `./ranking` came in mutex #5420.
+The package was built in two items: mutex #3888 (the core, `./promptfoo` and the move of `./structured`) and mutex #3889 (the generic core, the F-measure form and `./classification`). `./ranking` came in mutex #5420, and its test-collection files in #7501.
+
+The test-collection files replace these copies, each in its own repo after the release (#7501):
+
+| Consumer                                                      | Uses                                                                                                       | Replaces                                                                                                                                                                                 |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| retrieval-eval `packages/collection`                          | `TestCollection.read` with `{ format: 'beir', split }` or `{ format: 'json' }`; `Qrels.fromJson`, `toJson` | `CorpusFile`, `QueriesFile`, `QrelsJsonFile`, `QrelsTsvFile`, `BeirLayout`, `QrelsJsonLayout`; it keeps its checks across the files, the `FolderSource` snapshot and `HuggingFaceSource` |
+| retrieval-eval `packages/run`                                 | `Run`, `Run.fromTrec`, `run.toTrec()`                                                                      | `RunFile` (`run-file.ts:15-59`) with its copy of trec_eval's order, and its `Run` type                                                                                                   |
+| retrieval-eval `packages/score`                               | `RunSamples` with `queries: 'complete'`                                                                    | the loop of `run-scorer.ts:44-60`; it keeps `ScoresFile` (trec_eval `-q`)                                                                                                                |
+| agent-plugin memory-curator `eval/data.ts`                    | `TestCollection.read` with `{ format: 'beir', split }`; `Run.fromTrec`                                     | `readCorpus`, `readQueries`, `readQrels`, `readRun` (`data.ts:71-161`) and the single-space split of `readRun`                                                                           |
+| agent-plugin memory-curator `eval/run.ts`                     | `new Run(...)`, `run.toTrec()`                                                                             | the run writer of `run.ts:209-214`; it adds the call part with its own latencies to each sample                                                                                          |
+| agent-plugin memory-curator `eval/freeze.ts`, `eval/judge.ts` | `testCollection.write`, `qrels.toBeir()`                                                                   | the BEIR writers of `freeze.ts:55-67`, `:138-141` and `judge.ts:191-205`                                                                                                                 |
+| agent-plugin memory-curator `eval/score.ts`                   | `RunSamples` with `queries: 'complete'`; binary measures with `relevanceLevel: 2`                          | its samples of the old shape (`score.ts:151-156`) and its second, 0/1 `QrelsCase` (`score.ts:137-147`)                                                                                   |
+| mteb `recipes/beir-keyword/beir.ts`                           | `TestCollection.read` with `{ format: 'beir', split }`                                                     | `corpus()`, `queries()`, `qrels()` (`beir.ts:89-127`) and the id cast of `:35`; it keeps `download()`                                                                                    |
+| agent-backlog `apps/eval`                                     | `new Qrels(...)`, `toJson()`, `toTrec()`; `new Run(...)`, `run.toTrec()`                                   | — (new); its providers answer ids in order, so it gives each id a score that falls with its place                                                                                        |
 
 ## Documentation
 
@@ -1338,6 +1504,7 @@ The package was built in two items: mutex #3888 (the core, `./promptfoo` and the
 - [Compare every pair of runs](docs/recipes/compare-every-pair-of-runs.md)
 - [Score a whole promptfoo run in an afterAll hook](docs/recipes/score-a-whole-promptfoo-run-in-an-afterall-hook.md)
 - [Score a ranked list at a relevance level](docs/recipes/score-at-a-relevance-level.md)
+- [Score a TREC run against its qrels](docs/recipes/score-a-trec-run-against-its-qrels.md)
 
 **Decisions**
 
@@ -1363,3 +1530,9 @@ The package was built in two items: mutex #3888 (the core, `./promptfoo` and the
 - [Ranking ADR 0003: nAUC is in the core, and the confidence scores of a query in ./ranking](docs/adr/ranking/0003-nauc-is-in-the-core-and-the-confidence-scores-of-a-query-in-ranking.md)
 - [Ranking ADR 0004: ranking scores incomplete qrels as trec_eval 10.0 does](docs/adr/ranking/0004-ranking-scores-incomplete-qrels-as-trec-eval-10-does.md)
 - [Ranking ADR 0005: a binary measure reads its relevance level, and nDCG reads the grade](docs/adr/ranking/0005-a-binary-measure-reads-its-relevance-level-and-ndcg-reads-the-grade.md)
+- [Ranking ADR 0006: test-collection files live in ./ranking, the subpath of the ranked-list answer](docs/adr/ranking/0006-test-collection-files-live-in-ranking-the-subpath-of-the-ranked-list-answer.md)
+- [Ranking ADR 0007: TREC files are read as trec_eval reads them](docs/adr/ranking/0007-trec-files-are-read-as-trec-eval-reads-them.md)
+- [Ranking ADR 0008: a BEIR folder is read as BEIR's GenericDataLoader reads it](docs/adr/ranking/0008-a-beir-folder-is-read-as-beirs-generic-data-loader-reads-it.md)
+- [Ranking ADR 0009: a TREC run is a Run, and the core's scorecard Run takes another name](docs/adr/ranking/0009-a-trec-run-is-a-run-and-the-cores-scorecard-run-takes-another-name.md)
+- [Ranking ADR 0010: qrels on disk are ranx's qrels JSON](docs/adr/ranking/0010-qrels-on-disk-are-ranxs-qrels-json.md)
+- [Ranking ADR 0011: the samples of a run take a scorer and name trec_eval's query set](docs/adr/ranking/0011-the-samples-of-a-run-take-a-scorer-and-name-trec-evals-query-set.md)
