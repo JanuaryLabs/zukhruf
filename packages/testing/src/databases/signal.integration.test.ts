@@ -11,7 +11,6 @@ import { ClickHouse } from './clickhouse.ts';
 import { Mariadb } from './mariadb.ts';
 import { Mysql } from './mysql.ts';
 import { Postgres } from './postgres.ts';
-import { SqlServer } from './sqlserver.ts';
 
 const docker = new DockerTestbed({ environment: process.env });
 
@@ -99,33 +98,6 @@ const rows: Row[] = [
         environment,
         image: 'clickhouse/clickhouse-server:25.8.28.1',
       }).start(cancel),
-  },
-  // The pull of the base comes first, so any small base gives that wait.
-  {
-    call: 'SqlServer start() with Full-Text Search',
-    waits: 'for the pull of its base image',
-    method: 'POST',
-    path: '/images/create',
-    dedicated: false,
-    act: (environment, cancel) =>
-      new SqlServer({
-        environment,
-        image: 'busybox:1.37.0',
-        fullTextSearch: true,
-      }).start(cancel),
-  },
-  {
-    call: 'SqlServer database() with Full-Text Search',
-    waits: 'for the pull of its base image',
-    method: 'POST',
-    path: '/images/create',
-    dedicated: false,
-    act: (environment, cancel) =>
-      new SqlServer({
-        environment,
-        image: 'busybox:1.37.0',
-        fullTextSearch: true,
-      }).database(cancel),
   },
 ];
 

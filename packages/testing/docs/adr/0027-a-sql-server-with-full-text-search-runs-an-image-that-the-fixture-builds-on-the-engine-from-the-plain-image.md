@@ -2,6 +2,8 @@
 
 Status: accepted by Ezz on 2026-11-23 ("Accept"). The owner ruled on 2026-11-23 that the image goes into this package ("FTS image in testing (Recommended)"). The code follows it since #5439 ([sqlserver.ts](../../src/databases/sqlserver.ts)); the build changed two points of the proposal, marked in decision 3 and in the consequences.
 
+Superseded in part on 2026-12-10 by [ADR 0051](./0051-a-sql-server-runs-one-image-sql-server-2025-cu11-by-digest-with-full-text-search-as-express.md): the `image` and `fullTextSearch` options and `SQL_SERVER_FULL_IMAGE` are gone, and every `SqlServer` runs the Full-Text Search build. The Dockerfile names its base by digest and the version of its `mssql-server-fts`, so it takes no build arguments, `REPOSITORY` is `mssql-server-2025` alone, and the tag is the hash of the Dockerfile. Decision 3's pull of every acquisition goes: the fixture pulls the base only right before a build, because a digest does not move. Decisions 1 (the Dockerfile in `dist`), 4 (the readiness) and 5 (the population) and the build lease hold.
+
 `SqlServer` runs `SQL_SERVER_FULL_IMAGE`, `mcr.microsoft.com/mssql/server:2022-latest` ([sqlserver.ts](../../src/databases/sqlserver.ts)). That image has no Full-Text Search: `FULLTEXTSERVICEPROPERTY('IsFullTextInstalled')` is `0` in it (probe below), and also in `2025-latest` (17.0.5065.9, the probe of #5439). Thus a test cannot prove `CONTAINSTABLE` or `FREETEXTTABLE` on a real engine. Three consumers need it: `SqlServerKeywordRetriever` of `@zukhruf/retrieval` (#5399, step S7), the `ContextStore` of deepagents, which falls back to `LIKE` without it (#4884), and #5417.
 
 The facts:

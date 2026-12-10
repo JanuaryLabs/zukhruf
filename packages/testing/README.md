@@ -15,7 +15,7 @@ Each area has its own import path, so a test loads only the drivers it uses. The
 | `@zukhruf/testing/postgres`   | `Postgres`, `postgresPool`                                            | a Docker engine, `pg`      |
 | `@zukhruf/testing/mysql`      | `Mysql`, `mysqlPool`                                                  | a Docker engine, `mysql2`  |
 | `@zukhruf/testing/mariadb`    | `Mariadb`, `mariadbPool`                                              | a Docker engine, `mariadb` |
-| `@zukhruf/testing/sqlserver`  | `SqlServer`, `SQL_SERVER_FULL_IMAGE`                                  | a Docker engine, `mssql`   |
+| `@zukhruf/testing/sqlserver`  | `SqlServer`                                                           | a Docker engine, `mssql`   |
 | `@zukhruf/testing/clickhouse` | `ClickHouse`                                                          | a Docker engine            |
 | `@zukhruf/testing/sqlite`     | `Sqlite`                                                              |                            |
 | `@zukhruf/testing/duckdb`     | `DuckDB`                                                              | `@duckdb/node-api`         |
@@ -181,14 +181,14 @@ test('stores a record', async () => {
 
 A fixture is ready when its server writes its ready line to the logs of its container, and one query after that line answers. The lines are these:
 
-| Fixture            | The ready line                                              | Why that line                                                                                                                                                                                    |
-| ------------------ | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Postgres`         | The second `database system is ready to accept connections` | The entrypoint's initialization server writes the first one, and it listens on its socket only.                                                                                                  |
-| `Mysql`, `Mariadb` | The line with `port: 3306  ` (two spaces)                   | The initialization server writes `port: 0`, and MySQL's X Plugin `port: 33060`. MySQL writes the port on its `ready for connections` line, and MariaDB on the `Version:` line after it.          |
-| `SqlServer`        | `Recovery is complete`                                      | The server can refuse the login of sa for a moment after the line, so the query logs in again every 250 ms while the login fails. With `fullTextSearch`, the query also checks Full-Text Search. |
-| `ClickHouse`       | None                                                        | The server writes its log to `/var/log/clickhouse-server`, not to the console. Thus `ClickHouse` sends `SELECT 1` every 250 ms until it answers.                                                 |
+| Fixture            | The ready line                                              | Why that line                                                                                                                                                                           |
+| ------------------ | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Postgres`         | The second `database system is ready to accept connections` | The entrypoint's initialization server writes the first one, and it listens on its socket only.                                                                                         |
+| `Mysql`, `Mariadb` | The line with `port: 3306  ` (two spaces)                   | The initialization server writes `port: 0`, and MySQL's X Plugin `port: 33060`. MySQL writes the port on its `ready for connections` line, and MariaDB on the `Version:` line after it. |
+| `SqlServer`        | `Recovery is complete`                                      | The server can refuse the login of sa for a moment after the line, so the query logs in again every 250 ms while the login fails. The query also checks Full-Text Search.               |
+| `ClickHouse`       | None                                                        | The server writes its log to `/var/log/clickhouse-server`, not to the console. Thus `ClickHouse` sends `SELECT 1` every 250 ms until it answers.                                        |
 
-The handle has `connectionString`, `host`, `port`, `user`, `password`, `database`, `image` and `containerId`. `Mysql` and `Mariadb` handles also have `query(sql)`. Without an image, `Mysql` runs `mysql:lts` and `Mariadb` runs `mariadb:lts`. MariaDB 11 and later have no `mysql` client, so use `Mariadb` for a MariaDB image. A `Mariadb` connection string starts with `mariadb://`, because the `mariadb` driver accepts no other scheme. Without an image, `SqlServer` runs SQL Server 2022 (`SQL_SERVER_FULL_IMAGE`) on every engine. Microsoft builds it only for amd64, so an ARM engine runs it under emulation. `ClickHouse` takes an explicit `image`, and its `start()` gives a `ServiceContainer` of a dedicated server, so a test can create server-wide users and functions.
+The handle has `connectionString`, `host`, `port`, `user`, `password`, `database`, `image` and `containerId`. `Mysql` and `Mariadb` handles also have `query(sql)`. Without an image, `Mysql` runs `mysql:lts` and `Mariadb` runs `mariadb:lts`. MariaDB 11 and later have no `mysql` client, so use `Mariadb` for a MariaDB image. A `Mariadb` connection string starts with `mariadb://`, because the `mariadb` driver accepts no other scheme. `SqlServer` takes no image: on every engine it runs one, SQL Server 2025 CU11 by digest with Full-Text Search, as Express ([ADR 0051](./docs/adr/0051-a-sql-server-runs-one-image-sql-server-2025-cu11-by-digest-with-full-text-search-as-express.md)). Microsoft builds it only for amd64, so an ARM engine runs it under emulation. `ClickHouse` takes an explicit `image`, and its `start()` gives a `ServiceContainer` of a dedicated server, so a test can create server-wide users and functions.
 
 Each test of a file runs at once, so a shared server takes its connections from the engine's memory ([ADR 0042](./docs/adr/0042-a-database-server-takes-the-connections-that-an-eighth-of-the-engines-memory-holds-and-sql-server-gets-the-memory-of-its-default-workers.md)):
 
@@ -373,18 +373,14 @@ A connection to container be70d49cdb1b… failed. The container exited with code
 
 A container that runs says "The container is running." The engine removes a shared server when it stops, so the error of a shared server that stopped says only "The engine removed the container." ([ADR 0046](./docs/adr/0046-a-connection-to-a-sql-server-that-fails-after-its-readiness-rejects-with-the-state-and-the-last-lines-of-the-output-of-its-container.md)).
 
-##### Run SQL Server with Full-Text Search
+##### SQL Server has Full-Text Search
 
-Microsoft's images have no Full-Text Search, so `CONTAINSTABLE` and `FREETEXTTABLE` fail on them. With `fullTextSearch: true`, the fixture runs an image that it builds on the engine from `image`: the plain image with the package `mssql-server-fts` of the same version ([ADR 0027](./docs/adr/0027-a-sql-server-with-full-text-search-runs-an-image-that-the-fixture-builds-on-the-engine-from-the-plain-image.md)). It works for SQL Server 2022 and 2025, and a 2025 server keeps `VECTOR` and `VECTOR_DISTANCE`.
+Microsoft's images have no Full-Text Search, so `CONTAINSTABLE` and `FREETEXTTABLE` fail on them. `SqlServer` runs an image that it builds on the engine: SQL Server 2025 CU11 by digest, with the package `mssql-server-fts` of its version ([ADR 0027](./docs/adr/0027-a-sql-server-with-full-text-search-runs-an-image-that-the-fixture-builds-on-the-engine-from-the-plain-image.md), [ADR 0051](./docs/adr/0051-a-sql-server-runs-one-image-sql-server-2025-cu11-by-digest-with-full-text-search-as-express.md)). The server keeps `VECTOR` and `VECTOR_DISTANCE`.
 
 ```ts
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
-const sqlServer = new SqlServer({
-  environment: process.env,
-  image: 'mcr.microsoft.com/mssql/server:2025-latest',
-  fullTextSearch: true,
-});
+const sqlServer = new SqlServer({ environment: process.env });
 
 test('finds a passage by a word', async (t) => {
   await using database = await sqlServer.database();
@@ -403,15 +399,16 @@ test('finds a passage by a word', async (t) => {
 });
 ```
 
-- **The image follows its base.** The tag of the built image is `zukhruf-testing-sqlserver-fts:<version>-<hash>`: the version is the label `com.microsoft.version` of `image`, and the hash is the first 12 hex digits of the SHA-256 of the Dockerfile. The handle's `image` is that tag. A new `2022-latest` thus gets a new image, and a shared server of its own.
-- **The first acquisition on an engine builds it.** Each acquisition pulls `image` for `linux/amd64` first, also when the engine has it, and then reads its label: a tag such as `2022-latest` moves to a new server in its registry, and the build uses the pulled image. An `image` that was built on the engine is in no registry and is used as it is. When the engine has no image of the tag, the fixture builds it; the build pulls nothing. The build takes a few minutes under emulation, also in the time limit of the first test. The build downloads the package from `packages.microsoft.com`, so the engine needs network access. Test processes that start at the same time build once: one holds the build lease of the tag, and the others wait for it. The images stay on the engine, as a pulled image does.
-- **A build that fails rejects with `BuildFailedError`** of `@zukhruf/docker`. Its `vertex` is the step that failed and its `output` is the output of that step, for example the `apt-get download` of a version that has no `mssql-server-fts`. Only the server versions 16 (2022) and 17 (2025) have a repository; another version rejects before the build.
+- **The tag is the hash of the Dockerfile.** The built image is `zukhruf-testing-sqlserver-fts:<hash>`, where the hash is the first 12 hex digits of the SHA-256 of `sqlserver-full-text-search.Dockerfile`. The Dockerfile names its base by digest, so a new digest gets a new tag, and with it a shared server of its own. The handle's `image` is that tag.
+- **The first acquisition on an engine builds it.** When the engine has no image of the tag, the fixture pulls the base for `linux/amd64` and builds the Dockerfile; an engine that has the tag gets no registry call. The build takes a few minutes, also in the time limit of the first test. It downloads the package from `packages.microsoft.com`, so the engine needs network access. Test processes that start at the same time build once: one holds the build lease of the tag, and the others wait for it. The images stay on the engine, as a pulled image does.
+- **A build that fails rejects with `BuildFailedError`** of `@zukhruf/docker`. Its `vertex` is the step that failed and its `output` is the output of that step, for example the `apt-get download` of the package.
 - **The readiness includes Full-Text Search.** When `FULLTEXTSERVICEPROPERTY('IsFullTextInstalled')` is not 1, the acquisition fails at once with the image in the message.
+- **A CI can build it ahead.** Build `dist/databases/sqlserver-full-text-search.Dockerfile` with the cache of the CI and load the image under that tag: the fixture then builds nothing. This repository's `ci.yml` does it with `docker/build-push-action` and the GitHub Actions cache.
 - **The test waits for its population.** A full-text index fills in the background. Read `OBJECTPROPERTYEX(OBJECT_ID('<table>'), 'TableFulltextPopulateStatus')` until it is 0, with `waitFor` (see [Waiting](#waiting)).
 
 ##### Skip a claim where SQL Server runs under emulation
 
-Microsoft builds SQL Server only for `linux/amd64`, and it does not support SQL Server under emulation, such as QEMU or Rosetta 2 on an arm64 Mac. SQL Server 2025 crashes at start there about once in 41 starts (lsass, errno 11; #5469); SQL Server 2022 does not. `SqlServer.emulation({ environment })` asks the engine that `environment` selects for its architecture. It gives `false` when the engine runs amd64 itself, else the reason: the engine's architecture and the image's platform. Pass it as the `skip` option of a test that holds only where amd64 is native, as on CI:
+Microsoft builds SQL Server only for `linux/amd64`, and it does not support SQL Server under emulation, such as QEMU or Rosetta 2 on an arm64 Mac. SQL Server 2025, the server of `SqlServer`, crashes at start there about once in 41 starts (lsass, errno 11; #5469). `SqlServer.emulation({ environment })` asks the engine that `environment` selects for its architecture. It gives `false` when the engine runs amd64 itself, else the reason: the engine's architecture and the image's platform. Pass it as the `skip` option of a test that holds only where amd64 is native, as on CI:
 
 ```ts
 import { SqlServer } from '@zukhruf/testing/sqlserver';
@@ -812,7 +809,6 @@ function mariadbPool(
 ): AsyncDisposable & { readonly pool: MariadbPool };
 
 // @zukhruf/testing/sqlserver
-const SQL_SERVER_FULL_IMAGE = 'mcr.microsoft.com/mssql/server:2022-latest';
 type SqlServerPoolOptions = Omit<
   sql.config,
   | 'server'
@@ -829,12 +825,10 @@ type SqlServerPoolOptions = Omit<
 interface SqlServerDatabase extends Database {
   pool(options?: SqlServerPoolOptions): Promise<sql.ConnectionPool>;
 }
-interface SqlServerOptions extends DatabaseOptions {
-  fullTextSearch?: boolean; // builds an image with mssql-server-fts from image
-}
+type SqlServerOptions = Omit<DatabaseOptions, 'image'>; // one image: 2025 CU11 by digest, with Full-Text Search
 class SqlServer {
   static emulation(options: DockerTestbedOptions): Promise<string | false>; // why amd64 is emulated, or false
-  constructor(options: SqlServerOptions); // image SQL_SERVER_FULL_IMAGE by default
+  constructor(options: SqlServerOptions);
   database(options?: CancelOptions): Promise<SqlServerDatabase>;
   start(options?: CancelOptions): Promise<SqlServerDatabase>;
 }
@@ -993,6 +987,7 @@ function notInstalled(...packages: [string, ...string[]]): string;
 - [ADR 0048](./docs/adr/0048-a-test-process-that-no-global-setup-started-is-a-run-of-its-own-and-holds-its-own-reaper.md): a test process that no global setup started is a run of its own, and holds its own reaper (amended: each test process is a run of its own, with no global setup; superseded in part by ADR 0050).
 - [ADR 0049](./docs/adr/0049-on-an-ssh-engine-a-test-reaches-a-published-port-directly-at-the-address-of-the-engine-host-not-through-an-ssh-channel.md): on an SSH engine, a test reaches a published port directly at the address of the engine host, not through an SSH channel (superseded in part by ADR 0050).
 - [ADR 0050](./docs/adr/0050-a-test-process-holds-one-client-of-each-engine-and-on-an-ssh-engine-its-own-ssh-connection-which-joins-no-control-master.md): a test process holds one client of each engine, and on an SSH engine its own SSH connection, which joins no control master.
+- [ADR 0051](./docs/adr/0051-a-sql-server-runs-one-image-sql-server-2025-cu11-by-digest-with-full-text-search-as-express.md): a SQL Server runs one image: SQL Server 2025 CU11 by digest, with Full-Text Search, as Express.
 
 **Copied code**: [Code copied into this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 

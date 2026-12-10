@@ -11,7 +11,6 @@ import {
   type Container,
   ContainerNotFoundError,
   type EngineApi,
-  ImageNotFoundError,
 } from '@zukhruf/docker';
 
 import { retryUntilReady } from '../async/retry-until-ready.ts';
@@ -21,7 +20,6 @@ import {
   DockerTestbed,
   type DockerTestbedOptions,
   type ServiceOptions,
-  type SharedDocker,
 } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
 import { KIND_LABEL } from './collector.ts';
@@ -36,16 +34,8 @@ import {
 
 export type { Database, DatabaseOptions } from './database.ts';
 
-export const SQL_SERVER_FULL_IMAGE =
-  'mcr.microsoft.com/mssql/server:2022-latest';
-
-export interface SqlServerOptions extends DatabaseOptions {
-  /**
-   * Runs SQL Server with Full-Text Search: an image that the fixture builds
-   * on the engine from `image`, once for each version of the server (ADR 0027).
-   */
-  fullTextSearch?: boolean;
-}
+/** The options of the fixture: the image is its own (ADR 0051), so a test names none. */
+export type SqlServerOptions = Omit<DatabaseOptions, 'image'>;
 
 /** Microsoft builds SQL Server for amd64 only, and the Dockerfile installs an amd64 package. */
 const PLATFORM = 'linux/amd64';
@@ -56,93 +46,45 @@ const NATIVE_ARCHITECTURES = new Set(['x86_64', 'amd64']);
 /** The application lock in master that each CREATE DATABASE of a server takes first. */
 const CREATE_DATABASE_LOCK = '@zukhruf/testing CREATE DATABASE';
 
-/** The label of Microsoft's image that holds the version of its server. */
-const VERSION_LABEL = 'com.microsoft.version';
-
-/** The repository of packages.microsoft.com for each major version of the server. */
-const REPOSITORIES = new Map([
-  ['16', 'mssql-server-2022'],
-  ['17', 'mssql-server-2025'],
-]);
-
 const FULL_TEXT_SEARCH_DOCKERFILE = new URL(
   'sqlserver-full-text-search.Dockerfile',
   import.meta.url,
 );
 
 /**
- * Builds the image with Full-Text Search from `base` on the engine, unless
- * the engine has it, and gives its tag. The tag holds the version of the
- * server and the hash of the Dockerfile, so a new base or a new Dockerfile
- * gives a new image.
+ * Builds the image of the server on the engine, unless the engine has it, and
+ * gives its tag. The Dockerfile names its base by digest, and the tag holds
+ * the hash of the Dockerfile: a new base or a new recipe gives a new tag, so
+ * a new request and a new fingerprint of the shared server (ADR 0051). The
+ * build pulls no image (`@zukhruf/docker` ADR 0016), and an inspect is no
+ * presence check: the containerd store answers it for each platform of an
+ * index, also with no content of that platform (ADR 0027). So each build
+ * pulls its base first; a digest names one image, so no pull moves it.
  */
-async function fullTextSearchImage(
+async function serverImage(
   testbed: DockerTestbed,
-  base: string,
   cancel: CancelOptions,
 ): Promise<string> {
-  const docker = await testbed.client(cancel);
   const dockerfile = await readFile(FULL_TEXT_SEARCH_DOCKERFILE, {
     encoding: 'utf8',
     ...cancel,
   });
-  const version = (await pulledBase(docker, base, cancel)).Config?.Labels?.[
-    VERSION_LABEL
-  ];
-  if (version === undefined)
-    throw new Error(
-      `The image ${base} has no label ${VERSION_LABEL}, so the fixture cannot find its mssql-server-fts package`,
-    );
-  const repository = REPOSITORIES.get(version.split('.')[0] ?? '');
-  if (repository === undefined)
-    throw new Error(
-      `The image ${base} runs SQL Server ${version}: Full-Text Search is built only for 16 (2022) and 17 (2025)`,
-    );
-  const tag = `zukhruf-testing-sqlserver-fts:${version}-${hash('sha256', dockerfile).slice(0, 12)}`;
+  const base = /^FROM (\S+)$/m.exec(dockerfile)?.[1];
+  if (base === undefined)
+    throw new Error(`${FULL_TEXT_SEARCH_DOCKERFILE.href} has no FROM line`);
+  const tag = `zukhruf-testing-sqlserver-fts:${hash('sha256', dockerfile).slice(0, 12)}`;
   await testbed.image(
     tag,
-    (client, building) =>
-      client.images.build(
+    async (client, building) => {
+      await client.images.pull(base, { platform: PLATFORM, ...building });
+      return client.images.build(
         { files: [{ path: 'Dockerfile', data: dockerfile }] },
-        {
-          t: tag,
-          buildargs: {
-            BASE: base,
-            SERVER_VERSION: version,
-            REPOSITORY: repository,
-          },
-          platform: PLATFORM,
-          ...building,
-        },
-      ),
+        { t: tag, platform: PLATFORM, ...building },
+      );
+    },
     cancel,
   );
   return tag;
-}
-
-/**
- * The base image that the build uses, pulled first also when the engine has
- * an image of that name: a tag in a registry moves to a new server, and the
- * built tag must hold the label of that server, not of the stale local one.
- * The build pulls no image (`@zukhruf/docker` ADR 0016), and an inspect is
- * no presence check: the containerd store answers it for each platform of an
- * index, also with no content of that platform (ADR 0027).
- */
-async function pulledBase(
-  docker: SharedDocker,
-  base: string,
-  cancel: CancelOptions,
-) {
-  await docker.images
-    .pull(base, { platform: PLATFORM, ...cancel })
-    .catch((error: unknown) => {
-      // A base built on this engine is in no registry: the build uses it.
-      if (!(error instanceof ImageNotFoundError)) throw error;
-    });
-  const image = await docker.images.inspect(base, cancel);
-  if (image === undefined)
-    throw new Error(`The engine has no image ${base} after its pull`);
-  return image;
 }
 
 /** The server's tmpfs mount, the data directory with its databases and their logs. */
@@ -316,9 +258,10 @@ function owned(config: sql.config): OwnedPool<Promise<sql.ConnectionPool>> {
 }
 
 /**
- * SQL Server test configuration. The full image is the default on every
- * engine, emulated on arm64: Microsoft builds it only for amd64, and it holds
- * the `sqlcmd` that an exec needs.
+ * SQL Server test configuration: one image on every engine, SQL Server 2025
+ * CU11 by digest with Full-Text Search, run as Express (ADR 0051). It is
+ * emulated on arm64: Microsoft builds it only for amd64. It holds the
+ * `sqlcmd` that an exec needs.
  */
 export class SqlServer {
   readonly #docker: DockerTestbed;
@@ -331,14 +274,12 @@ export class SqlServer {
 
   constructor({
     environment,
-    image = SQL_SERVER_FULL_IMAGE,
     password = 'StrongP@ssw0rd123!',
     database = 'testdb',
     labels,
-    fullTextSearch = false,
   }: SqlServerOptions) {
     this.#docker = new DockerTestbed({ environment });
-    this.#options = { image, password, database, labels, fullTextSearch };
+    this.#options = { password, database, labels };
   }
 
   /**
@@ -360,7 +301,7 @@ export class SqlServer {
 
   /** Create an isolated database on the persistent shared server. The signal ends each wait of the call. */
   async database(cancel: CancelOptions = {}): Promise<SqlServerDatabase> {
-    const image = await this.#image(cancel);
+    const image = await serverImage(this.#docker, cancel);
     const container = await this.#docker.reuse(
       ...(await this.#request(image, cancel)),
     );
@@ -379,7 +320,7 @@ export class SqlServer {
   /** Start a dedicated server; the returned handle owns its container. The signal ends each wait of the call. */
   async start(cancel: CancelOptions = {}): Promise<SqlServerDatabase> {
     const { database } = this.#options;
-    const image = await this.#image(cancel);
+    const image = await serverImage(this.#docker, cancel);
     const container = await this.#docker.serve(
       ...(await this.#request(image, cancel)),
     );
@@ -392,13 +333,6 @@ export class SqlServer {
       await container.cleanup();
       throw error;
     }
-  }
-
-  /** The image of the server: the `image` option, or the image with Full-Text Search built from it. */
-  #image(cancel: CancelOptions): Promise<string> {
-    const { image, fullTextSearch } = this.#options;
-    if (!fullTextSearch) return Promise.resolve(image);
-    return fullTextSearchImage(this.#docker, image, cancel);
   }
 
   #server({ host, port }: ServiceContainer): SqlServerServer {
@@ -416,8 +350,8 @@ export class SqlServer {
    * SQL Server 2022 refused sa (18456, state 7, "An error occurred while
    * evaluating the password") 120 ms after `Recovery is complete`, and no line
    * of its log marks when it takes the login (#7358). Any other failure
-   * rejects at once. With Full-Text Search, a server that has no full-text
-   * component fails: its image lacks it.
+   * rejects at once. A server that has no full-text component fails: its
+   * image lacks it.
    */
   #ping(
     container: ServiceContainer,
@@ -445,7 +379,6 @@ export class SqlServer {
       await pool.connect();
       signal.throwIfAborted();
       await pool.request().query('SELECT 1');
-      if (!this.#options.fullTextSearch) return;
       const { recordset } = await pool
         .request()
         .query<{ installed: number | null }>(

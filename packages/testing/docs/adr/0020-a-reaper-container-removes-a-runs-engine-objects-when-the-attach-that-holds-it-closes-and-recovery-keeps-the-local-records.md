@@ -1,5 +1,7 @@
 # A reaper container removes a run's engine objects when the attach that holds it closes, and recovery keeps the local records
 
+Superseded in part on 2026-12-10 by [ADR 0051](./0051-a-sql-server-runs-one-image-sql-server-2025-cu11-by-digest-with-full-text-search-as-express.md) for item 8's "`SqlServer` runs the full image on every engine" and its export `SQL_SERVER_FULL_IMAGE` (2022): every `SqlServer` runs SQL Server 2025 CU11 by digest with Full-Text Search. That image holds `/opt/mssql-tools18/bin/sqlcmd` too, so the drop by exec of item 8 holds.
+
 Superseded in part on 2026-12-04 (#7229) for the consequence "Each engine runs one more small container while a run uses it". A test process that no global setup started is a run of its own, so with no global setup each such process that creates on an engine runs one reaper there; with the setup, one reaper serves the run as before ([ADR 0048](./0048-a-test-process-that-no-global-setup-started-is-a-run-of-its-own-and-holds-its-own-reaper.md)).
 
 Superseded in part on 2026-11-26 (#5739) for the wait for a first holder. A new reaper waits for its first hold until a hold comes or the creator lease of the process that created it is gone, with no time. A start after a restart of the engine or a kill of the reaper keeps the wait of `firstHolder` ([ADR 0033](./0033-a-process-that-creates-its-runs-reaper-takes-a-creator-lease-first-and-a-new-reaper-waits-for-its-first-hold-until-that-lease-is-gone.md)).

@@ -35,8 +35,6 @@ import {
   mapDriverError,
 } from './index.ts';
 
-const image = 'mcr.microsoft.com/mssql/server:2025-latest';
-
 // SQL Server 2025 crashes at start about once in 41 starts when an arm64
 // engine emulates amd64 (#5469), so a test that runs it runs only where the
 // engine runs amd64 natively, as on CI.
@@ -66,7 +64,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database, { pool: { max: 1 } });
 
@@ -97,7 +94,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database);
     await using killer = dataSource(database);
@@ -123,7 +119,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database);
     await using killer = dataSource(database);
@@ -179,7 +174,6 @@ void test.each(calls, ({ call, start }) =>
       // Arrange
       await using database = await new SqlServer({
         environment: process.env,
-        image,
       }).database();
       await using source = dataSource(database, { pool: { max: 1 } });
       const holds = Promise.withResolvers<void>();
@@ -261,7 +255,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database, { pool: { max: 1 } });
     await using observer = dataSource(database);
@@ -499,7 +492,6 @@ void test.each<{
         // Arrange
         await using database = await new SqlServer({
           environment: process.env,
-          image,
         }).database();
         await using source = dataSource(database);
 
@@ -524,7 +516,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database);
     const at = new Date('2026-12-10T10:00:00.001Z');
@@ -547,7 +538,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database);
     await source.query(
@@ -596,7 +586,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database);
     const id = 2n ** 53n + 1n;
@@ -619,7 +608,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database);
     await source.query('CREATE TABLE dbo.messages (id int PRIMARY KEY)', {});
@@ -651,7 +639,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database);
     await source.query('CREATE TABLE dbo.messages (id int PRIMARY KEY)', {});
@@ -682,7 +669,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database);
     await source.query(
@@ -713,7 +699,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database);
     await source.query('CREATE TABLE dbo.messages (id int)', {});
@@ -745,7 +730,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database);
 
@@ -784,7 +768,6 @@ void test.each(
         // Arrange
         await using database = await new SqlServer({
           environment: process.env,
-          image,
         }).database();
         await using source = dataSource(database, options);
 
@@ -807,7 +790,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database, { port: 1 });
 
@@ -974,7 +956,6 @@ void test.each(
         // Arrange
         await using database = await new SqlServer({
           environment: process.env,
-          image,
         }).database();
         const error = await thrown(database);
 
@@ -996,7 +977,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using connection = await tediousConnection(database);
     const ended = once(connection, 'end');

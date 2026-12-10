@@ -12,8 +12,6 @@ import { SqlServerPassageStore } from '../sqlserver.ts';
 const server = () =>
   new SqlServer({
     environment: process.env,
-    image: 'mcr.microsoft.com/mssql/server:2025-latest',
-    fullTextSearch: true,
   });
 
 // SQL Server 2025 crashes at start about once in 41 starts when an arm64

@@ -13,9 +13,6 @@ import {
 } from './index.ts';
 import { fromSql, sqlType, toSql } from './sqlserver.ts';
 
-// SQL Server 2025 has the VECTOR type; the default image of @zukhruf/testing is 2022.
-const image = 'mcr.microsoft.com/mssql/server:2025-latest';
-
 // SQL Server 2025 crashes at start about once in 41 starts when an arm64
 // engine emulates amd64 (#5469), so a test that runs it runs only where the
 // engine runs amd64 natively, as on CI.
@@ -44,7 +41,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database);
     const vectors = Array.from({ length: 50 }, (_, row) =>
@@ -74,7 +70,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database);
     // Platform setup that no operation of the package exposes: SQL Server 2025
@@ -104,7 +99,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database);
     const vector = Vector.from(wave(3, 384));
@@ -162,7 +156,6 @@ void test.each(
         // Arrange
         await using database = await new SqlServer({
           environment: process.env,
-          image,
         }).database();
         await using source = dataSource(database);
         const rows: [string, Vector][] = [
@@ -231,7 +224,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image,
     }).database();
     await using source = dataSource(database);
     // Platform setup that no operation of the package exposes: SQL Server 2025

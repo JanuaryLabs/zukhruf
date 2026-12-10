@@ -27,7 +27,6 @@ test(
     // Arrange
     await using database = await new SqlServer({
       environment: process.env,
-      image: 'mcr.microsoft.com/mssql/server:2025-latest',
     }).database();
     await using source = new SqlServerDataSource({
       server: database.host,

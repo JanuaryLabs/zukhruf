@@ -6,7 +6,7 @@ import pg from 'pg';
 
 import { Mysql } from '../databases/mysql.ts';
 import { Postgres } from '../databases/postgres.ts';
-import { SQL_SERVER_FULL_IMAGE, SqlServer } from '../databases/sqlserver.ts';
+import { SqlServer } from '../databases/sqlserver.ts';
 import { engineAddress } from '../testing/current-engine.ts';
 import { DockerTestbed } from './index.ts';
 
@@ -136,12 +136,11 @@ test('MySQL exposes its protocol on the Node host', async () => {
   }
 });
 
-test('SQL Server runs the full image on every engine and accepts host connections', async () => {
+test('SQL Server accepts host connections on every engine', async () => {
   const { default: sql } = await import('mssql');
   await using database = await new SqlServer({
     environment: process.env,
   }).start();
-  assert.equal(database.image, SQL_SERVER_FULL_IMAGE);
   const pool = new sql.ConnectionPool(database.connectionString);
   try {
     await pool.connect();

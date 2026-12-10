@@ -231,6 +231,7 @@ jobs:
       # preinstalled toolchains, which no test uses, left too little disk:
       # SQL Server's image failed to extract with "no space left on device" (#6825).
       - name: Free the disk that the tests need
+        id: disk
         background: true
         run: |
           df -h /
@@ -254,11 +255,47 @@ jobs:
           tofu_version: latest
           tofu_wrapper: false
 
+      # The SQL Server image below needs the disk first (#6825).
+      - name: Wait for the disk
+        wait: disk
+
+      # Every SqlServer of @zukhruf/testing runs one image, which the fixture
+      # builds on the engine when the engine has no image of its tag: SQL
+      # Server 2025 CU11 by digest, with the mssql-server-fts of that version
+      # (packages/testing/docs/adr/0051). The build downloads the package from
+      # packages.microsoft.com, which failed while a mirror was mid-sync
+      # (#5826), and on a cold runner it took the first test past its time
+      # limit (#6800). So Buildx builds the Dockerfile here with the GitHub
+      # Actions cache and loads the image under the fixture's tag, the first
+      # 12 hex digits of the SHA-256 of the Dockerfile; the Dockerfile names
+      # the base by digest, so that hash is also the cache's key. The fixture
+      # finds the tag and builds nothing.
+      - name: Name the SQL Server image
+        id: sqlserver-image
+        run: echo "tag=zukhruf-testing-sqlserver-fts:$(sha256sum packages/testing/src/databases/sqlserver-full-text-search.Dockerfile | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build the SQL Server image with Full-Text Search
+        background: true
+        uses: docker/build-push-action@v7
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
+        with:
+          context: packages/testing/src/databases
+          file: packages/testing/src/databases/sqlserver-full-text-search.Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: ${{ steps.sqlserver-image.outputs.tag }}
+          cache-from: type=gha,scope=sqlserver-fts-${{ hashFiles('packages/testing/src/databases/sqlserver-full-text-search.Dockerfile') }}
+          cache-to: type=gha,scope=sqlserver-fts-${{ hashFiles('packages/testing/src/databases/sqlserver-full-text-search.Dockerfile') }},mode=max
+
       - name: Set up the workspace
         uses: $/.github/actions/setup-workspace
         with: *nx-cache-inputs
 
-      - name: Wait for the disk, Zig and OpenTofu
+      - name: Wait for Zig, OpenTofu and the SQL Server image
         wait-all:
 
       # A test run leaves the tree as git had it: a file that a test writes and

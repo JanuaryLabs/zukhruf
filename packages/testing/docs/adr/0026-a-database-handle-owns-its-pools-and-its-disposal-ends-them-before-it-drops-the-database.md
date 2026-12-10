@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-19 (Ezz). Built for `Postgres` (backlog #3759, step 1), for `Mysql` and `Mariadb` (step 2, decision 8), and for `SqlServer` (step 3, decision 9). The list of pools and the order of the disposal are one module, `owned-pools.ts` (decision 10).
 
+Amended on 2026-12-10 by [ADR 0051](./0051-a-sql-server-runs-one-image-sql-server-2025-cu11-by-digest-with-full-text-search-as-express.md): the SQL Server 2022 of the tests below is gone. Every `SqlServer` runs SQL Server 2025 CU11 by digest with Full-Text Search, and decision 9 holds for it.
+
 A test makes a database with `database()` of `Postgres`, `Mysql`, `Mariadb` or `SqlServer`, and builds a pool of the driver from the handle's `connectionString`. The test ends the pool, and then the handle's disposal drops the database. Two things go wrong:
 
 - **The pool ends early.** `await pool.end()` of pg-pool resolves before the sockets of its clients close. The disposal then runs `DROP DATABASE … WITH (FORCE)` ([postgres-collector.ts](../../src/databases/postgres-collector.ts)), Postgres sends FATAL 57P01 to a backend that is still ending, and the pool's unhandled `error` fails the running test. The zukhruf replica proved it (#3305): `pool.end()` resolved with 300 of 300 sockets still open, and a drop right after it gave an uncaught 57P01 in 278 of 300 cycles.

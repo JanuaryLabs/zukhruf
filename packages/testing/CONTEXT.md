@@ -79,7 +79,7 @@ The lease that a test process holds while it builds an image that the engine doe
 _Avoid_: Build lock
 
 **Full-Text Search image**:
-The image that `SqlServer` with `fullTextSearch: true` builds on the engine from its plain image: the plain image with the package `mssql-server-fts` of the same server version. Its tag holds that version and the hash of the Dockerfile (ADR 0027).
+The one image of `SqlServer`, which it builds on the engine: SQL Server 2025 CU11 by digest with the package `mssql-server-fts` of the same server version. Its tag holds the hash of the Dockerfile, which names the base by digest (ADR 0027, ADR 0051).
 _Avoid_: FTS variant, custom image
 
 **Emulation**:

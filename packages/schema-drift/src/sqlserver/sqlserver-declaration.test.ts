@@ -2134,13 +2134,6 @@ test('drift of a ledger that a version before the owner wrote lists no leftover'
 // the engine runs amd64 natively, as on CI.
 const emulation = await SqlServer.emulation({ environment: process.env });
 
-const fullTextSearch = () =>
-  new SqlServer({
-    environment: process.env,
-    image: 'mcr.microsoft.com/mssql/server:2025-latest',
-    fullTextSearch: true,
-  }).database();
-
 const DOCS =
   'CREATE TABLE app.docs (id int NOT NULL CONSTRAINT pk_docs PRIMARY KEY, body nvarchar(max) NOT NULL)';
 const CATALOG = 'CREATE FULLTEXT CATALOG docs_catalog';
@@ -2157,30 +2150,10 @@ JOIN sys.fulltext_catalogs AS c ON c.fulltext_catalog_id = f.fulltext_catalog_id
 ORDER BY 1`;
 
 test(
-  'on a server without Full-Text Search, apply rejects with the error of the database, 7609',
-  { skip: emulation },
-  async () => {
-    await using db = await new SqlServer({
-      environment: process.env,
-      image: 'mcr.microsoft.com/mssql/server:2025-latest',
-    }).database();
-    await using source = dataSource(db);
-    const declaration = new SqlServerDeclaration(
-      ['CREATE SCHEMA app', DOCS, CATALOG, FULL_TEXT_INDEX],
-      { name: 'test' },
-    );
-
-    await assert.rejects(declaration.apply(source, { rows: 'replace' }), {
-      number: 7609,
-    });
-  },
-);
-
-test(
   'a full-text statement that fails leaves no lock of the package on the session',
   { skip: emulation },
   async () => {
-    await using db = await fullTextSearch();
+    await using db = await database();
     await using source = dataSource(db);
     // A key index must be unique (error 7653).
     const declaration = new SqlServerDeclaration(
@@ -2211,7 +2184,7 @@ test(
   'apply makes a declared full-text catalog and full-text index with their ledger rows, and check then passes',
   { skip: emulation },
   async () => {
-    await using db = await fullTextSearch();
+    await using db = await database();
     await using source = dataSource(db);
     const declaration = new SqlServerDeclaration(
       ['CREATE SCHEMA app', DOCS, CATALOG, FULL_TEXT_INDEX],
@@ -2276,7 +2249,7 @@ void test.each(
       `drift reports the full-text index ${drift} when ${change}`,
       { skip: emulation },
       async () => {
-        await using db = await fullTextSearch();
+        await using db = await database();
         await using source = dataSource(db);
         await new SqlServerDeclaration(
           ['CREATE SCHEMA app', DOCS, CATALOG, FULL_TEXT_INDEX],
@@ -2311,7 +2284,7 @@ void test.each(
       `apply replaces a stale key index of a full-text index, which cannot drop while the full-text index uses it, when ${change} change, and the declaration fits`,
       { skip: emulation },
       async () => {
-        await using db = await fullTextSearch();
+        await using db = await database();
         await using source = dataSource(db);
         const fullTextIndex = (changeTracking: string) =>
           `CREATE FULLTEXT INDEX ON app.docs (body) KEY INDEX docs_key ON docs_catalog WITH CHANGE_TRACKING ${changeTracking}`;
@@ -2356,7 +2329,7 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
     `a table that apply with rows ${rowsOption} makes again gets its full-text index back, and the declaration fits`,
     { skip: emulation },
     async () => {
-      await using db = await fullTextSearch();
+      await using db = await database();
       await using source = dataSource(db);
       await new SqlServerDeclaration(
         ['CREATE SCHEMA app', DOCS, CATALOG, FULL_TEXT_INDEX],
@@ -2396,7 +2369,7 @@ test(
   'apply drops the full-text index and the catalog that the declaration no longer names, with their ledger rows',
   { skip: emulation },
   async () => {
-    await using db = await fullTextSearch();
+    await using db = await database();
     await using source = dataSource(db);
     await new SqlServerDeclaration(
       ['CREATE SCHEMA app', DOCS, CATALOG, FULL_TEXT_INDEX],
