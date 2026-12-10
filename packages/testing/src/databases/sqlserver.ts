@@ -46,6 +46,17 @@ const NATIVE_ARCHITECTURES = new Set(['x86_64', 'amd64']);
 /** The application lock in master that each CREATE DATABASE of a server takes first. */
 const CREATE_DATABASE_LOCK = '@zukhruf/testing CREATE DATABASE';
 
+/**
+ * The batch that runs `body` under the lock of the creates. A `body` that
+ * fails leaves the release to the end of the session (ADR 0044).
+ */
+const createLockedBatch = (body: string): string =>
+  `DECLARE @locked int;
+EXEC @locked = sys.sp_getapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = -1;
+IF @locked < 0 THROW 50000, 'sp_getapplock did not grant the lock of CREATE DATABASE', 1;
+${body}
+EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 'Session';`;
+
 /** The prefix of the name of a database of the stock: made ahead, empty, and taken by a rename (ADR 0052). */
 const STOCK_PREFIX = 'zukhruf_stock_';
 
@@ -488,7 +499,11 @@ export class SqlServer {
    * One login to master and the statements of `#ping`. A new database takes
    * READ_COMMITTED_SNAPSHOT and ALLOW_SNAPSHOT_ISOLATION from model, so the
    * first readiness of a server turns both on in model, before any process
-   * creates a database in it (ADR 0052).
+   * creates a database in it. The ALTER runs under the lock of the creates:
+   * a CREATE of another process locks model, and an ALTER that meets it
+   * fails with 5069. A readiness takes the lock only while model lacks an
+   * option, and checks again under it: once model has both, a readiness
+   * never waits behind a CREATE that waits for model (ADR 0052).
    */
   async #query(
     container: ServiceContainer,
@@ -511,11 +526,15 @@ export class SqlServer {
         throw new Error(
           `The server of the image ${image} has no Full-Text Search: FULLTEXTSERVICEPROPERTY('IsFullTextInstalled') is ${String(recordset[0]?.installed)}`,
         );
-      await pool.request()
-        .query(`IF EXISTS (SELECT 1 FROM sys.databases WHERE name = N'model' AND (is_read_committed_snapshot_on = 0 OR snapshot_isolation_state = 0))
+      const modelLacksSnapshots =
+        "EXISTS (SELECT 1 FROM sys.databases WHERE name = N'model' AND (is_read_committed_snapshot_on = 0 OR snapshot_isolation_state = 0))";
+      await pool.request().query(`IF ${modelLacksSnapshots}
+BEGIN
+${createLockedBatch(`IF ${modelLacksSnapshots}
 BEGIN
   ALTER DATABASE model SET READ_COMMITTED_SNAPSHOT ON;
   ALTER DATABASE model SET ALLOW_SNAPSHOT_ISOLATION ON;
+END`)}
 END`);
     } finally {
       await pool.close();
@@ -585,12 +604,8 @@ END`);
         : addAbortListener(signal, () => request.cancel());
     try {
       await request.query(
-        `DECLARE @locked int;
-EXEC @locked = sys.sp_getapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = -1;
-IF @locked < 0 THROW 50000, 'sp_getapplock did not grant the lock of CREATE DATABASE', 1;
-IF DB_ID(N'${database}') IS NULL CREATE DATABASE [${database}];
-ALTER DATABASE [${database}] SET AUTO_CLOSE OFF;
-EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 'Session';`,
+        createLockedBatch(`IF DB_ID(N'${database}') IS NULL CREATE DATABASE [${database}];
+ALTER DATABASE [${database}] SET AUTO_CLOSE OFF;`),
       );
     } catch (error) {
       signal?.throwIfAborted();
@@ -658,10 +673,7 @@ EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 
     const id = randomUUID().replaceAll('-', '');
     const making = `${MAKING_PREFIX}${id}`;
     const { recordset } = await master.request().query<{ made: boolean }>(
-      `DECLARE @locked int;
-EXEC @locked = sys.sp_getapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = -1;
-IF @locked < 0 THROW 50000, 'sp_getapplock did not grant the lock of CREATE DATABASE', 1;
-DECLARE @leftover sysname, @drop nvarchar(300);
+      `${createLockedBatch(`DECLARE @leftover sysname, @drop nvarchar(300);
 WHILE 1 = 1
 BEGIN
   SET @leftover = NULL;
@@ -677,8 +689,7 @@ BEGIN
   ALTER DATABASE [${making}] SET AUTO_CLOSE OFF;
   ALTER DATABASE [${making}] MODIFY NAME = [${STOCK_PREFIX}${id}];
   SET @made = 1;
-END;
-EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 'Session';
+END;`)}
 SELECT @made AS made;`,
     );
     return recordset[0]?.made === true;
