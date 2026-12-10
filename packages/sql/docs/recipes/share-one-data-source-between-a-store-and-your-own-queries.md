@@ -114,7 +114,7 @@ try {
 }
 ```
 
-Output of a run against the prototype of 2026-12-10 (the package is not built yet), on SQL Server 2025 CU11 (17.0.5075.4):
+Output of a run against the package (9eb3809e) on SQL Server 2025 CU11 (17.0.5075.4), 2026-12-10; the prototype that the recipe was first written against gave the same output:
 
 ```
 checkpoint { position: { above: 1 }, checkpointId: 1 } messages [ 1 ]
