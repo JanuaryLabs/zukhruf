@@ -1,0 +1,208 @@
+import {
+  type ConfidenceIntervalMethod,
+  DifferenceInterval,
+  IidBootstrap,
+  PairedPermutation,
+} from '@zukhruf/statistics';
+
+import { RatioOfSums } from '../aggregation/ratio-of-sums.ts';
+import type { Ratio } from '../aggregation/ratio.ts';
+import {
+  type Experiment,
+  experimentTests,
+  pairTests,
+  testUnit,
+} from './experiment.ts';
+
+// The verdict of a name on two experiments. A tested verdict's result comes
+// from its p and the sign of its observed difference (decide), and its interval
+// is there to read; an untested verdict has no difference, no interval and no p
+// (PairedComparison says when). Both count the tests that the change improves,
+// regresses and ties.
+export type Verdict = TestedVerdict | UntestedVerdict;
+
+type Counts = {
+  readonly name: string;
+  readonly improvements: number;
+  readonly regressions: number;
+  readonly ties: number;
+  readonly tests: number;
+};
+
+export type TestedVerdict = Counts & {
+  readonly result: 'better' | 'worse' | 'inconclusive';
+  // change − baseline: its observed value and its bootstrap interval.
+  readonly difference: DifferenceInterval;
+  // The two-sided paired-permutation p of scipy's permutation_test, with no
+  // correction. It is never 0.
+  readonly p: number;
+  // The bootstrap resamples that the interval comes from: those where both
+  // experiments have a value, of the nResamples drawn.
+  readonly resamples: number;
+  readonly nResamples: number;
+};
+
+export type UntestedVerdict = Counts & { readonly result: 'untested' };
+
+// The level of every test of a comparison: at or below it a deciding p-value
+// counts.
+export const ALPHA = 0.05;
+
+// The result of a test that rejected its null hypothesis or not, read in the
+// direction of its score: a test that did not reject is inconclusive, and the
+// sign of the observed difference of one that did says better or worse.
+export const resultOf = (
+  rejected: boolean,
+  observed: number,
+  higherIsBetter: boolean,
+): TestedVerdict['result'] => {
+  if (!rejected) return 'inconclusive';
+  return observed * (higherIsBetter ? 1 : -1) > 0 ? 'better' : 'worse';
+};
+
+// The result of a test from the p-value that decides it, read in the
+// direction of its score: a difference counts when p is at most 0.05, as a
+// level-0.05 test rejects (Casella and Berger 2002, Definition 8.3.26; the
+// rule of Holm of @zukhruf/statistics), and its sign says better or worse.
+export const decide = (
+  p: number,
+  observed: number,
+  higherIsBetter: boolean,
+): TestedVerdict['result'] => resultOf(p <= ALPHA, observed, higherIsBetter);
+
+// One test in the two experiments: its unit in each experiment, the mean of its
+// epochs times the weight of its case (testUnit).
+type Pair = {
+  readonly baseline: Ratio;
+  readonly change: Ratio;
+};
+
+// The ratio of sums of the change minus that of the baseline. No value when
+// either has no whole.
+const differenceOf = (
+  baseline: readonly Ratio[],
+  change: readonly Ratio[],
+): number | undefined => {
+  const changeQuotient = RatioOfSums.of(change).ratio.quotient;
+  const baselineQuotient = RatioOfSums.of(baseline).ratio.quotient;
+  return changeQuotient === undefined || baselineQuotient === undefined
+    ? undefined
+    : changeQuotient - baselineQuotient;
+};
+
+const pairDifference = (pairs: readonly Pair[]): number | undefined =>
+  differenceOf(
+    pairs.map((pair) => pair.baseline),
+    pairs.map((pair) => pair.change),
+  );
+
+// The tests of the two experiments, paired by test id in the order of the
+// baseline's first adds (pairTests).
+const joinedTests = (
+  baseline: Experiment,
+  change: Experiment,
+  name: string,
+): ReturnType<typeof pairTests> => {
+  const joined = pairTests(baseline, change, 'A paired comparison');
+  const baselineTests = experimentTests(baseline);
+  const changeTests = experimentTests(change);
+  for (const [side, tests] of [
+    ['baseline', baselineTests],
+    ['change', changeTests],
+  ] as const)
+    if (!tests.values().some((test) => test.gives(name)))
+      throw new Error(
+        `No scorecard of the ${side} experiment gave a ratio named "${name}"`,
+      );
+  return joined;
+};
+
+// Two experiments on the same tests, compared on a name (ADR 0004, ADR 0014).
+// The statistic is the ratio of sums of the name over the change minus the same
+// over the baseline. Its interval is the paired bootstrap's (Koehn 2004): each
+// resample draws as many tests as there are, with replacement. Its p is the
+// paired permutation test's (PairedPermutation of @zukhruf/statistics, scipy's
+// permutation_test with permutation_type='samples'): each resample swaps the
+// baseline and the change of each test, or keeps them. The result is decide(p,
+// observed), in the direction of the name, not the side of 0 that the interval
+// lies on (#6367). A resample of either kind where an experiment has no whole
+// has no difference and is left out (#6267).
+//
+// A verdict is untested in four cases: the experiments have fewer than two
+// tests (a permutation test needs two pairs, as scipy's does), the bootstrap
+// kept no resample, either experiment has no whole on all the tests, so the
+// observed difference has no value, or the permutation test kept no resample.
+// Fewer than two tests draw nothing.
+//
+// The bootstrap draws first and the permutation test next, from the same
+// generator, which keeps its state between calls: the order of the calls is
+// the order of the draws. A verdict that the bootstrap leaves untested draws
+// nothing for the permutation test.
+export class PairedComparison {
+  readonly #bootstrap: IidBootstrap;
+  readonly #permutation: PairedPermutation;
+  readonly #interval: ConfidenceIntervalMethod;
+  readonly #nResamples: number;
+
+  constructor({
+    nResamples,
+    randomIndex,
+    interval,
+  }: {
+    readonly nResamples: number;
+    readonly randomIndex: (n: number) => number;
+    readonly interval: ConfidenceIntervalMethod;
+  }) {
+    this.#bootstrap = new IidBootstrap({ nResamples, randomIndex });
+    this.#permutation = new PairedPermutation({ nResamples, randomIndex });
+    this.#interval = interval;
+    this.#nResamples = nResamples;
+  }
+
+  verdict(
+    baseline: Experiment,
+    change: Experiment,
+    name: string,
+    { higherIsBetter }: { readonly higherIsBetter: boolean },
+  ): Verdict {
+    const joined = joinedTests(baseline, change, name);
+    const pairs = joined.map((test): Pair => ({
+      baseline: testUnit(test.baseline, name),
+      change: testUnit(test.change, name),
+    }));
+    const direction = higherIsBetter ? 1 : -1;
+    const signs = joined.map((test) =>
+      Math.sign(
+        (test.change.mean(name).value - test.baseline.mean(name).value) *
+          direction,
+      ),
+    );
+    const counts: Counts = {
+      name,
+      improvements: signs.filter((sign) => sign > 0).length,
+      regressions: signs.filter((sign) => sign < 0).length,
+      ties: signs.filter((sign) => sign === 0).length,
+      tests: pairs.length,
+    };
+    const untested: UntestedVerdict = { ...counts, result: 'untested' };
+    if (pairs.length < 2) return untested;
+    const distribution = this.#bootstrap.distribution(pairs, pairDifference);
+    const observed = pairDifference(pairs);
+    if (observed === undefined || distribution.length === 0) return untested;
+    const permutation = this.#permutation.test(
+      pairs.map((pair) => pair.baseline),
+      pairs.map((pair) => pair.change),
+      differenceOf,
+    );
+    if (permutation === undefined) return untested;
+    const interval = this.#interval.of(distribution);
+    return {
+      ...counts,
+      result: decide(permutation.p, observed, higherIsBetter),
+      difference: new DifferenceInterval(interval.low, interval.high, observed),
+      p: permutation.p,
+      resamples: distribution.length,
+      nResamples: this.#nResamples,
+    };
+  }
+}

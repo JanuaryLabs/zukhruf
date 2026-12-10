@@ -2,11 +2,11 @@ import { Holm } from '@zukhruf/statistics';
 
 import type {
   AdjustedVerdict,
-  IdentifiedRun,
+  IdentifiedExperiment,
   Score,
   UntestedScore,
 } from './many-to-one-verdicts.ts';
-import { type PairedBootstrap, decide } from './paired-bootstrap.ts';
+import { type PairedComparison, decide } from './paired-comparison.ts';
 
 // The verdict of second against first: the paired difference is second − first.
 export type PairVerdict = {
@@ -14,47 +14,52 @@ export type PairVerdict = {
   readonly second: string;
 } & (AdjustedVerdict | UntestedScore);
 
-// Does each run differ from each other run beyond chance on one score? The
-// family is the pairs that have a p, corrected with Holm at 0.05, as ranx and
-// Sakai make one family for each measure (ADR 0013, point 10). It has no
-// baseline, no primary score and no gate: a host that wants a second score
+// Does each experiment differ from each other experiment beyond chance on one
+// score? The family is the pairs that have a p, corrected with Holm at 0.05, as
+// ranx and Sakai make one family for each measure (ADR 0013, point 10). It has
+// no baseline, no primary score and no gate: a host that wants a second score
 // makes a second AllPairsVerdicts.
 export class AllPairsVerdicts {
   readonly #score: Score;
-  readonly #bootstrap: PairedBootstrap;
+  readonly #comparison: PairedComparison;
 
   constructor({
     score,
-    bootstrap,
+    comparison,
   }: {
     readonly score: Score;
-    readonly bootstrap: PairedBootstrap;
+    readonly comparison: PairedComparison;
   }) {
     this.#score = score;
-    this.#bootstrap = bootstrap;
+    this.#comparison = comparison;
   }
 
-  // The pairs (i, j) with i < j in the order of the runs: (0, 1), (0, 2),
-  // ..., (1, 2), and so on, drawn in that order. Two runs with one id are a
-  // RangeError.
+  // The pairs (i, j) with i < j in the order of the experiments: (0, 1),
+  // (0, 2), ..., (1, 2), and so on, drawn in that order: for each pair the
+  // bootstrap's draws, then the permutation test's. Two experiments with one id
+  // are a RangeError.
   verdicts(
-    runs: readonly [IdentifiedRun, IdentifiedRun, ...IdentifiedRun[]],
+    experiments: readonly [
+      IdentifiedExperiment,
+      IdentifiedExperiment,
+      ...IdentifiedExperiment[],
+    ],
   ): readonly PairVerdict[] {
     const seen = new Set<string>();
-    for (const { id } of runs) {
+    for (const { id } of experiments) {
       if (seen.has(id))
         throw new RangeError(
-          `Two runs have the id "${id}": each run of a comparison has its own id`,
+          `Two experiments have the id "${id}": each experiment of a comparison has its own id`,
         );
       seen.add(id);
     }
-    const drawn = runs.flatMap((first, at) =>
-      runs.slice(at + 1).map((second) => ({
+    const drawn = experiments.flatMap((first, at) =>
+      experiments.slice(at + 1).map((second) => ({
         first: first.id,
         second: second.id,
-        verdict: this.#bootstrap.verdict(
-          first.run,
-          second.run,
+        verdict: this.#comparison.verdict(
+          first.experiment,
+          second.experiment,
           this.#score.name,
           {
             higherIsBetter: this.#score.higherIsBetter,

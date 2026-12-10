@@ -380,6 +380,11 @@ export default defineConfig(
     files: ['packages/sqlite/open/**', 'packages/testing/src/databases/**'],
     rules: { 'zukhruf/no-raw-database-sync': 'off' },
   },
+  // @zukhruf/sql is the one place that wraps mssql (packages/eslint ADR 0019).
+  {
+    files: ['packages/sql/**'],
+    rules: { 'zukhruf/no-mssql': 'off' },
+  },
   // The Latch is the one-shot gate that zukhruf/no-promise-field tells code
   // to wait on, so its promise must live in its field. It never rejects and
   // is never replaced, so no hazard of the rule applies.

@@ -1,38 +1,41 @@
 import { GraphicalBonferroni } from '@zukhruf/statistics';
 
+import type { Experiment } from './experiment.ts';
 import {
   ALPHA,
-  type PairedBootstrap,
+  type PairedComparison,
   type TestedVerdict,
   type UntestedVerdict,
   type Verdict,
   resultOf,
-} from './paired-bootstrap.ts';
-import type { Run } from './run.ts';
+} from './paired-comparison.ts';
 
-// A score and its direction, as PairedBootstrap.verdict reads them.
+// A score and its direction, as PairedComparison.verdict reads them.
 export type Score = {
   readonly name: string;
   readonly higherIsBetter: boolean;
 };
 
-// A run with the id that names it in the verdicts: the info.id of its RunLog,
-// which Verdicts of ./report checks against the RunPair it renders.
-export type IdentifiedRun = { readonly id: string; readonly run: Run };
+// An experiment with the id that names it in the verdicts: the info.id of its
+// RunLog, which Verdicts of ./report checks against the RunPair it renders.
+export type IdentifiedExperiment = {
+  readonly id: string;
+  readonly experiment: Experiment;
+};
 
 type Decided = TestedVerdict['result'];
 
 // A tested verdict, the adjusted p of the graph, and the result of the
 // graph's test at 0.05: inconclusive when it does not reject the score, else
 // better or worse by the sign of the observed difference.
-// verdict.p and verdict.result stay the raw ones of PairedBootstrap.
+// verdict.p and verdict.result stay the raw ones of PairedComparison.
 export type AdjustedVerdict<R extends Decided = Decided> = {
   readonly verdict: TestedVerdict;
   readonly adjusted: number;
   readonly result: R;
 };
 
-// A score that no resample gave a whole in both runs: no p, no adjusted p.
+// An untested score (PairedComparison says when): no p, no adjusted p.
 export type UntestedScore = {
   readonly verdict: UntestedVerdict;
   readonly result: 'untested';
@@ -84,7 +87,7 @@ type Scored = { readonly score: Score; readonly verdict: Verdict };
 // The verdicts of one change, as drawn: its primary score, then each of its
 // secondary scores in their order.
 type Drawn = {
-  readonly change: IdentifiedRun;
+  readonly change: IdentifiedExperiment;
   readonly primary: Scored;
   readonly secondaries: readonly Scored[];
 };
@@ -161,61 +164,69 @@ const adjustedOf = (
 };
 
 // Is each change better than the baseline beyond chance? The family is the
-// changes whose primary score is tested and their tested secondary scores,
-// in one graph of Bretz et al. (2009), whose adjusted p-values
-// GraphicalBonferroni of @zukhruf/statistics gives (ADR 0013): each primary
-// score starts with 0.05 / k, a change's secondary scores get weight only
-// from its primary score, and a change that passes on all its scores hands
-// its weight to the other primary scores. A primary score observed worse
-// hands its weight straight to the other primary scores, so its secondary
-// scores never get any (rule (c)). Two runs with different tests, a score
-// that a run does not give, and two runs with one id are errors:
-// PairedBootstrap throws the first two, and verdicts throws a RangeError for
-// the third.
+// changes whose primary score is tested and their tested secondary scores, in
+// one graph of Bretz et al. (2009), whose adjusted p-values GraphicalBonferroni
+// of @zukhruf/statistics gives (ADR 0013): each primary score starts with 0.05
+// / k, a change's secondary scores get weight only from its primary score, and
+// a change that passes on all its scores hands its weight to the other primary
+// scores. A primary score observed worse hands its weight straight to the other
+// primary scores, so its secondary scores never get any (rule (c)). Two
+// experiments with different tests, a score that an experiment does not give,
+// and two experiments with one id are errors: PairedComparison throws the first
+// two, and verdicts throws a RangeError for the third.
 export class ManyToOneVerdicts {
   readonly #primary: Score;
   readonly #secondaries: readonly Score[];
-  readonly #bootstrap: PairedBootstrap;
+  readonly #comparison: PairedComparison;
 
   constructor({
     primary,
     secondaries,
-    bootstrap,
+    comparison,
   }: {
     readonly primary: Score;
     readonly secondaries: readonly Score[];
-    readonly bootstrap: PairedBootstrap;
+    readonly comparison: PairedComparison;
   }) {
     this.#primary = primary;
     this.#secondaries = secondaries;
-    this.#bootstrap = bootstrap;
+    this.#comparison = comparison;
   }
 
   // One entry for each change, in the order of the changes. The scores are
   // drawn change by change: the primary score, then the secondary scores in
-  // their order, so a seeded bootstrap repeats.
+  // their order, and for each score the bootstrap's draws, then the
+  // permutation test's, so a seeded comparison repeats.
   verdicts({
     baseline,
     changes,
   }: {
-    readonly baseline: IdentifiedRun;
-    readonly changes: readonly [IdentifiedRun, ...IdentifiedRun[]];
+    readonly baseline: IdentifiedExperiment;
+    readonly changes: readonly [
+      IdentifiedExperiment,
+      ...IdentifiedExperiment[],
+    ];
   }): readonly [ChangeVerdicts, ...ChangeVerdicts[]] {
     const seen = new Set<string>();
     for (const { id } of [baseline, ...changes]) {
       if (seen.has(id))
         throw new RangeError(
-          `Two runs have the id "${id}": each run of a comparison has its own id`,
+          `Two experiments have the id "${id}": each experiment of a comparison has its own id`,
         );
       seen.add(id);
     }
-    const draw = (change: IdentifiedRun, score: Score): Scored => ({
+    const draw = (change: IdentifiedExperiment, score: Score): Scored => ({
       score,
-      verdict: this.#bootstrap.verdict(baseline.run, change.run, score.name, {
-        higherIsBetter: score.higherIsBetter,
-      }),
+      verdict: this.#comparison.verdict(
+        baseline.experiment,
+        change.experiment,
+        score.name,
+        {
+          higherIsBetter: score.higherIsBetter,
+        },
+      ),
     });
-    const drawn = (change: IdentifiedRun): Drawn => ({
+    const drawn = (change: IdentifiedExperiment): Drawn => ({
       change,
       primary: draw(change, this.#primary),
       secondaries: this.#secondaries.map((score) => draw(change, score)),

@@ -1,4 +1,4 @@
-import { Run, pairTests } from './run.ts';
+import { Experiment, pairTests } from './experiment.ts';
 import type { Weighted } from './scorecard-scorer.ts';
 import type { Scorecard } from './scorecard.ts';
 
@@ -65,14 +65,14 @@ export type RunInfo = {
   readonly createdAt: Date;
 };
 
-// The record of one run: its facts and its samples, each with the parts Part
-// of its runner, in the order of the iterable that gave them, such as the
-// adapter of a runner (ADR 0007, ADR 0012). The iterable is read once. Two
-// samples of one test and epoch are a RangeError, and so are epochs of one
-// test with cases of other weights, which Run refuses when the log builds its
-// run. The parameters are covariant (`out`): a log with more parts is a log
-// with fewer, and TypeScript measures Part wrong without the annotation, so a
-// log with no call would pass where one with calls is asked for.
+// The record of one run: its facts and its samples, each with the parts Part of
+// its runner, in the order of the iterable that gave them, such as the adapter
+// of a runner (ADR 0007, ADR 0012). The iterable is read once. Two samples of
+// one test and epoch are a RangeError, and so are epochs of one test with cases
+// of other weights, which Experiment refuses when the log builds its
+// experiment. The parameters are covariant (`out`): a log with more parts is a
+// log with fewer, and TypeScript measures Part wrong without the annotation, so
+// a log with no call would pass where one with calls is asked for.
 export class RunLog<out Answer, out C extends Weighted, out Part = unknown> {
   readonly info: RunInfo;
   readonly samples: readonly (Sample<Answer, C> & Part)[];
@@ -93,16 +93,16 @@ export class RunLog<out Answer, out C extends Weighted, out Part = unknown> {
           .map(({ test, epoch }) => `${test} (epoch ${epoch})`)
           .join(', ')}`,
       );
-    this.run();
+    this.experiment();
   }
 
-  // The Run of ADR 0004: the scorecard of each sample, with the weight of its
-  // case, in the order of the samples.
-  run(): Run {
-    const run = new Run();
+  // The Experiment of ADR 0004: the scorecard of each sample, with the weight
+  // of its case, in the order of the samples.
+  experiment(): Experiment {
+    const experiment = new Experiment();
     for (const { test, scorecard, case: testCase } of this.samples)
-      run.add(test, scorecard, testCase.weight);
-    return run;
+      experiment.add(test, scorecard, testCase.weight);
+    return experiment;
   }
 }
 
@@ -118,7 +118,7 @@ export class RunPair<out Answer, out C extends Weighted, out Part = unknown> {
     baseline: RunLog<Answer, C, Part>,
     change: RunLog<Answer, C, Part>,
   ) {
-    pairTests(baseline.run(), change.run(), 'A run pair');
+    pairTests(baseline.experiment(), change.experiment(), 'A run pair');
     this.baseline = baseline;
     this.change = change;
   }

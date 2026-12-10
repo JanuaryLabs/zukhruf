@@ -2,7 +2,7 @@
 
 **Use case.** An experiment runs k systems on the same tests and has no baseline: it asks, for each pair, "Is one better than the other beyond chance?" With 3 systems there are 3 pairs, and testing each at 0.05 would raise the chance of at least one false "better" to about 1 - 0.95³ = 0.1426. `AllPairsVerdicts` tests the pairs as one Holm family, and `AllPairs` of `./report` shows them as one section: the total of each run with the runs it is better than, as ranx's `compare` report shows them, and each pair with its difference, p and Holm-adjusted p, as PyTerrier's `Experiment` with a correction shows them.
 
-**What you need.** The `RunLog` of each run, on the same tests, each with its own `info.id`; the score and its direction; and a `PairedBootstrap`. The design is [ADR 0013](../adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md), point 10, and [report ADR 0009](../adr/report/0009-an-all-pairs-family-shows-each-run-with-the-runs-it-is-better-than-and-each-pair-with-its-holm-adjusted-p.md).
+**What you need.** The `RunLog` of each run, on the same tests, each with its own `info.id`; the score and its direction; and a `PairedComparison`. The design is [ADR 0013](../adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md), point 10, and [report ADR 0009](../adr/report/0009-an-all-pairs-family-shows-each-run-with-the-runs-it-is-better-than-and-each-pair-with-its-holm-adjusted-p.md).
 
 ## The steps
 
@@ -12,12 +12,12 @@
 
 ## The program
 
-The program compares three tokenizers on five queries and prints the section as Markdown.
+The program compares three tokenizers on 12 queries and prints the section as Markdown.
 
 ```ts title="compare-every-pair.ts"
 import {
   AllPairsVerdicts,
-  PairedBootstrap,
+  PairedComparison,
   Ratio,
   RunLog,
   type Sample,
@@ -26,7 +26,7 @@ import {
 import { AllPairs, MarkdownRenderer, Page } from '@zukhruf/evals/report';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
-// A run of nDCG@10 on five queries: one sample per query, its score as
+// A run of nDCG@10 on 12 queries: one sample per query, its score as
 // Ratio(value, 1), so the run's total is the mean over the queries.
 const log = (id: string, scores: readonly number[]) =>
   new RunLog(
@@ -43,15 +43,24 @@ const log = (id: string, scores: readonly number[]) =>
   );
 
 const logs = [
-  log('bm25', [0.41, 0.52, 0.33, 0.6, 0.45]),
-  log('unicode61', [0.5, 0.61, 0.43, 0.68, 0.55]),
-  log('porter', [0.52, 0.6, 0.45, 0.7, 0.54]),
+  log(
+    'bm25',
+    [0.41, 0.52, 0.33, 0.6, 0.45, 0.38, 0.57, 0.49, 0.62, 0.3, 0.44, 0.55],
+  ),
+  log(
+    'unicode61',
+    [0.5, 0.61, 0.43, 0.68, 0.55, 0.46, 0.66, 0.58, 0.7, 0.4, 0.52, 0.64],
+  ),
+  log(
+    'porter',
+    [0.52, 0.59, 0.45, 0.66, 0.54, 0.49, 0.64, 0.6, 0.68, 0.42, 0.51, 0.65],
+  ),
 ] as const;
 
-// The run of each log, with the id that names it in the verdicts.
+// The experiment of each log, with the id that names it in the verdicts.
 const identified = (each: (typeof logs)[number]) => ({
   id: each.info.id,
-  run: each.run(),
+  experiment: each.experiment(),
 });
 
 let seed = 42;
@@ -62,7 +71,7 @@ const randomIndex = (n: number) => {
 
 const verdicts = new AllPairsVerdicts({
   score: { name: 'nDCG@10', higherIsBetter: true },
-  bootstrap: new PairedBootstrap({
+  comparison: new PairedComparison({
     nResamples: 2000,
     randomIndex,
     interval: new PercentileInterval({
@@ -75,7 +84,7 @@ const verdicts = new AllPairsVerdicts({
 
 console.log(
   new MarkdownRenderer().render(
-    new Page('Tokenizers on five queries', [new AllPairs(logs, { verdicts })]),
+    new Page('Tokenizers on 12 queries', [new AllPairs(logs, { verdicts })]),
   ),
 );
 ```
@@ -83,28 +92,28 @@ console.log(
 Output:
 
 ```md
-# Tokenizers on five queries
+# Tokenizers on 12 queries
 
 ## Beyond chance on nDCG@10, corrected for 3 pairs: unicode61 is better than bm25; porter is better than bm25; 1 pair with no difference
 
 | run       | nDCG@10 | better than |
 | --------- | ------- | ----------- |
-| bm25      | 0.462   | —           |
-| unicode61 | 0.554   | bm25        |
-| porter    | 0.562   | bm25        |
+| bm25      | 0.472   | —           |
+| unicode61 | 0.561   | bm25        |
+| porter    | 0.563   | bm25        |
 
 | run       | against   | difference               | p     | Holm-adjusted p | verdict       |
 | --------- | --------- | ------------------------ | ----- | --------------- | ------------- |
-| unicode61 | bm25      | +0.092 \[+0.086, +0.098] | 0.000 | 0.000           | ✓ better      |
-| porter    | bm25      | +0.100 \[+0.088, +0.112] | 0.000 | 0.000           | ✓ better      |
-| porter    | unicode61 | +0.008 \[-0.004, +0.020] | 0.170 | 0.170           | no difference |
+| unicode61 | bm25      | +0.089 \[+0.085, +0.093] | 0.001 | 0.003           | ✓ better      |
+| porter    | bm25      | +0.091 \[+0.078, +0.103] | 0.002 | 0.004           | ✓ better      |
+| porter    | unicode61 | +0.002 \[-0.009, +0.012] | 0.878 | 0.878           | no difference |
 ```
 
 ## What the output shows
 
 - **The family is 3 pairs.** Holm corrects the three p-values together; the claim says "corrected for 3 pairs".
-- **unicode61 and porter are each better than bm25.** Each rises on every query, so no resample gives a difference of 0 or less: p is 0, and so is its adjusted p. The first table lists bm25 under "better than" in both rows.
-- **porter and unicode61 show no difference.** porter is ahead by +0.008, but the interval reaches below 0, and the p of 0.170 is the largest of the family, so Holm leaves it as it is.
+- **unicode61 and porter are each better than bm25.** Each rises on every query. 2^12 swap patterns are more than 2000 resamples, so the paired permutation test draws them, and almost no resample is as extreme as the observed difference: p is close to its least value, 2 / 2001, and the adjusted p stays below 0.05. The first table lists bm25 under "better than" in both rows.
+- **porter and unicode61 show no difference.** porter is ahead by +0.002, but the interval reaches below 0, and the p of 0.878 is the largest of the family, so Holm leaves it as it is.
 - **A row reads "run against".** The difference is the run minus the run it is compared with, and "better" says that the run is better than the other one.
 
 ## Things to know

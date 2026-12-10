@@ -1,0 +1,781 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { type Socket, createServer } from 'node:net';
+import { setImmediate } from 'node:timers/promises';
+
+import { untilAborted } from '@zukhruf/async';
+import { test } from '@zukhruf/parameterized-test';
+import { waitFor } from '@zukhruf/testing/async';
+import { SqlServer, type SqlServerDatabase } from '@zukhruf/testing/sqlserver';
+
+import {
+  SqlServerAuthenticationFailedError,
+  SqlServerColumnNotFoundError,
+  SqlServerConnectionClosedError,
+  SqlServerDataSource,
+  type SqlServerDataSourceOptions,
+  SqlServerDatabaseAlreadyExistsError,
+  SqlServerDatabaseDoesNotExistError,
+  SqlServerDatabaseNotReachableError,
+  SqlServerError,
+  SqlServerForeignKeyConstraintViolationError,
+  SqlServerInconsistentColumnDataError,
+  SqlServerLengthMismatchError,
+  SqlServerLockTimeoutError,
+  SqlServerNullConstraintViolationError,
+  SqlServerPermissionDeniedError,
+  SqlServerTableDoesNotExistError,
+  SqlServerTransactionAlreadyClosedError,
+  SqlServerTransactionWriteConflictError,
+  SqlServerUniqueConstraintViolationError,
+  SqlServerValueOutOfRangeError,
+} from './index.ts';
+
+const image = 'mcr.microsoft.com/mssql/server:2025-latest';
+
+// SQL Server 2025 crashes at start about once in 41 starts when an arm64
+// engine emulates amd64 (#5469), so a test that runs it runs only where the
+// engine runs amd64 natively, as on CI.
+const emulation = await SqlServer.emulation({ environment: process.env });
+
+const dataSource = (
+  database: SqlServerDatabase,
+  options: Pick<
+    SqlServerDataSourceOptions,
+    'pool' | 'password' | 'database' | 'port'
+  > = {},
+) =>
+  new SqlServerDataSource({
+    server: database.host,
+    port: database.port,
+    user: database.user,
+    password: database.password,
+    database: database.database,
+    options: { encrypt: false, trustServerCertificate: true },
+    ...options,
+  });
+
+test(
+  'a SET option and a #temp table of one query are gone at the next query on the same session',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+      image,
+    }).database();
+    await using source = dataSource(database, { pool: { max: 1 } });
+
+    // Act
+    const [first] = await source.query(
+      'SET LOCK_TIMEOUT 1234; CREATE TABLE #staged (id int); SELECT @@SPID AS spid, @@LOCK_TIMEOUT AS lockTimeout',
+      {},
+    );
+    const [next] = await source.query(
+      "SELECT @@SPID AS spid, @@LOCK_TIMEOUT AS lockTimeout, OBJECT_ID('tempdb..#staged') AS staged",
+      {},
+    );
+
+    // Assert
+    assert.deepEqual(first, { spid: next?.['spid'], lockTimeout: 1234 });
+    assert.deepEqual(next, {
+      spid: first?.['spid'],
+      lockTimeout: -1,
+      staged: null,
+    });
+  },
+);
+
+test(
+  'a session that the server kills during a transaction rejects with SqlServerConnectionClosedError, and the rest of the work runs on no other session',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+      image,
+    }).database();
+    await using source = dataSource(database);
+    await using killer = dataSource(database);
+    await source.query('CREATE TABLE dbo.messages (id int)', {});
+
+    // Act
+    const outcome = source.transaction(async (transaction) => {
+      const [row] = await transaction.query('SELECT @@SPID AS spid', {});
+      await killer.query(`KILL ${Number(row?.['spid'])}`, {});
+      await transaction.query('INSERT INTO dbo.messages (id) VALUES (1)', {});
+    });
+
+    // Assert
+    await assert.rejects(outcome, SqlServerConnectionClosedError);
+    assert.deepEqual(await killer.query('SELECT id FROM dbo.messages', {}), []);
+  },
+);
+
+test(
+  'a session that the server kills under a running query of a transaction rejects with SqlServerConnectionClosedError',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+      image,
+    }).database();
+    await using source = dataSource(database);
+    await using killer = dataSource(database);
+
+    // Act
+    const outcome = source.transaction(async (transaction) => {
+      const [row] = await transaction.query('SELECT @@SPID AS spid', {});
+      const spid = Number(row?.['spid']);
+      const running = transaction.query("WAITFOR DELAY '00:00:30'", {});
+      // It rejects while the loop below still polls; the await at the end
+      // takes that rejection.
+      running.catch(() => {});
+      // The KILL must land while the server runs the WAITFOR of this session.
+      for (;;) {
+        const waiting = await killer.query(
+          "SELECT 1 AS waiting FROM sys.dm_exec_requests WHERE session_id = @spid AND wait_type = 'WAITFOR'",
+          { spid },
+        );
+        if (waiting.length > 0) break;
+      }
+      await killer.query(`KILL ${spid}`, {});
+      await running;
+    });
+
+    // Assert
+    await assert.rejects(outcome, SqlServerConnectionClosedError);
+  },
+);
+
+/** The two calls that wait for a connection before they send. */
+const calls: readonly {
+  readonly call: string;
+  readonly start: (
+    source: SqlServerDataSource,
+    signal: AbortSignal,
+  ) => Promise<unknown>;
+}[] = [
+  {
+    call: 'query()',
+    start: (source, signal) => source.query('SELECT 1 AS one', {}, { signal }),
+  },
+  {
+    call: 'transaction()',
+    start: (source, signal) => source.transaction(async () => {}, { signal }),
+  },
+];
+
+void test.each(calls, ({ call, start }) =>
+  test(
+    `an abort while ${call} waits for the only connection, which a transaction holds, rejects with the reason before the transaction lets it go`,
+    { skip: emulation },
+    async (t) => {
+      // Arrange
+      await using database = await new SqlServer({
+        environment: process.env,
+        image,
+      }).database();
+      await using source = dataSource(database, { pool: { max: 1 } });
+      const holds = Promise.withResolvers<void>();
+      const held = Promise.withResolvers<void>();
+      const holding = source.transaction(async () => {
+        holds.resolve();
+        await held.promise;
+      });
+      const controller = new AbortController();
+      const reason = new Error('the caller left');
+
+      try {
+        await untilAborted(holds.promise, t.signal);
+
+        // Act
+        const waiting = start(source, controller.signal);
+        // mssql answers the connect of a connected pool on setImmediate
+        // (mssql/lib/base/connection-pool.js:531-534), so the abort lands
+        // after the call left the connect wait.
+        await setImmediate();
+        controller.abort(reason);
+
+        // Assert: the transaction lets the connection go only in the finally
+        // block, so a call that waited for it would stop the test here.
+        await assert.rejects(
+          untilAborted(waiting, t.signal),
+          (error) => error === reason,
+        );
+      } finally {
+        held.resolve();
+        await holding;
+      }
+    },
+  ),
+);
+
+void test.each(calls, ({ call, start }) =>
+  test(`an abort while ${call} waits for the login rejects with the reason`, async (t) => {
+    // Arrange: a listener that takes the connection and never answers, so
+    // the login waits for mssql's connectionTimeout of 15 seconds.
+    const sockets: Socket[] = [];
+    const silent = createServer((socket) => {
+      sockets.push(socket);
+    });
+    silent.listen(0, '127.0.0.1');
+    await once(silent, 'listening', { signal: t.signal });
+    const address = silent.address();
+    assert.ok(typeof address === 'object' && address !== null);
+    const source = new SqlServerDataSource({
+      server: '127.0.0.1',
+      port: address.port,
+      options: { encrypt: false, trustServerCertificate: true },
+    });
+    const controller = new AbortController();
+    const reason = new Error('the caller left');
+
+    try {
+      // Act
+      const reached = once(silent, 'connection', { signal: t.signal });
+      const waiting = start(source, controller.signal);
+      await reached;
+      controller.abort(reason);
+
+      // Assert: a call that waited for the login would reject with
+      // SqlServerDatabaseNotReachableError after the timeout.
+      await assert.rejects(waiting, (error) => error === reason);
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await source[Symbol.asyncDispose]();
+      await silent[Symbol.asyncDispose]();
+    }
+  }),
+);
+
+test(
+  'an abort of a running query stops it on the server',
+  { skip: emulation },
+  async (t) => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+      image,
+    }).database();
+    await using source = dataSource(database, { pool: { max: 1 } });
+    await using observer = dataSource(database);
+    await source.query('CREATE TABLE dbo.reached (id int)', {});
+    const [row] = await source.query('SELECT @@SPID AS spid', {});
+    const spid = Number(row?.['spid']);
+    const controller = new AbortController();
+    const reason = new Error('the caller left');
+
+    // Act
+    const running = source.query(
+      "WAITFOR DELAY '00:00:30'; INSERT INTO dbo.reached (id) VALUES (1)",
+      {},
+      { signal: controller.signal },
+    );
+    // The abort must land while the server runs the WAITFOR of this session.
+    await waitFor(
+      async () =>
+        assert.deepEqual(
+          await observer.query(
+            "SELECT 1 AS waiting FROM sys.dm_exec_requests WHERE session_id = @spid AND wait_type = 'WAITFOR'",
+            { spid },
+          ),
+          [{ waiting: 1 }],
+        ),
+      { signal: t.signal },
+    );
+    controller.abort(reason);
+    await assert.rejects(running, (error) => error === reason);
+    // The one connection comes back only when the request ended on the server.
+    await source.query('SELECT 1 AS one', {}, { signal: t.signal });
+
+    // Assert: the server stopped the batch in its WAITFOR; a request that ran
+    // on would have reached the INSERT after 30 seconds.
+    assert.deepEqual(
+      await observer.query('SELECT id FROM dbo.reached', {}),
+      [],
+    );
+  },
+);
+
+/** A case whose statement the server refuses on its own session. */
+const statement =
+  (sql: string) =>
+  (source: SqlServerDataSource): Promise<unknown> =>
+    source.query(sql, {});
+
+// Two mapped numbers have no case: 3971 needs a transaction that the server
+// fails to resume, which a session of this client does not make, and 5828
+// needs the server's limit of user connections, which a test cannot set
+// without a restart of the shared server.
+void test.each<{
+  readonly Kind: typeof SqlServerError;
+  readonly number: number;
+  readonly act: (
+    source: SqlServerDataSource,
+    database: SqlServerDatabase,
+  ) => Promise<unknown>;
+}>(
+  [
+    {
+      Kind: SqlServerUniqueConstraintViolationError,
+      number: 2627,
+      act: statement(
+        'CREATE TABLE #t (id int PRIMARY KEY); INSERT INTO #t VALUES (1), (1)',
+      ),
+    },
+    {
+      Kind: SqlServerUniqueConstraintViolationError,
+      number: 2601,
+      act: statement(
+        'CREATE TABLE #t (id int); CREATE UNIQUE INDEX unique_id ON #t (id); INSERT INTO #t VALUES (1), (1)',
+      ),
+    },
+    {
+      Kind: SqlServerUniqueConstraintViolationError,
+      number: 1505,
+      act: statement(
+        'CREATE TABLE #t (id int); INSERT INTO #t VALUES (1), (1); CREATE UNIQUE INDEX unique_id ON #t (id)',
+      ),
+    },
+    {
+      Kind: SqlServerForeignKeyConstraintViolationError,
+      number: 547,
+      act: statement(
+        'CREATE TABLE #t (v int CHECK (v > 0)); INSERT INTO #t VALUES (0)',
+      ),
+    },
+    {
+      Kind: SqlServerNullConstraintViolationError,
+      number: 515,
+      act: statement(
+        'CREATE TABLE #t (v int NOT NULL); INSERT INTO #t VALUES (NULL)',
+      ),
+    },
+    {
+      Kind: SqlServerTableDoesNotExistError,
+      number: 208,
+      act: statement('SELECT * FROM dbo.missing_table'),
+    },
+    {
+      Kind: SqlServerColumnNotFoundError,
+      number: 207,
+      act: statement('SELECT missing_column FROM sys.objects'),
+    },
+    {
+      Kind: SqlServerTransactionWriteConflictError,
+      number: 1205,
+      act: async (source, database) => {
+        await source.query(
+          'CREATE TABLE dbo.pair (id int PRIMARY KEY, v int); INSERT INTO dbo.pair VALUES (1, 0), (2, 0)',
+          {},
+        );
+        await using other = dataSource(database);
+        const first = Promise.withResolvers<void>();
+        const second = Promise.withResolvers<void>();
+        // Each transaction takes one row, then the row that the other took.
+        await Promise.all([
+          source.transaction(async (transaction) => {
+            await transaction.query(
+              'UPDATE dbo.pair SET v = 1 WHERE id = 1',
+              {},
+            );
+            first.resolve();
+            await second.promise;
+            await transaction.query(
+              'UPDATE dbo.pair SET v = 1 WHERE id = 2',
+              {},
+            );
+          }),
+          other.transaction(async (transaction) => {
+            await transaction.query(
+              'UPDATE dbo.pair SET v = 2 WHERE id = 2',
+              {},
+            );
+            second.resolve();
+            await first.promise;
+            await transaction.query(
+              'UPDATE dbo.pair SET v = 2 WHERE id = 1',
+              {},
+            );
+          }),
+        ]);
+      },
+    },
+    {
+      Kind: SqlServerTransactionAlreadyClosedError,
+      number: 3902,
+      act: statement('COMMIT TRANSACTION'),
+    },
+    {
+      Kind: SqlServerTransactionAlreadyClosedError,
+      number: 3903,
+      act: statement('ROLLBACK TRANSACTION'),
+    },
+    {
+      Kind: SqlServerAuthenticationFailedError,
+      number: 18456,
+      act: statement("RAISERROR(18456, 14, 1, 6, N'nobody', 0, N'', 0, N'')"),
+    },
+    {
+      Kind: SqlServerDatabaseAlreadyExistsError,
+      number: 1801,
+      act: statement(
+        "DECLARE @name sysname = DB_NAME(); EXEC (N'CREATE DATABASE ' + @name)",
+      ),
+    },
+    {
+      Kind: SqlServerLengthMismatchError,
+      number: 2628,
+      act: statement(
+        "CREATE TABLE #t (v varchar(2)); INSERT INTO #t VALUES ('abc')",
+      ),
+    },
+    {
+      Kind: SqlServerInconsistentColumnDataError,
+      number: 8169,
+      act: statement("SELECT CAST('x' AS uniqueidentifier) AS id"),
+    },
+    {
+      Kind: SqlServerValueOutOfRangeError,
+      number: 220,
+      act: statement('SELECT CAST(300 AS tinyint) AS small'),
+    },
+    {
+      Kind: SqlServerLockTimeoutError,
+      number: 1222,
+      act: async (source, database) => {
+        await source.query(
+          'CREATE TABLE dbo.held (id int PRIMARY KEY, v int); INSERT INTO dbo.held VALUES (1, 0)',
+          {},
+        );
+        await using other = dataSource(database);
+        await source.transaction(async (holder) => {
+          await holder.query('UPDATE dbo.held SET v = 1 WHERE id = 1', {});
+          await other.query(
+            'SET LOCK_TIMEOUT 0; UPDATE dbo.held SET v = 2 WHERE id = 1',
+            {},
+          );
+        });
+      },
+    },
+    {
+      Kind: SqlServerPermissionDeniedError,
+      number: 229,
+      act: statement(
+        "CREATE TABLE dbo.secret (id int); CREATE USER reader WITHOUT LOGIN; DENY SELECT ON dbo.secret TO reader; EXECUTE AS USER = 'reader'; SELECT id FROM dbo.secret",
+      ),
+    },
+    {
+      Kind: SqlServerPermissionDeniedError,
+      number: 230,
+      act: statement(
+        "CREATE TABLE dbo.secret (id int, code int); CREATE USER reader WITHOUT LOGIN; GRANT SELECT ON dbo.secret TO reader; DENY SELECT ON dbo.secret (code) TO reader; EXECUTE AS USER = 'reader'; SELECT code FROM dbo.secret",
+      ),
+    },
+    {
+      Kind: SqlServerPermissionDeniedError,
+      number: 262,
+      act: statement(
+        "CREATE USER reader WITHOUT LOGIN; EXECUTE AS USER = 'reader'; CREATE TABLE dbo.refused (id int)",
+      ),
+    },
+    {
+      Kind: SqlServerError,
+      number: 50000,
+      act: statement("RAISERROR('a message of the host', 16, 1)"),
+    },
+  ],
+  ({ Kind, number, act }) =>
+    test(
+      `server error ${number} rejects with ${Kind.name}`,
+      { skip: emulation },
+      async () => {
+        // Arrange
+        await using database = await new SqlServer({
+          environment: process.env,
+          image,
+        }).database();
+        await using source = dataSource(database);
+
+        // Act
+        const outcome = act(source, database);
+
+        // Assert
+        await assert.rejects(outcome, (error) => {
+          assert.ok(error instanceof Kind);
+          assert.equal(error.name, Kind.name);
+          assert.equal(error.number, number);
+          return true;
+        });
+      },
+    ),
+);
+
+test(
+  'a Date with milliseconds that DateTime would round comes back as it went',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+      image,
+    }).database();
+    await using source = dataSource(database);
+    const at = new Date('2026-12-10T10:00:00.001Z');
+
+    // Act
+    const rows = await source.query(
+      "SELECT @at AS at, CAST(SQL_VARIANT_PROPERTY(@at, 'BaseType') AS sysname) AS type, CAST(SQL_VARIANT_PROPERTY(@at, 'Scale') AS int) AS scale",
+      { at },
+    );
+
+    // Assert
+    assert.deepEqual(rows, [{ at, type: 'datetime2', scale: 7 }]);
+  },
+);
+
+test(
+  'a duplicate key rolls the whole transaction back and rejects with the error of the statement',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+      image,
+    }).database();
+    await using source = dataSource(database);
+    await source.query('CREATE TABLE dbo.messages (id int PRIMARY KEY)', {});
+    await source.query('INSERT INTO dbo.messages (id) VALUES (1)', {});
+    const insert = 'INSERT INTO dbo.messages (id) VALUES (@id)';
+
+    // Act
+    const outcome = source.transaction(async (transaction) => {
+      await transaction.query(insert, { id: 2 });
+      await transaction.query(insert, { id: 1 });
+    });
+
+    // Assert
+    await assert.rejects(outcome, (error) => {
+      assert.ok(error instanceof SqlServerUniqueConstraintViolationError);
+      assert.equal(error.number, 2627);
+      return true;
+    });
+    assert.deepEqual(await source.query('SELECT id FROM dbo.messages', {}), [
+      { id: 1 },
+    ]);
+  },
+);
+
+test(
+  'work that catches the error that doomed its transaction still gets that error from transaction()',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+      image,
+    }).database();
+    await using source = dataSource(database);
+    await source.query('CREATE TABLE dbo.messages (id int PRIMARY KEY)', {});
+    const insert = 'INSERT INTO dbo.messages (id) VALUES (@id)';
+    const caught: unknown[] = [];
+
+    // Act
+    const outcome = source.transaction(async (transaction) => {
+      await transaction.query(insert, { id: 1 });
+      for (const id of [1, 2])
+        await transaction.query(insert, { id }).catch((error: unknown) => {
+          caught.push(error);
+        });
+    });
+
+    // Assert
+    await assert.rejects(outcome, SqlServerUniqueConstraintViolationError);
+    assert.equal(caught.length, 2);
+    assert.equal(caught[1], caught[0]);
+    assert.deepEqual(await source.query('SELECT id FROM dbo.messages', {}), []);
+  },
+);
+
+test(
+  'the calls of one transaction run one at a time, in call order',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+      image,
+    }).database();
+    await using source = dataSource(database);
+    await source.query(
+      'CREATE TABLE dbo.messages (seq int IDENTITY PRIMARY KEY, id int)',
+      {},
+    );
+    const insert = 'INSERT INTO dbo.messages (id) VALUES (@id)';
+
+    // Act
+    await source.transaction(async (transaction) => {
+      await Promise.all(
+        [1, 2, 3].map((id) => transaction.query(insert, { id })),
+      );
+    });
+
+    // Assert
+    assert.deepEqual(
+      await source.query('SELECT id FROM dbo.messages ORDER BY seq', {}),
+      [{ id: 1 }, { id: 2 }, { id: 3 }],
+    );
+  },
+);
+
+test(
+  'a nested transaction joins the outer one, and rolls back with it',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+      image,
+    }).database();
+    await using source = dataSource(database);
+    await source.query('CREATE TABLE dbo.messages (id int)', {});
+    const insert = 'INSERT INTO dbo.messages (id) VALUES (@id)';
+    const failure = new Error('the outer work failed');
+    const inner: unknown[] = [];
+
+    // Act
+    const outcome = source.transaction(async (outer) => {
+      await outer.query(insert, { id: 1 });
+      await outer.transaction(async (nested) => {
+        await nested.query(insert, { id: 2 });
+        inner.push(...(await nested.query('SELECT @@TRANCOUNT AS depth', {})));
+      });
+      throw failure;
+    });
+
+    // Assert
+    await assert.rejects(outcome, (error) => error === failure);
+    assert.deepEqual(inner, [{ depth: 1 }]);
+    assert.deepEqual(await source.query('SELECT id FROM dbo.messages', {}), []);
+  },
+);
+
+test(
+  'a nested transaction that asks for an isolation level rejects with a TypeError',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+      image,
+    }).database();
+    await using source = dataSource(database);
+
+    // Act
+    const outcome = source.transaction(async (outer) => {
+      await outer.transaction(async () => {}, {
+        isolationLevel: 'serializable',
+      });
+    });
+
+    // Assert
+    await assert.rejects(outcome, TypeError);
+  },
+);
+
+void test.each(
+  [
+    {
+      refusal: 'a wrong password',
+      options: { password: 'not-the-password' },
+      Kind: SqlServerAuthenticationFailedError,
+      number: 18456,
+    },
+    {
+      refusal: 'a database that does not exist',
+      options: { database: 'no_such_database' },
+      Kind: SqlServerDatabaseDoesNotExistError,
+      number: 4060,
+    },
+  ],
+  ({ refusal, options, Kind, number }) =>
+    test(
+      `a login that the server refuses for ${refusal} rejects with ${Kind.name} ${number}`,
+      { skip: emulation },
+      async () => {
+        // Arrange
+        await using database = await new SqlServer({
+          environment: process.env,
+          image,
+        }).database();
+        await using source = dataSource(database, options);
+
+        // Act
+        const outcome = source.query('SELECT 1 AS one', {});
+
+        // Assert
+        await assert.rejects(
+          outcome,
+          (error) => error instanceof Kind && error.number === number,
+        );
+      },
+    ),
+);
+
+test(
+  'a connect that reaches no server rejects with SqlServerDatabaseNotReachableError',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+      image,
+    }).database();
+    await using source = dataSource(database, { port: 1 });
+
+    // Act
+    const outcome = source.query('SELECT 1 AS one', {});
+
+    // Assert
+    await assert.rejects(outcome, SqlServerDatabaseNotReachableError);
+  },
+);
+
+test('the options take none of the settings that the data source forces', async () => {
+  // Arrange: the constructor does not log in, so no server is needed.
+  const base = { server: 'localhost' };
+
+  // Act
+  const sources = [
+    new SqlServerDataSource({
+      ...base,
+      // @ts-expect-error the data source runs each request with no time limit
+      requestTimeout: 15_000,
+    }),
+    new SqlServerDataSource({
+      ...base,
+      // @ts-expect-error the data source checks a borrow by its socket
+      validateConnection: true,
+    }),
+    new SqlServerDataSource({
+      ...base,
+      // @ts-expect-error mssql reads options.requestTimeout before the top-level key
+      options: { requestTimeout: 15_000 },
+    }),
+    new SqlServerDataSource({
+      ...base,
+      // @ts-expect-error every session runs with XACT_ABORT ON
+      options: { abortTransactionOnError: false },
+    }),
+    new SqlServerDataSource({
+      ...base,
+      // @ts-expect-error the caller's signal ends a wait for a connection
+      pool: { acquireTimeoutMillis: 30_000 },
+    }),
+  ];
+
+  // Assert
+  for (const source of sources) await source[Symbol.asyncDispose]();
+});

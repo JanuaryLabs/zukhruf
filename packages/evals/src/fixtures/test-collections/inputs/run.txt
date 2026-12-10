@@ -1,0 +1,14 @@
+﻿# a run written by hand
+q1 Q0 d1 1 0.5 first
+q1	Q0	d2	2	0.5	first
+
+   
+  # an indented comment
+q1  Q0  d3  3  1e-7  first
+q1 Q0 d10 4 0.5 first extra fields
+q2 Q0 b 1 2 first
+q2 Q0 café 2 2.0 first
+q2 Q0 cafe 3 2 first
+q2 Q0 a 4 -1.5 first
+q10 Q0 z 9 +3 first
+q10 Q0 y 1 .25 last

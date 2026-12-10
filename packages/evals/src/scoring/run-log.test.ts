@@ -20,7 +20,7 @@ const info = {
   createdAt: new Date(0),
 };
 
-test('the run of a log holds the ratio, the epoch and the weight of each sample, failed samples too', () => {
+test('the experiment of a log holds the ratio, the epoch and the weight of each sample, failed samples too', () => {
   const answered = (
     testId: string,
     epoch: number,
@@ -58,7 +58,7 @@ test('the run of a log holds the ratio, the epoch and the weight of each sample,
     interval: new PercentileInterval({ low: 0, high: 1, method: new Linear() }),
   });
 
-  const interval = bootstrap.interval(log.run(), 'recall');
+  const interval = bootstrap.interval(log.experiment(), 'recall');
 
   // a is the mean of its two epochs, Ratio(0.5, 2), b counts 3 times,
   // Ratio(3, 3), and the failed c is Ratio(0, 1): 3.5 / 6. As four tests of
@@ -137,7 +137,7 @@ test('epochs of one test with other weights are a RangeError when the log is bui
   });
 });
 
-test('the run of a log weighs each test by the weight of its case', () => {
+test('the experiment of a log weighs each test by the weight of its case', () => {
   const log = new RunLog(info, [
     {
       test: 'a',
@@ -161,7 +161,7 @@ test('the run of a log weighs each test by the weight of its case', () => {
 
   // a counts 3 times, Ratio(3, 3), and b once, Ratio(0, 1): 3 / 4. With the
   // weight 1 for each test it would be 1 / 2.
-  const { ratio } = log.run().total('recall');
+  const { ratio } = log.experiment().total('recall');
 
   assert.deepEqual(
     { part: ratio.part, whole: ratio.whole },

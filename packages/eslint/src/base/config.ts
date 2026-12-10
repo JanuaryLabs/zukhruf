@@ -24,15 +24,18 @@ import {
   TEST_SUPPORT,
   TYPESCRIPT,
 } from '../files.ts';
+import noMssql from '../imports/no-mssql.ts';
 import noNock from '../imports/no-nock.ts';
 import noOtherTestRunner from '../imports/no-other-test-runner.ts';
 import noPlaywrightTest from '../imports/no-playwright-test.ts';
 import noRawDatabaseSync from '../imports/no-raw-database-sync.ts';
 import noRawTempDirectory from '../imports/no-raw-temp-directory.ts';
 import noStateManagers from '../imports/no-state-managers.ts';
+import noTedious from '../imports/no-tedious.ts';
 import noTestFileImport from '../imports/no-test-file-import.ts';
 import noZodToJsonSchema from '../imports/no-zod-to-json-schema.ts';
 import noTsBesideDts from '../language/no-ts-beside-dts.ts';
+import noOfSuffix from '../naming/no-of-suffix.ts';
 import noReflectGetChain from '../payloads/no-reflect-get-chain.ts';
 import noProcessGlobalWrite from '../process-state/no-process-global-write.ts';
 import requireShadcnConfig from '../react/require-shadcn-config.ts';
@@ -59,6 +62,7 @@ const rules = {
   'no-captured-assignment': noCapturedAssignment,
   'no-node-env': noNodeEnv,
   'no-ts-beside-dts': noTsBesideDts,
+  'no-of-suffix': noOfSuffix,
   'no-reflect-get-chain': noReflectGetChain,
   'no-process-global-write': noProcessGlobalWrite,
   'no-add-issue-string': noAddIssueString,
@@ -67,6 +71,8 @@ const rules = {
   'require-warning-code': requireWarningCode,
   'require-shadcn-config': requireShadcnConfig,
   'no-allow-default-project': noAllowDefaultProject,
+  'no-mssql': noMssql,
+  'no-tedious': noTedious,
   ...importBans,
 };
 
@@ -213,6 +219,22 @@ export const base: Concept = {
         name: 'zukhruf/base/node-env',
         files: SOURCE,
         rules: { 'zukhruf/no-node-env': 'error' },
+      },
+      {
+        // A function named for the data it reads (signalOf) is behaviour kept
+        // outside the type that owns that data. A warning until the repos
+        // redesign their findings (ADR 0018, #7718).
+        name: 'zukhruf/base/naming',
+        files: SOURCE,
+        rules: { 'zukhruf/no-of-suffix': 'warn' },
+      },
+      {
+        // A SQL Server client written over mssql or tedious owns its sessions,
+        // signals, timeouts and error classes again; @zukhruf/sql owns them
+        // once. A warning until the hosts move onto @zukhruf/sql (ADR 0019).
+        name: 'zukhruf/base/sql-server-client',
+        files: SOURCE,
+        rules: { 'zukhruf/no-mssql': 'warn', 'zukhruf/no-tedious': 'warn' },
       },
       {
         // A payload walked with Reflect.get one field at a time guesses its

@@ -92,8 +92,8 @@ export class Verdicts<Answer, C extends Weighted> implements Section {
       throw new RangeError(
         `The pair compares "${ids[1]}" with "${ids[0]}", and the verdicts compare "${verdicts.change}" with "${verdicts.baseline}"`,
       );
-    const baseline = pair.baseline.run();
-    const change = pair.change.run();
+    const baseline = pair.baseline.experiment();
+    const change = pair.change.experiment();
     const row = (entry: AdjustedVerdict | UntestedScore): Cell[] => {
       const { name } = entry.verdict;
       return [

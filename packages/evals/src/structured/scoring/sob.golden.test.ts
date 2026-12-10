@@ -16,13 +16,13 @@ import {
 import {
   AtLeast,
   Bootstrap,
+  Experiment,
   F1,
   MeanOf,
   Penalized,
   type Penalty,
   PrecisionRecallForm,
   Recall,
-  Run,
   SampleAveraged,
   type Scorer,
   ScorerSet,
@@ -312,10 +312,10 @@ void test.each(modalities, ({ modality, oracle, scorers, categories }) =>
     const summary = (weighted: boolean, seed: number) => {
       // Each record of SOB is one test with one epoch, in the order of the
       // records, which is the order of the draws.
-      const run = new Run();
+      const experiment = new Experiment();
       const totals = new Totals();
       for (const [index, { scorecard, weight }] of scored.entries()) {
-        run.add(String(index), scorecard, weighted ? weight : 1);
+        experiment.add(String(index), scorecard, weighted ? weight : 1);
         totals.add(scorecard, weighted ? weight : 1);
       }
       const random = new Random(seed);
@@ -328,7 +328,7 @@ void test.each(modalities, ({ modality, oracle, scorers, categories }) =>
         [...metrics, ...Object.keys(categories)].map((name) => {
           // No resample of the fixture has total weight 0 (its generator
           // checks it), so each interval has a value, as SOB's does.
-          const interval = bootstrap.interval(run, name);
+          const interval = bootstrap.interval(experiment, name);
           return [
             name,
             {

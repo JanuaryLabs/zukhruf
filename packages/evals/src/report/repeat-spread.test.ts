@@ -255,7 +255,7 @@ test('a score that no sample of the run gives is an error, not an empty row', ()
       }),
     {
       name: 'Error',
-      message: 'No scorecard of the run gave a ratio named "f11"',
+      message: 'No scorecard of the experiment gave a ratio named "f11"',
     },
   );
 });

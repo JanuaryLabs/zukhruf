@@ -246,7 +246,7 @@ void test.each(
             },
           ),
         {
-          message: `No scorecard of the run gave a ratio named "${name === 'validity' ? validity : score}"`,
+          message: `No scorecard of the experiment gave a ratio named "${name === 'validity' ? validity : score}"`,
         },
       );
     }),

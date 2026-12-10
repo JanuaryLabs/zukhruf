@@ -248,6 +248,15 @@
           "alwaysAddToPackageJson": false
         }
       }
+    },
+    "0.8.436": {
+      "version": "0.8.436",
+      "packages": {
+        "@types/pg": {
+          "version": "8.23.1",
+          "alwaysAddToPackageJson": false
+        }
+      }
     }
   }
 }

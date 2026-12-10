@@ -1,4 +1,11 @@
-import type { Cell, Ends, Mark, Run, TestedVerdict, Tone } from '../index.ts';
+import type {
+  Cell,
+  Ends,
+  Experiment,
+  Mark,
+  TestedVerdict,
+  Tone,
+} from '../index.ts';
 import type { Numbers } from './part.ts';
 
 // A cell of text with no tone, as most cells of a table are.
@@ -82,5 +89,5 @@ export const difference = ({
 
 // The total of a score on a run; a total of no whole has no value, where
 // Ratio.value would show SOB's 0 (#6267).
-export const total = (run: Run, name: string) =>
-  fixed(run.total(name).ratio.quotient ?? Number.NaN);
+export const total = (experiment: Experiment, name: string) =>
+  fixed(experiment.total(name).ratio.quotient ?? Number.NaN);

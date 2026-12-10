@@ -245,7 +245,7 @@ test('a score that no sample of the run gives is an error, not a row of dashes',
         scores: [{ name: 'recal', higherIsBetter: true }],
         slices: page,
       }),
-    { message: 'No scorecard of the run gave a ratio named "recal"' },
+    { message: 'No scorecard of the experiment gave a ratio named "recal"' },
   );
 });
 
@@ -450,7 +450,7 @@ test('of a pair, a score that one run never gives is an error, not a row of dash
 
   // Act and assert
   assert.throws(() => new Influence(pair, { scores: recall, slices: page }), {
-    message: 'No scorecard of the run gave a ratio named "recall"',
+    message: 'No scorecard of the experiment gave a ratio named "recall"',
   });
 });
 

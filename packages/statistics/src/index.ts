@@ -7,6 +7,7 @@ export { PercentileInterval } from './interval/percentile-interval.ts';
 export { GraphicalBonferroni } from './multiple-testing/graphical-bonferroni.ts';
 export { Holm } from './multiple-testing/holm.ts';
 export type { MultipleTestCorrection } from './multiple-testing/multiple-test-correction.ts';
+export { PairedPermutation } from './permutation/paired-permutation.ts';
 export { Higher } from './quantile/higher.ts';
 export { InvertedCdf } from './quantile/inverted-cdf.ts';
 export { Linear } from './quantile/linear.ts';

@@ -6,7 +6,7 @@ import {
   Table,
   type Weighted,
 } from '../index.ts';
-import { pairTests } from '../scoring/run.ts';
+import { pairTests } from '../scoring/experiment.ts';
 import type { TestEpochs } from '../scoring/test-epochs.ts';
 import { fixed, plain, signed } from './data-tables.ts';
 
@@ -52,9 +52,9 @@ export class TestScores<Answer, C extends Weighted> implements Section {
       readonly score: string;
     },
   ) {
-    const baseline = pair.baseline.run();
-    const change = pair.change.run();
-    // Run#total throws for a score that no sample of a run gives, as in
+    const baseline = pair.baseline.experiment();
+    const change = pair.change.experiment();
+    // Experiment#total throws for a score that no sample of a run gives, as in
     // Summary and TestsMoved, so a misspelt score is an error, not a heatmap
     // of empty cells.
     baseline.total(score);

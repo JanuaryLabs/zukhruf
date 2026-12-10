@@ -1,5 +1,9 @@
 # Many changes are compared with one baseline as one family, whose secondary scores wait for their primary
 
+Changed 2026-12-10, #7501 step 0: Run is Experiment. The scorecard class `Run` is `Experiment`, Braintrust's and LangSmith's word for one scored pass over a dataset, so that "run" can mean the TREC run (ranking ADR 0009). `IdentifiedRun` is `IdentifiedExperiment`, whose field is `experiment`, `RunLog#run()` is `RunLog#experiment()`, and `src/scoring/run.ts` is `src/scoring/experiment.ts`. The text below keeps the names of its date.
+
+Superseded in part on 2026-12-10 (#7757) for point 9 and the classes. `ManyToOneVerdicts` and `AllPairsVerdicts` take `comparison: PairedComparison`, where they took `bootstrap: PairedBootstrap`. Each score draws the bootstrap, then the paired permutation test, from one generator, in the order of point 9, and its p is the permutation test's ([ADR 0014](./0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)).
+
 Status: accepted (Ezz, 2026-12-10, #7746: procedure B, "Build after the switch"). Built by `ManyToOneVerdicts` and `AllPairsVerdicts` of the core; `PairedVerdicts`, `ComparisonVerdicts`, `PrimaryVerdict` and `CorrectedVerdict` are deleted. It supersedes point 3 of [report ADR 0004](./report/0004-a-summary-interval-bootstraps-the-statistic-of-the-score-and-verdicts-of-many-scores-are-corrected-with-holm.md). The use case and a program with its output are in the recipe [Compare many changes with one baseline](../recipes/compare-many-changes-with-one-control.md).
 
 Decision-makers: Ezz, on the procedure (the graph of Bretz et al. 2009 over the 0.05 / k split, from the simulation of 2026-12-10), on rule (c) for a worse primary score and on the textbook adjusted p of every tested score (2026-12-10, after the review of the first build); the zukhruf session of #7746, on the types and on point 12 below, from the evidence they cite.

@@ -49,7 +49,7 @@ const tables = (slices: Slices<string, Weighted>) =>
     };
   });
 
-test('each score cell is Run#total and Bootstrap.interval on the samples of its key', () => {
+test('each score cell is Experiment#total and Bootstrap.interval on the samples of its key', () => {
   const log = new RunLog(info, [
     sample(
       'a',
@@ -93,13 +93,13 @@ test('each score cell is Run#total and Bootstrap.interval on the samples of its 
   // score in its order.
   const expected = bootstrap(7);
   const cells = (key: string) => {
-    const run = new RunLog(
+    const experiment = new RunLog(
       info,
       log.samples.filter((sample) => sample.metadata.page === key),
-    ).run();
+    ).experiment();
     return ['recall', 'precision'].map((name) => {
-      const interval = expected.interval(run, name);
-      const value = run.total(name).value;
+      const interval = expected.interval(experiment, name);
+      const value = experiment.total(name).value;
       return `${value.toFixed(3)} [${interval?.low.toFixed(3)}, ${interval?.high.toFixed(3)}]`;
     });
   };
@@ -448,7 +448,7 @@ test('a score that no sample of the run gives is an error, not a column of dashe
         slices: [page],
         bootstrap: firstTest(),
       }),
-    { message: 'No scorecard of the run gave a ratio named "recal"' },
+    { message: 'No scorecard of the experiment gave a ratio named "recal"' },
   );
 });
 
@@ -566,13 +566,13 @@ test('a cell whose interval comes from fewer resamples than the bootstrap drew s
   // The section draws offers, then other.
   const expected = seeded();
   const [offers, other] = ['offers', 'other'].map((key) => {
-    const run = new RunLog(
+    const experiment = new RunLog(
       info,
       log.samples.filter((sample) => sample.metadata.page === key),
-    ).run();
-    const interval = expected.interval(run, 'recall');
+    ).experiment();
+    const interval = expected.interval(experiment, 'recall');
     return {
-      value: run.total('recall').value.toFixed(3),
+      value: experiment.total('recall').value.toFixed(3),
       low: interval?.low.toFixed(3),
       high: interval?.high.toFixed(3),
       resamples: interval?.resamples,

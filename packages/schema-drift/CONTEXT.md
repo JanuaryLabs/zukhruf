@@ -29,7 +29,7 @@ A thing that a CREATE statement makes in a database and that the catalog lists. 
 _Avoid_: Relation (a relation is a table or a view only), entity
 
 **Kind**:
-What an object is: `table`, `virtual table`, `trigger`, `index`, `view`, `sequence`, `function`, `procedure` or `schema`. The constructor reads it from the head of the statement on Postgres and SQL Server. An object comment has the kind `comment` in the ledger and in the drift report.
+What an object is: `table`, `virtual table`, `trigger`, `index`, `view`, `sequence`, `function`, `procedure`, `schema`, `fulltext catalog` or `fulltext index`. The constructor reads it from the head of the statement on Postgres and SQL Server. An object comment has the kind `comment` in the ledger and in the drift report. The two full-text kinds are SQL Server's only.
 _Avoid_: Type (a type is the type of a column), object type
 
 **Declared object**:
@@ -49,7 +49,7 @@ The words of a statement before its body: `CREATE`, the optional `OR REPLACE`, `
 _Avoid_: Prefix, signature (the signature of a function is its arguments)
 
 **Qualified name**:
-The name of an object with its schema, as `_warehouse.extraction_coverage`. An index takes the schema of its table. On SQL Server, the qualified name of an index also has its table: `dbo.runs.runs_by_name`. On SQLite, the name has no schema.
+The name of an object with its schema, as `_warehouse.extraction_coverage`. An index takes the schema of its table. On SQL Server, the qualified name of an index also has its table: `dbo.runs.runs_by_name`; a full-text catalog has no schema (`docs_catalog`), and a full-text index is named by its table (`app.docs`). On SQLite, the name has no schema.
 _Avoid_: Full name, path, identifier (an identifier is one part of a name)
 
 ### Drift
@@ -139,7 +139,10 @@ An object that the database binds to a table and that a drop of the table must r
 _Avoid_: Child (a child table is one kind), reference
 
 **Lock of the package**:
-The lock that `apply` takes in its transaction, so two hosts do not apply at the same time: `pg_advisory_xact_lock` on Postgres, `sp_getapplock` with `@LockOwner = 'Transaction'` on SQL Server. The commit or the rollback releases it.
+The lock that `apply` takes in its transaction, so two hosts do not apply at the same time: `pg_advisory_xact_lock` on Postgres, `sp_getapplock` with `@LockOwner = 'Transaction'` on SQL Server. The commit or the rollback releases it. On SQL Server, each statement of full-text DDL takes the same lock with `@LockOwner = 'Session'` and releases it at its own end, also when it fails, because the DDL cannot run in a transaction.
+
+**Full-text catalog**, **Full-text index**:
+On SQL Server: a catalog is a name in the database, with no schema, that groups full-text indexes. A full-text index is the word index of one table, at most one for each table, with no name of its own; the report and the ledger name it by its table, `app.docs`. Its key index is the unique index after `KEY INDEX`. SQL Server fills the index in the background after `CREATE` (population), so a search can miss rows for a while after `apply`. Postgres's `tsvector` with a GIN index and SQLite's FTS5 virtual table do the same work.
 _Avoid_: Mutex, lease (a lease ends by time)
 
 **Session**:

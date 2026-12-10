@@ -11,20 +11,19 @@ import { plain, withEnds, withKept } from './data-tables.ts';
 import { type Numbers, barSlice, measure } from './part.ts';
 import type { Score, Slice } from './summary.ts';
 
-// Where do the scores go over the runs? One line for each score over the
-// runs, in the order the caller gives, with its value and its interval in
-// each run, as Phoenix's chart strip, LangSmith and HELM, carrying a table of
-// the same numbers with the tests of each run (ADR 0011). A score whose bar is
-// on a slice has a second line right after its own, on each run's samples of
-// that key, named as Summary names its row, so a host passes Summary's scores
-// and slices and reads the bar's numbers over the runs (#6410). The value is
-// Run#total and the interval Bootstrap's (measure), drawn run by run and line
-// by line, so the bootstrap keeps its state across the calls. A run where a
-// line has no value, such as a run with no sample of the key, is a gap in it.
-// The claim reads the first score over the whole run and says no more than
-// its numbers (report ADR 0002).
-// The bar's number and verdict are not read: a bar holds for a score over one
-// run.
+// Where do the scores go over the runs? One line for each score over the runs,
+// in the order the caller gives, with its value and its interval in each run,
+// as Phoenix's chart strip, LangSmith and HELM, carrying a table of the same
+// numbers with the tests of each run (ADR 0011). A score whose bar is on a
+// slice has a second line right after its own, on each run's samples of that
+// key, named as Summary names its row, so a host passes Summary's scores and
+// slices and reads the bar's numbers over the runs (#6410). The value is
+// Experiment#total and the interval Bootstrap's (measure), drawn run by run and
+// line by line, so the bootstrap keeps its state across the calls. A run where
+// a line has no value, such as a run with no sample of the key, is a gap in it.
+// The claim reads the first score over the whole run and says no more than its
+// numbers (report ADR 0002). The bar's number and verdict are not read: a bar
+// holds for a score over one run.
 export class Trend<Answer, C extends Weighted> implements Section {
   readonly id = 'trend';
   readonly claim: string;
@@ -50,12 +49,12 @@ export class Trend<Answer, C extends Weighted> implements Section {
     const [head] = scores;
     if (head === undefined)
       throw new RangeError('A Trend section needs a score to show');
-    // Run#total throws for a score that no sample of a run gives, as in
+    // Experiment#total throws for a score that no sample of a run gives, as in
     // Summary and TestsMoved, so a misspelt score is an error, not a line of
     // gaps.
     for (const log of logs) {
-      const run = log.run();
-      for (const { name } of scores) run.total(name);
+      const experiment = log.experiment();
+      for (const { name } of scores) experiment.total(name);
     }
     const lines = scores.flatMap((score) => {
       const whole = {

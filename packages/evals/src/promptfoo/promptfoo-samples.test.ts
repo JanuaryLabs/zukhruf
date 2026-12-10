@@ -357,7 +357,7 @@ test('the ratio of sums of the samples is the number that promptfoo gives the ru
     interval: new PercentileInterval({ low: 0, high: 1, method: new Linear() }),
   });
 
-  const interval = bootstrap.interval(log.run(), 'recall');
+  const interval = bootstrap.interval(log.experiment(), 'recall');
 
   const [prompt] = summary.prompts;
   assert.ok(prompt);
@@ -375,7 +375,7 @@ test('the ratio of sums of the samples is the number that promptfoo gives the ru
   assert.equal(interval?.low, 1 / 5);
 });
 
-test('each assertion stores the whole that its scorer gave, and Run weighs each test by the weight of its case once', async (t) => {
+test('each assertion stores the whole that its scorer gave, and Experiment weighs each test by the weight of its case once', async (t) => {
   // Arrange
   const source = (path: string) => new URL(path, import.meta.url).href;
   await using folder = await PromptfooFolder.create({
@@ -421,7 +421,7 @@ export default {
   const summary = await folder.eval([], { signal: t.signal });
 
   // Act
-  const run = new RunLog(
+  const experiment = new RunLog(
     {
       id: 'eval',
       label: 'provider',
@@ -433,7 +433,7 @@ export default {
       answer: (output) => output,
       call: new PromptfooCall(),
     }),
-  ).run();
+  ).experiment();
 
   // Assert
   assert.deepEqual(
@@ -449,7 +449,7 @@ export default {
   // one states 1 of 1 value at weight 1, three 1 of 2 at weight 3:
   // (1·1 + 1·3) / (1·1 + 2·3) = 4/7. The exact match: (1·1 + 0·3) / (1 + 3).
   assert.deepEqual(
-    [run.total('recall').ratio, run.total('exact').ratio],
+    [experiment.total('recall').ratio, experiment.total('exact').ratio],
     [new Ratio(4, 7), new Ratio(1, 4)],
   );
 });

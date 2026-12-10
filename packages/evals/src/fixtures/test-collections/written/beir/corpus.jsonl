@@ -1,0 +1,4 @@
+{"_id":"d1","title":"First","text":"The first document."}
+{"_id":"d2","text":"A document without a title."}
+{"_id":"7","title":"","text":"A number id."}
+{"_id":"d3","title":"Café","text":"Unicode é and a tab\there."}

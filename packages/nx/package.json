@@ -107,6 +107,7 @@
       "@zukhruf/shutdown",
       "@zukhruf/single-flight",
       "@zukhruf/snapshot-differential",
+      "@zukhruf/sql",
       "@zukhruf/sqlite-changefeed",
       "@zukhruf/sqlite-data-version",
       "@zukhruf/sqlite-federation",

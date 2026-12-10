@@ -7,7 +7,7 @@ import { Linear, PercentileInterval } from '@zukhruf/statistics';
 import {
   type AdjustedVerdict,
   ManyToOneVerdicts,
-  PairedBootstrap,
+  PairedComparison,
   Ratio,
   RunLog,
   RunPair,
@@ -31,8 +31,10 @@ const percentile = new PercentileInterval({
 });
 
 // Two tests, a and b, on which each score rises or falls by 0.5 from the
-// baseline to the change. A resample of [a, a] moves the score the other way
-// (by 1), and a resample of [a, b] gives the observed difference.
+// baseline to the change. A bootstrap resample of [a, a] moves the score the
+// other way (by 1), and one of [a, b] gives the observed difference. A
+// permutation resample that swaps no pair gives the observed difference, and
+// one that swaps every pair gives its negative.
 const shapes = {
   // a: 1 of 1, then 0 of 1; b: 0 of 3, then 3 of 3. 0.25 → 0.75.
   rises: {
@@ -53,45 +55,83 @@ const shapes = {
 
 type Shape = keyof typeof shapes;
 
-// The pair of two runs on a and b, haiku the baseline and deepseek the
+// Tests a and b, and 9 tests of no whole that add nothing to a sum, so that
+// 2^11 swap patterns are more than the resamples of scripted and the
+// permutation test draws.
+const tests = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k'] as const;
+
+// The pair of two runs on the tests, haiku the baseline and deepseek the
 // change, with the shape of each score.
 const pairOf = (scores: Record<string, Shape>) => {
-  const side = (index: 0 | 1, testId: 'a' | 'b') =>
+  const side = (index: 0 | 1, testId: (typeof tests)[number]) =>
     sample(
       testId,
       Object.fromEntries(
         Object.entries(scores).map(([name, shape]) => [
           name,
-          shapes[shape][testId][index],
+          testId === 'a' || testId === 'b'
+            ? shapes[shape][testId][index]
+            : new Ratio(0, 0),
         ]),
       ),
     );
   return new RunPair(
-    log('haiku', [side(0, 'a'), side(0, 'b')]),
-    log('deepseek', [side(1, 'a'), side(1, 'b')]),
+    log(
+      'haiku',
+      tests.map((testId) => side(0, testId)),
+    ),
+    log(
+      'deepseek',
+      tests.map((testId) => side(1, testId)),
+    ),
   );
 };
 
-// A paired bootstrap of 100 resamples for each verdict, in order: for the
-// score of the i-th verdict, the first against[i] resamples are [a, a] and the
-// others [a, b], so its p is 2 · against[i] / 100 (at most 1).
-const scripted = (...against: number[]) => {
-  const draws = against.flatMap((count) =>
-    Array.from({ length: 100 }, (_, resample) =>
-      resample < count ? [0, 0] : [0, 1],
-    ).flat(),
-  );
-  return new PairedBootstrap({
-    nResamples: 100,
-    randomIndex: () => draws.shift() ?? Number.NaN,
+// A paired comparison of 999 resamples for each verdict, in order: for the
+// score of the i-th verdict, the first extreme[i] bootstrap resamples draw
+// [a, a, c, …, k] and the others [a, b, c, …, k], and the first extreme[i]
+// permutation resamples swap no pair and the others swap every pair. Only
+// the resamples that swap no pair are as extreme as the observed difference,
+// so p is 2 · (extreme[i] + 1) / 1000, at most 1. The bootstrap asks for an
+// index of 11 tests and the permutation test for a swap of 2; an untested
+// verdict draws no swap.
+const scripted = (...extreme: number[]) => {
+  const resamples = 999;
+  const perVerdict = resamples * tests.length;
+  let bootstrapped = 0;
+  let swapped = 0;
+  return new PairedComparison({
+    nResamples: resamples,
+    randomIndex: (n) => {
+      if (n === tests.length) {
+        const at = bootstrapped;
+        bootstrapped += 1;
+        if (at % perVerdict === 0) swapped = 0;
+        const position = at % tests.length;
+        if (position !== 1) return position;
+        const resample = Math.floor(at / tests.length) % resamples;
+        const count = extreme[Math.floor(at / perVerdict)] ?? Number.NaN;
+        return resample < count ? 0 : 1;
+      }
+      const count =
+        extreme[Math.floor((bootstrapped - 1) / perVerdict)] ?? Number.NaN;
+      const resample = Math.floor(swapped / tests.length);
+      swapped += 1;
+      return resample < count ? 0 : 1;
+    },
     interval: percentile,
   });
 };
 
 // The baseline and the change of the pair, with the ids of their logs.
-const runsOf = (pair: RunPair<string, Weighted>) => ({
-  baseline: { id: pair.baseline.info.id, run: pair.baseline.run() },
-  changes: [{ id: pair.change.info.id, run: pair.change.run() }] as const,
+const experimentsOf = (pair: RunPair<string, Weighted>) => ({
+  baseline: {
+    id: pair.baseline.info.id,
+    experiment: pair.baseline.experiment(),
+  },
+  changes: [
+    { id: pair.change.info.id, experiment: pair.change.experiment() },
+  ] as const,
 });
 
 // The section of the verdicts that ManyToOneVerdicts gives on the pair, its
@@ -100,7 +140,9 @@ const verdictsSection = (
   pair: RunPair<string, Weighted>,
   options: ConstructorParameters<typeof ManyToOneVerdicts>[0],
 ) => {
-  const [verdicts] = new ManyToOneVerdicts(options).verdicts(runsOf(pair));
+  const [verdicts] = new ManyToOneVerdicts(options).verdicts(
+    experimentsOf(pair),
+  );
   return new Verdicts(pair, { verdicts });
 };
 
@@ -115,40 +157,60 @@ const texts = (section: Verdicts<string, Weighted>) => {
   return { columns, rows: rows.map((cells) => cells.map(({ text }) => text)) };
 };
 
-test('each row gives Run#total of each run and the numbers of its verdict, with the primary score first and the secondary scores in the order of the verdicts', () => {
+test('each row gives Experiment#total of each run and the numbers of its verdict, with the primary score first and the secondary scores in the order of the verdicts', () => {
   const ratios = (recall: Ratio, precision: Ratio, f1: Ratio) => ({
     recall,
     precision,
     f1,
   });
+  // Each of the 4 tests three times, so that the permutation test of recall
+  // can reach a p below 0.05 and the gate opens.
+  const copies = (testId: string) =>
+    [1, 2, 3].map((copy) => `${testId}${copy}`);
   const pair = new RunPair(
     log('baseline', [
-      sample('a', ratios(new Ratio(1, 4), new Ratio(2, 3), new Ratio(1, 2))),
-      sample('b', ratios(new Ratio(3, 5), new Ratio(1, 1), new Ratio(0, 1))),
-      sample('c', ratios(new Ratio(2, 2), new Ratio(1, 3), new Ratio(2, 3))),
-      sample('d', ratios(new Ratio(0, 3), new Ratio(4, 5), new Ratio(1, 1))),
+      ...copies('a').map((id) =>
+        sample(id, ratios(new Ratio(1, 4), new Ratio(2, 3), new Ratio(1, 2))),
+      ),
+      ...copies('b').map((id) =>
+        sample(id, ratios(new Ratio(3, 5), new Ratio(1, 1), new Ratio(0, 1))),
+      ),
+      ...copies('c').map((id) =>
+        sample(id, ratios(new Ratio(2, 2), new Ratio(1, 3), new Ratio(2, 3))),
+      ),
+      ...copies('d').map((id) =>
+        sample(id, ratios(new Ratio(0, 3), new Ratio(4, 5), new Ratio(1, 1))),
+      ),
     ]),
     log('change', [
-      sample('a', ratios(new Ratio(3, 4), new Ratio(3, 3), new Ratio(2, 2))),
-      sample('b', ratios(new Ratio(4, 5), new Ratio(0, 1), new Ratio(1, 1))),
-      sample('c', ratios(new Ratio(2, 2), new Ratio(2, 3), new Ratio(3, 3))),
-      sample('d', ratios(new Ratio(2, 3), new Ratio(5, 5), new Ratio(0, 1))),
+      ...copies('a').map((id) =>
+        sample(id, ratios(new Ratio(3, 4), new Ratio(3, 3), new Ratio(2, 2))),
+      ),
+      ...copies('b').map((id) =>
+        sample(id, ratios(new Ratio(4, 5), new Ratio(0, 1), new Ratio(1, 1))),
+      ),
+      ...copies('c').map((id) =>
+        sample(id, ratios(new Ratio(2, 2), new Ratio(2, 3), new Ratio(3, 3))),
+      ),
+      ...copies('d').map((id) =>
+        sample(id, ratios(new Ratio(2, 3), new Ratio(5, 5), new Ratio(0, 1))),
+      ),
     ]),
   );
   const generator = defaultRng(11);
-  const baseline = pair.baseline.run();
-  const change = pair.change.run();
+  const baseline = pair.baseline.experiment();
+  const change = pair.change.experiment();
   const [verdicts] = new ManyToOneVerdicts({
     primary: higher('recall'),
     secondaries: [higher('precision'), higher('f1')],
-    bootstrap: new PairedBootstrap({
+    comparison: new PairedComparison({
       nResamples: 200,
       randomIndex: (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
       interval: percentile,
     }),
   }).verdicts({
-    baseline: { id: 'baseline', run: baseline },
-    changes: [{ id: 'change', run: change }],
+    baseline: { id: 'baseline', experiment: baseline },
+    changes: [{ id: 'change', experiment: change }],
   });
   const signed = (value: number) =>
     value.toLocaleString('en', {
@@ -192,7 +254,7 @@ test('the columns name each number, the difference is signed with its interval, 
     {
       primary: higher('values_f1'),
       secondaries: [higher('recall')],
-      bootstrap: scripted(50, 0),
+      comparison: scripted(499, 0),
     },
   );
 
@@ -221,7 +283,7 @@ test('the columns name each number, the difference is signed with its interval, 
         '0.750',
         '0.250',
         '-0.500 [-0.500, -0.500]',
-        '0.000',
+        '0.002',
         '1.000',
         'no difference',
       ],
@@ -233,7 +295,7 @@ void test.each(
   [
     {
       name: 'a p of 0.04 among two scores is 0.08 after Holm',
-      against: [2, 2, 10],
+      extreme: [19, 19, 99],
       expected: [
         ['primary', '0.040', '0.040', 'better'],
         ['recall', '0.040', '0.080', 'no difference'],
@@ -242,7 +304,7 @@ void test.each(
     },
     {
       name: 'a p of 0.02 among two scores is 0.04 after Holm',
-      against: [2, 1, 10],
+      extreme: [19, 9, 99],
       expected: [
         ['primary', '0.040', '0.040', 'better'],
         ['recall', '0.020', '0.040', 'better'],
@@ -250,14 +312,14 @@ void test.each(
       ],
     },
   ],
-  ({ name, against, expected }) =>
+  ({ name, extreme, expected }) =>
     test(`each row shows its adjusted p: ${name}`, () => {
       const section = verdictsSection(
         pairOf({ primary: 'rises', recall: 'rises', precision: 'rises' }),
         {
           primary: higher('primary'),
           secondaries: [higher('recall'), higher('precision')],
-          bootstrap: scripted(...against),
+          comparison: scripted(...extreme),
         },
       );
 
@@ -278,52 +340,52 @@ void test.each(
     {
       shape: 'rises',
       higherIsBetter: true,
-      against: 0,
+      extreme: 0,
       verdict: 'better',
       tone: 'good',
     },
     {
       shape: 'falls',
       higherIsBetter: true,
-      against: 0,
+      extreme: 0,
       verdict: 'worse',
       tone: 'bad',
     },
     {
       shape: 'rises',
       higherIsBetter: false,
-      against: 0,
+      extreme: 0,
       verdict: 'worse',
       tone: 'bad',
     },
     {
       shape: 'falls',
       higherIsBetter: false,
-      against: 0,
+      extreme: 0,
       verdict: 'better',
       tone: 'good',
     },
     {
       shape: 'rises',
       higherIsBetter: true,
-      against: 50,
+      extreme: 499,
       verdict: 'no difference',
       tone: 'neutral',
     },
     {
       shape: 'falls',
       higherIsBetter: false,
-      against: 50,
+      extreme: 499,
       verdict: 'no difference',
       tone: 'neutral',
     },
   ] as const,
-  ({ shape, higherIsBetter, against, verdict, tone }) =>
-    test(`a score that ${shape}, better ${higherIsBetter ? 'higher' : 'lower'}, with a p of ${(2 * against) / 100}, reads ${verdict} with the tone ${tone}`, () => {
+  ({ shape, higherIsBetter, extreme, verdict, tone }) =>
+    test(`a score that ${shape}, better ${higherIsBetter ? 'higher' : 'lower'}, with a p of ${Math.min(1, (extreme + 1) / 500)}, reads ${verdict} with the tone ${tone}`, () => {
       const section = verdictsSection(pairOf({ cost: shape }), {
         primary: { name: 'cost', higherIsBetter },
         secondaries: [],
-        bootstrap: scripted(against),
+        comparison: scripted(extreme),
       });
 
       const [row] = table(section).rows;
@@ -336,87 +398,87 @@ void test.each(
     {
       name: 'a primary score better beyond chance, with no other score',
       scores: { values_f1: 'rises' },
-      against: [0],
+      extreme: [0],
       claim:
         'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]',
     },
     {
       name: 'a primary score worse beyond chance, and two secondary scores behind its closed gate',
       scores: { values_f1: 'falls', recall: 'rises', precision: 'rises' },
-      against: [0, 0, 0],
+      extreme: [0, 0, 0],
       claim:
         'deepseek is worse than haiku beyond chance on values_f1: -0.500 [-0.500, -0.500]; the other 2 scores are not beyond chance: the primary score is worse',
     },
     {
       name: 'a primary score with no difference, and one secondary score behind its closed gate',
       scores: { values_f1: 'rises', recall: 'falls' },
-      against: [50, 0],
+      extreme: [499, 0],
       claim:
         'No difference beyond chance on values_f1 (+0.500 [-1.000, +0.500]); the other score is not beyond chance: the primary score did not pass',
     },
     {
       name: 'a primary score better beyond chance, and two secondary scores',
       scores: { values_f1: 'rises', recall: 'rises', precision: 'falls' },
-      against: [0, 0, 50],
+      extreme: [0, 0, 499],
       claim:
         'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]; of the other 2 scores, 1 better and 0 worse',
     },
     {
       name: 'an untested primary score, with no other score',
       scores: { values_f1: 'empty' },
-      against: [0],
+      extreme: [0],
       claim: 'values_f1 is untested: no resample gave it a whole in both runs',
     },
     {
       name: 'an untested primary score, and two secondary scores behind its closed gate of which one is untested',
       scores: { values_f1: 'empty', recall: 'rises', precision: 'empty' },
-      against: [0, 0, 0],
+      extreme: [0, 0, 0],
       claim:
         'values_f1 is untested: no resample gave it a whole in both runs; of the other 2 scores, 1 not beyond chance and 1 untested: the primary score did not pass',
     },
     {
       name: 'an untested primary score, and two tested secondary scores behind its closed gate',
       scores: { values_f1: 'empty', recall: 'rises', precision: 'falls' },
-      against: [0, 0, 0],
+      extreme: [0, 0, 0],
       claim:
         'values_f1 is untested: no resample gave it a whole in both runs; the other 2 scores are not beyond chance: the primary score did not pass',
     },
     {
       name: 'a primary score worse beyond chance, and two secondary scores behind its closed gate that are untested',
       scores: { values_f1: 'falls', recall: 'empty', precision: 'empty' },
-      against: [0, 0, 0],
+      extreme: [0, 0, 0],
       claim:
         'deepseek is worse than haiku beyond chance on values_f1: -0.500 [-0.500, -0.500]; the other 2 scores are untested',
     },
     {
       name: 'a primary score better beyond chance, and two secondary scores of which one is untested',
       scores: { values_f1: 'rises', recall: 'rises', precision: 'empty' },
-      against: [0, 0, 0],
+      extreme: [0, 0, 0],
       claim:
         'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]; of the other 2 scores, 1 better, 0 worse and 1 untested',
     },
     {
       name: 'a primary score better beyond chance, and one other score that is untested',
       scores: { values_f1: 'rises', recall: 'empty' },
-      against: [0, 0],
+      extreme: [0, 0],
       claim:
         'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]; the other score is untested',
     },
     {
       name: 'a primary score better beyond chance, and two secondary scores that are untested',
       scores: { values_f1: 'rises', recall: 'empty', precision: 'empty' },
-      against: [0, 0, 0],
+      extreme: [0, 0, 0],
       claim:
         'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]; the other 2 scores are untested',
     },
   ] as const,
-  ({ name, scores, against, claim }) =>
+  ({ name, scores, extreme, claim }) =>
     test(`the claim leads with the primary score: ${name}`, () => {
       const [, ...secondaries] = Object.keys(scores);
       const section = verdictsSection(pairOf(scores), {
         primary: higher('values_f1'),
         secondaries: secondaries.map(higher),
-        bootstrap: scripted(...against),
+        comparison: scripted(...extreme),
       });
 
       assert.equal(section.claim, claim);
@@ -429,7 +491,7 @@ test('the row of an untested score has its totals of no whole, no difference and
     {
       primary: higher('primary'),
       secondaries: [higher('empty'), higher('recall')],
-      bootstrap: scripted(2, 0, 2),
+      comparison: scripted(19, 0, 19),
     },
   );
 
@@ -461,7 +523,7 @@ test('verdicts render as HTML and Markdown with their claim and with no NaN', ()
     {
       primary: higher('values_f1'),
       secondaries: [{ name: 'recall', higherIsBetter: false }],
-      bootstrap: scripted(0, 50),
+      comparison: scripted(0, 499),
     },
   );
   const { html, markdown, heading } = render(section);
@@ -493,13 +555,14 @@ test('a difference from fewer resamples than the bootstrap drew says how many it
       sample('b', { recall: new Ratio(0, 0) }),
     ]),
   );
-  // [a, a], then [b, b], which has no whole in either run.
-  const draws = [0, 0, 1, 1];
+  // The bootstrap's [a, a], then [b, b], which has no whole in either run;
+  // then the permutation test's 2 resamples, which swap no pair.
+  const draws = [0, 0, 1, 1, 0, 0, 0, 0];
 
   const section = verdictsSection(pair, {
     primary: higher('recall'),
     secondaries: [],
-    bootstrap: new PairedBootstrap({
+    comparison: new PairedComparison({
       nResamples: 2,
       randomIndex: () => draws.shift() ?? Number.NaN,
       interval: percentile,
@@ -514,19 +577,19 @@ test('a difference from fewer resamples than the bootstrap drew says how many it
 
 test('the claim names the family when it holds more than one change', () => {
   const pair = pairOf({ values_f1: 'rises', recall: 'rises' });
-  const { baseline, changes } = runsOf(pair);
+  const { baseline, changes } = experimentsOf(pair);
   const [deepseek] = changes;
 
   const [verdicts] = new ManyToOneVerdicts({
     primary: higher('values_f1'),
     secondaries: [higher('recall')],
-    bootstrap: scripted(0, 0, 0, 0, 0, 0),
+    comparison: scripted(0, 0, 0, 0, 0, 0),
   }).verdicts({
     baseline,
     changes: [
       deepseek,
-      { id: 'qwen', run: deepseek.run },
-      { id: 'mistral', run: deepseek.run },
+      { id: 'qwen', experiment: deepseek.experiment },
+      { id: 'mistral', experiment: deepseek.experiment },
     ],
   });
 
@@ -544,15 +607,15 @@ void test.each(
   ({ name, baseline, change }) =>
     test(`a pair whose ids are not the verdicts' is a RangeError: ${name}`, () => {
       const pair = pairOf({ values_f1: 'rises' });
-      const runs = runsOf(pair);
+      const experiments = experimentsOf(pair);
 
       const [verdicts] = new ManyToOneVerdicts({
         primary: higher('values_f1'),
         secondaries: [],
-        bootstrap: scripted(0),
+        comparison: scripted(0),
       }).verdicts({
-        baseline: { ...runs.baseline, id: baseline },
-        changes: [{ ...runs.changes[0], id: change }],
+        baseline: { ...experiments.baseline, id: baseline },
+        changes: [{ ...experiments.changes[0], id: change }],
       });
 
       assert.throws(() => new Verdicts(pair, { verdicts }), {

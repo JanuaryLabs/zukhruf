@@ -1,5 +1,7 @@
 # Influence shows the test that moves a score most when it is left out, not the heaviest test
 
+Changed 2026-12-10, #7501 step 0: Run is Experiment. The scorecard class `Run` is `Experiment`, Braintrust's and LangSmith's word for one scored pass over a dataset, so that "run" can mean the TREC run (ranking ADR 0009). `IdentifiedRun` is `IdentifiedExperiment`, whose field is `experiment`, `RunLog#run()` is `RunLog#experiment()`, and `src/scoring/run.ts` is `src/scoring/experiment.ts`. The text below keeps the names of its date.
+
 Status: accepted (2026-11-28, offers-evals #4282). Built in `src/report/influence.ts`.
 
 Status, 2026-11-29 (#6462): `Influence` also takes a `RunPair`, as `FieldDiff` takes one. Its rows are those of the run form, and each gives the difference, change less baseline, that `Verdicts` tests (the observed difference of `PairedBootstrap`), with the test whose leaving out of both runs moves it most, its share of the wholes of both runs, its value in each run and the difference without it. The ranking and the exact sums of points 2 and 3 hold for the difference. On offers-evals' eval-kzy (Haiku) and eval-ove (DeepSeek), DeepSeek's recall lead is +0.046, and without `firstbase.io/rewards` it is +0.012. The last consequence below, that a run pair has no influence section, no longer holds.

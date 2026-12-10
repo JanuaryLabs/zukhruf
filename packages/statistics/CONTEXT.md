@@ -1,6 +1,6 @@
 # Statistics
 
-An eval gives a number for a dataset, such as a mean score. This context says how sure that number is: it draws the dataset again many times and reads the spread of the numbers it gets.
+An eval gives a number for a dataset, such as a mean score. This context says how sure that number is: it draws the dataset again many times and reads the spread of the numbers it gets. It also says whether two paired samples differ beyond chance: it swaps the two values of each pair at random many times and reads how often the swapped data gives a statistic as far from 0 as the real one.
 
 ## Language
 
@@ -17,7 +17,7 @@ The value that `numpy.std` gives: the square root of the pairwise sum of the squ
 _Avoid_: SD, population SD (say `ddof` 0)
 
 **Resample**:
-A sample of the data with as many items as the data, drawn with replacement. An item can come twice, and another item can be absent.
+One new version of the data that a resampling method makes. In a bootstrap, it is a sample with as many items as the data, drawn with replacement: an item can come twice, and another item can be absent. In a paired permutation test, it is the data with the two values of some pairs swapped. `nResamples` counts them in both.
 
 **IID bootstrap**:
 The bootstrap of independent items: each resample draws its items from all the items of the data, with replacement. The name comes from [`arch.bootstrap.IIDBootstrap`](https://arch.readthedocs.io/en/latest/bootstrap/generated/arch.bootstrap.IIDBootstrap.html), and `IidBootstrap` is this bootstrap. A stratified bootstrap draws in each stratum; its callers draw their own resamples.
@@ -29,7 +29,17 @@ The number that a caller computes from the items of one resample, such as their 
 The statistic of each resample that has one. A resample whose statistic has no value, such as a ratio of sums with no whole, is left out, as R boot's `boot.ci` keeps only the finite statistics, and the interval says how many resamples it kept.
 
 **Random index**:
-An index from 0 to n − 1 that the caller's random generator gives. One random index picks one item of a resample.
+An index from 0 to n − 1 that the caller's random generator gives. In a bootstrap, one random index picks one item of a resample. In a paired permutation test, one random index from 0 to 1 says whether one pair swaps (1) or not (0).
+
+**Paired permutation test**:
+The test of scipy's `permutation_test` with `permutation_type='samples'`: each resample swaps the two values of each pair, or keeps them, and the statistic of each resample makes the null distribution. When the 2^n swap patterns are at most `nResamples`, it takes every pattern and draws nothing (an exact test). `PairedPermutation` is this test (ADR 0006).
+_Avoid_: randomization test (another name for the same test; say paired permutation test), sign-flip test (the same test when the statistic is a mean difference)
+
+**Null distribution**:
+The statistic of each resample of a permutation test that has one: the values the statistic takes when the two values of a pair can be swapped, that is, when the two samples do not differ. scipy calls it `null_distribution`.
+
+**Two-sided p-value**:
+Two times the smaller of the two one-sided p-values, at most 1, as scipy gives it. A one-sided p-value is the share of the null distribution at or below (or at or above) the observed statistic; a drawn test counts the observed statistic as one more resample, so p is never 0.
 
 **Quantile**:
 A number `q` from 0 to 1 that says where to read sorted values: 0 is the lowest value, 1 is the highest value. `numpy.quantile` requires `q` from 0 to 1.

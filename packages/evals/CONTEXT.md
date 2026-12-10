@@ -98,34 +98,42 @@ The mean of the values of the answers, as scikit-learn's `average='samples'` tak
 _Avoid_: macro average (that is the mean over the classes)
 
 **Bootstrap interval**:
-The interval of a score of one run: many resamples draw the tests of the run again, with replacement (each test the mean of its epochs times its weight), `Run#total`, the ratio of sums of those test units, gives each resample a value (it equals `Totals` of the scorecards only when every test has the same number of epochs), and two quantiles of those values are its ends (ADR 0010). A resample whose tests have no whole has no value and is left out; the interval says how many resamples it kept (#6267).
+The interval of a score of one experiment: many resamples draw the tests of the experiment again, with replacement (each test the mean of its epochs times its weight), `Experiment#total`, the ratio of sums of those test units, gives each resample a value (it equals `Totals` of the scorecards only when every test has the same number of epochs), and two quantiles of those values are its ends (ADR 0010). A resample whose tests have no whole has no value and is left out; the interval says how many resamples it kept (#6267).
 
-**Run**:
-The scorecards that one model gives on many tests of one harness, each with its test id and its weight. A paired bootstrap reads two runs (ADR 0004).
+**Experiment**:
+The scorecards that one model gives on many tests of one harness, each with its test id and its weight. A paired comparison reads two experiments (ADR 0004). Braintrust and LangSmith call one scored pass over a dataset an experiment.
+_Avoid_: run (trec_eval's word for the ranked results of one system)
 
-**Baseline run** and **change run**:
-The two runs of a paired bootstrap: the run to compare against, and the run with the change, such as another model. Braintrust's "baseline experiment" uses the same words.
+**Baseline experiment** and **change experiment**:
+The two experiments of a paired comparison: the experiment to compare against, and the experiment with the change, such as another model. Braintrust's "baseline experiment" uses the same words.
 _Avoid_: control and treatment, before and after
 
 **Test id**:
-The key that pairs a test of the baseline run with the same test of the change run. The caller gives it, because promptfoo has no stable id. Inspect AI calls it `Sample.id`, and Braintrust calls it the comparison key.
+The key that pairs a test of the baseline experiment with the same test of the change experiment. The caller gives it, because promptfoo has no stable id. Inspect AI calls it `Sample.id`, and Braintrust calls it the comparison key.
 _Avoid_: row id (a case is not a row)
 
 **Epoch**:
 One answer of one run to one test. A run can have many epochs of a test, and it takes their mean, name by name. The word is Inspect AI's: promptfoo calls it a repeat, and Braintrust calls it a trial.
 _Avoid_: repeat, trial
 
+**Paired comparison**:
+The comparison of two experiments on the same tests for one name: the paired bootstrap gives the difference interval, and the paired permutation test gives the p (ADR 0014). `PairedComparison` gives a verdict for one name. It draws the bootstrap first, then the permutation test, from one generator.
+
 **Paired bootstrap**:
-The bootstrap of two runs on the same tests: each resample draws the tests with replacement, and both runs read the same draw (Koehn 2004; Efron and Tibshirani 1993). `PairedBootstrap` gives a verdict for one name.
+The bootstrap of two experiments on the same tests: each resample draws the tests with replacement, and both experiments read the same draw (Koehn 2004; Efron and Tibshirani 1993). It gives the difference interval of a verdict.
+
+**Paired permutation test**:
+The randomization test of two experiments on the same tests: each resample swaps the baseline and the change of each test, or keeps them, and the p is the share of resamples whose paired difference is as extreme as the observed one (Smucker et al. 2007; ranx's `fisher`). `PairedPermutation` of @zukhruf/statistics is scipy's `permutation_test` with `permutation_type='samples'`, two-sided. A drawn test counts the observed difference as one resample, so its p is never 0. It gives the p of a verdict (ADR 0014).
+_Avoid_: bootstrap p (the p no longer comes from the bootstrap)
 
 **Paired difference**:
-For one name, the ratio of sums over the change run minus the ratio of sums over the baseline run, on the same tests (Koehn 2004). When each whole and each weight is 1, it is the mean of the differences of the tests.
+For one name, the ratio of sums over the change experiment minus the ratio of sums over the baseline experiment, on the same tests (Koehn 2004). When each whole and each weight is 1, it is the mean of the differences of the tests.
 
 **Difference interval**:
-The confidence interval of the paired difference over the resamples, with the observed paired difference: `DifferenceInterval` of @zukhruf/statistics. The verdict does not read it: it follows p (`decide`: inconclusive when p is above 0.05, else better or worse by the sign of the observed difference in the direction of the name, ADR 0004).
+The confidence interval of the paired difference over the bootstrap resamples, with the observed paired difference: `DifferenceInterval` of @zukhruf/statistics. The verdict does not read it: it follows p (`decide`: inconclusive when p is above 0.05, else better or worse by the sign of the observed difference in the direction of the name, ADR 0004).
 
 **Verdict**:
-The result of a paired bootstrap for one name: better, worse or inconclusive, with the paired difference, its difference interval, a p-value and the counts of the tests; or untested, with the counts of the tests only, when no resample gives the name a whole in both runs (#6267). The words better, worse and inconclusive come from the `ChangeVerdict.result` of mteb's paired bootstrap test, which #6112 deleted. The p-value has no correction: a caller that tests many names corrects it, such as with Holm.
+The result of a paired comparison for one name: better, worse or inconclusive, with the paired difference, its difference interval, the p of the paired permutation test and the counts of the tests; or untested, with the counts of the tests only, when the runs have fewer than two tests or no resample gives the name a whole in both runs (#6267, #7757). The words better, worse and inconclusive come from the `ChangeVerdict.result` of mteb's paired bootstrap test, which #6112 deleted. The p-value has no correction: a caller that tests many names corrects it, such as with Holm.
 
 **Primary score**:
 The one score of a comparison that is chosen before the runs, and that a ship decision reads first. In a family of k changes it starts with 0.05 / k, and the secondary scores of its change wait for it (ADR 0013). `ManyToOneVerdicts` gives the verdicts of each change, and `Verdicts` of `./report` renders those of one change.
@@ -140,10 +148,10 @@ The set of tests whose combined chance of a false "better" or "worse" a comparis
 The rule that a change's secondary scores can pass only when its primary score is better (serial gatekeeping, Dmitrienko and Tamhane 2007). An open gate holds secondary scores of any result. A closed gate, after a primary score that is worse, inconclusive or untested, holds secondary scores that are inconclusive or untested: each has its p and an adjusted p that the graph does not reject at 0.05, or 1 behind a worse primary score, whose weight goes to the other changes' primary scores (rule (c)).
 
 **Many-to-one** and **all-pairs**:
-The two designs of a comparison of many runs, by the names of R PMCMRplus and of multcomp's Dunnett and Tukey contrasts. Many-to-one compares k changes with one baseline: k tests (`ManyToOneVerdicts`). All-pairs compares every pair of k runs on one score: k(k − 1) / 2 tests, with no baseline and no gate (`AllPairsVerdicts`). A two-run comparison is many-to-one with one change.
+The two designs of a comparison of many experiments, by the names of R PMCMRplus and of multcomp's Dunnett and Tukey contrasts. Many-to-one compares k changes with one baseline: k tests (`ManyToOneVerdicts`). All-pairs compares every pair of k experiments on one score: k(k − 1) / 2 tests, with no baseline and no gate (`AllPairsVerdicts`). A two-run comparison is many-to-one with one change.
 
 **Improvements**, **regressions** and **ties**:
-The tests whose value is better, worse or the same in the change run, by the direction of the name. Braintrust's `summarize()` gives improvements and regressions. "Ties" is the label of this package.
+The tests whose value is better, worse or the same in the change experiment, by the direction of the name. Braintrust's `summarize()` gives improvements and regressions. "Ties" is the label of this package.
 
 **Direction**:
 If a higher value of a name is better: `higherIsBetter`, as lm-evaluation-harness gives each metric a `higher_is_better`. The caller gives it, because a scorecard holds names and not scorers. The Brier score is lower-is-better.
@@ -229,11 +237,28 @@ The mean squared difference between the probability of each class in the answer 
 
 **Ranked list**:
 The answer of one query: the ids of documents in the order of their rank, or scored ids that trec_eval 10.0's order ranks (the score as a double from the highest, then the greater id by code points). A ranked list holds each document once.
-_Avoid_: run (trec_eval's word for the ranked lists of all queries; a `Run` of this package holds scorecards), results
+_Avoid_: run (the ranked lists of all queries), results
 
 **Qrels**:
-The judgments of one query: the grade of each judged document, by its id. The word is trec_eval's ("query relevance"). A grade is a whole number. `QrelsCase` holds them, and `QrelsVarsCase` reads them from `vars.expected` of a test.
+Query relevance judgments: for each query, the grade of each judged document, by its id. The word is trec_eval's (`get_qrels.c`). A grade is a whole number. `Qrels` holds the judgments of every query, read from or written to TREC qrels lines, BEIR's qrels TSV or ranx's qrels JSON, the on-disk qrels of an eval (ranking ADR 0010). `QrelsCase` holds the judgments of one query, and `QrelsVarsCase` reads them from `vars.expected` of a test.
 _Avoid_: ground truth, labels (a label is a class of `./classification`)
+
+**Run**:
+One system's scored documents for each query, and the run's name: trec_eval's run file and its `run_id`, ranx's `Run` and `Run.name`. `Run` reads and writes TREC run lines and gives each query's ranked list in trec_eval's order (ranking ADRs 0007 and 0009). The core's class of the scorecards of one model is `Experiment`.
+_Avoid_: rankings, results, submission
+
+**Scored document**:
+One document of a run and its score, ir_measures' `ScoredDoc`.
+
+**trec_eval's order**:
+The order of the documents of one query: the score as a double from the highest, then the greater id by code points (`form_res_rels.c`). A run and `RankingComparer` order by it (ranking ADR 0002).
+
+**Query set**:
+The queries that a score of a run counts. trec_eval's default, `'intersection'`, is the queries of the qrels that the run holds; its `-c`, `'complete'`, is every query of the qrels, and a query that the run lacks scores 0. A query of the run that the qrels lack counts in neither. `RunSamples` takes it, with no default (ranking ADR 0011).
+
+**Test collection**:
+The corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC). `TestCollection` reads and writes a BEIR folder: `corpus.jsonl`, `queries.jsonl`, and `qrels/<split>.tsv` or `qrels.json` (ranking ADR 0008).
+_Avoid_: dataset (it names any data), benchmark (a test collection with its measures)
 
 **Ranking**:
 One ranked list compared with the qrels of its query: the grade at each rank (undefined for a document that the qrels do not hold), the relevant and the judged nonrelevant documents of the qrels, and the ideal grades. `RankingComparer` gives it, and each measure of `./ranking` reads it.
@@ -380,7 +405,7 @@ Every leaf pair of a comparison agrees, and every item has a pair. Under the nul
 
 **Run log**:
 The record of one run: each sample with the parts of its runner, and the id, label and time of the run (core ADR 0007, ADR 0012). A building block reads a run log. Inspect AI calls it the eval log.
-_Avoid_: results, run (a `Run` holds only the scorecards of ADR 0004)
+_Avoid_: results, experiment (an `Experiment` holds only the scorecards of ADR 0004)
 
 **Sample**:
 One answer of a run log, to one test, in one epoch, with its case (whose weight it counts with), scorecard and metadata. It is answered, with its answer, or failed, with the answer null and its error. This core is what every runner knows; a runner that knows more adds a **part**, such as a **call** (core ADR 0012).
