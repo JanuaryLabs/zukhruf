@@ -143,32 +143,29 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
     return new Map(rows.map((row) => [named(key, row), value(key, row)]));
   }
 
-  scan(
-    key: CheckpointKey,
-    state: string,
-    options?: SignalOption,
-  ): AsyncIterable<readonly [string, StoredValue]> {
-    return this.#pages(key, state, null, options);
-  }
-
   /** The values of one map state in the order of their key hashes, page by page. */
-  async *#pages(
+  async *scan(
     key: CheckpointKey,
     state: string,
-    after: Buffer | null,
     options?: SignalOption,
   ): AsyncIterable<readonly [string, StoredValue]> {
-    const rows = await this.#session.query(
-      `SELECT key_id, key, version, value FROM ${this.#states}
-       WHERE id = $1 AND state_id = $2 AND ($3::bytea IS NULL OR key_id > $3)
-       ORDER BY key_id LIMIT ${PAGE}`,
-      [checkpointId(key), digest(state), after],
-      signalOf(options),
-    );
-    for (const row of rows) yield [named(key, row), value(key, row)];
-    const last = rows.at(-1)?.['key_id'];
-    if (rows.length === PAGE && Buffer.isBuffer(last))
-      yield* this.#pages(key, state, last, options);
+    let after: Buffer | null = null;
+    for (;;) {
+      const rows = await this.#session.query(
+        `SELECT key_id, key, version, value FROM ${this.#states}
+         WHERE id = $1 AND state_id = $2 AND ($3::bytea IS NULL OR key_id > $3)
+         ORDER BY key_id LIMIT ${PAGE}`,
+        [checkpointId(key), digest(state), after],
+        signalOf(options),
+      );
+      for (const row of rows) yield [named(key, row), value(key, row)];
+      const last = rows.at(-1)?.['key_id'];
+      if (rows.length < PAGE) return;
+      // A scan that stopped here would read the keys after it as gone.
+      if (!Buffer.isBuffer(last))
+        throw new CorruptCheckpointError(key, 'key_id is not bytes');
+      after = last;
+    }
   }
 
   async commit(

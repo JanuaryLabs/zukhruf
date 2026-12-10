@@ -520,3 +520,58 @@ test('a commit whose position the table refuses rejects with that error, not wit
     [],
   );
 });
+
+// A scan that delegates to a generator of the next page, page by page, adds
+// frames to the stack of each later page, and each value of page p passes
+// through p generators (#7610: a million values took 45.9 s against 0.2 s for
+// a loop). The stack of each query after the first is the same when the scan
+// reads its pages in one loop; the first runs in the first step of the
+// reader, whose stack differs.
+test('a scan of many pages sends the query of each page after the first from the same stack depth', async () => {
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  await PostgresCheckpointStore.declaration().apply(
+    session(database.pool({ pipeline: true })),
+    { rows: 'keep' },
+  );
+  const depths: number[] = [];
+  let recording = false;
+  const inner = session(database.pool({ pipeline: true }));
+  const recorded: PostgresSession = {
+    query: async (sql, parameters) => {
+      if (recording) depths.push(String(new Error().stack).split('\n').length);
+      return inner.query(sql, parameters);
+    },
+    transaction: inner.transaction,
+  };
+  const group = new ConsumerGroup(
+    'copy',
+    await PostgresCheckpointStore.open({ session: recorded }),
+  );
+  const writer = await group.claim(
+    { stream: 'messages', partition: 'inbox' },
+    position,
+  );
+  const keys = Array.from({ length: 4001 }, (_, index) => `key ${index}`);
+  for (const key of keys) writer.state('seen', text).set(key, key);
+  await writer.commit(1);
+  const reader = await group.claim(
+    { stream: 'messages', partition: 'inbox' },
+    position,
+  );
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = Infinity;
+  recording = true;
+  try {
+    const read = await Array.fromAsync(reader.state('seen', text).entries());
+
+    assert.deepEqual(read.map(([key]) => key).toSorted(), keys.toSorted());
+    assert.ok(depths.length > 4, `the scan sent ${depths.length} queries`);
+    const [, ...later] = depths;
+    assert.deepEqual(new Set(later), new Set([later[0]]));
+  } finally {
+    recording = false;
+    Error.stackTraceLimit = limit;
+  }
+});
