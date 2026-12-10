@@ -125,5 +125,5 @@ A file whose name ends in `.test.` or `.spec.` followed by a test extension, suc
 _Avoid_: Spec file, test module
 
 **Test support**:
-The code in a `testing/` folder that the project's manifest does not publish through `exports` or `files`. Tests import it, and the project does not ship it. Its imports are not dependencies.
+The code in a `testing/` folder that the project's manifest does not publish through `exports` or `files`, and, in a private package, the files that its `./testing` export maps to. Tests import it, and the project does not ship it. Its imports are not dependencies.
 _Avoid_: Test helpers (when the folder is meant)

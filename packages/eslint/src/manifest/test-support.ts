@@ -10,7 +10,7 @@ import {
 import { isRecord, stringsAt } from '../unknown-values.ts';
 import { reachableProjects } from '../workspace/cached-project-graph.ts';
 import { readJson } from '../workspace/project-manifest.ts';
-import { exportTargets } from './package-exports.ts';
+import { exportTargets, subpathTargets } from './package-exports.ts';
 
 /** Whether `folder` is the folder `entry` names or lies inside it. */
 function isInside(folder: string, entry: string): boolean {
@@ -18,14 +18,33 @@ function isInside(folder: string, entry: string): boolean {
   return path !== '..' && !path.startsWith('../');
 }
 
+/** Whether the manifest says `private: true`, so npm publishes none of the package. */
+function isPrivate(manifest: unknown): boolean {
+  return isRecord(manifest) && manifest['private'] === true;
+}
+
+/**
+ * The `exports` targets that ship code to the package's consumers. A private
+ * package's `./testing` subpath serves only the tests of other packages, so
+ * its targets are test support, not shipped code.
+ */
+function shippedExports(manifest: unknown): string[] {
+  if (!isRecord(manifest)) return [];
+  const exports = manifest['exports'];
+  if (!isPrivate(manifest) || !isRecord(exports)) return exportTargets(exports);
+  return Object.entries(exports)
+    .filter(([subpath]) => subpath !== './testing')
+    .flatMap(([, target]) => exportTargets(target));
+}
+
 /**
  * Whether the manifest publishes the `testing/` folder at `folder`, relative
- * to the project root: an `exports` target or a `files` entry names a
- * `testing` segment, an `exports` target has a `*`, which can reach any
- * folder, or a `files` entry names the folder or a folder that holds it.
+ * to the project root: a shipped `exports` target or a `files` entry names a
+ * `testing` segment, a shipped `exports` target has a `*`, which can reach
+ * any folder, or a `files` entry names the folder or a folder that holds it.
  */
 function publishes(manifest: unknown, folder: string): boolean {
-  const exports = isRecord(manifest) ? exportTargets(manifest['exports']) : [];
+  const exports = shippedExports(manifest);
   const files = stringsAt(manifest, 'files');
   return (
     exports.some((path) => path.includes('*')) ||
@@ -80,11 +99,13 @@ function checkedProjects(
 }
 
 /**
- * The `testing/` folders that hold test support, as `ignoredFiles` globs. A
- * `testing/` folder is test support unless its project's manifest publishes it,
- * because a package can ship a testing subpath for its consumers. The globs
- * are relative to the workspace root, not `{projectRoot}`, because Nx applies
- * one `ignoredFiles` list to every project a bundled app inlines.
+ * The files that hold test support, as `ignoredFiles` globs. A `testing/`
+ * folder is test support unless its project's manifest publishes it, because
+ * a package can ship a testing subpath for its consumers. A private package
+ * ships nothing to npm, so the files its `./testing` export maps to, under
+ * every condition, are test support too. The globs are relative to the workspace
+ * root, not `{projectRoot}`, because Nx applies one `ignoredFiles` list to
+ * every project a bundled app inlines.
  */
 export function testSupportFiles(
   graph: ProjectGraph,
@@ -95,8 +116,14 @@ export function testSupportFiles(
     const manifest = readJson(
       join(workspaceRoot, node.data.root, 'package.json'),
     );
-    return testingFolders(graph, node)
-      .filter((folder) => !publishes(manifest, folder))
-      .map((folder) => posix.join(node.data.root, folder, '**'));
+    const exported = isPrivate(manifest)
+      ? subpathTargets(manifest, 'exports', './testing')
+      : [];
+    return [
+      ...testingFolders(graph, node)
+        .filter((folder) => !publishes(manifest, folder))
+        .map((folder) => posix.join(node.data.root, folder, '**')),
+      ...exported.map((target) => posix.join(node.data.root, target)),
+    ];
   });
 }

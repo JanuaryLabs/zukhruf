@@ -531,6 +531,35 @@ describe('dependency checks', () => {
     assert.match(demanded, /right-pad/);
   });
 
+  test('a bundled app declares the npm packages that a generated, gitignored module of a workspace package leads to, and not those of the files no import reaches', async () => {
+    // Arrange: greet's root imports its Prisma-style client, which a
+    // generator writes and .gitignore keeps out of Nx's file map; the client
+    // imports pad.ts, which imports right-pad. testing.ts imports left-pad,
+    // and nothing the app loads imports it.
+    await using workspace = await fixtureWorkspace({
+      ...workspaceFiles({
+        apps: { web: { build: VITE_BUILD } },
+        greetDependencies: { 'right-pad': '1.0.1' },
+        greetSource: {
+          'index.ts': `export { client } from './generated/client.ts';\n`,
+          'generated/client.ts': `import { pad } from '../pad.ts';\nexport const client = pad();\n`,
+          'pad.ts': greetWithSubpath.greetSource['pad.ts'],
+          'testing.ts': `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`,
+        },
+      }),
+      '.gitignore': 'libs/greet/src/generated\n',
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+    // Assert
+    const demanded = demandedBy(workspace, findings)('web');
+    assert.match(demanded, /right-pad/);
+    assert.doesNotMatch(demanded, /left-pad/);
+  });
+
   test('on an Nx whose @nx/devkit/internal lacks the file map functions, as Nx 22, a bundled app declares the npm packages of every file of a workspace package it inlines', async () => {
     // Arrange: module hooks give @zukhruf/eslint an @nx/devkit/internal that
     // loads without them, as Nx 22.7.8's does; Nx's own modules get the real one.
@@ -1324,6 +1353,118 @@ describe('dependency checks', () => {
         assert.match(findings[0]?.message ?? '', /left-pad/);
       }),
   );
+
+  // greet ships index.ts and exports src/testing.ts as ./testing, under the
+  // conditions a workspace package maps to source and to its build; testing.ts
+  // imports left-pad, which greet lists only in devDependencies.
+  const greetWithTestingExport = (manifest: Record<string, unknown>) =>
+    workspaceFiles({
+      apps: { web: { build: VITE_BUILD } },
+      greetDependencies: {},
+      greetManifest: {
+        ...manifest,
+        exports: {
+          '.': './src/index.ts',
+          './testing': {
+            development: './src/testing.ts',
+            types: './dist/testing.d.ts',
+            import: './dist/testing.js',
+            default: './dist/testing.js',
+          },
+        },
+        devDependencies: { 'left-pad': '1.3.0' },
+      },
+      greetSource: {
+        'index.ts': `export const greet = () => 'hi';\n`,
+        'testing.ts': `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`,
+      },
+    });
+
+  test('the imports of the files that the testing subpath of a private package maps to are not dependencies of the package', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(
+      greetWithTestingExport({ private: true }),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
+  test('a public package declares what the files of its testing subpath import', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(greetWithTestingExport({}));
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
+    assert.match(findings[0]?.message ?? '', /left-pad/);
+  });
+
+  test('the imports of a testing folder that a private package exports are not dependencies of the package', async () => {
+    // Arrange: the ./testing entry imports a helper beside it, which imports left-pad.
+    await using workspace = await fixtureWorkspace(
+      workspaceFiles({
+        apps: { web: { build: VITE_BUILD } },
+        greetDependencies: {},
+        greetManifest: {
+          private: true,
+          exports: {
+            '.': './src/index.ts',
+            './testing': './src/testing/index.ts',
+          },
+          devDependencies: { 'left-pad': '1.3.0' },
+        },
+        greetSource: {
+          'index.ts': `export const greet = () => 'hi';\n`,
+          'testing/index.ts': `export { padded } from './pad.ts';\n`,
+          'testing/pad.ts': `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`,
+        },
+      }),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
+  test('a private package declares what a testing folder that its other exports reach imports', async () => {
+    // Arrange: the ./* export can reach src/testing/pad.ts, which imports left-pad.
+    await using workspace = await fixtureWorkspace(
+      workspaceFiles({
+        apps: { web: { build: VITE_BUILD } },
+        greetDependencies: {},
+        greetManifest: {
+          private: true,
+          exports: { '.': './src/index.ts', './*': './src/*' },
+          devDependencies: { 'left-pad': '1.3.0' },
+        },
+        greetSource: {
+          'index.ts': `export const greet = () => 'hi';\n`,
+          'testing/pad.ts': `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`,
+        },
+      }),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
+    assert.match(findings[0]?.message ?? '', /left-pad/);
+  });
 
   test('a bundled app does not declare what the unexported testing folder of a package it inlines imports', async () => {
     // Arrange
