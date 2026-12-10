@@ -1,5 +1,7 @@
 # A connection goes back to the data source reset, and no query validates a borrow
 
+Superseded in part on 2026-12-10 by [ADR 0013](./0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md): the package does not reset a connection. Each statement runs inside `sp_executesql`, so a `SET` option or a `#temp` table ends with it. mssql's `validateConnection: 'socket'` replaces the flag check, and the rule that borrows again at most twice goes.
+
 Status: Accepted 2026-12-10 (backlog #6882).
 
 Decision-makers: Ezz, on 2026-12-10. He ruled on four forks: one port `SqlServerQueryable`, a class per error kind, `XACT_ABORT ON` in every session, and the name `SqlServerDataSource`. The other decisions follow the survey of the leaders (`~/.claude/scratch/research/sqlserver-2026-12-10/`), and were shown to him in chat before he ruled.

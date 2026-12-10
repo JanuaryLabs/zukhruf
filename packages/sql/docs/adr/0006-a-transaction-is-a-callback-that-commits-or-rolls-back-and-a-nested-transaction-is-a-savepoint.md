@@ -1,5 +1,7 @@
 # A transaction is a callback that commits or rolls back, and a nested transaction is a savepoint
 
+Superseded in part on 2026-12-10 by [ADR 0013](./0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md): a `transaction()` inside a transaction joins the outer transaction and makes no savepoint. A transaction runs on mssql's `Transaction`, at mssql's `READ COMMITTED` when the caller gives no level, and mssql's `EABORT` replaces the `@@TRANCOUNT` check.
+
 Status: Accepted 2026-12-10 (backlog #6882, #6634).
 
 Decision-makers: Ezz, on 2026-12-10. He ruled on four forks: one port `SqlServerQueryable`, a class per error kind, `XACT_ABORT ON` in every session, and the name `SqlServerDataSource`. The other decisions follow the survey of the leaders (`~/.claude/scratch/research/sqlserver-2026-12-10/`), and were shown to him in chat before he ruled.

@@ -1,5 +1,7 @@
 # Parameters are named, and take their SQL Server type from their JavaScript type or from a typed value
 
+Superseded in part on 2026-12-10 by [ADR 0013](./0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md): mssql's `getTypeByValue` gives the type, and only a `Date` goes as `DateTime2(7)`. `SqlServerParameter` is `string | number | boolean | Date | Buffer | null`, and the typed value goes.
+
 Status: Accepted 2026-12-10 (backlog #6882, #6531).
 
 Decision-makers: Ezz, on 2026-12-10. He ruled on four forks: one port `SqlServerQueryable`, a class per error kind, `XACT_ABORT ON` in every session, and the name `SqlServerDataSource`. The other decisions follow the survey of the leaders (`~/.claude/scratch/research/sqlserver-2026-12-10/`), and were shown to him in chat before he ruled.

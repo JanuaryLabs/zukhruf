@@ -1,62 +1,54 @@
 # SQL
 
-A client for SQL Server, and the ports that the stores of zukhruf call to run SQL on SQL Server and Postgres. The words are Go's `database/sql` and .NET's `System.Data.Common` where they have one, and the TDS protocol's where they have none. The words below have one meaning each in the documents of this package.
+A client for SQL Server built on mssql, and the ports that the stores of zukhruf call to run SQL on SQL Server and Postgres. The words are Go's `database/sql` and .NET's `System.Data.Common` where they have one, and the TDS protocol's where they have none. The words below have one meaning each in the documents of this package.
 
 ## Language
 
 ### The objects
 
 **Data source**:
-The object that keeps open connections to one database and lends them out: `SqlServerDataSource`. It is a pool, and it knows how to log in. .NET's `DbDataSource` and Npgsql's `NpgsqlDataSource`; Go's `sql.DB` ("a database handle representing a pool of zero or more underlying connections", [database/sql](https://pkg.go.dev/database/sql)).
+The object that keeps open connections to one database and lends them out: `SqlServerDataSource`. It holds an mssql `ConnectionPool`, and it knows how to log in. .NET's `DbDataSource` and Npgsql's `NpgsqlDataSource`; Go's `sql.DB` ("a database handle representing a pool of zero or more underlying connections", [database/sql](https://pkg.go.dev/database/sql)).
 _Avoid_: Pool (the mechanism, not the role), client, database, driver
 
-**Connection**:
-One borrowed login session on the server, pinned to the caller until the caller disposes of it: `SqlServerConnection`. `#temp` tables, `SET` options, session applocks and an open transaction stay between its calls. Go's `sql.Conn` ("Queries run on the same Conn will be run in the same database session"); SqlClient's `SqlConnection` ("represents a unique session to a SQL Server data source").
-_Avoid_: Session (zukhruf's old name for the port), pinned session, reserved connection, client
-
 **Transaction**:
-The work that runs between `BEGIN TRANSACTION` and `COMMIT` or `ROLLBACK` on one connection: `SqlServerTransaction`. It commits when the work resolves, and rolls back when the work throws. Go's `sql.Tx`; .NET's `DbTransaction`.
-_Avoid_: Unit of work, trx, tx
-
-**Savepoint**:
-A mark inside a transaction that a `ROLLBACK TRANSACTION <name>` goes back to, and the transaction stays open. A `transaction()` call inside a transaction makes one with `SAVE TRANSACTION`. SqlClient's `SqlTransaction.Save(name)`; Npgsql's `NpgsqlTransaction.Save`.
-_Avoid_: Nested transaction (SQL Server has no real nested transaction: an inner `COMMIT` only counts down `@@TRANCOUNT`)
+The work that runs between `BEGIN TRANSACTION` and `COMMIT` or `ROLLBACK` on one connection: `SqlServerTransaction`, over an mssql `Transaction`. It commits when the work resolves, and rolls back when the work throws. A `transaction()` call inside a transaction joins it. It is the one way to run several calls on one session. Go's `sql.Tx`; .NET's `DbTransaction`.
+_Avoid_: Unit of work, trx, tx, nested transaction (SQL Server has no real nested transaction: an inner `COMMIT` only counts down `@@TRANCOUNT`), savepoint (the package makes none), pinned connection (the package has none)
 
 **Queryable**:
-The port that a store calls: `query` and `transaction`. A data source, a connection and a transaction each implement it. Prisma's `SqlQueryable`; sqlc's `DBTX` in Go. `SqlServerQueryable` and `PostgresQueryable`.
+The port that a store calls: `query` and `transaction`. A data source and a transaction each implement it. Prisma's `SqlQueryable`; sqlc's `DBTX` in Go. `SqlServerQueryable` and `PostgresQueryable`.
 _Avoid_: Session (zukhruf's own word, which Go uses only for the state on the server), executor, runner, handle
+
+**mssql**:
+The npm package (node-mssql) that the SQL Server client is built on. It owns the pool, the borrow check, the transaction and the parameter types, and it runs over tedious, the TDS driver. The package forces four of its settings: `validateConnection: 'socket'`, `requestTimeout: 0`, `pool.acquireTimeoutMillis` and `options.abortTransactionOnError: true` ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)). No host imports it.
+_Avoid_: Driver (tedious is the driver), node-mssql (the repository's name, not the npm name)
 
 ### The session on the server
 
-**Reset**:
-The wipe of a connection's session state when it goes back to the data source: `#temp` tables, `SET` options, an open transaction and session applocks. tedious `Connection.reset()` sets the TDS RESETCONNECTION flag on the next request. Login settings stay. Go's `driver.SessionResetter`; SqlClient runs `sp_reset_connection` on reuse.
-_Avoid_: Clear, clean, recycle, validate (a validation asks whether a connection works; a reset changes it)
+**sp_executesql**:
+The system procedure of SQL Server that runs one statement text with its parameters. Each `query` runs inside it: mssql's `request.query` calls tedious `execSql`, which sends `sp_executesql`. A `SET` option or a `#temp` table that the statement makes ends when the statement ends, so the next borrower does not see it ([sp_executesql](https://learn.microsoft.com/en-us/sql/relational-databases/system-stored-procedures/sp-executesql-transact-sql)).
+_Avoid_: Batch (a batch is a statement text that runs with no `sp_executesql` around it; the package has none), prepared statement
 
 **Attention**:
-The TDS packet that asks the server to stop the running batch. The server stops it and acknowledges. When the acknowledgement does not come in 5 seconds, tedious ends the connection. tedious `Connection.cancel()`; go-mssqldb sends one on `ctx.Done()`.
+The TDS packet that asks the server to stop the running batch. The server stops it and acknowledges. When the acknowledgement does not come in 5 seconds, tedious ends the connection. mssql's `request.cancel()` sends it through tedious `Connection.cancel()`; go-mssqldb sends one on `ctx.Done()`.
 _Avoid_: Kill (`KILL` ends the whole session), abort (the caller's signal), cancel request (Postgres's mechanism)
 
 **XACT_ABORT**:
-A session setting of SQL Server. When it is `ON`, a run-time error rolls back the whole transaction on the server, not only the failed statement. Every connection of this package runs with it `ON`: tedious sets it at login with `abortTransactionOnError: true`, and a reset keeps it.
+A session setting of SQL Server. When it is `ON`, a run-time error rolls back the whole transaction on the server, not only the failed statement. Every connection of this package runs with it `ON`: the package forces mssql's `options.abortTransactionOnError: true`, and tedious sets it at login.
 _Avoid_: Abort on error, auto rollback
 
 **Connection closed**:
-The state of a connection whose session the server or the network ended (`KILL`, a dropped socket). Its next call rejects with `SqlServerConnectionClosedError`, and it never logs in again. Prisma's `ConnectionClosed` kind; Go's `driver.ErrBadConn`; SqlClient's `ConnectionState.Broken`.
+The state of a connection whose session the server or the network ended (`KILL`, a dropped socket). The call on it rejects with `SqlServerConnectionClosedError`, from mssql's `ESOCKET` or `ECONNCLOSED`. The package does not borrow again. Prisma's `ConnectionClosed` kind; Go's `driver.ErrBadConn`; SqlClient's `ConnectionState.Broken`.
 _Avoid_: Connection lost, disconnected, reconnect, disposed (the caller disposes; a closed connection was ended by the other side)
 
 ### Values and errors
 
 **Parameter**:
-A named value of a query, written `@name` in the SQL text: `SqlServerParameter`. Its type comes from its JavaScript type, or from a typed value. Go's `sql.NamedArg`; .NET's `SqlParameter`.
-_Avoid_: Binding, argument, variable, input
-
-**Typed value**:
-A parameter that names its SQL Server type: `{ type, value }`, with a type from a closed list of SQL Server type names. Go's typed values of go-mssqldb (`mssql.VarChar`); .NET's `SqlDbType`.
-_Avoid_: Cast, hint, typed parameter
+A named value of a query, written `@name` in the SQL text: `SqlServerParameter`, one of `string`, `number`, `boolean`, `Date`, `Buffer` and `null`. Its SQL Server type is the one that mssql's `getTypeByValue` gives, except a `Date`, which goes as `DateTime2(7)`. Go's `sql.NamedArg`; .NET's `SqlParameter`.
+_Avoid_: Binding, argument, variable, input, typed value (the package takes none)
 
 **SQL Server error**:
-An error that SQL Server sent: `SqlServerError`, with the server's error `number`, `state` and `severity`. It is the base class of every error kind. Go's `mssql.Error{Number}`; .NET's `SqlException.Number`.
-_Avoid_: Request error, database error, driver error, code (Postgres says SQLSTATE; SQL Server says number)
+An error that SQL Server sent: `SqlServerError`, with the server's error `number`, `state` and `severity`. It is the base class of every error kind. The package makes it from mssql's `RequestError`. Go's `mssql.Error{Number}`; .NET's `SqlException.Number`.
+_Avoid_: Request error (mssql's class, which never leaves the package), database error, driver error, code (Postgres says SQLSTATE; SQL Server says number)
 
 **Error kind**:
 A subclass of `SqlServerError` or `PostgresError` for the numbers that need the same next step, such as `SqlServerUniqueConstraintViolationError` for 2601, 2627 and 1505. The kind names are Prisma's `MappedError` kinds. `SqlServerLockTimeoutError` and `SqlServerPermissionDeniedError` are our own words: Prisma has no kind for them. A number with no kind gives the base class.

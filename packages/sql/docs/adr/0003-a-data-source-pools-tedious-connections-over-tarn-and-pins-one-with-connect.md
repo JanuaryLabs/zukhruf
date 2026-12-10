@@ -1,5 +1,7 @@
 # A data source pools tedious connections over tarn, and pins one with connect
 
+Superseded in part on 2026-12-10 by [ADR 0013](./0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md): the data source is built on mssql's `ConnectionPool`, not on tedious connections over tarn, and `connect()` and `SqlServerConnection` go. The constructor takes mssql's config without the settings that the package forces, so the options table and the access-token callback go.
+
 Status: Accepted 2026-12-10 (backlog #6882).
 
 Decision-makers: Ezz, on 2026-12-10. He ruled on four forks: one port `SqlServerQueryable`, a class per error kind, `XACT_ABORT ON` in every session, and the name `SqlServerDataSource`. The other decisions follow the survey of the leaders (`~/.claude/scratch/research/sqlserver-2026-12-10/`), and were shown to him in chat before he ruled.

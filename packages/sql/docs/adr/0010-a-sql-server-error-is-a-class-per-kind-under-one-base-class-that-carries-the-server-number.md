@@ -1,5 +1,7 @@
 # A SQL Server error is a class per kind, under one base class that carries the server number
 
+Superseded in part on 2026-12-10 by [ADR 0013](./0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md): the package maps mssql's `RequestError`, `TransactionError` with `EABORT`, and `ConnectionError` with `ESOCKET` or `ECONNCLOSED` to these classes. mssql's classes never leave the package.
+
 Status: Accepted 2026-12-10 (backlog #6882).
 
 Decision-makers: Ezz, on 2026-12-10. He ruled on four forks: one port `SqlServerQueryable`, a class per error kind, `XACT_ABORT ON` in every session, and the name `SqlServerDataSource`. The other decisions follow the survey of the leaders (`~/.claude/scratch/research/sqlserver-2026-12-10/`), and were shown to him in chat before he ruled.
