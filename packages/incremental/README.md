@@ -1,0 +1,485 @@
+# @zukhruf/incremental
+
+> **Not built yet.** This README, the glossary and the decision records are the accepted API on paper (Ezz, 2026-12-10, backlog #7756); the code follows them.
+
+A program that makes files in steps, such as an evaluation that runs systems, asks a model for judgments and scores the runs, repeats every step at each call. A step that takes an hour or costs money must not run again when nothing it used changed. A step that must run again must not be skipped. This package runs such steps as stages: each stage declares the files it reads, the files it writes, the settings that change its result, and the modules of its code. The package orders the stages by their files, and runs a stage only when a fingerprint of what it used changed since its last run. It records each run in a lock file, so the next process knows what the last one used.
+
+This is an incremental build in the sense of Make, Gradle and DVC, for in-process functions. The name names the defining property: a stage runs again only when what it used changed.
+
+The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
+
+## Use it
+
+```sh
+npm install @zukhruf/incremental
+```
+
+This program declares three stages. `run:bm25` ranks a corpus. `judge` asks a paid model to grade the ranked documents, so it is a manual stage. `score` reads the run and the judgments, and writes the score.
+
+```ts title="stages.ts"
+import { Pipeline, type Stage } from '@zukhruf/incremental';
+
+import { judgePairs } from './judge.ts';
+import { scoreRun } from './score.ts';
+import { rankWithBm25 } from './systems/bm25.ts';
+
+const stages: Stage[] = [
+  {
+    name: 'run:bm25',
+    trigger: 'automatic',
+    inputs: [{ glob: 'corpus/*.jsonl' }],
+    outputs: ['runs/bm25.txt'],
+    definition: { depth: 100 },
+    code: [new URL('./systems/bm25.ts', import.meta.url)],
+    run: ({ inputs, signal }) => rankWithBm25(inputs, 'runs/bm25.txt', signal),
+  },
+  {
+    name: 'judge',
+    trigger: 'manual',
+    inputs: ['runs/bm25.txt'],
+    outputs: ['judgments'],
+    definition: { pool: 20, model: 'claude-haiku-5-5', prompt: 'umbrela' },
+    code: [new URL('./judge.ts', import.meta.url)],
+    run: ({ signal }) => judgePairs('runs/bm25.txt', 'judgments', signal),
+  },
+  {
+    name: 'score',
+    trigger: 'automatic',
+    inputs: [
+      'runs/bm25.txt',
+      { glob: 'judgments/*.json', exclude: ['judgments/*.batch.json'] },
+    ],
+    outputs: ['scores/bm25.txt'],
+    definition: { measures: ['ndcg_cut_10'] },
+    code: [new URL('./score.ts', import.meta.url)],
+    run: ({ signal }) => scoreRun('runs/bm25.txt', 'judgments', signal),
+  },
+];
+
+const pipeline = new Pipeline({
+  root: import.meta.dirname,
+  lock: 'incremental.lock.json',
+  conditions: [],
+  stages,
+});
+
+for await (const event of pipeline.run({ targets: ['score'] }))
+  console.log(event.type, event.stage);
+```
+
+The first call runs `run:bm25`, then `score`. It does not run `judge`: a manual stage runs only as a target, so `score` reads the judgments folder as it is. A second call with no change runs nothing and gives a `skip` event for each stage. To grade new documents, call `pipeline.run({ targets: ['judge'] })`.
+
+## Declare a stage
+
+A stage is data with one function. Each field says one thing that the stage uses or makes:
+
+| Field        | What it is                                                                                                                                                                                     |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`       | Unique in the pipeline. A target names a stage by it.                                                                                                                                          |
+| `trigger`    | `'automatic'`: runs when it is stale and selected. `'manual'`: runs only when it is a target ([ADR 0004](./docs/adr/0004-every-cycle-is-refused-and-a-manual-stage-runs-only-as-a-target.md)). |
+| `inputs`     | Paths and globs under the root. A path to a folder holds every file under it. A glob with no match is a valid, empty input.                                                                    |
+| `outputs`    | Paths of files and folders under the root that the stage writes. Each must exist after the run.                                                                                                |
+| `definition` | A JSON value of the settings that change the result beyond the files, such as a model name or a depth. It is hashed as canonical JSON.                                                         |
+| `code`       | The entry modules of the code that the stage runs, at least one. The package fingerprints their static import closure.                                                                         |
+| `run`        | The work. It gets the input files that the package fingerprinted, and a signal.                                                                                                                |
+
+- **A file that a stage reads with `fs` is an input.** Declare it, or a change of it changes nothing. Code is the modules of `code` and what they import.
+- **Settings that the code reads from elsewhere go in the definition.** A collection that a stage loads through its declaration, and not as a file, is in neither its inputs nor its code. Put its snapshot id in the definition.
+- **A stage that reads its own earlier outputs does not declare them as inputs.** A judge that adds to its judgments folder reads the files of its last runs. Those files are its outputs, so an edit or a deletion of one makes the stage stale through its output fingerprints (DVC calls such an output `persist`). Declared as an input, the folder would be a cycle of the stage with itself, and the constructor refuses it.
+
+## Order the stages by their files
+
+The order comes from the files only ([ADR 0003](./docs/adr/0003-the-order-of-the-stages-comes-from-their-files-only.md)). A stage that reads a path that another stage writes runs after that stage:
+
+- An input and an output overlap when one path is the other, or one is inside the other. A folder output orders a reader of a file inside it.
+- A glob input overlaps an output when the output's path matches the glob, or is inside the glob's literal base.
+- Stages with no file between them keep the order of the list.
+
+The constructor refuses a list that cannot be ordered, with every problem at once: a name used twice, two stages that write one path, an output inside another output, a path outside the root, and a cycle. Every cycle is refused, also one through a manual stage. DVC, doit, go-task, Gradle, Bazel, Nx, Turborepo and wireit refuse one; Make drops the edge with a warning ([ADR 0004](./docs/adr/0004-every-cycle-is-refused-and-a-manual-stage-runs-only-as-a-target.md)).
+
+## Select what to run
+
+- **No selection** selects every automatic stage, as `dvc repro` with no target does.
+- **Targets** select the named stages and the automatic stages upstream of them. Nothing downstream of a target runs.
+- **A manual stage** is selected only as a target. When it is upstream of a target and not a target, it does not run: its outputs are read as they are, as DVC reads a frozen stage's outputs. Its own upstream is not selected through it.
+
+A target that names no stage is an `UnknownTargetError`, which names the known stages.
+
+## Plan before you run
+
+`plan` is a dry run. It reads the lock and the files, runs nothing and writes nothing. It gives a `Plan`: one step for each selected stage, in run order.
+
+| Step   | Meaning                                                                      |
+| ------ | ---------------------------------------------------------------------------- |
+| `skip` | The stage is up to date.                                                     |
+| `run`  | The stage is stale. The step has every reason.                               |
+| `hold` | A manual stage that is not a target. It never runs. The step has its status. |
+
+`Plan#toString()` gives one line for each step, and `Plan#toJSON()` the steps as data. `pipeline.graph()` gives the stages and files as nodes and edges, and `StageGraph#toMermaid()` a Mermaid `flowchart TD`. The package prints nothing: the host prints what it chooses ([ADR 0006](./docs/adr/0006-the-package-prints-nothing-and-a-run-is-a-stream-of-events.md)).
+
+## Know why a stage is stale
+
+A stage is up to date when its lock entry matches what it uses now. The package compares in DVC's order, and reports every reason, not only the first ([ADR 0005](./docs/adr/0005-a-stage-is-stale-when-a-content-fingerprint-of-what-it-used-changed.md)):
+
+| Reason           | When                                                                                                                                                           |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `never-run`      | The lock has no entry for the stage.                                                                                                                           |
+| `lock-format`    | The lock was written in another format version.                                                                                                                |
+| `definition`     | The canonical JSON of the definition has another sha256.                                                                                                       |
+| `runtime`        | Node's version, the platform or the architecture changed.                                                                                                      |
+| `module`         | A module of the code closure that is not under `node_modules` is new, modified or deleted.                                                                     |
+| `package`        | A package that the closure reaches, or a package that it depends on in the installed tree, is new, deleted or at another version.                              |
+| `untracked-code` | The closure cannot be known: an `import()` of an expression, a specifier that does not resolve, or a URL that is not a file. The stage is stale at every call. |
+| `input`          | An input file is new, modified or deleted.                                                                                                                     |
+| `output`         | An output file is modified or deleted.                                                                                                                         |
+| `upstream`       | A stage upstream will run. The run checks this stage again after it.                                                                                           |
+
+The input fingerprints are taken before the stage runs, and the output fingerprints after it. An input edited during a run is thus stale at the next call.
+
+## Run the stages
+
+`run` takes the pipeline's file lock, then runs the plan one stage at a time, and gives an object-mode `Readable` of events:
+
+| Event    | Meaning                                                                                          |
+| -------- | ------------------------------------------------------------------------------------------------ |
+| `skip`   | The stage is up to date.                                                                         |
+| `start`  | The stage starts, with its reasons.                                                              |
+| `done`   | The stage ended, wrote each output, and its entry is in the lock.                                |
+| `cutoff` | An upstream stage ran but wrote the same bytes, so this stage stays up to date and does not run. |
+
+- The status of each stage is computed again just before it, so an upstream stage that wrote the same bytes cuts the run off there (early cutoff).
+- After each stage, the lock is written again with `atomicWrite` of `@zukhruf/fs`, as DVC writes `dvc.lock` after each stage.
+- A stage that throws, or that does not write a declared output, ends the stream with `StageFailedError`. The lock keeps the stages before it. The failed stage keeps its old entry, and no stage after it runs.
+- The `signal` stops the run before the next stage, and the running stage gets it.
+- The package never deletes an output, before or after a run ([ADR 0008](./docs/adr/0008-the-package-never-deletes-an-output.md)).
+
+## Commit the lock file
+
+The lock file is the record of what made each output: for each stage, the hash of its definition, its runtime, the hash of each module, the version of each package, and the hash of each input and output file. A result traces back through the lock to the files and the code that made it, and to each earlier stage. This works only when the host commits the lock to git, as DVC users commit `dvc.lock`. A host that does not commit its outputs still has their hashes in the lock of each commit.
+
+```json
+{
+  "version": 1,
+  "stages": {
+    "run:bm25": {
+      "definition": "sha256:…",
+      "runtime": "node v26.14.0 darwin arm64",
+      "modules": { "systems/bm25.ts": "sha256:…" },
+      "packages": { "better-sqlite3": "12.4.1" },
+      "inputs": { "corpus/docs.jsonl": "sha256:…" },
+      "outputs": { "runs/bm25.txt": "sha256:…" }
+    }
+  }
+}
+```
+
+- The keys are sorted, so a run that changed nothing writes the same bytes and git shows no diff.
+- `modules`, `packages`, `inputs` and `outputs` are four snapshots of `@zukhruf/snapshot-differential`. Their keys are plain paths and package names, as in `dvc.lock`, so a git diff of the lock reads plainly; at the boundary each becomes the differential's key, the JSON array of the primary key values ([ADR 0009](./docs/adr/0009-the-lock-compares-its-snapshots-with-zukhruf-snapshot-differential.md)).
+- A stage that the list no longer declares has no entry after the next write, as DVC rewrites `dvc.lock` from the stages it knows.
+- The lock's path is an input of the `Pipeline`, under its root. Its file lock is `<lock>.lock` beside it.
+
+## How the package knows the code of a stage
+
+- **Own code by content.** The package resolves the static imports of each entry module, with the given export conditions, as the process resolves them. A module whose real path has no `node_modules` segment is own code, and its sha256 is in the lock. A workspace package behind a symlink is own code too, because its version does not change when its source does.
+- **Packages by version.** A module under `node_modules` is a package: its name and version come from its `package.json`, and the walk of the source stops there. The package then walks the installed tree from that package, through each `dependencies` entry resolved from its folder, and records every name and version, so a bump of a nested package is seen. Gradle hashes what is installed in the same way.
+- **The runtime.** `process.version`, `process.platform` and `process.arch`, as wireit records the Node version and the platform.
+- **What cannot be known is stale.** An `import()` of an expression, an unresolved specifier or a non-file URL makes the stage stale at every call, with the reason `untracked-code`. Gradle turns off caching for code that it cannot identify, and wireit runs a script that is not fully tracked at every call.
+
+The resolver is chosen at build time by a probe: TypeScript's `resolveModuleName` with NodeNext resolution and the conditions, or `oxc-resolver`. Node cannot resolve another module's imports in-process: `import.meta.resolve(specifier, parent)` ignores `parent` without a flag.
+
+## Errors
+
+| Error                  | When                                                                                                                                                                        |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `InvalidPipelineError` | The constructor got a list that cannot be ordered: a name used twice, two writers of one path, nested outputs, a path outside the root, a cycle. `problems` lists each one. |
+| `UnknownTargetError`   | A target names no stage. `known` lists the stage names. A command line answers it as a usage error.                                                                         |
+| `StageFailedError`     | A stage threw, or did not write a declared output. `stage` names it. `cause` is the stage's own error, or a `MissingOutputError`.                                           |
+| `MissingOutputError`   | The `cause` of a `StageFailedError`: `path` is the declared output that is not there after the run.                                                                         |
+| `LockFileError`        | The lock file is not JSON, or not of this package's shape. A person reads it, or deletes it. `path` names it.                                                               |
+| `PipelineBusyError`    | Another run holds the pipeline's file lock. `lock` names the file.                                                                                                          |
+
+## What the package does not do
+
+- **It restores no output from a cache.** Outputs stay in the working tree, and a stale stage runs. Bazel's content-addressed store, DVC's run cache, Nx and Turborepo restore outputs; this package does not.
+- **It runs no shell commands.** A stage is an in-process function, as a python-action of doit is. A host that needs a command closes a function over it.
+- **It does not watch files.** Each call plans from the disk and the lock.
+- **It does not compare modification times.** A checkout or a copy changes them. It compares sha256 fingerprints of the content.
+- **It never deletes an output** ([ADR 0008](./docs/adr/0008-the-package-never-deletes-an-output.md)).
+- **It runs one stage at a time.** Parallel stages, as Make's `-j`, wait for a need.
+- **It takes no glob as an output.** Two output globs cannot be checked for overlap by their paths. Outputs are files and folders, as in DVC, Gradle, Bazel and MSBuild.
+- **It has no order by name.** No `dependsOn`: a stage that must run after another without a file between them is not a relation of this package ([ADR 0003](./docs/adr/0003-the-order-of-the-stages-comes-from-their-files-only.md)).
+
+## Who uses it
+
+| Consumer                                 | How                                                                                                                                                                           | Record |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| retrieval-eval `packages/retrieval-eval` | Planned. `stagesOf` gives the stages of an evaluation; the commands build one `Pipeline` with the lock `retrieval-eval.lock.json`, print `plan` and `graph`, and run targets. | #7756  |
+
+The stages of retrieval-eval, with no fill stage (retrieval-eval 69d6304: the judge's hole search and the score compute the filled qrels in memory from the answer key, every judgments file and the level):
+
+| Stage                    | Trigger   | Inputs                                                                                                       | Outputs                                 | Definition                                                                   | Code                                              |
+| ------------------------ | --------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------- |
+| `run:<system>`, one each | automatic | none; the collection is in the definition                                                                    | `runs/<collection>/<system>.txt`        | `{ depth, collection: <snapshot id> }`                                       | the stages module, the system's, the collection's |
+| `judge:<evaluation>`     | manual    | the evaluation's run files; it reads its earlier judgments files as its outputs                              | the folder `judgments/<collection>`     | `{ pool, level, model, providerOptions, prompt, collection: <snapshot id> }` | the stages module, the judge's                    |
+| `score:<evaluation>`     | automatic | the run files, `{ glob: 'judgments/<collection>/*.json', exclude: ['judgments/<collection>/*.batch.json'] }` | `scores/<evaluation>/<system>.txt` each | `{ measures, level, collection: <snapshot id> }`                             | the stages module, the evaluation's               |
+
+`score` reads the judgments folder that `judge` writes, so `judge` orders before `score`. A target `score:<evaluation>` does not run the manual `judge`: it reads the judgments as they are.
+
+## The same concepts in other systems
+
+| This package      | Other systems                                                                                                                                                                                        |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stage             | DVC stage; go-task, doit and Gradle task; MSBuild, Make and Bazel target                                                                                                                             |
+| Inputs, outputs   | Gradle and MSBuild `Inputs`/`Outputs`; DVC `deps`/`outs`; go-task `sources`/`generates`; doit `file_dep`/`targets`                                                                                   |
+| Order by files    | DVC builds its graph from deps inside outs and outs inside deps (`dvc/repo/graph.py` lines 127-151, DVC 3.67.1); Make's prerequisites                                                                |
+| Cycle refused     | DVC `check_acyclic` raises `CyclicGraphError` (`dvc/repo/graph.py` line 152); GNU Make drops a circular dependency with a warning                                                                    |
+| Definition        | DVC's `cmd`; doit's `config_changed`; Gradle's task properties                                                                                                                                       |
+| Code identity     | Gradle's classpath of a task's actions; Nx and Turborepo hash a project's files and the lockfile; wireit records Node's version and the platform (`lib/fingerprint.js` lines 110-130, wireit 0.15.0) |
+| Untracked code    | Gradle's `doNotTrackState`; wireit's "not fully tracked" script; DVC's `always_changed`                                                                                                              |
+| Lock              | DVC `dvc.lock`; go-task `.task/` checksums; doit `.doit.db`                                                                                                                                          |
+| Up to date, stale | Gradle and MSBuild "up-to-date"; go-task `method: checksum`; DVC "changed"                                                                                                                           |
+| Manual stage      | Bazel's `tags = ["manual"]`, out of wildcard builds; DVC's frozen stage, whose outputs are read as they are                                                                                          |
+| Early cutoff      | Mokhov, Mitchell and Peyton Jones, "Build Systems à la Carte" (2018); Bazel's action keys from input digests; DVC checks deps again after an upstream ran                                            |
+| Plan              | `dvc status`; `make -n`; `task --dry`                                                                                                                                                                |
+| Run events        | `run()` of `node:test` gives a `TestsStream`                                                                                                                                                         |
+| One run at a time | DVC's repository lock; wireit's lock file                                                                                                                                                            |
+
+## API
+
+```ts
+// @zukhruf/incremental
+
+/** A JSON value. A definition is hashed as canonical JSON (sorted keys, no spaces). */
+type JsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly JsonValue[]
+  | { readonly [key: string]: JsonValue };
+
+/** A file or folder path, relative to the root, with "/" on every OS. The disk says whether it is a file or a folder. */
+type RelativePath = string;
+
+/** The files that fs.glob matches, less its exclude patterns. No match is a valid, empty input. */
+type Glob = {
+  readonly glob: string;
+  readonly exclude?: readonly string[];
+};
+
+type Input = RelativePath | Glob;
+type Output = RelativePath;
+
+/** What a stage's run gets. */
+type StageContext = {
+  readonly signal: AbortSignal;
+  /** The input files that the package fingerprinted for this run, absolute, sorted. */
+  readonly inputs: readonly string[];
+};
+
+type StageFields = {
+  readonly name: string; // unique in the pipeline
+  readonly inputs: readonly Input[];
+  readonly outputs: readonly Output[];
+  readonly definition: JsonValue;
+  readonly code: readonly [URL, ...URL[]];
+  run(context: StageContext): Promise<void>;
+};
+
+/** Runs when it is stale and selected: a target, or upstream of a target. */
+type AutomaticStage = StageFields & { readonly trigger: 'automatic' };
+/** Runs only when it is a target. When it is not, its outputs are read as they are. */
+type ManualStage = StageFields & { readonly trigger: 'manual' };
+
+type Stage = AutomaticStage | ManualStage;
+
+type Change = 'modified' | 'deleted' | 'new';
+
+/** Why a stage is stale. */
+type Reason =
+  | { readonly kind: 'never-run' }
+  | { readonly kind: 'lock-format'; readonly found: number }
+  | { readonly kind: 'definition' }
+  | {
+      readonly kind: 'runtime';
+      readonly before: string;
+      readonly after: string;
+    }
+  | {
+      readonly kind: 'module';
+      readonly path: RelativePath;
+      readonly change: Change;
+    }
+  | {
+      readonly kind: 'package';
+      readonly name: string;
+      readonly change: 'new';
+      readonly version: string;
+    }
+  | {
+      readonly kind: 'package';
+      readonly name: string;
+      readonly change: 'deleted';
+      readonly version: string;
+    }
+  | {
+      readonly kind: 'package';
+      readonly name: string;
+      readonly change: 'modified';
+      readonly before: string;
+      readonly after: string;
+    }
+  | {
+      readonly kind: 'untracked-code';
+      readonly module: string;
+      readonly specifier: string;
+      readonly why: 'dynamic' | 'unresolved' | 'not-a-file';
+    }
+  | {
+      readonly kind: 'input';
+      readonly path: RelativePath;
+      readonly change: Change;
+    }
+  | {
+      readonly kind: 'output';
+      readonly path: RelativePath;
+      readonly change: Change;
+    }
+  | { readonly kind: 'upstream'; readonly stage: string };
+
+type Reasons = readonly [Reason, ...Reason[]];
+
+type Status =
+  | { readonly state: 'up-to-date' }
+  | { readonly state: 'stale'; readonly reasons: Reasons };
+
+/** One stage of a plan, in run order. */
+type PlanStep =
+  | {
+      readonly action: 'skip';
+      readonly stage: string;
+      readonly trigger: Stage['trigger'];
+    }
+  | {
+      readonly action: 'run';
+      readonly stage: string;
+      readonly trigger: Stage['trigger'];
+      readonly reasons: Reasons;
+    }
+  /** A manual stage that is not a target: shown, never run. */
+  | {
+      readonly action: 'hold';
+      readonly stage: string;
+      readonly trigger: 'manual';
+      readonly status: Status;
+    };
+
+class Plan {
+  readonly steps: readonly PlanStep[];
+  toJSON(): { readonly steps: readonly PlanStep[] };
+  toString(): string; // one line for each step: name, action, trigger, reasons
+}
+
+type GraphNode =
+  | {
+      readonly kind: 'stage';
+      readonly name: string;
+      readonly trigger: Stage['trigger'];
+    }
+  | { readonly kind: 'file'; readonly path: RelativePath | Glob };
+
+type GraphEdge = {
+  readonly from: GraphNode;
+  readonly to: GraphNode;
+  readonly role: 'reads' | 'writes';
+};
+
+class StageGraph {
+  readonly nodes: readonly GraphNode[];
+  readonly edges: readonly GraphEdge[];
+  toMermaid(): string; // flowchart TD
+}
+
+type RunEvent =
+  | { readonly type: 'skip'; readonly stage: string }
+  | {
+      readonly type: 'start';
+      readonly stage: string;
+      readonly reasons: Reasons;
+    }
+  | { readonly type: 'done'; readonly stage: string }
+  | { readonly type: 'cutoff'; readonly stage: string };
+
+/** Targets by name. No targets: every automatic stage. */
+type Selection = {
+  readonly targets?: readonly [string, ...string[]];
+};
+
+class Pipeline {
+  /** Checks the list and builds the graph, with no I/O. Throws InvalidPipelineError. */
+  constructor(options: {
+    readonly root: string; // the folder that every path is relative to
+    readonly lock: RelativePath; // the lock file; its file lock is `<lock>.lock`
+    readonly conditions: readonly string[]; // the export conditions the process runs with
+    readonly stages: readonly Stage[];
+  });
+
+  graph(): StageGraph; // no I/O
+  plan(selection?: Selection): Promise<Plan>; // reads, never writes
+  run(selection?: Selection & { readonly signal?: AbortSignal }): Readable; // object mode, RunEvent
+}
+
+class InvalidPipelineError extends Error {
+  readonly problems: readonly string[];
+}
+class UnknownTargetError extends Error {
+  readonly target: string;
+  readonly known: readonly string[];
+}
+class StageFailedError extends Error {
+  readonly stage: string; // cause: the stage's error, or a MissingOutputError
+}
+class MissingOutputError extends Error {
+  readonly path: RelativePath;
+}
+class LockFileError extends Error {
+  readonly path: string;
+}
+class PipelineBusyError extends Error {
+  readonly lock: string;
+}
+```
+
+## What a call does underneath
+
+| Call                  | What happens                                                                                                                                                                                                                                                                                                                                                      |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new Pipeline({...})` | Normalizes each path to POSIX under the root. Builds an edge from each writer to each reader whose input overlaps its output, also from a manual stage. Sorts the stages with Kahn's algorithm, ties in list order. Throws `InvalidPipelineError` with every problem at once. No I/O.                                                                             |
+| `graph()`             | Gives the nodes and edges that the constructor built.                                                                                                                                                                                                                                                                                                             |
+| `plan(selection)`     | Checks the targets. Selects the targets and the automatic stages upstream of them. Reads the lock. For each stage in order, compares the lock entry with the definition, the runtime, the code closure, the inputs and the outputs, and collects every reason. A stage downstream of one that will run gets `upstream`. Writes nothing.                           |
+| `run(selection)`      | `FileLock.tryLock()` of `@zukhruf/fs` on `<lock>.lock`, else `PipelineBusyError`. For each stage of the plan: computes the status again; up to date gives `skip` or `cutoff`; stale fingerprints the inputs, calls `run`, fingerprints the outputs, then writes the lock with `atomicWrite`. A throw or a missing output ends the stream with `StageFailedError`. |
+
+## Why not an npm package
+
+| Candidate                            | Last release | Downloads a week   | Why not                                                                                                                                                                                                                                                    |
+| ------------------------------------ | ------------ | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| wireit 0.15.0                        | 2026-10-24   | 294,937            | Files, output globs and sha256 fingerprints with the platform and Node's version. But a script is a shell command in `package.json`, ordered by declared dependencies, not by files; no manual stage; its state is in `.wireit/`, not in a lock to commit. |
+| jake 13.0.3                          | 2026-10-18   | 44,673,589         | `FileTask.isNeeded` compares modification times (`lib/task/file_task.js` lines 44 and 108); prerequisites are named, not found from files.                                                                                                                 |
+| gulp 5.0.1                           | 2026-06-05   | 1,981,571          | Composes named tasks with `series` and `parallel`; no fingerprints.                                                                                                                                                                                        |
+| turbo 2.11.14, lage 2.17.1, nx       | 2026-12      | 51.7M, 27k, —      | Run package scripts in the order of the package graph, and restore outputs from a cache.                                                                                                                                                                   |
+| toposort, dag-map, @dagrejs/graphlib | 2022 to 2026 | 16.9M, 551k, 10.9M | A graph only: no files, no fingerprints, no lock. The sort is Kahn's algorithm, a few lines.                                                                                                                                                               |
+| file-entry-cache 11.1.5              | 2026-08-04   | 218,809,092        | Remembers whether each file changed, for ESLint; no stages.                                                                                                                                                                                                |
+
+## Documentation
+
+**Decisions**
+
+- [ADR 0001](./docs/adr/0001-one-public-package-runs-the-stages-and-keeps-their-lock-and-it-is-zukhruf-incremental.md): one public package runs the stages and keeps their lock, and it is @zukhruf/incremental.
+- [ADR 0002](./docs/adr/0002-a-pipeline-checks-its-stages-in-its-constructor.md): a pipeline checks its stages in its constructor.
+- [ADR 0003](./docs/adr/0003-the-order-of-the-stages-comes-from-their-files-only.md): the order of the stages comes from their files only.
+- [ADR 0004](./docs/adr/0004-every-cycle-is-refused-and-a-manual-stage-runs-only-as-a-target.md): every cycle is refused, and a manual stage runs only as a target.
+- [ADR 0005](./docs/adr/0005-a-stage-is-stale-when-a-content-fingerprint-of-what-it-used-changed.md): a stage is stale when a content fingerprint of what it used changed.
+- [ADR 0006](./docs/adr/0006-the-package-prints-nothing-and-a-run-is-a-stream-of-events.md): the package prints nothing, and a run is a stream of events.
+- [ADR 0007](./docs/adr/0007-one-run-at-a-time-holds-the-file-lock-of-the-lock.md): one run at a time holds the file lock of the lock.
+- [ADR 0008](./docs/adr/0008-the-package-never-deletes-an-output.md): the package never deletes an output.
+- [ADR 0009](./docs/adr/0009-the-lock-compares-its-snapshots-with-zukhruf-snapshot-differential.md): the lock compares its snapshots with @zukhruf/snapshot-differential.
