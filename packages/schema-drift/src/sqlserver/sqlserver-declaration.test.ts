@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
-import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
+import {
+  SqlServerDataSource,
+  type SqlServerQueryable,
+} from '@zukhruf/sql/sqlserver';
 import { waitFor } from '@zukhruf/testing/async';
 import { SqlServer, type SqlServerDatabase } from '@zukhruf/testing/sqlserver';
 
 import { SchemaDriftError } from '../index.ts';
-import { SqlServerDeclaration, type SqlServerSession } from '../sqlserver.ts';
+import { SqlServerDeclaration } from '../sqlserver.ts';
 
 const database = () => new SqlServer({ environment: process.env }).database();
 
@@ -1090,21 +1093,27 @@ const watching = (
 ) => {
   const signals: (AbortSignal | undefined)[] = [];
   const sent: string[] = [];
-  const watch = (on: SqlServerSession): SqlServerSession => ({
-    query: async (sql, parameters, options) => {
+  const watch =
+    (query: SqlServerQueryable['query']): SqlServerQueryable['query'] =>
+    async (sql, parameters, options) => {
       signals.push(options?.signal);
-      const result = await on.query(sql, parameters, options);
+      const result = await query(sql, parameters, options);
       sent.push(sql);
       afterSent(sql);
       return result;
-    },
-    transaction: (work) =>
-      on.transaction((transaction) => {
+    };
+  // The work of a transaction gets the SqlServerTransaction itself, so its
+  // query is watched in place.
+  const session: SqlServerQueryable = {
+    query: watch(source.query.bind(source)),
+    transaction: (work, options) =>
+      source.transaction((transaction) => {
         sent.push('BEGIN TRANSACTION');
-        return work(watch(transaction));
-      }),
-  });
-  return { session: watch(source), signals, sent };
+        transaction.query = watch(transaction.query.bind(transaction));
+        return work(transaction);
+      }, options),
+  };
+  return { session, signals, sent };
 };
 
 const tables = (source: SqlServerDataSource) =>
@@ -1116,7 +1125,7 @@ void test.each(
       'drift',
       (
         declaration: SqlServerDeclaration,
-        on: SqlServerSession,
+        on: SqlServerQueryable,
         signal: AbortSignal,
       ) => declaration.drift(on, { signal }),
     ],
@@ -1124,7 +1133,7 @@ void test.each(
       'check',
       (
         declaration: SqlServerDeclaration,
-        on: SqlServerSession,
+        on: SqlServerQueryable,
         signal: AbortSignal,
       ) => declaration.check(on, { signal }),
     ],
@@ -1132,7 +1141,7 @@ void test.each(
       'apply',
       (
         declaration: SqlServerDeclaration,
-        on: SqlServerSession,
+        on: SqlServerQueryable,
         signal: AbortSignal,
       ) => declaration.apply(on, { rows: 'replace', signal }),
     ],
@@ -1301,7 +1310,7 @@ test('drift and check need only the query of the session: a session with no tran
     { name: 'test' },
   );
   await table.apply(source, { rows: 'keep' });
-  const reader: Pick<SqlServerSession, 'query'> = {
+  const reader: Pick<SqlServerQueryable, 'query'> = {
     query: source.query.bind(source),
   };
 
@@ -1959,19 +1968,28 @@ test('apply keeps an index that another declaration owns on a declared table', a
 });
 
 // The session counts each query that it sends, in the transaction too.
-function counting(inner: SqlServerSession): {
-  session: SqlServerSession;
+function counting(inner: SqlServerQueryable): {
+  session: SqlServerQueryable;
   queries: () => number;
 } {
   let sent = 0;
-  const wrap = (wrapped: SqlServerSession): SqlServerSession => ({
-    query: (sql, parameters, options) => {
+  const count =
+    (query: SqlServerQueryable['query']): SqlServerQueryable['query'] =>
+    (sql, parameters, options) => {
       sent += 1;
-      return wrapped.query(sql, parameters, options);
-    },
-    transaction: (work) => wrapped.transaction((t) => work(wrap(t))),
-  });
-  return { session: wrap(inner), queries: () => sent };
+      return query(sql, parameters, options);
+    };
+  // The work of a transaction gets the SqlServerTransaction itself, so its
+  // query is counted in place.
+  const session: SqlServerQueryable = {
+    query: count(inner.query.bind(inner)),
+    transaction: (work, options) =>
+      inner.transaction((transaction) => {
+        transaction.query = count(transaction.query.bind(transaction));
+        return work(transaction);
+      }, options),
+  };
+  return { session, queries: () => sent };
 }
 
 // A declaration of a schema with its tables, an index on each, a view, a
@@ -1995,7 +2013,7 @@ function sized(schema: string, count: number, stale = false) {
 // The queries of the call, through the counting session.
 async function sent(
   source: SqlServerDataSource,
-  call: (session: SqlServerSession) => Promise<unknown>,
+  call: (session: SqlServerQueryable) => Promise<unknown>,
 ): Promise<number> {
   const { session: wrapped, queries } = counting(source);
   await call(wrapped);

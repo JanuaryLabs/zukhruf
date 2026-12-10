@@ -1,3 +1,5 @@
+import { quoteIdentifier } from '@zukhruf/sql/sqlserver';
+
 const part = '[A-Za-z_][A-Za-z0-9_]*';
 const sqliteName = new RegExp(`^${part}$`);
 const sqlServerName = new RegExp(`^${part}\\.${part}$`);
@@ -30,5 +32,8 @@ export function sqlServerTableName(table: string): {
     );
   const dot = table.indexOf('.');
   const schema = table.slice(0, dot);
-  return { schema, quoted: `[${schema}].[${table.slice(dot + 1)}]` };
+  return {
+    schema,
+    quoted: `${quoteIdentifier(schema)}.${quoteIdentifier(table.slice(dot + 1))}`,
+  };
 }

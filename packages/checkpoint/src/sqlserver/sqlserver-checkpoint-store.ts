@@ -2,6 +2,7 @@ import { hash } from 'node:crypto';
 
 import { FencingToken } from '@zukhruf/fencing';
 import { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';
+import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
 
 import { batches } from '../batches.ts';
 import type { CheckpointStore } from '../checkpoint-store.ts';
@@ -16,25 +17,8 @@ import type {
 } from '../checkpoint.ts';
 import { CheckpointFencedError, CorruptCheckpointError } from '../errors.ts';
 
-/**
- * The port through which the store sends its SQL; the host writes it over its
- * own driver. Parameters are named (`@p0` for the key `p0`). `transaction`
- * runs the work on one connection in one transaction, and gives the work a
- * session of that transaction.
- */
-export type SqlServerSession = {
-  query(
-    sql: string,
-    parameters: Readonly<Record<string, unknown>>,
-    options?: SignalOption,
-  ): Promise<readonly Record<string, unknown>[]>;
-  transaction(
-    work: (session: SqlServerSession) => Promise<void>,
-  ): Promise<void>;
-};
-
-/** The write of a commit: it runs on the session of the commit's transaction. */
-export type SqlServerWrite = (session: SqlServerSession) => Promise<void>;
+/** The write of a commit: it runs in the commit's transaction. */
+export type SqlServerWrite = (transaction: SqlServerQueryable) => Promise<void>;
 
 const PAGE = 1000;
 
@@ -44,12 +28,12 @@ const PAGE = 1000;
  * SHA-256 of its names, as elt's checkpoint store keyed its copies.
  */
 export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite> {
-  readonly #session: SqlServerSession;
+  readonly #queryable: SqlServerQueryable;
   readonly #checkpoints: string;
   readonly #states: string;
 
-  private constructor(session: SqlServerSession, schema: string) {
-    this.#session = session;
+  private constructor(queryable: SqlServerQueryable, schema: string) {
+    this.#queryable = queryable;
     this.#checkpoints = `${identifier(schema)}.zukhruf_checkpoints`;
     this.#states = `${identifier(schema)}.zukhruf_checkpoint_states`;
   }
@@ -74,24 +58,24 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
    * SchemaDriftError when a table is missing or stale, and runs no DDL.
    */
   static async open(options: {
-    readonly session: SqlServerSession;
+    readonly queryable: SqlServerQueryable;
     readonly schema?: string;
     readonly signal?: AbortSignal;
   }): Promise<SqlServerCheckpointStore> {
-    const { session } = options;
+    const { queryable } = options;
     const schema = options.schema ?? 'dbo';
     await SqlServerCheckpointStore.declaration(schema).check(
-      session,
+      queryable,
       signalOf(options),
     );
-    return new SqlServerCheckpointStore(session, schema);
+    return new SqlServerCheckpointStore(queryable, schema);
   }
 
   async claim(
     key: CheckpointKey,
     options?: SignalOption,
   ): Promise<FencingToken> {
-    const [row] = await this.#session.query(
+    const [row] = await this.#queryable.query(
       `MERGE ${this.#checkpoints} WITH (HOLDLOCK) AS c
        USING (SELECT @id AS id) AS s ON c.id = s.id
        WHEN MATCHED THEN UPDATE SET epoch = c.epoch + 1
@@ -115,7 +99,7 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
     key: CheckpointKey,
     options?: SignalOption,
   ): Promise<StoredCheckpoint | undefined> {
-    const [row] = await this.#session.query(
+    const [row] = await this.#queryable.query(
       `SELECT checkpoint_id, version, position FROM ${this.#checkpoints}
        WHERE id = @id AND checkpoint_id IS NOT NULL`,
       { id: checkpointId(key) },
@@ -135,7 +119,7 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
     keys: readonly string[],
     options?: SignalOption,
   ): Promise<ReadonlyMap<string, StoredValue>> {
-    const rows = await this.#session.query(
+    const rows = await this.#queryable.query(
       `SELECT [key], version, value FROM ${this.#states}
        WHERE id = @id AND state_id = @stateId AND key_id IN (SELECT CONVERT(binary(32), value, 2) FROM OPENJSON(@keys))`,
       { id: checkpointId(key), stateId: digest(state), keys: hashes(keys) },
@@ -159,7 +143,7 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
     after: Buffer,
     options?: SignalOption,
   ): AsyncIterable<readonly [string, StoredValue]> {
-    const rows = await this.#session.query(
+    const rows = await this.#queryable.query(
       `SELECT TOP (${PAGE}) key_id, [key], version, value FROM ${this.#states}
        WHERE id = @id AND state_id = @stateId AND key_id > @after ORDER BY key_id`,
       { id: checkpointId(key), stateId: digest(state), after },
@@ -180,24 +164,24 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
   ): Promise<void> {
     const id = checkpointId(key);
     const signal = signalOf(options);
-    await this.#session.transaction(async (session) => {
-      const [row] = await session.query(
+    await this.#queryable.transaction(async (transaction) => {
+      const [row] = await transaction.query(
         `SELECT epoch FROM ${this.#checkpoints} WITH (UPDLOCK, HOLDLOCK) WHERE id = @id`,
         { id },
         signal,
       );
       if (row === undefined || integer(key, row, 'epoch') !== epoch.value)
         throw new CheckpointFencedError(key, epoch);
-      await options?.write?.(session);
+      await options?.write?.(transaction);
       for (const state of changes.cleared)
-        await session.query(
+        await transaction.query(
           `DELETE FROM ${this.#states} WHERE id = @id AND state_id = @stateId`,
           { id, stateId: digest(state) },
           signal,
         );
       for (const [state, keys] of changes.deleted)
         for (const batch of batches(keys, hex, (keyHash) => keyHash.length))
-          await session.query(
+          await transaction.query(
             `DELETE FROM ${this.#states}
              WHERE id = @id AND state_id = @stateId AND key_id IN (SELECT CONVERT(binary(32), value, 2) FROM OPENJSON(@keys))`,
             { id, stateId: digest(state), keys: JSON.stringify(batch) },
@@ -205,7 +189,7 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
           );
       for (const [state, values] of changes.set)
         for (const batch of batches(values, stateRow, stateRowBytes))
-          await session.query(
+          await transaction.query(
             `MERGE ${this.#states} WITH (HOLDLOCK) AS s
              USING (SELECT CONVERT(binary(32), key_id, 2) AS key_id, [key], version, value
                     FROM OPENJSON(@rows) WITH (key_id char(64), [key] nvarchar(max), version int, value nvarchar(max))) AS r
@@ -216,7 +200,7 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
             { id, stateId: digest(state), rows: JSON.stringify(batch) },
             signal,
           );
-      await session.query(
+      await transaction.query(
         `UPDATE ${this.#checkpoints} SET checkpoint_id = @checkpointId, version = @version, position = @position WHERE id = @id`,
         {
           id,
@@ -233,7 +217,7 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
     consumerGroup: string,
     options?: SignalOption & { readonly stream?: string },
   ): AsyncIterable<CheckpointSummary> {
-    const rows = await this.#session.query(
+    const rows = await this.#queryable.query(
       `SELECT stream, partition, checkpoint_id, epoch FROM ${this.#checkpoints}
        WHERE group_id = @groupId AND (@streamId IS NULL OR stream_id = @streamId) AND checkpoint_id IS NOT NULL`,
       {
@@ -276,8 +260,8 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
               partition: target.partition,
             }),
     };
-    await this.#session.transaction(async (session) => {
-      await session.query(
+    await this.#queryable.transaction(async (transaction) => {
+      await transaction.query(
         `UPDATE ${this.#checkpoints} SET epoch = epoch + 1, checkpoint_id = NULL, version = NULL, position = NULL
          WHERE stream_id = @streamId AND (@id IS NULL OR id = @id);
          DELETE s FROM ${this.#states} AS s JOIN ${this.#checkpoints} AS c ON c.id = s.id

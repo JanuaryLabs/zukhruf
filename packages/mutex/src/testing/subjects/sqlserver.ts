@@ -3,7 +3,7 @@ import { Connection, Request, TYPES } from 'tedious';
 import type { Clock } from '@zukhruf/async';
 import { Proxy, Timeout } from '@zukhruf/chaos';
 import { Server as NetServer, TcpEndpoint } from '@zukhruf/net';
-import type { SqlServerSession as SchemaDriftSession } from '@zukhruf/schema-drift/sqlserver';
+import type { SqlServerQueryable as SchemaDriftSession } from '@zukhruf/sql/sqlserver';
 import type { DatabaseOptions } from '@zukhruf/testing/postgres';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 

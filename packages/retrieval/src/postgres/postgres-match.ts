@@ -1,3 +1,5 @@
+import type { PostgresParameter } from '@zukhruf/sql/postgres';
+
 import type { Metadata, StoredPassage } from '../passage.ts';
 import type { KeywordQuery } from '../query-bundle.ts';
 import type { RetrieveOptions } from '../retrieve-options.ts';
@@ -20,7 +22,7 @@ import {
 export type PostgresHits =
   | {
       readonly sql: string;
-      readonly parameters: readonly unknown[];
+      readonly parameters: readonly PostgresParameter[];
     }
   | 'none';
 
@@ -138,8 +140,8 @@ export class DropMostFrequent<
     query: KeywordQuery,
     signal: AbortSignal | undefined,
   ): Promise<readonly string[]> {
-    const { session, passages, columnName, configuration } = this.#index;
-    const parameters: unknown[] = [];
+    const { queryable, passages, columnName, configuration } = this.#index;
+    const parameters: PostgresParameter[] = [];
     // The configuration is a parameter too, so its text is never SQL.
     const regconfig = `${bind(parameters, configuration)}::regconfig`;
     const terms =
@@ -157,7 +159,7 @@ export class DropMostFrequent<
     // columns the rule of a view reads are in pg_depend.
     // information_schema.view_column_usage lists them only to an owner of the
     // table, and a host often reads as a role that owns none.
-    const rows = await session.query(
+    const rows = await queryable.query(
       `
       WITH RECURSIVE "read" AS (
         SELECT c.oid AS "relation", c.relkind
@@ -196,9 +198,11 @@ export class DropMostFrequent<
       parameters,
       signal === undefined ? {} : { signal },
     );
+    // The cap is int8 text, or NULL when the passages have no statistics.
+    const cap = rows[0]?.['cap'];
     const counts = await this.#counted(
       [...new Set(rows.flatMap((row) => textsOf(row['unlisted'])))],
-      rows[0]?.['cap'] ?? null,
+      typeof cap === 'string' ? cap : null,
       signal,
     );
     return rows
@@ -231,12 +235,12 @@ export class DropMostFrequent<
    */
   async #counted(
     lexemes: readonly string[],
-    cap: unknown,
+    cap: string | null,
     signal: AbortSignal | undefined,
   ): Promise<ReadonlyMap<string, number>> {
     if (lexemes.length === 0) return new Map();
-    const { session, passages, column } = this.#index;
-    const parameters: unknown[] = [];
+    const { queryable, passages, column } = this.#index;
+    const parameters: PostgresParameter[] = [];
     const limit = bind(parameters, cap);
     const holding = lexemes.map(
       (lexeme, i) =>
@@ -247,7 +251,7 @@ export class DropMostFrequent<
         `(SELECT count(*) FROM (SELECT 1 FROM "holding${i}" LIMIT ${limit}::int8) s)::int AS "${i}"`,
     );
     signal?.throwIfAborted();
-    const [row] = await session.query(
+    const [row] = await queryable.query(
       `WITH ${holding.join(', ')} SELECT ${counts.join(', ')}`,
       parameters,
       signal === undefined ? {} : { signal },
@@ -258,7 +262,7 @@ export class DropMostFrequent<
   /** The passages that hold every kept term, scored by the terms they hold, then `ts_rank` against the OR of every term. */
   #scored(kept: readonly string[], terms: readonly string[]): PostgresHits {
     const { passages, column } = this.#index;
-    const parameters: unknown[] = [];
+    const parameters: PostgresParameter[] = [];
     const every = bind(parameters, terms);
     const any = bind(parameters, terms.map((term) => `(${term})`).join(' | '));
     const tsquery = bind(parameters, allOf(kept));
@@ -310,7 +314,7 @@ function tsRankCd(
   query: KeywordQuery,
 ): PostgresHits {
   if (query.kind === 'text' && query.text.trim() === '') return 'none';
-  const parameters: unknown[] = [];
+  const parameters: PostgresParameter[] = [];
   // The configuration is a parameter too, so its text is never SQL.
   const regconfig = `${bind(parameters, configuration)}::regconfig`;
   // Each keyword is one phraseto_tsquery, its lexemes in order (ADR 0018);

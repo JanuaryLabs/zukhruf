@@ -537,6 +537,78 @@ test(
 );
 
 test(
+  'a statement that the server answers with two errors rejects with the class and the number of the first, and its cause keeps both',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+      image,
+    }).database();
+    await using source = dataSource(database);
+    await source.query(
+      'CREATE TABLE dbo.codes (code int); INSERT INTO dbo.codes VALUES (1), (1)',
+      {},
+    );
+
+    // Act: SQL Server sends 1505, the duplicate key, then 1750, "Could not
+    // create constraint or index".
+    const outcome = source.query(
+      'ALTER TABLE dbo.codes ADD CONSTRAINT unique_code UNIQUE (code)',
+      {},
+    );
+
+    // Assert
+    await assert.rejects(outcome, (error) => {
+      assert.ok(error instanceof SqlServerUniqueConstraintViolationError);
+      assert.equal(error.number, 1505);
+      assert.match(error.message, /duplicate key/);
+      const { cause } = error;
+      assert.ok(
+        typeof cause === 'object' &&
+          cause !== null &&
+          'number' in cause &&
+          'precedingErrors' in cause &&
+          Array.isArray(cause.precedingErrors),
+      );
+      assert.deepEqual(
+        [
+          ...cause.precedingErrors.map(
+            (preceding: { readonly number: number }) => preceding.number,
+          ),
+          cause.number,
+        ],
+        [1505, 1750],
+      );
+      return true;
+    });
+  },
+);
+
+test(
+  'a bigint above 2^53 binds as an exact BIGINT and comes back with every digit',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+      image,
+    }).database();
+    await using source = dataSource(database);
+    const id = 2n ** 53n + 1n;
+
+    // Act
+    const rows = await source.query(
+      "SELECT @id AS id, CAST(SQL_VARIANT_PROPERTY(@id, 'BaseType') AS sysname) AS type",
+      { id },
+    );
+
+    // Assert: tedious reads a BIGINT column as its decimal digits.
+    assert.deepEqual(rows, [{ id: '9007199254740993', type: 'bigint' }]);
+  },
+);
+
+test(
   'a duplicate key rolls the whole transaction back and rejects with the error of the statement',
   { skip: emulation },
   async () => {

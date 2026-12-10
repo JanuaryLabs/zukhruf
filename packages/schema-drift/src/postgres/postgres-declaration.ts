@@ -1,5 +1,13 @@
 import { randomBytes } from 'node:crypto';
 
+import {
+  PostgresColumnNotFoundError,
+  type PostgresParameter,
+  type PostgresQueryable,
+  type PostgresRow,
+  PostgresTableDoesNotExistError,
+} from '@zukhruf/sql/postgres';
+
 import type {
   DriftReport,
   DriftedObject,
@@ -19,24 +27,6 @@ import {
 } from './postgres-statement.ts';
 
 export type SignalOption = { readonly signal?: AbortSignal };
-
-/**
- * The port through which the declaration sends its SQL: the host writes it
- * over its own driver. The parameters are positional, `$1` for the first.
- * `transaction(work)` runs the work on one connection in one transaction.
- * The work never goes on after a failed query, so the session may end the
- * transaction on any failed query (#7010).
- * A copy of the PostgresSession of @zukhruf/checkpoint
- * (docs/copied-session-ports.md).
- */
-export type PostgresSession = {
-  query(
-    sql: string,
-    parameters: readonly unknown[],
-    options?: SignalOption,
-  ): Promise<readonly Record<string, unknown>[]>;
-  transaction(work: (session: PostgresSession) => Promise<void>): Promise<void>;
-};
 
 type ObjectDrift = 'missing' | 'stale';
 
@@ -130,8 +120,9 @@ type Removed = {
 // The relkinds of pg_class of each kind that a ledger row names.
 const LEDGER_RELKINDS = `CASE l.kind WHEN 'table' THEN 'rp' WHEN 'index' THEN 'iI' WHEN 'view' THEN 'v' WHEN 'sequence' THEN 'S' END`;
 
-// The declared objects as rows of (kind, name): $2 the kinds, $3 the names.
-const NAMED = `SELECT * FROM ROWS FROM (pg_catalog.unnest($2::text[]), pg_catalog.unnest($3::text[]))`;
+// The declared objects as rows of (kind, name): $2 the kinds, $3 the names,
+// each a JSON array.
+const NAMED = `SELECT * FROM ROWS FROM (pg_catalog.json_array_elements_text($2::json), pg_catalog.json_array_elements_text($3::json))`;
 
 // The object in the catalog of the ledger row l: its schema, its name and,
 // for a trigger, its table; no row when the catalog does not store it.
@@ -164,21 +155,6 @@ LEFT JOIN LATERAL (
 ${CATALOG_OBJECT}
 ) AS x ON true
 ORDER BY l.kind, l.name`;
-
-// The error of a query with the SQLSTATE code.
-function hasCode(error: unknown, code: string): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    error.code === code
-  );
-}
-
-// The error of a query that names a table that does not exist.
-function undefinedTable(error: unknown): boolean {
-  return hasCode(error, '42P01');
-}
 
 /**
  * The tables, indexes, views, sequences, functions, procedures, triggers and
@@ -239,19 +215,19 @@ export class PostgresDeclaration {
 
   /** The drift of the declaration, and each declared object that is missing or stale, in the order of the declaration. */
   async drift(
-    session: Pick<PostgresSession, 'query'>,
+    queryable: Pick<PostgresQueryable, 'query'>,
     options: SignalOption = {},
   ): Promise<DriftReport> {
-    let rows: readonly Record<string, unknown>[];
+    let rows: readonly PostgresRow[];
     try {
-      rows = await this.#read(session, 'owner', options, true);
+      rows = await this.#read(queryable, 'owner', options, true);
     } catch (error) {
       // A ledger that a version before the owner wrote has no owner column,
       // so it shows no leftover; a database with no ledger has none either.
-      if (hasCode(error, '42703'))
-        rows = await this.#read(session, 'checksum', options);
-      else if (undefinedTable(error))
-        rows = await this.#read(session, 'none', options);
+      if (error instanceof PostgresColumnNotFoundError)
+        rows = await this.#read(queryable, 'checksum', options);
+      else if (error instanceof PostgresTableDoesNotExistError)
+        rows = await this.#read(queryable, 'none', options);
       else throw error;
     }
     return this.#report(
@@ -262,16 +238,16 @@ export class PostgresDeclaration {
 
   /** Throws SchemaDriftError when the drift is not 'fits'. A package calls it when it opens (ADR 0007). */
   async check(
-    session: Pick<PostgresSession, 'query'>,
+    queryable: Pick<PostgresQueryable, 'query'>,
     options: SignalOption = {},
   ): Promise<void> {
-    const { drift, objects } = await this.drift(session, options);
+    const { drift, objects } = await this.drift(queryable, options);
     if (drift !== 'fits') throw new SchemaDriftError(objects);
   }
 
   /** The host chooses rows when it applies. It has no default. */
   async apply(
-    session: PostgresSession,
+    queryable: PostgresQueryable,
     options: { readonly rows: Rows } & SignalOption,
   ): Promise<void> {
     const { rows, ...queryOptions } = options;
@@ -279,10 +255,10 @@ export class PostgresDeclaration {
       throw new TypeError(
         `apply needs rows: 'replace' or 'keep'. It has no default. It got ${String(rows)}.`,
       );
-    // The transaction of the session takes no signal: an aborted signal
-    // stops apply before it begins one.
+    // apply gives the transaction no signal: an aborted signal stops apply
+    // before it begins one.
     options.signal?.throwIfAborted();
-    await session.transaction(async (transaction) => {
+    await queryable.transaction(async (transaction) => {
       await transaction.query(
         `SELECT pg_catalog.pg_advisory_xact_lock(${LOCK})`,
         [],
@@ -338,8 +314,8 @@ FROM (SELECT pg_catalog.to_regclass($1) AS oid) AS r`,
         queryOptions,
       );
       const named = [
-        this.#statements.map(({ kind }) => kind),
-        this.#statements.map(({ qualified }) => qualified),
+        JSON.stringify(this.#statements.map(({ kind }) => kind)),
+        JSON.stringify(this.#statements.map(({ qualified }) => qualified)),
       ];
       if (ledger)
         // Each object that the name owns and the declaration no longer names
@@ -379,10 +355,10 @@ FROM (SELECT pg_catalog.to_regclass($1) AS oid) AS r`,
       // The ledger row of a dropped one, which an older version wrote.
       if (ledger && undeclared.length > 0)
         await transaction.query(
-          `DELETE FROM ${this.#ledger} WHERE owner IS NULL AND (kind, name) IN (SELECT * FROM ROWS FROM (pg_catalog.unnest($1::text[]), pg_catalog.unnest($2::text[])))`,
+          `DELETE FROM ${this.#ledger} WHERE owner IS NULL AND (kind, name) IN (SELECT * FROM ROWS FROM (pg_catalog.json_array_elements_text($1::json), pg_catalog.json_array_elements_text($2::json)))`,
           [
-            undeclared.map(({ kind }) => kind),
-            undeclared.map(({ qualified }) => qualified),
+            JSON.stringify(undeclared.map(({ kind }) => kind)),
+            JSON.stringify(undeclared.map(({ qualified }) => qualified)),
           ],
           queryOptions,
         );
@@ -421,11 +397,11 @@ FROM (SELECT pg_catalog.to_regclass($1) AS oid) AS r`,
   // One query: the declared objects, whether the catalog lists each one, and
   // the checksum of its ledger row when the ledger is read.
   async #read(
-    session: Pick<PostgresSession, 'query'>,
+    queryable: Pick<PostgresQueryable, 'query'>,
     ledger: 'none' | 'checksum' | 'owner',
     options: SignalOption,
     leftovers = false,
-  ): Promise<readonly Record<string, unknown>[]> {
+  ): Promise<readonly PostgresRow[]> {
     if (this.#statements.length === 0) return [];
     const values = this.#statements.map((_, index) => {
       const placeholders = DECLARED_COLUMN_TYPES.map(
@@ -468,7 +444,7 @@ FROM (SELECT pg_catalog.to_regclass($1) AS oid) AS r`,
         ? ''
         : `LEFT JOIN ${this.#ledger} AS l ON l.kind = d.kind AND l.name = d.qualified`;
     if (!leftovers)
-      return session.query(
+      return queryable.query(
         `${declared}
 FROM (VALUES ${values.join(', ')}) AS d ${columns}
 ${join}
@@ -478,7 +454,7 @@ ORDER BY d.position`,
       );
     // The leftovers in the same query: each row that the name owns, that no
     // statement names, and whose object the catalog stores (#7155).
-    return session.query(
+    return queryable.query(
       `WITH d ${columns} AS (VALUES ${values.join(', ')})
 ${declared}, NULL AS leftover_kind, NULL AS leftover_name
 FROM d
@@ -504,7 +480,7 @@ ORDER BY 1, 6, 7`,
   // its parent goes with the parent's. One that another declaration owns in
   // the ledger stays. One query reads both.
   async #undeclared(
-    session: Pick<PostgresSession, 'query'>,
+    queryable: Pick<PostgresQueryable, 'query'>,
     ledger: boolean,
     options: SignalOption,
   ): Promise<{ sql: string; kind: string; qualified: string }[]> {
@@ -513,18 +489,18 @@ ORDER BY 1, 6, 7`,
         statement.kind === 'table' || statement.kind === 'view',
     );
     if (relations.length === 0) return [];
-    const declared = `WITH d (schema, name, relkinds) AS (SELECT * FROM ROWS FROM (pg_catalog.unnest($1::text[]), pg_catalog.unnest($2::text[]), pg_catalog.unnest($3::text[])))`;
+    const declared = `WITH d (schema, name, relkinds) AS (SELECT * FROM ROWS FROM (pg_catalog.json_array_elements_text($1::json), pg_catalog.json_array_elements_text($2::json), pg_catalog.json_array_elements_text($3::json)))`;
     const parameters = [
-      relations.map(({ object }) => object.schema),
-      relations.map(({ object }) => object.name),
-      relations.map(({ kind }) => RELKINDS[kind]),
+      JSON.stringify(relations.map(({ object }) => object.schema)),
+      JSON.stringify(relations.map(({ object }) => object.name)),
+      JSON.stringify(relations.map(({ kind }) => RELKINDS[kind])),
       ...(ledger ? [this.#name] : []),
     ];
     const others = (kind: string, name: string) =>
       ledger
         ? `\n  AND NOT EXISTS (SELECT FROM ${this.#ledger} AS o WHERE o.owner <> $4 AND o.kind = '${kind}' AND o.name = ${name})`
         : '';
-    const found = await session.query(
+    const found = await queryable.query(
       `${declared}
 SELECT 'index' AS kind, n.nspname AS schema, c.relname AS name, NULL::name AS trigger
 FROM d
@@ -646,7 +622,7 @@ type Capture = {
 // the missing objects, in the order of the declaration (ADR 0012), and gives
 // each declared object that it made.
 class Application {
-  readonly #session: PostgresSession;
+  readonly #queryable: Pick<PostgresQueryable, 'query'>;
   readonly #statements: readonly DeclaredStatement[];
   readonly #drifts: Map<DeclaredStatement, ObjectDrift>;
   readonly #rows: Rows;
@@ -663,13 +639,13 @@ class Application {
   #late: string[] = [];
 
   constructor(
-    session: PostgresSession,
+    queryable: Pick<PostgresQueryable, 'query'>,
     statements: readonly DeclaredStatement[],
     drifts: Map<DeclaredStatement, ObjectDrift>,
     rows: Rows,
     queryOptions: SignalOption,
   ) {
-    this.#session = session;
+    this.#queryable = queryable;
     this.#statements = statements;
     this.#drifts = drifts;
     this.#rows = rows;
@@ -1132,8 +1108,8 @@ ORDER BY n.nspname, c.relname, t.tgname`,
     if (last !== undefined)
       await this.#query(`SELECT pg_catalog.setval($1, $2, $3)`, [
         name,
-        last.last_value,
-        last.is_called,
+        String(last.last_value),
+        last.is_called === true,
       ]);
   }
 
@@ -1293,9 +1269,9 @@ ORDER BY max(dependents.depth), n.nspname, c.relname`,
 
   #query(
     sql: string,
-    parameters: readonly unknown[] = [],
-  ): Promise<readonly Record<string, unknown>[]> {
-    return this.#session.query(sql, parameters, this.#queryOptions);
+    parameters: readonly PostgresParameter[] = [],
+  ): Promise<readonly PostgresRow[]> {
+    return this.#queryable.query(sql, parameters, this.#queryOptions);
   }
 }
 

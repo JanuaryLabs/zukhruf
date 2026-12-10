@@ -1,4 +1,9 @@
 import {
+  type SqlServerParameter,
+  quoteIdentifier,
+} from '@zukhruf/sql/sqlserver';
+
+import {
   type FieldOf,
   type Fragment,
   type GroupingSql,
@@ -11,13 +16,14 @@ import {
 import type { Metadata, StoredPassage } from '../passage.ts';
 import { binary } from './binary.ts';
 import { bind as bindTo } from './bind.ts';
-import { identifier } from './identifier.ts';
 
 const storedFields = new Set(['source', 'seq', 'start', 'end']);
 
 /** The column of the passages that holds a passage field or `metadata.<key>`. */
 const columnOf = (field: string): string =>
-  identifier(storedFields.has(field) ? field : field.slice('metadata.'.length));
+  quoteIdentifier(
+    storedFields.has(field) ? field : field.slice('metadata.'.length),
+  );
 
 /**
  * The grouping SQL of SQL Server, over the passages `passages` (one qualified
@@ -38,7 +44,7 @@ export function sqlServerGroupingSql<M extends Metadata, S extends ScoreScale>(
 ): GroupingSql<StoredPassage<M>, S> {
   const { sql, bind, alias } = statementFragments();
   const column = (row: Fragment, name: string): Fragment =>
-    sql`${row}.${fragment([identifier(name)])}`;
+    sql`${row}.${fragment([quoteIdentifier(name)])}`;
   const relation = fragment([passages]);
   const field = (row: Fragment, name: string): Fragment =>
     sql`(SELECT p.${fragment([columnOf(name)])} FROM ${relation} p WHERE p.[id] = ${column(row, 'id')})`;
@@ -102,7 +108,7 @@ export const native = (text: string): Fragment => fragment([text]);
  */
 export function render(
   value: Fragment,
-  parameters: Record<string, unknown>,
+  parameters: Record<string, SqlServerParameter>,
 ): string {
   const relations: string[] = [];
   const text = renderInto(value, parameters, relations);
@@ -113,7 +119,7 @@ export function render(
 
 function renderInto(
   value: Fragment,
-  parameters: Record<string, unknown>,
+  parameters: Record<string, SqlServerParameter>,
   relations: string[],
 ): string {
   let text = '';

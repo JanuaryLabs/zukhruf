@@ -4,6 +4,8 @@ Superseded in part on 2026-12-10 by [ADR 0013](./0013-the-sql-server-client-is-b
 
 Status: Accepted 2026-12-10 (backlog #6882, #6531).
 
+Amended on 2026-12-10, when retrieval moved onto the port (plan step 3): `SqlServerParameter` takes a `bigint` too, `string | number | bigint | boolean | Date | Buffer | null`. mssql 12.8.4 binds one by its value (`getTypeByValue`, `mssql/lib/shared.js:72-77`): `BIGINT` outside the int range, `INT` inside it, and tedious sends its exact digits. A `number` above 2^53 has lost its last digits before it is bound, so a store that keeps an exact 64-bit value, as retrieval's filter of a `bigint` (retrieval ADR 0009), passes a `bigint`; retrieval's `CAST(@pN AS BIGINT)` of the digits as text goes. The test `a bigint above 2^53 binds as an exact BIGINT and comes back with every digit` sends 2^53 + 1.
+
 Decision-makers: Ezz, on 2026-12-10. He ruled on four forks: one port `SqlServerQueryable`, a class per error kind, `XACT_ABORT ON` in every session, and the name `SqlServerDataSource`. The other decisions follow the survey of the leaders (`~/.claude/scratch/research/sqlserver-2026-12-10/`), and were shown to him in chat before he ruled.
 
 Today's ports type a parameter as `unknown`: `parameters: Readonly<Record<string, unknown>>` (`packages/checkpoint/src/sqlserver/sqlserver-checkpoint-store.ts:28`, #6531). A store can pass an object or an array, and each host adapter decides what the driver gets. tedious needs a type for each parameter (`addParameter(name, TYPES.X, value)`).

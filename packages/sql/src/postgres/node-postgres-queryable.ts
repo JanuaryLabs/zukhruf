@@ -11,7 +11,7 @@ import {
 import {
   PostgresConnectionClosedError,
   PostgresError,
-  serverFailure,
+  mapDriverError,
 } from './postgres-error.ts';
 import type {
   PostgresIsolationLevel,
@@ -160,7 +160,7 @@ async function connect(pool: pg.Pool): Promise<Borrowed> {
       throw error;
     }
   } catch (error) {
-    throw failure(error);
+    throw mapDriverError(error);
   }
 }
 
@@ -263,7 +263,7 @@ class Borrowed {
     try {
       return (await untilAborted(running, signal)).rows;
     } catch (error) {
-      throw failure(error);
+      throw mapDriverError(error);
     }
   }
 
@@ -293,24 +293,4 @@ function expected(error: unknown): boolean {
     error instanceof PostgresError ||
     error instanceof PostgresConnectionClosedError
   );
-}
-
-/**
- * pg gives an error that the server sent as pg-protocol's DatabaseError, with
- * the server's severity and the SQLSTATE in `code`
- * (pg-protocol/dist/parser.js:306-308), and a reset socket as Node's error
- * with the code ECONNRESET, which Prisma's pg adapter maps to ConnectionClosed
- * (@prisma/adapter-pg 7.10.1, dist/index.mjs:554-557).
- */
-function failure(error: unknown): unknown {
-  if (!Error.isError(error) || !('code' in error)) return error;
-  if (
-    'severity' in error &&
-    typeof error.severity === 'string' &&
-    typeof error.code === 'string'
-  )
-    return serverFailure(error.code, error.message, error);
-  if (error.code === 'ECONNRESET')
-    return new PostgresConnectionClosedError(error.message, error);
-  return error;
 }

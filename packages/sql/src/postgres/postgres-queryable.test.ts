@@ -33,6 +33,7 @@ import {
   PostgresTransactionWriteConflictError,
   PostgresUniqueConstraintViolationError,
   PostgresValueOutOfRangeError,
+  mapDriverError,
 } from './index.ts';
 
 interface Connection {
@@ -109,6 +110,34 @@ void suite.each(adapters, (adapter) =>
             t: 'forty-one',
             b: true,
             bytes: Buffer.from([1, 2]),
+          },
+        ],
+      );
+    });
+
+    test('an array goes as a Postgres array: a float8[] keeps NaN, and a text[] keeps a comma, a quote and a null', async () => {
+      // Arrange
+      await using database = await new Postgres({
+        environment: process.env,
+      }).database();
+      await using opened = adapter.open(database, database, 2);
+
+      // Act
+      const rows = await opened.queryable.query(
+        'SELECT $1::float8[] AS scores, $2::text[] AS terms',
+        [
+          [0.5, Number.NaN, -1e-300],
+          ['a,b', 'say "hi" \\ there', null],
+        ],
+      );
+
+      // Assert
+      assert.deepEqual(
+        rows.map((row) => ({ ...row })),
+        [
+          {
+            scores: [0.5, Number.NaN, -1e-300],
+            terms: ['a,b', 'say "hi" \\ there', null],
           },
         ],
       );
@@ -481,5 +510,60 @@ void suite.each(adapters, (adapter) =>
       // Assert
       await assert.rejects(outcome, PostgresAuthenticationFailedError);
     });
+  }),
+);
+
+/** Each driver as a host's own adapter calls it, with no adapter of the package between. */
+const drivers = [
+  {
+    name: 'postgres.js',
+    query: async (database: PostgresDatabase, sql: string) => {
+      await using client = postgres({
+        host: database.host,
+        port: database.port,
+        user: database.user,
+        password: database.password,
+        database: database.database,
+        max: 1,
+      });
+      return await client.unsafe(sql);
+    },
+  },
+  {
+    name: 'pg',
+    query: async (database: PostgresDatabase, sql: string) => {
+      await using owned = postgresPool({
+        host: database.host,
+        port: database.port,
+        user: database.user,
+        password: database.password,
+        database: database.database,
+        max: 1,
+      });
+      return (await owned.pool.query(sql)).rows;
+    },
+  },
+];
+
+void test.each(drivers, (driver) =>
+  test(`mapDriverError gives the class of the SQLSTATE of an error that ${driver.name} threw, with that error as its cause`, async () => {
+    // Arrange
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    const thrown = await driver
+      .query(database, 'SELECT * FROM missing_table')
+      .then(
+        () => assert.fail('the query of a missing table resolved'),
+        (error: unknown) => error,
+      );
+
+    // Act
+    const mapped = mapDriverError(thrown);
+
+    // Assert
+    assert.ok(mapped instanceof PostgresTableDoesNotExistError);
+    assert.equal(mapped.sqlState, '42P01');
+    assert.equal(mapped.cause, thrown);
   }),
 );

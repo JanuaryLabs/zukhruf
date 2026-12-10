@@ -3,10 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { type Clock, delay, timeout, untilAborted } from '@zukhruf/async';
 import { FencingToken } from '@zukhruf/fencing';
 import { LeaseController } from '@zukhruf/lease';
-import {
-  type SqlServerSession as SchemaDriftSession,
-  SqlServerDeclaration,
-} from '@zukhruf/schema-drift/sqlserver';
+import { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';
+import type { SqlServerQueryable as SchemaDriftSession } from '@zukhruf/sql/sqlserver';
 
 import type { LockHandle } from '../../mutex/lease.ts';
 import type { AcquireOptions, LockStore } from '../../mutex/lock-store.ts';

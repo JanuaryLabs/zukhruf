@@ -4,6 +4,10 @@ import { addAbortListener } from 'node:events';
 import type pg from 'pg';
 
 import { test } from '@zukhruf/parameterized-test';
+import {
+  NodePostgresQueryable,
+  type PostgresQueryable,
+} from '@zukhruf/sql/postgres';
 import { waitFor } from '@zukhruf/testing/async';
 import { Postgres } from '@zukhruf/testing/postgres';
 
@@ -15,7 +19,6 @@ import {
   PostgresKeywordIndex,
   type PostgresMatch,
   PostgresPassageStore,
-  type PostgresSession,
 } from '../postgres.ts';
 import { ids } from '../testing/ids.ts';
 import { RecordingMetadata } from '../testing/recording-metadata.ts';
@@ -57,11 +60,8 @@ async function contract(
   }
 }
 
-// The session a host writes over node-postgres, as the README shows.
-const session = (pool: pg.Pool): PostgresSession => ({
-  query: async (sql, parameters) =>
-    (await pool.query(sql, [...parameters])).rows,
-});
+// The port over the pg pool of the host.
+const queryableOver = (pool: pg.Pool) => new NodePostgresQueryable(pool);
 
 test("under matching { strategy: 'all' } the passages come best first with ts_rank_cd as the score, so a better match has a higher score, and a tie goes to the smaller id in byte order", async () => {
   // Arrange: `K` sorts before `k` in byte order, and after it in the en_US
@@ -79,7 +79,7 @@ test("under matching { strategy: 'all' } the passages come best first with ts_ra
     matching: new AllWords(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -129,7 +129,7 @@ test('the words of the query join with AND under AllWords, and under DropMostFre
   ]);
   const index = new PostgresKeywordIndex({
     store: new PostgresPassageStore({
-      session: session(pool),
+      queryable: queryableOver(pool),
       passages: 'docs_passages',
       metadata: (columns) => columns,
     }),
@@ -166,7 +166,7 @@ test('keywords are matched in place of the words of query, and the words of quer
     matching: new DropMostFrequent(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -210,7 +210,7 @@ test('each keyword is one phrase, so its lexemes match side by side and in order
     matching: new AllWords(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -268,7 +268,7 @@ test('a keyword with tsquery syntax in it is one phrase of plain text: its opera
     matching: new DropMostFrequent(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -311,7 +311,7 @@ test('the query and the index use the english configuration: a word finds its ot
     matching: new DropMostFrequent(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -350,7 +350,7 @@ test('the configuration of the index value reaches the query: with simple, a sto
     'simple',
   );
   const store = new PostgresPassageStore({
-    session: session(pool),
+    queryable: queryableOver(pool),
     passages: 'docs_passages',
     metadata: (columns) => columns,
   });
@@ -404,7 +404,7 @@ test('a configuration is a value, never SQL: a configuration that would change t
     matching: new DropMostFrequent(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -420,7 +420,7 @@ test('a configuration is a value, never SQL: a configuration that would change t
   // Assert: Postgres reads the parameter as a regconfig name and refuses
   // its syntax, 42602 invalid_name, so no SQL of the value runs.
   await assert.rejects(result, {
-    code: '42602',
+    sqlState: '42602',
     message: 'invalid name syntax',
   });
 });
@@ -440,7 +440,7 @@ test('each word of the query is plain text, so tsquery syntax in it matches as t
     matching: new AllWords(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -489,7 +489,7 @@ test('a query of no words gives no passages', async () => {
     matching: new DropMostFrequent(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -521,7 +521,7 @@ test('a keyword search gives 10 passages when the call gives no topK, topK when 
     matching: new DropMostFrequent(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -563,7 +563,7 @@ test('an aborted keyword search rejects with the reason of its signal', async ()
     matching: new DropMostFrequent(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -595,7 +595,7 @@ test('the search reads the index column that the retriever names, by a name that
     matching: new DropMostFrequent(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs "passages"',
           metadata: (columns) => columns,
         }),
@@ -643,7 +643,7 @@ test('passages that are a view over the table that holds the index are searched 
     matching: new DropMostFrequent(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -698,7 +698,7 @@ test('a store with a schema searches the keyword index of the passages of that s
   const fromSchema = (
     await retriever(
       new PostgresPassageStore({
-        session: session(pool),
+        queryable: queryableOver(pool),
         schema: 'rag',
         passages: 'docs_passages',
         metadata: (columns) => columns,
@@ -708,7 +708,7 @@ test('a store with a schema searches the keyword index of the passages of that s
   const fromSearchPath = (
     await retriever(
       new PostgresPassageStore({
-        session: session(pool),
+        queryable: queryableOver(pool),
         passages: 'docs_passages',
         metadata: (columns) => columns,
       }),
@@ -740,12 +740,12 @@ test('two stores on two databases, alive at once, each search the keyword index 
   await contract(first.pool(), [{ id: 'first-a', text: 'rotate the key' }]);
   await contract(second.pool(), [{ id: 'second-a', text: 'rotate the key' }]);
   const firstStore = new PostgresPassageStore({
-    session: session(first.pool()),
+    queryable: queryableOver(first.pool()),
     passages: 'docs_passages',
     metadata: (columns) => columns,
   });
   const secondStore = new PostgresPassageStore({
-    session: session(second.pool()),
+    queryable: queryableOver(second.pool()),
     passages: 'docs_passages',
     metadata: (columns) => columns,
   });
@@ -789,7 +789,7 @@ test('the metadata of each passage is what the metadata of its store reads from 
     matching: new DropMostFrequent(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: metadata.read,
         }),
@@ -828,7 +828,7 @@ test("the keyword search passes the call's signal to the session, which cancels 
   await contract(pool, [{ id: 'a', text: 'rotate the key' }]);
   const cancels: Promise<unknown>[] = [];
   const codes: unknown[] = [];
-  const cancelling: PostgresSession = {
+  const cancelling: Pick<PostgresQueryable, 'query'> = {
     query: async (sql, parameters, { signal } = {}) => {
       const client = await pool.connect();
       let cancelled: Promise<unknown> | undefined;
@@ -867,7 +867,7 @@ test("the keyword search passes the call's signal to the session, which cancels 
     matching: new DropMostFrequent(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: cancelling,
+          queryable: cancelling,
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -925,7 +925,7 @@ const keywordsOf = (
     matching: match(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -1122,7 +1122,7 @@ void test.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY], (value) =>
   test(`a dropTokensThreshold of ${value}, which is not a positive finite number, is refused with a RangeError when DropMostFrequent is made`, () => {
     // Arrange
     const store = new PostgresPassageStore({
-      session: { query: () => Promise.reject(new Error('no query runs')) },
+      queryable: { query: () => Promise.reject(new Error('no query runs')) },
       passages: 'docs_passages',
       metadata: (columns) => columns,
     });
@@ -1185,7 +1185,7 @@ test('under DropMostFrequent, on a column whose statistics track 1,000 lexemes, 
       ...(Array.isArray(children) ? children.flatMap(reads) : []),
     ];
   };
-  const explaining: PostgresSession = {
+  const explaining: Pick<PostgresQueryable, 'query'> = {
     query: async (sql, parameters) => {
       const { rows } = await pool.query(`EXPLAIN (FORMAT JSON) ${sql}`, [
         ...parameters,
@@ -1198,7 +1198,7 @@ test('under DropMostFrequent, on a column whose statistics track 1,000 lexemes, 
     matching: new DropMostFrequent(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: explaining,
+          queryable: explaining,
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -1260,7 +1260,7 @@ test('under DropMostFrequent, passages that are a view read the statistics of th
     matching: new DropMostFrequent(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: {
+          queryable: {
             query: async (sql, parameters) => {
               statements.push(sql);
               return (await pool.query(sql, [...parameters])).rows;
@@ -1379,7 +1379,7 @@ void test.each([-1, 2.5, Number.NaN, Number.POSITIVE_INFINITY], (topK) =>
       matching: new DropMostFrequent(
         new PostgresKeywordIndex({
           store: new PostgresPassageStore({
-            session: {
+            queryable: {
               query: async (sql) => {
                 statements.push(sql);
                 return [];
@@ -1415,7 +1415,7 @@ test("a topK of 0 in the call gives no passages, as Elasticsearch's size 0", asy
     matching: new DropMostFrequent(
       new PostgresKeywordIndex({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -1445,7 +1445,7 @@ const engineRanks = async (pool: pg.Pool): Promise<Map<string, number>> => {
 const indexOver = (pool: pg.Pool) =>
   new PostgresKeywordIndex({
     store: new PostgresPassageStore({
-      session: session(pool),
+      queryable: queryableOver(pool),
       passages: 'docs_passages',
       metadata: (columns) => columns,
     }),
@@ -1691,7 +1691,7 @@ void test.each(
         matching: new AllWords(
           new PostgresKeywordIndex({
             store: new PostgresPassageStore({
-              session: session(pool),
+              queryable: queryableOver(pool),
               passages: 'docs_passages',
               metadata: (columns) => ({ tags: strings(columns['tags']) }),
             }),

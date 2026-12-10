@@ -20,7 +20,7 @@ const run = async (source: string): Promise<unknown> => {
   return JSON.parse(consumer.stdout);
 };
 
-test('a consumer imports each subpath by its package name, and the package depends at run time only on ai, pgvector, @zukhruf/async, @zukhruf/statistics and @zukhruf/vectors', async () => {
+test('a consumer imports each subpath by its package name, and the package depends at run time only on ai, pgvector, @zukhruf/async, @zukhruf/sql, @zukhruf/statistics and @zukhruf/vectors', async () => {
   // Act
   const result = await run(`
     const core = await import('@zukhruf/retrieval');
@@ -119,6 +119,7 @@ test('a consumer imports each subpath by its package name, and the package depen
     sqlserverConditions: ['@zukhruf/source', 'types', 'import', 'default'],
     dependencies: [
       '@zukhruf/async',
+      '@zukhruf/sql',
       '@zukhruf/statistics',
       '@zukhruf/vectors',
       'ai',
@@ -158,6 +159,7 @@ test('the built package imports only node built-ins, its dependencies and its ow
       .toSorted(),
     [
       '@zukhruf/async',
+      '@zukhruf/sql/sqlserver',
       '@zukhruf/statistics',
       '@zukhruf/vectors',
       '@zukhruf/vectors/sqlite',

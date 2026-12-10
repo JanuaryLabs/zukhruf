@@ -5,6 +5,10 @@ import type pg from 'pg';
 import { toSql } from 'pgvector';
 
 import { test } from '@zukhruf/parameterized-test';
+import {
+  NodePostgresQueryable,
+  type PostgresQueryable,
+} from '@zukhruf/sql/postgres';
 import { Postgres } from '@zukhruf/testing/postgres';
 import { DimensionMismatchError } from '@zukhruf/vectors';
 
@@ -23,7 +27,6 @@ import {
   PgvectorExactSearch,
   PostgresPassageStore,
   PostgresPassageVectors,
-  type PostgresSession,
 } from '../postgres.ts';
 import {
   v00,
@@ -91,11 +94,8 @@ async function contract(pool: pg.Pool, rows: readonly Row[]): Promise<void> {
   }
 }
 
-// The session a host writes over node-postgres, as the README shows.
-const session = (pool: pg.Pool): PostgresSession => ({
-  query: async (sql, parameters) =>
-    (await pool.query(sql, [...parameters])).rows,
-});
+// The port over the pg pool of the host.
+const queryableOver = (pool: pg.Pool) => new NodePostgresQueryable(pool);
 
 test('the passages come best first, each with 1 - <=> as its score, and a tie goes to the smaller id in byte order', async () => {
   // Arrange
@@ -115,7 +115,7 @@ test('the passages come best first, each with 1 - <=> as its score, and a tie go
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -172,7 +172,7 @@ test('a call gives 10 passages when it gives no topK, and topK passages when it 
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -212,7 +212,7 @@ test('a query model of another provider or model id fails with ModelMismatchErro
       search: new PgvectorExactSearch(
         new PostgresPassageVectors({
           store: new PostgresPassageStore({
-            session: session(pool),
+            queryable: queryableOver(pool),
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -270,7 +270,7 @@ test('with two stored identities, ModelMismatchError names the first in the byte
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -308,10 +308,10 @@ test('a query vector of other dimensions fails with DimensionMismatchError after
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: {
+          queryable: {
             query: (sql, parameters) => {
               sent.push(sql);
-              return session(pool).query(sql, parameters);
+              return queryableOver(pool).query(sql, parameters);
             },
           },
           passages: 'docs_passages',
@@ -357,7 +357,7 @@ test('a query compares only with the vectors of its own model identity when the 
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -386,7 +386,7 @@ test('a stored model that is not a model identity, and a string model id without
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -402,7 +402,7 @@ test('a stored model that is not a model identity, and a string model id without
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -439,7 +439,7 @@ test('an empty vector table gives no passages and makes no model call', async ()
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -471,7 +471,7 @@ test('retrieveMany of no queries gives no lists', async () => {
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -503,7 +503,7 @@ test('includeVectors gives the stored vector of each passage, and no call gives 
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -552,10 +552,10 @@ test('retrieveMany embeds the queries in one model call, searches them in one SQ
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: {
+          queryable: {
             query: (sql, parameters) => {
               sent.push(sql);
-              return session(pool).query(sql, parameters);
+              return queryableOver(pool).query(sql, parameters);
             },
           },
           passages: 'docs_passages',
@@ -607,7 +607,7 @@ test('the texts of customEmbeddings are embedded in place of query, and two text
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -675,7 +675,7 @@ test('with an HNSW index, a search for an identity of few of the rows gives topK
       search: new HnswSearch(
         new PostgresPassageVectors({
           store: new PostgresPassageStore({
-            session: {
+            queryable: {
               query: async (sql, parameters) =>
                 (await client.query(sql, [...parameters])).rows,
             },
@@ -739,7 +739,7 @@ test("with an HNSW index, PgvectorExactSearch gives the exact topK, the passages
     await client.query('SET hnsw.max_scan_tuples = 1');
     const vectors = new PostgresPassageVectors({
       store: new PostgresPassageStore({
-        session: {
+        queryable: {
           query: async (sql, parameters) =>
             (await client.query(sql, [...parameters])).rows,
         },
@@ -802,7 +802,7 @@ test('an aborted call rejects with the reason of its signal, before the model ca
       search: new PgvectorExactSearch(
         new PostgresPassageVectors({
           store: new PostgresPassageStore({
-            session: session(pool),
+            queryable: queryableOver(pool),
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -874,7 +874,7 @@ test('each filter operator selects the passages it names, on passage fields and 
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -975,7 +975,7 @@ test('AND, OR and NOT nest, NOT negates all its conditions, and a boolean value 
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -1055,7 +1055,7 @@ test('SQL in a filter field stays one column name, and SQL in a filter value sta
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -1110,7 +1110,7 @@ test('a filter field that is not a passage field or a metadata column, a value S
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -1174,7 +1174,7 @@ test('a metadata column keeps its name and value even when it has the name of a 
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs "passages"',
           metadata: (columns) => columns,
         }),
@@ -1229,7 +1229,7 @@ test('a store with a schema searches the passages and the passage vectors of tha
   const fromSchema = (
     await retriever(
       new PostgresPassageStore({
-        session: session(pool),
+        queryable: queryableOver(pool),
         schema: 'rag',
         passages: 'docs_passages',
         metadata: (columns) => columns,
@@ -1239,7 +1239,7 @@ test('a store with a schema searches the passages and the passage vectors of tha
   const fromSearchPath = (
     await retriever(
       new PostgresPassageStore({
-        session: session(pool),
+        queryable: queryableOver(pool),
         passages: 'docs_passages',
         metadata: (columns) => columns,
       }),
@@ -1271,12 +1271,12 @@ test('two stores on two databases, alive at once, each search the passages of th
   await contract(first.pool(), [{ id: 'first-a', vector: [1, 0, 0, 0] }]);
   await contract(second.pool(), [{ id: 'second-a', vector: [1, 0, 0, 0] }]);
   const firstStore = new PostgresPassageStore({
-    session: session(first.pool()),
+    queryable: queryableOver(first.pool()),
     passages: 'docs_passages',
     metadata: (columns) => columns,
   });
   const secondStore = new PostgresPassageStore({
-    session: session(second.pool()),
+    queryable: queryableOver(second.pool()),
     passages: 'docs_passages',
     metadata: (columns) => columns,
   });
@@ -1341,7 +1341,7 @@ test('the metadata of each passage is what the metadata of its store reads from 
   ]);
   const metadata = new RecordingMetadata(release);
   const store = new PostgresPassageStore({
-    session: session(pool),
+    queryable: queryableOver(pool),
     passages: 'docs_passages',
     metadata: metadata.read,
   });
@@ -1408,7 +1408,7 @@ test('an error that the metadata of a store throws for a row is the error of eac
     { id: 'b', vector: [0, 1, 0, 0], year: 2025 },
   ]);
   const store = new PostgresPassageStore({
-    session: session(pool),
+    queryable: queryableOver(pool),
     passages: 'docs_passages',
     metadata: (columns) => {
       if (columns.draft === null) throw refused;
@@ -1454,7 +1454,7 @@ test("retrieve and retrieveMany pass the call's signal to the session, for the s
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: {
+          queryable: {
             query: async (sql, parameters, options) => {
               signals.push(options?.signal);
               return (await pool.query(sql, [...parameters])).rows;
@@ -1512,7 +1512,7 @@ void test.each(
         search: new PgvectorExactSearch(
           new PostgresPassageVectors({
             store: new PostgresPassageStore({
-              session: session(pool),
+              queryable: queryableOver(pool),
               passages: 'docs_passages',
               metadata: (columns) => columns,
             }),
@@ -1549,7 +1549,7 @@ test('without a scoreThreshold, a passage whose stored vector is zero reaches th
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -1587,7 +1587,7 @@ void test.each(
         search: new PgvectorExactSearch(
           new PostgresPassageVectors({
             store: new PostgresPassageStore({
-              session: {
+              queryable: {
                 query: async (sql) => {
                   statements.push(sql);
                   return [];
@@ -1644,7 +1644,7 @@ void test.each(
         search: new PgvectorExactSearch(
           new PostgresPassageVectors({
             store: new PostgresPassageStore({
-              session: {
+              queryable: {
                 query: async (sql) => {
                   statements.push(sql);
                   return [];
@@ -1685,7 +1685,7 @@ test('a topK of 0 in the call gives no passages and makes no call to the embeddi
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -1731,7 +1731,7 @@ async function tagged(
   }
   return new PostgresPassageVectors({
     store: new PostgresPassageStore({
-      session: session(pool),
+      queryable: queryableOver(pool),
       passages: 'docs_passages',
       metadata: (columns) => ({
         tags: columns['tags'] === null ? null : strings(columns['tags']),
@@ -1858,7 +1858,7 @@ test('under PgvectorExactSearch, a batch groups the hits of each query apart, so
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -1936,7 +1936,7 @@ test("under PgvectorExactSearch, a grouping that a host writes through GroupingS
     search: new PgvectorExactSearch(
       new PostgresPassageVectors({
         store: new PostgresPassageStore({
-          session: session(pool),
+          queryable: queryableOver(pool),
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -2215,7 +2215,7 @@ test('under HnswSearch, a FieldCollapse walks the index for the passages of sour
   ]);
   const vectors = new PostgresPassageVectors({
     store: new PostgresPassageStore({
-      session: session(pool),
+      queryable: queryableOver(pool),
       passages: 'docs_passages',
       metadata: (columns) => columns,
     }),
@@ -2324,7 +2324,7 @@ test('under HnswSearch, the walk ends after 5 searches of the index, as Qdrant e
   );
   const vectors = new PostgresPassageVectors({
     store: new PostgresPassageStore({
-      session: session(pool),
+      queryable: queryableOver(pool),
       passages: 'docs_passages',
       metadata: (columns) => columns,
     }),

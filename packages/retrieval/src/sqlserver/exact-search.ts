@@ -1,3 +1,4 @@
+import type { SqlServerParameter } from '@zukhruf/sql/sqlserver';
 import { Vector } from '@zukhruf/vectors';
 import { fromSql, sqlType, toSql } from '@zukhruf/vectors/sqlserver';
 
@@ -55,7 +56,7 @@ export class ExactSearch<
   async storedIdentities(
     signal: AbortSignal | undefined,
   ): Promise<ModelIdentity[]> {
-    const rows = await this.#relation.session.query(
+    const rows = await this.#relation.queryable.query(
       `SELECT DISTINCT v.[model] ${binary} AS [model] FROM ${this.#relation.vectors} v ORDER BY 1`,
       {},
       signal === undefined ? {} : { signal },
@@ -92,7 +93,7 @@ export class ExactSearch<
     identity: ModelIdentity,
     options: CheckedRetrieveOptions<StoredPassage<M>>,
   ): Promise<ScoredPassage<StoredPassage<M>>[][]> {
-    const parameters: Record<string, unknown> = {};
+    const parameters: Record<string, SqlServerParameter> = {};
     const queries = bind(
       parameters,
       `[${vectors.map((vector) => toSql(Vector.from(vector))).join(',')}]`,
@@ -102,7 +103,7 @@ export class ExactSearch<
     const topK = bind(parameters, options.topK);
     // A CAST target cannot be a parameter; sqlType checks the dimensions.
     const type = sqlType(Vector, identity.dimensions);
-    const rows = await this.#relation.session.query(
+    const rows = await this.#relation.queryable.query(
       `
       WITH [queries] AS (
         SELECT CONVERT(INT, j.[key]) AS [query], CAST(j.[value] AS ${type}) AS [vector]
@@ -153,8 +154,8 @@ export class ExactSearch<
     options: CheckedRetrieveOptions<StoredPassage<M>>,
     grouping: SimilarityGrouping<M>,
   ): Promise<Head<ScoredPassage<StoredPassage<M>>, GroupKeys>[][]> {
-    const { session, passages, vectors: stored, metadata } = this.#relation;
-    const parameters: Record<string, unknown> = {};
+    const { queryable, passages, vectors: stored, metadata } = this.#relation;
+    const parameters: Record<string, SqlServerParameter> = {};
     const queries = bind(
       parameters,
       `[${vectors.map((vector) => toSql(Vector.from(vector))).join(',')}]`,
@@ -205,7 +206,7 @@ export class ExactSearch<
         ),
         parameters,
       );
-      const rows = await session.query(
+      const rows = await queryable.query(
         text,
         parameters,
         options.signal === undefined ? {} : { signal: options.signal },
@@ -238,7 +239,7 @@ export class ExactSearch<
       ),
       parameters,
     );
-    const rows = await session.query(
+    const rows = await queryable.query(
       text,
       parameters,
       options.signal === undefined ? {} : { signal: options.signal },

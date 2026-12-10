@@ -84,11 +84,14 @@ function column<Parameters, Value>(
   );
 }
 
+/** A filter value that an engine with a boolean type binds, such as Postgres and SQL Server. */
+export type Scalar = string | number | bigint | boolean | null;
+
 /**
  * A filter value of an engine with a boolean type, such as Postgres and SQL
  * Server: a boolean stays a boolean.
  */
-export function scalar(value: unknown): unknown {
+export function scalar(value: unknown): Scalar {
   if (
     value === null ||
     typeof value === 'string' ||

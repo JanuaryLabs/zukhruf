@@ -1,14 +1,15 @@
+import type { PostgresQueryable } from '@zukhruf/sql/postgres';
+
 import type { Metadata } from '../passage.ts';
 import { identifier } from '../sql/identifier.ts';
 import {
   type PostgresPassageStore,
   contractOf,
 } from './postgres-passage-store.ts';
-import type { PostgresSession } from './postgres-session.ts';
 
 /** The `tsvector` column that a match searches, and the passages it indexes. */
 export interface TsvectorIndex<M extends Metadata> {
-  readonly session: PostgresSession;
+  readonly queryable: Pick<PostgresQueryable, 'query'>;
   readonly passages: string;
   readonly metadata: (columns: Metadata) => M;
   /** The column as one SQL identifier. */
@@ -49,16 +50,16 @@ export class PostgresKeywordIndex<M extends Metadata = Metadata> {
   }
 
   constructor(options: {
-    /** The store of the passages, whose session and schema the search uses. */
+    /** The store of the passages, whose queryable and schema the search uses. */
     readonly store: PostgresPassageStore<M>;
     /** The `tsvector` column of the passages. */
     readonly column: string;
     /** The text search configuration that made the column, 'english' when absent. */
     readonly configuration?: string;
   }) {
-    const { session, passages, metadata } = contractOf(options.store);
+    const { queryable, passages, metadata } = contractOf(options.store);
     this.#index = {
-      session,
+      queryable,
       passages,
       metadata,
       column: identifier(options.column),

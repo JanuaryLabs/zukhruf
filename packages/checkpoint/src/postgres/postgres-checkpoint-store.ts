@@ -2,6 +2,10 @@ import { hash } from 'node:crypto';
 
 import { FencingToken } from '@zukhruf/fencing';
 import { PostgresDeclaration } from '@zukhruf/schema-drift/postgres';
+import type {
+  PostgresParameter,
+  PostgresQueryable,
+} from '@zukhruf/sql/postgres';
 
 import { batches } from '../batches.ts';
 import type { CheckpointStore } from '../checkpoint-store.ts';
@@ -16,25 +20,8 @@ import type {
 } from '../checkpoint.ts';
 import { CheckpointFencedError, CorruptCheckpointError } from '../errors.ts';
 
-/**
- * The port through which the store sends its SQL; the host writes it over its
- * own driver. Parameters are positional (`$1`). `transaction` runs the work on
- * one connection in one transaction, and gives the work a session of that
- * transaction. A commit sends a query of that session before the reply of
- * the one before (ADR 0016), and the session runs them in the order sent, as
- * postgres.js and node-postgres in pipeline mode do.
- */
-export type PostgresSession = {
-  query(
-    sql: string,
-    parameters: readonly unknown[],
-    options?: SignalOption,
-  ): Promise<readonly Record<string, unknown>[]>;
-  transaction(work: (session: PostgresSession) => Promise<void>): Promise<void>;
-};
-
-/** The write of a commit: it runs on the session of the commit's transaction. */
-export type PostgresWrite = (session: PostgresSession) => Promise<void>;
+/** The write of a commit: it runs in the commit's transaction. */
+export type PostgresWrite = (transaction: PostgresQueryable) => Promise<void>;
 
 const PAGE = 1000;
 
@@ -47,12 +34,12 @@ const PAGE = 1000;
  * index holds.
  */
 export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
-  readonly #session: PostgresSession;
+  readonly #queryable: PostgresQueryable;
   readonly #checkpoints: string;
   readonly #states: string;
 
-  private constructor(session: PostgresSession, schema: string) {
-    this.#session = session;
+  private constructor(queryable: PostgresQueryable, schema: string) {
+    this.#queryable = queryable;
     this.#checkpoints = `${identifier(schema)}.zukhruf_checkpoints`;
     this.#states = `${identifier(schema)}.zukhruf_checkpoint_states`;
   }
@@ -77,24 +64,24 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
    * SchemaDriftError when a table is missing or stale, and runs no DDL.
    */
   static async open(options: {
-    readonly session: PostgresSession;
+    readonly queryable: PostgresQueryable;
     readonly schema?: string;
     readonly signal?: AbortSignal;
   }): Promise<PostgresCheckpointStore> {
-    const { session } = options;
+    const { queryable } = options;
     const schema = options.schema ?? 'public';
     await PostgresCheckpointStore.declaration(schema).check(
-      session,
+      queryable,
       signalOf(options),
     );
-    return new PostgresCheckpointStore(session, schema);
+    return new PostgresCheckpointStore(queryable, schema);
   }
 
   async claim(
     key: CheckpointKey,
     options?: SignalOption,
   ): Promise<FencingToken> {
-    const [row] = await this.#session.query(
+    const [row] = await this.#queryable.query(
       `INSERT INTO ${this.#checkpoints} AS c (id, consumer_group, stream, partition, group_id, stream_id, epoch) VALUES ($1, $2, $3, $4, $5, $6, 1)
        ON CONFLICT (id) DO UPDATE SET epoch = c.epoch + 1 RETURNING epoch`,
       [
@@ -114,7 +101,7 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
     key: CheckpointKey,
     options?: SignalOption,
   ): Promise<StoredCheckpoint | undefined> {
-    const [row] = await this.#session.query(
+    const [row] = await this.#queryable.query(
       `SELECT checkpoint_id, version, position FROM ${this.#checkpoints}
        WHERE id = $1 AND checkpoint_id IS NOT NULL`,
       [checkpointId(key)],
@@ -134,10 +121,10 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
     keys: readonly string[],
     options?: SignalOption,
   ): Promise<ReadonlyMap<string, StoredValue>> {
-    const rows = await this.#session.query(
+    const rows = await this.#queryable.query(
       `SELECT key, version, value FROM ${this.#states}
-       WHERE id = $1 AND state_id = $2 AND key_id = ANY($3::bytea[])`,
-      [checkpointId(key), digest(state), keys.map(digest)],
+       WHERE id = $1 AND state_id = $2 AND key_id IN (SELECT pg_catalog.decode(h, 'hex') FROM pg_catalog.json_array_elements_text($3::json) AS h)`,
+      [checkpointId(key), digest(state), hexes(keys.map(digest))],
       signalOf(options),
     );
     return new Map(rows.map((row) => [named(key, row), value(key, row)]));
@@ -158,7 +145,7 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
     after: Buffer | null,
     options?: SignalOption,
   ): AsyncIterable<readonly [string, StoredValue]> {
-    const rows = await this.#session.query(
+    const rows = await this.#queryable.query(
       `SELECT key_id, key, version, value FROM ${this.#states}
        WHERE id = $1 AND state_id = $2 AND ($3::bytea IS NULL OR key_id > $3)
        ORDER BY key_id LIMIT ${PAGE}`,
@@ -179,22 +166,22 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
     options?: SignalOption & { readonly write?: PostgresWrite },
   ): Promise<void> {
     const id = checkpointId(key);
-    await this.#session.transaction(async (session) => {
-      const [row] = await session.query(
+    await this.#queryable.transaction(async (transaction) => {
+      const [row] = await transaction.query(
         `SELECT epoch FROM ${this.#checkpoints} WHERE id = $1 FOR UPDATE`,
         [id],
         signalOf(options),
       );
       if (row === undefined || integer(key, row, 'epoch') !== epoch.value)
         throw new CheckpointFencedError(key, epoch);
-      await options?.write?.(session);
+      await options?.write?.(transaction);
       // No statement below needs the reply of another, so each goes out
       // without a wait for the one before. The commit waits once for each
       // batch of key changes, before it encodes the next (ADR 0016). The
-      // session answers in the order sent, so the first error is that of the
-      // first statement that failed, not the abort of those after it.
-      const send = (sql: string, parameters: unknown[]) =>
-        session.query(sql, parameters, signalOf(options));
+      // transaction answers in the order sent, so the first error is that of
+      // the first statement that failed, not the abort of those after it.
+      const send = (sql: string, parameters: PostgresParameter[]) =>
+        transaction.query(sql, parameters, signalOf(options));
       let pending = [
         send(
           `UPDATE ${this.#checkpoints} SET checkpoint_id = $2, version = $3, position = $4 WHERE id = $1`,
@@ -209,8 +196,8 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
       if (changes.cleared.size > 0)
         pending.push(
           send(
-            `DELETE FROM ${this.#states} WHERE id = $1 AND state_id = ANY($2::bytea[])`,
-            [id, [...changes.cleared].map(digest)],
+            `DELETE FROM ${this.#states} WHERE id = $1 AND state_id IN (SELECT pg_catalog.decode(h, 'hex') FROM pg_catalog.json_array_elements_text($2::json) AS h)`,
+            [id, hexes([...changes.cleared].map(digest))],
           ),
         );
       for (const batch of batches(keyChanges(changes), (row) => row, bytesOf)) {
@@ -219,12 +206,12 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
         if (deleted.length > 0)
           pending.push(
             send(
-              `DELETE FROM ${this.#states} AS s USING unnest($2::bytea[], $3::bytea[]) AS t(state_id, key_id)
-               WHERE s.id = $1 AND s.state_id = t.state_id AND s.key_id = t.key_id`,
+              `DELETE FROM ${this.#states} AS s USING ROWS FROM (pg_catalog.json_array_elements_text($2::json), pg_catalog.json_array_elements_text($3::json)) AS t(state_id, key_id)
+               WHERE s.id = $1 AND s.state_id = pg_catalog.decode(t.state_id, 'hex') AND s.key_id = pg_catalog.decode(t.key_id, 'hex')`,
               [
                 id,
-                deleted.map((row) => row.stateId),
-                deleted.map((row) => row.keyId),
+                hexes(deleted.map((row) => row.stateId)),
+                hexes(deleted.map((row) => row.keyId)),
               ],
             ),
           );
@@ -232,15 +219,16 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
           pending.push(
             send(
               `INSERT INTO ${this.#states} (id, state_id, key_id, key, version, value)
-               SELECT $1, s, i, k, v, j FROM unnest($2::bytea[], $3::bytea[], $4::text[], $5::integer[], $6::text[]) AS t(s, i, k, v, j)
+               SELECT $1, pg_catalog.decode(s, 'hex'), pg_catalog.decode(i, 'hex'), k, v::integer, j
+               FROM ROWS FROM (pg_catalog.json_array_elements_text($2::json), pg_catalog.json_array_elements_text($3::json), pg_catalog.json_array_elements_text($4::json), pg_catalog.json_array_elements_text($5::json), pg_catalog.json_array_elements_text($6::json)) AS t(s, i, k, v, j)
                ON CONFLICT (id, state_id, key_id) DO UPDATE SET version = excluded.version, value = excluded.value`,
               [
                 id,
-                set.map((row) => row.stateId),
-                set.map((row) => row.keyId),
-                set.map((row) => row.key),
-                set.map((row) => row.version),
-                set.map((row) => row.value),
+                hexes(set.map((row) => row.stateId)),
+                hexes(set.map((row) => row.keyId)),
+                JSON.stringify(set.map((row) => row.key)),
+                JSON.stringify(set.map((row) => row.version)),
+                JSON.stringify(set.map((row) => row.value)),
               ],
             ),
           );
@@ -255,7 +243,7 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
     consumerGroup: string,
     options?: SignalOption & { readonly stream?: string },
   ): AsyncIterable<CheckpointSummary> {
-    const rows = await this.#session.query(
+    const rows = await this.#queryable.query(
       `SELECT stream, partition, checkpoint_id, epoch FROM ${this.#checkpoints}
        WHERE group_id = $1 AND ($2::bytea IS NULL OR stream_id = $2) AND checkpoint_id IS NOT NULL
        ORDER BY stream, partition`,
@@ -297,14 +285,14 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
             partition: target.partition,
           }),
     ];
-    await this.#session.transaction(async (session) => {
-      await session.query(
+    await this.#queryable.transaction(async (transaction) => {
+      await transaction.query(
         `UPDATE ${this.#checkpoints} SET epoch = epoch + 1, checkpoint_id = NULL, version = NULL, position = NULL
          WHERE stream_id = $1 AND ($2::bytea IS NULL OR id = $2)`,
         parameters,
         signalOf(options),
       );
-      await session.query(
+      await transaction.query(
         `DELETE FROM ${this.#states} AS s USING ${this.#checkpoints} AS c
          WHERE c.id = s.id AND c.stream_id = $1 AND ($2::bytea IS NULL OR c.id = $2)`,
         parameters,
@@ -316,6 +304,14 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
 
 function identifier(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
+}
+
+/**
+ * Hashes as a JSON array of hex text: the port takes no array, so the SQL
+ * decodes each element back to bytea.
+ */
+function hexes(hashes: readonly Buffer[]): string {
+  return JSON.stringify(hashes.map((value) => value.toHex()));
 }
 
 /** A key that a commit deletes from a map state, or sets in it, as one row of a batch. */

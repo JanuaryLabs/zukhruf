@@ -1,3 +1,5 @@
+import type { PostgresParameter } from '@zukhruf/sql/postgres';
+
 import type { Metadata, StoredPassage } from '../passage.ts';
 import { bind } from './bind.ts';
 
@@ -10,7 +12,10 @@ const passageColumns = new Set(['id', 'source', 'seq', 'start', 'end', 'text']);
  * passages under its own name, whatever cells the search adds beside it, and
  * gives the same values through every driver.
  */
-export function passageJson(parameters: unknown[], passages: string): string {
+export function passageJson(
+  parameters: PostgresParameter[],
+  passages: string,
+): string {
   const relation = bind(parameters, passages);
   return `(to_jsonb(p) - ARRAY(SELECT a."attname"::text FROM pg_attribute a WHERE a."attrelid" = ${relation}::regclass AND a."atttypid" = 'tsvector'::regtype AND a."attnum" > 0 AND NOT a."attisdropped"))::text`;
 }

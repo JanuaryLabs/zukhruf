@@ -1,23 +1,9 @@
 import { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';
+import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
 
 import { fromHex, toHex } from './float64.ts';
 import type { EmbeddingCacheStore } from './index.ts';
 import { sqlServerTableName } from './table-name.ts';
-
-/**
- * The port through which the store and the check of its table send their
- * SQL; the host writes it over its own driver, so the package imports no
- * driver. Parameters are named (`@p0` for the key `p0`). `open` gives its
- * signal to each query of its check. The host applies the declaration through
- * its own session of `@zukhruf/schema-drift`, which also has `transaction`.
- */
-export type SqlServerSession = {
-  query(
-    sql: string,
-    parameters: Readonly<Record<string, unknown>>,
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<readonly Record<string, unknown>[]>;
-};
 
 /**
  * Keeps each vector in a SQL Server table, `[key] VARCHAR(64) PRIMARY KEY,
@@ -25,7 +11,9 @@ export type SqlServerSession = {
  * `VECTOR` type, which keeps float32 or float16 and would round. The host
  * applies the declaration of the table before the store opens (ADR 0006).
  * Each parameter and each column it reads is a string, so no driver has to
- * map a binary type.
+ * map a binary type. The store and the check of its table send only `query`
+ * of the port of `@zukhruf/sql`; the host applies the declaration through a
+ * queryable that has `transaction` too.
  */
 export class SqlServerEmbeddingCacheStore implements EmbeddingCacheStore {
   /**
@@ -50,36 +38,39 @@ export class SqlServerEmbeddingCacheStore implements EmbeddingCacheStore {
    * table is missing or stale, and runs no DDL.
    */
   static async open({
-    session,
+    queryable,
     table,
     signal,
   }: {
-    readonly session: SqlServerSession;
+    readonly queryable: Pick<SqlServerQueryable, 'query'>;
     readonly table: string;
     readonly signal?: AbortSignal;
   }): Promise<SqlServerEmbeddingCacheStore> {
     await SqlServerEmbeddingCacheStore.declaration(table).check(
-      session,
+      queryable,
       signal === undefined ? {} : { signal },
     );
     return new SqlServerEmbeddingCacheStore(
-      session,
+      queryable,
       sqlServerTableName(table).quoted,
     );
   }
 
-  readonly #session: SqlServerSession;
+  readonly #queryable: Pick<SqlServerQueryable, 'query'>;
   readonly #table: string;
 
-  private constructor(session: SqlServerSession, table: string) {
-    this.#session = session;
+  private constructor(
+    queryable: Pick<SqlServerQueryable, 'query'>,
+    table: string,
+  ) {
+    this.#queryable = queryable;
     this.#table = table;
   }
 
   async get(
     keys: readonly string[],
   ): Promise<ReadonlyMap<string, readonly number[]>> {
-    const rows = await this.#session.query(
+    const rows = await this.#queryable.query(
       `SELECT [key], CONVERT(VARCHAR(MAX), vector, 2) AS vector FROM ${this.#table}
        WHERE [key] IN (SELECT [key] FROM OPENJSON(@keys) WITH ([key] VARCHAR(MAX) '$'))`,
       { keys: JSON.stringify(keys) },
@@ -90,7 +81,7 @@ export class SqlServerEmbeddingCacheStore implements EmbeddingCacheStore {
   }
 
   async set(entries: ReadonlyMap<string, readonly number[]>): Promise<void> {
-    await this.#session.query(
+    await this.#queryable.query(
       `MERGE ${this.#table} WITH (HOLDLOCK) AS target
        USING (
          SELECT [key], CONVERT(VARBINARY(MAX), vector, 2) AS vector

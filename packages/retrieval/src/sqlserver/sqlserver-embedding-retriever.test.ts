@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 
 import { MockEmbeddingModelV4 } from 'ai/test';
-import type mssql from 'mssql';
 
 import { test } from '@zukhruf/parameterized-test';
-import { SqlServer } from '@zukhruf/testing/sqlserver';
+import {
+  SqlServerDataSource,
+  type SqlServerQueryable,
+} from '@zukhruf/sql/sqlserver';
+import { SqlServer, type SqlServerDatabase } from '@zukhruf/testing/sqlserver';
 import { DimensionMismatchError } from '@zukhruf/vectors';
 
 import {
@@ -21,7 +24,6 @@ import {
   SqlServerEmbeddingRetriever,
   SqlServerPassageStore,
   SqlServerPassageVectors,
-  type SqlServerSession,
 } from '../sqlserver.ts';
 import {
   v00,
@@ -76,7 +78,7 @@ const emulation = await SqlServer.emulation({ environment: process.env });
 // then have no key: a key in that collation refuses ids that differ only in
 // case (error 2627).
 async function contract(
-  pool: mssql.ConnectionPool,
+  source: SqlServerDataSource,
   rows: readonly Row[],
   {
     schema = 'dbo',
@@ -91,46 +93,50 @@ async function contract(
           `NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY REFERENCES [${schema}].docs_passages (id)`,
         ]
       : ['NVARCHAR(450) NOT NULL', 'NVARCHAR(450) NOT NULL'];
-  await pool.request().batch(`
+  await source.query(
+    `
     CREATE TABLE [${schema}].docs_passages (id ${passagesId}, source NVARCHAR(400) NOT NULL, seq INT NOT NULL, start INT NOT NULL, [end] INT NOT NULL, text NVARCHAR(MAX) NOT NULL, product NVARCHAR(100), year INT, draft BIT);
     CREATE TABLE [${schema}].docs_passage_vectors (id ${vectorsId}, vector VECTOR(${dimensions}) NOT NULL, model NVARCHAR(400) NOT NULL);
-  `);
+  `,
+    {},
+  );
   for (const row of rows) {
     const seq = row.seq ?? 0;
-    await pool
-      .request()
-      .input('id', row.id)
-      .input('source', row.source ?? `doc-${row.id}`)
-      .input('seq', seq)
-      .input('start', seq * 10)
-      .input('end', seq * 10 + 10)
-      .input('text', `text of ${row.id}`)
-      .input('product', row.product ?? null)
-      .input('year', row.year ?? null)
-      .input('draft', row.draft ?? null)
-      .query(
-        `INSERT INTO [${schema}].docs_passages VALUES (@id, @source, @seq, @start, @end, @text, @product, @year, @draft)`,
-      );
-    await pool
-      .request()
-      .input('id', row.id)
-      .input('vector', JSON.stringify(row.vector))
-      .input('model', row.model ?? 'test/mini (4 dimensions)')
-      .query(
-        `INSERT INTO [${schema}].docs_passage_vectors VALUES (@id, CAST(@vector AS VECTOR(${dimensions})), @model)`,
-      );
+    await source.query(
+      `INSERT INTO [${schema}].docs_passages VALUES (@id, @source, @seq, @start, @end, @text, @product, @year, @draft)`,
+      {
+        id: row.id,
+        source: row.source ?? `doc-${row.id}`,
+        seq,
+        start: seq * 10,
+        end: seq * 10 + 10,
+        text: `text of ${row.id}`,
+        product: row.product ?? null,
+        year: row.year ?? null,
+        draft: row.draft ?? null,
+      },
+    );
+    await source.query(
+      `INSERT INTO [${schema}].docs_passage_vectors VALUES (@id, CAST(@vector AS VECTOR(${dimensions})), @model)`,
+      {
+        id: row.id,
+        vector: JSON.stringify(row.vector),
+        model: row.model ?? 'test/mini (4 dimensions)',
+      },
+    );
   }
 }
 
-// The session a host writes over mssql, as the README shows.
-const session = (pool: mssql.ConnectionPool): SqlServerSession => ({
-  query: async (sql, parameters) => {
-    const request = pool.request();
-    for (const [name, value] of Object.entries(parameters))
-      request.input(name, value);
-    return (await request.query(sql)).recordset ?? [];
-  },
-});
+// The data source a host makes from its own connection.
+const dataSource = (database: SqlServerDatabase) =>
+  new SqlServerDataSource({
+    server: database.host,
+    port: database.port,
+    user: database.user,
+    password: database.password,
+    database: database.database,
+    options: { encrypt: false, trustServerCertificate: true },
+  });
 
 test(
   'the passages come best first, each with 1 - VECTOR_DISTANCE as its score, and a tie goes to the smaller id in binary order',
@@ -138,10 +144,10 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
+    await using source = dataSource(database);
     // `B` sorts before `a` in binary order, as SQLite and JavaScript sort ids,
     // and after it in the case-insensitive collation of the server.
-    await contract(pool, [
+    await contract(source, [
       { id: 'd', vector: [-1, 0, 0, 0] },
       { id: 'c', vector: [0, 1, 0, 0] },
       { id: 'a', vector: [2, 2, 2, 2] },
@@ -153,7 +159,7 @@ test(
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -204,9 +210,9 @@ test(
     // Arrange: `a` and `A` are one id in the collation of the columns, and `B`
     // sorts after `a` in it.
     await using database = await server().database();
-    const pool = await database.pool();
+    await using source = dataSource(database);
     await contract(
-      pool,
+      source,
       [
         { id: 'a', vector: [1, 1, 1, 1] },
         { id: 'A', vector: [1, 0, 0, 0] },
@@ -218,7 +224,7 @@ test(
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -256,9 +262,9 @@ test(
   async () => {
     // Arrange: passage i is less like the query as i grows.
     await using database = await server().database();
-    const pool = await database.pool();
+    await using source = dataSource(database);
     await contract(
-      pool,
+      source,
       Array.from({ length: 12 }, (_, i) => ({
         id: `p${String(i).padStart(2, '0')}`,
         vector: [12 - i, i, 0, 0],
@@ -268,7 +274,7 @@ test(
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -299,8 +305,8 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [{ id: 'a', vector: [1, 0, 0, 0] }]);
+    await using source = dataSource(database);
+    await contract(source, [{ id: 'a', vector: [1, 0, 0, 0] }]);
     const otherModel = embeddingModel(
       { q: [1, 0, 0, 0] },
       { provider: 'test', modelId: 'large' },
@@ -314,7 +320,7 @@ test(
         search: new ExactSearch(
           new SqlServerPassageVectors({
             store: new SqlServerPassageStore({
-              session: session(pool),
+              queryable: source,
               passages: 'docs_passages',
               metadata: (columns) => columns,
             }),
@@ -367,8 +373,8 @@ test(
     // Arrange: `test/Mini` sorts before `test/large` in binary order, and after
     // it in the case-insensitive collation of the server.
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       { id: 'a', vector: [1, 0, 0, 0], model: 'test/large (4 dimensions)' },
       { id: 'b', vector: [1, 0, 0, 0], model: 'test/Mini (4 dimensions)' },
     ]);
@@ -376,7 +382,7 @@ test(
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -407,18 +413,18 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [{ id: 'a', vector: [1, 0, 0, 0] }]);
+    await using source = dataSource(database);
+    await contract(source, [{ id: 'a', vector: [1, 0, 0, 0] }]);
     const query = embeddingModel({ q: [1, 0] });
     const sent: string[] = [];
     const retriever = new SqlServerEmbeddingRetriever({
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: {
+            queryable: {
               query: (sql, parameters) => {
                 sent.push(sql);
-                return session(pool).query(sql, parameters);
+                return source.query(sql, parameters);
               },
             },
             passages: 'docs_passages',
@@ -456,8 +462,8 @@ test(
     // dimensions, and a third identity differs from the query's only in case,
     // which the case-insensitive collation of the server would call equal.
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       { id: 'other', vector: [1, 0, 0, 0], model: 'test/large (4 dimensions)' },
       { id: 'upper', vector: [1, 0, 0, 0], model: 'TEST/MINI (4 dimensions)' },
       { id: 'far', vector: [0, 1, 0, 0] },
@@ -467,7 +473,7 @@ test(
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -491,8 +497,8 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       { id: 'a', vector: [1, 0, 0, 0], model: 'text-embedding-3-small' },
     ]);
     const query = embeddingModel({ q: [1, 0, 0, 0] });
@@ -500,7 +506,7 @@ test(
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -516,7 +522,7 @@ test(
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -551,14 +557,14 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, []);
+    await using source = dataSource(database);
+    await contract(source, []);
     const query = embeddingModel({ q: [1, 0, 0, 0] });
     const retriever = new SqlServerEmbeddingRetriever({
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -587,14 +593,14 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [{ id: 'x', vector: [1, 0, 0, 0] }]);
+    await using source = dataSource(database);
+    await contract(source, [{ id: 'x', vector: [1, 0, 0, 0] }]);
     const query = embeddingModel({});
     const retriever = new SqlServerEmbeddingRetriever({
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -621,8 +627,8 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       { id: 'a', vector: [3, 0, 0, 0] },
       { id: 'b', vector: [0.5, -0.25, 1, 2] },
     ]);
@@ -630,7 +636,7 @@ test(
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -670,8 +676,8 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       { id: 'x', vector: [1, 0, 0, 0] },
       { id: 'y', vector: [0, 1, 0, 0] },
       { id: 'z', vector: [0, 0, 1, 0] },
@@ -686,10 +692,10 @@ test(
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: {
+            queryable: {
               query: (sql, parameters) => {
                 sent.push(sql);
-                return session(pool).query(sql, parameters);
+                return source.query(sql, parameters);
               },
             },
             passages: 'docs_passages',
@@ -733,8 +739,8 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       { id: 'x', vector: [1, 0, 0, 0] },
       { id: 'xy', vector: [1, 1, 0, 0] },
       { id: 'y', vector: [0, 1, 0, 0] },
@@ -747,7 +753,7 @@ test(
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -796,8 +802,8 @@ test(
     // Query i points from x toward y as i grows, so each query has its own
     // scores, and a query that got the vector of another would show.
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       { id: 'x', vector: [1, 0, 0, 0] },
       { id: 'y', vector: [0, 1, 0, 0] },
     ]);
@@ -809,10 +815,10 @@ test(
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: {
+            queryable: {
               query: (sql, parameters) => {
                 sent.push(sql);
-                return session(pool).query(sql, parameters);
+                return source.query(sql, parameters);
               },
             },
             passages: 'docs_passages',
@@ -870,8 +876,8 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [{ id: 'x', vector: [1, 0, 0, 0] }]);
+    await using source = dataSource(database);
+    await contract(source, [{ id: 'x', vector: [1, 0, 0, 0] }]);
     const before = embeddingModel({ q: [1, 0, 0, 0] });
     const controller = new AbortController();
     // A model that ignores the signal and answers after the abort.
@@ -888,7 +894,7 @@ test(
         search: new ExactSearch(
           new SqlServerPassageVectors({
             store: new SqlServerPassageStore({
-              session: session(pool),
+              queryable: source,
               passages: 'docs_passages',
               metadata: (columns) => columns,
             }),
@@ -925,8 +931,8 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       {
         id: 'a',
         source: 'guide',
@@ -964,7 +970,7 @@ test(
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -1052,8 +1058,8 @@ test(
   async () => {
     // Arrange: 12 passages of another product rank above the 2 of the filter.
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       ...Array.from({ length: 12 }, (_, i) => ({
         id: `other${String(i).padStart(2, '0')}`,
         vector: [1, 0, 0, 0],
@@ -1066,7 +1072,7 @@ test(
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -1101,8 +1107,8 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       {
         id: 'a',
         vector: [1, 0, 0, 0],
@@ -1130,7 +1136,7 @@ test(
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -1219,13 +1225,15 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [{ id: 'a', vector: [1, 0, 0, 0], product: 'vault' }]);
+    await using source = dataSource(database);
+    await contract(source, [
+      { id: 'a', vector: [1, 0, 0, 0], product: 'vault' },
+    ]);
     const retriever = new SqlServerEmbeddingRetriever({
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -1279,13 +1287,13 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [{ id: 'a', vector: [1, 0, 0, 0] }]);
+    await using source = dataSource(database);
+    await contract(source, [{ id: 'a', vector: [1, 0, 0, 0] }]);
     const retriever = new SqlServerEmbeddingRetriever({
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -1341,18 +1349,21 @@ test(
     // Arrange: names that need quoting, and metadata columns with the names of
     // the cells beside the passage in the search.
     await using database = await server().database();
-    const pool = await database.pool();
-    await pool.request().batch(`
+    await using source = dataSource(database);
+    await source.query(
+      `
     CREATE TABLE [docs ]]passages]]] (id NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY, source NVARCHAR(400), seq INT, start INT, [end] INT, text NVARCHAR(MAX), distance NVARCHAR(10), vector NVARCHAR(10), passage NVARCHAR(10), query NVARCHAR(10));
     CREATE TABLE [docs vectors] (id NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY, vector VECTOR(2) NOT NULL, model NVARCHAR(400) NOT NULL);
     INSERT INTO [docs ]]passages]]] VALUES (N'a', N's', 0, 0, 4, N'text', N'far', N'none', N'whole', N'who');
     INSERT INTO [docs vectors] VALUES (N'a', CAST(N'[1,0]' AS VECTOR(2)), N'test/mini (2 dimensions)');
-  `);
+  `,
+      {},
+    );
     const retriever = new SqlServerEmbeddingRetriever({
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs ]passages]',
             metadata: (columns) => columns,
           }),
@@ -1387,11 +1398,11 @@ test(
     // Arrange: the same contract in dbo, the default schema of the user, and
     // in a second schema, each with passages and vectors of its own.
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [{ id: 'dbo-a', vector: [1, 0, 0, 0] }]);
+    await using source = dataSource(database);
+    await contract(source, [{ id: 'dbo-a', vector: [1, 0, 0, 0] }]);
     // CREATE SCHEMA is the only statement of its batch.
-    await pool.request().batch('CREATE SCHEMA rag');
-    await contract(pool, [{ id: 'rag-a', vector: [2, 0, 0, 0] }], {
+    await source.query('CREATE SCHEMA rag', {});
+    await contract(source, [{ id: 'rag-a', vector: [2, 0, 0, 0] }], {
       schema: 'rag',
     });
     const retriever = (store: SqlServerPassageStore) =>
@@ -1409,7 +1420,7 @@ test(
     const fromSchema = (
       await retriever(
         new SqlServerPassageStore({
-          session: session(pool),
+          queryable: source,
           schema: 'rag',
           passages: 'docs_passages',
           metadata: (columns) => columns,
@@ -1419,7 +1430,7 @@ test(
     const fromDefault = (
       await retriever(
         new SqlServerPassageStore({
-          session: session(pool),
+          queryable: source,
           passages: 'docs_passages',
           metadata: (columns) => columns,
         }),
@@ -1452,17 +1463,17 @@ test(
     // Arrange: both stores exist before either retriever, and their rows differ.
     await using first = await server().database();
     await using second = await server().database();
-    const firstPool = await first.pool();
-    const secondPool = await second.pool();
-    await contract(firstPool, [{ id: 'first-a', vector: [1, 0, 0, 0] }]);
-    await contract(secondPool, [{ id: 'second-a', vector: [1, 0, 0, 0] }]);
+    await using firstSource = dataSource(first);
+    await using secondSource = dataSource(second);
+    await contract(firstSource, [{ id: 'first-a', vector: [1, 0, 0, 0] }]);
+    await contract(secondSource, [{ id: 'second-a', vector: [1, 0, 0, 0] }]);
     const firstStore = new SqlServerPassageStore({
-      session: session(firstPool),
+      queryable: firstSource,
       passages: 'docs_passages',
       metadata: (columns) => columns,
     });
     const secondStore = new SqlServerPassageStore({
-      session: session(secondPool),
+      queryable: secondSource,
       passages: 'docs_passages',
       metadata: (columns) => columns,
     });
@@ -1509,8 +1520,8 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       {
         id: 'a',
         source: 'guide',
@@ -1531,7 +1542,7 @@ test(
     ]);
     const metadata = new RecordingMetadata(release);
     const store = new SqlServerPassageStore({
-      session: session(pool),
+      queryable: source,
       passages: 'docs_passages',
       metadata: metadata.read,
     });
@@ -1596,13 +1607,13 @@ test(
     // Arrange
     const refused = new TypeError('A passage has no draft flag');
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       { id: 'a', vector: [1, 0, 0, 0], year: 2024, draft: false },
       { id: 'b', vector: [0, 1, 0, 0], year: 2025 },
     ]);
     const store = new SqlServerPassageStore({
-      session: session(pool),
+      queryable: source,
       passages: 'docs_passages',
       metadata: (columns) => {
         if (columns.draft === null) throw refused;
@@ -1645,15 +1656,15 @@ test(
   async () => {
     // Arrange: the session records the signal of each query.
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [{ id: 'x', vector: [1, 0, 0, 0] }]);
+    await using source = dataSource(database);
+    await contract(source, [{ id: 'x', vector: [1, 0, 0, 0] }]);
     const signals: (AbortSignal | undefined)[] = [];
-    const host = session(pool);
+    const host = source;
     const retriever = new SqlServerEmbeddingRetriever({
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: {
+            queryable: {
               query: (sql, parameters, options) => {
                 signals.push(options?.signal);
                 return host.query(sql, parameters);
@@ -1704,8 +1715,8 @@ void test.each(
       async () => {
         // Arrange: the scores are 1, 0.5, 0 and -1 for the query.
         await using database = await server().database();
-        const pool = await database.pool();
-        await contract(pool, [
+        await using source = dataSource(database);
+        await contract(source, [
           { id: 'a', vector: [3, 0, 0, 0] },
           { id: 'b', vector: [1, 1, 1, 1] },
           { id: 'c', vector: [0, 1, 0, 0] },
@@ -1715,7 +1726,7 @@ void test.each(
           search: new ExactSearch(
             new SqlServerPassageVectors({
               store: new SqlServerPassageStore({
-                session: session(pool),
+                queryable: source,
                 passages: 'docs_passages',
                 metadata: (columns) => columns,
               }),
@@ -1758,7 +1769,7 @@ void test.each(
         search: new ExactSearch(
           new SqlServerPassageVectors({
             store: new SqlServerPassageStore({
-              session: {
+              queryable: {
                 query: async (sql) => {
                   statements.push(sql);
                   return [];
@@ -1815,7 +1826,7 @@ void test.each(
         search: new ExactSearch(
           new SqlServerPassageVectors({
             store: new SqlServerPassageStore({
-              session: {
+              queryable: {
                 query: async (sql) => {
                   statements.push(sql);
                   return [];
@@ -1853,13 +1864,13 @@ test(
       b: [0, 1, 0, 0],
     });
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [{ id: 'a', vector: [1, 0, 0, 0] }]);
+    await using source = dataSource(database);
+    await contract(source, [{ id: 'a', vector: [1, 0, 0, 0] }]);
     const retriever = new SqlServerEmbeddingRetriever({
       search: new ExactSearch(
         new SqlServerPassageVectors({
           store: new SqlServerPassageStore({
-            session: session(pool),
+            queryable: source,
             passages: 'docs_passages',
             metadata: (columns) => columns,
           }),
@@ -1890,23 +1901,22 @@ test(
 // tags. The column is platform setup: a store only reads metadata columns,
 // and elt stores an array column as a json array.
 async function tagged(
-  pool: mssql.ConnectionPool,
+  source: SqlServerDataSource,
   rows: readonly (Row & { readonly tags: string | null })[],
 ): Promise<
   SqlServerPassageVectors<{ readonly tags: readonly string[] | null }>
 > {
-  await contract(pool, rows);
-  await pool.request().batch('ALTER TABLE docs_passages ADD tags json');
+  await contract(source, rows);
+  await source.query('ALTER TABLE docs_passages ADD tags json', {});
   for (const row of rows) {
-    await pool
-      .request()
-      .input('id', row.id)
-      .input('tags', row.tags)
-      .query('UPDATE docs_passages SET tags = @tags WHERE id = @id');
+    await source.query('UPDATE docs_passages SET tags = @tags WHERE id = @id', {
+      id: row.id,
+      tags: row.tags,
+    });
   }
   return new SqlServerPassageVectors({
     store: new SqlServerPassageStore({
-      session: session(pool),
+      queryable: source,
       passages: 'docs_passages',
       metadata: (columns) => ({
         tags: columns['tags'] === null ? null : strings(columns['tags']),
@@ -1917,10 +1927,10 @@ async function tagged(
 }
 
 // The passage vectors of the contract, whose metadata is read as is.
-const vectorsOver = (pool: mssql.ConnectionPool) =>
+const vectorsOver = (source: SqlServerDataSource) =>
   new SqlServerPassageVectors({
     store: new SqlServerPassageStore({
-      session: session(pool),
+      queryable: source,
       passages: 'docs_passages',
       metadata: (columns) => columns,
     }),
@@ -1933,8 +1943,8 @@ test(
   async () => {
     // Arrange: m heads x and y; n is in x behind m; o heads z.
     await using database = await server().database();
-    const pool = await database.pool();
-    const vectors = await tagged(pool, [
+    await using source = dataSource(database);
+    const vectors = await tagged(source, [
       { id: 'm', vector: [1, 0, 0, 0], tags: '["x","y"]' },
       { id: 'n', vector: [1, 1, 0, 0], tags: '["x"]' },
       { id: 'o', vector: [0, 1, 0, 0], tags: '["z"]' },
@@ -1973,8 +1983,8 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    const vectors = await tagged(pool, [
+    await using source = dataSource(database);
+    const vectors = await tagged(source, [
       { id: 'a', vector: [1, 0, 0, 0], tags: null },
       { id: 'b', vector: [1, 1, 0, 0], tags: '[]' },
       { id: 'c', vector: [0, 1, 0, 0], tags: '["t"]' },
@@ -2027,21 +2037,20 @@ test(
     // Arrange: p and q share the year 2025, r and s have 2024; p holds the
     // number 3, q the text "3", r "x" and s "X".
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       { id: 'p', vector: [1, 0, 0, 0], year: 2025 },
       { id: 'q', vector: [1, 1, 0, 0], year: 2025 },
       { id: 'r', vector: [0, 1, 0, 0], year: 2024 },
       { id: 's', vector: [-1, 1, 0, 0], year: 2024 },
     ]);
-    await pool.request().batch('ALTER TABLE docs_passages ADD tags json');
-    await pool
-      .request()
-      .batch(
-        `UPDATE docs_passages SET tags = CASE id WHEN 'p' THEN '[3]' WHEN 'q' THEN '["3"]' WHEN 'r' THEN '["x"]' ELSE '["X"]' END`,
-      );
+    await source.query('ALTER TABLE docs_passages ADD tags json', {});
+    await source.query(
+      `UPDATE docs_passages SET tags = CASE id WHEN 'p' THEN '[3]' WHEN 'q' THEN '["3"]' WHEN 'r' THEN '["x"]' ELSE '["X"]' END`,
+      {},
+    );
     const store = new SqlServerPassageStore({
-      session: session(pool),
+      queryable: source,
       passages: 'docs_passages',
       metadata: (columns) => ({
         year: Number(columns['year']),
@@ -2096,15 +2105,15 @@ test(
   async () => {
     // Arrange: sources A and B each hold two passages.
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       { id: 'a1', source: 'A', seq: 0, vector: [1, 0, 0, 0] },
       { id: 'a2', source: 'A', seq: 1, vector: [1, 1, 1, 1] },
       { id: 'b1', source: 'B', seq: 0, vector: [0, 1, 0, 0] },
       { id: 'b2', source: 'B', seq: 1, vector: [0, 1, 1, 0] },
     ]);
     const retriever = new SqlServerEmbeddingRetriever({
-      search: new ExactSearch(vectorsOver(pool)),
+      search: new ExactSearch(vectorsOver(source)),
       model: embeddingModel({ first: [1, 0, 0, 0], second: [0, 1, 0, 0] }),
       grouping: new FieldCollapse({ field: 'source' }),
     });
@@ -2144,8 +2153,8 @@ test(
   async () => {
     // Arrange: in source A the passage at seq 0 is not the best.
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       { id: 'a0', source: 'A', seq: 0, vector: [0, 1, 0, 0] },
       { id: 'a1', source: 'A', seq: 1, vector: [1, 0, 0, 0] },
       { id: 'b0', source: 'B', seq: 0, vector: [1, 1, 1, 1] },
@@ -2177,7 +2186,7 @@ test(
       },
     };
     const retriever = new SqlServerEmbeddingRetriever({
-      search: new ExactSearch(vectorsOver(pool)),
+      search: new ExactSearch(vectorsOver(source)),
       model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
       grouping: firstOfSource,
     });
@@ -2206,14 +2215,14 @@ test(
   async () => {
     // Arrange: A heads with 1, B with about 0.707, C with 0.
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       { id: 'a1', source: 'A', vector: [1, 0, 0, 0] },
       { id: 'b1', source: 'B', vector: [1, 1, 0, 0] },
       { id: 'c1', source: 'C', vector: [0, 1, 0, 0] },
     ]);
     const retriever = new SqlServerEmbeddingRetriever({
-      search: new ExactSearch(vectorsOver(pool)),
+      search: new ExactSearch(vectorsOver(source)),
       model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
       grouping: new FieldCollapse({ field: 'source' }),
       scoreThreshold: 0.5,
@@ -2239,8 +2248,8 @@ test(
   async () => {
     // Arrange: A holds a1 and 3 more; B holds b1 and b2.
     await using database = await server().database();
-    const pool = await database.pool();
-    const vectors = await tagged(pool, [
+    await using source = dataSource(database);
+    const vectors = await tagged(source, [
       { id: 'a1', source: 'A', vector: v10, tags: null },
       { id: 'a2', source: 'A', vector: v08, tags: null },
       { id: 'a3', source: 'A', vector: v06, tags: null },
@@ -2311,8 +2320,8 @@ test(
     // Arrange: for the first query m heads x and y, o heads z; for the second
     // n heads x, o heads y and z, so m is a member of n and of o.
     await using database = await server().database();
-    const pool = await database.pool();
-    const vectors = await tagged(pool, [
+    await using source = dataSource(database);
+    const vectors = await tagged(source, [
       { id: 'm', vector: v10, tags: '["x","y"]' },
       { id: 'n', vector: v08, tags: '["x"]' },
       { id: 'o', vector: v06, tags: '["y","z"]' },
@@ -2365,8 +2374,8 @@ test(
     // Arrange: S1 and S2 are of p, so s1a heads S2 too; s2b of S2 is of q,
     // so it falls under s1a, not under s3a, the head of q.
     await using database = await server().database();
-    const pool = await database.pool();
-    const vectors = await tagged(pool, [
+    await using source = dataSource(database);
+    const vectors = await tagged(source, [
       { id: 's1a', source: 'S1', vector: v10, tags: '["p"]' },
       { id: 's1b', source: 'S1', vector: v06, tags: '["p"]' },
       { id: 's2a', source: 'S2', vector: v08, tags: '["p"]' },
@@ -2421,8 +2430,8 @@ test(
   async () => {
     // Arrange: every passage is of A; a1 heads it with p.
     await using database = await server().database();
-    const pool = await database.pool();
-    const vectors = await tagged(pool, [
+    await using source = dataSource(database);
+    const vectors = await tagged(source, [
       { id: 'a1', source: 'A', vector: v10, tags: '["p"]' },
       { id: 'a2', source: 'A', vector: v08, tags: '["p"]' },
       { id: 'a3', source: 'A', vector: v06, tags: '["q"]' },
@@ -2471,8 +2480,8 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    const vectors = await tagged(pool, [
+    await using source = dataSource(database);
+    const vectors = await tagged(source, [
       { id: 'a1', source: 'A', vector: v10, tags: null },
       { id: 'a2', source: 'A', vector: v08, tags: '["q"]' },
       { id: 'a3', source: 'A', vector: v06, tags: '["q"]' },

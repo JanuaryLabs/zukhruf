@@ -1,5 +1,7 @@
 import { fromSql, toSql } from 'pgvector';
 
+import type { PostgresParameter } from '@zukhruf/sql/postgres';
+
 import type { CheckedRetrieveOptions } from '../count.ts';
 import {
   type GroupKeys,
@@ -53,7 +55,7 @@ export class PgvectorExactSearch<
   async storedIdentities(
     signal: AbortSignal | undefined,
   ): Promise<ModelIdentity[]> {
-    const rows = await this.#relation.session.query(
+    const rows = await this.#relation.queryable.query(
       `SELECT DISTINCT "model" COLLATE "C" AS "model" FROM ${this.#relation.vectors} ORDER BY 1`,
       [],
       signal === undefined ? {} : { signal },
@@ -71,7 +73,7 @@ export class PgvectorExactSearch<
    * orders by `(vector <=> query) + 0`, which no index serves, and the
    * planner reads every vector. pgvector's README turns its index off with
    * `SET LOCAL enable_indexscan = off` in a transaction, which a statement of
-   * the session cannot hold, and adds `+ 0` to keep Postgres 17 and later
+   * the queryable cannot hold, and adds `+ 0` to keep Postgres 17 and later
    * from taking an order from where it is not sorted.
    */
   async search(
@@ -95,7 +97,7 @@ export class PgvectorExactSearch<
     identity: ModelIdentity,
     options: CheckedRetrieveOptions<StoredPassage<M>>,
   ): Promise<ScoredPassage<StoredPassage<M>>[][]> {
-    const parameters: unknown[] = [];
+    const parameters: PostgresParameter[] = [];
     const queries = vectors
       .map(
         (vector, index) =>
@@ -106,7 +108,7 @@ export class PgvectorExactSearch<
     const row = passageJson(parameters, this.#relation.passages);
     const filter = where(dialect, options.filter, parameters);
     const topK = bind(parameters, options.topK);
-    const rows = await this.#relation.session.query(
+    const rows = await this.#relation.queryable.query(
       `
       SELECT q."query", r."distance", r."vector", r."passage"
       FROM (VALUES ${queries}) q ("query", "vector") CROSS JOIN LATERAL (
@@ -146,8 +148,8 @@ export class PgvectorExactSearch<
     options: CheckedRetrieveOptions<StoredPassage<M>>,
     grouping: SimilarityGrouping<M>,
   ): Promise<Head<ScoredPassage<StoredPassage<M>>, GroupKeys>[][]> {
-    const { session, passages, vectors: stored, metadata } = this.#relation;
-    const parameters: unknown[] = [];
+    const { queryable, passages, vectors: stored, metadata } = this.#relation;
+    const parameters: PostgresParameter[] = [];
     const queries = vectors
       .map(
         (vector, index) =>
@@ -185,7 +187,7 @@ export class PgvectorExactSearch<
       ORDER BY x."query", x."score" DESC, p."id"::text COLLATE "C"`,
         parameters,
       );
-      const rows = await session.query(
+      const rows = await queryable.query(
         text,
         parameters,
         options.signal === undefined ? {} : { signal: options.signal },
@@ -219,7 +221,7 @@ export class PgvectorExactSearch<
       ORDER BY r."query", r."rank"`,
       parameters,
     );
-    const rows = await session.query(
+    const rows = await queryable.query(
       text,
       parameters,
       options.signal === undefined ? {} : { signal: options.signal },

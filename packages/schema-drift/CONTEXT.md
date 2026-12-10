@@ -145,6 +145,6 @@ The lock that `apply` takes in its transaction, so two hosts do not apply at the
 On SQL Server: a catalog is a name in the database, with no schema, that groups full-text indexes. A full-text index is the word index of one table, at most one for each table, with no name of its own; the report and the ledger name it by its table, `app.docs`. Its key index is the unique index after `KEY INDEX`. SQL Server fills the index in the background after `CREATE` (population), so a search can miss rows for a while after `apply`. Postgres's `tsvector` with a GIN index and SQLite's FTS5 virtual table do the same work.
 _Avoid_: Mutex, lease (a lease ends by time)
 
-**Session**:
-The port through which the Postgres and SQL Server declarations send their SQL. The host writes it over its own driver. It has `query` and `transaction`.
-_Avoid_: Connection, client, pool, driver
+**Queryable**:
+The port through which the Postgres and SQL Server declarations send their SQL: `PostgresQueryable` and `SqlServerQueryable` of `@zukhruf/sql`. It has `query` and `transaction`; `drift` and `check` take only `query`.
+_Avoid_: Session, connection, client, pool, driver

@@ -3,9 +3,13 @@ import { test } from 'node:test';
 
 import type pg from 'pg';
 
+import {
+  NodePostgresQueryable,
+  type PostgresQueryable,
+} from '@zukhruf/sql/postgres';
 import { Postgres } from '@zukhruf/testing/postgres';
 
-import { PostgresPassageStore, type PostgresSession } from '../postgres.ts';
+import { PostgresPassageStore } from '../postgres.ts';
 
 const server = () =>
   new Postgres({ environment: process.env, image: 'pgvector/pgvector:pg18' });
@@ -31,11 +35,8 @@ async function contract(
   }
 }
 
-// The session a host writes over node-postgres, as the README shows.
-const session = (pool: pg.Pool): PostgresSession => ({
-  query: async (sql, parameters) =>
-    (await pool.query(sql, [...parameters])).rows,
-});
+// The port over the pg pool of the host.
+const queryableOver = (pool: pg.Pool) => new NodePostgresQueryable(pool);
 
 test('get gives each passage it holds by id, with its metadata and without the keyword index, and leaves out an id it does not hold', async () => {
   // Arrange
@@ -47,7 +48,7 @@ test('get gives each passage it holds by id, with its metadata and without the k
     { id: 'n0', source: 'notes', seq: 0 },
   ]);
   const store = new PostgresPassageStore({
-    session: session(pool),
+    queryable: queryableOver(pool),
     passages: 'docs_passages',
     metadata: (columns) => columns,
   });
@@ -103,7 +104,7 @@ test('neighbours gives the passages of the source from seq - windowSize to seq +
     { id: 'n2', source: 'notes', seq: 2 },
   ]);
   const store = new PostgresPassageStore({
-    session: session(pool),
+    queryable: queryableOver(pool),
     passages: 'docs_passages',
     metadata: (columns) => columns,
   });
@@ -158,7 +159,7 @@ test('a passages table whose name needs quoting is read by that name', async () 
     INSERT INTO "docs ""passages""" VALUES ('a', 's', 0, 0, 4, 'text');
   `);
   const store = new PostgresPassageStore({
-    session: session(pool),
+    queryable: queryableOver(pool),
     passages: 'docs "passages"',
     metadata: (columns) => columns,
   });
@@ -187,13 +188,13 @@ test('a store with a schema reads the passages and the neighbours of that schema
     INSERT INTO rag.docs_passages (id, source, seq, start, "end", text, product) VALUES ('rag-g0', 'guide', 0, 0, 10, 'rag part 0', 'boundary');
   `);
   const inSchema = new PostgresPassageStore({
-    session: session(pool),
+    queryable: queryableOver(pool),
     schema: 'rag',
     passages: 'docs_passages',
     metadata: (columns) => columns,
   });
   const bySearchPath = new PostgresPassageStore({
-    session: session(pool),
+    queryable: queryableOver(pool),
     passages: 'docs_passages',
     metadata: (columns) => columns,
   });
@@ -248,7 +249,7 @@ test("get and neighbours pass the call's signal to the session", async () => {
   await contract(pool, [{ id: 'g0', source: 'guide', seq: 0 }]);
   const signals: (AbortSignal | undefined)[] = [];
   const store = new PostgresPassageStore({
-    session: {
+    queryable: {
       query: async (sql, parameters, options) => {
         signals.push(options?.signal);
         return (await pool.query(sql, [...parameters])).rows;

@@ -108,12 +108,12 @@ export class SqlServerKeywordRetriever<
       options.filter === undefined ? { topK } : {},
     );
     if (hits === 'none') return { passages: [], failures: new Map() };
-    const { session, passages, metadata } = this.#index;
+    const { queryable, passages, metadata } = this.#index;
     const parameters = { ...hits.parameters };
     const filter = where(dialect, options.filter, parameters);
     const limit = bind(parameters, topK);
     options.signal?.throwIfAborted();
-    const rows = await session.query(
+    const rows = await queryable.query(
       `
       SELECT TOP (${limit}) h.[score], ${passageJson} AS [passage]
       FROM (${hits.sql}) h
@@ -151,7 +151,7 @@ export class SqlServerKeywordRetriever<
   > {
     const hits = await this.#match.hits(keywordQueryOf(query), {});
     if (hits === 'none') return { passages: [], failures: new Map() };
-    const { session, passages, metadata } = this.#index;
+    const { queryable, passages, metadata } = this.#index;
     const parameters = { ...hits.parameters };
     const filter = where(dialect, options.filter, parameters);
     const sql = sqlServerGroupingSql<M, 'additive'>(passages);
@@ -183,7 +183,7 @@ export class SqlServerKeywordRetriever<
         parameters,
       );
       options.signal?.throwIfAborted();
-      const rows = await session.query(
+      const rows = await queryable.query(
         text,
         parameters,
         options.signal === undefined ? {} : { signal: options.signal },
@@ -213,7 +213,7 @@ export class SqlServerKeywordRetriever<
       parameters,
     );
     options.signal?.throwIfAborted();
-    const rows = await session.query(
+    const rows = await queryable.query(
       text,
       parameters,
       options.signal === undefined ? {} : { signal: options.signal },

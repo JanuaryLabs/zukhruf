@@ -12,5 +12,4 @@ export {
 } from './postgres/postgres-match.ts';
 export { PostgresPassageStore } from './postgres/postgres-passage-store.ts';
 export { PostgresPassageVectors } from './postgres/postgres-passage-vectors.ts';
-export type { PostgresSession } from './postgres/postgres-session.ts';
 export type { PostgresVectorSearch } from './postgres/postgres-vector-search.ts';

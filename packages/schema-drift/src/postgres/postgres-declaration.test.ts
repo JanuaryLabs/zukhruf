@@ -2,38 +2,17 @@ import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
 
 import { test } from '@zukhruf/parameterized-test';
+import {
+  NodePostgresQueryable,
+  type PostgresQueryable,
+} from '@zukhruf/sql/postgres';
 import { waitFor } from '@zukhruf/testing/async';
 import { Postgres, type PostgresDatabase } from '@zukhruf/testing/postgres';
 
 import { SchemaDriftError } from '../index.ts';
-import { PostgresDeclaration, type PostgresSession } from '../postgres.ts';
+import { PostgresDeclaration } from '../postgres.ts';
 
 type Pool = ReturnType<PostgresDatabase['pool']>;
-
-// The session a host writes over node-postgres: queries on the pool, and a
-// transaction on one client of it.
-const session = (pool: Pool): PostgresSession => ({
-  query: async (sql, parameters) =>
-    (await pool.query(sql, [...parameters])).rows,
-  transaction: async (work) => {
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      const inner: PostgresSession = {
-        query: async (sql, parameters) =>
-          (await client.query(sql, [...parameters])).rows,
-        transaction: async (nested) => nested(inner),
-      };
-      await work(inner);
-      await client.query('COMMIT');
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
-  },
-});
 
 const database = () => new Postgres({ environment: process.env }).database();
 
@@ -71,8 +50,8 @@ test('a new database stores none of a declaration, and apply makes each object a
     { name: 'test', ledgerSchema: 'app' },
   );
 
-  const before = await declaration.drift(session(pool));
-  await declaration.apply(session(pool), { rows: 'replace' });
+  const before = await declaration.drift(new NodePostgresQueryable(pool));
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
 
   assert.deepEqual(before, {
     drift: 'missing',
@@ -90,7 +69,7 @@ test('a new database stores none of a declaration, and apply makes each object a
     ],
     leftovers: [],
   });
-  assert.deepEqual(await declaration.drift(session(pool)), {
+  assert.deepEqual(await declaration.drift(new NodePostgresQueryable(pool)), {
     drift: 'fits',
     objects: [],
     leftovers: [],
@@ -128,14 +107,14 @@ test('apply on a database with no ledger succeeds through a session whose transa
   // The fromPglite adapter of pg-boss rolls the transaction back before it
   // rethrows a failed query, and sql.begin of postgres.js rethrows a failed
   // query at the end of the transaction, even one the work caught (#7010).
-  const ending: PostgresSession = {
+  const ending: PostgresQueryable = {
     query: async (sql, parameters) =>
       (await pool.query(sql, [...parameters])).rows,
     transaction: async (work) => {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        const inner: PostgresSession = {
+        const inner: PostgresQueryable = {
           query: async (sql, parameters) => {
             try {
               return (await client.query(sql, [...parameters])).rows;
@@ -197,27 +176,30 @@ test('a table that older code made with IF NOT EXISTS has no ledger row, so it i
     { name: 'test' },
   );
 
-  await assert.rejects(declaration.check(session(pool)), (error) => {
-    assert.ok(error instanceof SchemaDriftError);
-    assert.deepEqual(error.objects, [
-      { name: 'public.extraction_coverage', kind: 'table', drift: 'stale' },
-      {
-        name: 'public.extraction_coverage_target',
-        kind: 'index',
-        drift: 'missing',
-      },
-    ]);
-    assert.equal(
-      error.message,
-      [
-        'The database does not store the declaration as declared:',
-        '  public.extraction_coverage (table) is stale.',
-        '  public.extraction_coverage_target (index) is missing.',
-        'Apply the declaration.',
-      ].join('\n'),
-    );
-    return true;
-  });
+  await assert.rejects(
+    declaration.check(new NodePostgresQueryable(pool)),
+    (error) => {
+      assert.ok(error instanceof SchemaDriftError);
+      assert.deepEqual(error.objects, [
+        { name: 'public.extraction_coverage', kind: 'table', drift: 'stale' },
+        {
+          name: 'public.extraction_coverage_target',
+          kind: 'index',
+          drift: 'missing',
+        },
+      ]);
+      assert.equal(
+        error.message,
+        [
+          'The database does not store the declaration as declared:',
+          '  public.extraction_coverage (table) is stale.',
+          '  public.extraction_coverage_target (index) is missing.',
+          'Apply the declaration.',
+        ].join('\n'),
+      );
+      return true;
+    },
+  );
 });
 
 test('apply with rows keep repairs a warehouse that an older version made: the rows stay, the new column gets its default, and check passes', async () => {
@@ -238,9 +220,9 @@ test('apply with rows keep repairs a warehouse that an older version made: the r
     { name: 'test', ledgerSchema: '_warehouse' },
   );
 
-  await warehouse.apply(session(pool), { rows: 'keep' });
+  await warehouse.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
-  await warehouse.check(session(pool));
+  await warehouse.check(new NodePostgresQueryable(pool));
   assert.deepEqual(
     await rows(
       pool,
@@ -262,7 +244,7 @@ test('a changed statement makes its object stale, and the other objects still fi
       'CREATE INDEX runs_id ON public.runs (id)',
     ],
     { name: 'test' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
 
   const report = await new PostgresDeclaration(
     [
@@ -270,7 +252,7 @@ test('a changed statement makes its object stale, and the other objects still fi
       'CREATE INDEX runs_id ON public.runs (id)',
     ],
     { name: 'test' },
-  ).drift(session(pool));
+  ).drift(new NodePostgresQueryable(pool));
 
   assert.deepEqual(report, {
     drift: 'stale',
@@ -289,10 +271,10 @@ test('an applied object that a person drops by hand is missing, though its ledge
     ],
     { name: 'test' },
   );
-  await declaration.apply(session(pool), { rows: 'replace' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query('DROP INDEX public.runs_id');
 
-  assert.deepEqual(await declaration.drift(session(pool)), {
+  assert.deepEqual(await declaration.drift(new NodePostgresQueryable(pool)), {
     drift: 'stale',
     objects: [{ name: 'public.runs_id', kind: 'index', drift: 'missing' }],
     leftovers: [],
@@ -306,10 +288,13 @@ test('a change that a person makes by hand after apply is not seen: the drift st
     ['CREATE TABLE public.runs (id int PRIMARY KEY)'],
     { name: 'test' },
   );
-  await declaration.apply(session(pool), { rows: 'replace' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query('ALTER TABLE public.runs ADD COLUMN note text');
 
-  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
 });
 
 test('the checksum of a statement: a space inside a number is drift, since a number is one token', async () => {
@@ -320,7 +305,7 @@ test('the checksum of a statement: a space inside a number is drift, since a num
       'CREATE TABLE public.limits (id int PRIMARY KEY, size int NOT NULL DEFAULT 100)',
     ],
     { name: 'test' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
 
   const spaced = new PostgresDeclaration(
     [
@@ -329,7 +314,7 @@ test('the checksum of a statement: a space inside a number is drift, since a num
     { name: 'test' },
   );
 
-  assert.deepEqual(await spaced.drift(session(pool)), {
+  assert.deepEqual(await spaced.drift(new NodePostgresQueryable(pool)), {
     drift: 'stale',
     objects: [{ name: 'public.limits', kind: 'table', drift: 'stale' }],
     leftovers: [],
@@ -398,7 +383,7 @@ void test.each(
       await using db = await database();
       const pool = db.pool();
       await new PostgresDeclaration(notes, { name: 'test' }).apply(
-        session(pool),
+        new NodePostgresQueryable(pool),
         {
           rows: 'replace',
         },
@@ -411,7 +396,7 @@ void test.each(
           'shout' in row ? row.shout : notes[2],
         ],
         { name: 'test' },
-      ).drift(session(pool));
+      ).drift(new NodePostgresQueryable(pool));
 
       assert.deepEqual(report, {
         drift: row.drift.length === 0 ? 'fits' : 'stale',
@@ -560,7 +545,7 @@ test('apply with rows replace drops the rows of a stale table and of the declare
       'CREATE TABLE public.notes (text text)',
     ],
     { name: 'test' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query(`INSERT INTO public.runs VALUES (1);
     INSERT INTO public.cases VALUES (1);
     INSERT INTO public.notes VALUES ('kept');
@@ -574,9 +559,12 @@ test('apply with rows replace drops the rows of a stale table and of the declare
     { name: 'test' },
   );
 
-  await declaration.apply(session(pool), { rows: 'replace' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
 
-  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
   assert.deepEqual(
     await rows(
       pool,
@@ -595,7 +583,7 @@ test('apply with rows keep copies the columns that both tables have: a column th
       'CREATE TABLE public.runs (id int PRIMARY KEY, name text NOT NULL, legacy text)',
     ],
     { name: 'test' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query(
     "INSERT INTO public.runs VALUES (2, 'nightly', 'old'), (1, 'hourly', 'old')",
   );
@@ -605,7 +593,7 @@ test('apply with rows keep copies the columns that both tables have: a column th
       "CREATE TABLE public.runs (id int PRIMARY KEY, name text NOT NULL, status text NOT NULL DEFAULT 'done')",
     ],
     { name: 'test' },
-  ).apply(session(pool), { rows: 'keep' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
   assert.deepEqual(await rows(pool, 'SELECT * FROM public.runs ORDER BY id'), [
     { id: 1, name: 'hourly', status: 'done' },
@@ -619,7 +607,7 @@ test('after apply with rows keep, the names that the database gives are those of
   await new PostgresDeclaration(
     ['CREATE TABLE public.runs (id bigserial PRIMARY KEY, code text UNIQUE)'],
     { name: 'test' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query("INSERT INTO public.runs (code) VALUES ('a')");
 
   await new PostgresDeclaration(
@@ -627,7 +615,7 @@ test('after apply with rows keep, the names that the database gives are those of
       'CREATE TABLE public.runs (id bigserial PRIMARY KEY, code text UNIQUE, name text)',
     ],
     { name: 'test' },
-  ).apply(session(pool), { rows: 'keep' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
   assert.deepEqual(await relations(pool, 'public'), [
     { name: 'runs', kind: 'r' },
@@ -645,7 +633,7 @@ test('apply with rows keep makes again an undeclared view and a foreign key of a
   await new PostgresDeclaration(
     ['CREATE TABLE public.runs (id int PRIMARY KEY, name text NOT NULL)'],
     { name: 'test' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query(`INSERT INTO public.runs VALUES (1, 'nightly');
     CREATE TABLE public.cases (run int NOT NULL CONSTRAINT cases_run REFERENCES public.runs (id));
     INSERT INTO public.cases VALUES (1);
@@ -661,7 +649,7 @@ test('apply with rows keep makes again an undeclared view and a foreign key of a
       'CREATE TABLE public.runs (id int PRIMARY KEY, name text NOT NULL, status text)',
     ],
     { name: 'test' },
-  ).apply(session(pool), { rows: 'keep' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
   await pool.query("INSERT INTO public.runs VALUES (2, 'hourly')");
   assert.deepEqual(
@@ -711,13 +699,17 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
       ],
       { name: 'test' },
     );
-    await declaration.apply(session(pool), { rows: 'replace' });
+    await declaration.apply(new NodePostgresQueryable(pool), {
+      rows: 'replace',
+    });
     await pool.query(`INSERT INTO public.chats VALUES (1, 'a'), (2, 'b');
       CREATE INDEX "idx_old_chats_userId" ON public.chats ("userId");
       CREATE FUNCTION public.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'refused'; END $$;
       CREATE TRIGGER chats_refused BEFORE INSERT ON public.chats FOR EACH ROW EXECUTE FUNCTION public.refuse()`);
 
-    await declaration.apply(session(pool), { rows: rowsOption });
+    await declaration.apply(new NodePostgresQueryable(pool), {
+      rows: rowsOption,
+    });
     await pool.query("INSERT INTO public.chats VALUES (3, 'c')");
 
     assert.deepEqual(await attached(pool, 'chats'), {
@@ -737,7 +729,10 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
       { userId: 'b' },
       { userId: 'c' },
     ]);
-    assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+    assert.equal(
+      (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+      'fits',
+    );
   }),
 );
 
@@ -755,12 +750,16 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
       ],
       { name: 'test' },
     );
-    await declaration.apply(session(pool), { rows: 'replace' });
+    await declaration.apply(new NodePostgresQueryable(pool), {
+      rows: 'replace',
+    });
     await pool.query(`CREATE FUNCTION public.insert_chat() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO public.chats VALUES (NEW.id, NEW."userId"); RETURN NEW; END $$;
       CREATE TRIGGER chat_users_insert INSTEAD OF INSERT ON public.chat_users FOR EACH ROW EXECUTE FUNCTION public.insert_chat();
       CREATE TRIGGER refused BEFORE INSERT ON public.chats FOR EACH ROW EXECUTE FUNCTION public.refuse()`);
 
-    await declaration.apply(session(pool), { rows: rowsOption });
+    await declaration.apply(new NodePostgresQueryable(pool), {
+      rows: rowsOption,
+    });
 
     assert.deepEqual(
       await rows(
@@ -773,7 +772,10 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
       pool.query("INSERT INTO public.chat_users VALUES (1, 'a')"),
       { message: /cannot insert into view "chat_users"/ },
     );
-    assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+    assert.equal(
+      (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+      'fits',
+    );
   }),
 );
 
@@ -787,7 +789,7 @@ test('apply keeps the internal triggers of a foreign key and of a deferrable uni
     ],
     { name: 'test' },
   );
-  await declaration.apply(session(pool), { rows: 'replace' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   const internal = () =>
     rows(
       pool,
@@ -795,7 +797,7 @@ test('apply keeps the internal triggers of a foreign key and of a deferrable uni
     );
   const before = await internal();
 
-  await declaration.apply(session(pool), { rows: 'keep' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
   assert.deepEqual(await internal(), before);
   await assert.rejects(
@@ -824,22 +826,25 @@ test('apply keeps the trigger that a partition of a declared table gets from its
     ],
     { name: 'test' },
   );
-  await declaration.apply(session(pool), { rows: 'replace' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
 
-  await declaration.apply(session(pool), { rows: 'keep' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
   await pool.query("INSERT INTO public.events VALUES (1, '2026-06-01')");
 
   assert.deepEqual(await rows(pool, 'SELECT id FROM public.written'), [
     { id: 1 },
   ]);
-  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
 });
 
 test('apply keeps an index and a trigger on a table that the declaration does not name, and a view on a declared table', async () => {
   await using db = await database();
   const pool = db.pool();
   const declaration = new PostgresDeclaration(chats, { name: 'test' });
-  await declaration.apply(session(pool), { rows: 'replace' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query(`CREATE TABLE public.notes (id int PRIMARY KEY, body text);
     CREATE INDEX notes_by_body ON public.notes (body);
     CREATE FUNCTION public.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'refused'; END $$;
@@ -847,7 +852,7 @@ test('apply keeps an index and a trigger on a table that the declaration does no
     CREATE VIEW public.chat_users AS SELECT "userId" FROM public.chats;
     CREATE INDEX "idx_old_chats_userId" ON public.chats ("userId")`);
 
-  await declaration.apply(session(pool), { rows: 'keep' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
   assert.deepEqual(await attached(pool, 'notes'), {
     indexes: [{ name: 'notes_by_body' }, { name: 'notes_pkey' }],
@@ -869,10 +874,10 @@ test('apply keeps the constraints that the CREATE TABLE of a declared table make
     ],
     { name: 'test' },
   );
-  await declaration.apply(session(pool), { rows: 'replace' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query('CREATE INDEX chats_by_user ON public.chats ("userId")');
 
-  await declaration.apply(session(pool), { rows: 'keep' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
   assert.deepEqual(
     await rows(
@@ -900,7 +905,7 @@ test('apply with rows keep keeps the stored identity values, and the next insert
       'CREATE TABLE public.runs (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL)',
     ],
     { name: 'test' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query(`INSERT INTO public.runs (name) VALUES ('a'), ('b'), ('c');
     DELETE FROM public.runs WHERE name = 'a'`);
 
@@ -909,7 +914,7 @@ test('apply with rows keep keeps the stored identity values, and the next insert
       'CREATE TABLE public.runs (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL, status text)',
     ],
     { name: 'test' },
-  ).apply(session(pool), { rows: 'keep' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'keep' });
   await pool.query("INSERT INTO public.runs (name) VALUES ('d')");
 
   assert.deepEqual(
@@ -933,7 +938,7 @@ void test.each(
       const pool = db.pool();
       await new PostgresDeclaration(['CREATE SEQUENCE public.numbers'], {
         name: 'test',
-      }).apply(session(pool), { rows: 'replace' });
+      }).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
       await pool.query(
         "SELECT nextval('public.numbers') FROM generate_series(1, 5)",
       );
@@ -941,7 +946,7 @@ void test.each(
       await new PostgresDeclaration(
         ['CREATE SEQUENCE public.numbers INCREMENT BY 2'],
         { name: 'test' },
-      ).apply(session(pool), { rows: row.rows });
+      ).apply(new NodePostgresQueryable(pool), { rows: row.rows });
 
       assert.deepEqual(
         await rows(pool, "SELECT nextval('public.numbers')::text AS next"),
@@ -959,7 +964,7 @@ test('a stale view and a stale function are made from their new statements', asy
       'CREATE FUNCTION public.twice(a int) RETURNS int LANGUAGE sql AS $$ SELECT a * 2 $$',
     ],
     { name: 'test' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query(
     'CREATE VIEW public.answers AS SELECT value FROM public.answer',
   );
@@ -971,9 +976,12 @@ test('a stale view and a stale function are made from their new statements', asy
     { name: 'test' },
   );
 
-  await declaration.apply(session(pool), { rows: 'keep' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
-  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
   assert.deepEqual(
     await rows(
       pool,
@@ -989,7 +997,7 @@ test('a stored row that does not fit the declared table makes apply fail with th
   await new PostgresDeclaration(
     ['CREATE TABLE public.runs (id int PRIMARY KEY, name text)'],
     { name: 'test' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query('INSERT INTO public.runs VALUES (1, NULL)');
   const declaration = new PostgresDeclaration(
     [
@@ -999,11 +1007,14 @@ test('a stored row that does not fit the declared table makes apply fail with th
     { name: 'test' },
   );
 
-  await assert.rejects(declaration.apply(session(pool), { rows: 'keep' }), {
-    code: '23502',
-  });
+  await assert.rejects(
+    declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' }),
+    {
+      sqlState: '23502',
+    },
+  );
 
-  assert.deepEqual(await declaration.drift(session(pool)), {
+  assert.deepEqual(await declaration.drift(new NodePostgresQueryable(pool)), {
     drift: 'stale',
     objects: [
       { name: 'public.runs', kind: 'table', drift: 'stale' },
@@ -1031,11 +1042,14 @@ test('two applies at the same time on a stale database end with one rebuild and 
   );
 
   await Promise.all([
-    declaration.apply(session(pool), { rows: 'keep' }),
-    declaration.apply(session(pool), { rows: 'keep' }),
+    declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' }),
+    declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' }),
   ]);
 
-  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
   assert.deepEqual(
     await rows(
       pool,
@@ -1056,14 +1070,17 @@ test('apply with no rows throws TypeError and changes nothing', async () => {
 
   await assert.rejects(
     // @ts-expect-error -- a JavaScript caller can leave rows out.
-    declaration.apply(session(pool), {}),
+    declaration.apply(new NodePostgresQueryable(pool), {}),
     {
       name: 'TypeError',
       message:
         "apply needs rows: 'replace' or 'keep'. It has no default. It got undefined.",
     },
   );
-  assert.equal((await declaration.drift(session(pool))).drift, 'missing');
+  assert.equal(
+    (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+    'missing',
+  );
 });
 
 // The key of the lock of the package, as ADR 0014 gives it: the first 8 bytes
@@ -1085,7 +1102,9 @@ test('apply waits while another transaction holds the lock of the package', asyn
       { name: 'test' },
     );
 
-    const applied = declaration.apply(session(pool), { rows: 'replace' });
+    const applied = declaration.apply(new NodePostgresQueryable(pool), {
+      rows: 'replace',
+    });
     await waitFor(
       async () => {
         assert.deepEqual(
@@ -1098,11 +1117,17 @@ test('apply waits while another transaction holds the lock of the package', asyn
       },
       { signal: t.signal },
     );
-    assert.equal((await declaration.drift(session(pool))).drift, 'missing');
+    assert.equal(
+      (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+      'missing',
+    );
     await holder.query('ROLLBACK');
     await applied;
 
-    assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+    assert.equal(
+      (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+      'fits',
+    );
   } finally {
     holder.release();
   }
@@ -1124,7 +1149,7 @@ test('check does not wait while another transaction holds the lock of the packag
     const checking = db.pool({ options: '-c lock_timeout=2s' });
 
     await assert.rejects(
-      declaration.check(session(checking)),
+      declaration.check(new NodePostgresQueryable(checking)),
       SchemaDriftError,
     );
   } finally {
@@ -1133,49 +1158,27 @@ test('check does not wait while another transaction holds the lock of the packag
   }
 });
 
-// The session a host writes over node-postgres with a driver that honors the
-// signal of each query: an aborted signal stops the query before the pool
-// gets it. It keeps the signal of each query and each statement it sent.
+// The pool through NodePostgresQueryable, which honors the signal of each
+// query, seen by the host: it keeps the signal of each query, each statement
+// that ran, and the begin of each transaction.
 const honoring = (pool: Pool, afterSent: (sql: string) => void = () => {}) => {
   const signals: (AbortSignal | undefined)[] = [];
   const sent: string[] = [];
-  const send =
-    (
-      run: (
-        sql: string,
-        parameters: unknown[],
-      ) => Promise<{ readonly rows: readonly Record<string, unknown>[] }>,
-    ): PostgresSession['query'] =>
-    async (sql, parameters, options) => {
+  const watch = (on: PostgresQueryable): PostgresQueryable => ({
+    query: async (sql, parameters, options) => {
       signals.push(options?.signal);
-      options?.signal?.throwIfAborted();
+      const rows = await on.query(sql, parameters, options);
       sent.push(sql);
-      const { rows } = await run(sql, [...parameters]);
       afterSent(sql);
       return rows;
-    };
-  const session: PostgresSession = {
-    query: send((sql, parameters) => pool.query(sql, parameters)),
-    transaction: async (work) => {
-      const client = await pool.connect();
-      try {
-        sent.push('BEGIN');
-        await client.query('BEGIN');
-        const inner: PostgresSession = {
-          query: send((sql, parameters) => client.query(sql, parameters)),
-          transaction: async (nested) => nested(inner),
-        };
-        await work(inner);
-        await client.query('COMMIT');
-      } catch (error) {
-        await client.query('ROLLBACK');
-        throw error;
-      } finally {
-        client.release();
-      }
     },
-  };
-  return { session, signals, sent };
+    transaction: (work, options) =>
+      on.transaction((transaction) => {
+        sent.push('BEGIN');
+        return work(watch(transaction));
+      }, options),
+  });
+  return { session: watch(new NodePostgresQueryable(pool)), signals, sent };
 };
 
 void test.each(
@@ -1184,7 +1187,7 @@ void test.each(
       'drift',
       (
         declaration: PostgresDeclaration,
-        on: PostgresSession,
+        on: PostgresQueryable,
         signal: AbortSignal,
       ) => declaration.drift(on, { signal }),
     ],
@@ -1192,7 +1195,7 @@ void test.each(
       'check',
       (
         declaration: PostgresDeclaration,
-        on: PostgresSession,
+        on: PostgresQueryable,
         signal: AbortSignal,
       ) => declaration.check(on, { signal }),
     ],
@@ -1200,7 +1203,7 @@ void test.each(
       'apply',
       (
         declaration: PostgresDeclaration,
-        on: PostgresSession,
+        on: PostgresQueryable,
         signal: AbortSignal,
       ) => declaration.apply(on, { rows: 'replace', signal }),
     ],
@@ -1334,8 +1337,8 @@ test("a declaration that composes another package's statements applies them so t
     { name: 'test', ledgerSchema: 'app' },
   );
 
-  const before = await warehouse.drift(session(pool));
-  await warehouse.apply(session(pool), { rows: 'replace' });
+  const before = await warehouse.drift(new NodePostgresQueryable(pool));
+  await warehouse.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
 
   assert.deepEqual(before, {
     drift: 'missing',
@@ -1347,8 +1350,8 @@ test("a declaration that composes another package's statements applies them so t
     ],
     leftovers: [],
   });
-  await store.check(session(pool));
-  assert.deepEqual(await byHand.drift(session(pool)), {
+  await store.check(new NodePostgresQueryable(pool));
+  assert.deepEqual(await byHand.drift(new NodePostgresQueryable(pool)), {
     drift: 'fits',
     objects: [],
     leftovers: [],
@@ -1432,8 +1435,8 @@ test('a new database has none of the comments of a declaration, and apply writes
     ledgerSchema: 'app',
   });
 
-  const before = await declaration.drift(session(pool));
-  await declaration.apply(session(pool), { rows: 'replace' });
+  const before = await declaration.drift(new NodePostgresQueryable(pool));
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
 
   assert.deepEqual(
     before.objects.filter(({ kind }) => kind === 'comment'),
@@ -1450,7 +1453,7 @@ test('a new database has none of the comments of a declaration, and apply writes
     ],
   );
   assert.equal(before.drift, 'missing');
-  assert.deepEqual(await declaration.drift(session(pool)), {
+  assert.deepEqual(await declaration.drift(new NodePostgresQueryable(pool)), {
     drift: 'fits',
     objects: [],
     leftovers: [],
@@ -1467,7 +1470,7 @@ test('a changed comment makes only the comment stale, and apply with rows keep w
       "COMMENT ON TABLE public.runs IS 'Runs.'",
     ],
     { name: 'test' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query('INSERT INTO public.runs VALUES (1), (2)');
   // A rebuild makes the table again, under a new oid.
   const tableOid = "SELECT 'public.runs'::regclass::oid::text AS oid";
@@ -1480,15 +1483,18 @@ test('a changed comment makes only the comment stale, and apply with rows keep w
     { name: 'test' },
   );
 
-  const before = await declaration.drift(session(pool));
-  await declaration.apply(session(pool), { rows: 'keep' });
+  const before = await declaration.drift(new NodePostgresQueryable(pool));
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
   assert.deepEqual(before, {
     drift: 'stale',
     objects: [{ name: 'table public.runs', kind: 'comment', drift: 'stale' }],
     leftovers: [],
   });
-  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
   assert.deepEqual(await rows(pool, tableOid), oidBefore);
   assert.deepEqual(await rows(pool, 'SELECT id FROM public.runs ORDER BY id'), [
     { id: 1 },
@@ -1512,7 +1518,7 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
     await new PostgresDeclaration(
       ['CREATE TABLE public.runs (id int PRIMARY KEY, name text)', ...comments],
       { name: 'test' },
-    ).apply(session(pool), { rows: 'replace' });
+    ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
     const declaration = new PostgresDeclaration(
       [
         'CREATE TABLE public.runs (id int PRIMARY KEY, name text, status text)',
@@ -1521,9 +1527,11 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
       { name: 'test' },
     );
 
-    await declaration.apply(session(pool), { rows: rowsOption });
+    await declaration.apply(new NodePostgresQueryable(pool), {
+      rows: rowsOption,
+    });
 
-    assert.deepEqual(await declaration.drift(session(pool)), {
+    assert.deepEqual(await declaration.drift(new NodePostgresQueryable(pool)), {
       drift: 'fits',
       objects: [],
       leftovers: [],
@@ -1553,11 +1561,11 @@ test('a comment that a person removes by hand is missing, and apply writes it ag
     ],
     { name: 'test' },
   );
-  await declaration.apply(session(pool), { rows: 'replace' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query('COMMENT ON COLUMN public.runs.id IS NULL');
 
-  const before = await declaration.drift(session(pool));
-  await declaration.apply(session(pool), { rows: 'keep' });
+  const before = await declaration.drift(new NodePostgresQueryable(pool));
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
   assert.deepEqual(before, {
     drift: 'stale',
@@ -1586,7 +1594,7 @@ test('a stale view and a stale function get their declared comments again when a
       "COMMENT ON FUNCTION public.twice IS 'Doubles a number.'",
     ],
     { name: 'test' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   const declaration = new PostgresDeclaration(
     [
       'CREATE VIEW public.answer AS SELECT 42 AS value',
@@ -1597,9 +1605,12 @@ test('a stale view and a stale function get their declared comments again when a
     { name: 'test' },
   );
 
-  await declaration.apply(session(pool), { rows: 'keep' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
-  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
   assert.deepEqual(await descriptions(pool), [
     {
       object: 'function twice(integer)',
@@ -1710,9 +1721,12 @@ test('a stale function that views read is replaced, and the views read the new f
     { name: 'test' },
   );
 
-  await warehouse.apply(session(pool), { rows: 'keep' });
+  await warehouse.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
-  assert.equal((await warehouse.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await warehouse.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
   assert.deepEqual(
     await rows(
       pool,
@@ -1735,7 +1749,7 @@ test('a declared view that reads a stale function is made from its statement, wi
       ...view,
     ],
     { name: 'test' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   const declaration = new PostgresDeclaration(
     [
       "CREATE FUNCTION public.version() RETURNS text LANGUAGE sql AS $$ SELECT 'new' $$",
@@ -1744,9 +1758,9 @@ test('a declared view that reads a stale function is made from its statement, wi
     { name: 'test' },
   );
 
-  await declaration.apply(session(pool), { rows: 'keep' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
-  assert.deepEqual(await declaration.drift(session(pool)), {
+  assert.deepEqual(await declaration.drift(new NodePostgresQueryable(pool)), {
     drift: 'fits',
     objects: [],
     leftovers: [],
@@ -1766,8 +1780,11 @@ test('drift and check need only the query of the session: a session with no tran
     ['CREATE TABLE public.notes (id integer PRIMARY KEY)'],
     { name: 'test' },
   );
-  await table.apply(session(pool), { rows: 'keep' });
-  const reader: Pick<PostgresSession, 'query'> = { query: session(pool).query };
+  await table.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
+  const source = new NodePostgresQueryable(pool);
+  const reader: Pick<PostgresQueryable, 'query'> = {
+    query: source.query.bind(source),
+  };
 
   await table.check(reader);
   assert.equal((await table.drift(reader)).drift, 'fits');
@@ -1804,9 +1821,9 @@ test('a new database has none of the declared triggers, and apply makes each one
     ledgerSchema: 'app',
   });
 
-  const before = await declaration.drift(session(pool));
-  await declaration.apply(session(pool), { rows: 'replace' });
-  await declaration.check(session(pool));
+  const before = await declaration.drift(new NodePostgresQueryable(pool));
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
+  await declaration.check(new NodePostgresQueryable(pool));
   await pool.query("INSERT INTO app.runs VALUES (1, 'a'), (2, 'b')");
   await pool.query("UPDATE app.runs SET name = 'c' WHERE id = 2");
 
@@ -1851,12 +1868,12 @@ test('two declared triggers of one name on two tables are two objects: apply mak
     { name: 'test' },
   );
 
-  await declaration.apply(session(pool), { rows: 'replace' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query(
     "INSERT INTO app.runs VALUES (1, 'a'); INSERT INTO app.notes VALUES (1, 'b')",
   );
 
-  assert.deepEqual(await declaration.drift(session(pool)), {
+  assert.deepEqual(await declaration.drift(new NodePostgresQueryable(pool)), {
     drift: 'fits',
     objects: [],
     leftovers: [],
@@ -1878,11 +1895,11 @@ test('a declared trigger whose name only another table holds is missing', async 
     ],
     { name: 'test' },
   );
-  await declaration.apply(session(pool), { rows: 'replace' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query(`DROP TRIGGER audited ON app.notes;
     CREATE TRIGGER audited AFTER INSERT ON app.runs FOR EACH ROW EXECUTE FUNCTION app.audit_row('run')`);
 
-  assert.deepEqual(await declaration.drift(session(pool)), {
+  assert.deepEqual(await declaration.drift(new NodePostgresQueryable(pool)), {
     drift: 'stale',
     objects: [{ name: 'app.notes.audited', kind: 'trigger', drift: 'missing' }],
     leftovers: [],
@@ -1935,7 +1952,7 @@ test('a changed trigger statement makes only the trigger stale, and apply replac
   await using db = await database();
   const pool = db.pool();
   await new PostgresDeclaration(audited, { name: 'test' }).apply(
-    session(pool),
+    new NodePostgresQueryable(pool),
     {
       rows: 'replace',
     },
@@ -1945,8 +1962,8 @@ test('a changed trigger statement makes only the trigger stale, and apply replac
     { name: 'test' },
   );
 
-  const report = await changed.drift(session(pool));
-  await changed.apply(session(pool), { rows: 'keep' });
+  const report = await changed.drift(new NodePostgresQueryable(pool));
+  await changed.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
   await pool.query("INSERT INTO app.runs VALUES (1, 'a')");
 
   assert.deepEqual(report, {
@@ -1956,7 +1973,10 @@ test('a changed trigger statement makes only the trigger stale, and apply replac
     ],
     leftovers: [],
   });
-  assert.equal((await changed.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await changed.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
   assert.deepEqual(await audit(pool), [
     { event: 'batch 1' },
     { event: 'deferred a' },
@@ -1968,12 +1988,12 @@ test('a declared trigger that a person drops by hand is missing, one that a pers
   await using db = await database();
   const pool = db.pool();
   const declaration = new PostgresDeclaration(audited, { name: 'test' });
-  await declaration.apply(session(pool), { rows: 'replace' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query(`DROP TRIGGER runs_batched ON app.runs;
     ALTER TABLE app.runs DISABLE TRIGGER runs_audited`);
 
-  const report = await declaration.drift(session(pool));
-  await declaration.apply(session(pool), { rows: 'keep' });
+  const report = await declaration.drift(new NodePostgresQueryable(pool));
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
   await pool.query("INSERT INTO app.runs VALUES (1, 'a')");
 
   assert.deepEqual(report, {
@@ -1984,7 +2004,10 @@ test('a declared trigger that a person drops by hand is missing, one that a pers
     ],
     leftovers: [],
   });
-  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
   assert.deepEqual(await audit(pool), [
     { event: 'batch 1' },
     { event: 'deferred a' },
@@ -1997,7 +2020,7 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
     await using db = await database();
     const pool = db.pool();
     await new PostgresDeclaration(audited, { name: 'test' }).apply(
-      session(pool),
+      new NodePostgresQueryable(pool),
       {
         rows: 'replace',
       },
@@ -2015,7 +2038,9 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
       { name: 'test' },
     );
 
-    await declaration.apply(session(pool), { rows: rowsOption });
+    await declaration.apply(new NodePostgresQueryable(pool), {
+      rows: rowsOption,
+    });
     const copied = await audit(pool);
     await pool.query("INSERT INTO app.runs VALUES (2, 'b')");
 
@@ -2024,7 +2049,10 @@ void test.each(['keep', 'replace'] as const, (rowsOption) =>
       ...(rowsOption === 'keep' ? [{ id: 1 }] : []),
       { id: 2 },
     ]);
-    assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+    assert.equal(
+      (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+      'fits',
+    );
     assert.deepEqual(await audit(pool), [
       { event: 'batch 1' },
       { event: 'deferred b' },
@@ -2037,7 +2065,7 @@ test('a stale function that a declared trigger and an undeclared trigger execute
   await using db = await database();
   const pool = db.pool();
   await new PostgresDeclaration(audited, { name: 'test' }).apply(
-    session(pool),
+    new NodePostgresQueryable(pool),
     {
       rows: 'replace',
     },
@@ -2051,12 +2079,15 @@ test('a stale function that a declared trigger and an undeclared trigger execute
     { name: 'test' },
   );
 
-  await declaration.apply(session(pool), { rows: 'keep' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
   await pool.query(
     "INSERT INTO app.runs VALUES (1, 'a'); INSERT INTO app.notes VALUES (1, 'b')",
   );
 
-  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
   assert.deepEqual(await audit(pool), [
     { event: 'batch 1' },
     { event: 'new deferred a' },
@@ -2069,7 +2100,7 @@ test('apply makes a trigger that a stale table drops at its own place in the dec
   await using db = await database();
   const pool = db.pool();
   await new PostgresDeclaration(audited.slice(0, 6), { name: 'test' }).apply(
-    session(pool),
+    new NodePostgresQueryable(pool),
     {
       rows: 'replace',
     },
@@ -2085,10 +2116,13 @@ test('apply makes a trigger that a stale table drops at its own place in the dec
     { name: 'test' },
   );
 
-  await declaration.apply(session(pool), { rows: 'keep' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
   await pool.query("INSERT INTO app.runs VALUES (1, 'a')");
 
-  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
   assert.deepEqual(await audit(pool), [{ event: 'named a' }]);
 });
 
@@ -2103,7 +2137,7 @@ test('a declared INSTEAD OF trigger on a stale view is made again after apply re
     'CREATE TRIGGER run_names_insert INSTEAD OF INSERT ON app.run_names FOR EACH ROW EXECUTE FUNCTION app.insert_run()',
   ];
   await new PostgresDeclaration(view('id, name'), { name: 'test' }).apply(
-    session(pool),
+    new NodePostgresQueryable(pool),
     {
       rows: 'replace',
     },
@@ -2113,10 +2147,13 @@ test('a declared INSTEAD OF trigger on a stale view is made again after apply re
     { name: 'test' },
   );
 
-  await declaration.apply(session(pool), { rows: 'keep' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
   await pool.query("INSERT INTO app.run_names (id, name) VALUES (1, 'a')");
 
-  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
   assert.deepEqual(await rows(pool, 'SELECT loud FROM app.run_names'), [
     { loud: 'A' },
   ]);
@@ -2175,12 +2212,12 @@ test('an apply adds the owner to a ledger that an older version wrote and claims
     ],
     { name: '@zukhruf/runs/postgres' },
   );
-  await declaration.apply(session(pool), { rows: 'replace' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   // The ledger as a version before the owner wrote it: no operation of this
   // version makes it.
   await pool.query('ALTER TABLE public.zukhruf_schema_drift DROP COLUMN owner');
 
-  await declaration.apply(session(pool), { rows: 'keep' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
   assert.deepEqual(await ledger(pool), [
     {
@@ -2190,7 +2227,10 @@ test('an apply adds the owner to a ledger that an older version wrote and claims
     },
     { kind: 'table', name: 'public.runs', owner: '@zukhruf/runs/postgres' },
   ]);
-  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
 });
 
 test('an apply drops an index that an older version made and its ledger row, which has no owner, when the declaration no longer names it', async () => {
@@ -2202,7 +2242,7 @@ test('an apply drops an index that an older version made and its ledger row, whi
       'CREATE INDEX runs_by_name ON public.runs (name)',
     ],
     { name: 'runs' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   // The ledger as a version before the owner wrote it.
   await pool.query('ALTER TABLE public.zukhruf_schema_drift DROP COLUMN owner');
   const declaration = new PostgresDeclaration(
@@ -2210,7 +2250,7 @@ test('an apply drops an index that an older version made and its ledger row, whi
     { name: 'runs' },
   );
 
-  await declaration.apply(session(pool), { rows: 'keep' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
   assert.deepEqual(await relations(pool, 'public'), [
     { name: 'runs', kind: 'r' },
@@ -2229,7 +2269,7 @@ test('apply refuses a declaration that names an object of another declaration, a
   await new PostgresDeclaration(
     ['CREATE TABLE public.runs (id int PRIMARY KEY)'],
     { name: '@zukhruf/runs/postgres' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   const other = new PostgresDeclaration(
     [
       'CREATE TABLE public.notes (id int PRIMARY KEY)',
@@ -2238,11 +2278,14 @@ test('apply refuses a declaration that names an object of another declaration, a
     { name: '@zukhruf/notes/postgres' },
   );
 
-  await assert.rejects(other.apply(session(pool), { rows: 'replace' }), {
-    name: 'Error',
-    message:
-      "An object of the declaration belongs to another declaration: public.runs (table) belongs to '@zukhruf/runs/postgres'.",
-  });
+  await assert.rejects(
+    other.apply(new NodePostgresQueryable(pool), { rows: 'replace' }),
+    {
+      name: 'Error',
+      message:
+        "An object of the declaration belongs to another declaration: public.runs (table) belongs to '@zukhruf/runs/postgres'.",
+    },
+  );
   assert.deepEqual(
     await rows(pool, "SELECT to_regclass('public.notes') AS notes"),
     [{ notes: null }],
@@ -2263,12 +2306,12 @@ test('apply takes a schema that another declaration made, as several Helm releas
     ['CREATE SCHEMA app', 'CREATE TABLE app.notes (id int PRIMARY KEY)'],
     { name: '@zukhruf/notes/postgres' },
   );
-  await runs.apply(session(pool), { rows: 'replace' });
+  await runs.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
 
-  await notes.apply(session(pool), { rows: 'replace' });
+  await notes.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
 
-  await runs.check(session(pool));
-  await notes.check(session(pool));
+  await runs.check(new NodePostgresQueryable(pool));
+  await notes.check(new NodePostgresQueryable(pool));
   assert.deepEqual(await ledger(pool), [
     { kind: 'schema', name: 'app', owner: '@zukhruf/runs/postgres' },
     { kind: 'table', name: 'app.notes', owner: '@zukhruf/notes/postgres' },
@@ -2292,11 +2335,11 @@ test('apply with rows keep drops each object that the declaration no longer name
       'CREATE TRIGGER runs_refused BEFORE DELETE ON public.runs FOR EACH ROW EXECUTE FUNCTION public.refuse()',
     ],
     { name: 'runs' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query("INSERT INTO public.runs VALUES (1, 'a')");
   const declaration = new PostgresDeclaration([runs], { name: 'runs' });
 
-  await declaration.apply(session(pool), { rows: 'keep' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
   assert.deepEqual(await relations(pool, 'public'), [
     { name: 'runs', kind: 'r' },
@@ -2331,7 +2374,10 @@ test('apply with rows keep drops each object that the declaration no longer name
   assert.deepEqual(await ledger(pool), [
     { kind: 'table', name: 'public.runs', owner: 'runs' },
   ]);
-  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
 });
 
 test('apply with rows keep refuses a removed table that has rows with SchemaDriftError naming the table and its rows, and changes nothing', async () => {
@@ -2344,7 +2390,7 @@ test('apply with rows keep refuses a removed table that has rows with SchemaDrif
       'CREATE VIEW public.archived AS SELECT id FROM public.archive',
     ],
     { name: 'runs' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query('INSERT INTO public.archive VALUES (1), (2)');
   const declaration = new PostgresDeclaration(
     ['CREATE TABLE public.runs (id int PRIMARY KEY)'],
@@ -2352,10 +2398,12 @@ test('apply with rows keep refuses a removed table that has rows with SchemaDrif
   );
   const before = await ledger(pool);
 
-  const error = await declaration.apply(session(pool), { rows: 'keep' }).then(
-    () => undefined,
-    (rejected: unknown) => rejected,
-  );
+  const error = await declaration
+    .apply(new NodePostgresQueryable(pool), { rows: 'keep' })
+    .then(
+      () => undefined,
+      (rejected: unknown) => rejected,
+    );
 
   assert.ok(error instanceof SchemaDriftError);
   assert.deepEqual(error.objects, [
@@ -2385,7 +2433,7 @@ test('apply with rows replace drops a removed table that has rows', async () => 
       'CREATE TABLE public.archive (id int PRIMARY KEY, run int REFERENCES public.runs (id))',
     ],
     { name: 'runs' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query(
     'INSERT INTO public.runs VALUES (1); INSERT INTO public.archive VALUES (1, 1)',
   );
@@ -2394,7 +2442,7 @@ test('apply with rows replace drops a removed table that has rows', async () => 
     { name: 'runs' },
   );
 
-  await declaration.apply(session(pool), { rows: 'replace' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
 
   assert.deepEqual(
     await rows(pool, "SELECT to_regclass('public.archive') AS archive"),
@@ -2412,13 +2460,13 @@ test('apply never drops a schema that the declaration no longer names: it forget
   await new PostgresDeclaration(
     ['CREATE SCHEMA app', 'CREATE TABLE app.runs (id int PRIMARY KEY)'],
     { name: 'runs' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   const declaration = new PostgresDeclaration(
     ['CREATE TABLE public.runs (id int PRIMARY KEY)'],
     { name: 'runs' },
   );
 
-  await declaration.apply(session(pool), { rows: 'keep' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
   assert.deepEqual(await relations(pool, 'app'), []);
   assert.deepEqual(
@@ -2443,7 +2491,7 @@ test('apply drops a removed table after the declared view that read it, and make
       "COMMENT ON VIEW public.run_ids IS 'The ids.'",
     ],
     { name: 'runs' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   const declaration = new PostgresDeclaration(
     [
       'CREATE TABLE public.runs (id int PRIMARY KEY)',
@@ -2453,7 +2501,7 @@ test('apply drops a removed table after the declared view that read it, and make
     { name: 'runs' },
   );
 
-  await declaration.apply(session(pool), { rows: 'keep' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
   await pool.query('INSERT INTO public.runs VALUES (7)');
 
   assert.deepEqual(await rows(pool, 'SELECT id FROM public.run_ids'), [
@@ -2463,7 +2511,10 @@ test('apply drops a removed table after the declared view that read it, and make
     await rows(pool, "SELECT to_regclass('public.old_runs') AS old"),
     [{ old: null }],
   );
-  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
 });
 
 test('a view that no declaration names on a removed table makes apply fail with the error of the database, and the database stays as it was', async () => {
@@ -2475,7 +2526,7 @@ test('a view that no declaration names on a removed table makes apply fail with 
       'CREATE TABLE public.archive (id int PRIMARY KEY)',
     ],
     { name: 'runs' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query(
     'CREATE VIEW public.archived AS SELECT id FROM public.archive',
   );
@@ -2485,9 +2536,12 @@ test('a view that no declaration names on a removed table makes apply fail with 
   );
   const before = await ledger(pool);
 
-  await assert.rejects(declaration.apply(session(pool), { rows: 'keep' }), {
-    code: '2BP01',
-  });
+  await assert.rejects(
+    declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' }),
+    {
+      sqlState: '2BP01',
+    },
+  );
   assert.deepEqual(
     await rows(pool, "SELECT to_regclass('public.archive')::text AS archive"),
     [{ archive: 'archive' }],
@@ -2507,7 +2561,7 @@ test("a declaration that composes another package's statements owns them under i
     { name: '@elt/warehouse/postgres' },
   );
 
-  await warehouse.apply(session(pool), { rows: 'replace' });
+  await warehouse.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
 
   assert.deepEqual(await ledger(pool), [
     {
@@ -2517,16 +2571,19 @@ test("a declaration that composes another package's statements owns them under i
     },
     { kind: 'table', name: 'public.runs', owner: '@elt/warehouse/postgres' },
   ]);
-  await store.check(session(pool));
-  await assert.rejects(store.apply(session(pool), { rows: 'replace' }), {
-    message:
-      "An object of the declaration belongs to another declaration: public.checkpoints (table) belongs to '@elt/warehouse/postgres'.",
-  });
+  await store.check(new NodePostgresQueryable(pool));
+  await assert.rejects(
+    store.apply(new NodePostgresQueryable(pool), { rows: 'replace' }),
+    {
+      message:
+        "An object of the declaration belongs to another declaration: public.checkpoints (table) belongs to '@elt/warehouse/postgres'.",
+    },
+  );
 
   await new PostgresDeclaration(
     ['CREATE TABLE public.runs (id int PRIMARY KEY)'],
     { name: '@elt/warehouse/postgres' },
-  ).apply(session(pool), { rows: 'keep' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
   assert.deepEqual(
     await rows(pool, "SELECT to_regclass('public.checkpoints') AS checkpoints"),
@@ -2545,12 +2602,12 @@ test('apply keeps an index that another declaration owns on a declared table', a
     ['CREATE INDEX chats_by_user ON public.chats ("userId")'],
     { name: 'search' },
   );
-  await chats.apply(session(pool), { rows: 'replace' });
-  await search.apply(session(pool), { rows: 'replace' });
+  await chats.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
+  await search.apply(new NodePostgresQueryable(pool), { rows: 'replace' });
 
-  await chats.apply(session(pool), { rows: 'keep' });
+  await chats.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
-  await search.check(session(pool));
+  await search.check(new NodePostgresQueryable(pool));
   assert.deepEqual(await ledger(pool), [
     { kind: 'index', name: 'public.chats_by_user', owner: 'search' },
     { kind: 'table', name: 'public.chats', owner: 'chats' },
@@ -2558,17 +2615,18 @@ test('apply keeps an index that another declaration owns on a declared table', a
 });
 
 // The session counts each query that it sends, in the transaction too.
-function counting(inner: PostgresSession): {
-  session: PostgresSession;
+function counting(inner: PostgresQueryable): {
+  session: PostgresQueryable;
   queries: () => number;
 } {
   let sent = 0;
-  const wrap = (wrapped: PostgresSession): PostgresSession => ({
+  const wrap = (wrapped: PostgresQueryable): PostgresQueryable => ({
     query: (sql, parameters, options) => {
       sent += 1;
       return wrapped.query(sql, parameters, options);
     },
-    transaction: (work) => wrapped.transaction((t) => work(wrap(t))),
+    transaction: (work, options) =>
+      wrapped.transaction((t) => work(wrap(t)), options),
   });
   return { session: wrap(inner), queries: () => sent };
 }
@@ -2596,9 +2654,11 @@ function tables(schema: string, count: number, stale = false) {
 // The queries of the call, through the counting session.
 async function sent(
   pool: Pool,
-  call: (session: PostgresSession) => Promise<unknown>,
+  call: (session: PostgresQueryable) => Promise<unknown>,
 ): Promise<number> {
-  const { session: wrapped, queries } = counting(session(pool));
+  const { session: wrapped, queries } = counting(
+    new NodePostgresQueryable(pool),
+  );
   await call(wrapped);
   return queries();
 }
@@ -2614,7 +2674,9 @@ test('drift sends two queries to a new database, check and drift one and apply f
     const pool = db.pool();
     const declaration = tables(schema, count);
     const fresh = await sent(pool, (s) => declaration.drift(s));
-    await declaration.apply(session(pool), { rows: 'replace' });
+    await declaration.apply(new NodePostgresQueryable(pool), {
+      rows: 'replace',
+    });
     counts.push({
       fresh,
       check: await sent(pool, (s) => declaration.check(s)),
@@ -2638,7 +2700,9 @@ test('apply of one stale table sends as many queries for 12 declared tables as f
     ['few', 2],
     ['many', 12],
   ] as const) {
-    await tables(schema, count).apply(session(pool), { rows: 'replace' });
+    await tables(schema, count).apply(new NodePostgresQueryable(pool), {
+      rows: 'replace',
+    });
     await pool.query(`INSERT INTO ${schema}.t0 (name) VALUES ('kept')`);
     counts.push({
       keep: await sent(pool, (s) =>
@@ -2663,21 +2727,24 @@ test('apply drops a table that the declaration no longer names after it rebuilds
       'CREATE TABLE public.runs (id int PRIMARY KEY, kind int REFERENCES public.kinds (id))',
     ],
     { name: 'runs' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query('INSERT INTO public.runs (id) VALUES (1)');
   const declaration = new PostgresDeclaration(
     ['CREATE TABLE public.runs (id int PRIMARY KEY, kind int)'],
     { name: 'runs' },
   );
 
-  await declaration.apply(session(pool), { rows: 'keep' });
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
 
   assert.deepEqual(
     await rows(pool, "SELECT to_regclass('public.kinds') AS kinds"),
     [{ kinds: null }],
   );
   assert.deepEqual(await rows(pool, 'SELECT id FROM public.runs'), [{ id: 1 }]);
-  assert.equal((await declaration.drift(session(pool))).drift, 'fits');
+  assert.equal(
+    (await declaration.drift(new NodePostgresQueryable(pool))).drift,
+    'fits',
+  );
 });
 
 test('drift lists an object that the name owns and no longer names as a leftover, its drift stays fits, and check passes', async () => {
@@ -2691,10 +2758,10 @@ test('drift lists an object that the name owns and no longer names as a leftover
       'CREATE TABLE public.archive (id int PRIMARY KEY)',
     ],
     { name: 'runs' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   const declaration = new PostgresDeclaration([runs], { name: 'runs' });
 
-  assert.deepEqual(await declaration.drift(session(pool)), {
+  assert.deepEqual(await declaration.drift(new NodePostgresQueryable(pool)), {
     drift: 'fits',
     objects: [],
     leftovers: [
@@ -2702,7 +2769,7 @@ test('drift lists an object that the name owns and no longer names as a leftover
       { name: 'public.archive', kind: 'table' },
     ],
   });
-  await declaration.check(session(pool));
+  await declaration.check(new NodePostgresQueryable(pool));
 });
 
 test('drift of a ledger that a version before the owner wrote lists no leftover', async () => {
@@ -2712,12 +2779,12 @@ test('drift of a ledger that a version before the owner wrote lists no leftover'
   await new PostgresDeclaration(
     [runs, 'CREATE TABLE public.archive (id int PRIMARY KEY)'],
     { name: 'runs' },
-  ).apply(session(pool), { rows: 'replace' });
+  ).apply(new NodePostgresQueryable(pool), { rows: 'replace' });
   await pool.query('ALTER TABLE public.zukhruf_schema_drift DROP COLUMN owner');
 
   assert.deepEqual(
     await new PostgresDeclaration([runs], { name: 'runs' }).drift(
-      session(pool),
+      new NodePostgresQueryable(pool),
     ),
     { drift: 'fits', objects: [], leftovers: [] },
   );

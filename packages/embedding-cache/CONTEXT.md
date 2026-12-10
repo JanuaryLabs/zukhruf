@@ -28,8 +28,8 @@ _Avoid_: Uncached text
 Where the cache keeps each key and its vector: memory, a SQLite table or a SQL Server table. A store has `get` and `set`.
 _Avoid_: Backend, repository, cache (for the store alone)
 
-**Session**:
-The one connection to SQL Server that the host gives the SQL Server store, as a `SqlServerSession`. The host writes it over its own driver, so the package imports no driver. It has only `query(sql, parameters, options?)`, which resolves to the rows of one batch. `open` gives its signal to each query of its check. The host applies the declaration through its own session of `@zukhruf/schema-drift`, which also has `transaction` (`src/sqlserver.ts`).
+**Queryable**:
+What the SQL Server store sends its SQL through: `Pick<SqlServerQueryable, 'query'>` of `@zukhruf/sql/sqlserver`, such as a `SqlServerDataSource`. The package imports no driver. `query(sql, parameters, options?)` resolves to the rows of one statement. `open` gives its signal to each query of its check. The host applies the declaration of `@zukhruf/schema-drift` through a queryable that also has `transaction` (`src/sqlserver.ts`).
 _Avoid_: Driver, client, pool (the objects of the host's driver)
 
 **Declaration**:

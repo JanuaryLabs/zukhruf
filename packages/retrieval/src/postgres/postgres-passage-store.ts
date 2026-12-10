@@ -1,13 +1,17 @@
+import type {
+  PostgresParameter,
+  PostgresQueryable,
+} from '@zukhruf/sql/postgres';
+
 import type { PassageStore } from '../passage-store.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
 import { identifier } from '../sql/identifier.ts';
 import { bind } from './bind.ts';
 import { passage, passageJson } from './passage-row.ts';
-import type { PostgresSession } from './postgres-session.ts';
 
 /** The connection and the relations of a PostgresPassageStore, which the Postgres retrievers read through it. */
 export type PostgresContract<M extends Metadata> = {
-  readonly session: PostgresSession;
+  readonly queryable: Pick<PostgresQueryable, 'query'>;
   /** The passages, qualified by the schema of the store when it has one. */
   readonly passages: string;
   /** Another relation of the contract, such as the passage vectors, qualified as the passages are. */
@@ -44,14 +48,14 @@ export function contractOf<M extends Metadata>(
 export class PostgresPassageStore<
   M extends Metadata = Metadata,
 > implements PassageStore<M> {
-  readonly #session: PostgresSession;
+  readonly #queryable: Pick<PostgresQueryable, 'query'>;
   readonly #schema: string | undefined;
   readonly #passages: string;
   readonly #metadata: (columns: Metadata) => M;
 
   static {
     bridge.contractOf = (store) => ({
-      session: store.#session,
+      queryable: store.#queryable,
       passages: store.#passages,
       relation: (name) => store.#relation(name),
       metadata: store.#metadata,
@@ -59,7 +63,7 @@ export class PostgresPassageStore<
   }
 
   constructor(options: {
-    readonly session: PostgresSession;
+    readonly queryable: Pick<PostgresQueryable, 'query'>;
     /** The schema of the contract; the search_path of the session finds each relation when absent. */
     readonly schema?: string;
     readonly passages: string;
@@ -74,7 +78,7 @@ export class PostgresPassageStore<
      */
     readonly metadata: (columns: Metadata) => M;
   }) {
-    this.#session = options.session;
+    this.#queryable = options.queryable;
     this.#schema = options.schema;
     this.#passages = this.#relation(options.passages);
     this.#metadata = options.metadata;
@@ -90,10 +94,10 @@ export class PostgresPassageStore<
     ids: readonly string[],
     options: { readonly signal?: AbortSignal } = {},
   ): Promise<ReadonlyMap<string, StoredPassage<M>>> {
-    const parameters: unknown[] = [];
+    const parameters: PostgresParameter[] = [];
     const row = passageJson(parameters, this.#passages);
     const list = bind(parameters, JSON.stringify(ids));
-    const rows = await this.#session.query(
+    const rows = await this.#queryable.query(
       `SELECT ${row} AS "passage" FROM ${this.#passages} p WHERE p."id"::text IN (SELECT jsonb_array_elements_text(${list}::jsonb))`,
       parameters,
       options.signal === undefined ? {} : { signal: options.signal },
@@ -117,12 +121,12 @@ export class PostgresPassageStore<
     readonly windowSize: number;
     readonly signal?: AbortSignal;
   }): Promise<StoredPassage<M>[]> {
-    const parameters: unknown[] = [];
+    const parameters: PostgresParameter[] = [];
     const row = passageJson(parameters, this.#passages);
     const source = bind(parameters, options.source);
     const from = bind(parameters, options.seq - options.windowSize);
     const to = bind(parameters, options.seq + options.windowSize);
-    const rows = await this.#session.query(
+    const rows = await this.#queryable.query(
       `SELECT ${row} AS "passage" FROM ${this.#passages} p WHERE p."source" = ${source} AND p."seq" BETWEEN ${from} AND ${to} ORDER BY p."seq", p."id"::text COLLATE "C"`,
       parameters,
       options.signal === undefined ? {} : { signal: options.signal },

@@ -103,12 +103,45 @@ const TRANSIENT = new Set([
   '57P05',
 ]);
 
-/** The class of the kind of `sqlState`, or the base class when it has none. */
-export function serverFailure(
-  sqlState: string,
-  message: string,
-  cause: unknown,
-): PostgresError {
-  const Kind = KINDS.get(sqlState) ?? PostgresError;
-  return new Kind(sqlState, message, cause);
+/**
+ * The codes of a connection that the network or the server ended: Node's
+ * ECONNRESET, which pg gives as it is and Prisma's pg adapter maps to
+ * ConnectionClosed (@prisma/adapter-pg 7.10.1, dist/index.mjs:554-557), and
+ * postgres.js's CONNECTION_CLOSED, whose cause is the socket's error
+ * (postgres/src/connection.js:841).
+ */
+const CLOSED = new Set(['ECONNRESET', 'CONNECTION_CLOSED']);
+
+/**
+ * The package's error of an error that a Postgres driver threw, named after
+ * Prisma's mapDriverError (ADR 0012): an error that the server sent gives the
+ * class of its SQLSTATE, or `PostgresError`, and a connection that ended gives
+ * `PostgresConnectionClosedError`. Any other value comes back as it is.
+ *
+ * pg's DatabaseError (pg-protocol/dist/parser.js:306-308) and postgres.js's
+ * PostgresError (postgres/src/protocol.js:377-407) both carry the server's
+ * `severity` and the SQLSTATE in `code`. postgres.js copies an error for each
+ * query with Object.create (postgres/src/connection.js:1510-1515), so the copy
+ * fails Error.isError and the check reads the fields.
+ */
+export function mapDriverError(error: unknown): unknown {
+  if (
+    typeof error !== 'object' ||
+    error === null ||
+    !('code' in error) ||
+    !('message' in error) ||
+    typeof error.message !== 'string'
+  )
+    return error;
+  if (
+    'severity' in error &&
+    typeof error.severity === 'string' &&
+    typeof error.code === 'string'
+  ) {
+    const Kind = KINDS.get(error.code) ?? PostgresError;
+    return new Kind(error.code, error.message, error);
+  }
+  if (typeof error.code === 'string' && CLOSED.has(error.code))
+    return new PostgresConnectionClosedError(error.message, error);
+  return error;
 }

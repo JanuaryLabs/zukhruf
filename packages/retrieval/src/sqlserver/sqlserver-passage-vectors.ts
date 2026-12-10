@@ -1,13 +1,14 @@
+import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
+
 import type { Metadata } from '../passage.ts';
 import {
   type SqlServerPassageStore,
   contractOf,
 } from './sqlserver-passage-store.ts';
-import type { SqlServerSession } from './sqlserver-session.ts';
 
 /** The passage vectors and the passages that a vector search of SQL Server reads. */
 export type PassageVectorsRelation<M extends Metadata> = {
-  readonly session: SqlServerSession;
+  readonly queryable: Pick<SqlServerQueryable, 'query'>;
   /** The passages, qualified by the schema of the store when it has one. */
   readonly passages: string;
   /** Reads the metadata of a passage from the other columns of its row. */
@@ -49,14 +50,14 @@ export class SqlServerPassageVectors<M extends Metadata = Metadata> {
   }
 
   constructor(options: {
-    /** The store of the passages, whose session and schema the search uses. */
+    /** The store of the passages, whose queryable and schema the search uses. */
     readonly store: SqlServerPassageStore<M>;
     /** The passage vectors, in the schema of the store. */
     readonly table: string;
   }) {
     const contract = contractOf(options.store);
     this.#relation = {
-      session: contract.session,
+      queryable: contract.queryable,
       passages: contract.passages,
       metadata: contract.metadata,
       vectors: contract.relation(options.table),

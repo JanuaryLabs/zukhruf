@@ -5,7 +5,7 @@ import pg from 'pg';
 import type { Clock } from '@zukhruf/async';
 import { Proxy, Timeout } from '@zukhruf/chaos';
 import { Server, TcpEndpoint } from '@zukhruf/net';
-import type { PostgresSession as SchemaDriftSession } from '@zukhruf/schema-drift/postgres';
+import { NodePostgresQueryable } from '@zukhruf/sql/postgres';
 import { waitFor } from '@zukhruf/testing/async';
 import {
   type DatabaseOptions,
@@ -31,34 +31,6 @@ import {
 } from '../contract/subject.ts';
 import { silentlyReconnectingSession } from '../silently-reconnecting-session.ts';
 
-/**
- * The session of schema-drift that a host writes over node-postgres for
- * `PostgresStore.install`: queries on the pool, and a transaction on one
- * client of it.
- */
-export const installSession = (pool: pg.Pool): SchemaDriftSession => ({
-  query: async (sql, parameters) =>
-    (await pool.query(sql, [...parameters])).rows,
-  transaction: async (work) => {
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      const inner: SchemaDriftSession = {
-        query: async (sql, parameters) =>
-          (await client.query(sql, [...parameters])).rows,
-        transaction: async (nested) => nested(inner),
-      };
-      await work(inner);
-      await client.query('COMMIT');
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
-  },
-});
-
 /** Runs `PostgresStore.install` on the database at `location`, as the host does before it starts. */
 export async function installAt(
   location: string,
@@ -66,7 +38,7 @@ export async function installAt(
 ): Promise<void> {
   const pool = new pg.Pool({ connectionString: location });
   try {
-    await PostgresStore.install(installSession(pool), options);
+    await PostgresStore.install(new NodePostgresQueryable(pool), options);
   } finally {
     await pool.end();
   }

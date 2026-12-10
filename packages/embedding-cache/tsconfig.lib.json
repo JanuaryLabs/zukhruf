@@ -19,6 +19,9 @@
     },
     {
       "path": "../process/tsconfig.lib.json"
+    },
+    {
+      "path": "../sql/tsconfig.lib.json"
     }
   ]
 }

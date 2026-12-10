@@ -1,5 +1,7 @@
 # A store checks its table when it opens, and the host applies the declaration that the store exports
 
+Amended on 2026-12-10 (#6882): the package's own `SqlServerSession` is gone. `open` takes `queryable`, `Pick<SqlServerQueryable, 'query'>` of `@zukhruf/sql/sqlserver`, and the host applies the declaration through a queryable with `transaction`, such as `SqlServerDataSource`. The text below keeps the names of its day.
+
 Status: Accepted 2026-12-02 (backlog #6874).
 
 Decision-makers: Ezz, with the session of rollout R1. Ezz ruled on 2026-12-01 (#2625 triage): a package declares its tables and exports the declaration, the host applies it, and the open of a store only checks and throws a named error. On 2026-12-02 he gave the shape for this package: `declaration(table)` on each SQL store, a check in the SQLite constructor, a static `open` on the SQL Server store, and no lazy create. The build of step R1a chose the table names below and the tests.

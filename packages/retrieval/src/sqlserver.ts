@@ -12,5 +12,4 @@ export {
 } from './sqlserver/sqlserver-match.ts';
 export { SqlServerPassageStore } from './sqlserver/sqlserver-passage-store.ts';
 export { SqlServerPassageVectors } from './sqlserver/sqlserver-passage-vectors.ts';
-export type { SqlServerSession } from './sqlserver/sqlserver-session.ts';
 export type { SqlServerVectorSearch } from './sqlserver/sqlserver-vector-search.ts';

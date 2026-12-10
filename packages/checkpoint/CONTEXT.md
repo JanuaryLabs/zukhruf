@@ -90,9 +90,9 @@ _Avoid_: Backend, repository, storage
 The CREATE statements of the two tables of a SQL store, as a declaration of `@zukhruf/schema-drift`: `SqliteCheckpointStore.declaration`, `PostgresCheckpointStore.declaration(schema)`, `SqlServerCheckpointStore.declaration(schema)`. The host applies it. The store checks it when it opens, and runs no DDL.
 _Avoid_: Migration, schema setup, install
 
-**Session**:
-The port through which the Postgres or the SQL Server store sends its SQL: `query`, and `transaction`, which runs work on one connection in one transaction, in the order the work sends its queries. The host writes it over its own driver, as for the sessions of `@zukhruf/retrieval`.
-_Avoid_: Client, connection, driver
+**Queryable**:
+The port through which the Postgres or the SQL Server store sends its SQL: `PostgresQueryable` and `SqlServerQueryable` of `@zukhruf/sql`, with `query`, and `transaction`, which runs work on one connection in one transaction, in the order the work sends its queries. The host gives an adapter of `@zukhruf/sql` over its own driver, or a `SqlServerDataSource`.
+_Avoid_: Session, client, connection, driver
 
 **Tracker**:
 A record of the batches that a reader handles out of order. It gives the highest position below which each batch is done. A capped tracker waits while more than its capacity is open. After Go's `Jeffail/checkpoint`.

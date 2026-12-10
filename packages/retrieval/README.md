@@ -196,7 +196,7 @@ Output:
 The query model openai/text-embedding-3-small is not the model of the stored vectors, toy/three-words
 ```
 
-On Postgres, the store takes a session: one `query(sql, parameters, { signal })` method over the driver of the host, with positional parameters, `$1` for the first. So the package imports no driver. "Cancel a search" shows a session that cancels its query when the signal aborts.
+On Postgres, the store takes a queryable: `Pick<PostgresQueryable, 'query'>` of `@zukhruf/sql/postgres`, one `query(sql, parameters, { signal })` method with positional parameters, `$1` for the first. `NodePostgresQueryable` gives it over a pg pool of the host, and `PostgresJsQueryable` over postgres.js, so the package imports no driver. Each cancels its query on the server when the signal aborts ("Cancel a search").
 
 The vector search is a strategy that the retriever holds, as on SQL Server. `PgvectorExactSearch` compares the query with every vector of its model identity and gives the exact nearest passages, also when the passage vectors have an HNSW index: it orders by `(vector <=> query) + 0`, which no index serves. `HnswSearch` sends `ORDER BY vector <=> query LIMIT topK`, which an HNSW index serves, and the planner walks the index when that is cheaper than reading every vector. It filters as it walks, with pgvector's iterative index scan in strict order, so `topK` passages come back until the walk has visited `hnsw.max_scan_tuples` vectors, 20,000 by default; past that budget it gives fewer, with no error. Two retrievers over one `PostgresPassageVectors` read the same relation ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
 
@@ -209,13 +209,11 @@ import {
   PostgresPassageStore,
   PostgresPassageVectors,
 } from '@zukhruf/retrieval/postgres';
+import { NodePostgresQueryable } from '@zukhruf/sql/postgres';
 
 const pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
 const pgStore = new PostgresPassageStore({
-  session: {
-    query: async (sql, parameters) =>
-      (await pool.query(sql, [...parameters])).rows,
-  },
+  queryable: new NodePostgresQueryable(pool),
   schema: 'rag', // the search_path of the session finds the relations when absent
   passages: 'docs_passages',
   metadata: Doc.parse,
@@ -325,11 +323,9 @@ Output:
 
 ## Search SQL Server
 
-`@zukhruf/retrieval/sqlserver` needs SQL Server 2025 or Azure SQL for `VECTOR` and `VECTOR_DISTANCE`, and Full-Text Search for the keyword retriever. The session takes named parameters, `@p0` for the key `p0`, as the SQL Server store of `@zukhruf/embedding-cache` does, so the package imports no driver.
+`@zukhruf/retrieval/sqlserver` needs SQL Server 2025 or Azure SQL for `VECTOR` and `VECTOR_DISTANCE`, and Full-Text Search for the keyword retriever. The store takes a queryable, `Pick<SqlServerQueryable, 'query'>` of `@zukhruf/sql/sqlserver`, with named parameters, `@p0` for the key `p0`, as the SQL Server store of `@zukhruf/embedding-cache` does. `SqlServerDataSource` gives it, so the package imports no driver.
 
 ```ts
-import mssql from 'mssql';
-
 import {
   ApproximateSearch,
   ExactSearch,
@@ -340,20 +336,16 @@ import {
   SqlServerPassageStore,
   SqlServerPassageVectors,
 } from '@zukhruf/retrieval/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
 
-const connection = await new mssql.ConnectionPool(
-  process.env['SQLSERVER_URL'] ?? '',
-).connect();
+await using dataSource = new SqlServerDataSource({
+  server: 'localhost',
+  database: 'app',
+  user: 'app',
+  password: process.env['SQLSERVER_PASSWORD'],
+});
 const msStore = new SqlServerPassageStore({
-  session: {
-    async query(sql, parameters) {
-      const request = connection.request();
-      for (const [name, value] of Object.entries(parameters)) {
-        request.input(name, value);
-      }
-      return (await request.query(sql)).recordset ?? [];
-    },
-  },
+  queryable: dataSource,
   schema: 'rag', // the default schema of the user when absent
   passages: 'docs_passages',
   metadata: Doc.parse,
@@ -1417,50 +1409,9 @@ On Postgres, pgvector filters after the approximate index scan, so a filtered ca
 
 ## Cancel a search
 
-Every async call of the package takes an optional `signal`, the name of `fetch` and Node ([ADR 0017](./docs/adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md)): `retrieve`, `retrieveMany`, `postprocess`, the store's `get` and `neighbours`, and the session's `query`. Each built-in passes the signal to every async call it makes: an engine retriever and a store to the session, `ContextWindow` to the store, and each composite to its retrievers, postprocessors and model. The AI SDK names it `abortSignal`, and the package maps `signal` onto it at its own model calls. An aborted call rejects with the signal's reason. A composite rejects only when the work it started has settled: a composite that runs its parts at once (`FusionRetriever`, the searches of `MultiQueryRetriever`, the two embedding calls of `EmbeddingRerankRetriever`) when every part has settled ([ADR 0029](./docs/adr/0029-a-fan-out-rejects-only-when-every-search-has-settled.md)), and `RerankRetriever`, `PostprocessingRetriever`, `HydeRetriever`, the model call of `MultiQueryRetriever` and the retriever call of `EmbeddingRerankRetriever` when their one part has settled ([ADR 0030](./docs/adr/0030-a-call-settles-only-after-the-work-it-started-has-settled.md)). So a part that ignores its signal keeps the call pending until it ends; a caller that must not wait wraps its own call in `untilAborted` of `@zukhruf/async`. A [recipe](./docs/recipes/make-your-own-retriever-store-or-session-stop-when-the-signal-aborts.md) makes a retriever, store or session of your own stop on the signal. An abort is never a failure in `failures`.
+Every async call of the package takes an optional `signal`, the name of `fetch` and Node ([ADR 0017](./docs/adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md)): `retrieve`, `retrieveMany`, `postprocess`, the store's `get` and `neighbours`, and the queryable's `query`. Each built-in passes the signal to every async call it makes: an engine retriever and a store to the queryable, `ContextWindow` to the store, and each composite to its retrievers, postprocessors and model. The AI SDK names it `abortSignal`, and the package maps `signal` onto it at its own model calls. An aborted call rejects with the signal's reason. A composite rejects only when the work it started has settled: a composite that runs its parts at once (`FusionRetriever`, the searches of `MultiQueryRetriever`, the two embedding calls of `EmbeddingRerankRetriever`) when every part has settled ([ADR 0029](./docs/adr/0029-a-fan-out-rejects-only-when-every-search-has-settled.md)), and `RerankRetriever`, `PostprocessingRetriever`, `HydeRetriever`, the model call of `MultiQueryRetriever` and the retriever call of `EmbeddingRerankRetriever` when their one part has settled ([ADR 0030](./docs/adr/0030-a-call-settles-only-after-the-work-it-started-has-settled.md)). So a part that ignores its signal keeps the call pending until it ends; a caller that must not wait wraps its own call in `untilAborted` of `@zukhruf/async`. A [recipe](./docs/recipes/make-your-own-retriever-store-or-session-stop-when-the-signal-aborts.md) makes a retriever, store or queryable of your own stop on the signal. An abort is never a failure in `failures`.
 
-A session cancels its query on the server. node-postgres takes no signal, so this session cancels with `pg_cancel_backend`:
-
-```ts
-import { addAbortListener } from 'node:events';
-
-const cancelling: PostgresSession = {
-  async query(sql, parameters, { signal } = {}) {
-    const client = await pool.connect();
-    let cancelled: Promise<unknown> | undefined;
-    try {
-      const [backend] = (await client.query('SELECT pg_backend_pid() AS pid'))
-        .rows;
-      using _listening =
-        signal === undefined
-          ? undefined
-          : addAbortListener(signal, () => {
-              cancelled = pool.query('SELECT pg_cancel_backend($1)', [
-                backend?.pid,
-              ]);
-            });
-      try {
-        const { rows } = await client.query(sql, [...parameters]);
-        signal?.throwIfAborted(); // an abort the cancel came too late for
-        return rows;
-      } catch (error) {
-        signal?.throwIfAborted(); // the reason, not "canceling statement due to user request"
-        throw error;
-      }
-    } finally {
-      // The cancel ends before the client goes back to the pool, so it
-      // cannot cancel the query of the next borrower of this backend.
-      try {
-        await cancelled;
-      } finally {
-        client.release();
-      }
-    }
-  },
-};
-```
-
-On SQL Server, the session cancels with mssql's `request.cancel()` in the same way. SQLite runs a statement synchronously, so its store and retrievers check the signal before the statement, and the embedding retriever after the model call too.
+The queryables of `@zukhruf/sql` cancel the query on the server when the signal aborts: `NodePostgresQueryable` with `pg_cancel_backend`, `PostgresJsQueryable` with the cancel request of postgres.js, and `SqlServerDataSource` with mssql's `request.cancel()`. A queryable that you write over your own driver must do the same, and reject with `signal.reason`; the [recipe](./docs/recipes/make-your-own-retriever-store-or-session-stop-when-the-signal-aborts.md) shows both against a real server. SQLite runs a statement synchronously, so its store and retrievers check the signal before the statement, and the embedding retriever after the model call too.
 
 ## Errors
 
@@ -1471,7 +1422,7 @@ On SQL Server, the session cancels with mssql's `request.cancel()` in the same w
 | `VectorMissingError`                          | `MaximalMarginalRelevance` gets a passage without a vector: the call did not ask for vectors. `passageId`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `PassageGapError`                             | `ContextWindow` gets a window whose passages leave a gap in their source: the writer of the contract broke it. `source`, and `start` and `end` of the gap                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `NoRetrieverAnsweredError`                    | No retriever of a `FusionRetriever` answered: each threw `RetrieverUnavailableError`. `failures` names each, by path when nested, and the cause is an `AggregateError` of them. It is a `RetrieverUnavailableError`, so the fusion above leaves it out                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `ApproximateSearchUnavailableError`           | SQL Server refused the SQL of `ApproximateSearch`, as SQL Server 2025 does: the engine has no DiskANN vector index of version 3. The cause is the error of the engine: over mssql, a 156 with the 102 near `APPROXIMATE` in its `precedingErrors`. Use `ExactSearch` there                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `ApproximateSearchUnavailableError`           | SQL Server refused the SQL of `ApproximateSearch`, as SQL Server 2025 does: the engine has no DiskANN vector index of version 3. The cause is the engine's `SqlServerError` 102 near `APPROXIMATE`, the first error of the statement. Use `ExactSearch` there                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `RangeError`                                  | An option out of its range: a `FusionRetriever` of no retriever or with a name that holds `:`; a `rankWindowSize` of `FusionRetriever`, `RerankRetriever`, `EmbeddingRerankRetriever` or `PostprocessingRetriever` that is not a positive integer, when it is made, or that is smaller than the `topK` of the call, before any retriever or model is called; a `queryCount`, `topK` of MMR or `windowSize` that is not a positive integer; a `lambda` outside 0 to 1; a `topN` of `RerankRetriever` or `EmbeddingRerankRetriever` that is not a positive integer; a `scoreThreshold` of an embedding retriever, of `RerankRetriever` or of `EmbeddingRerankRetriever` that is not a finite number; a weight of a fusion input or of a `FusionRetriever` entry that is not a finite number of 0 or more (the message names the input or the retriever), or weights of which none is above 0; a `k` of `reciprocalRank` that is not an integer of 1 or more; a `topK` of a call that is not a whole number of 0 or more (a negative, 2.5, NaN, Infinity), to any retriever, before any statement, retriever or model call; an information need that is empty or white space only, to `EmbeddingRerankRetriever`, `RerankRetriever`, `HydeRetriever`, `MultiQueryRetriever` or `MaximalMarginalRelevance`, before any retriever or model call |
 | `TypeError`                                   | A filter field that is not a passage field or `metadata.<column>`, an `in` or `not in` value that is not an array, or a stored model identity that is not of the form `provider/model (n dimensions)`. A score that is not finite (NaN or an infinity): in an input of `ScoreFusion` (the message names the id and its input), from a normalizer (the id and its input) or a combination (the id and the inputs that hold it) of either fusion, or from the model of `RerankRetriever`; a cosine similarity that is not finite in `EmbeddingRerankRetriever`, as from a zero vector (the message names the passage). A host fusion in a `FusionRetriever` or a `MultiQueryRetriever` that gives an id of no input                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
@@ -2039,18 +1990,12 @@ class SqliteBM25Retriever<
 }
 
 // @zukhruf/retrieval/postgres
-type PostgresSession = {
-  query(
-    sql: string,
-    parameters: readonly unknown[], // $1 for the first
-    options?: { readonly signal?: AbortSignal }, // cancel the query when it aborts
-  ): Promise<readonly Record<string, unknown>[]>;
-};
+// PostgresQueryable is the port of @zukhruf/sql/postgres: query(sql, parameters, { signal }), $1 for the first.
 class PostgresPassageStore<
   M extends Metadata = Metadata,
 > implements PassageStore<M> {
   constructor(options: {
-    readonly session: PostgresSession;
+    readonly queryable: Pick<PostgresQueryable, 'query'>; // NodePostgresQueryable or PostgresJsQueryable
     readonly schema?: string; // the search_path of the session when absent
     readonly passages: string;
     readonly metadata: (columns: Metadata) => M; // the other columns of a row; (columns) => columns keeps them
@@ -2138,18 +2083,12 @@ class PgvectorKeywordRetriever<
 }
 
 // @zukhruf/retrieval/sqlserver
-type SqlServerSession = {
-  query(
-    sql: string,
-    parameters: Readonly<Record<string, unknown>>, // @p0 for the key p0
-    options?: { readonly signal?: AbortSignal }, // cancel the query when it aborts
-  ): Promise<readonly Record<string, unknown>[]>;
-};
+// SqlServerQueryable is the port of @zukhruf/sql/sqlserver: query(sql, parameters, { signal }), @p0 for the key p0.
 class SqlServerPassageStore<
   M extends Metadata = Metadata,
 > implements PassageStore<M> {
   constructor(options: {
-    readonly session: SqlServerSession;
+    readonly queryable: Pick<SqlServerQueryable, 'query'>; // SqlServerDataSource
     readonly schema?: string; // the default schema of the user when absent
     readonly passages: string;
     readonly metadata: (columns: Metadata) => M; // the other columns of a row; (columns) => columns keeps them
@@ -2237,7 +2176,7 @@ class SqlServerKeywordRetriever<
 **Recipes**
 
 - [Search with an instruction-tuned embedding model](./docs/recipes/search-with-an-instruction-tuned-model.md)
-- [Make your own retriever, store or session stop when the signal aborts](./docs/recipes/make-your-own-retriever-store-or-session-stop-when-the-signal-aborts.md)
+- [Make your own retriever, store or queryable stop when the signal aborts](./docs/recipes/make-your-own-retriever-store-or-session-stop-when-the-signal-aborts.md)
 
 **Decisions**
 

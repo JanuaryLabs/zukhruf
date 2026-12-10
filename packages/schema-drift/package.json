@@ -61,13 +61,13 @@
     "access": "public"
   },
   "dependencies": {
+    "@zukhruf/sql": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70",
     "@zukhruf/sqlite-transaction": "^0.8.70"
   },
   "devDependencies": {
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
-    "@zukhruf/sql": "^0.8.70",
     "@zukhruf/testing": "^0.8.70"
   }
 }

@@ -1,5 +1,7 @@
 # A Postgres commit sends the statements that need no reply together, and waits once for each batch
 
+Amended on 2026-12-10 (#6882): the port of point 6 is `PostgresQueryable` of `@zukhruf/sql/postgres`, in place of `PostgresSession`. Its adapters run the queries of one transaction in the order sent, as pg and postgres.js do on one connection. The arrays of a batch go as JSON arrays, since the port takes no array parameter.
+
 Status: Accepted 2026-12-10 (elt backlog #7644, change 1; zukhruf backlog #7652).
 
 Decision-makers: Ezz approved change 1 of elt #7644 on 2026-12-10: the commit transaction of an elt stream goes in three flights, and a large checkpoint state keeps at most one batch in flight (the bound of [ADR 0015](./0015-a-commit-writes-the-state-changes-in-batches-of-at-most-1000-rows-and-4-mib-in-its-one-transaction.md)). This ADR is the part of `@zukhruf/checkpoint`. The implementer session of 2026-12-10 chose the shape below.

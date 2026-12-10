@@ -1,13 +1,13 @@
-# Recipe: Make your own retriever, store or session stop when the signal aborts
+# Recipe: Make your own retriever, store or queryable stop when the signal aborts
 
-**Use case.** You give the package a part of your own: a retriever over a web search, a `PostgresSession` over node-postgres, or a `SqlServerSession` over mssql. A composite of the package (`FusionRetriever`, `MultiQueryRetriever`, `EmbeddingRerankRetriever`) runs its parts under one signal. On the first failure and on the caller's abort, it aborts that signal, and it rejects only when every part has settled, as Go's `errgroup` and .NET's `Parallel.ForEachAsync` do ([ADR 0029](../adr/0029-a-fan-out-rejects-only-when-every-search-has-settled.md)). So a part that ignores its signal keeps the call pending until it ends by itself.
+**Use case.** You give the package a part of your own: a retriever over a web search, a store, or a queryable, the port of `@zukhruf/sql` that the SQL stores send their SQL through (`Pick<PostgresQueryable, 'query'>` or `Pick<SqlServerQueryable, 'query'>`). A composite of the package (`FusionRetriever`, `MultiQueryRetriever`, `EmbeddingRerankRetriever`) runs its parts under one signal. On the first failure and on the caller's abort, it aborts that signal, and it rejects only when every part has settled, as Go's `errgroup` and .NET's `Parallel.ForEachAsync` do ([ADR 0029](../adr/0029-a-fan-out-rejects-only-when-every-search-has-settled.md)). So a part that ignores its signal keeps the call pending until it ends by itself.
 
-**What you need.** The port that you write, with its optional `signal`: `Retriever.retrieve(query, { signal })`, `PassageStore.get(ids, { signal })` and `neighbours({ signal })`, and the session's `query(sql, parameters, { signal })` ([ADR 0017](../adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md)).
+**What you need.** The port that you write, with its optional `signal`: `Retriever.retrieve(query, { signal })`, `PassageStore.get(ids, { signal })` and `neighbours({ signal })`, and the queryable's `query(sql, parameters, { signal })` ([ADR 0017](../adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md)).
 
 ## The rules
 
 1. **Pass the signal to every async call that you make.** `fetch` takes it as `signal`, and the AI SDK as `abortSignal`.
-2. **When your driver takes no signal, cancel the work on the server when the signal aborts.** node-postgres has no signal: cancel with `pg_cancel_backend` from a second connection. mssql has no signal: call `request.cancel()`.
+2. **When your driver takes no signal, cancel the work on the server when the signal aborts.** The adapters of `@zukhruf/sql` do it for you: `NodePostgresQueryable` and `PostgresJsQueryable` cancel the query, and `SqlServerDataSource` calls mssql's `request.cancel()`. A queryable that you write over your own driver must do the same: node-postgres has no signal, so cancel with `pg_cancel_backend` from a second connection.
 3. **Reject with `signal.reason`.** Call `signal.throwIfAborted()` after the work, in the success path and in the error path. Then the caller gets its own reason, not the driver's error ("canceling statement due to user request", `ECANCEL`).
 4. **Settle only when the work has stopped.** Do not return a connection to its pool before its cancel ended: the cancel can then stop the query of the next borrower.
 
@@ -125,9 +125,9 @@ server: the client closed /wiki?q=rotate+key
 server: the client closed /news?q=rotate+key
 ```
 
-## Example 2: a Postgres session
+## Example 2: a Postgres store over `NodePostgresQueryable`
 
-The session cancels its query on the server with `pg_cancel_backend`. The program holds a lock on the table in another transaction, so the read of the store waits until the session cancels it. Start a server and give its URL:
+`NodePostgresQueryable` of `@zukhruf/sql` cancels the query on the server when its signal aborts. The program holds a lock on the table in another transaction, so the read of the store waits until the queryable cancels it. Start a server and give its URL:
 
 ```sh
 docker run -d --rm -p 5432:5432 -e POSTGRES_PASSWORD=recipe postgres:latest
@@ -135,76 +135,54 @@ DATABASE_URL=postgres://postgres:recipe@localhost:5432/postgres node cancel-a-po
 ```
 
 ```ts title="cancel-a-postgres-query.ts"
-import { addAbortListener } from 'node:events';
+import { setTimeout } from 'node:timers/promises';
 
 import pg from 'pg';
 
-import {
-  PostgresPassageStore,
-  type PostgresSession,
-} from '@zukhruf/retrieval/postgres';
+import { PostgresPassageStore } from '@zukhruf/retrieval/postgres';
+import { NodePostgresQueryable } from '@zukhruf/sql/postgres';
 
 const pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
-
-// node-postgres takes no signal, so the session cancels its query on the
-// server with pg_cancel_backend, from a second connection.
-const cancelling: PostgresSession = {
-  async query(sql, parameters, { signal } = {}) {
-    const client = await pool.connect();
-    let cancelled: Promise<unknown> | undefined;
-    try {
-      const [backend] = (await client.query('SELECT pg_backend_pid() AS pid'))
-        .rows;
-      using _listening =
-        signal === undefined
-          ? undefined
-          : addAbortListener(signal, () => {
-              cancelled = pool.query('SELECT pg_cancel_backend($1)', [
-                backend?.pid,
-              ]);
-            });
-      try {
-        const { rows } = await client.query(sql, [...parameters]);
-        signal?.throwIfAborted(); // an abort the cancel came too late for
-        return rows;
-      } catch (error) {
-        const code = Error.isError(error) && 'code' in error ? error.code : '';
-        console.log(`session: the query ended with SQLSTATE ${String(code)}`);
-        signal?.throwIfAborted(); // the reason, not "canceling statement due to user request"
-        throw error;
-      }
-    } finally {
-      // The cancel ends before the client goes back to the pool, so it
-      // cannot cancel the query of the next borrower of this backend.
-      try {
-        await cancelled;
-      } finally {
-        client.release();
-      }
-    }
-  },
-};
 
 await pool.query(`
   CREATE TABLE docs_passages (id text PRIMARY KEY, source text NOT NULL, seq integer NOT NULL, start integer NOT NULL, "end" integer NOT NULL, text text NOT NULL);
   INSERT INTO docs_passages VALUES ('vault-guide#0', 'vault-guide', 0, 0, 14, 'rotate the key');
 `);
+// The port of @zukhruf/sql over the pool: on the abort of a query's signal it
+// cancels the query on the server with pg_cancel_backend.
 const store = new PostgresPassageStore({
-  session: cancelling,
+  queryable: new NodePostgresQueryable(pool),
   passages: 'docs_passages',
   metadata: (columns) => columns,
 });
 
+// The queries of this database that wait on a lock.
+const waiting = async (): Promise<number> => {
+  const { rows } = await pool.query(
+    `SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+  );
+  return rows.length;
+};
+
 // Another transaction holds the table, so the read waits on its lock until
-// the session cancels it.
+// the queryable cancels it.
 const locker = await pool.connect();
 await locker.query('BEGIN; LOCK TABLE docs_passages IN ACCESS EXCLUSIVE MODE');
 const started = performance.now();
+const read = store.get(['vault-guide#0'], { signal: AbortSignal.timeout(200) });
+await setTimeout(100);
+console.log(`queries waiting on the lock at 100 ms: ${await waiting()}`);
 try {
-  await store.get(['vault-guide#0'], { signal: AbortSignal.timeout(200) });
+  await read;
 } catch (error) {
   const ms = Math.round(performance.now() - started);
   console.log(`store.get: rejected after ${ms} ms with ${String(error)}`);
+  // The lock is still held: only the cancel ends the waiting read.
+  for (let check = 0; check < 50 && (await waiting()) > 0; check++)
+    await setTimeout(20);
+  console.log(
+    `queries waiting on the lock, before the rollback: ${await waiting()}`,
+  );
 } finally {
   await locker.query('ROLLBACK');
   locker.release();
@@ -213,93 +191,106 @@ try {
 }
 ```
 
-Output against Postgres 19.0 on another machine, through an SSH tunnel, with pg 8.23.1 (the cancel opens a new connection through the tunnel, so the time changes from run to run):
+Output against Postgres 18.7 in a container on the same machine, with pg 8.23.1 (the times change from run to run):
 
 ```
-session: the query ended with SQLSTATE 57014
-store.get: rejected after 891 ms with TimeoutError: The operation was aborted due to timeout
+queries waiting on the lock at 100 ms: 1
+store.get: rejected after 201 ms with TimeoutError: The operation was aborted due to timeout
+queries waiting on the lock, before the rollback: 0
 ```
 
-## Example 3: a SQL Server session
+## Example 3: a SQL Server store over `SqlServerDataSource`
 
-The session cancels its request with mssql's `request.cancel()`. The program holds a table lock in another transaction, as in Example 2.
+`SqlServerDataSource` of `@zukhruf/sql` cancels the request with mssql's `request.cancel()` when its signal aborts. The program holds a table lock in a transaction of the data source, as in Example 2.
 
 ```sh
 docker run -d --rm -p 1433:1433 -e ACCEPT_EULA=Y -e 'MSSQL_SA_PASSWORD=Recipe-6960!' mcr.microsoft.com/mssql/server:2025-latest
-SQLSERVER_URL='Server=localhost,1433;User Id=sa;Password=Recipe-6960!;Encrypt=true;TrustServerCertificate=true' node cancel-a-sql-server-query.ts
+SQLSERVER_HOST=localhost SQLSERVER_PORT=1433 SQLSERVER_USER=sa 'SQLSERVER_PASSWORD=Recipe-6960!' SQLSERVER_DATABASE=master node cancel-a-sql-server-query.ts
 ```
 
 ```ts title="cancel-a-sql-server-query.ts"
-import { addAbortListener } from 'node:events';
+import { setTimeout } from 'node:timers/promises';
 
-import sql from 'mssql';
+import { SqlServerPassageStore } from '@zukhruf/retrieval/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
 
-import {
-  SqlServerPassageStore,
-  type SqlServerSession,
-} from '@zukhruf/retrieval/sqlserver';
-
-const pool = await sql.connect(process.env['SQLSERVER_URL'] ?? '');
-
-// mssql takes no signal, so the session cancels its request with
-// request.cancel().
-const cancelling: SqlServerSession = {
-  async query(text, parameters, { signal } = {}) {
-    const request = pool.request();
-    for (const [name, value] of Object.entries(parameters))
-      request.input(name, value);
-    using _listening =
-      signal === undefined
-        ? undefined
-        : addAbortListener(signal, () => request.cancel());
-    try {
-      const { recordset } = await request.query(text);
-      signal?.throwIfAborted(); // an abort the cancel came too late for
-      return recordset;
-    } catch (error) {
-      const code = Error.isError(error) && 'code' in error ? error.code : '';
-      console.log(`session: the request ended with ${String(code)}`);
-      signal?.throwIfAborted(); // the reason, not "Canceled."
-      throw error;
-    }
-  },
+const required = (name: string): string => {
+  const value = process.env[name];
+  if (value === undefined) throw new Error(`Set ${name}`);
+  return value;
 };
 
-await pool.query(`
-  CREATE TABLE docs_passages (id nvarchar(200) PRIMARY KEY, source nvarchar(200) NOT NULL, seq int NOT NULL, start int NOT NULL, [end] int NOT NULL, text nvarchar(max) NOT NULL);
-  INSERT INTO docs_passages VALUES (N'vault-guide#0', N'vault-guide', 0, 0, 14, N'rotate the key');
-`);
+// The data source of @zukhruf/sql: on the abort of a query's signal it
+// cancels the request with mssql's request.cancel().
+await using dataSource = new SqlServerDataSource({
+  server: required('SQLSERVER_HOST'),
+  port: Number(required('SQLSERVER_PORT')),
+  user: required('SQLSERVER_USER'),
+  password: required('SQLSERVER_PASSWORD'),
+  database: required('SQLSERVER_DATABASE'),
+  options: { encrypt: true, trustServerCertificate: true },
+});
+
+await dataSource.query(
+  `CREATE TABLE docs_passages (id nvarchar(200) PRIMARY KEY, source nvarchar(200) NOT NULL, seq int NOT NULL, start int NOT NULL, [end] int NOT NULL, text nvarchar(max) NOT NULL);
+   INSERT INTO docs_passages VALUES (N'vault-guide#0', N'vault-guide', 0, 0, 14, N'rotate the key');`,
+  {},
+);
 const store = new SqlServerPassageStore({
-  session: cancelling,
+  queryable: dataSource,
   passages: 'docs_passages',
   metadata: (columns) => columns,
 });
 
 // Another transaction holds the table, so the read waits on its lock until
-// the session cancels it.
-const locker = new sql.Transaction(pool);
-await locker.begin();
-await new sql.Request(locker).query(
-  'SELECT * FROM docs_passages WITH (TABLOCKX, HOLDLOCK)',
-);
-const started = performance.now();
-try {
-  await store.get(['vault-guide#0'], { signal: AbortSignal.timeout(200) });
-} catch (error) {
-  const ms = Math.round(performance.now() - started);
-  console.log(`store.get: rejected after ${ms} ms with ${String(error)}`);
-} finally {
-  await locker.rollback();
-  await pool.query('DROP TABLE docs_passages');
-  await pool.close();
-}
+// the data source cancels it. The work throws, so the transaction rolls back.
+const done = new Error('the program rolls the lock back');
+await dataSource
+  .transaction(async (locker) => {
+    await locker.query(
+      'SELECT * FROM docs_passages WITH (TABLOCKX, HOLDLOCK)',
+      {},
+    );
+    // The reads of this database that wait on a lock.
+    const waiting = async (): Promise<number> =>
+      (
+        await locker.query(
+          `SELECT r.session_id FROM sys.dm_exec_requests r WHERE r.database_id = DB_ID() AND r.wait_type LIKE N'LCK%'`,
+          {},
+        )
+      ).length;
+    const started = performance.now();
+    const read = store.get(['vault-guide#0'], {
+      signal: AbortSignal.timeout(200),
+    });
+    await setTimeout(100);
+    console.log(`requests waiting on the lock at 100 ms: ${await waiting()}`);
+    try {
+      await read;
+    } catch (error) {
+      const ms = Math.round(performance.now() - started);
+      console.log(`store.get: rejected after ${ms} ms with ${String(error)}`);
+      // The lock is still held: only the cancel ends the waiting read.
+      for (let check = 0; check < 50 && (await waiting()) > 0; check++)
+        await setTimeout(20);
+      console.log(
+        `requests waiting on the lock, before the rollback: ${await waiting()}`,
+      );
+    }
+    throw done;
+  })
+  .catch((error: unknown) => {
+    if (error !== done) throw error;
+  });
+await dataSource.query('DROP TABLE docs_passages', {});
 ```
 
-Output against SQL Server 17.0.5065.9 on another machine, through an SSH tunnel, with mssql 12.8.0 (the time changes from run to run):
+Output against SQL Server 17.0.5075.4 in a container on the same machine, with mssql 12.8.4 (the times change from run to run):
 
 ```
-session: the request ended with ECANCEL
-store.get: rejected after 641 ms with TimeoutError: The operation was aborted due to timeout
+requests waiting on the lock at 100 ms: 1
+store.get: rejected after 201 ms with TimeoutError: The operation was aborted due to timeout
+requests waiting on the lock, before the rollback: 0
 ```
 
 ## Test your part
@@ -362,11 +353,11 @@ news: settled after 6 ms
 ℹ duration_ms 503.798708
 ```
 
-For a session, hold a lock in another transaction, as Examples 2 and 3 do, and assert that the call rejects with the reason. The package's own test of a cancelling Postgres session does this against a real server (`src/postgres/pgvector-keyword-retriever.test.ts`).
+For a queryable of your own, hold a lock in another transaction, as Examples 2 and 3 do, and assert that the call rejects with the reason. The package's own test of a cancelling Postgres queryable over pg does this against a real server (`src/postgres/pgvector-keyword-retriever.test.ts`).
 
 ## Why it works
 
-Both searches print `settled` before the call prints `rejected`: `FusionRetriever` aborted their signal at 200 ms, and it rejected only when both had settled. `fetch` closed each request, and the server saw each client leave. The sessions stop the query on the server: Postgres ends it with SQLSTATE 57014 (`query_canceled`), and mssql ends the request with `ECANCEL`. Each session then rejects with the signal's reason, a `TimeoutError` of `AbortSignal.timeout`.
+Both searches print `settled` before the call prints `rejected`: `FusionRetriever` aborted their signal at 200 ms, and it rejected only when both had settled. `fetch` closed each request, and the server saw each client leave. The queryables stop the query on the server: at 100 ms one read waits on the lock, and after the rejection none does, while the lock is still held, so only the cancel ended it. Each store call rejects with the signal's reason, a `TimeoutError` of `AbortSignal.timeout`, not the driver's error ("canceling statement due to user request", `ECANCEL`).
 
 ## Things to know
 

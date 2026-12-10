@@ -72,7 +72,7 @@ try {
     rows: 'keep',
   });
   const store = await SqlServerCheckpointStore.open({
-    session: dataSource,
+    queryable: dataSource,
     schema,
   });
   const group = new ConsumerGroup('mail-copy', store);
@@ -114,11 +114,11 @@ try {
 }
 ```
 
-Output of a run against the package (9eb3809e) on SQL Server 2025 CU11 (17.0.5075.4), 2026-12-10; the prototype that the recipe was first written against gave the same output:
+Output of a run against the packages after step 3 (the store takes `queryable`) on SQL Server 2025 CU11 (17.0.5075.4), 2026-12-10. The milliseconds change from run to run:
 
 ```
 checkpoint { position: { above: 1 }, checkpointId: 1 } messages [ 1 ]
-TimeoutError after 501 ms
+TimeoutError after 502 ms
 SqlServerUniqueConstraintViolationError 2627
 after the rollback, messages [ 1 ]
 ```
@@ -132,7 +132,7 @@ after the rollback, messages [ 1 ]
 
 ## Things to know
 
-- **The store's option is `session` today.** The stores rename it `queryable` when they move to the port of this package (plan step 3). Then the call is `SqlServerCheckpointStore.open({ queryable: dataSource, schema })`.
+- **The store takes the port as its `queryable` option.** Every zukhruf store that talks to SQL Server takes `SqlServerQueryable` of this package, and a data source is one, so the host passes it as it is.
 - **The options are mssql's config.** `port` and `options.trustServerCertificate` are mssql's own keys: the container listens on the port that you give it, and its certificate is self-signed, while mssql's `encrypt` is on. The type has no key for the settings that the package forces, such as `requestTimeout` ([README, "Built on mssql"](../../README.md#built-on-mssql)).
 - **The host makes the schema.** The declaration of the store declares its tables and its ledger, not the schema ([checkpoint README, "Apply the tables before a store opens"](../../../checkpoint/README.md#apply-the-tables-before-a-store-opens)).
 - **Each `query` is one `sp_executesql`.** A `SET` option or a `#temp` table ends with its statement, in a transaction too. The calls of one transaction run one at a time, in call order ([README, "Run a transaction"](../../README.md#run-a-transaction)).

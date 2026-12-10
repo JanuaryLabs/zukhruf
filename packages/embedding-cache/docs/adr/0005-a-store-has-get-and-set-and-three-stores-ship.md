@@ -1,5 +1,7 @@
 # A store has `get` and `set`, and three stores ship
 
+Amended on 2026-12-10 (#6882): `SqlServerEmbeddingCacheStore` takes its port as `queryable`, `Pick<SqlServerQueryable, 'query'>` of `@zukhruf/sql/sqlserver`, in place of the `session` option and the package's own `SqlServerSession`. The text below keeps the names of its day.
+
 Superseded in part on 2026-12-02 (#6874) for the create of the table, the options of `query`, and the table names. Each SQL store exports the declaration of its table (`SqliteEmbeddingCacheStore.declaration(table)`, `SqlServerEmbeddingCacheStore.declaration(table)`), the host applies it, and the SQLite constructor or `SqlServerEmbeddingCacheStore.open` only checks it and throws `SchemaDriftError` of `@zukhruf/schema-drift`. The store creates no table and reads no error number. The SQL Server session has `query` with a signal option, and the store reads no error number. A SQLite name has no schema, and a SQL Server name has one ([ADR 0006](./0006-a-store-checks-its-table-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md)).
 
 Status: accepted by Ezz on 2026-11-19 ("Accept (Recommended)").

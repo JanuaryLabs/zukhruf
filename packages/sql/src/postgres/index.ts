@@ -17,6 +17,7 @@ export {
   PostgresTransactionWriteConflictError,
   PostgresUniqueConstraintViolationError,
   PostgresValueOutOfRangeError,
+  mapDriverError,
 } from './postgres-error.ts';
 export { PostgresJsQueryable } from './postgres-js-queryable.ts';
 export type {

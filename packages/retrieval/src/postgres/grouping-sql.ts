@@ -1,3 +1,5 @@
+import type { PostgresParameter } from '@zukhruf/sql/postgres';
+
 import {
   type FieldOf,
   type Fragment,
@@ -88,7 +90,10 @@ export const native = (text: string): Fragment => fragment([text]);
  * value (`text`, `int8` or `float8`), since Postgres cannot infer the type of
  * a parameter in a select list; a null is `NULL`.
  */
-export function render(value: Fragment, parameters: unknown[]): string {
+export function render(
+  value: Fragment,
+  parameters: PostgresParameter[],
+): string {
   let text = '';
   for (const part of partsOf(value)) {
     if (typeof part === 'string') {
@@ -105,7 +110,7 @@ export function render(value: Fragment, parameters: unknown[]): string {
 }
 
 function placeholder(
-  parameters: unknown[],
+  parameters: PostgresParameter[],
   value: string | number | null,
 ): string {
   if (value === null) return 'NULL';

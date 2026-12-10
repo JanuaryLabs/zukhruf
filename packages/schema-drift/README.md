@@ -40,16 +40,16 @@ The host applies it, once, when it chooses:
 ```ts
 import { warehouse } from 'elt-postgresql';
 
-await warehouse.apply(session, { rows: 'keep' }); // the host chooses keep or replace
+await warehouse.apply(queryable, { rows: 'keep' }); // the host chooses keep or replace
 ```
 
 The package checks it when it opens, and runs no DDL:
 
 ```ts
-await warehouse.check(session); // throws SchemaDriftError when an object is missing or stale
+await warehouse.check(queryable); // throws SchemaDriftError when an object is missing or stale
 ```
 
-`session` is a `PostgresSession` that the host writes over its own driver, as for [`@zukhruf/checkpoint`](../checkpoint/README.md#keep-checkpoints-in-postgres-or-sql-server) ([ADR 0015](./docs/adr/0015-the-postgres-and-sql-server-paths-take-a-driver-free-session-a-fourth-copy-of-the-session-ports.md)).
+`queryable` is a `PostgresQueryable`, the port of [`@zukhruf/sql`](../sql/README.md), as for [`@zukhruf/checkpoint`](../checkpoint/README.md#keep-checkpoints-in-postgres-or-sql-server). `drift` and `check` take only its `query`.
 
 A warehouse that an older elt made with `CREATE TABLE IF NOT EXISTS` has the tables but no ledger rows. `check` names each of its tables as stale. `apply` with `rows: 'keep'` rebuilds each one, keeps the rows of the columns that both shapes have, and writes the ledger rows. After `apply`, `check` passes.
 
@@ -83,10 +83,10 @@ A declaration of Postgres or SQL Server declares a DML trigger with its `CREATE 
 
 ## Find the drift
 
-`drift(database)` on SQLite and `await drift(session)` on Postgres and SQL Server give a report: the drift of the whole declaration, each object that does not fit, and each leftover.
+`drift(database)` on SQLite and `await drift(queryable)` on Postgres and SQL Server give a report: the drift of the whole declaration, each object that does not fit, and each leftover.
 
 ```ts
-const report = await warehouse.drift(session);
+const report = await warehouse.drift(queryable);
 // { drift: 'stale',
 //   objects: [
 //     { name: '_warehouse.extraction_coverage', kind: 'table', drift: 'stale' },
@@ -120,7 +120,7 @@ const report = await warehouse.drift(session);
 
 ## Check a database when the package opens
 
-`check(database)` on SQLite and `await check(session)` on Postgres and SQL Server run `drift`. On Postgres and SQL Server, `drift` and `check` need only the `query` of the session; `apply` also needs its `transaction`. When the drift is not `fits`, they throw `SchemaDriftError`, which names each missing or stale object. The next step is to apply the declaration. A leftover does not make them throw.
+`check(database)` on SQLite and `await check(queryable)` on Postgres and SQL Server run `drift`. On Postgres and SQL Server, `drift` and `check` need only the `query` of the queryable; `apply` also needs its `transaction`. When the drift is not `fits`, they throw `SchemaDriftError`, which names each missing or stale object. The next step is to apply the declaration. A leftover does not make them throw.
 
 ```
 SchemaDriftError: The database does not store the declaration as declared:
@@ -129,7 +129,7 @@ SchemaDriftError: The database does not store the declaration as declared:
 Apply the declaration.
 ```
 
-A package calls `check` in its constructor or its `open`, and gives it the signal of its `open`: `await check(session, { signal })`. It does not call `apply` ([ADR 0007](./docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md)).
+A package calls `check` in its constructor or its `open`, and gives it the signal of its `open`: `await check(queryable, { signal })`. It does not call `apply` ([ADR 0007](./docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md)).
 
 ## Apply a declaration
 
@@ -140,7 +140,7 @@ A package calls `check` in its constructor or its `open`, and gives it the signa
 **Postgres and SQL Server** work only on the stale and the missing objects, in the order of the declaration ([ADR 0012](./docs/adr/0012-keep-rows-rebuilds-a-stale-table-and-replace-drops-and-makes-each-stale-object.md)):
 
 0. On SQL Server only, before the transaction: it reads the drift (one query, so `apply` on a fitting database sends 5 queries), then drops each stale or leftover full-text index and catalog of its `name`, each in one statement under a session lock that `TRY`/`CATCH` releases. Full-text DDL fails inside a transaction (574; [ADR 0019](./docs/adr/0019-sql-server-full-text-ddl-runs-outside-the-transaction-of-apply-each-statement-under-a-session-lock-that-it-releases-itself.md)).
-1. `apply` opens one transaction on the session. On SQL Server it runs `SET XACT_ABORT ON` and `BEGIN TRANSACTION`.
+1. `apply` opens one transaction on the queryable. On SQL Server it runs `SET XACT_ABORT ON` and `BEGIN TRANSACTION`.
 2. It takes the lock of the package, which the transaction owns, and reads the ledger again inside the lock ([ADR 0014](./docs/adr/0014-apply-takes-a-lock-that-its-transaction-owns-and-reads-the-ledger-again-inside-it.md)).
 3. It adds the `owner` column to a ledger that a version before it wrote, and refuses, before any change, a declared object other than a schema whose ledger row another `name` owns.
 4. In one statement, it deletes the ledger rows that its `name` owns and the declaration no longer names, and sets its `name` on each row of a declared object that has no owner. With `rows: 'keep'`, a removed table with rows makes it refuse first. It drops each removed trigger, view and index, and on Postgres each removed comment. A removed table whose name a declared object takes drops here too.
@@ -262,41 +262,16 @@ export const warehouse = new PostgresDeclaration(
 
 ## Work on Postgres
 
-`@zukhruf/schema-drift/postgres` imports no driver. The host gives a `PostgresSession` over its own driver. The work that `apply` gives to `transaction(work)` never goes on after a failed query: it asks the catalog whether the ledger exists, and does not try it. Thus a session may end the transaction on any failed query, as the `fromPglite` adapter of pg-boss and `sql.begin` of postgres.js do. The example writes one over node-postgres, makes the table as an older elt did, and repairs it.
+`@zukhruf/schema-drift/postgres` imports no driver. The host gives a `PostgresQueryable` of `@zukhruf/sql/postgres` over its own driver. The work that `apply` gives to `transaction(work)` never goes on after a failed query: it asks the catalog whether the ledger exists, and does not try it. Thus a driver may end the transaction on any failed query, as the `fromPglite` adapter of pg-boss and `sql.begin` of postgres.js do. The example gives a `NodePostgresQueryable` over a pg pool, makes the table as an older elt did, and repairs it.
 
 ```ts
 import pg from 'pg';
 
-import {
-  PostgresDeclaration,
-  type PostgresSession,
-} from '@zukhruf/schema-drift/postgres';
+import { PostgresDeclaration } from '@zukhruf/schema-drift/postgres';
+import { NodePostgresQueryable } from '@zukhruf/sql/postgres';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-// The session over node-postgres: queries on the pool, and a transaction on
-// one client of it.
-const session: PostgresSession = {
-  query: async (sql, parameters) =>
-    (await pool.query(sql, [...parameters])).rows,
-  transaction: async (work) => {
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      const inner: PostgresSession = {
-        query: async (sql, parameters) =>
-          (await client.query(sql, [...parameters])).rows,
-        transaction: async (nested) => nested(inner),
-      };
-      await work(inner);
-      await client.query('COMMIT');
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
-  },
-};
+const queryable = new NodePostgresQueryable(pool);
 // An older elt made the table with IF NOT EXISTS, without reloading.
 await pool.query(`CREATE SCHEMA _warehouse;
   CREATE TABLE IF NOT EXISTS _warehouse.extraction_coverage (stream text PRIMARY KEY, target_schema text NOT NULL);
@@ -314,14 +289,14 @@ const warehouse = new PostgresDeclaration(
   ],
   { name: 'elt-postgresql/warehouse', ledgerSchema: '_warehouse' },
 );
-console.log(await warehouse.drift(session));
+console.log(await warehouse.drift(queryable));
 try {
-  await warehouse.check(session);
+  await warehouse.check(queryable);
 } catch (error) {
   console.log(String(error));
 }
-await warehouse.apply(session, { rows: 'keep' });
-console.log(await warehouse.drift(session));
+await warehouse.apply(queryable, { rows: 'keep' });
+console.log(await warehouse.drift(queryable));
 console.log(
   (await pool.query('SELECT * FROM _warehouse.extraction_coverage')).rows,
 );
@@ -357,60 +332,26 @@ Apply the declaration.
 
 ## Work on SQL Server
 
-`@zukhruf/schema-drift/sqlserver` imports no driver. The host gives a `SqlServerSession` over its own driver. The example writes one over mssql, makes the table as an older elt did, and repairs it.
+`@zukhruf/schema-drift/sqlserver` imports no driver. The host gives a `SqlServerQueryable` of `@zukhruf/sql/sqlserver`. The example gives a `SqlServerDataSource`, makes the table as an older elt did, and repairs it.
 
 ```ts
-import mssql from 'mssql';
+import { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
 
-import {
-  SqlServerDeclaration,
-  type SqlServerSession,
-} from '@zukhruf/schema-drift/sqlserver';
-
-const pool = await new mssql.ConnectionPool(
-  process.env.DATABASE_URL ?? '',
-).connect();
-const bind = (
-  request: mssql.Request,
-  parameters: Readonly<Record<string, unknown>>,
-) => {
-  for (const [name, value] of Object.entries(parameters))
-    request.input(name, value);
-  return request;
-};
-// The session over mssql: queries on the pool, and a transaction of the pool.
-// apply runs with XACT_ABORT on, so an error rolls the transaction back in
-// the server, and mssql then refuses a second rollback.
-const session: SqlServerSession = {
-  query: async (sql, parameters) =>
-    (await bind(pool.request(), parameters).query(sql)).recordset ?? [],
-  transaction: async (work) => {
-    const transaction = new mssql.Transaction(pool);
-    let aborted = false;
-    transaction.on('rollback', (byServer: boolean) => {
-      aborted = byServer;
-    });
-    await transaction.begin();
-    try {
-      const inner: SqlServerSession = {
-        query: async (sql, parameters) =>
-          (await bind(transaction.request(), parameters).query(sql))
-            .recordset ?? [],
-        transaction: async (nested) => nested(inner),
-      };
-      await work(inner);
-      await transaction.commit();
-    } catch (error) {
-      if (!aborted) await transaction.rollback();
-      throw error;
-    }
-  },
-};
+await using queryable = new SqlServerDataSource({
+  server: 'localhost',
+  database: 'app',
+  user: 'app',
+  password: process.env.SQLSERVER_PASSWORD,
+});
 // An older elt made the table behind a guard, without reloading.
-await pool.query('CREATE SCHEMA _warehouse');
-await pool.query(`IF OBJECT_ID(N'_warehouse.extraction_coverage', N'U') IS NULL
+await queryable.query('CREATE SCHEMA _warehouse', {});
+await queryable.query(
+  `IF OBJECT_ID(N'_warehouse.extraction_coverage', N'U') IS NULL
     CREATE TABLE _warehouse.extraction_coverage (stream nvarchar(200) PRIMARY KEY, target_schema nvarchar(200) NOT NULL);
-  INSERT INTO _warehouse.extraction_coverage VALUES (N'orders', N'raw')`);
+  INSERT INTO _warehouse.extraction_coverage VALUES (N'orders', N'raw')`,
+  {},
+);
 
 const warehouse = new SqlServerDeclaration(
   [
@@ -424,18 +365,17 @@ const warehouse = new SqlServerDeclaration(
   ],
   { name: 'elt-sqlserver/warehouse', ledgerSchema: '_warehouse' },
 );
-console.log(await warehouse.drift(session));
+console.log(await warehouse.drift(queryable));
 try {
-  await warehouse.check(session);
+  await warehouse.check(queryable);
 } catch (error) {
   console.log(String(error));
 }
-await warehouse.apply(session, { rows: 'keep' });
-console.log(await warehouse.drift(session));
+await warehouse.apply(queryable, { rows: 'keep' });
+console.log(await warehouse.drift(queryable));
 console.log(
-  (await pool.query('SELECT * FROM _warehouse.extraction_coverage')).recordset,
+  await queryable.query('SELECT * FROM _warehouse.extraction_coverage', {}),
 );
-await pool.close();
 ```
 
 Output:
@@ -705,17 +645,17 @@ fits
 
 ## What each call does in the database
 
-| Call                                                          | What happens underneath                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new SqliteDeclaration`                                       | Runs each statement once in the dev database, and keeps the text that SQLite stores for each declared object.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `new PostgresDeclaration`, `new SqlServerDeclaration`         | Reads the kind and the qualified name of each statement from its head, and computes its checksum. Opens no connection.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| SQLite `drift`, `check`                                       | Reads `sqlite_schema` of the target. When the ledger exists, also reads the ledger rows of the `name`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Postgres `drift`, `check`                                     | One `SELECT` that joins the declared names and checksums (as parameters) to the catalog (`pg_class`, `pg_proc`, `pg_namespace`, `pg_attribute`, `pg_description`, `pg_trigger`) and to the ledger, whatever the number of declared objects. The same `SELECT` lists the leftovers. When the ledger table does not exist (`42P01`), one `SELECT` of the catalog more. When the ledger has no `owner` column (`42703`), one `SELECT` with the ledger more, and no leftovers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| SQL Server `drift`, `check`                                   | One `SELECT` that joins the declared names and checksums to `sys.objects`, `sys.indexes`, `sys.triggers`, `sys.schemas`, `sys.sequences`, `sys.fulltext_catalogs`, `sys.fulltext_indexes` and the ledger, whatever the number of declared objects. The same `SELECT` lists the leftovers. When the ledger table does not exist (error 208), one `SELECT` of the catalog more. When the ledger has no `owner` column (error 207), one `SELECT` with the ledger more, and no leftovers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| SQLite `apply`                                                | The reads of `drift`, and of the indexes and triggers to drop, outside a transaction; nothing more when they show nothing to do. Else a savepoint in the caller's transaction, or its own `BEGIN IMMEDIATE`: the ledger rows of the declared objects, `count(*)` of each removed table with `rows: 'keep'`, the steps of sqlite-drift, the `DROP` of each removed object, `CREATE TABLE zukhruf_schema_drift` when it is missing, and the ledger `DELETE` and `INSERT … ON CONFLICT`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| Postgres `apply`                                              | `session.transaction`: `pg_advisory_xact_lock(<constant of the package>)`; `to_regclass` of the ledger and its `owner` column in `pg_attribute` (`ALTER TABLE … ADD COLUMN owner` when it lacks one); the `SELECT` of `drift`, with the owner of each ledger row; one statement that deletes the ledger rows that the declaration owns and no longer names, with their objects in the catalog, and sets `owner` on the rows of its objects that have none; one `SELECT` of the indexes and the triggers on the declared tables and views that no declaration names. On a database that fits, these five queries are all, whatever the number of declared objects. Then `LOCK TABLE` and `count(*)` of each table to drop with `rows: 'keep'`, the catalog reads of what depends on each object that drifted or goes, and `CREATE`, `COMMENT ON`, `DROP`, `ALTER … RENAME`, `INSERT … OVERRIDING SYSTEM VALUE SELECT`, `setval` and the ledger `INSERT … ON CONFLICT`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| SQL Server `apply`                                            | The `SELECT` of `drift`, and a `DROP FULLTEXT INDEX` or `DROP FULLTEXT CATALOG` for each full-text object to drop, each in one query under the lock with `@LockOwner = 'Session'`. Then `session.transaction` with `SET XACT_ABORT ON`: `sp_getapplock N'@zukhruf/schema-drift', 'Exclusive', @LockOwner = 'Transaction'` with `OBJECT_ID` and `COL_LENGTH` of the ledger in its batch (`ALTER TABLE … ADD owner` when it lacks one); the `SELECT` of `drift`, with the owner of each ledger row; one batch that deletes the ledger rows that the declaration owns and no longer names, with their objects in the catalog, and sets `owner` on the rows of its objects that have none; one `SELECT` of the indexes and the triggers on the declared tables and views that no declaration names. On a database that fits, these four queries and the `SELECT` before the transaction, five in all, are all, whatever the number of declared objects. Every declaration pays that `SELECT`, one round trip for each `apply`, also one with no full-text statement: a release that removed its full-text index needs it to find the leftover. Then `COUNT_BIG(*) … WITH (TABLOCKX, HOLDLOCK)` of each table to drop with `rows: 'keep'`, the catalog reads of what depends on each object that drifted or goes, and `CREATE`, `DROP`, `sp_rename`, `SET IDENTITY_INSERT`, `sp_refreshview` and the ledger `MERGE`. After the commit, when the declaration has a full-text statement, the `SELECT` of `drift` again, and one query under the session lock for each missing or stale catalog and index: its `CREATE` and its ledger `MERGE`. |
-| `signal` of Postgres and SQL Server `drift`, `check`, `apply` | Goes to each `session.query` as its third argument, so the host's driver stops the query. `apply` with an aborted signal rejects with its reason before `session.transaction`. A signal that aborts during `apply` rejects the next query, and the transaction rolls back.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Call                                                          | What happens underneath                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new SqliteDeclaration`                                       | Runs each statement once in the dev database, and keeps the text that SQLite stores for each declared object.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `new PostgresDeclaration`, `new SqlServerDeclaration`         | Reads the kind and the qualified name of each statement from its head, and computes its checksum. Opens no connection.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| SQLite `drift`, `check`                                       | Reads `sqlite_schema` of the target. When the ledger exists, also reads the ledger rows of the `name`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Postgres `drift`, `check`                                     | One `SELECT` that joins the declared names and checksums (as parameters) to the catalog (`pg_class`, `pg_proc`, `pg_namespace`, `pg_attribute`, `pg_description`, `pg_trigger`) and to the ledger, whatever the number of declared objects. The same `SELECT` lists the leftovers. When the ledger table does not exist (`42P01`), one `SELECT` of the catalog more. When the ledger has no `owner` column (`42703`), one `SELECT` with the ledger more, and no leftovers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| SQL Server `drift`, `check`                                   | One `SELECT` that joins the declared names and checksums to `sys.objects`, `sys.indexes`, `sys.triggers`, `sys.schemas`, `sys.sequences`, `sys.fulltext_catalogs`, `sys.fulltext_indexes` and the ledger, whatever the number of declared objects. The same `SELECT` lists the leftovers. When the ledger table does not exist (error 208), one `SELECT` of the catalog more. When the ledger has no `owner` column (error 207), one `SELECT` with the ledger more, and no leftovers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| SQLite `apply`                                                | The reads of `drift`, and of the indexes and triggers to drop, outside a transaction; nothing more when they show nothing to do. Else a savepoint in the caller's transaction, or its own `BEGIN IMMEDIATE`: the ledger rows of the declared objects, `count(*)` of each removed table with `rows: 'keep'`, the steps of sqlite-drift, the `DROP` of each removed object, `CREATE TABLE zukhruf_schema_drift` when it is missing, and the ledger `DELETE` and `INSERT … ON CONFLICT`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Postgres `apply`                                              | `queryable.transaction`: `pg_advisory_xact_lock(<constant of the package>)`; `to_regclass` of the ledger and its `owner` column in `pg_attribute` (`ALTER TABLE … ADD COLUMN owner` when it lacks one); the `SELECT` of `drift`, with the owner of each ledger row; one statement that deletes the ledger rows that the declaration owns and no longer names, with their objects in the catalog, and sets `owner` on the rows of its objects that have none; one `SELECT` of the indexes and the triggers on the declared tables and views that no declaration names. On a database that fits, these five queries are all, whatever the number of declared objects. Then `LOCK TABLE` and `count(*)` of each table to drop with `rows: 'keep'`, the catalog reads of what depends on each object that drifted or goes, and `CREATE`, `COMMENT ON`, `DROP`, `ALTER … RENAME`, `INSERT … OVERRIDING SYSTEM VALUE SELECT`, `setval` and the ledger `INSERT … ON CONFLICT`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| SQL Server `apply`                                            | The `SELECT` of `drift`, and a `DROP FULLTEXT INDEX` or `DROP FULLTEXT CATALOG` for each full-text object to drop, each in one query under the lock with `@LockOwner = 'Session'`. Then `queryable.transaction` with `SET XACT_ABORT ON`: `sp_getapplock N'@zukhruf/schema-drift', 'Exclusive', @LockOwner = 'Transaction'` with `OBJECT_ID` and `COL_LENGTH` of the ledger in its batch (`ALTER TABLE … ADD owner` when it lacks one); the `SELECT` of `drift`, with the owner of each ledger row; one batch that deletes the ledger rows that the declaration owns and no longer names, with their objects in the catalog, and sets `owner` on the rows of its objects that have none; one `SELECT` of the indexes and the triggers on the declared tables and views that no declaration names. On a database that fits, these four queries and the `SELECT` before the transaction, five in all, are all, whatever the number of declared objects. Every declaration pays that `SELECT`, one round trip for each `apply`, also one with no full-text statement: a release that removed its full-text index needs it to find the leftover. Then `COUNT_BIG(*) … WITH (TABLOCKX, HOLDLOCK)` of each table to drop with `rows: 'keep'`, the catalog reads of what depends on each object that drifted or goes, and `CREATE`, `DROP`, `sp_rename`, `SET IDENTITY_INSERT`, `sp_refreshview` and the ledger `MERGE`. After the commit, when the declaration has a full-text statement, the `SELECT` of `drift` again, and one query under the session lock for each missing or stale catalog and index: its `CREATE` and its ledger `MERGE`. |
+| `signal` of Postgres and SQL Server `drift`, `check`, `apply` | Goes to each `queryable.query` as its third argument, so the host's driver stops the query. `apply` with an aborted signal rejects with its reason before `queryable.transaction`. A signal that aborts during `apply` rejects the next query, and the transaction rolls back.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 ## The ledger
 
@@ -925,22 +865,7 @@ export class SqliteDeclaration {
 
 export type SignalOption = { readonly signal?: AbortSignal };
 
-/**
- * The port through which the declaration sends its SQL: the host writes it
- * over its own driver. The parameters are positional, `$1` for the first.
- * `transaction(work)` runs the work on one connection in one transaction.
- * The work never goes on after a failed query, so the session may end the
- * transaction on any failed query (#7010).
- * A copy of the PostgresSession of @zukhruf/checkpoint (docs/copied-session-ports.md).
- */
-export type PostgresSession = {
-  query(
-    sql: string,
-    parameters: readonly unknown[],
-    options?: SignalOption,
-  ): Promise<readonly Record<string, unknown>[]>;
-  transaction(work: (session: PostgresSession) => Promise<void>): Promise<void>;
-};
+// PostgresQueryable is the port of @zukhruf/sql/postgres.
 
 /** Each element is a CREATE statement, or a COMMENT ON statement that describes an object of an earlier element. */
 export class PostgresDeclaration {
@@ -952,12 +877,18 @@ export class PostgresDeclaration {
     options: { readonly name: string; readonly ledgerSchema?: string },
   );
   /** Each query gets the signal. */
-  drift(session: PostgresSession, options?: SignalOption): Promise<DriftReport>;
+  drift(
+    queryable: Pick<PostgresQueryable, 'query'>,
+    options?: SignalOption,
+  ): Promise<DriftReport>;
   /** Throws SchemaDriftError when the drift is not 'fits'. */
-  check(session: PostgresSession, options?: SignalOption): Promise<void>;
+  check(
+    queryable: Pick<PostgresQueryable, 'query'>,
+    options?: SignalOption,
+  ): Promise<void>;
   /** The host chooses rows when it applies. It has no default. An aborted signal rejects before the transaction begins. */
   apply(
-    session: PostgresSession,
+    queryable: PostgresQueryable,
     options: { readonly rows: Rows } & SignalOption,
   ): Promise<void>;
 }
@@ -968,22 +899,7 @@ export class PostgresDeclaration {
 
 export type SignalOption = { readonly signal?: AbortSignal };
 
-/**
- * The port through which the declaration sends its SQL: the host writes it
- * over its own driver. The parameters are named, `@p0` for the key `p0`.
- * `transaction(work)` runs the work on one connection in one transaction.
- * A copy of the SqlServerSession of @zukhruf/checkpoint (docs/copied-session-ports.md).
- */
-export type SqlServerSession = {
-  query(
-    sql: string,
-    parameters: Readonly<Record<string, unknown>>,
-    options?: SignalOption,
-  ): Promise<readonly Record<string, unknown>[]>;
-  transaction(
-    work: (session: SqlServerSession) => Promise<void>,
-  ): Promise<void>;
-};
+// SqlServerQueryable is the port of @zukhruf/sql/sqlserver.
 
 export class SqlServerDeclaration {
   /** The statements as the caller gave them, in order, frozen. */
@@ -995,14 +911,17 @@ export class SqlServerDeclaration {
   );
   /** Each query gets the signal. */
   drift(
-    session: SqlServerSession,
+    queryable: Pick<SqlServerQueryable, 'query'>,
     options?: SignalOption,
   ): Promise<DriftReport>;
   /** Throws SchemaDriftError when the drift is not 'fits'. */
-  check(session: SqlServerSession, options?: SignalOption): Promise<void>;
+  check(
+    queryable: Pick<SqlServerQueryable, 'query'>,
+    options?: SignalOption,
+  ): Promise<void>;
   /** The host chooses rows when it applies. It has no default. An aborted signal rejects before the transaction begins. */
   apply(
-    session: SqlServerSession,
+    queryable: SqlServerQueryable,
     options: { readonly rows: Rows } & SignalOption,
   ): Promise<void>;
 }
@@ -1056,10 +975,10 @@ src/
   sqlite/sqlite-declaration.test.ts   the tests, on real SQLite files
   postgres.ts                         the ./postgres entry point
   postgres/postgres-statement.ts      the tokens, the checksum and the head of a statement or a comment
-  postgres/postgres-declaration.ts    PostgresDeclaration, PostgresSession
+  postgres/postgres-declaration.ts    PostgresDeclaration
   postgres/postgres-declaration.test.ts   the tests, on a real Postgres of @zukhruf/testing/postgres
   sqlserver.ts                        the ./sqlserver entry point
   sqlserver/sqlserver-statement.ts    the tokens, the checksum and the head of a statement
-  sqlserver/sqlserver-declaration.ts  SqlServerDeclaration, SqlServerSession
+  sqlserver/sqlserver-declaration.ts  SqlServerDeclaration
   sqlserver/sqlserver-declaration.test.ts the tests, on a real SQL Server of @zukhruf/testing/sqlserver
 ```

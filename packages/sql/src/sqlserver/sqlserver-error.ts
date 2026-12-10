@@ -235,15 +235,42 @@ export function connectFailure(error: unknown): unknown {
   return new SqlServerDatabaseNotReachableError(error);
 }
 
-/** The error of a request, a begin, a commit or a rollback, after the connect. */
+/**
+ * The error that mssql rejects a statement with: the last error that the
+ * server sent for it, with the earlier ones in `precedingErrors`, in the
+ * server's order (mssql/lib/tedious/request.js:625-627). @types/mssql does
+ * not declare the field.
+ */
+function statementFailure(
+  error: unknown,
+): error is mssql.RequestError &
+  SqlServerMessage & { readonly precedingErrors: readonly unknown[] } {
+  return (
+    serverMessage(error) &&
+    'precedingErrors' in error &&
+    Array.isArray(error.precedingErrors)
+  );
+}
+
+/**
+ * The error of a request, a begin, a commit or a rollback, after the connect.
+ * The first error of the statement gives the class and the number, as
+ * SqlClient's `SqlException.Number` is the number of `Errors[0]`: the server
+ * sends the cause first, as 1505 before 1750 "could not create constraint or
+ * index". The cause is mssql's error, the last one, whose `precedingErrors`
+ * keeps the others (ADR 0010).
+ */
 export function requestFailure(error: unknown): unknown {
-  // 596, "the session is in the kill state": the server ended the session, as
-  // a closed socket says when the KILL wins the race.
-  if (serverMessage(error)) {
-    if (error.number === KILL_STATE)
+  if (statementFailure(error)) {
+    const preceding = error.precedingErrors.filter(serverMessage);
+    const messages = [...preceding, error];
+    // 596, "the session is in the kill state": the server ended the session,
+    // as a closed socket says when the KILL wins the race.
+    if (messages.some(({ number }) => number === KILL_STATE))
       return new SqlServerConnectionClosedError(error);
-    const Kind = KINDS.get(error.number) ?? SqlServerError;
-    return new Kind(error, error);
+    const first = preceding[0] ?? error;
+    const Kind = KINDS.get(first.number) ?? SqlServerError;
+    return new Kind(first, error);
   }
   if (error instanceof mssql.MSSQLError && CLOSED.has(error.code))
     return new SqlServerConnectionClosedError(error);

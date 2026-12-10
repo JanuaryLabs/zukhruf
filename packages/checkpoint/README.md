@@ -61,12 +61,19 @@ Each SQL store keeps two tables, `zukhruf_checkpoints` and `zukhruf_checkpoint_s
 
 ```ts
 import { PostgresCheckpointStore } from '@zukhruf/checkpoint/postgres';
+import { PostgresJsQueryable } from '@zukhruf/sql/postgres';
 
-await PostgresCheckpointStore.declaration('copy').apply(session, {
+const queryable = new PostgresJsQueryable(sql);
+await PostgresCheckpointStore.declaration('copy').apply(queryable, {
   rows: 'keep',
 });
-const store = await PostgresCheckpointStore.open({ session, schema: 'copy' });
+const store = await PostgresCheckpointStore.open({
+  queryable,
+  schema: 'copy',
+});
 ```
+
+`sql` is the host's postgres.js `Sql`. The Postgres store takes `PostgresQueryable` and the SQL Server store `SqlServerQueryable`, the ports of [`@zukhruf/sql`](../sql/README.md): give `new NodePostgresQueryable(pool)` over a pg `Pool`, or a `SqlServerDataSource`.
 
 - `SqliteCheckpointStore.declaration` is a `SqliteDeclaration`. `PostgresCheckpointStore.declaration(schema)` and `SqlServerCheckpointStore.declaration(schema)` give the declaration of the tables in one schema, with the ledger of schema-drift in the same schema. The schema defaults to `public` and `dbo`, as in `open`. The host makes the schema: the declaration does not declare it. Their schema-drift `name` is `@zukhruf/checkpoint/postgres` and `@zukhruf/checkpoint/sqlserver`: a declaration that composes their `statements` (elt's warehouse) owns the tables under its own name instead.
 - `rows` is the host's choice. Give `'keep'`: a checkpoint is progress, and a store with no checkpoints reads each stream again from its start. A newer version of the package that changes a table then keeps the columns that both shapes have.
@@ -104,7 +111,7 @@ seen.set(row.key, row.fingerprint);
 
 - With `write`, the store runs the write in the transaction of the commit, after it checks the epoch. The output and the checkpoint commit together. A fenced reader writes no output.
 - With no `write`, the commit is alone. The reader commits its output first, then the checkpoint. A crash between the two reads the last records again: delivery is at least once.
-- The type of `write` comes from the store. The SQLite store gives the `DatabaseSync` of its database. The Postgres and SQL Server stores give the session of the transaction. The memory store takes no `write`.
+- The type of `write` comes from the store. The SQLite store gives the `DatabaseSync` of its database. The Postgres and SQL Server stores give the transaction, a `PostgresQueryable` or a `SqlServerQueryable`. The memory store takes no `write`.
 
 ## Stop a reader that a newer claim replaced
 
@@ -419,44 +426,28 @@ export class SqliteCheckpointStore implements CheckpointStore<SqliteWrite> {
 }
 
 // @zukhruf/checkpoint/postgres
-export type PostgresSession = {
-  query(
-    sql: string,
-    parameters: readonly unknown[],
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<readonly Record<string, unknown>[]>;
-  transaction(work: (session: PostgresSession) => Promise<void>): Promise<void>;
-};
-export type PostgresWrite = (session: PostgresSession) => Promise<void>;
+/** PostgresQueryable is the port of @zukhruf/sql/postgres. */
+export type PostgresWrite = (transaction: PostgresQueryable) => Promise<void>;
 export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
   /** The two tables of the store in a schema, with the ledger in that schema. The host applies it. */
   static declaration(schema?: string): PostgresDeclaration;
   /** Checks the tables of the schema and gives the store. Throws SchemaDriftError when a table is missing or stale, and runs no DDL. */
   static open(options: {
-    readonly session: PostgresSession;
+    readonly queryable: PostgresQueryable;
     readonly schema?: string;
     readonly signal?: AbortSignal;
   }): Promise<PostgresCheckpointStore>;
 }
 
 // @zukhruf/checkpoint/sqlserver
-export type SqlServerSession = {
-  query(
-    sql: string,
-    parameters: Readonly<Record<string, unknown>>,
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<readonly Record<string, unknown>[]>;
-  transaction(
-    work: (session: SqlServerSession) => Promise<void>,
-  ): Promise<void>;
-};
-export type SqlServerWrite = (session: SqlServerSession) => Promise<void>;
+/** SqlServerQueryable is the port of @zukhruf/sql/sqlserver. */
+export type SqlServerWrite = (transaction: SqlServerQueryable) => Promise<void>;
 export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite> {
   /** The two tables of the store in a schema, with the ledger in that schema. The host applies it. */
   static declaration(schema?: string): SqlServerDeclaration;
   /** Checks the tables of the schema and gives the store. Throws SchemaDriftError when a table is missing or stale, and runs no DDL. */
   static open(options: {
-    readonly session: SqlServerSession;
+    readonly queryable: SqlServerQueryable;
     readonly schema?: string;
     readonly signal?: AbortSignal;
   }): Promise<SqlServerCheckpointStore>;

@@ -1,3 +1,8 @@
+import type {
+  SqlServerParameter,
+  SqlServerParameters,
+} from '@zukhruf/sql/sqlserver';
+
 import type { Metadata } from '../passage.ts';
 import type { KeywordQuery } from '../query-bundle.ts';
 import { bind } from './bind.ts';
@@ -21,7 +26,7 @@ import {
 export type SqlServerHits =
   | {
       readonly sql: string;
-      readonly parameters: Readonly<Record<string, unknown>>;
+      readonly parameters: SqlServerParameters;
     }
   | 'none';
 
@@ -117,7 +122,7 @@ export class FreeText<
     options: { readonly topK?: number },
   ): Promise<SqlServerHits> {
     if (query.kind === 'text') {
-      // A blank text is SQL Server's error 7645, and the session rejects
+      // A blank text is SQL Server's error 7645, and the queryable rejects
       // with its host's driver error, whose shape the package does not
       // know, so the check comes before the statement.
       if (!/[\p{L}\p{N}]/u.test(query.text)) return 'none';
@@ -159,7 +164,7 @@ function ranked(
   search: string,
   topK: number | undefined,
 ): SqlServerHits {
-  const parameters: Record<string, unknown> = {};
+  const parameters: Record<string, SqlServerParameter> = {};
   // A condition longer than 4,000 characters reaches the caller as SQL
   // Server's error 4110: the driver binds it as NVARCHAR(MAX), which
   // CONTAINSTABLE and FREETEXTTABLE refuse.

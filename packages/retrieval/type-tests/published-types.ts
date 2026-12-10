@@ -3,6 +3,9 @@
 // declarations in dist, as an installed copy reads them.
 // src/published-types.test.ts compiles this file and expects, on each line
 // marked `// TS<code>`, exactly that error, and no other error.
+import type { PostgresQueryable } from '@zukhruf/sql/postgres';
+import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
+
 import {
   ApproximateSearchUnavailableError,
   Collapse,
@@ -56,7 +59,6 @@ import {
   type PostgresMatch,
   PostgresPassageStore,
   PostgresPassageVectors,
-  type PostgresSession,
 } from '../dist/postgres.js';
 import {
   AndMatch,
@@ -80,7 +82,6 @@ import {
   type SqlServerMatch,
   SqlServerPassageStore,
   SqlServerPassageVectors,
-  type SqlServerSession,
 } from '../dist/sqlserver.js';
 
 type IssueQueryBundle = QueryBundle & { readonly jql: string };
@@ -425,7 +426,7 @@ const article = (columns: Metadata): Article => {
 };
 type SqliteOptions = ConstructorParameters<typeof SqlitePassageStore>[0];
 declare const database: SqliteOptions['database'];
-declare const session: PostgresSession;
+declare const queryable: Pick<PostgresQueryable, 'query'>;
 declare const embeddings: ConstructorParameters<
   typeof SqliteEmbeddingRetriever
 >[0]['model'];
@@ -446,7 +447,7 @@ const embedding = new SqliteEmbeddingRetriever({
   model: embeddings,
 });
 const articles = new PostgresPassageStore({
-  session,
+  queryable,
   passages: 'articles',
   metadata: article,
 });
@@ -671,14 +672,14 @@ export const oldWindow = store.neighbours({
   windowSize: 1,
   abortSignal: signal, // TS2353
 });
-// A host session reads the signal of each query.
-export const cancelling: PostgresSession = {
+// A host queryable reads the signal of each query.
+export const cancelling: Pick<PostgresQueryable, 'query'> = {
   query: async (_sql, _parameters, options) => {
     options?.signal?.throwIfAborted();
     return [];
   },
 };
-export const oldSession: PostgresSession = {
+export const oldQueryable: Pick<PostgresQueryable, 'query'> = {
   query: async (_sql, _parameters, options) => {
     options?.abortSignal?.throwIfAborted(); // TS2339
     return [];
@@ -690,9 +691,9 @@ export const oldSession: PostgresSession = {
 // `index` and `operator` options are gone with no alias, an option means
 // something only on the match that reads it, and a match takes only the
 // keyword index of its own engine.
-declare const sqlServerSession: SqlServerSession;
+declare const sqlServerQueryable: Pick<SqlServerQueryable, 'query'>;
 const documents = new SqlServerPassageStore({
-  session: sqlServerSession,
+  queryable: sqlServerQueryable,
   passages: 'documents',
   metadata: (columns) => columns,
 });
@@ -1028,7 +1029,7 @@ export const heads = async () => {
 // it takes one FieldCollapse of MaxScore and no chain, InnerHits, host
 // grouping or host group score; a sum is refused by the scale (ADR 0028).
 const taggedArticles = new PostgresPassageStore({
-  session,
+  queryable,
   passages: 'tagged_articles',
   metadata: (columns): Tagged => ({
     tags: [],
@@ -1093,7 +1094,7 @@ export const postgresHeads = async () => {
 // unheaded groups, so it takes one FieldCollapse of MaxScore and no chain,
 // InnerHits or host grouping; a sum is refused by the scale (ADR 0028).
 const taggedDocuments = new SqlServerPassageStore({
-  session: sqlServerSession,
+  queryable: sqlServerQueryable,
   passages: 'tagged_documents',
   metadata: (columns): Tagged => ({
     tags: [],

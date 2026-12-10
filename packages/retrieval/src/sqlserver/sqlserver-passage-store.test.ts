@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type mssql from 'mssql';
+import {
+  SqlServerDataSource,
+  type SqlServerQueryable,
+} from '@zukhruf/sql/sqlserver';
+import { SqlServer, type SqlServerDatabase } from '@zukhruf/testing/sqlserver';
 
-import { SqlServer } from '@zukhruf/testing/sqlserver';
-
-import { SqlServerPassageStore, type SqlServerSession } from '../sqlserver.ts';
+import { SqlServerPassageStore } from '../sqlserver.ts';
 
 const server = () =>
   new SqlServer({
@@ -24,7 +26,7 @@ const emulation = await SqlServer.emulation({ environment: process.env });
 // of the keyword index needs; every other text column keeps the
 // case-insensitive collation of the server.
 async function contract(
-  pool: mssql.ConnectionPool,
+  queryable: SqlServerDataSource,
   rows: readonly {
     readonly id: string;
     readonly source: string;
@@ -32,35 +34,35 @@ async function contract(
   }[],
   schema = 'dbo',
 ): Promise<void> {
-  await pool
-    .request()
-    .batch(
-      `CREATE TABLE [${schema}].docs_passages (id NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY, source NVARCHAR(400) NOT NULL, seq INT NOT NULL, start INT NOT NULL, [end] INT NOT NULL, text NVARCHAR(MAX) NOT NULL, product NVARCHAR(100))`,
-    );
+  await queryable.query(
+    `CREATE TABLE [${schema}].docs_passages (id NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY, source NVARCHAR(400) NOT NULL, seq INT NOT NULL, start INT NOT NULL, [end] INT NOT NULL, text NVARCHAR(MAX) NOT NULL, product NVARCHAR(100))`,
+    {},
+  );
   for (const { id, source, seq } of rows) {
-    await pool
-      .request()
-      .input('id', id)
-      .input('source', source)
-      .input('seq', seq)
-      .input('start', seq * 10)
-      .input('end', seq * 10 + 10)
-      .input('text', `${source} part ${seq}`)
-      .query(
-        `INSERT INTO [${schema}].docs_passages VALUES (@id, @source, @seq, @start, @end, @text, N'vault')`,
-      );
+    await queryable.query(
+      `INSERT INTO [${schema}].docs_passages VALUES (@id, @source, @seq, @start, @end, @text, N'vault')`,
+      {
+        id,
+        source,
+        seq,
+        start: seq * 10,
+        end: seq * 10 + 10,
+        text: `${source} part ${seq}`,
+      },
+    );
   }
 }
 
-// The session a host writes over mssql, as the README shows.
-const session = (pool: mssql.ConnectionPool): SqlServerSession => ({
-  query: async (sql, parameters) => {
-    const request = pool.request();
-    for (const [name, value] of Object.entries(parameters))
-      request.input(name, value);
-    return (await request.query(sql)).recordset ?? [];
-  },
-});
+// The data source a host makes from its own connection.
+const dataSource = (database: SqlServerDatabase) =>
+  new SqlServerDataSource({
+    server: database.host,
+    port: database.port,
+    user: database.user,
+    password: database.password,
+    database: database.database,
+    options: { encrypt: false, trustServerCertificate: true },
+  });
 
 test(
   'get gives each passage it holds by id, with its metadata, and leaves out an id it does not hold or holds in another case',
@@ -68,14 +70,14 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       { id: 'g0', source: 'guide', seq: 0 },
       { id: 'g1', source: 'guide', seq: 1 },
       { id: 'n0', source: 'notes', seq: 0 },
     ]);
     const store = new SqlServerPassageStore({
-      session: session(pool),
+      queryable: source,
       passages: 'docs_passages',
       metadata: (columns) => columns,
     });
@@ -125,8 +127,8 @@ test(
     // Arrange: `Guide` is another source than `guide`, though the
     // case-insensitive collation of the server would call them equal.
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [
+    await using source = dataSource(database);
+    await contract(source, [
       { id: 'g5', source: 'guide', seq: 5 },
       { id: 'g0', source: 'guide', seq: 0 },
       { id: 'g3', source: 'guide', seq: 3 },
@@ -137,7 +139,7 @@ test(
       { id: 'n2', source: 'notes', seq: 2 },
     ]);
     const store = new SqlServerPassageStore({
-      session: session(pool),
+      queryable: source,
       passages: 'docs_passages',
       metadata: (columns) => columns,
     });
@@ -192,13 +194,16 @@ test(
     // has no key: a key in that collation refuses `a` beside `A` (error 2627).
     // `B` sorts after `a` in that collation.
     await using database = await server().database();
-    const pool = await database.pool();
-    await pool.request().batch(`
+    await using source = dataSource(database);
+    await source.query(
+      `
     CREATE TABLE docs_passages (id NVARCHAR(450) NOT NULL, source NVARCHAR(400) NOT NULL, seq INT NOT NULL, start INT NOT NULL, [end] INT NOT NULL, text NVARCHAR(MAX) NOT NULL);
     INSERT INTO docs_passages VALUES (N'a', N'guide', 1, 10, 20, N'small a'), (N'A', N'notes', 0, 0, 10, N'capital A'), (N'B', N'guide', 1, 10, 20, N'capital B'), (N'g0', N'guide', 0, 0, 10, N'first');
-  `);
+  `,
+      {},
+    );
     const store = new SqlServerPassageStore({
-      session: session(pool),
+      queryable: source,
       passages: 'docs_passages',
       metadata: (columns) => columns,
     });
@@ -229,13 +234,16 @@ test(
   async () => {
     // Arrange: the name `docs ]passages]` has the closing bracket of a T-SQL identifier.
     await using database = await server().database();
-    const pool = await database.pool();
-    await pool.request().batch(`
+    await using source = dataSource(database);
+    await source.query(
+      `
     CREATE TABLE [docs ]]passages]]] (id NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY, source NVARCHAR(400) NOT NULL, seq INT NOT NULL, start INT NOT NULL, [end] INT NOT NULL, text NVARCHAR(MAX) NOT NULL);
     INSERT INTO [docs ]]passages]]] VALUES (N'a', N's', 0, 0, 4, N'text');
-  `);
+  `,
+      {},
+    );
     const store = new SqlServerPassageStore({
-      session: session(pool),
+      queryable: source,
       passages: 'docs ]passages]',
       metadata: (columns) => columns,
     });
@@ -264,19 +272,19 @@ test(
     // Arrange: the same contract in dbo, the default schema of the user, and
     // in a second schema, each with passages of its own.
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [{ id: 'dbo-g0', source: 'guide', seq: 0 }]);
+    await using source = dataSource(database);
+    await contract(source, [{ id: 'dbo-g0', source: 'guide', seq: 0 }]);
     // CREATE SCHEMA is the only statement of its batch.
-    await pool.request().batch('CREATE SCHEMA rag');
-    await contract(pool, [{ id: 'rag-g0', source: 'guide', seq: 0 }], 'rag');
+    await source.query('CREATE SCHEMA rag', {});
+    await contract(source, [{ id: 'rag-g0', source: 'guide', seq: 0 }], 'rag');
     const inSchema = new SqlServerPassageStore({
-      session: session(pool),
+      queryable: source,
       schema: 'rag',
       passages: 'docs_passages',
       metadata: (columns) => columns,
     });
     const byDefaultSchema = new SqlServerPassageStore({
-      session: session(pool),
+      queryable: source,
       passages: 'docs_passages',
       metadata: (columns) => columns,
     });
@@ -331,12 +339,12 @@ test(
   async () => {
     // Arrange: the session records the signal of each query.
     await using database = await server().database();
-    const pool = await database.pool();
-    await contract(pool, [{ id: 'g0', source: 'guide', seq: 0 }]);
+    await using source = dataSource(database);
+    await contract(source, [{ id: 'g0', source: 'guide', seq: 0 }]);
     const signals: (AbortSignal | undefined)[] = [];
-    const host = session(pool);
+    const host = source;
     const store = new SqlServerPassageStore({
-      session: {
+      queryable: {
         query: (sql, parameters, options) => {
           signals.push(options?.signal);
           return host.query(sql, parameters);

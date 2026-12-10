@@ -1,14 +1,18 @@
+import {
+  type SqlServerParameter,
+  type SqlServerQueryable,
+  quoteIdentifier,
+} from '@zukhruf/sql/sqlserver';
+
 import type { PassageStore } from '../passage-store.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
 import { binary } from './binary.ts';
 import { bind } from './bind.ts';
-import { identifier } from './identifier.ts';
 import { passage, passageJson } from './passage-row.ts';
-import type { SqlServerSession } from './sqlserver-session.ts';
 
 /** The connection and the relations of a SqlServerPassageStore, which the SQL Server retrievers read through it. */
 export type SqlServerContract<M extends Metadata> = {
-  readonly session: SqlServerSession;
+  readonly queryable: Pick<SqlServerQueryable, 'query'>;
   /** The passages, qualified by the schema of the store when it has one. */
   readonly passages: string;
   /** Another relation of the contract, such as the passage vectors or the table of the full-text index, qualified as the passages are. */
@@ -48,14 +52,14 @@ export function contractOf<M extends Metadata>(
 export class SqlServerPassageStore<
   M extends Metadata = Metadata,
 > implements PassageStore<M> {
-  readonly #session: SqlServerSession;
+  readonly #queryable: Pick<SqlServerQueryable, 'query'>;
   readonly #schema: string | undefined;
   readonly #passages: string;
   readonly #metadata: (columns: Metadata) => M;
 
   static {
     bridge.contractOf = (store) => ({
-      session: store.#session,
+      queryable: store.#queryable,
       passages: store.#passages,
       relation: (name) => store.#relation(name),
       metadata: store.#metadata,
@@ -63,7 +67,7 @@ export class SqlServerPassageStore<
   }
 
   constructor(options: {
-    readonly session: SqlServerSession;
+    readonly queryable: Pick<SqlServerQueryable, 'query'>;
     /** The schema of the contract; the default schema of the user finds each relation when absent. */
     readonly schema?: string;
     readonly passages: string;
@@ -78,7 +82,7 @@ export class SqlServerPassageStore<
      */
     readonly metadata: (columns: Metadata) => M;
   }) {
-    this.#session = options.session;
+    this.#queryable = options.queryable;
     this.#schema = options.schema;
     this.#passages = this.#relation(options.passages);
     this.#metadata = options.metadata;
@@ -86,17 +90,17 @@ export class SqlServerPassageStore<
 
   #relation(name: string): string {
     return this.#schema === undefined
-      ? identifier(name)
-      : `${identifier(this.#schema)}.${identifier(name)}`;
+      ? quoteIdentifier(name)
+      : `${quoteIdentifier(this.#schema)}.${quoteIdentifier(name)}`;
   }
 
   async get(
     ids: readonly string[],
     options: { readonly signal?: AbortSignal } = {},
   ): Promise<ReadonlyMap<string, StoredPassage<M>>> {
-    const parameters: Record<string, unknown> = {};
+    const parameters: Record<string, SqlServerParameter> = {};
     const list = bind(parameters, JSON.stringify(ids));
-    const rows = await this.#session.query(
+    const rows = await this.#queryable.query(
       `SELECT ${passageJson} AS [passage] FROM ${this.#passages} p WHERE p.[id] ${binary} IN (SELECT j.[value] FROM OPENJSON(${list}) j)`,
       parameters,
       options.signal === undefined ? {} : { signal: options.signal },
@@ -120,11 +124,11 @@ export class SqlServerPassageStore<
     readonly windowSize: number;
     readonly signal?: AbortSignal;
   }): Promise<StoredPassage<M>[]> {
-    const parameters: Record<string, unknown> = {};
+    const parameters: Record<string, SqlServerParameter> = {};
     const source = bind(parameters, options.source);
     const from = bind(parameters, options.seq - options.windowSize);
     const to = bind(parameters, options.seq + options.windowSize);
-    const rows = await this.#session.query(
+    const rows = await this.#queryable.query(
       `SELECT ${passageJson} AS [passage] FROM ${this.#passages} p WHERE p.[source] = ${source} ${binary} AND p.[seq] BETWEEN ${from} AND ${to} ORDER BY p.[seq], p.[id] ${binary}`,
       parameters,
       options.signal === undefined ? {} : { signal: options.signal },

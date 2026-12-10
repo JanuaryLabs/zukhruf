@@ -1,8 +1,9 @@
 import { type Clock, untilAborted } from '@zukhruf/async';
+import { PostgresDeclaration } from '@zukhruf/schema-drift/postgres';
 import {
-  PostgresDeclaration,
-  type PostgresSession as SchemaDriftSession,
-} from '@zukhruf/schema-drift/postgres';
+  type PostgresQueryable as SchemaDriftSession,
+  mapDriverError,
+} from '@zukhruf/sql/postgres';
 
 import { keyDigest } from '../../shared/key-digest.ts';
 import {
@@ -60,13 +61,23 @@ const declaration = (schema: string) =>
     { name: '@zukhruf/mutex/postgres-store', ledgerSchema: schema },
   );
 
-/** The session of the store as schema-drift's check reads through it: the rows, and a query that stops when the signal aborts. */
+/**
+ * The session of the store as schema-drift's check reads through it: the
+ * rows, a query that stops when the signal aborts, and the error classes of
+ * @zukhruf/sql, by which the check knows a missing ledger.
+ */
 const checkedThrough = (
   session: PostgresSession,
 ): Pick<SchemaDriftSession, 'query'> => ({
-  query: async (sql, parameters, options) =>
-    (await untilAborted(session.query(sql, [...parameters]), options?.signal))
-      .rows,
+  query: async (sql, parameters, options) => {
+    try {
+      return (
+        await untilAborted(session.query(sql, [...parameters]), options?.signal)
+      ).rows;
+    } catch (error) {
+      throw mapDriverError(error);
+    }
+  },
 });
 
 /** The granted advisory locks of a lock number in the database of the session. */

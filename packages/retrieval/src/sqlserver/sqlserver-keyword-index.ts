@@ -1,13 +1,14 @@
+import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
+
 import type { Metadata } from '../passage.ts';
 import {
   type SqlServerPassageStore,
   contractOf,
 } from './sqlserver-passage-store.ts';
-import type { SqlServerSession } from './sqlserver-session.ts';
 
 /** The full-text indexed table that a match searches, and the passages it indexes. */
 export interface FullTextIndex<M extends Metadata> {
-  readonly session: SqlServerSession;
+  readonly queryable: Pick<SqlServerQueryable, 'query'>;
   readonly passages: string;
   readonly metadata: (columns: Metadata) => M;
   /** The table of the full-text index, qualified as the passages are. */
@@ -48,14 +49,14 @@ export class SqlServerKeywordIndex<M extends Metadata = Metadata> {
   }
 
   constructor(options: {
-    /** The store of the passages, whose session and schema the search uses. */
+    /** The store of the passages, whose queryable and schema the search uses. */
     readonly store: SqlServerPassageStore<M>;
     /** The base table, in the schema of the store, that holds the full-text index on `[text]` with the passage id as its key. */
     readonly table: string;
   }) {
     const contract = contractOf(options.store);
     this.#index = {
-      session: contract.session,
+      queryable: contract.queryable,
       passages: contract.passages,
       metadata: contract.metadata,
       table: contract.relation(options.table),

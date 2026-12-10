@@ -4,6 +4,8 @@ Superseded in part on 2026-12-01 (#5789) for Postgres. `PgvectorEmbeddingRetriev
 
 Status: Accepted 2026-12-01 (backlog #5475).
 
+Amended on 2026-12-10, when the search moved onto the port of @zukhruf/sql (plan step 3): the search reads the 102 near `APPROXIMATE` on the `SqlServerError` of the statement itself. That error takes its class, number and message from the first error that the server sent for the statement (@zukhruf/sql ADR 0010), and the 102 comes before the 156, so the walk of `precedingErrors` that the probe of step 4 below led to goes. The cause of `ApproximateSearchUnavailableError` is that `SqlServerError`.
+
 Decision-makers: Ezz, on two splits that the evidence did not decide: the support of both searches ("why don't we support both") and the shape of the choice ("I don't like the string design. not composable. find my coding taste and my rules and principles and design accordingly", then "Go" on the classes below); the zukhruf session evals-muc-categories-assertions, from the probes and the sources below.
 
 SQL Server has two vector searches. `VECTOR_DISTANCE` is exact: it compares the query with every vector and uses no index. `VECTOR_SEARCH` is approximate: it walks a DiskANN vector index. [ADR 0003](./0003-an-embedding-retriever-runs-the-vector-search-in-the-sql-of-its-engine-one-query-or-a-batch.md) took the exact search only, as `SqlServerEmbeddingRetriever { store, vectors, model }`, because the DiskANN index of SQL Server 2025 failed the passage contract. A host with many vectors on Azure SQL, such as datahub, then had no approximate search through this package.

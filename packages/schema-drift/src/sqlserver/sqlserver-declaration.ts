@@ -1,6 +1,12 @@
 import { randomBytes } from 'node:crypto';
 
 import type {
+  SqlServerParameters,
+  SqlServerQueryable,
+  SqlServerRow,
+} from '@zukhruf/sql/sqlserver';
+
+import type {
   DriftReport,
   DriftedObject,
   Leftover,
@@ -18,24 +24,6 @@ import {
 } from './sqlserver-statement.ts';
 
 export type SignalOption = { readonly signal?: AbortSignal };
-
-/**
- * The port through which the declaration sends its SQL: the host writes it
- * over its own driver. The parameters are named, `@p0` for the key `p0`.
- * `transaction(work)` runs the work on one connection in one transaction.
- * A copy of the SqlServerSession of @zukhruf/checkpoint
- * (docs/copied-session-ports.md).
- */
-export type SqlServerSession = {
-  query(
-    sql: string,
-    parameters: Readonly<Record<string, unknown>>,
-    options?: SignalOption,
-  ): Promise<readonly Record<string, unknown>[]>;
-  transaction(
-    work: (session: SqlServerSession) => Promise<void>,
-  ): Promise<void>;
-};
 
 type ObjectDrift = 'missing' | 'stale';
 
@@ -104,7 +92,7 @@ function ledgerMerge(
   ledger: string,
   owner: string,
   written: readonly DeclaredStatement[],
-): { readonly sql: string; readonly parameters: Record<string, unknown> } {
+): { readonly sql: string; readonly parameters: SqlServerParameters } {
   return {
     sql: `MERGE ${ledger} WITH (HOLDLOCK) AS l
 USING (VALUES ${written.map((_, index) => `(@n${index}, @k${index}, @c${index})`).join(', ')}) AS d (name, kind, checksum)
@@ -220,7 +208,9 @@ function sameName(a: CatalogName, b: CatalogName): boolean {
   return a.schema === b.schema && a.name === b.name;
 }
 
-// The error of a query with the SQL Server error number.
+// The error of a query with the SQL Server error number. The error classes
+// of @zukhruf/sql/sqlserver carry it, and a value import of them would load
+// mssql, so the path keeps importing no driver.
 function hasNumber(error: unknown, number: number): boolean {
   return (
     typeof error === 'object' &&
@@ -228,11 +218,6 @@ function hasNumber(error: unknown, number: number): boolean {
     'number' in error &&
     error.number === number
   );
-}
-
-// The error of a query that names a table that does not exist.
-function invalidObjectName(error: unknown): boolean {
-  return hasNumber(error, 208);
 }
 
 /**
@@ -298,10 +283,10 @@ export class SqlServerDeclaration {
 
   /** The drift of the declaration, and each declared object that is missing or stale, in the order of the declaration. */
   async drift(
-    session: Pick<SqlServerSession, 'query'>,
+    queryable: Pick<SqlServerQueryable, 'query'>,
     options: SignalOption = {},
   ): Promise<DriftReport> {
-    const rows = await this.#readAll(session, options);
+    const rows = await this.#readAll(queryable, options);
     return this.#report(
       this.#drifts(rows.filter(({ position }) => position !== null)),
       leftoversOf(rows),
@@ -310,16 +295,16 @@ export class SqlServerDeclaration {
 
   /** Throws SchemaDriftError when the drift is not 'fits'. A package calls it when it opens (ADR 0007). */
   async check(
-    session: Pick<SqlServerSession, 'query'>,
+    queryable: Pick<SqlServerQueryable, 'query'>,
     options: SignalOption = {},
   ): Promise<void> {
-    const { drift, objects } = await this.drift(session, options);
+    const { drift, objects } = await this.drift(queryable, options);
     if (drift !== 'fits') throw new SchemaDriftError(objects);
   }
 
   /** The host chooses rows when it applies. It has no default. */
   async apply(
-    session: SqlServerSession,
+    queryable: SqlServerQueryable,
     options: { readonly rows: Rows } & SignalOption,
   ): Promise<void> {
     const { rows, ...queryOptions } = options;
@@ -327,13 +312,13 @@ export class SqlServerDeclaration {
       throw new TypeError(
         `apply needs rows: 'replace' or 'keep'. It has no default. It got ${String(rows)}.`,
       );
-    // The transaction of the session takes no signal: an aborted signal
-    // stops apply before it begins one.
+    // apply gives the transaction no signal: an aborted signal stops apply
+    // before it begins one.
     options.signal?.throwIfAborted();
     // Full-text DDL cannot run inside a user transaction (error 574), so it
     // runs before the transaction and after it (ADR 0019).
-    await this.#dropFullText(session, queryOptions);
-    await session.transaction(async (transaction) => {
+    await this.#dropFullText(queryable, queryOptions);
+    await queryable.transaction(async (transaction) => {
       // The lock's batch asks the catalog whether the ledger exists, and
       // whether it has the owner of each row, where drift tries the ledger
       // and catches 208.
@@ -432,7 +417,7 @@ SELECT CASE WHEN OBJECT_ID(@ledger, N'U') IS NULL THEN 0 ELSE 1 END AS ledger, C
       // dropped object fails with the error of the database.
       await application.refresh();
     });
-    await this.#makeFullText(session, queryOptions);
+    await this.#makeFullText(queryable, queryOptions);
   }
 
   // Before the transaction: drops each full-text index that the name owns
@@ -441,10 +426,10 @@ SELECT CASE WHEN OBJECT_ID(@ledger, N'U') IS NULL THEN 0 ELSE 1 END AS ledger, C
   // owns and no longer names. A key index cannot drop while a full-text index
   // uses it (error 7613), nor a catalog while an index is in it (7668).
   async #dropFullText(
-    session: SqlServerSession,
+    queryable: Pick<SqlServerQueryable, 'query'>,
     options: SignalOption,
   ): Promise<void> {
-    const rows = await this.#readAll(session, options);
+    const rows = await this.#readAll(queryable, options);
     this.#refuseOthers(rows);
     const drifts = this.#drifts(rows);
     const stale = (statement: DeclaredStatement | undefined) =>
@@ -471,7 +456,7 @@ SELECT CASE WHEN OBJECT_ID(@ledger, N'U') IS NULL THEN 0 ELSE 1 END AS ledger, C
           ),
         )
       )
-        await session.query(
+        await queryable.query(
           underSessionLock(
             `IF EXISTS (SELECT 1 FROM sys.fulltext_indexes WHERE object_id = OBJECT_ID(@table, N'U')) EXEC sys.sp_executesql @drop;`,
           ),
@@ -485,7 +470,7 @@ SELECT CASE WHEN OBJECT_ID(@ledger, N'U') IS NULL THEN 0 ELSE 1 END AS ledger, C
     const leftovers = leftoversOf(rows);
     for (const kind of ['fulltext index', 'fulltext catalog'] as const)
       for (const leftover of leftovers.filter((row) => row.kind === kind))
-        await session.query(
+        await queryable.query(
           underSessionLock(
             `DECLARE @drop nvarchar(max) = ${
               kind === 'fulltext index'
@@ -507,14 +492,14 @@ DELETE FROM ${this.#ledger} WHERE kind = @kind AND name = @name AND owner = @own
   // object only when it still does not fit, as apply reads the ledger again
   // inside its transaction (ADR 0014).
   async #makeFullText(
-    session: SqlServerSession,
+    queryable: Pick<SqlServerQueryable, 'query'>,
     options: SignalOption,
   ): Promise<void> {
     const fullText = this.#statements.filter(
       (statement): statement is FullTextStatement => !inTransaction(statement),
     );
     if (fullText.length === 0) return;
-    const drifts = this.#drifts(await this.#readAll(session, options));
+    const drifts = this.#drifts(await this.#readAll(queryable, options));
     const ordered = [
       ...fullText.filter(({ kind }) => kind === 'fulltext catalog'),
       ...fullText.filter(({ kind }) => kind === 'fulltext index'),
@@ -532,7 +517,7 @@ DELETE FROM ${this.#ledger} WHERE kind = @kind AND name = @name AND owner = @own
               `DROP FULLTEXT INDEX ON ${qualify(statement.table)}`,
             ];
       const merge = ledgerMerge(this.#ledger, this.#name, [statement]);
-      await session.query(
+      await queryable.query(
         underSessionLock(
           `IF NOT (${present}) OR NOT EXISTS (SELECT 1 FROM ${this.#ledger} WHERE kind = @k0 AND name = @n0 AND checksum = @c0)
 BEGIN
@@ -558,18 +543,18 @@ END`,
   // The declared objects, whether the catalog lists each one, the checksum
   // and the owner of its ledger row, and the leftovers, in one query.
   async #readAll(
-    session: Pick<SqlServerSession, 'query'>,
+    queryable: Pick<SqlServerQueryable, 'query'>,
     options: SignalOption,
-  ): Promise<readonly Record<string, unknown>[]> {
+  ): Promise<readonly SqlServerRow[]> {
     try {
-      return await this.#read(session, 'owner', options, true);
+      return await this.#read(queryable, 'owner', options, true);
     } catch (error) {
       // A ledger that a version before the owner wrote has no owner column
       // (207), so it shows no leftover; a database with no ledger (208) has
       // none either.
       if (hasNumber(error, 207))
-        return this.#read(session, 'checksum', options);
-      if (invalidObjectName(error)) return this.#read(session, 'none', options);
+        return this.#read(queryable, 'checksum', options);
+      if (hasNumber(error, 208)) return this.#read(queryable, 'none', options);
       throw error;
     }
   }
@@ -597,11 +582,11 @@ END`,
   // One query: the declared objects, whether the catalog lists each one, and
   // the checksum and the owner of its ledger row when the ledger is read.
   async #read(
-    session: Pick<SqlServerSession, 'query'>,
+    queryable: Pick<SqlServerQueryable, 'query'>,
     ledger: 'none' | 'checksum' | 'owner',
     options: SignalOption,
     leftovers = false,
-  ): Promise<readonly Record<string, unknown>[]> {
+  ): Promise<readonly SqlServerRow[]> {
     if (this.#statements.length === 0) return [];
     const values = this.#statements.map(
       (_, index) =>
@@ -629,7 +614,7 @@ END`,
         ? ''
         : `LEFT JOIN ${this.#ledger} AS l ON l.kind = d.kind AND l.name = d.qualified`;
     if (!leftovers)
-      return session.query(
+      return queryable.query(
         `${declared}
 FROM (VALUES ${values.join(', ')}) AS d ${columns}
 ${join}
@@ -639,7 +624,7 @@ ORDER BY d.position`,
       );
     // The leftovers in the same query: each row that the name owns, that no
     // statement names, and whose object the catalog stores (#7155).
-    return session.query(
+    return queryable.query(
       `WITH d ${columns} AS (SELECT * FROM (VALUES ${values.join(', ')}) AS v ${columns})
 ${declared}, CAST(NULL AS nvarchar(20)) AS leftover_kind, CAST(NULL AS nvarchar(400)) AS leftover_name
 FROM d
@@ -734,7 +719,7 @@ type Capture = {
 // each declared object that it made. Each batch runs with XACT_ABORT on, so
 // an error rolls the whole transaction back.
 class Application {
-  readonly #session: SqlServerSession;
+  readonly #queryable: Pick<SqlServerQueryable, 'query'>;
   readonly #statements: readonly TransactionalStatement[];
   readonly #drifts: Map<TransactionalStatement, ObjectDrift>;
   readonly #rows: Rows;
@@ -759,13 +744,13 @@ class Application {
   } = { tables: [], functions: [], procedures: [], sequences: [] };
 
   constructor(
-    session: SqlServerSession,
+    queryable: Pick<SqlServerQueryable, 'query'>,
     statements: readonly TransactionalStatement[],
     drifts: Map<TransactionalStatement, ObjectDrift>,
     rows: Rows,
     queryOptions: SignalOption,
   ) {
-    this.#session = session;
+    this.#queryable = queryable;
     this.#statements = statements;
     this.#drifts = drifts;
     this.#rows = rows;
@@ -994,9 +979,9 @@ WHERE EXISTS (SELECT 1 FROM sys.sql_expression_dependencies AS d WHERE d.referen
 
   query(
     sql: string,
-    parameters: Readonly<Record<string, unknown>> = {},
-  ): Promise<readonly Record<string, unknown>[]> {
-    return this.#session.query(
+    parameters: SqlServerParameters = {},
+  ): Promise<readonly SqlServerRow[]> {
+    return this.#queryable.query(
       `SET XACT_ABORT ON;\n${sql}`,
       parameters,
       this.#queryOptions,

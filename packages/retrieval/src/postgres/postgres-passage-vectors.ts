@@ -1,13 +1,14 @@
+import type { PostgresQueryable } from '@zukhruf/sql/postgres';
+
 import type { Metadata } from '../passage.ts';
 import {
   type PostgresPassageStore,
   contractOf,
 } from './postgres-passage-store.ts';
-import type { PostgresSession } from './postgres-session.ts';
 
 /** The passage vectors and the passages that a vector search of Postgres reads. */
 export type PassageVectorsRelation<M extends Metadata> = {
-  readonly session: PostgresSession;
+  readonly queryable: Pick<PostgresQueryable, 'query'>;
   /** The passages, qualified by the schema of the store when it has one. */
   readonly passages: string;
   /** Reads the metadata of a passage from the other columns of its row. */
@@ -49,14 +50,14 @@ export class PostgresPassageVectors<M extends Metadata = Metadata> {
   }
 
   constructor(options: {
-    /** The store of the passages, whose session and schema the search uses. */
+    /** The store of the passages, whose queryable and schema the search uses. */
     readonly store: PostgresPassageStore<M>;
     /** The passage vectors, in the schema of the store. */
     readonly table: string;
   }) {
     const contract = contractOf(options.store);
     this.#relation = {
-      session: contract.session,
+      queryable: contract.queryable,
       passages: contract.passages,
       metadata: contract.metadata,
       vectors: contract.relation(options.table),

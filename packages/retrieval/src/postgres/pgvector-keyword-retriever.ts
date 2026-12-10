@@ -1,3 +1,5 @@
+import type { PostgresParameter } from '@zukhruf/sql/postgres';
+
 import { callTopK } from '../count.ts';
 import {
   type GroupKeys,
@@ -107,13 +109,13 @@ export class PgvectorKeywordRetriever<
       this.#passageCounts(options),
     );
     if (hits === 'none') return { passages: [], failures: new Map() };
-    const { session, passages, metadata } = this.#index;
+    const { queryable, passages, metadata } = this.#index;
     const parameters = [...hits.parameters];
     const row = passageJson(parameters, passages);
     const filter = where(dialect, options.filter, parameters);
     const limit = bind(parameters, topK);
     options.signal?.throwIfAborted();
-    const rows = await session.query(
+    const rows = await queryable.query(
       `
       SELECT h."score", ${row} AS "passage"
       FROM (${hits.sql}) h JOIN ${passages} p ON p."id" = h."id"
@@ -149,7 +151,7 @@ export class PgvectorKeywordRetriever<
       this.#headCounts(options, grouping),
     );
     if (hits === 'none') return { passages: [], failures: new Map() };
-    const { session, passages, metadata } = this.#index;
+    const { queryable, passages, metadata } = this.#index;
     const parameters = [...hits.parameters];
     const row = passageJson(parameters, passages);
     const filter = where(dialect, options.filter, parameters);
@@ -176,7 +178,7 @@ export class PgvectorKeywordRetriever<
         parameters,
       );
       options.signal?.throwIfAborted();
-      const rows = await session.query(
+      const rows = await queryable.query(
         text,
         parameters,
         options.signal === undefined ? {} : { signal: options.signal },
@@ -207,7 +209,7 @@ export class PgvectorKeywordRetriever<
       parameters,
     );
     options.signal?.throwIfAborted();
-    const rows = await session.query(
+    const rows = await queryable.query(
       text,
       parameters,
       options.signal === undefined ? {} : { signal: options.signal },
@@ -231,15 +233,15 @@ export class PgvectorKeywordRetriever<
    * The `LIMIT` above the CTE stops the read at `atMost`.
    */
   #passageCounts(options: RetrieveOptions<StoredPassage<M>>): PostgresCounts {
-    const { session, passages, column } = this.#index;
+    const { queryable, passages, column } = this.#index;
     return {
       holding: async (query, atMost) => {
-        const parameters: unknown[] = [];
+        const parameters: PostgresParameter[] = [];
         const tsquery = bind(parameters, query);
         const filter = where(dialect, options.filter, parameters);
         const threshold = bind(parameters, atMost);
         options.signal?.throwIfAborted();
-        const [row] = await session.query(
+        const [row] = await queryable.query(
           `
       WITH "matched" AS MATERIALIZED (
         SELECT 1 FROM ${passages} p WHERE p.${column} @@ ${tsquery}::tsquery AND ${filter})
@@ -261,10 +263,10 @@ export class PgvectorKeywordRetriever<
     options: RetrieveOptions<StoredPassage<M>>,
     grouping: Grouping<StoredPassage<M>, 'additive', GroupKeys>,
   ): PostgresCounts {
-    const { session, passages, column } = this.#index;
+    const { queryable, passages, column } = this.#index;
     return {
       holding: async (query, atMost) => {
-        const parameters: unknown[] = [];
+        const parameters: PostgresParameter[] = [];
         const tsquery = bind(parameters, query);
         const filter = where(dialect, options.filter, parameters);
         const sql = postgresGroupingSql<M, 'additive'>(passages);
@@ -279,7 +281,7 @@ export class PgvectorKeywordRetriever<
           parameters,
         );
         options.signal?.throwIfAborted();
-        const [row] = await session.query(
+        const [row] = await queryable.query(
           text,
           parameters,
           options.signal === undefined ? {} : { signal: options.signal },

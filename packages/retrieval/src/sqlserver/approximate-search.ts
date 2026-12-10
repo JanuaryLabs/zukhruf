@@ -1,3 +1,7 @@
+import {
+  SqlServerError,
+  type SqlServerParameter,
+} from '@zukhruf/sql/sqlserver';
 import { Vector } from '@zukhruf/vectors';
 import { fromSql, sqlType, toSql } from '@zukhruf/vectors/sqlserver';
 
@@ -27,23 +31,15 @@ import type { SqlServerVectorSearch } from './sqlserver-vector-search.ts';
 
 // "Incorrect syntax near 'APPROXIMATE'" (102): the engine has no approximate
 // search, as SQL Server 2025 RTM-CU11 answers with PREVIEW_FEATURES on or off.
-// The parser goes on and fails again near the FOR JSON of the passage (156),
-// and mssql throws the last error of a statement with the earlier ones in
-// `precedingErrors`, so the search reads every error of its statement. The
-// text names the clause, so a syntax error elsewhere in the statement stays
-// the error it is.
+// The parser goes on and fails again near the FOR JSON of the passage (156);
+// the SqlServerError of `@zukhruf/sql` takes the number and the text of the
+// first error of the statement. The text names the clause, so a syntax error
+// elsewhere in the statement stays the error it is.
 function refusesApproximate(error: unknown): boolean {
-  if (!Error.isError(error)) return false;
-  if (
-    'number' in error &&
+  return (
+    error instanceof SqlServerError &&
     error.number === 102 &&
     error.message.includes("'APPROXIMATE'")
-  )
-    return true;
-  return (
-    'precedingErrors' in error &&
-    Array.isArray(error.precedingErrors) &&
-    error.precedingErrors.some(refusesApproximate)
   );
 }
 
@@ -80,7 +76,7 @@ export class ApproximateSearch<
   async storedIdentities(
     signal: AbortSignal | undefined,
   ): Promise<ModelIdentity[]> {
-    const rows = await this.#relation.session.query(
+    const rows = await this.#relation.queryable.query(
       `SELECT DISTINCT v.[model] ${binary} AS [model] FROM ${this.#relation.vectors} v ORDER BY 1`,
       {},
       signal === undefined ? {} : { signal },
@@ -138,7 +134,7 @@ export class ApproximateSearch<
     identity: ModelIdentity,
     options: CheckedRetrieveOptions<StoredPassage<M>>,
   ): Promise<ScoredPassage<StoredPassage<M>>[]> {
-    const parameters: Record<string, unknown> = {};
+    const parameters: Record<string, SqlServerParameter> = {};
     const query = bind(parameters, toSql(Vector.from(vector)));
     const model = bind(parameters, describe(identity));
     const filter = where(dialect, options.filter, parameters);
@@ -147,7 +143,7 @@ export class ApproximateSearch<
     const type = sqlType(Vector, identity.dimensions);
     let rows: readonly Record<string, unknown>[];
     try {
-      rows = await this.#relation.session.query(
+      rows = await this.#relation.queryable.query(
         `
         DECLARE @query ${type} = CAST(${query} AS ${type});
         SELECT r.[distance], r.[vector], r.[passage]
@@ -197,8 +193,8 @@ export class ApproximateSearch<
     options: CheckedRetrieveOptions<StoredPassage<M>>,
     grouping: ApproximateGrouping<M>,
   ): Promise<{ readonly hits: readonly WalkHit[]; readonly heads: number }> {
-    const { session, passages, vectors: stored } = this.#relation;
-    const parameters: Record<string, unknown> = {};
+    const { queryable, passages, vectors: stored } = this.#relation;
+    const parameters: Record<string, SqlServerParameter> = {};
     const query = bind(parameters, toSql(Vector.from(vector)));
     const model = bind(parameters, describe(identity));
     const filter = where(dialect, options.filter, parameters);
@@ -233,7 +229,7 @@ export class ApproximateSearch<
     );
     let rows: readonly Record<string, unknown>[];
     try {
-      rows = await session.query(
+      rows = await queryable.query(
         `
         DECLARE @query ${type} = CAST(${query} AS ${type});
         DROP TABLE IF EXISTS #walked;
@@ -268,8 +264,8 @@ export class ApproximateSearch<
     options: CheckedRetrieveOptions<StoredPassage<M>>,
     grouping: ApproximateGrouping<M>,
   ): Promise<Head<ScoredPassage<StoredPassage<M>>, GroupKeys>[][]> {
-    const { session, passages, vectors: stored, metadata } = this.#relation;
-    const parameters: Record<string, unknown> = {};
+    const { queryable, passages, vectors: stored, metadata } = this.#relation;
+    const parameters: Record<string, SqlServerParameter> = {};
     const hits = bind(
       parameters,
       JSON.stringify(
@@ -305,7 +301,7 @@ export class ApproximateSearch<
       ),
       parameters,
     );
-    const rows = await session.query(
+    const rows = await queryable.query(
       text,
       parameters,
       options.signal === undefined ? {} : { signal: options.signal },

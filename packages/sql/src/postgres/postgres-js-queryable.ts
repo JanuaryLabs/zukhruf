@@ -6,18 +6,13 @@ import {
   joinedSignal,
   refuseInnerIsolationLevel,
 } from './inner-transaction.ts';
-import {
-  PostgresConnectionClosedError,
-  serverFailure,
-} from './postgres-error.ts';
+import { mapDriverError } from './postgres-error.ts';
 import type {
   PostgresIsolationLevel,
   PostgresParameter,
   PostgresQueryable,
   PostgresRow,
 } from './postgres-queryable.ts';
-
-type ServerError = postgres.Sql['PostgresError'];
 
 /**
  * The port over a postgres.js `Sql` of the host (ADR 0012). A query runs on
@@ -35,13 +30,7 @@ export class PostgresJsQueryable implements PostgresQueryable {
     parameters: readonly PostgresParameter[],
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly PostgresRow[]> {
-    return send(
-      this.#sql,
-      this.#sql.PostgresError,
-      sql,
-      parameters,
-      options?.signal,
-    );
+    return send(this.#sql, sql, parameters, options?.signal);
   }
 
   /**
@@ -57,11 +46,10 @@ export class PostgresJsQueryable implements PostgresQueryable {
     },
   ): Promise<void> {
     const signal = options?.signal;
-    const ServerError = this.#sql.PostgresError;
     const body = async (transaction: postgres.TransactionSql) => {
       signal?.throwIfAborted();
       await untilAborted(
-        work(new PostgresJsTransaction(transaction, ServerError, signal)),
+        work(new PostgresJsTransaction(transaction, signal)),
         signal,
       );
     };
@@ -73,7 +61,7 @@ export class PostgresJsQueryable implements PostgresQueryable {
     try {
       await untilAborted(begun.signal(signal), signal);
     } catch (error) {
-      throw failure(error, ServerError);
+      throw mapDriverError(error);
     }
   }
 }
@@ -81,16 +69,13 @@ export class PostgresJsQueryable implements PostgresQueryable {
 /** The work's view of a postgres.js transaction: each call runs on its connection, and an inner transaction joins it. */
 class PostgresJsTransaction implements PostgresQueryable {
   readonly #transaction: postgres.TransactionSql;
-  readonly #ServerError: ServerError;
   readonly #signal: AbortSignal | undefined;
 
   constructor(
     transaction: postgres.TransactionSql,
-    ServerError: ServerError,
     signal: AbortSignal | undefined,
   ) {
     this.#transaction = transaction;
-    this.#ServerError = ServerError;
     this.#signal = signal;
   }
 
@@ -101,7 +86,6 @@ class PostgresJsTransaction implements PostgresQueryable {
   ): Promise<readonly PostgresRow[]> {
     return send(
       this.#transaction,
-      this.#ServerError,
       sql,
       parameters,
       joinedSignal(this.#signal, options?.signal),
@@ -119,9 +103,7 @@ class PostgresJsTransaction implements PostgresQueryable {
     refuseInnerIsolationLevel(options?.isolationLevel);
     const signal = joinedSignal(this.#signal, options?.signal);
     await untilAborted(
-      work(
-        new PostgresJsTransaction(this.#transaction, this.#ServerError, signal),
-      ),
+      work(new PostgresJsTransaction(this.#transaction, signal)),
       signal,
     );
   }
@@ -135,7 +117,6 @@ class PostgresJsTransaction implements PostgresQueryable {
  */
 async function send(
   sql: postgres.ISql,
-  ServerError: ServerError,
   text: string,
   parameters: readonly PostgresParameter[],
   signal: AbortSignal | undefined,
@@ -146,30 +127,6 @@ async function send(
       signal,
     );
   } catch (error) {
-    throw failure(error, ServerError);
+    throw mapDriverError(error);
   }
-}
-
-/**
- * postgres.js gives an error that the server sent as its `PostgresError`
- * with the SQLSTATE in `code`, and a connection that the network or the
- * server ended as an Error with the code CONNECTION_CLOSED, whose cause is the
- * socket's error, such as ECONNRESET (postgres/src/connection.js:841-842).
- */
-function failure(error: unknown, ServerError: ServerError): unknown {
-  if (error instanceof ServerError)
-    return serverFailure(error.code, error.message, error);
-  // postgres.js copies the error for each query with Object.create
-  // (postgres/src/connection.js:1510-1515): the copy has Error's prototype
-  // but no [[ErrorData]], so Error.isError gives false for it.
-  if (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    error.code === 'CONNECTION_CLOSED' &&
-    'message' in error &&
-    typeof error.message === 'string'
-  )
-    return new PostgresConnectionClosedError(error.message, error);
-  return error;
 }

@@ -41,50 +41,26 @@ A model with other prompts for documents and for queries is two wrapped models w
 
 ```ts
 import { SqlServerEmbeddingCacheStore } from '@zukhruf/embedding-cache/sqlserver';
-import type { SqlServerSession } from '@zukhruf/schema-drift/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
 
-// The session of schema-drift: queries on the pool, and a transaction of
-// mssql.Transaction for apply. The store takes it too, and sends only queries.
-const session: SqlServerSession = {
-  async query(sql, parameters) {
-    const request = pool.request();
-    for (const [name, value] of Object.entries(parameters))
-      request.input(name, value);
-    return (await request.query(sql)).recordset ?? [];
-  },
-  async transaction(work) {
-    const transaction = new mssql.Transaction(pool);
-    await transaction.begin();
-    try {
-      const inner: SqlServerSession = {
-        async query(sql, parameters) {
-          const request = new mssql.Request(transaction);
-          for (const [name, value] of Object.entries(parameters))
-            request.input(name, value);
-          return (await request.query(sql)).recordset ?? [];
-        },
-        transaction: async (nested) => nested(inner),
-      };
-      await work(inner);
-      await transaction.commit();
-    } catch (error) {
-      await transaction.rollback();
-      throw error;
-    }
-  },
-};
+await using dataSource = new SqlServerDataSource({
+  server: 'localhost',
+  database: 'app',
+  user: 'app',
+  password: process.env.SQLSERVER_PASSWORD,
+});
 
 await SqlServerEmbeddingCacheStore.declaration('dbo.embedding_cache').apply(
-  session,
+  dataSource,
   { rows: 'keep' },
 );
 const store = await SqlServerEmbeddingCacheStore.open({
-  session,
+  queryable: dataSource,
   table: 'dbo.embedding_cache',
 });
 ```
 
-The session is the one that `@zukhruf/schema-drift` takes, so `apply` has its `transaction`. The store takes the same object and sends only `query`. `open` takes a `signal` too, and gives it to each query of its check.
+The store takes the port of `@zukhruf/sql`, `Pick<SqlServerQueryable, 'query'>`, as its `queryable` option, and sends only `query`. `apply` of `@zukhruf/schema-drift` runs in a `transaction`, so the host gives it the data source itself. `open` takes a `signal` too, and gives it to each query of its check.
 
 ## Apply the table before a store opens
 
@@ -159,13 +135,6 @@ class SqliteEmbeddingCacheStore implements EmbeddingCacheStore {
 }
 
 // @zukhruf/embedding-cache/sqlserver
-type SqlServerSession = {
-  query(
-    sql: string,
-    parameters: Readonly<Record<string, unknown>>,
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<readonly Record<string, unknown>[]>;
-};
 class SqlServerEmbeddingCacheStore implements EmbeddingCacheStore {
   // The table of a store, with the ledger in its schema. The host applies it.
   // The name is a schema and a name: 'dbo.embedding_cache'.
@@ -173,7 +142,7 @@ class SqlServerEmbeddingCacheStore implements EmbeddingCacheStore {
   // Checks the table and gives the store. Throws SchemaDriftError when the
   // table is missing or stale, and runs no DDL.
   static open(options: {
-    readonly session: SqlServerSession;
+    readonly queryable: Pick<SqlServerQueryable, 'query'>; // @zukhruf/sql/sqlserver
     readonly table: string;
     readonly signal?: AbortSignal;
   }): Promise<SqlServerEmbeddingCacheStore>;
@@ -188,7 +157,7 @@ class SqlServerEmbeddingCacheStore implements EmbeddingCacheStore {
 - [ADR 0004](./docs/adr/0004-a-hit-gives-the-numbers-that-the-model-gave.md): a hit gives the numbers that the model gave.
 - [ADR 0005](./docs/adr/0005-a-store-has-get-and-set-and-three-stores-ship.md): a store has `get` and `set`, and three stores ship (superseded in part by ADR 0006).
 - [ADR 0006](./docs/adr/0006-a-store-checks-its-table-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md): a store checks its table when it opens, and the host applies the declaration that the store exports.
-- [Copied code](./docs/copied-code.md): the session port and the test helpers that another place also has.
+- [Copied code](./docs/copied-code.md): the test helpers that another place also has.
 
 ## Why not an npm package
 

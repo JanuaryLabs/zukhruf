@@ -1,7 +1,5 @@
 import type mssql from 'mssql';
 
-import type { SqlServerTransaction } from './sqlserver-transaction.ts';
-
 /**
  * mssql's config without the keys that the package forces (ADR 0013). The
  * nested keys go too: mssql reads `options.requestTimeout` before the
@@ -23,8 +21,14 @@ export type SqlServerDataSourceOptions = Omit<
   >;
 };
 
+/**
+ * A named value of a query, written `@name` in the SQL text. Each takes the
+ * type that mssql gives its JavaScript type (ADR 0009): a `bigint` outside
+ * the int range binds as an exact BIGINT (mssql/lib/shared.js:72-77), where a
+ * `number` above 2^53 has already lost its last digits.
+ */
 export type SqlServerParameter =
-  string | number | boolean | Date | Buffer | null;
+  string | number | bigint | boolean | Date | Buffer | null;
 export type SqlServerParameters = Readonly<Record<string, SqlServerParameter>>;
 export type SqlServerRow = Readonly<Record<string, unknown>>;
 
@@ -35,7 +39,11 @@ export type SqlServerIsolationLevel =
   | 'snapshot'
   | 'serializable';
 
-/** The port that a store calls: a data source and a transaction each implement it (ADR 0002). */
+/**
+ * The port that a store calls: a data source and a transaction each implement
+ * it (ADR 0002). The work of a transaction gets the port too, not the
+ * package's class, so a host can write its own adapter (checkpoint ADR 0011).
+ */
 export interface SqlServerQueryable {
   query(
     sql: string,
@@ -43,7 +51,7 @@ export interface SqlServerQueryable {
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly SqlServerRow[]>;
   transaction(
-    work: (transaction: SqlServerTransaction) => Promise<void>,
+    work: (transaction: SqlServerQueryable) => Promise<void>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: SqlServerIsolationLevel;

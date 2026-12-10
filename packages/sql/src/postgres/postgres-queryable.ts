@@ -1,9 +1,12 @@
 /**
  * A positional value of a query, written `$1`, `$2` and on in the SQL text:
- * the scalars that postgres.js serializes (its `Serializable`) and that pg
- * writes. An object or an array is a type error: stringify JSON first.
+ * a scalar that postgres.js serializes (its `Serializable`) and that pg
+ * writes, or a one-dimensional array of them, which each driver sends as a
+ * Postgres array literal; cast it in the SQL, as `$1::float8[]`. An object is
+ * a type error: stringify JSON first.
  */
-export type PostgresParameter =
+export type PostgresParameter = PostgresScalar | readonly PostgresScalar[];
+type PostgresScalar =
   string | number | bigint | boolean | Date | Uint8Array | null;
 export type PostgresRow = Readonly<Record<string, unknown>>;
 

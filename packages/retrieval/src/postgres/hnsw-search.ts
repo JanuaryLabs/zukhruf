@@ -1,5 +1,7 @@
 import { fromSql, toSql } from 'pgvector';
 
+import type { PostgresParameter } from '@zukhruf/sql/postgres';
+
 import type { CheckedRetrieveOptions } from '../count.ts';
 import { type WalkHit, unheaded, walkGroups } from '../group-walk.ts';
 import type { ApproximateGrouping, GroupKeys, Head } from '../grouping.ts';
@@ -56,7 +58,7 @@ export class HnswSearch<
   async storedIdentities(
     signal: AbortSignal | undefined,
   ): Promise<ModelIdentity[]> {
-    const rows = await this.#relation.session.query(
+    const rows = await this.#relation.queryable.query(
       `SELECT DISTINCT "model" COLLATE "C" AS "model" FROM ${this.#relation.vectors} ORDER BY 1`,
       [],
       signal === undefined ? {} : { signal },
@@ -104,7 +106,7 @@ export class HnswSearch<
     identity: ModelIdentity,
     options: CheckedRetrieveOptions<StoredPassage<M>>,
   ): Promise<ScoredPassage<StoredPassage<M>>[][]> {
-    const parameters: unknown[] = [];
+    const parameters: PostgresParameter[] = [];
     const queries = vectors
       .map(
         (vector, index) =>
@@ -115,7 +117,7 @@ export class HnswSearch<
     const row = passageJson(parameters, this.#relation.passages);
     const filter = where(dialect, options.filter, parameters);
     const topK = bind(parameters, options.topK);
-    const rows = await this.#relation.session.query(
+    const rows = await this.#relation.queryable.query(
       `
       WITH "queries" AS MATERIALIZED (
         SELECT v."query", v."vector", set_config('hnsw.iterative_scan', 'strict_order', true) AS "scan"
@@ -160,8 +162,8 @@ export class HnswSearch<
     options: CheckedRetrieveOptions<StoredPassage<M>>,
     grouping: ApproximateGrouping<M>,
   ): Promise<{ readonly hits: readonly WalkHit[]; readonly heads: number }> {
-    const { session, passages, vectors: stored } = this.#relation;
-    const parameters: unknown[] = [];
+    const { queryable, passages, vectors: stored } = this.#relation;
+    const parameters: PostgresParameter[] = [];
     const query = bind(parameters, toSql([...vector]));
     const model = bind(parameters, describe(identity));
     const filter = where(dialect, options.filter, parameters);
@@ -201,7 +203,7 @@ export class HnswSearch<
       FROM ${walked} w`,
       parameters,
     );
-    const rows = await session.query(
+    const rows = await queryable.query(
       text,
       parameters,
       options.signal === undefined ? {} : { signal: options.signal },
@@ -226,8 +228,8 @@ export class HnswSearch<
     options: CheckedRetrieveOptions<StoredPassage<M>>,
     grouping: ApproximateGrouping<M>,
   ): Promise<Head<ScoredPassage<StoredPassage<M>>, GroupKeys>[][]> {
-    const { session, passages, vectors: stored, metadata } = this.#relation;
-    const parameters: unknown[] = [];
+    const { queryable, passages, vectors: stored, metadata } = this.#relation;
+    const parameters: PostgresParameter[] = [];
     const hits = found.flatMap((list, query) =>
       list.map(({ id, score }) => ({ query, id, score })),
     );
@@ -263,7 +265,7 @@ export class HnswSearch<
       ORDER BY r."query", r."rank"`,
       parameters,
     );
-    const rows = await session.query(
+    const rows = await queryable.query(
       text,
       parameters,
       options.signal === undefined ? {} : { signal: options.signal },

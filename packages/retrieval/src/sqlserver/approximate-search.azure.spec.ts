@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 
-import mssql from 'mssql';
-
 import { test } from '@zukhruf/parameterized-test';
+import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
 
 import {
   ApproximateSearchUnavailableError,
@@ -27,20 +26,16 @@ import { embeddingModel } from '../testing/embedding-model.ts';
 
 const model = 'test/mini (16 dimensions)';
 
-async function azure(): Promise<
-  AsyncDisposable & { readonly pool: mssql.ConnectionPool }
-> {
+function azure(): SqlServerDataSource {
   const { env } = process;
-  const pool = await new mssql.ConnectionPool({
+  return new SqlServerDataSource({
     server: env['AZURE_SQL_SERVER'] ?? '',
     database: env['AZURE_SQL_DATABASE'] ?? '',
     user: env['AZURE_SQL_USER'] ?? '',
     password: env['AZURE_SQL_PASSWORD'] ?? '',
     options: { encrypt: true },
     connectionTimeout: 60_000,
-    requestTimeout: 120_000,
-  }).connect();
-  return { pool, [Symbol.asyncDispose]: () => pool.close() };
+  });
 }
 
 // The passage contract as elt's Vectorizer writes it on Azure SQL: the
@@ -51,22 +46,26 @@ async function azure(): Promise<
 // of pN is 2000 + N % 50, so a year holds 2% of the passages. Each test has
 // its own schema.
 async function corpus(
-  pool: mssql.ConnectionPool,
+  source: SqlServerDataSource,
 ): Promise<AsyncDisposable & { readonly schema: string }> {
   const schema = `zz_${randomBytes(6).toHex()}`;
   const disposable = {
     schema,
     [Symbol.asyncDispose]: async () => {
-      await pool.request().batch(`
+      await source.query(
+        `
         DROP TABLE IF EXISTS [${schema}].docs_passage_vectors;
         DROP TABLE IF EXISTS [${schema}].docs_passages;
         DROP SCHEMA IF EXISTS [${schema}];
-      `);
+      `,
+        {},
+      );
     },
   };
   try {
-    await pool.request().batch(`CREATE SCHEMA [${schema}]`);
-    await pool.request().batch(`
+    await source.query(`CREATE SCHEMA [${schema}]`, {});
+    await source.query(
+      `
       CREATE TABLE [${schema}].docs_passages (id NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY, source NVARCHAR(400) NOT NULL, seq INT NOT NULL, start INT NOT NULL, [end] INT NOT NULL, text NVARCHAR(MAX) NOT NULL, year INT NOT NULL);
       CREATE TABLE [${schema}].docs_passage_vectors (id NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY REFERENCES [${schema}].docs_passages (id), vector VECTOR(16) NOT NULL, model NVARCHAR(400) NOT NULL);
       INSERT INTO [${schema}].docs_passages
@@ -83,14 +82,13 @@ async function corpus(
       )
       INSERT INTO [${schema}].docs_passage_vectors SELECT CONCAT(N'p', n), v, N'${model}' FROM g;
       CREATE VECTOR INDEX docs_vector ON [${schema}].docs_passage_vectors ([vector]) WITH (METRIC = 'cosine', TYPE = 'DiskANN');
-    `);
-    const [index] = (
-      await pool
-        .request()
-        .query(
-          `SELECT build_parameters FROM sys.vector_indexes WHERE object_id = OBJECT_ID('[${schema}].docs_passage_vectors')`,
-        )
-    ).recordset;
+    `,
+      {},
+    );
+    const [index] = await source.query(
+      `SELECT build_parameters FROM sys.vector_indexes WHERE object_id = OBJECT_ID('[${schema}].docs_passage_vectors')`,
+      {},
+    );
     assert.match(
       String(index?.['build_parameters']),
       /"Version":"3"/,
@@ -104,7 +102,7 @@ async function corpus(
 }
 
 async function insert(
-  pool: mssql.ConnectionPool,
+  source: SqlServerDataSource,
   schema: string,
   row: {
     readonly id: string;
@@ -113,35 +111,34 @@ async function insert(
     readonly year?: number;
   },
 ): Promise<void> {
-  await pool
-    .request()
-    .input('id', row.id)
-    .input('vector', JSON.stringify(row.vector))
-    .input('model', row.model ?? model)
-    .input('year', row.year ?? 1999).query(`
+  await source.query(
+    `
       INSERT INTO [${schema}].docs_passages VALUES (@id, @id, 0, 0, 10, @id, @year);
       INSERT INTO [${schema}].docs_passage_vectors VALUES (@id, CAST(@vector AS VECTOR(16)), @model);
-    `);
+    `,
+    {
+      id: row.id,
+      vector: JSON.stringify(row.vector),
+      model: row.model ?? model,
+      year: row.year ?? 1999,
+    },
+  );
 }
 
 async function storedVector(
-  pool: mssql.ConnectionPool,
+  source: SqlServerDataSource,
   schema: string,
   id: string,
 ): Promise<number[]> {
-  const [row] = (
-    await pool
-      .request()
-      .input('id', id)
-      .query(
-        `SELECT CAST(vector AS NVARCHAR(MAX)) AS vector FROM [${schema}].docs_passage_vectors WHERE id = @id`,
-      )
-  ).recordset;
+  const [row] = await source.query(
+    `SELECT CAST(vector AS NVARCHAR(MAX)) AS vector FROM [${schema}].docs_passage_vectors WHERE id = @id`,
+    { id },
+  );
   return JSON.parse(String(row?.['vector']));
 }
 
 function searches(
-  pool: mssql.ConnectionPool,
+  source: SqlServerDataSource,
   schema: string,
 ): {
   readonly approximate: ApproximateSearch<Metadata>;
@@ -149,14 +146,7 @@ function searches(
 } {
   const vectors = new SqlServerPassageVectors({
     store: new SqlServerPassageStore({
-      session: {
-        query: async (sql, parameters) => {
-          const request = pool.request();
-          for (const [name, value] of Object.entries(parameters))
-            request.input(name, value);
-          return (await request.query(sql)).recordset ?? [];
-        },
-      },
+      queryable: source,
       schema,
       passages: 'docs_passages',
       metadata: (columns) => columns,
@@ -182,10 +172,10 @@ const random = [
 
 test('the passages come best first, each scored 1 - distance, and are the passages of ExactSearch', async () => {
   // Arrange
-  await using connection = await azure();
-  await using data = await corpus(connection.pool);
-  const p7 = await storedVector(connection.pool, data.schema, 'p7');
-  const { approximate, exact } = searches(connection.pool, data.schema);
+  await using connection = azure();
+  await using data = await corpus(connection);
+  const p7 = await storedVector(connection, data.schema, 'p7');
+  const { approximate, exact } = searches(connection, data.schema);
   const embeddings = embeddingModel({ p7, random });
   const retriever = (search: SqlServerVectorSearch<Metadata>) =>
     new SqlServerEmbeddingRetriever({ search, model: embeddings });
@@ -214,9 +204,9 @@ test('the passages come best first, each scored 1 - distance, and are the passag
 
 test('a filter that 2% of the passages pass still gives topK passages, as ExactSearch does', async () => {
   // Arrange
-  await using connection = await azure();
-  await using data = await corpus(connection.pool);
-  const { approximate, exact } = searches(connection.pool, data.schema);
+  await using connection = azure();
+  await using data = await corpus(connection);
+  const { approximate, exact } = searches(connection, data.schema);
   const embeddings = embeddingModel({ random });
   const retriever = (search: SqlServerVectorSearch<Metadata>) =>
     new SqlServerEmbeddingRetriever({ search, model: embeddings });
@@ -242,15 +232,15 @@ test('a filter that 2% of the passages pass still gives topK passages, as ExactS
 
 test('the search reads only the vectors of the model identity of the query', async () => {
   // Arrange
-  await using connection = await azure();
-  await using data = await corpus(connection.pool);
+  await using connection = azure();
+  await using data = await corpus(connection);
   for (const id of ['other-1', 'other-2', 'other-3'])
-    await insert(connection.pool, data.schema, {
+    await insert(connection, data.schema, {
       id,
       vector: random,
       model: 'test/other (16 dimensions)',
     });
-  const { approximate } = searches(connection.pool, data.schema);
+  const { approximate } = searches(connection, data.schema);
   const retriever = new SqlServerEmbeddingRetriever({
     search: approximate,
     model: embeddingModel({ random }),
@@ -266,10 +256,10 @@ test('the search reads only the vectors of the model identity of the query', asy
 
 test('a passage inserted after the index exists is found', async () => {
   // Arrange
-  await using connection = await azure();
-  await using data = await corpus(connection.pool);
-  await insert(connection.pool, data.schema, { id: 'late', vector: random });
-  const { approximate } = searches(connection.pool, data.schema);
+  await using connection = azure();
+  await using data = await corpus(connection);
+  await insert(connection, data.schema, { id: 'late', vector: random });
+  const { approximate } = searches(connection, data.schema);
   const retriever = new SqlServerEmbeddingRetriever({
     search: approximate,
     model: embeddingModel({ random }),
@@ -285,13 +275,13 @@ test('a passage inserted after the index exists is found', async () => {
 
 test('passages at an equal distance come in the binary order of their ids', async () => {
   // Arrange
-  await using connection = await azure();
-  await using data = await corpus(connection.pool);
+  await using connection = azure();
+  await using data = await corpus(connection);
   // `B` sorts before `a` in binary order and after it in the
   // case-insensitive collation of the server.
-  await insert(connection.pool, data.schema, { id: 'tie-a', vector: random });
-  await insert(connection.pool, data.schema, { id: 'tie-B', vector: random });
-  const { approximate } = searches(connection.pool, data.schema);
+  await insert(connection, data.schema, { id: 'tie-a', vector: random });
+  await insert(connection, data.schema, { id: 'tie-B', vector: random });
+  const { approximate } = searches(connection, data.schema);
   const retriever = new SqlServerEmbeddingRetriever({
     search: approximate,
     model: embeddingModel({ random }),
@@ -309,14 +299,14 @@ test('passages at an equal distance come in the binary order of their ids', asyn
 
 test('retrieveMany gives each query the list that retrieve gives it', async () => {
   // Arrange
-  await using connection = await azure();
-  await using data = await corpus(connection.pool);
+  await using connection = azure();
+  await using data = await corpus(connection);
   const vectors = {
-    p7: await storedVector(connection.pool, data.schema, 'p7'),
-    p1500: await storedVector(connection.pool, data.schema, 'p1500'),
+    p7: await storedVector(connection, data.schema, 'p7'),
+    p1500: await storedVector(connection, data.schema, 'p1500'),
     random,
   };
-  const { approximate } = searches(connection.pool, data.schema);
+  const { approximate } = searches(connection, data.schema);
   const retriever = new SqlServerEmbeddingRetriever({
     search: approximate,
     model: embeddingModel(vectors),
@@ -338,9 +328,9 @@ test('retrieveMany gives each query the list that retrieve gives it', async () =
 
 test('an error of the engine other than the missing approximate search reaches the caller as it is', async () => {
   // Arrange
-  await using connection = await azure();
+  await using connection = azure();
   const { approximate } = searches(
-    connection.pool,
+    connection,
     `zz_missing_${randomBytes(6).toHex()}`,
   );
 
@@ -372,16 +362,16 @@ test('under ApproximateSearch, a FieldCollapse walks the index for the passages 
   // Arrange: 16 passages of 1990, more than 5 searches of 3 read, then 4 of
   // 1991 and 4 of 1992, stacked, so a walk that did not pass by a year it
   // has headed would head 1990 alone.
-  await using connection = await azure();
-  await using data = await corpus(connection.pool);
+  await using connection = azure();
+  await using data = await corpus(connection);
   for (let n = 1; n <= 24; n++) {
-    await insert(connection.pool, data.schema, {
+    await insert(connection, data.schema, {
       id: `n${String(n).padStart(2, '0')}`,
       vector: stacked(n),
       year: n <= 16 ? 1990 : 1991 + Math.floor((n - 17) / 4),
     });
   }
-  const { approximate, exact } = searches(connection.pool, data.schema);
+  const { approximate, exact } = searches(connection, data.schema);
   const model = embeddingModel({ axis });
   const grouping = new FieldCollapse({ field: 'metadata.year' });
 
@@ -423,16 +413,16 @@ test('under ApproximateSearch, a FieldCollapse walks the index for the passages 
 test('under ApproximateSearch, the walk ends after 5 searches of the index, as Qdrant ends its group search, so a FieldCollapse gives fewer heads than exist, with no error, where each search finds one year', async () => {
   // Arrange: 6 years of 6 passages, stacked, so each search of topK 6
   // passages finds the passages of one year.
-  await using connection = await azure();
-  await using data = await corpus(connection.pool);
+  await using connection = azure();
+  await using data = await corpus(connection);
   for (let n = 1; n <= 36; n++) {
-    await insert(connection.pool, data.schema, {
+    await insert(connection, data.schema, {
       id: `n${String(n).padStart(2, '0')}`,
       vector: stacked(n),
       year: 1980 + Math.floor((n - 1) / 6),
     });
   }
-  const { approximate, exact } = searches(connection.pool, data.schema);
+  const { approximate, exact } = searches(connection, data.schema);
   const model = embeddingModel({ axis });
   const grouping = new FieldCollapse({ field: 'metadata.year' });
 
@@ -490,13 +480,12 @@ void test.each(
       // its other 4 searches of 3 on n02 to n13, and under 'expand' a walk
       // that passed the nulls by would reach t. The year column takes a
       // null: platform setup, as elt copies a nullable column.
-      await using connection = await azure();
-      await using data = await corpus(connection.pool);
-      await connection.pool
-        .request()
-        .batch(
-          `ALTER TABLE [${data.schema}].docs_passages ALTER COLUMN year INT NULL`,
-        );
+      await using connection = azure();
+      await using data = await corpus(connection);
+      await connection.query(
+        `ALTER TABLE [${data.schema}].docs_passages ALTER COLUMN year INT NULL`,
+        {},
+      );
       const ids = [
         'x1',
         'x2',
@@ -507,18 +496,17 @@ void test.each(
         't',
       ];
       for (const [i, id] of ids.entries()) {
-        await insert(connection.pool, data.schema, {
+        await insert(connection, data.schema, {
           id,
           vector: stacked(i + 1),
           year: id === 't' ? 2100 : 1990,
         });
       }
-      await connection.pool
-        .request()
-        .batch(
-          `UPDATE [${data.schema}].docs_passages SET year = NULL WHERE id LIKE N'n%'`,
-        );
-      const { approximate } = searches(connection.pool, data.schema);
+      await connection.query(
+        `UPDATE [${data.schema}].docs_passages SET year = NULL WHERE id LIKE N'n%'`,
+        {},
+      );
+      const { approximate } = searches(connection, data.schema);
 
       // Act
       const heads = (
@@ -542,8 +530,8 @@ test('under ApproximateSearch, a FieldCollapse on a json array walks on to a pas
   // them; y is in a behind them and heads b; w is in b behind y; v heads c
   // and d. The tags column is a json array, as elt copies an array column:
   // platform setup.
-  await using connection = await azure();
-  await using data = await corpus(connection.pool);
+  await using connection = azure();
+  await using data = await corpus(connection);
   const rows = [
     ['x', 1, '["a"]'],
     ['z', 2, '["a"]'],
@@ -553,20 +541,18 @@ test('under ApproximateSearch, a FieldCollapse on a json array walks on to a pas
     ['v', 6, '["c","d"]'],
   ] as const;
   for (const [id, n] of rows)
-    await insert(connection.pool, data.schema, { id, vector: stacked(n) });
-  await connection.pool
-    .request()
-    .batch(`ALTER TABLE [${data.schema}].docs_passages ADD tags JSON NULL`);
+    await insert(connection, data.schema, { id, vector: stacked(n) });
+  await connection.query(
+    `ALTER TABLE [${data.schema}].docs_passages ADD tags JSON NULL`,
+    {},
+  );
   for (const [id, , tags] of rows) {
-    await connection.pool
-      .request()
-      .input('id', id)
-      .input('tags', tags)
-      .query(
-        `UPDATE [${data.schema}].docs_passages SET tags = CAST(@tags AS JSON) WHERE id = @id`,
-      );
+    await connection.query(
+      `UPDATE [${data.schema}].docs_passages SET tags = CAST(@tags AS JSON) WHERE id = @id`,
+      { id, tags },
+    );
   }
-  const { approximate, exact } = searches(connection.pool, data.schema);
+  const { approximate, exact } = searches(connection, data.schema);
   const model = embeddingModel({ axis });
   const grouping = new FieldCollapse({ field: 'metadata.tags' });
 
