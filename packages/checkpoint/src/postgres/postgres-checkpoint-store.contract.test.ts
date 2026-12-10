@@ -14,7 +14,8 @@ import { position, text } from '../testing/formats.ts';
 import { inSmallHeap } from '../testing/small-heap.ts';
 
 // The session a host writes over node-postgres: queries on the pool, and a
-// transaction on one client of it.
+// transaction on one client of it. The tests give it a pool in pipeline mode,
+// so a query sent before the reply of the one before goes out at once.
 const session = (pool: pg.Pool): PostgresSession => ({
   query: async (sql, parameters) =>
     (await pool.query(sql, [...parameters])).rows,
@@ -45,12 +46,12 @@ checkpointStoreContract({
       environment: process.env,
     }).database();
     await PostgresCheckpointStore.declaration().apply(
-      session(database.pool()),
+      session(database.pool({ pipeline: true })),
       { rows: 'keep' },
     );
     return {
       store: await PostgresCheckpointStore.open({
-        session: session(database.pool()),
+        session: session(database.pool({ pipeline: true })),
       }),
       [Symbol.asyncDispose]: () => database[Symbol.asyncDispose](),
     };
@@ -63,7 +64,7 @@ checkpointStoreWriteContract({
     const database = await new Postgres({
       environment: process.env,
     }).database();
-    const pool = database.pool();
+    const pool = database.pool({ pipeline: true });
     await pool.query(
       'CREATE TABLE output (id serial PRIMARY KEY, row text NOT NULL)',
     );
@@ -98,7 +99,7 @@ test('open on a database with no tables throws SchemaDriftError that names both 
   await using database = await new Postgres({
     environment: process.env,
   }).database();
-  const pool = database.pool();
+  const pool = database.pool({ pipeline: true });
 
   await assert.rejects(
     PostgresCheckpointStore.open({ session: session(pool) }),
@@ -129,7 +130,7 @@ test('open on the tables that the earlier version made throws SchemaDriftError t
   await using database = await new Postgres({
     environment: process.env,
   }).database();
-  const pool = database.pool();
+  const pool = database.pool({ pipeline: true });
   // The DDL of the earlier open: the same shape, and no ledger row.
   await pool.query(
     `CREATE TABLE IF NOT EXISTS public.zukhruf_checkpoints (id bytea PRIMARY KEY, consumer_group text NOT NULL, stream text NOT NULL, partition text NOT NULL, group_id bytea NOT NULL, stream_id bytea NOT NULL, epoch bigint NOT NULL, checkpoint_id bigint, version integer, position text);
@@ -169,7 +170,7 @@ test('the declaration of a schema makes the tables in that schema, and open with
   await using database = await new Postgres({
     environment: process.env,
   }).database();
-  const pool = database.pool();
+  const pool = database.pool({ pipeline: true });
   await pool.query('CREATE SCHEMA copy');
   await PostgresCheckpointStore.declaration('copy').apply(session(pool), {
     rows: 'keep',
@@ -227,7 +228,7 @@ test('a stored position that is not JSON makes the claim reject with CorruptChec
   await using database = await new Postgres({
     environment: process.env,
   }).database();
-  const pool = database.pool();
+  const pool = database.pool({ pipeline: true });
   await PostgresCheckpointStore.declaration().apply(session(pool), {
     rows: 'keep',
   });
@@ -260,7 +261,7 @@ const largeCommit = `
   const { default: pg } = await import(process.env.PG);
   const { ConsumerGroup } = await import(process.env.ENTRY);
   const { PostgresCheckpointStore } = await import(process.env.STORE);
-  const pool = new pg.Pool({ connectionString: process.env.CONNECTION });
+  const pool = new pg.Pool({ connectionString: process.env.CONNECTION, pipeline: true });
   const session = {
     query: async (sql, parameters) => (await pool.query(sql, [...parameters])).rows,
     transaction: async (work) => {
@@ -298,7 +299,7 @@ test('a commit of a map state larger than the heap commits in a heap of 24 MB, a
   await using database = await new Postgres({
     environment: process.env,
   }).database();
-  const pool = database.pool();
+  const pool = database.pool({ pipeline: true });
   await PostgresCheckpointStore.declaration().apply(session(pool), {
     rows: 'keep',
   });
@@ -333,7 +334,7 @@ test('a commit whose last batch the table refuses writes none of its batches, an
   await using database = await new Postgres({
     environment: process.env,
   }).database();
-  const pool = database.pool();
+  const pool = database.pool({ pipeline: true });
   await PostgresCheckpointStore.declaration().apply(session(pool), {
     rows: 'keep',
   });
@@ -359,5 +360,163 @@ test('a commit whose last batch the table refuses writes none of its batches, an
   assert.deepEqual(
     await Array.fromAsync(reader.state('seen', text).entries()),
     [['kept', 'committed']],
+  );
+});
+
+// A session over `inner` that observes the commits of a store: a query of a
+// transaction that the store sends while no other query of it waits for its
+// reply starts a round trip. `roundTrips` holds the round trips of each
+// transaction in order, and `rowsInFlight` the most rows that the unanswered
+// queries held at once, an array parameter of a query being its rows.
+function observed(inner: PostgresSession) {
+  const roundTrips: number[] = [];
+  let rowsInFlight = 0;
+  const session: PostgresSession = {
+    query: inner.query,
+    transaction: (work) =>
+      inner.transaction(async (transaction) => {
+        let trips = 0;
+        let waiting = 0;
+        let rows = 0;
+        const counted: PostgresSession = {
+          query: async (sql, parameters, options) => {
+            if (waiting === 0) trips += 1;
+            const held = Math.max(
+              0,
+              ...parameters.map((parameter) =>
+                Array.isArray(parameter) ? parameter.length : 0,
+              ),
+            );
+            waiting += 1;
+            rows += held;
+            rowsInFlight = Math.max(rowsInFlight, rows);
+            try {
+              return await transaction.query(sql, parameters, options);
+            } finally {
+              waiting -= 1;
+              rows -= held;
+            }
+          },
+          transaction: (nested) => nested(counted),
+        };
+        try {
+          await work(counted);
+        } finally {
+          roundTrips.push(trips);
+        }
+      }),
+  };
+  return { session, roundTrips, rowsInFlight: () => rowsInFlight };
+}
+
+test('a commit that sets, deletes and clears in three map states waits for two replies: the fence, then the position and every change at once', async () => {
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const pool = database.pool({ pipeline: true });
+  await PostgresCheckpointStore.declaration().apply(session(pool), {
+    rows: 'keep',
+  });
+  const store = observed(session(pool));
+  const group = new ConsumerGroup(
+    'copy',
+    await PostgresCheckpointStore.open({ session: store.session }),
+  );
+  const first = await group.claim(inbox, position);
+  first.state('sent', text).set('kept', 'sent');
+  first.state('sent', text).set('gone', 'sent');
+  first.state('drafts', text).set('stale', 'draft');
+  await first.commit(1);
+  const context = await group.claim(inbox, position);
+  for (const key of ['a', 'b', 'c']) context.state('seen', text).set(key, key);
+  context.state('sent', text).delete('gone');
+  context.state('drafts', text).clear();
+  context.state('drafts', text).set('fresh', 'draft');
+
+  await context.commit(2);
+
+  assert.equal(store.roundTrips.at(-1), 2);
+  const reader = await group.claim(inbox, position);
+  assert.deepEqual(reader.checkpoint, { position: 2, checkpointId: 2 });
+  const entries = async (state: string) =>
+    new Map(await Array.fromAsync(reader.state(state, text).entries()));
+  assert.deepEqual(
+    {
+      seen: await entries('seen'),
+      sent: await entries('sent'),
+      drafts: await entries('drafts'),
+    },
+    {
+      seen: new Map([
+        ['a', 'a'],
+        ['b', 'b'],
+        ['c', 'c'],
+      ]),
+      sent: new Map([['kept', 'sent']]),
+      drafts: new Map([['fresh', 'draft']]),
+    },
+  );
+});
+
+test('a commit of 2500 values in two map states waits once for each batch of 1000 rows, and never has more than one batch unanswered', async () => {
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const pool = database.pool({ pipeline: true });
+  await PostgresCheckpointStore.declaration().apply(session(pool), {
+    rows: 'keep',
+  });
+  const store = observed(session(pool));
+  const group = new ConsumerGroup(
+    'copy',
+    await PostgresCheckpointStore.open({ session: store.session }),
+  );
+  const context = await group.claim(inbox, position);
+  for (let key = 0; key < 1500; key++)
+    context.state('seen', text).set(String(key), 'seen');
+  for (let key = 0; key < 1000; key++)
+    context.state('sent', text).set(String(key), 'sent');
+
+  await context.commit(1);
+
+  assert.deepEqual(
+    { roundTrips: store.roundTrips.at(-1), rowsInFlight: store.rowsInFlight() },
+    { roundTrips: 4, rowsInFlight: 1000 },
+  );
+  const reader = await group.claim(inbox, position);
+  assert.equal(
+    (await Array.fromAsync(reader.state('seen', text).entries())).length,
+    1500,
+  );
+  assert.equal(
+    (await Array.fromAsync(reader.state('sent', text).entries())).length,
+    1000,
+  );
+});
+
+test('a commit whose position the table refuses rejects with that error, not with the abort of the statements sent after it, and writes no map state', async () => {
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const pool = database.pool({ pipeline: true });
+  await PostgresCheckpointStore.declaration().apply(session(pool), {
+    rows: 'keep',
+  });
+  const group = new ConsumerGroup(
+    'copy',
+    await PostgresCheckpointStore.open({ session: session(pool) }),
+  );
+  // The version of the position is out of the range of the integer column,
+  // so the table refuses the position, and the state written after it aborts.
+  const context = await group.claim(inbox, { ...position, version: 2 ** 31 });
+  context.state('seen', text).set('row', 'refused');
+
+  await assert.rejects(context.commit(1), /out of range for type integer/);
+
+  const reader = await group.claim(inbox, position);
+  assert.equal(reader.checkpoint, undefined);
+  assert.deepEqual(
+    await Array.fromAsync(reader.state('seen', text).entries()),
+    [],
   );
 });
