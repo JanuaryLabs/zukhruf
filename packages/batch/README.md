@@ -145,6 +145,10 @@ A `send` with no requests gives no result and ends, from either batch ([ADR 0008
 ## API
 
 ```ts
+// The AI SDK's provider options (SharedV4ProviderOptions), which the ai package does
+// not export by name.
+type ProviderOptions = NonNullable<ModelRequest['providerOptions']>;
+
 // One AI SDK text request with no tools, whose model may be left to the batch.
 type BatchRequest = Omit<
   Experimental_TextBatchRequest,
