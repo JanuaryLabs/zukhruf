@@ -1,0 +1,4 @@
+{"_id": "d1", "title": "First", "text": "The first document.", "metadata": {"source": "a"}}
+{"_id": "d2", "text": "A document without a title."}
+{"_id": 7, "title": "", "text": "A number id."}
+{"_id": "d3", "title": "Café", "text": "Unicode \u00e9 and a tab\there."}
