@@ -16,9 +16,10 @@ export type UnseenKey = {
 
 // The Strategy that holds the snapshot which diff compares a scan with
 // (Gamma et al., Design Patterns). The differential asks it about one key at
-// a time, and tells it the new snapshot as it goes. A diff starts with begin
-// and ends with finish. Its edits are the new snapshot only from the next
-// begin on, so a diff that fails or stops before finish changes nothing.
+// a time, and tells it the new snapshot as it goes. A diff starts with begin,
+// can give a state with flush, and ends with finish. Its edits are the new
+// snapshot only from the next state on, so a diff that fails or stops before
+// a state changes nothing since the state before it.
 export interface SnapshotIndex extends AsyncDisposable {
   // Starts a diff of the snapshot that the last finished diff left.
   begin(): void;
@@ -32,8 +33,13 @@ export interface SnapshotIndex extends AsyncDisposable {
   drop(key: string): void;
   // The keys of the snapshot that this diff did not list, in key order.
   unseen(): Iterable<UnseenKey>;
-  // Ends the diff and gives what it changed. A part that continues the scan
-  // adds the keys it listed to the listed keys; the last part clears them.
+  // Gives what the diff changed since its last state, and makes it the
+  // snapshot. The diff goes on with the keys it listed, and changes no listed
+  // key.
+  flush(): SnapshotChanges;
+  // Ends the diff and gives what it changed since its last state. A part that
+  // continues the scan adds the keys it listed to the listed keys; the last
+  // part clears them.
   finish(continues: boolean): SnapshotChanges;
 }
 
@@ -71,8 +77,8 @@ export type VanishedKey = {
 };
 
 // The Strategy that holds the grouped snapshot which diffGroups compares a
-// scan with. A diff starts with begin and ends with finish, as for
-// SnapshotIndex. A group of the snapshot stays in the new snapshot unless the
+// scan with. A diff starts with begin, can give a state with flush, and ends
+// with finish, as for SnapshotIndex. A group of the snapshot stays in the new snapshot unless the
 // diff puts or drops it. The keys that belong to no group are those the diff
 // makes wait.
 export interface GroupedSnapshotIndex extends AsyncDisposable {
@@ -100,7 +106,12 @@ export interface GroupedSnapshotIndex extends AsyncDisposable {
   vanished(): Iterable<VanishedKey>;
   // The key is in the new snapshot in no group.
   wait(key: string, entry: UnknownEntry): void;
-  // Ends the diff and gives what it changed. A part that continues the scan
-  // adds the groups it listed to the listed groups; the last part clears them.
+  // Gives what the diff changed since its last state, and makes it the
+  // snapshot. The diff goes on with the keys and groups it listed, and
+  // changes no listed group.
+  flush(): GroupedSnapshotChanges;
+  // Ends the diff and gives what it changed since its last state. A part
+  // that continues the scan adds the groups it listed to the listed groups;
+  // the last part clears them.
   finish(continues: boolean): GroupedSnapshotChanges;
 }

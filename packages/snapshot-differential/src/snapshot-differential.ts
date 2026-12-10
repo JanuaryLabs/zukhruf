@@ -123,18 +123,26 @@ export class SnapshotDifferential<Data extends Record<string, unknown>> {
   // continues makes this call one part of a scan that later calls go on
   // with, for an upstream that cannot list everything at once: the part
   // judges no vanished key and keeps every key, and the part that ends the
-  // scan judges every saved key that no part listed.
+  // scan judges every saved key that no part listed. stateEvery yields a
+  // state after every stateEvery inserts and updates, with the entries of
+  // the records before it, so that no commit holds more; the vanished keys
+  // are judged once, after the scan, and the last state has them.
   async *diff(
     records: AsyncIterable<Data> | Iterable<Data>,
     index: SnapshotIndex,
     {
       rereads,
       continues = false,
+      stateEvery,
     }: {
       readonly rereads?: (record: Data) => boolean;
       readonly continues?: boolean;
+      readonly stateEvery?: number;
     } = {},
   ): AsyncGenerator<SnapshotChange<Data, SnapshotChanges>> {
+    this.#checkStateEvery(stateEvery);
+    // The inserts and updates since the last state.
+    let changes = 0;
     index.begin();
     for await (const record of records) {
       const key = this.#claim(index, record);
@@ -150,6 +158,11 @@ export class SnapshotDifferential<Data extends Record<string, unknown>> {
           record,
           savedFingerprint: fingerprintIn(before),
         };
+      else continue;
+      if (++changes === stateEvery) {
+        changes = 0;
+        yield { type: 'state', state: index.flush() };
+      }
     }
     // A part that continues the scan keeps every key it did not list, and
     // the last part keeps each key an earlier part listed.
@@ -167,14 +180,22 @@ export class SnapshotDifferential<Data extends Record<string, unknown>> {
   // judged over the complete scan. continues makes this call one part of a
   // scan in parts, as for diff. The state change gives what changed in each
   // collection of the snapshot, so a store saves only the entries that
-  // changed.
+  // changed. stateEvery yields a state as for diff, after the group that
+  // brings the changes since the last state to stateEvery, so no group is
+  // split between two states.
   async *diffGroups(
     groups:
       | AsyncIterable<SnapshotGroup<Data> | KeptGroup | FailedGroup>
       | Iterable<SnapshotGroup<Data> | KeptGroup | FailedGroup>,
     index: GroupedSnapshotIndex,
-    { continues = false }: { readonly continues?: boolean } = {},
+    {
+      continues = false,
+      stateEvery,
+    }: { readonly continues?: boolean; readonly stateEvery?: number } = {},
   ): AsyncGenerator<SnapshotChange<Data, GroupedSnapshotChanges>> {
+    this.#checkStateEvery(stateEvery);
+    // The inserts and updates since the last state.
+    let changes = 0;
     index.begin();
     for await (const group of groups) {
       this.#checkGroup(group);
@@ -209,11 +230,21 @@ export class SnapshotDifferential<Data extends Record<string, unknown>> {
             record,
             savedFingerprint: fingerprintIn(before),
           };
+        else continue;
+        changes++;
       }
       index.put(group.key, {
         fingerprint: group.fingerprint,
         snapshot: sorted(records),
       });
+      if (changes >= (stateEvery ?? Infinity)) {
+        changes = 0;
+        // The state leaves the snapshot whole: each group that a record moved
+        // out of loses it, and a key that no group holds any more waits.
+        moveRecords(index);
+        waitVanished(index);
+        yield { type: 'state', state: index.flush() };
+      }
     }
     // A group this call did not read keeps what the scan saw of it while the
     // scan goes on, when an earlier part listed it, or when this call failed
@@ -223,16 +254,11 @@ export class SnapshotDifferential<Data extends Record<string, unknown>> {
         if (!listed && !failed) index.drop(key);
     // A record that moved into a group this call read leaves the group it was
     // in.
-    for (const { key, fingerprint, rest } of index.movedFrom())
-      index.put(key, { fingerprint, snapshot: sorted(new Map(rest)) });
+    moveRecords(index);
     if (continues)
       // A key no group holds any more, such as one that vanished from a
       // group this part read again, waits for the last part's judgment.
-      for (const { key, saved, holder } of index.vanished())
-        index.wait(
-          key,
-          holder === undefined ? { saved } : { saved, holder: holder.key },
-        );
+      waitVanished(index);
     else
       yield* this.#judge(
         Iterator.from(index.vanished()).map(({ key, saved, holder }) => ({
@@ -245,6 +271,18 @@ export class SnapshotDifferential<Data extends Record<string, unknown>> {
         },
       );
     yield { type: 'state', state: index.finish(continues) };
+  }
+
+  // stateEvery counts changes: a number that is not a positive integer, such
+  // as 0 or 1.5, would yield no state before the end.
+  #checkStateEvery(stateEvery: number | undefined): void {
+    if (
+      stateEvery !== undefined &&
+      !(Number.isSafeInteger(stateEvery) && stateEvery > 0)
+    )
+      throw new TypeError(
+        `Snapshot ${this.name} takes stateEvery as a positive integer, not ${stateEvery}`,
+      );
   }
 
   // Asks the policy about each vanished key, and tells settle its verdict. A
@@ -274,11 +312,13 @@ export class SnapshotDifferential<Data extends Record<string, unknown>> {
       throw new TypeError(
         `Snapshot ${this.name} returned group ${JSON.stringify(group.key)}, whose key is not well-formed Unicode`,
       );
-    if (
-      'fingerprint' in group &&
-      group.fingerprint !== null &&
-      !group.fingerprint.isWellFormed()
-    )
+    if (!('fingerprint' in group) || group.fingerprint === null) return;
+    // A source in JavaScript can send a value past the type, such as a Date.
+    if (typeof group.fingerprint !== 'string')
+      throw new TypeError(
+        `Snapshot ${this.name} returned group ${group.key} with a fingerprint that is not a string`,
+      );
+    if (!group.fingerprint.isWellFormed())
       throw new TypeError(
         `Snapshot ${this.name} returned group ${group.key} with a fingerprint that is not well-formed Unicode`,
       );
@@ -338,6 +378,23 @@ export class SnapshotDifferential<Data extends Record<string, unknown>> {
       .map(([field, value]) => `${field} ${valueText(value)}`)
       .join(', ');
   }
+}
+
+// Puts each group that a record moved out of, into a group this diff read,
+// without that record.
+function moveRecords(index: GroupedSnapshotIndex): void {
+  for (const { key, fingerprint, rest } of index.movedFrom())
+    index.put(key, { fingerprint, snapshot: sorted(new Map(rest)) });
+}
+
+// Makes each key that no group holds any more wait in no group with the
+// group that held it, for the judgment after the scan.
+function waitVanished(index: GroupedSnapshotIndex): void {
+  for (const { key, saved, holder } of index.vanished())
+    index.wait(
+      key,
+      holder === undefined ? { saved } : { saved, holder: holder.key },
+    );
 }
 
 // The unseen keys that no earlier part of the open scan listed: the vanished

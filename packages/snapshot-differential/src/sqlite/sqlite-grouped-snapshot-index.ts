@@ -29,8 +29,8 @@ import {
 // The grouped snapshot: a key has one row in saved_entries, in a group, or in
 // no group with its holder. Then the edits of the diff that runs: the groups
 // it lists, puts with their records, and drops, and every key that waits in
-// no group. Last, what the last finished diff changed in unknown and listed;
-// the groups it put and dropped stay in their tables until the next diff.
+// no group. Last, what the last state of a diff changed in each collection;
+// a group it put is read from the snapshot.
 // Each table is TEMP, so SQLite keeps it in an anonymous temporary file that
 // the system removes when the connection closes or the process dies. A UNIQUE
 // constraint gives the index of the records of a group.
@@ -55,6 +55,8 @@ const schema = `
   CREATE TEMP TABLE waiting (
     key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, expires_by TEXT, holder TEXT
   ) WITHOUT ROWID;
+  CREATE TEMP TABLE group_put_changes (group_key TEXT PRIMARY KEY) WITHOUT ROWID;
+  CREATE TEMP TABLE group_remove_changes (group_key TEXT PRIMARY KEY) WITHOUT ROWID;
   CREATE TEMP TABLE unknown_put_changes (
     key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, expires_by TEXT, holder TEXT
   ) WITHOUT ROWID;
@@ -74,6 +76,9 @@ export class SqliteGroupedSnapshotIndex implements GroupedSnapshotIndex {
   // Counts the diffs: the changes of a diff read the tables only until the
   // next one begins, and only an index that no diff used takes a fill.
   #diffs = 0;
+  // Counts the states: the changes of a state read the tables only until the
+  // diff yields its next state.
+  #states = 0;
 
   constructor() {
     this.#database = open(':memory:');
@@ -137,14 +142,17 @@ export class SqliteGroupedSnapshotIndex implements GroupedSnapshotIndex {
   }
 
   begin(): void {
-    // A diff that did not finish holds its transaction: its edits go.
+    // A diff that did not finish holds its transaction: the edits since its
+    // last state go, and so do the keys and groups it listed before that
+    // state.
     if (this.#database.isTransaction) this.#database.exec('ROLLBACK');
     this.#diffs++;
     this.#database.exec(`
       BEGIN;
-      DELETE FROM put;
-      DELETE FROM put_entries;
-      DELETE FROM dropped;
+      DELETE FROM seen;
+      DELETE FROM listed;
+      DELETE FROM group_put_changes;
+      DELETE FROM group_remove_changes;
       DELETE FROM unknown_put_changes;
       DELETE FROM unknown_remove_changes;
       DELETE FROM listed_put_changes;
@@ -238,13 +246,53 @@ export class SqliteGroupedSnapshotIndex implements GroupedSnapshotIndex {
     );
   }
 
-  // Keeps what the diff changed, makes its edits the snapshot, and commits. A
-  // group that the diff put as the snapshot saved it, such as a group with no
-  // fingerprint whose records did not change, is no change. Then the keys of
-  // each group it put or dropped and of each unknown key leave, and the new
-  // ones come in.
+  // Keeps what the diff changed since its last state, makes those edits the
+  // snapshot, and commits. The diff goes on with the keys and groups it
+  // listed, in a new transaction.
+  flush(): GroupedSnapshotChanges {
+    this.#apply();
+    this.#database.exec('BEGIN');
+    return this.#changes();
+  }
+
+  // Keeps what the diff changed since its last state, makes its edits the
+  // snapshot, and commits.
   finish(continues: boolean): GroupedSnapshotChanges {
     this.#database.exec(`
+      ${
+        continues
+          ? `INSERT INTO listed_put_changes
+               SELECT group_key FROM listed l
+               WHERE NOT EXISTS (
+                 SELECT 1 FROM saved_listed s WHERE s.group_key = l.group_key
+               );
+             INSERT INTO saved_listed SELECT group_key FROM listed_put_changes;`
+          : `INSERT INTO listed_remove_changes SELECT group_key FROM saved_listed;
+             DELETE FROM saved_listed;`
+      }
+      DELETE FROM seen;
+      DELETE FROM listed;
+    `);
+    this.#apply();
+    return this.#changes();
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    if (this.#database.isOpen) this.#database.close();
+  }
+
+  // Keeps what the edits since the last state change in the snapshot, makes
+  // them the snapshot, and commits. A group that the diff put as the
+  // snapshot saved it, such as a group with no fingerprint whose records did
+  // not change, is no change. Then the keys of each group it put or dropped
+  // and of each unknown key leave, and the new ones come in.
+  #apply(): void {
+    this.#states++;
+    this.#database.exec(`
+      DELETE FROM group_put_changes;
+      DELETE FROM group_remove_changes;
+      DELETE FROM unknown_put_changes;
+      DELETE FROM unknown_remove_changes;
       DELETE FROM put WHERE EXISTS (
         SELECT 1 FROM saved_groups g
         WHERE g.group_key = put.group_key AND g.fingerprint IS put.fingerprint
@@ -259,6 +307,8 @@ export class SqliteGroupedSnapshotIndex implements GroupedSnapshotIndex {
       );
       DELETE FROM put_entries
         WHERE NOT EXISTS (SELECT 1 FROM put p WHERE p.group_key = put_entries.group_key);
+      INSERT INTO group_put_changes SELECT group_key FROM put;
+      INSERT INTO group_remove_changes SELECT group_key FROM dropped;
       INSERT INTO unknown_put_changes
         SELECT w.key, w.fingerprint, w.expires_by, w.holder FROM waiting w
         LEFT JOIN saved_entries e ON e.key = w.key AND e.group_key IS NULL
@@ -270,17 +320,6 @@ export class SqliteGroupedSnapshotIndex implements GroupedSnapshotIndex {
         SELECT e.key FROM saved_entries e
         WHERE e.group_key IS NULL
           AND NOT EXISTS (SELECT 1 FROM waiting w WHERE w.key = e.key);
-      ${
-        continues
-          ? `INSERT INTO listed_put_changes
-               SELECT group_key FROM listed l
-               WHERE NOT EXISTS (
-                 SELECT 1 FROM saved_listed s WHERE s.group_key = l.group_key
-               );
-             INSERT INTO saved_listed SELECT group_key FROM listed_put_changes;`
-          : `INSERT INTO listed_remove_changes SELECT group_key FROM saved_listed;
-             DELETE FROM saved_listed;`
-      }
       DELETE FROM saved_entries WHERE group_key IN (
         SELECT group_key FROM put UNION ALL SELECT group_key FROM dropped
       );
@@ -291,18 +330,24 @@ export class SqliteGroupedSnapshotIndex implements GroupedSnapshotIndex {
         SELECT key, fingerprint, expires_by, NULL, holder FROM waiting;
       DELETE FROM saved_groups WHERE group_key IN (SELECT group_key FROM dropped);
       INSERT OR REPLACE INTO saved_groups SELECT group_key, fingerprint FROM put;
-      DELETE FROM seen;
-      DELETE FROM listed;
+      DELETE FROM put;
+      DELETE FROM put_entries;
+      DELETE FROM dropped;
       DELETE FROM waiting;
       COMMIT;
     `);
+  }
+
+  // The snapshot changes of the last state. A group it put is in the
+  // snapshot as the state put it until the next state.
+  #changes(): GroupedSnapshotChanges {
     const statements = this.#statements;
     const rows = this.#rows.bind(this);
     return {
       groups: {
-        put: rows(statements.putGroups, (row): [string, SavedGroup] => {
+        put: rows(statements.groupPutChanges, (row): [string, SavedGroup] => {
           const key = text(row.group_key);
-          const records = statements.putRecords
+          const records = statements.records
             .all(key)
             .map((record) => [text(record.key), entryOf(record)] as const);
           return [
@@ -313,7 +358,9 @@ export class SqliteGroupedSnapshotIndex implements GroupedSnapshotIndex {
             },
           ];
         }),
-        remove: rows(statements.droppedGroups, (row) => text(row.group_key)),
+        remove: rows(statements.groupRemoveChanges, (row) =>
+          text(row.group_key),
+        ),
       },
       unknown: {
         put: rows(
@@ -342,21 +389,22 @@ export class SqliteGroupedSnapshotIndex implements GroupedSnapshotIndex {
     };
   }
 
-  async [Symbol.asyncDispose](): Promise<void> {
-    if (this.#database.isOpen) this.#database.close();
-  }
-
-  // The rows of a statement as the caller iterates them, while the diff that
-  // gave them is the last one.
+  // The rows of a statement as the caller iterates them, while the state
+  // that gave them is the last one.
   #rows<Value>(
     statement: StatementSync,
     value: (row: Row) => Value,
   ): Iterable<Value> {
     const diff = this.#diffs;
+    const state = this.#states;
     const current = () => {
       if (diff !== this.#diffs)
         throw new TypeError(
           'The changes of a diff are read before the next diff of its index',
+        );
+      if (state !== this.#states)
+        throw new TypeError(
+          'The changes of a state are read before the next state of its diff',
         );
     };
     return {
@@ -391,9 +439,8 @@ class Statements {
   readonly rest: StatementSync;
   readonly vanished: StatementSync;
   readonly wait: StatementSync;
-  readonly putGroups: StatementSync;
-  readonly putRecords: StatementSync;
-  readonly droppedGroups: StatementSync;
+  readonly groupPutChanges: StatementSync;
+  readonly groupRemoveChanges: StatementSync;
   readonly unknownPutChanges: StatementSync;
   readonly unknownRemoveChanges: StatementSync;
   readonly listedPutChanges: StatementSync;
@@ -492,14 +539,13 @@ class Statements {
     this.wait = database.prepare(
       'INSERT INTO waiting (key, fingerprint, expires_by, holder) VALUES (?, ?, ?, ?)',
     );
-    this.putGroups = database.prepare(
-      'SELECT group_key, fingerprint FROM put ORDER BY group_key',
-    );
-    this.putRecords = database.prepare(
-      'SELECT key, fingerprint, expires_by FROM put_entries WHERE group_key = ?',
-    );
-    this.droppedGroups = database.prepare(
-      'SELECT group_key FROM dropped ORDER BY group_key',
+    this.groupPutChanges = database.prepare(`
+      SELECT c.group_key, g.fingerprint FROM group_put_changes c
+      JOIN saved_groups g ON g.group_key = c.group_key
+      ORDER BY c.group_key
+    `);
+    this.groupRemoveChanges = database.prepare(
+      'SELECT group_key FROM group_remove_changes ORDER BY group_key',
     );
     this.unknownPutChanges = database.prepare(
       'SELECT key, fingerprint, expires_by, holder FROM unknown_put_changes ORDER BY key',
