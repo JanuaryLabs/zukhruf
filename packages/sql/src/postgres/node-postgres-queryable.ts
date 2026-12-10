@@ -10,7 +10,6 @@ import {
 } from './inner-transaction.ts';
 import {
   PostgresConnectionClosedError,
-  PostgresError,
   mapDriverError,
 } from './postgres-error.ts';
 import type {
@@ -125,6 +124,25 @@ function droppedSocket(): void {}
 function lateConnectFailed(): void {}
 
 /**
+ * The failure of the give-back after the last statement of a borrow: the
+ * statement's own outcome already went to the caller through `#send`. It
+ * throws "Release called on client which has already been released"
+ * (pg-pool/index.js:27) when another holder released the client while the
+ * statement ran, as a test pool's disposal does for a client still checked
+ * out.
+ */
+function giveBackFailed(): void {}
+
+/**
+ * The failure of a cancel: the call already rejected with the signal's
+ * reason, and the statement runs on to its end, as after a cancel that came
+ * too late. postgres.js drops a failed cancel the same way
+ * (postgres/src/query.js:140, `this.cancel().catch(noop)`), and pg's native
+ * client gives its cancel an empty callback (pg/lib/native/client.js:405).
+ */
+function cancelFailed(): void {}
+
+/**
  * A client of the pool, with its backend process id. An abort while the pool
  * connects rejects at once with the reason, and the client that comes later
  * goes back to the pool.
@@ -153,17 +171,35 @@ async function borrow(
 }
 
 async function connect(pool: pg.Pool): Promise<Borrowed> {
+  const client = await checkout(pool);
+  client.on('error', droppedSocket);
   try {
-    const client = await pool.connect();
-    client.on('error', droppedSocket);
-    try {
-      return new Borrowed(pool, client, await backendPid(client));
-    } catch (error) {
-      client.off('error', droppedSocket);
-      client.release(Error.isError(error) ? error : true);
-      throw error;
-    }
+    return new Borrowed(pool, client, await backendPid(client));
   } catch (error) {
+    client.off('error', droppedSocket);
+    client.release(Error.isError(error) ? error : true);
+    throw mapDriverError(error);
+  }
+}
+
+/**
+ * A client of the pool. pg-pool refuses a connect once the host called
+ * `pool.end()`, with an error that carries no code: "Cannot use a pool after
+ * calling end on the pool" (pg-pool/index.js:190-193). It decides by its
+ * `ending` field at the call, so the adapter reads the same field at the same
+ * moment: a connect that began before the end and fails later keeps its own
+ * error.
+ */
+async function checkout(pool: pg.Pool): Promise<pg.PoolClient> {
+  const ended = pool.ending;
+  try {
+    return await pool.connect();
+  } catch (error) {
+    if (ended)
+      throw new PostgresConnectionClosedError(
+        'The host ended the pool before the call.',
+        error,
+      );
     throw mapDriverError(error);
   }
 }
@@ -215,10 +251,12 @@ class Borrowed {
     signal: AbortSignal | undefined,
   ): Promise<readonly PostgresRow[]> {
     const running = this.#client.query<PostgresRow>(sql, [...parameters]);
-    running.then(
-      () => this.giveBack(),
-      () => this.giveBack(),
-    );
+    running
+      .then(
+        () => this.giveBack(),
+        () => this.giveBack(),
+      )
+      .catch(giveBackFailed);
     return this.#send(running, signal);
   }
 
@@ -257,12 +295,7 @@ class Borrowed {
       signal === undefined
         ? undefined
         : addAbortListener(signal, () => {
-            this.#cancel(statement).catch((failed: unknown) => {
-              // The caller already has the abort; a cancel that the server
-              // refuses or that loses its connection reaches nobody.
-              if (expected(failed)) return;
-              throw failed;
-            });
+            this.#cancel(statement).catch(cancelFailed);
           });
     try {
       return (await untilAborted(running, signal)).rows;
@@ -289,12 +322,4 @@ class Borrowed {
       undefined,
     );
   }
-}
-
-/** An error of the server or of the connection: the failures that a late connect or a cancel can meet. */
-function expected(error: unknown): boolean {
-  return (
-    error instanceof PostgresError ||
-    error instanceof PostgresConnectionClosedError
-  );
 }

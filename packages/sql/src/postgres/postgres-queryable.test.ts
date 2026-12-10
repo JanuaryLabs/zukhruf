@@ -6,6 +6,7 @@ import { setImmediate } from 'node:timers/promises';
 
 import postgres from 'postgres';
 
+import { untilAborted } from '@zukhruf/async';
 import { suite, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 import {
@@ -729,6 +730,259 @@ test('a connect of NodePostgresQueryable that fails after an abort rejected the 
     await waitFor(() => assert.equal(owned.pool.totalCount, 0), {
       signal: t.signal,
     });
+    await setImmediate();
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', keep);
+  }
+});
+
+void test.each(
+  [
+    {
+      name: 'query',
+      call: (queryable: PostgresQueryable) =>
+        queryable.query('SELECT 1 AS one', []),
+    },
+    {
+      name: 'transaction',
+      call: (queryable: PostgresQueryable) =>
+        queryable.transaction(async () => {}),
+    },
+  ],
+  (scenario) =>
+    test(`a ${scenario.name} of NodePostgresQueryable after the host ended its pool rejects with PostgresConnectionClosedError whose cause is pg's error`, async () => {
+      // Arrange
+      await using database = await new Postgres({
+        environment: process.env,
+      }).database();
+      await using owned = postgresPool({
+        host: database.host,
+        port: database.port,
+        user: database.user,
+        password: database.password,
+        database: database.database,
+        max: 1,
+      });
+      const queryable = new NodePostgresQueryable(owned.pool);
+      await queryable.query('SELECT 1 AS one', []);
+      await owned.pool.end();
+
+      // Act
+      const outcome = scenario.call(queryable);
+
+      // Assert
+      await assert.rejects(outcome, (error) => {
+        assert.ok(error instanceof PostgresConnectionClosedError);
+        assert.ok(Error.isError(error.cause));
+        assert.equal(
+          error.cause.message,
+          'Cannot use a pool after calling end on the pool',
+        );
+        return true;
+      });
+    }),
+);
+
+test('a cancel of NodePostgresQueryable that cannot connect after an abort reaches nobody', async (t) => {
+  // Arrange: a proxy to Postgres that ends each connection it takes once the query runs.
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  let refusing = false;
+  const refused: Socket[] = [];
+  await using proxy = createServer((client) => {
+    client.on('error', () => {});
+    if (refusing) {
+      refused.push(client);
+      client.destroy();
+      return;
+    }
+    const upstream = new Socket().connect(database.port, database.host);
+    upstream.on('error', () => {});
+    client.on('close', () => upstream.destroy());
+    upstream.on('close', () => client.destroy());
+    client.pipe(upstream).pipe(client);
+  }).listen(0, '127.0.0.1');
+  await once(proxy, 'listening');
+  const address = proxy.address();
+  assert.ok(address !== null && typeof address === 'object');
+  await using owned = postgresPool({
+    host: '127.0.0.1',
+    port: address.port,
+    user: database.user,
+    password: database.password,
+    database: database.database,
+    max: 2,
+  });
+  await using observer = postgresPool({
+    host: database.host,
+    port: database.port,
+    user: database.user,
+    password: database.password,
+    database: database.database,
+    max: 1,
+  });
+  const queryable = new NodePostgresQueryable(owned.pool);
+  const marker = `marker_${randomBytes(4).toHex()}`;
+  const controller = new AbortController();
+  const reason = new Error('the caller left');
+  const outcome = queryable.query(`SELECT pg_sleep(60) /* ${marker} */`, [], {
+    signal: controller.signal,
+  });
+  outcome.catch(() => {});
+  await waitFor(
+    async () => {
+      const { rows } = await observer.pool.query<{ running: number }>(
+        `SELECT count(*)::int AS running FROM pg_stat_activity WHERE state = 'active' AND query LIKE $1 AND pid <> pg_backend_pid()`,
+        [`%${marker}%`],
+      );
+      assert.equal(rows[0]?.running, 1);
+    },
+    { signal: t.signal },
+  );
+  refusing = true;
+  const unhandled: unknown[] = [];
+  const keep = (rejection: unknown) => unhandled.push(rejection);
+  process.on('unhandledRejection', keep);
+
+  try {
+    // Act
+    controller.abort(reason);
+
+    // Assert: the cancel's connect failed, and the statement runs on.
+    await assert.rejects(outcome, (error) => error === reason);
+    await waitFor(
+      () => {
+        assert.equal(refused.length, 1);
+        assert.equal(owned.pool.totalCount, 1);
+      },
+      { signal: t.signal },
+    );
+    await setImmediate();
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', keep);
+    // A cancel, not a terminate: the socket of a terminated backend ends
+    // after its client went back to the pool, and pg-pool emits that as an
+    // 'error' of the pool.
+    await observer.pool.query(
+      'SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE query LIKE $1 AND pid <> pg_backend_pid()',
+      [`%${marker}%`],
+    );
+    await waitFor(
+      () => assert.equal(owned.pool.totalCount, owned.pool.idleCount),
+      { signal: t.signal },
+    );
+  }
+});
+
+test("a late connect of NodePostgresQueryable whose client the host's pool destroyed before the give-back reaches nobody", async (t) => {
+  // Arrange: a proxy to Postgres that holds the adapter's read of its backend's process id.
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const held = Promise.withResolvers<void>();
+  await using proxy = createServer((client) => {
+    const upstream = new Socket().connect(database.port, database.host);
+    client.on('error', () => {});
+    upstream.on('error', () => {});
+    client.on('close', () => upstream.destroy());
+    upstream.on('close', () => client.destroy());
+    upstream.pipe(client);
+    client.on('data', (chunk: Buffer) => {
+      if (chunk.includes('pg_backend_pid')) held.resolve();
+      else upstream.write(chunk);
+    });
+  }).listen(0, '127.0.0.1');
+  await once(proxy, 'listening');
+  const address = proxy.address();
+  assert.ok(address !== null && typeof address === 'object');
+  await using owned = postgresPool({
+    host: '127.0.0.1',
+    port: address.port,
+    user: database.user,
+    password: database.password,
+    database: database.database,
+    max: 1,
+  });
+  const queryable = new NodePostgresQueryable(owned.pool);
+  const controller = new AbortController();
+  const reason = new Error('the caller left');
+  const outcome = queryable.query('SELECT 1 AS one', [], {
+    signal: controller.signal,
+  });
+  await untilAborted(held.promise, t.signal);
+  controller.abort(reason);
+  await assert.rejects(outcome, (error) => error === reason);
+  const unhandled: unknown[] = [];
+  const keep = (rejection: unknown) => unhandled.push(rejection);
+  process.on('unhandledRejection', keep);
+
+  try {
+    // Act: the disposal of the pool releases the client that the late connect holds, and ends it.
+    const disposal = Promise.try(() => owned[Symbol.asyncDispose]());
+
+    // Assert: the disposal reports the client that was still checked out.
+    await assert.rejects(disposal);
+    await setImmediate();
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', keep);
+  }
+});
+
+test("a statement of NodePostgresQueryable whose client the host's pool destroyed while it ran reaches nobody when it ends", async (t) => {
+  // Arrange
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  await using owned = postgresPool({
+    host: database.host,
+    port: database.port,
+    user: database.user,
+    password: database.password,
+    database: database.database,
+    max: 1,
+  });
+  await using observer = postgresPool({
+    host: database.host,
+    port: database.port,
+    user: database.user,
+    password: database.password,
+    database: database.database,
+    max: 1,
+  });
+  const queryable = new NodePostgresQueryable(owned.pool);
+  const marker = `marker_${randomBytes(4).toHex()}`;
+  const outcome = queryable.query(`SELECT pg_sleep(60) /* ${marker} */`, []);
+  outcome.catch(() => {});
+  await waitFor(
+    async () => {
+      const { rows } = await observer.pool.query<{ running: number }>(
+        `SELECT count(*)::int AS running FROM pg_stat_activity WHERE state = 'active' AND query LIKE $1 AND pid <> pg_backend_pid()`,
+        [`%${marker}%`],
+      );
+      assert.equal(rows[0]?.running, 1);
+    },
+    { signal: t.signal },
+  );
+  const unhandled: unknown[] = [];
+  const keep = (rejection: unknown) => unhandled.push(rejection);
+  process.on('unhandledRejection', keep);
+
+  try {
+    // Act: the disposal of the pool releases the client that the statement holds, and the server ends the statement.
+    const disposal = Promise.try(() => owned[Symbol.asyncDispose]());
+    const terminated = observer.pool.query(
+      'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE $1 AND pid <> pg_backend_pid()',
+      [`%${marker}%`],
+    );
+
+    // Assert: the disposal reports the client that was still checked out.
+    await assert.rejects(disposal);
+    await terminated;
+    await assert.rejects(outcome);
     await setImmediate();
     assert.deepEqual(unhandled, []);
   } finally {
