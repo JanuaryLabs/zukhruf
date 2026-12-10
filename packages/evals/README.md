@@ -192,7 +192,7 @@ for (const secondary of verdicts.secondaries)
 // Behind a closed gate a secondary score is 'inconclusive' or 'untested'.
 ```
 
-`AllPairsVerdicts` compares every pair of two or more experiments on one score, with no baseline and no gate: its family is the pairs that have a p, corrected with Holm, as ranx and Sakai make one family for each measure. `AllPairs` of `./report` shows its verdicts as one section ([report ADR 0009](docs/adr/report/0009-an-all-pairs-family-shows-each-experiment-with-the-experiments-it-is-better-than-and-each-pair-with-its-holm-adjusted-p.md), [recipe](docs/recipes/compare-every-pair-of-experiments.md)).
+`AllPairsVerdicts` compares every pair of two or more experiments on one score, with no baseline and no gate: its family is the pairs that have a p, corrected with Holm, as ranx and Sakai make one family for each measure. `AllPairs` of `./report` shows its verdicts as one section ([report ADR 0009](docs/adr/report/0009-an-all-pairs-family-shows-each-run-with-the-runs-it-is-better-than-and-each-pair-with-its-holm-adjusted-p.md), [recipe](docs/recipes/compare-every-pair-of-runs.md)).
 
 ```ts
 // @zukhruf/evals: two experiments side by side
@@ -605,22 +605,101 @@ const scifact = await TestCollection.read('scifact', {
 // scifact.corpus: Map<id, { title, text }>, scifact.queries: Map<id, text>, scifact.qrels: Qrels
 ```
 
-| Call                                              | What happens                                                                                                                                                                                                                                                                                                                                                                     |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Qrels.fromTrec(text)`                            | skips a byte order mark, blank lines and `#` lines; splits each other line on any white space (CRLF too) into exactly 4 fields; drops the iteration; a grade that is not a whole number is a `TypeError`; a negative grade stays (unjudged); a pair listed twice is a `RangeError` (pytrec_eval); a file with no line is a `RangeError` (trec_eval)                              |
-| `Qrels.fromBeir(tsv)`                             | skips the first line, whatever it holds, as BEIR's `next(reader)` does; splits each other line on a tab; the first three fields are the query, the document and the grade; the grade and pair rules of `fromTrec`                                                                                                                                                                |
-| `Qrels.fromJson(text)`                            | `JSON.parse`, then an object of objects of whole-number grades; another JSON type is a `TypeError`; no query, or a query with no documents, is a `RangeError`                                                                                                                                                                                                                    |
-| `qrels.case(query)`                               | the `QrelsCase` of the query, with the weight 1; a query that the qrels lack is a `RangeError`                                                                                                                                                                                                                                                                                   |
-| `Run.fromTrec(text)`                              | the line rules of `Qrels.fromTrec`, with 6 fields or more and the fields after the sixth ignored (trec_eval); drops the iteration and the rank; the score is a finite decimal number, such as `1e-7`, which trec_eval's `strtod` and Python's `float()` both read whole; the name is the one of the last line; a document listed twice for a query is a `RangeError` (trec_eval) |
-| `new Run(documents, { name })`                    | refuses with a `RangeError` a run with no query, a query with no documents, a document listed twice, a score that is not finite, and a name that is empty or holds white space                                                                                                                                                                                                   |
-| `run.ranked(query)` / `run.toTrec()`              | trec_eval's order: the score from the highest, then the greater id by code points, the rule that `RankingComparer` also applies (ranking ADR 0002); `toTrec` writes `query Q0 document rank score name`, the rank from 1; `ranked` of a query that the run lacks is a `RangeError`                                                                                               |
-| `qrels.toTrec()` / `toBeir()` / `toJson()`        | `query 0 document grade` lines / the header `query-id\tcorpus-id\tscore`, then tab rows / ranx's JSON with a 2-space indent; each ends with a newline                                                                                                                                                                                                                            |
-| any TREC or TSV writer                            | an id that holds white space (a tab, a line break or a leading double quote for TSV) is a `RangeError`: no reader could read it back                                                                                                                                                                                                                                             |
-| `new RunSamples(run, { qrels, scorer, queries })` | one answered sample for each query of the query set, in the order of the qrels: its `test` is the query, its `epoch` 0, its `case` `qrels.case(query)`, its `answer` `run.ranked(query)` (`[]` for a query that the run lacks, in `'complete'`), its `scorecard` `scorer.score(answer, case)`, its `metadata` `{}`; no call part, as a run file holds no latency (core ADR 0012) |
-| `TestCollection.read(directory, options)`         | reads `corpus.jsonl` (`_id`, `title` optional, `text`), `queries.jsonl` (`_id`, `text`), and `qrels/<split>.tsv` or `qrels.json`; ignores other fields, such as `metadata`; keeps only the queries that the qrels hold, as BEIR does; a number `_id` is read as its string; an `_id` of another JSON type is a `TypeError`; an `_id` listed twice is a `RangeError`              |
-| `testCollection.write(directory, options)`        | writes the same files; a document without a title is written without `title`                                                                                                                                                                                                                                                                                                     |
+| Call                                                  | What happens                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Qrels.fromTrec(text)`                                | skips a byte order mark, blank lines and `#` lines; splits each other line on any white space (CRLF too) into exactly 4 fields; drops the iteration; a grade that is not a whole number is a `TypeError`; a negative grade stays (unjudged); a pair listed twice is a `RangeError` (pytrec_eval); a file with no line is a `RangeError` (trec_eval)                                          |
+| `Qrels.fromBeir(tsv)`                                 | skips the first line, whatever it holds, as BEIR's `next(reader)` does; splits each other line on a tab; the first three fields are the query, the document and the grade; the grade and pair rules of `fromTrec`                                                                                                                                                                            |
+| `Qrels.fromJson(text)`                                | `JSON.parse`, then an object of objects of whole-number grades; another JSON type is a `TypeError`; no query, or a query with no documents, is a `RangeError`                                                                                                                                                                                                                                |
+| `qrels.case(query)`                                   | the `QrelsCase` of the query, with the weight 1; a query that the qrels lack is a `RangeError`                                                                                                                                                                                                                                                                                               |
+| `Run.fromTrec(text)`                                  | the line rules of `Qrels.fromTrec`, with 6 fields or more and the fields after the sixth ignored (trec_eval); drops the iteration and the rank; the score is a finite decimal number, such as `1e-7`, which trec_eval's `strtod` and Python's `float()` both read whole; the name is the one of the last line; a document listed twice for a query is a `RangeError` (trec_eval)             |
+| `new Run(documents, { name })`                        | refuses with a `RangeError` a run with no query, a query with no documents, a document listed twice, a score that is not finite, and a name that is empty or holds white space                                                                                                                                                                                                               |
+| `run.ranked(query)` / `run.toTrec()`                  | trec_eval's order: the score from the highest, then the greater id by code points, the rule that `RankingComparer` also applies (ranking ADR 0002); `toTrec` writes `query Q0 document rank score name`, the rank from 1; `ranked` of a query that the run lacks is a `RangeError`                                                                                                           |
+| `qrels.toTrec()` / `toBeir()` / `toJson()`            | `query 0 document grade` lines / the header `query-id\tcorpus-id\tscore`, then tab rows / ranx's JSON with a 2-space indent; each ends with a newline                                                                                                                                                                                                                                        |
+| any TREC or TSV writer                                | an id that holds white space (a tab, a line break or a leading double quote for TSV) is a `RangeError`: no reader could read it back                                                                                                                                                                                                                                                         |
+| `new RunSamples(run, { qrels, scorer, queries })`     | one answered sample for each query of the query set, in the order of the qrels: its `test` is the query, its `epoch` 0, its `case` `qrels.case(query)`, its `answer` `run.ranked(query)` (`[]` for a query that the run lacks, in `'complete'`), its `scorecard` `scorer.score(answer, case)`, its `metadata` `{}`; no call part, as a run file holds no latency (core ADR 0012)             |
+| `TestCollection.read(directory, layout)`              | reads `corpus.jsonl` (`_id`, `title` optional, `text`), `queries.jsonl` (`_id`, `text`), and `qrels/<split>.tsv` or `qrels.json`; ignores other fields, such as `metadata`; keeps only the queries that the qrels hold, as BEIR does; a number `_id` is read as its string; an `_id` of another JSON type is a `TypeError`; an `_id` listed twice is a `RangeError`; an error names the file |
+| `TestCollection.fromBeir({ corpus, queries, qrels })` | parses the JSON Lines text of the corpus and of the queries with the rules of `read`, and takes the qrels parsed (`Qrels.fromBeir`, `fromJson` or `fromTrec`); an error names the part, such as "Line 2 of the corpus" (ranking ADR 0012)                                                                                                                                                    |
+| `testCollection.write(directory, layout)`             | writes the same files; a document without a title is written without `title`                                                                                                                                                                                                                                                                                                                 |
 
 The golden tests read and write each format against its owner: trec_eval at 5a3423cf, built by `src/fixtures/test-collections/generate.py`, for the order, the count and the name of a run and for both query sets; pytrec_eval 0.5.11 and ranx 0.3.21 for TREC qrels, runs and qrels JSON; BEIR 2.2.0 for BEIR folders. The recipe [Score a TREC run against its qrels](docs/recipes/score-a-trec-run-against-its-qrels.md) writes both files, reads them back and scores them in both query sets.
+
+#### Parse the files that you read yourself
+
+`read` reads the files of a folder with fixed names. Since 2026-12-10 (#7838), when the files of a collection have other names or other places, the host reads them itself and gives the texts to `TestCollection.fromBeir` ([ranking ADR 0012](docs/adr/ranking/0012-a-test-collection-is-also-parsed-from-the-texts-of-its-corpus-and-its-queries-and-its-parsed-qrels.md)). The qrels come parsed, so the factory of `Qrels` for their format reads them. The host then also has the bytes that the parse reads, and can hash them: a snapshot of the collection is the hash of those bytes, with no second read of the files.
+
+```ts title="snapshot.ts"
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+
+import { Qrels, TestCollection } from '@zukhruf/evals/ranking';
+
+// The host's own files, at paths and with names of its own.
+const files = {
+  corpus: 'pets/documents.jsonl',
+  queries: 'pets/questions.jsonl',
+  qrels: 'pets/judgments/test.tsv',
+};
+await mkdir('pets/judgments', { recursive: true });
+await writeFile(
+  files.corpus,
+  '{"_id": "d1", "title": "Cats", "text": "A cat purrs."}\n' +
+    '{"_id": "d2", "text": "A dog barks."}\n',
+);
+await writeFile(
+  files.queries,
+  '{"_id": "q1", "text": "Which pet purrs?"}\n' +
+    '{"_id": "q2", "text": "Which pet swims?"}\n',
+);
+await writeFile(files.qrels, 'query-id\tcorpus-id\tscore\nq1\td1\t1\n');
+
+// Read each file once: the hash covers the bytes that the parse reads.
+const [corpus, queries, qrels] = await Promise.all([
+  readFile(files.corpus),
+  readFile(files.queries),
+  readFile(files.qrels),
+]);
+const sha256 = (bytes: Buffer) =>
+  createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+
+const collection = TestCollection.fromBeir({
+  corpus: corpus.toString('utf8'),
+  queries: queries.toString('utf8'),
+  qrels: Qrels.fromBeir(qrels.toString('utf8')),
+});
+
+console.log('sha256', {
+  corpus: sha256(corpus),
+  queries: sha256(queries),
+  qrels: sha256(qrels),
+});
+console.log('corpus', [...collection.corpus.keys()]);
+console.log('queries', [...collection.queries]);
+
+try {
+  TestCollection.fromBeir({
+    corpus: '{"_id": "d1", "text": "A cat purrs."}\n{"_id": "d2"}\n',
+    queries: queries.toString('utf8'),
+    qrels: Qrels.fromBeir(qrels.toString('utf8')),
+  });
+} catch (error) {
+  console.log(String(error));
+}
+```
+
+Output (`node --conditions=@zukhruf/source snapshot.ts`, Node 26.14.0):
+
+```
+sha256 {
+  corpus: 'a3f405e78f38',
+  queries: '8c3000570471',
+  qrels: 'a7fbf136954a'
+}
+corpus [ 'd1', 'd2' ]
+queries [ [ 'q1', 'Which pet purrs?' ] ]
+TypeError: Line 2 of the corpus: text is a string, not undefined
+```
+
+The collection keeps `q1` only: the qrels judge no other query, as with `read`. An error of `fromBeir` names the part, because the factory gets no file name. The host adds the path when it shows the error.
 
 ## Use it with promptfoo
 
@@ -751,7 +830,7 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `TypeError`           | `RankingComparer` gets an actual answer that is not a list of ids, a list of `{ id, score }` with a finite score, or the JSON text of one.                                                                                                                                                                                                                                                                                 |
 | `TypeError`           | `QrelsVarsCase` reads a `vars.expected` that is missing or not an object, or a `vars.weight` that is not a number. `QrelsCase` gets a grade that is not a whole number; the message names the document.                                                                                                                                                                                                                    |
 | `TypeError`           | A JSON value of another type in a test collection, such as a `true` `_id` or a qrels value that is not an object. A grade that is not a whole number in a qrels file.                                                                                                                                                                                                                                                      |
-| `SyntaxError`         | A line of `corpus.jsonl` or `queries.jsonl`, or a `qrels.json`, that is not JSON. A missing file of a test collection is the `fs` error (`ENOENT`), unwrapped.                                                                                                                                                                                                                                                             |
+| `SyntaxError`         | A line of `corpus.jsonl` or `queries.jsonl` (or of the corpus or the queries text of `TestCollection.fromBeir`), or a `qrels.json`, that is not JSON. A missing file of a test collection is the `fs` error (`ENOENT`), unwrapped.                                                                                                                                                                                         |
 
 ## What the package does not do
 
@@ -764,27 +843,27 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 
 ## The same concepts in other systems
 
-| This package                                                                                                    | Other systems                                                                                                                                                                                                                                                      |
-| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Scorer (one answer), metric (many answers)                                                                      | Inspect AI: `@scorer` and `@metric`                                                                                                                                                                                                                                |
-| A subpath for each shape of answer                                                                              | torchmetrics: `classification/`, `retrieval/`, `clustering/`; `@mastra/evals/scorers/prebuilt`                                                                                                                                                                     |
-| `ClassCounts`: add, then compute                                                                                | torchmetrics: `update()` and `compute()` over `tp`, `fp`, `tn`, `fn`                                                                                                                                                                                               |
-| `average`, `zeroDivision`, `beta`                                                                               | scikit-learn: `average=`, `zero_division=`, `beta=`                                                                                                                                                                                                                |
-| `NormalizedDcg`, `RankedMatches` with `Recall` and `Precision`, `AveragePrecision`, `ReciprocalRank`, `HitRate` | trec_eval and pytrec_eval: `ndcg_cut`, `recall`, `P`, `map_cut` and `map`, `recip_rank`, `success`; ranx: `ndcg@k`, `recall@k`, `precision@k`, `map@k`, `mrr@k`, `hit_rate@k`; ir_measures: `nDCG@k`, `R@k`, `P@k`, `AP@k`, `RR@k`, `Success@k`; MTEB: `HitRate@k` |
-| `Unjudged`                                                                                                      | trec_eval 10.0: `unj_k`; ir_measures: `Judged@k`, its complement with other rules (of min(k, length); a negative grade is judged); BEIR: `Hole@k`, against the qrels of every query                                                                                |
-| `BinaryPreference`, `InferredAveragePrecision`                                                                  | trec_eval, pytrec_eval and ir_measures: `bpref`, `infAP`; ranx: `bpref`                                                                                                                                                                                            |
-| `relevanceLevel`                                                                                                | trec_eval: `-l`; pytrec_eval: `relevance_level`, one for each evaluator; ir_measures: `rel` of each measure, `RR(rel=2)`; ranx: the suffix `-l2`, also on nDCG, where it drops the grades below the level                                                          |
-| `judgedOnly`                                                                                                    | trec_eval: `-J`; pytrec_eval: `judged_docs_only_flag`; ir_measures: `judged_only`; Sakai 2007: the condensed list (AP', nDCG')                                                                                                                                     |
-| `Qrels`                                                                                                         | trec_eval: the qrels file (`get_qrels.c`); pytrec_eval: `parse_qrel`, the `qrel` dict; ir_measures: `read_trec_qrels`; ranx: `Qrels`, `Qrels.from_file`; BEIR: `qrels/<split>.tsv`                                                                                 |
-| `Run`, `ScoredDocument`                                                                                         | trec_eval: the run file and its `run_id` (`get_trec_results.c`); pytrec_eval: `parse_run`, the `run` dict; ir_measures: `read_trec_run`, `ScoredDoc`; ranx: `Run`, `Run.name`; BEIR: `save_runfile`                                                                |
-| trec_eval's order                                                                                               | trec_eval: the score, then the docno (`form_res_rels.c`); ranx: `np.argsort`, reversed; ir_measures: the file's order                                                                                                                                              |
-| The query set, `'intersection'` or `'complete'`                                                                 | trec_eval: its default and `-c`; pytrec_eval: the run's queries; ranx: `make_comparable`                                                                                                                                                                           |
-| `RunSamples`                                                                                                    | pytrec_eval: `RelevanceEvaluator.evaluate(run)`; ranx: `evaluate(qrels, run)`                                                                                                                                                                                      |
-| `TestCollection`                                                                                                | BEIR: `GenericDataLoader.load(split)`; ir_datasets: a dataset's `docs`, `queries` and `qrels`                                                                                                                                                                      |
-| `ScorerAssertion`: `weight`, `threshold`; the named score with the whole as its weight                          | promptfoo: the weight and threshold of an assertion; `namedScores` and `namedScoreWeights` of a GradingResult; DeepEval: a metric's `threshold`                                                                                                                    |
-| `BreakdownAssertion`: a named score for each group                                                              | Inspect AI: the `grouped` metric                                                                                                                                                                                                                                   |
-| `AssertionModule`: `file://<module>:<name>`                                                                     | promptfoo: a `javascript` assertion whose `value` is a file reference                                                                                                                                                                                              |
-| Optional peers of a subpath                                                                                     | torchmetrics extras, such as `torchmetrics[text]`                                                                                                                                                                                                                  |
+| This package                                                                                                    | Other systems                                                                                                                                                                                                                                                                                            |
+| --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scorer (one answer), metric (many answers)                                                                      | Inspect AI: `@scorer` and `@metric`                                                                                                                                                                                                                                                                      |
+| A subpath for each shape of answer                                                                              | torchmetrics: `classification/`, `retrieval/`, `clustering/`; `@mastra/evals/scorers/prebuilt`                                                                                                                                                                                                           |
+| `ClassCounts`: add, then compute                                                                                | torchmetrics: `update()` and `compute()` over `tp`, `fp`, `tn`, `fn`                                                                                                                                                                                                                                     |
+| `average`, `zeroDivision`, `beta`                                                                               | scikit-learn: `average=`, `zero_division=`, `beta=`                                                                                                                                                                                                                                                      |
+| `NormalizedDcg`, `RankedMatches` with `Recall` and `Precision`, `AveragePrecision`, `ReciprocalRank`, `HitRate` | trec_eval and pytrec_eval: `ndcg_cut`, `recall`, `P`, `map_cut` and `map`, `recip_rank`, `success`; ranx: `ndcg@k`, `recall@k`, `precision@k`, `map@k`, `mrr@k`, `hit_rate@k`; ir_measures: `nDCG@k`, `R@k`, `P@k`, `AP@k`, `RR@k`, `Success@k`; MTEB: `HitRate@k`                                       |
+| `Unjudged`                                                                                                      | trec_eval 10.0: `unj_k`; ir_measures: `Judged@k`, its complement with other rules (of min(k, length); a negative grade is judged); BEIR: `Hole@k`, against the qrels of every query                                                                                                                      |
+| `BinaryPreference`, `InferredAveragePrecision`                                                                  | trec_eval, pytrec_eval and ir_measures: `bpref`, `infAP`; ranx: `bpref`                                                                                                                                                                                                                                  |
+| `relevanceLevel`                                                                                                | trec_eval: `-l`; pytrec_eval: `relevance_level`, one for each evaluator; ir_measures: `rel` of each measure, `RR(rel=2)`; ranx: the suffix `-l2`, also on nDCG, where it drops the grades below the level                                                                                                |
+| `judgedOnly`                                                                                                    | trec_eval: `-J`; pytrec_eval: `judged_docs_only_flag`; ir_measures: `judged_only`; Sakai 2007: the condensed list (AP', nDCG')                                                                                                                                                                           |
+| `Qrels`                                                                                                         | trec_eval: the qrels file (`get_qrels.c`); pytrec_eval: `parse_qrel`, the `qrel` dict; ir_measures: `read_trec_qrels`; ranx: `Qrels`, `Qrels.from_file`; BEIR: `qrels/<split>.tsv`                                                                                                                       |
+| `Run`, `ScoredDocument`                                                                                         | trec_eval: the run file and its `run_id` (`get_trec_results.c`); pytrec_eval: `parse_run`, the `run` dict; ir_measures: `read_trec_run`, `ScoredDoc`; ranx: `Run`, `Run.name`; BEIR: `save_runfile`                                                                                                      |
+| trec_eval's order                                                                                               | trec_eval: the score, then the docno (`form_res_rels.c`); ranx: `np.argsort`, reversed; ir_measures: the file's order                                                                                                                                                                                    |
+| The query set, `'intersection'` or `'complete'`                                                                 | trec_eval: its default and `-c`; pytrec_eval: the run's queries; ranx: `make_comparable`                                                                                                                                                                                                                 |
+| `RunSamples`                                                                                                    | pytrec_eval: `RelevanceEvaluator.evaluate(run)`; ranx: `evaluate(qrels, run)`                                                                                                                                                                                                                            |
+| `TestCollection`                                                                                                | BEIR: `GenericDataLoader.load(split)`, and `GenericDataLoader(corpus_file=…, query_file=…, qrels_file=…).load_custom()` for files of other names (`data_loader.py:13-34`); ir_datasets: a dataset's `docs`, `queries` and `qrels`, and `create_dataset(docs_tsv, queries_tsv, qrels_trec)` for own files |
+| `ScorerAssertion`: `weight`, `threshold`; the named score with the whole as its weight                          | promptfoo: the weight and threshold of an assertion; `namedScores` and `namedScoreWeights` of a GradingResult; DeepEval: a metric's `threshold`                                                                                                                                                          |
+| `BreakdownAssertion`: a named score for each group                                                              | Inspect AI: the `grouped` metric                                                                                                                                                                                                                                                                         |
+| `AssertionModule`: `file://<module>:<name>`                                                                     | promptfoo: a `javascript` assertion whose `value` is a file reference                                                                                                                                                                                                                                    |
+| Optional peers of a subpath                                                                                     | torchmetrics extras, such as `torchmetrics[text]`                                                                                                                                                                                                                                                        |
 
 ## API
 
@@ -1380,6 +1459,10 @@ export class RunSamples implements Iterable<
     },
   );
 }
+/** qrels/<split>.tsv (BEIR) or qrels.json (ranx), beside corpus.jsonl and queries.jsonl. */
+export type Layout =
+  | { readonly format: 'beir'; readonly split: string }
+  | { readonly format: 'json' };
 /** The corpus, the queries and the qrels of a retrieval eval (BEIR GenericDataLoader). */
 export class TestCollection {
   constructor(parts: {
@@ -1390,24 +1473,21 @@ export class TestCollection {
     readonly queries: ReadonlyMap<string, string>;
     readonly qrels: Qrels;
   });
-  static read(
-    directory: string,
-    options:
-      | { readonly format: 'beir'; readonly split: string }
-      | { readonly format: 'json' },
-  ): Promise<TestCollection>;
+  /** corpus and queries: BEIR JSON Lines text; an error names the part. */
+  static fromBeir(texts: {
+    readonly corpus: string;
+    readonly queries: string;
+    readonly qrels: Qrels;
+  }): TestCollection;
+  /** An error names the file. */
+  static read(directory: string, layout: Layout): Promise<TestCollection>;
   readonly corpus: ReadonlyMap<
     string,
     { readonly title: string | undefined; readonly text: string }
   >;
   readonly queries: ReadonlyMap<string, string>;
   readonly qrels: Qrels;
-  write(
-    directory: string,
-    options:
-      | { readonly format: 'beir'; readonly split: string }
-      | { readonly format: 'json' },
-  ): Promise<void>;
+  write(directory: string, layout: Layout): Promise<void>;
 }
 
 /** hits: relevant in the first k; actual: k; expected: relevant in the qrels. */
@@ -1536,3 +1616,4 @@ The test-collection files replace these copies, each in its own repo after the r
 - [Ranking ADR 0009: a TREC run is a Run, and the core's scorecard Run takes another name](docs/adr/ranking/0009-a-trec-run-is-a-run-and-the-cores-scorecard-run-takes-another-name.md)
 - [Ranking ADR 0010: qrels on disk are ranx's qrels JSON](docs/adr/ranking/0010-qrels-on-disk-are-ranxs-qrels-json.md)
 - [Ranking ADR 0011: the samples of a run take a scorer and name trec_eval's query set](docs/adr/ranking/0011-the-samples-of-a-run-take-a-scorer-and-name-trec-evals-query-set.md)
+- [Ranking ADR 0012: a test collection is also parsed from the texts of its corpus and its queries, and its parsed qrels](docs/adr/ranking/0012-a-test-collection-is-also-parsed-from-the-texts-of-its-corpus-and-its-queries-and-its-parsed-qrels.md)

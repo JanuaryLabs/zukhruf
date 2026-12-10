@@ -5,7 +5,11 @@ import { Qrels } from './qrels.ts';
 
 type Document = { readonly title: string | undefined; readonly text: string };
 
-type Layout =
+/**
+ * The files of a test collection in a folder: `qrels/<split>.tsv` (BEIR) or
+ * `qrels.json` (ranx) beside `corpus.jsonl` and `queries.jsonl`.
+ */
+export type Layout =
   | { readonly format: 'beir'; readonly split: string }
   | { readonly format: 'json' };
 
@@ -50,6 +54,31 @@ export class TestCollection {
   }
 
   /**
+   * Parses the JSON Lines text of a BEIR corpus and of its queries, and keeps
+   * the queries that the qrels judge, in the order of the qrels. The qrels
+   * come parsed, from `Qrels.fromBeir`, `fromJson` or `fromTrec`.
+   */
+  static fromBeir({
+    corpus,
+    queries,
+    qrels,
+  }: {
+    readonly corpus: string;
+    readonly queries: string;
+    readonly qrels: Qrels;
+  }): TestCollection {
+    return parse(
+      { corpus, queries, qrels },
+      {
+        corpus: 'the corpus',
+        queries: 'the queries',
+        lackedQuery: (query) =>
+          `The qrels judge the query "${query}", which the queries lack`,
+      },
+    );
+  }
+
+  /**
    * Reads `corpus.jsonl`, `queries.jsonl`, and `qrels/<split>.tsv` (BEIR) or
    * `qrels.json` (ranx) of a folder, and keeps the queries that the qrels
    * judge.
@@ -59,40 +88,27 @@ export class TestCollection {
     layout: Layout,
   ): Promise<TestCollection> {
     const files = paths(directory, layout);
-    const [corpusText, queriesText, qrelsText] = await Promise.all([
+    const [corpus, queries, qrels] = await Promise.all([
       readFile(files.corpus, 'utf8'),
       readFile(files.queries, 'utf8'),
       readFile(files.qrels, 'utf8'),
     ]);
-    const qrels =
-      layout.format === 'beir'
-        ? Qrels.fromBeir(qrelsText)
-        : Qrels.fromJson(qrelsText);
-
-    const corpus = new Map<string, Document>();
-    for (const row of new JsonLines(files.corpus, corpusText)) {
-      const title = row.field('title');
-      if (title !== undefined && typeof title !== 'string')
-        throw row.typeError('title', 'a string or missing', title);
-      corpus.set(row.newId(corpus), { title, text: row.text() });
-    }
-
-    const all = new Map<string, string>();
-    for (const row of new JsonLines(files.queries, queriesText))
-      all.set(row.newId(all), row.text());
-    // BEIR keeps the queries of the qrels, in their order, and fails on one
-    // that queries.jsonl lacks (data_loader.py:87).
-    const queries = new Map<string, string>();
-    for (const query of qrels.queries) {
-      const text = all.get(query);
-      if (text === undefined)
-        throw new RangeError(
+    return parse(
+      {
+        corpus,
+        queries,
+        qrels:
+          layout.format === 'beir'
+            ? Qrels.fromBeir(qrels)
+            : Qrels.fromJson(qrels),
+      },
+      {
+        corpus: files.corpus,
+        queries: files.queries,
+        lackedQuery: (query) =>
           `${files.qrels} judges the query "${query}", which ${files.queries} lacks`,
-        );
-      queries.set(query, text);
-    }
-
-    return new TestCollection({ corpus, queries, qrels });
+      },
+    );
   }
 
   /** Writes the files that `read` reads with the same layout. */
@@ -127,14 +143,52 @@ function paths(directory: string, layout: Layout) {
   };
 }
 
-// The rows of a JSON Lines file, each a JSON object, as BEIR reads them with
+// What the errors of parse name: the files of read, or the parts of fromBeir.
+type Names = {
+  readonly corpus: string;
+  readonly queries: string;
+  readonly lackedQuery: (query: string) => string;
+};
+
+function parse(
+  texts: {
+    readonly corpus: string;
+    readonly queries: string;
+    readonly qrels: Qrels;
+  },
+  names: Names,
+): TestCollection {
+  const corpus = new Map<string, Document>();
+  for (const row of new JsonLines(names.corpus, texts.corpus)) {
+    const title = row.field('title');
+    if (title !== undefined && typeof title !== 'string')
+      throw row.typeError('title', 'a string or missing', title);
+    corpus.set(row.newId(corpus), { title, text: row.text() });
+  }
+
+  const all = new Map<string, string>();
+  for (const row of new JsonLines(names.queries, texts.queries))
+    all.set(row.newId(all), row.text());
+  // BEIR keeps the queries of the qrels, in their order, and fails on one
+  // that queries.jsonl lacks (data_loader.py:87).
+  const queries = new Map<string, string>();
+  for (const query of texts.qrels.queries) {
+    const text = all.get(query);
+    if (text === undefined) throw new RangeError(names.lackedQuery(query));
+    queries.set(query, text);
+  }
+
+  return new TestCollection({ corpus, queries, qrels: texts.qrels });
+}
+
+// The rows of a JSON Lines text, each a JSON object, as BEIR reads them with
 // json.loads, line by line.
 class JsonLines implements Iterable<Row> {
-  readonly #file: string;
+  readonly #name: string;
   readonly #text: string;
 
-  constructor(file: string, text: string) {
-    this.#file = file;
+  constructor(name: string, text: string) {
+    this.#name = name;
     this.#text = text;
   }
 
@@ -143,7 +197,7 @@ class JsonLines implements Iterable<Row> {
     // A newline ends the last line and starts no line of its own.
     if (lines.at(-1) === '') lines.pop();
     for (const [index, line] of lines.entries()) {
-      const where = `Line ${index + 1} of ${this.#file}`;
+      const where = `Line ${index + 1} of ${this.#name}`;
       let value: unknown;
       try {
         value = JSON.parse(line);

@@ -14,5 +14,6 @@ export { ReciprocalRank } from './reciprocal-rank.ts';
 export { Run } from './run.ts';
 export { RunSamples } from './run-samples.ts';
 export type { ScoredDocument } from './scored-document.ts';
+export type { Layout } from './test-collection.ts';
 export { TestCollection } from './test-collection.ts';
 export { Unjudged } from './unjudged.ts';

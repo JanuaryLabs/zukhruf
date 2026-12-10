@@ -310,6 +310,101 @@ test('TestCollection.read gives the fs error of a missing file, unwrapped', asyn
 void test.each(
   [
     {
+      layout: { format: 'beir', split: 'test' } as const,
+      file: 'qrels/test.tsv',
+      text: 'query-id\tcorpus-id\tscore\r\nq2\t7\t1\r\nq1\td1\t2\r\n',
+      qrels: Qrels.fromBeir,
+    },
+    {
+      layout: { format: 'json' } as const,
+      file: 'qrels.json',
+      text: '{"q2": {"7": 1}, "q1": {"d1": 2}}',
+      qrels: Qrels.fromJson,
+    },
+  ],
+  ({ layout, file, text, qrels }) =>
+    test(`TestCollection.fromBeir gives the collection that read gives from the same texts in a folder with the ${layout.format} layout`, async () => {
+      const corpus =
+        '{"_id": "d1", "title": "One", "text": "first", "metadata": {"a": 1}}\r\n' +
+        '{"_id": 7, "text": "untitled"}\r\n';
+      const queries = lines(
+        { _id: 'q1', text: 'one', metadata: {} },
+        { _id: 'q2', text: 'two' },
+        { _id: 'q3', text: 'not judged' },
+      );
+      await using folder = await new TemporaryFiles().directory('texts-', {
+        files: {
+          'corpus.jsonl': corpus,
+          'queries.jsonl': queries,
+          [file]: text,
+        },
+      });
+
+      const parsed = TestCollection.fromBeir({
+        corpus,
+        queries,
+        qrels: qrels(text),
+      });
+      const read = await TestCollection.read(folder.path, layout);
+
+      assert.deepEqual(parsed.corpus, read.corpus);
+      assert.deepEqual([...parsed.queries], [...read.queries]);
+      assert.equal(parsed.qrels.toJson(), read.qrels.toJson());
+    }),
+);
+
+void test.each(
+  [
+    {
+      name: 'a corpus line that is not JSON',
+      corpus: '{"_id": "d1", "text": "x"}\n{"_id": "d2",\n',
+      queries: lines({ _id: 'q1', text: 'one' }),
+      error: SyntaxError,
+      message: 'Line 2 of the corpus is not JSON: "{\\"_id\\": \\"d2\\","',
+    },
+    {
+      name: 'a title that is null',
+      corpus: lines({ _id: 'd1', title: null, text: 'x' }),
+      queries: lines({ _id: 'q1', text: 'one' }),
+      error: TypeError,
+      message: 'Line 1 of the corpus: title is a string or missing, not null',
+    },
+    {
+      name: 'a query line that is a list',
+      corpus: lines({ _id: 'd1', text: 'x' }),
+      queries: lines(['q1', 'one']),
+      error: TypeError,
+      message: 'Line 1 of the queries is a JSON object, not ["q1","one"]',
+    },
+    {
+      name: 'a query _id listed twice',
+      corpus: lines({ _id: 'd1', text: 'x' }),
+      queries: lines({ _id: 'q1', text: 'one' }, { _id: 'q1', text: 'two' }),
+      error: RangeError,
+      message: 'Line 2 of the queries holds the _id "q1" a second time',
+    },
+    {
+      name: 'a query of the qrels that the queries lack, on which BEIR fails',
+      corpus: lines({ _id: 'd1', text: 'x' }),
+      queries: lines({ _id: 'q2', text: 'two' }),
+      error: RangeError,
+      message: 'The qrels judge the query "q1", which the queries lack',
+    },
+  ],
+  ({ name, corpus, queries, error, message }) =>
+    test(`TestCollection.fromBeir refuses ${name} with an error that names the part`, () => {
+      const qrels = Qrels.fromBeir('h\nq1\td1\t1\n');
+
+      assert.throws(() => TestCollection.fromBeir({ corpus, queries, qrels }), {
+        name: error.name,
+        message,
+      });
+    }),
+);
+
+void test.each(
+  [
+    {
       name: 'an empty corpus',
       corpus: new Map(),
       queries: new Map([['q1', 'one']]),

@@ -1,5 +1,7 @@
 # A BEIR folder is read as BEIR's GenericDataLoader reads it
 
+Amended on 2026-12-10 (#7838): `read` is no longer the one way to load a collection. `TestCollection.fromBeir({ corpus, queries, qrels })` parses the texts of the corpus and the queries with rules 1, 2, 4, 5 and 6, and takes the qrels parsed. `read` builds its paths, reads the files and then parses them as `fromBeir` does, and its errors still name the files ([ranking ADR 0012](./0012-a-test-collection-is-also-parsed-from-the-texts-of-its-corpus-and-its-queries-and-its-parsed-qrels.md)).
+
 Status: Accepted 2026-12-10 by Ezz ("Build it", backlog #7501).
 
 Decision-makers: the zukhruf session 0271221c, from the sources of the leaders below. No split is left for Ezz.

@@ -257,7 +257,7 @@ The order of the documents of one query: the score as a double from the highest,
 The queries that a score of a run counts. trec_eval's default, `'intersection'`, is the queries of the qrels that the run holds; its `-c`, `'complete'`, is every query of the qrels, and a query that the run lacks scores 0. A query of the run that the qrels lack counts in neither. `RunSamples` takes it, with no default (ranking ADR 0011).
 
 **Test collection**:
-The corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC). `TestCollection` reads and writes a BEIR folder: `corpus.jsonl`, `queries.jsonl`, and `qrels/<split>.tsv` or `qrels.json` (ranking ADR 0008).
+The corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC). `TestCollection` reads and writes a BEIR folder: `corpus.jsonl`, `queries.jsonl`, and `qrels/<split>.tsv` or `qrels.json` (ranking ADR 0008). Since 2026-12-10 (#7838), `TestCollection.fromBeir` also parses the texts of a corpus and its queries that the host read from paths of its own, with qrels that are parsed already (ranking ADR 0012).
 _Avoid_: dataset (it names any data), benchmark (a test collection with its measures)
 
 **Ranking**:

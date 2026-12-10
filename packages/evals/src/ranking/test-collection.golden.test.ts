@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
-import { TestCollection } from './index.ts';
+import { Qrels, TestCollection } from './index.ts';
 
 // ../fixtures/test-collections/expected.json holds what BEIR 2.2.0's
 // GenericDataLoader read from the BEIR folders of the fixture folder, and,
@@ -70,6 +70,27 @@ test("TestCollection.read gives the corpus, the queries and the qrels that BEIR'
     loaded.corpus.map(([id]) => typeof id),
     ['string', 'string', 'number', 'string'],
     "BEIR's generic loader keeps the number _id 7 as a number; TestCollection casts it",
+  );
+});
+
+test("TestCollection.fromBeir gives the corpus, the queries and the qrels that BEIR's GenericDataLoader loads from the texts of a BEIR folder", async () => {
+  const [corpus, queries, qrels] = await Promise.all([
+    readFile(join(folder, 'inputs/beir/corpus.jsonl'), 'utf8'),
+    readFile(join(folder, 'inputs/beir/queries.jsonl'), 'utf8'),
+    readFile(join(folder, 'inputs/beir/qrels/test.tsv'), 'utf8'),
+  ]);
+
+  const collection = TestCollection.fromBeir({
+    corpus,
+    queries,
+    qrels: Qrels.fromBeir(qrels),
+  });
+
+  const loaded = expected['inputs/beir'];
+  assert.deepEqual(asRead(collection), asBeirGives(loaded));
+  assert.deepEqual(
+    [...collection.queries.keys()],
+    loaded.queries.map(([id]) => id),
   );
 });
 
