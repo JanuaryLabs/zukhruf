@@ -72,7 +72,7 @@ export class SqlServerLockTimeoutError extends SqlServerError {}
 /** The login has no permission: 229, 230, 262. */
 export class SqlServerPermissionDeniedError extends SqlServerError {}
 
-/** The server or the network ended the session (mssql's ESOCKET or ECONNCLOSED). The package does not borrow again. */
+/** The server or the network ended the session: SQL Server's 596, or mssql's ECONNRESET, EINVALIDSTATE, ECONNCLOSED or ESOCKET. The package does not borrow again. */
 export class SqlServerConnectionClosedError extends Error {
   override readonly cause: unknown;
 
@@ -155,14 +155,23 @@ const TRANSIENT = new Set([
 ]);
 
 /**
- * The codes of a call on a session that the server or the network ended.
- * After a KILL, tedious's connection is in its Final state, and it refuses
- * the next request of the transaction that holds it with EINVALIDSTATE
- * (tedious/lib/connection.js:2290-2295). That code also marks a second
- * request on a busy connection, which mssql never sends: a pool lends a
- * connection to one request, and a transaction refuses a second one
- * (EREQINPROG, mssql/lib/base/transaction.js:72-73). A socket that ends under
- * a running request fails it with ECONNRESET (tedious/lib/connection.js:1482-1484).
+ * The codes of a call on a session that the server or the network ended. mssql
+ * gives its error the code of tedious's error (mssql/lib/error/mssql-error.js:13).
+ *
+ * - ECONNRESET: the socket ended under a running request. tedious makes the
+ *   error (tedious/lib/connection.js:1482-1485) and fails the request with it
+ *   (:2868-2874).
+ * - EINVALIDSTATE: a request on a connection that tedious moved to its Final
+ *   state, as the next request of a transaction after a KILL
+ *   (tedious/lib/connection.js:2290-2295). The code also marks a second
+ *   request on a busy connection, which mssql never sends: a pool lends a
+ *   connection to one request, and a transaction refuses a second one
+ *   (EREQINPROG, mssql/lib/base/transaction.js:72-73).
+ * - ECONNCLOSED: mssql's code of a call on a pool that is closed
+ *   (mssql/lib/base/request.js:350, mssql/lib/base/transaction.js:183).
+ * - ESOCKET: mssql's documented code of a socket error (mssql README, Errors);
+ *   tedious makes it (tedious/lib/connection.js:1466-1473) and emits it as
+ *   the connection's 'error'. No test reaches it.
  */
 const CLOSED = new Set([
   'ESOCKET',
@@ -236,17 +245,7 @@ export function requestFailure(error: unknown): unknown {
     const Kind = KINDS.get(error.number) ?? SqlServerError;
     return new Kind(error, error);
   }
-  if (error instanceof mssql.MSSQLError && closedSession(error))
+  if (error instanceof mssql.MSSQLError && CLOSED.has(error.code))
     return new SqlServerConnectionClosedError(error);
   return error;
-}
-
-/**
- * A session that ended between two requests fails the next one with its own
- * code. One that ended under a running request fails it with tedious's
- * ESOCKET, which mssql wraps as a RequestError with the code EREQUEST and keeps
- * as the originalError (mssql/lib/tedious/request.js:268).
- */
-function closedSession(error: mssql.MSSQLError): boolean {
-  return CLOSED.has(error.code) || CLOSED.has(Object(error.originalError).code);
 }
