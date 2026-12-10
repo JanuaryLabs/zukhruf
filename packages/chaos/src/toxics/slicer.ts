@@ -52,7 +52,12 @@ export class Slicer implements Toxic {
     }
   }
 
-  /** The end of each piece of `[start, end)`: Toxiproxy's `chunk`. */
+  /**
+   * The end of each piece of `[start, end)`: Toxiproxy's `chunk`. When
+   * `sizeVariation` is `averageSize`, a piece of `2 * averageSize + 1` bytes
+   * can draw its cut at `start`; Toxiproxy then keeps the piece whole, one
+   * byte over the bound, so the cut moves to `start + 1` here.
+   */
   #cuts(start: number, end: number): number[] {
     if (end - start - this.#averageSize <= this.#sizeVariation) return [end];
     let middle = start + Math.floor((end - start) / 2);
@@ -60,7 +65,8 @@ export class Slicer implements Toxic {
       middle +=
         Math.floor(Math.random() * this.#sizeVariation * 2) -
         this.#sizeVariation;
-    if (middle <= start || middle >= end) return [end];
+    middle = Math.max(middle, start + 1);
+    if (middle >= end) return [end];
     return [...this.#cuts(start, middle), ...this.#cuts(middle, end)];
   }
 }

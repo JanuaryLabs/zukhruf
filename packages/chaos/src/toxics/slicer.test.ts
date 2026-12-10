@@ -4,7 +4,7 @@ import { createClock } from '@sinonjs/fake-timers';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { Slicer } from '../index.ts';
+import { type Link, Slicer, type Toxic } from '../index.ts';
 import { Received, eventually, proxied, settle } from '../testing/proxied.ts';
 
 test('splits a chunk into pieces of about averageSize bytes by halving it, and waits delay ms after each piece', async () => {
@@ -70,8 +70,7 @@ void test.each(
 );
 
 test('a sizeVariation up to averageSize is valid, and each piece is at most averageSize + sizeVariation bytes, with the bytes in order', async () => {
-  const clock = createClock();
-  await using hop = await proxied(clock);
+  await using hop = await proxied();
   const { client, server } = await hop.connect();
   const atServer = new Received(server);
   using _slicer = hop.proxy.add(
@@ -79,21 +78,27 @@ test('a sizeVariation up to averageSize is valid, and each piece is at most aver
       stream: 'upstream',
       averageSize: 4,
       sizeVariation: 4,
-      delay: 100,
+      delay: 0,
     }),
   );
-  const sent =
-    'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-';
+  const pieces: number[] = [];
+  using _pieces = hop.proxy.add(
+    new (class Pieces implements Toxic {
+      readonly stream = 'upstream';
+      async pipe(chunks: AsyncIterable<Buffer>, { write }: Link) {
+        for await (const chunk of chunks) {
+          pieces.push(chunk.length);
+          await write(chunk);
+        }
+      }
+    })(),
+  );
+  const sent = Array.from({ length: 4096 }, (_, index) =>
+    String.fromCharCode(33 + (index % 94)),
+  ).join('');
 
   client.write(sent);
-  const pieces: number[] = [];
-  let length = 0;
-  while (length < sent.length) {
-    await eventually(() => atServer.text.length > length, 'a piece');
-    pieces.push(atServer.text.length - length);
-    length = atServer.text.length;
-    await clock.tickAsync(100);
-  }
+  await eventually(() => atServer.text.length >= sent.length, 'every piece');
 
   assert.equal(atServer.text, sent);
   assert.ok(pieces.length > 1, `pieces: ${pieces.join(',')}`);
