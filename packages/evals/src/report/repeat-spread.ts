@@ -58,10 +58,10 @@ export class RepeatSpread<Answer, C extends Weighted> implements Section {
       throw new RangeError(
         `A RepeatSpread section shows a positive whole number of rows, not ${widest}`,
       );
-    // Run#total throws for a score that no sample of the run gives, as in
-    // Summary and Slices, so a misspelt score is an error, not an empty row.
-    const run = log.run();
-    for (const { name } of scores) run.total(name);
+    // Experiment#total throws for a score that no sample of the run gives, as
+    // in Summary and Slices, so a misspelt score is an error, not an empty row.
+    const experiment = log.experiment();
+    for (const { name } of scores) experiment.total(name);
     // Map.groupBy keeps the tests in the order of their first samples.
     const byTest = [...Map.groupBy(log.samples, ({ test }) => test)].map(
       ([test, samples]) => ({

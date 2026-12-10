@@ -39,10 +39,10 @@ test('each point of a pair is the total of its run at its cut-off with the boots
   const expected = seeded(7);
   const points = [baseline, change].map((run) =>
     ['recall_at_1', 'recall_at_5'].map((name) => {
-      const interval = expected.interval(run.run(), name);
+      const interval = expected.interval(run.experiment(), name);
       assert.ok(interval !== undefined);
       return {
-        value: run.run().total(name).ratio.quotient,
+        value: run.experiment().total(name).ratio.quotient,
         ends: { low: interval.low, high: interval.high },
       };
     }),
@@ -202,18 +202,18 @@ void test.each(
     },
   ],
   ({ name, input, score }) =>
-    test(`a score that ${name} lacks is an Error, as Run#total throws`, () => {
+    test(`a score that ${name} lacks is an Error, as Experiment#total throws`, () => {
       assert.throws(
         () => new Cutoffs(input, { score, cutoffs: [1], bootstrap: seeded(1) }),
         {
           name: 'Error',
-          message: `No scorecard of the run gave a ratio named "${score}_at_1"`,
+          message: `No scorecard of the experiment gave a ratio named "${score}_at_1"`,
         },
       );
     }),
 );
 
-test('a cut-off that no run gives is an Error, as Run#total throws', () => {
+test('a cut-off that no run gives is an Error, as Experiment#total throws', () => {
   assert.throws(
     () =>
       new Cutoffs(baseline, {
@@ -223,7 +223,8 @@ test('a cut-off that no run gives is an Error, as Run#total throws', () => {
       }),
     {
       name: 'Error',
-      message: 'No scorecard of the run gave a ratio named "recall_at_10"',
+      message:
+        'No scorecard of the experiment gave a ratio named "recall_at_10"',
     },
   );
 });

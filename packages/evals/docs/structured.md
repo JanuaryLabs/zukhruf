@@ -305,7 +305,7 @@ new ScorerAssertion(truth, {
 });
 ```
 
-The assertion grades a row as a promptfoo GradingResult: the value of the ratio is the score of the row and its named score, with the whole of the ratio as the weight. promptfoo adds the value × the weight over the rows, so the column header shows the same ratio of sums as `Totals` of cases of weight 1, the micro average. A `SampleAveraged` scorer has the whole 1, so its column shows the mean of the rows. The row passes when the value reaches the threshold. The weight of the case stays out of the stored weight, and `Run` applies it once ([core ADR 0009](adr/0009-the-promptfoo-adapter-gives-the-samples-of-a-run-with-the-latest-result-of-each-answer.md), ADR 0018).
+The assertion grades a row as a promptfoo GradingResult: the value of the ratio is the score of the row and its named score, with the whole of the ratio as the weight. promptfoo adds the value × the weight over the rows, so the column header shows the same ratio of sums as `Totals` of cases of weight 1, the micro average. A `SampleAveraged` scorer has the whole 1, so its column shows the mean of the rows. The row passes when the value reaches the threshold. The weight of the case stays out of the stored weight, and `Experiment` applies it once ([core ADR 0009](adr/0009-the-promptfoo-adapter-gives-the-samples-of-a-run-with-the-latest-result-of-each-answer.md), ADR 0018).
 
 `BreakdownAssertion` adapts a `Grouped` scorer, such as `PerField`. It gives one named score for each group, such as `$.offers[*].kind recall`, with the whole of the group as the weight. It has no weight and no threshold, and it passes: a breakdown changes neither the score nor the pass of the test (ADR 0018).
 
@@ -567,16 +567,16 @@ Each test gets the assertions of its subset in its own `assert` list. promptfoo 
 
 ## Means and intervals
 
-`Totals` gives the ratio of sums of each name over many scorecards, without weights (each weight 1) or with them. `Bootstrap` gives its percentile interval over a `Run` with `@zukhruf/statistics`: each resample draws as many tests as the run has, with replacement, from the random generator that you give it, and recomputes the ratio of sums (core ADR 0010). SOB has one answer for each record, so each record is a test with one epoch. You also give the number of resamples and the method of the interval: a `PercentileInterval`, or a `ConfidenceIntervalMethod` of your own, such as SOB's in the golden test (ADR 0010 of this folder).
+`Totals` gives the ratio of sums of each name over many scorecards, without weights (each weight 1) or with them. `Bootstrap` gives its percentile interval over an `Experiment` with `@zukhruf/statistics`: each resample draws as many tests as the experiment has, with replacement, from the random generator that you give it, and recomputes the ratio of sums (core ADR 0010). SOB has one answer for each record, so each record is a test with one epoch. You also give the number of resamples and the method of the interval: a `PercentileInterval`, or a `ConfidenceIntervalMethod` of your own, such as SOB's in the golden test (ADR 0010 of this folder).
 
 ```ts
 import { Random } from 'python-random';
 
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
-const run = new Run();
+const experiment = new Experiment();
 for (const [index, scorecard] of scorecards.entries())
-  run.add(String(index), scorecard, weights[index]);
+  experiment.add(String(index), scorecard, weights[index]);
 const random = new Random(42);
 const bootstrap = new Bootstrap({
   nResamples: 1000,
@@ -587,7 +587,7 @@ const bootstrap = new Bootstrap({
     method: new Linear(),
   }),
 });
-bootstrap.interval(run, 'truth'); // { low, high, resamples, nResamples }, or undefined when no resample has a value
+bootstrap.interval(experiment, 'truth'); // { low, high, resamples, nResamples }, or undefined when no resample has a value
 ```
 
 ## Documentation

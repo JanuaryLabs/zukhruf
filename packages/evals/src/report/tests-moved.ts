@@ -7,7 +7,7 @@ import {
   Table,
   type Weighted,
 } from '../index.ts';
-import { pairTests } from '../scoring/run.ts';
+import { pairTests } from '../scoring/experiment.ts';
 import type { TestEpochs } from '../scoring/test-epochs.ts';
 import { fixed, plain, signed } from './data-tables.ts';
 import type { Score } from './summary.ts';
@@ -59,9 +59,9 @@ export class TestsMoved<Answer, C extends Weighted> implements Section {
       throw new RangeError(
         `A TestsMoved section shows a positive whole number of rows, not ${widest}`,
       );
-    const baseline = pair.baseline.run();
-    const change = pair.change.run();
-    // Run#total throws for a score that no sample of a run gives, as in
+    const baseline = pair.baseline.experiment();
+    const change = pair.change.experiment();
+    // Experiment#total throws for a score that no sample of a run gives, as in
     // Summary and Verdicts, so a misspelt score is an error, not an empty
     // scatter.
     for (const { name } of scores) {

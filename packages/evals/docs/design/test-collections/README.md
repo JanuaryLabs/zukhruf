@@ -40,7 +40,7 @@ The REVIVED note of #7501 says how the shape is made: from the leaders (BEIR `da
 
 ## Order of work
 
-0. **Rename the core's scorecard `Run`** ([design ADR 0007](adr/0007-a-trec-run-is-a-run-and-the-cores-scorecard-run-takes-another-name.md)). Ezz ruled the rename on 2026-12-07, but he named no new name. The step waits for his name. It renames `IdentifiedRun.run`, `RunLog#run()`, `runTests` and `runUnits` with the class, with no alias.
+0. **Rename the core's scorecard `Run`** ([design ADR 0007](adr/0007-a-trec-run-is-a-run-and-the-cores-scorecard-run-takes-another-name.md)). Ezz ruled the rename on 2026-12-07 and named the class `Experiment` on 2026-12-10, Braintrust's and LangSmith's word for one scored pass over a dataset. Done: `IdentifiedRun.run` is `IdentifiedExperiment.experiment`, `RunLog#run()` is `RunLog#experiment()`, and `runTests` and `runUnits` are `experimentTests` and `experimentUnits`, with no alias.
 1. Move trec_eval's tie order out of `RankingComparer.#ids` (`src/ranking/ranking-comparer.ts:25-31`) into one private function of `./ranking`. `RankingComparer`, `run.ranked(query)` and `run.toTrec()` call it. It is the one rule that the run writer and the comparer share.
 2. `Qrels`: TREC, BEIR TSV and ranx JSON, read and write.
 3. `Run`: TREC read and write.
@@ -257,7 +257,7 @@ The npm `retrieval-eval` is not the local prototype repo `~/Desktop/experiments/
 
 - **Test collection**: the corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC).
 - **Qrels**: query relevance judgments: for each query, the whole-number grade of each judged document (trec_eval `get_qrels.c`). On disk, ranx's qrels JSON or TREC qrels lines.
-- **Run**: one system's ranked documents, with their scores, for each query, and the run's name (trec_eval `run_id`, ranx `Run.name`). The core's class of scorecards takes another name ([design ADR 0007](adr/0007-a-trec-run-is-a-run-and-the-cores-scorecard-run-takes-another-name.md)).
+- **Run**: one system's ranked documents, with their scores, for each query, and the run's name (trec_eval `run_id`, ranx `Run.name`). The core's class of scorecards is `Experiment` ([design ADR 0007](adr/0007-a-trec-run-is-a-run-and-the-cores-scorecard-run-takes-another-name.md)).
 - **Query set**: the queries that a score of a run counts. trec_eval's default is the intersection of the qrels and the run; its `-c` is every query of the qrels.
 - **trec_eval's order**: the order of the documents of a query: the score from the highest, then the greater id.
 - **TREC file / BEIR folder**: the on-disk forms above.

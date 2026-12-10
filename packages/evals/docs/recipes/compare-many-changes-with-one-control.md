@@ -17,20 +17,21 @@ The program compares two changes with one baseline on the same tests, and prints
 
 ```ts title="compare-two-changes.ts"
 import {
+  Experiment,
   ManyToOneVerdicts,
   PairedComparison,
   Ratio,
-  Run,
 } from '@zukhruf/evals';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
 // The nDCG@10 of bm25 on 12 tests. Its MRR@10 is 0.1 above it.
 const bm25 = [0.4, 0.6, 0.3, 0.5, 0.7, 0.2, 0.45, 0.55, 0.35, 0.65, 0.25, 0.5];
 
-// Each run holds a score per test as Ratio(value, 1), so its ratio of sums is
-// the mean over the tests. A change moves each score of bm25 on each test.
-const run = (ndcgMove: number, mrrMove: number) => {
-  const result = new Run();
+// Each experiment holds a score per test as Ratio(value, 1), so its ratio of
+// sums is the mean over the tests. A change moves each score of bm25 on each
+// test.
+const experiment = (ndcgMove: number, mrrMove: number) => {
+  const result = new Experiment();
   for (const [index, ndcg] of bm25.entries())
     result.add(
       `q${index}`,
@@ -64,10 +65,10 @@ const verdicts = new ManyToOneVerdicts({
     }),
   }),
 }).verdicts({
-  baseline: { id: 'bm25', run: run(0, 0) },
+  baseline: { id: 'bm25', experiment: experiment(0, 0) },
   changes: [
-    { id: 'unicode61', run: run(0.1, 0.1) },
-    { id: 'porter', run: run(-0.1, 0.1) },
+    { id: 'unicode61', experiment: experiment(0.1, 0.1) },
+    { id: 'porter', experiment: experiment(-0.1, 0.1) },
   ],
 });
 
@@ -100,12 +101,12 @@ porter against bm25 (family 2, gate closed): worse
 
 ## Things to know
 
-- **A two-run comparison is many-to-one with one change.** The graph has no other primary score, so its primary score is tested at 0.05, as before. Its secondary scores get weight only when the primary score passes as better, then with Holm at 0.05, and their adjusted p is never below the primary score's.
+- **A two-experiment comparison is many-to-one with one change.** The graph has no other primary score, so its primary score is tested at 0.05, as before. Its secondary scores get weight only when the primary score passes as better, then with Holm at 0.05, and their adjusted p is never below the primary score's.
 - **A row is read with its family.** A change's adjusted p can fall when another change passes on all its scores; `Verdicts` names the family in its claim ("corrected for 3 changes") so that the reader knows.
 - **Every score is drawn and has an adjusted p.** Behind an inconclusive primary score, a secondary score's adjusted p is above its primary score's, as the textbook sweep gives it (`GraphicalBonferroni` of `@zukhruf/statistics`); behind a worse one it is 1. "Untested" stays the word for a score that no resample could test.
 - **An untested score leaves the family.** A change whose primary score is untested has `family` of the others only, its gate is closed, and its secondary scores have an adjusted p of 1.
 - **A worse primary score's weight goes to the other changes.** With no secondary score, the primary scores are corrected as Holm corrects them: same decisions, values within a few machine epsilons ([ADR 0013](../adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md), points 3 and 12).
 - **A score passes when the graph rejects it.** The decision is graphicalMCP's: the adjusted p, rounded to 10 decimals, at most 0.05. The weight that a change's 1/3 edges carry back is a hair below its exact value, so a p of 0.05, which `PairedComparison` can return, can read an adjusted p of 0.05000000000048254 and still be better ([ADR 0013](../adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md), point 12).
 - **`verdict.p` and `verdict.result` stay the raw ones.** Read `adjusted` and the outer `result`.
-- **All pairs is another class.** `AllPairsVerdicts` compares every pair of two or more runs on one score, as one Holm family, with no baseline and no gate.
-- **The baseline and the changes keep the glossary's words** (CONTEXT.md, "Baseline run and change run"), not control and treatment. Dunnett's control is the baseline.
+- **All pairs is another class.** `AllPairsVerdicts` compares every pair of two or more experiments on one score, as one Holm family, with no baseline and no gate.
+- **The baseline and the changes keep the glossary's words** (CONTEXT.md, "Baseline experiment and change experiment"), not control and treatment. Dunnett's control is the baseline.

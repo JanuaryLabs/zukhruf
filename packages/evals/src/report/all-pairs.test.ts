@@ -66,7 +66,7 @@ const sectionOf = (
   let drawn = 0;
   const identified = (log: RunLog<string, Weighted>) => ({
     id: log.info.id,
-    run: log.run(),
+    experiment: log.experiment(),
   });
   const [first, second, ...rest] = logs;
   const verdicts = new AllPairsVerdicts({
@@ -319,7 +319,7 @@ test('each pair shows the p and the Holm-adjusted p of its verdict', () => {
   };
   const identified = (log: RunLog<string, Weighted>) => ({
     id: log.info.id,
-    run: log.run(),
+    experiment: log.experiment(),
   });
   const verdicts = new AllPairsVerdicts({
     score: { name: 'ndcg', higherIsBetter: true },
@@ -357,8 +357,8 @@ test('a difference from fewer resamples than the bootstrap drew says how many it
       interval: percentile,
     }),
   }).verdicts([
-    { id: 'bm25', run: logs[0].run() },
-    { id: 'porter', run: logs[1].run() },
+    { id: 'bm25', experiment: logs[0].experiment() },
+    { id: 'porter', experiment: logs[1].experiment() },
   ]);
 
   const [, pairs] = tablesOf(new AllPairs(logs, { verdicts }));
@@ -416,7 +416,7 @@ void test.each(
       );
       const [first, second, ...rest] = ids.map((id) => ({
         id,
-        run: logOf(id, runs.low).run(),
+        experiment: logOf(id, runs.low).experiment(),
       }));
       assert.ok(
         firstLog !== undefined &&

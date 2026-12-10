@@ -19,12 +19,12 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - Changed: nothing; `cost.ts` also counts the calls that a partial sum covers.
 - A fix to one copy is made in both. A third place moves it into `src/report/data-tables.ts` (#7663).
 
-**The check that each run of a comparison has its own id (source code).**
+**The check that each experiment of a comparison has its own id (source code).**
 
 - Places: `src/scoring/many-to-one-verdicts.ts` and `src/scoring/all-pairs-verdicts.ts` (#7746).
-- Same: a set of the ids seen, and a `RangeError` "Two runs have the id …: each run of a comparison has its own id" at the first id seen twice.
-- Changed: `ManyToOneVerdicts` checks the baseline and the changes, `AllPairsVerdicts` the runs.
-- A fix to one copy is made in both. A third place moves it beside `IdentifiedRun`.
+- Same: a set of the ids seen, and a `RangeError` "Two experiments have the id …: each experiment of a comparison has its own id" at the first id seen twice.
+- Changed: `ManyToOneVerdicts` checks the baseline and the changes, `AllPairsVerdicts` the experiments.
+- A fix to one copy is made in both. A third place moves it beside `IdentifiedExperiment`.
 
 ## Copies in test files
 

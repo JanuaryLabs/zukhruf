@@ -54,13 +54,13 @@ export class Slices<Answer, C extends Weighted> implements Section {
       throw new RangeError('A Slices section needs a score to show');
     if (slices.length === 0)
       throw new RangeError('A Slices section needs a slice to show');
-    // Run#total throws for a score that no sample of the run gives, as in
-    // Summary, so a misspelt score is an error, not a column of dashes.
-    // The claim reads the value over the run only when two keys have one, and
-    // then the whole of the run is not 0.
-    const run = log.run();
-    const whole = run.total(first.name).value;
-    for (const { name } of rest) run.total(name);
+    // Experiment#total throws for a score that no sample of the run gives, as
+    // in Summary, so a misspelt score is an error, not a column of dashes. The
+    // claim reads the value over the run only when two keys have one, and then
+    // the whole of the run is not 0.
+    const experiment = log.experiment();
+    const whole = experiment.total(first.name).value;
+    for (const { name } of rest) experiment.total(name);
     const tables = slices.map((slice) => {
       const keys = Map.groupBy(log.samples, (sample) => slice.key(sample));
       const rows = [...keys]

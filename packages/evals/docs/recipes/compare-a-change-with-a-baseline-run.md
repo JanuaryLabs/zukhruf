@@ -2,12 +2,12 @@
 
 **Use case.** You run one harness two times on the same tests: once as the baseline run, and once with a change, such as another model or another prompt. The change run gives a higher recall. The question is: is the change better, or is the difference luck? Two means side by side do not answer it, because a small difference can be noise on a few tests ([ADR 0004](../adr/0004-two-runs-are-compared-by-a-paired-bootstrap-over-their-tests.md)). Without the package, you write a `Run` class and a bootstrap of the gains by hand. In offers-evals, an agent proposed a new `Run` class before it found that `@zukhruf/evals` already owns most of what it proposed (2026-11-12). Another agent sketched a bootstrap of the gains by hand to explain what `PairedBootstrap`, now `PairedComparison`, does (2026-11-14).
 
-**What you need.** The scorecards of the two runs, each with its test id and its weight. `Run` and `PairedComparison` of `@zukhruf/evals`, a generator of `@zukhruf/random`, and an interval method of `@zukhruf/statistics`.
+**What you need.** The scorecards of the two runs, each with its test id and its weight. `Experiment` and `PairedComparison` of `@zukhruf/evals`, a generator of `@zukhruf/random`, and an interval method of `@zukhruf/statistics`.
 
 ## The steps
 
-1. Make one `Run` for the baseline and one `Run` for the change.
-2. Add the scorecard of each test to its run with `run.add(testId, scorecard, weight)`. Give the same test ids to the two runs.
+1. Make one `Experiment` for the baseline and one `Experiment` for the change.
+2. Add the scorecard of each test to its experiment with `experiment.add(testId, scorecard, weight)`. Give the same test ids to the two experiments.
 3. Make a `PairedComparison` with the number of resamples, a seeded generator and a `PercentileInterval`.
 4. Call `verdict(baseline, change, name, { higherIsBetter })` once for each name.
 
@@ -16,7 +16,7 @@
 The program builds the scorecards in memory: 12 pages, each with its expected offers, and for each run the offers that the answer stated and the hits among them. A scorecard holds two ratios, `recall` and `precision`. The program then gives the verdict for each name.
 
 ```ts title="compare-runs.ts"
-import { PairedComparison, Ratio, Run } from '@zukhruf/evals';
+import { Experiment, PairedComparison, Ratio } from '@zukhruf/evals';
 import { defaultRng } from '@zukhruf/random';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
@@ -38,7 +38,7 @@ const tests = [
   ['page-12', 4, [2, 2], [4, 3]],
 ] as const;
 
-// A scorecard of one answer: only its ratios matter to a run.
+// A scorecard of one answer: only its ratios matter to an experiment.
 const scorecard = (
   expected: number,
   [actual, hits]: readonly [number, number],
@@ -49,8 +49,8 @@ const scorecard = (
   ]),
 });
 
-const baseline = new Run();
-const change = new Run();
+const baseline = new Experiment();
+const change = new Experiment();
 for (const [id, expected, inBaseline, inChange] of tests) {
   baseline.add(id, scorecard(expected, inBaseline), 1);
   change.add(id, scorecard(expected, inChange), 1);
@@ -106,13 +106,13 @@ Both procedures pair the tests. A test that is hard for the baseline run is ofte
 
 - **The interval.** Each bootstrap resample draws 12 tests with replacement, and both runs read the same draw. The interval method gives the 2.5% and the 97.5% quantiles of the resampled differences.
 - **The p.** Each resample of the paired permutation test swaps the baseline and the change of each test, or keeps them. p is two times the smaller share of resamples whose difference is as extreme as the observed one on its side, as scipy's `permutation_test` gives it ([ADR 0014](../adr/0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)).
-- **The verdict.** It is inconclusive when p is above 0.05, else better or worse by the sign of the observed difference, in the direction that `higherIsBetter` gives ([README](../../README.md#compare-two-runs), `src/scoring/paired-comparison.ts`).
+- **The verdict.** It is inconclusive when p is above 0.05, else better or worse by the sign of the observed difference, in the direction that `higherIsBetter` gives ([README](../../README.md#compare-two-experiments), `src/scoring/paired-comparison.ts`).
 
 ## Things to know
 
-- **The two runs must have the same test ids.** A test id in one run only is a `RangeError` that names each such id. A test whose weight is not the same in the two runs is also a `RangeError` (`src/scoring/paired-comparison.test.ts`).
-- **A second `add` of a test id is one more epoch of that test.** The run takes the mean of the epochs of a test, name by name, and the test stays the unit of the resample (ADR 0004, decision 2). An epoch with another weight is a `RangeError`.
-- **A run reads only the ratios of a scorecard.** So a host that scores without a scorer of this package adds `{ ratios }` alone, as this program does (`src/scoring/paired-comparison.test.ts`). With a `ScorerSet`, add the scorecard that `scorer.score(actual, case)` gives.
+- **The two experiments must have the same test ids.** A test id in one experiment only is a `RangeError` that names each such id. A test whose weight is not the same in the two experiments is also a `RangeError` (`src/scoring/paired-comparison.test.ts`).
+- **A second `add` of a test id is one more epoch of that test.** The experiment takes the mean of the epochs of a test, name by name, and the test stays the unit of the resample (ADR 0004, decision 2). An epoch with another weight is a `RangeError`.
+- **An experiment reads only the ratios of a scorecard.** So a host that scores without a scorer of this package adds `{ ratios }` alone, as this program does (`src/scoring/paired-comparison.test.ts`). With a `ScorerSet`, add the scorecard that `scorer.score(actual, case)` gives.
 - **The p-value has no correction.** This program tests two names, so a caller that reads the p-values corrects them, such as with Holm. A caller that tests one name does not apply a correction (ADR 0004, decision 7).
 - **The generator is an input.** The order of the calls is the order of the draws: the bootstrap draws first, then the permutation test, and the precision verdict reads the generator after the recall verdict. A new seed gives other ends of the interval. With `defaultRng` of `@zukhruf/random`, the draws are the draws of NumPy's `default_rng` (`src/scoring/paired-comparison.golden.test.ts`).
 - **A permutation test that draws never gives p = 0.** With more tests, 2^n patterns are more than the resamples, and the test draws them. It counts the observed difference as one resample, so p is at least 2 / (resamples + 1).

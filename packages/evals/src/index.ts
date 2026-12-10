@@ -15,7 +15,7 @@ export type {
 export { Totals } from './scoring/totals.ts';
 export { Bootstrap } from './scoring/bootstrap.ts';
 export { nauc } from './scoring/nauc.ts';
-export { Run } from './scoring/run.ts';
+export { Experiment } from './scoring/experiment.ts';
 export {
   type Call,
   type ModelCall,
@@ -36,7 +36,7 @@ export {
   type AdjustedVerdict,
   type ChangeVerdicts,
   type ClosedGate,
-  type IdentifiedRun,
+  type IdentifiedExperiment,
   ManyToOneVerdicts,
   type OpenGate,
   type Score,

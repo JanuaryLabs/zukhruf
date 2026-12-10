@@ -2,16 +2,16 @@
 
 Status: Proposed 2026-12-10 (backlog #7501).
 
-Decision-makers: Ezz, on the rename ("rename @zukhruf/evals' Run (scorecards); 'run' means the TREC run (a system's ranked results), the standard term", #7501, 2026-12-07); the zukhruf session 0271221c, on the shape of the class, from the leaders below. The new name of the scorecard class waits for Ezz: his ruling names none.
+Decision-makers: Ezz, on the rename ("rename @zukhruf/evals' Run (scorecards); 'run' means the TREC run (a system's ranked results), the standard term", #7501, 2026-12-07); the zukhruf session 0271221c, on the shape of the class, from the leaders below. Ezz named the scorecard class `Experiment` on 2026-12-10 (#7501).
 
 TREC, trec_eval, ir_measures and ranx call one system's ranked documents for each query a **run**. ranx's class is `Run`, with a `name` (`ranx/data_structures/run.py:47`, `:71`). trec_eval calls the name `run_id` (`get_trec_results.c:17-31`). ir_measures calls one line a `ScoredDoc(query_id, doc_id, score)` (`util.py:16-25`).
 
-The core of `@zukhruf/evals` exports `Run` today (`src/scoring/run.ts:14`, `src/index.ts:18`): the scorecards of one model on many tests, which `Bootstrap`, `PairedBootstrap` and `ManyToOneVerdicts` read. The first draft of this ADR kept that `Run` and named the TREC run `Rankings`. Ezz ruled the other way on 2026-12-07: the scorecard class takes another name, and `Run` means the TREC run.
+The core of `@zukhruf/evals` exports `Run` today (`src/scoring/run.ts:14`, `src/index.ts:18`): the scorecards of one model on many tests, which `Bootstrap`, `PairedComparison` (named `PairedBootstrap` until 0.8.431) and `ManyToOneVerdicts` read. The first draft of this ADR kept that `Run` and named the TREC run `Rankings`. Ezz ruled the other way on 2026-12-07: the scorecard class takes another name, and `Run` means the TREC run.
 
 ## Decision
 
 1. The class of a TREC run is `Run`, in `@zukhruf/evals/ranking`. It holds the scored documents of each query and the run's `name`, as ranx's `Run` does.
-2. The core's scorecard `Run` takes a new name before `./ranking` exports its `Run`. This is step 0 of the order of work. The new name is Ezz's call.
+2. The core's scorecard `Run` takes a new name before `./ranking` exports its `Run`. This is step 0 of the order of work. The new name is `Experiment`, Ezz's call on 2026-12-10.
 3. The rename takes every use with it, with no alias: `IdentifiedRun.run`, `RunLog#run()`, `runTests`, `runUnits` and the 16 source files, tests aside, that name the class (`grep -rlw Run src`, 2026-12-10), the README and the ADRs.
 4. `RunLog`, `RunInfo` and `RunPair` keep their names. A run log is the record of one system's answers to a set of tests, which is a run in the TREC sense too.
 5. The type of one scored document is `ScoredDocument`, `{ id, score }`, after ir_measures' `ScoredDoc`.

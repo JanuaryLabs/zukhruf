@@ -359,7 +359,7 @@ void test.each(
     },
   ],
   ({ name, baseline, change }) =>
-    test(`a score that ${name} is an Error, as Run#total throws`, () => {
+    test(`a score that ${name} is an Error, as Experiment#total throws`, () => {
       assert.throws(
         () =>
           new TestsMoved(pairOf(baseline, change), {
@@ -368,7 +368,7 @@ void test.each(
           }),
         {
           name: 'Error',
-          message: 'No scorecard of the run gave a ratio named "recal"',
+          message: 'No scorecard of the experiment gave a ratio named "recal"',
         },
       );
     }),

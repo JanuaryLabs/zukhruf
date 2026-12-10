@@ -108,7 +108,7 @@ export class AllPairs<Answer, C extends Weighted> implements Section {
       const losers = beaten(log);
       return [
         plain(log.info.label),
-        plain(total(log.run(), name)),
+        plain(total(log.experiment(), name)),
         plain(losers.length === 0 ? '—' : list(losers)),
       ];
     };

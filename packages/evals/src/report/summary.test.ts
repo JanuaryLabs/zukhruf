@@ -52,7 +52,7 @@ const parts = (summary: Summary<string, Weighted>) => {
   return { table: bars.table, bars };
 };
 
-test('the value and the interval of each score are Run#total and Bootstrap.interval on the same run', () => {
+test('the value and the interval of each score are Experiment#total and Bootstrap.interval on the same experiment', () => {
   const log = new RunLog(info, [
     sample(
       'a',
@@ -88,11 +88,11 @@ test('the value and the interval of each score are Run#total and Bootstrap.inter
     });
   };
   const expected = bootstrap(7);
-  const run = log.run();
+  const experiment = log.experiment();
   const numbers = (name: string) => {
-    const interval = expected.interval(run, name);
+    const interval = expected.interval(experiment, name);
     return {
-      value: run.total(name).value,
+      value: experiment.total(name).value,
       ends: { low: interval?.low, high: interval?.high },
     };
   };
@@ -607,7 +607,8 @@ test('a score that no sample of the run gives is an error, not a row of dashes',
       }),
     {
       name: 'Error',
-      message: 'No scorecard of the run gave a ratio named "values_recal"',
+      message:
+        'No scorecard of the experiment gave a ratio named "values_recal"',
     },
   );
 });

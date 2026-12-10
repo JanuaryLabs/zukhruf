@@ -7,7 +7,7 @@ import {
   Table,
   type Weighted,
 } from '../index.ts';
-import { pairTests, runTests, testUnit } from '../scoring/run.ts';
+import { experimentTests, pairTests, testUnit } from '../scoring/experiment.ts';
 import { fixed, percent, plain, signed } from './data-tables.ts';
 import { barSlice } from './part.ts';
 import type { Score, Slice } from './summary.ts';
@@ -57,18 +57,17 @@ const dashes = (count: number) =>
 // Does one test carry a score? For each row of Summary (each score over the
 // run, and a score whose bar is on a slice also on that slice), the test whose
 // leaving out moves the row's value most, with its share of the row's whole,
-// its own value and the row's value without it: the leave-one-out influence
-// of R boot's jack.after.boot (Efron 1992) and of statsmodels' OLSInfluence.
-// The value is Run#total, a ratio of sums of each test's unit (the mean of its
-// epochs times its weight), so the value without a test is the sums less its
-// unit, exact, with no resampling. The tests are ranked by how far the value
-// moves, not by share: a heavy test whose own value is near the row's moves
-// it little, and a lighter one far from it moves it more (report ADR 0006).
-// Of a run pair, the same for the difference, change less baseline, that
+// its own value and the row's value without it: the leave-one-out influence of
+// R boot's jack.after.boot (Efron 1992) and of statsmodels' OLSInfluence. The
+// value is Experiment#total, a ratio of sums of each test's unit (the mean of
+// its epochs times its weight), so the value without a test is the sums less
+// its unit, exact, with no resampling. The tests are ranked by how far the
+// value moves, not by share: a heavy test whose own value is near the row's
+// moves it little, and a lighter one far from it moves it more (report ADR
+// 0006). Of a run pair, the same for the difference, change less baseline, that
 // Verdicts tests: the test whose leaving out of both runs moves it most, so a
-// page says when one test carries a lead (#6462).
-// The claim reads the first score over the run and says no more than its
-// numbers (report ADR 0002).
+// page says when one test carries a lead (#6462). The claim reads the first
+// score over the run and says no more than its numbers (report ADR 0002).
 export class Influence<Answer, C extends Weighted> implements Section {
   readonly id = 'influence';
   readonly claim: string;
@@ -84,13 +83,13 @@ export class Influence<Answer, C extends Weighted> implements Section {
       readonly slices: readonly Slice<Answer, C>[];
     },
   ) {
-    // Run#total throws for a score that no sample of a run gives, as in
+    // Experiment#total throws for a score that no sample of a run gives, as in
     // Summary, so a misspelt score is an error, not a row of dashes.
     const logs =
       input instanceof RunPair ? [input.baseline, input.change] : [input];
     for (const log of logs) {
-      const run = log.run();
-      for (const { name } of scores) run.total(name);
+      const experiment = log.experiment();
+      for (const { name } of scores) experiment.total(name);
     }
     if (input instanceof RunPair) {
       const rows = Influence.#rows(scores, slices, (label, name, keeps) =>
@@ -210,25 +209,27 @@ export class Influence<Answer, C extends Weighted> implements Section {
     const none = { label, value: Number.NaN, mover: undefined };
     if (!samples.some(({ scorecard }) => scorecard.ratios.has(name)))
       return none;
-    const run = new RunLog(log.info, samples).run();
-    const { part, whole } = run.total(name).ratio;
+    const experiment = new RunLog(log.info, samples).experiment();
+    const { part, whole } = experiment.total(name).ratio;
     if (whole === 0) return none;
     const value = part / whole;
-    const movers = [...runTests(run)].flatMap(([test, epochs]): Mover[] => {
-      const unit = testUnit(epochs, name);
-      const rest = whole - unit.whole;
-      if (unit.whole === 0 || rest === 0) return [];
-      const without = (part - unit.part) / rest;
-      return [
-        {
-          test,
-          share: unit.whole / whole,
-          value: unit.part / unit.whole,
-          without,
-          move: without - value,
-        },
-      ];
-    });
+    const movers = [...experimentTests(experiment)].flatMap(
+      ([test, epochs]): Mover[] => {
+        const unit = testUnit(epochs, name);
+        const rest = whole - unit.whole;
+        if (unit.whole === 0 || rest === 0) return [];
+        const without = (part - unit.part) / rest;
+        return [
+          {
+            test,
+            share: unit.whole / whole,
+            value: unit.part / unit.whole,
+            without,
+            move: without - value,
+          },
+        ];
+      },
+    );
     return { label, value, mover: Influence.#most(movers) };
   }
 
@@ -250,8 +251,8 @@ export class Influence<Answer, C extends Weighted> implements Section {
       )
     )
       return none;
-    const before = new RunLog(pair.baseline.info, baseline).run();
-    const after = new RunLog(pair.change.info, change).run();
+    const before = new RunLog(pair.baseline.info, baseline).experiment();
+    const after = new RunLog(pair.change.info, change).experiment();
     const b = before.total(name).ratio;
     const c = after.total(name).ratio;
     if (b.whole === 0 || c.whole === 0) return none;

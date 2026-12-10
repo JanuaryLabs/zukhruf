@@ -351,7 +351,7 @@ test('a score that no sample of one of the runs gives is an error, not a gap', (
       }),
     {
       name: 'Error',
-      message: 'No scorecard of the run gave a ratio named "f1"',
+      message: 'No scorecard of the experiment gave a ratio named "f1"',
     },
   );
 });

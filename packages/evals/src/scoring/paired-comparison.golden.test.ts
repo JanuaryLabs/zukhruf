@@ -6,15 +6,20 @@ import { test } from '@zukhruf/parameterized-test';
 import { defaultRng } from '@zukhruf/random';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
-import { PairedComparison, Ratio, Run, type Scorecard } from '../index.ts';
+import {
+  Experiment,
+  PairedComparison,
+  Ratio,
+  type Scorecard,
+} from '../index.ts';
 
-// fixtures/paired-comparison/expected.json holds the paired comparison of
-// the README ("Compare two runs") as NumPy 2.5.4 and CPython 3.12.9 compute
+// fixtures/paired-comparison/expected.json holds the paired comparison of the
+// README ("Compare two experiments") as NumPy 2.5.4 and CPython 3.12.9 compute
 // it: generate.py makes it, the bootstrap's draws first and the permutation
 // test's next, from one generator, with the p rule of scipy 1.18.0. Its cases
 // give a better, a worse and an inconclusive verdict, for a name where higher
-// is better and for one where lower is better, and an interval of [0, 0].
-// Each add is [test id, {name: [part, whole]}, weight].
+// is better and for one where lower is better, and an interval of [0, 0]. Each
+// add is [test id, {name: [part, whole]}, weight].
 type Add = readonly [
   string,
   Readonly<Record<string, [number, number]>>,
@@ -50,8 +55,8 @@ const { cases }: { readonly cases: readonly Case[] } = JSON.parse(
   ),
 );
 
-const runOf = (adds: readonly Add[]) => {
-  const run = new Run();
+const experimentOf = (adds: readonly Add[]) => {
+  const experiment = new Experiment();
   for (const [testId, ratios, weight] of adds) {
     const scorecard: Scorecard = {
       passed: true,
@@ -65,9 +70,9 @@ const runOf = (adds: readonly Add[]) => {
       ),
       checks: [],
     };
-    run.add(testId, scorecard, weight);
+    experiment.add(testId, scorecard, weight);
   }
-  return run;
+  return experiment;
 };
 
 void test.each(cases, (fixture) =>
@@ -84,8 +89,8 @@ void test.each(cases, (fixture) =>
     });
 
     const verdict = paired.verdict(
-      runOf(fixture.baseline),
-      runOf(fixture.change),
+      experimentOf(fixture.baseline),
+      experimentOf(fixture.change),
       fixture.name,
       { higherIsBetter: fixture.higherIsBetter },
     );

@@ -19,11 +19,11 @@ import type { GradingResult } from './grading-result.ts';
 // over the rows as the sum of value × weight over the sum of the weights
 // (namedMetrics.ts:43-56), so the run gives the ratio of sums, and a
 // SampleAveraged scorer, whose whole is 1, the mean of the rows. The weight of
-// the case is not in it: Run applies it once (ADR 0009, #6359). promptfoo
-// does not check a GradingResult against the threshold of its assertion
-// (scriptResultNormalization.ts:174-184), so grade applies it. The case comes
-// from the vars of the test, as its case reader reads them: an assertion that
-// defaultTest shares gets only the vars of each test.
+// the case is not in it: Experiment applies it once (ADR 0009, #6359).
+// promptfoo does not check a GradingResult against the threshold of its
+// assertion (scriptResultNormalization.ts:174-184), so grade applies it. The
+// case comes from the vars of the test, as its case reader reads them: an
+// assertion that defaultTest shares gets only the vars of each test.
 export class ScorerAssertion<Case extends Weighted, Input> {
   readonly metric: string | undefined;
   readonly weight: number;

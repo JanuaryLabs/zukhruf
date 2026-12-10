@@ -10,12 +10,12 @@ import {
 } from '@zukhruf/statistics';
 
 import {
+  Experiment,
   PairedComparison,
   Precision,
   Ratio,
   RatioOfSums,
   Recall,
-  Run,
   ScorerSet,
   type Verdict,
   decide,
@@ -40,23 +40,23 @@ const paired = new PairedComparison({
   }),
 });
 
-test('a run refuses a second epoch of a test with another weight, because the weight belongs to the case', () => {
-  const run = new Run();
-  run.add('t1', scorecard, 2);
+test('an experiment refuses a second epoch of a test with another weight, because the weight belongs to the case', () => {
+  const experiment = new Experiment();
+  experiment.add('t1', scorecard, 2);
 
-  assert.throws(() => run.add('t1', scorecard, 1), {
+  assert.throws(() => experiment.add('t1', scorecard, 1), {
     name: 'RangeError',
     message:
       'Test "t1" has the weight 2, not 1: the weight belongs to the case',
   });
 });
 
-test('a run takes the ratios of a scorecard alone, so a host that scores without a scorer of this package adds its own numbers', () => {
+test('an experiment takes the ratios of a scorecard alone, so a host that scores without a scorer of this package adds its own numbers', () => {
   const recall = (value: number) => ({
     ratios: new Map([['recall', new Ratio(value, 1)]]),
   });
-  const baseline = new Run();
-  const change = new Run();
+  const baseline = new Experiment();
+  const change = new Experiment();
   for (const id of ['t1', 't2']) {
     baseline.add(id, recall(0), 1);
     change.add(id, recall(1), 1);
@@ -71,9 +71,9 @@ test('a run takes the ratios of a scorecard alone, so a host that scores without
   assert.equal(verdict.improvements, 2);
 });
 
-test('a paired comparison refuses two runs that do not have the same tests, and names each test id of one run only', () => {
-  const baseline = new Run();
-  const change = new Run();
+test('a paired comparison refuses two experiments that do not have the same tests, and names each test id of one experiment only', () => {
+  const baseline = new Experiment();
+  const change = new Experiment();
   for (const id of ['t1', 't2', 't3']) baseline.add(id, scorecard, 1);
   for (const id of ['t4', 't2']) change.add(id, scorecard, 1);
 
@@ -88,8 +88,8 @@ test('a paired comparison refuses two runs that do not have the same tests, and 
 });
 
 test('a paired comparison refuses a test whose weight in the change is not its weight in the baseline', () => {
-  const baseline = new Run();
-  const change = new Run();
+  const baseline = new Experiment();
+  const change = new Experiment();
   baseline.add('t1', scorecard, 1);
   baseline.add('t2', scorecard, 1);
   change.add('t1', scorecard, 1);
@@ -105,42 +105,44 @@ test('a paired comparison refuses a test whose weight in the change is not its w
   );
 });
 
-test('a paired comparison names the run that gives no ratio of the name', () => {
+test('a paired comparison names the experiment that gives no ratio of the name', () => {
   const precision = new ScorerSet(
     { precision: new Precision(new ValueMatches()) },
     { comparer: new TreeWalk() },
   ).score({ a: 1 }, new ValueVarsCase().from({ expected: { a: 1 } }));
-  const recallRun = new Run();
-  const precisionRun = new Run();
-  recallRun.add('t1', scorecard, 1);
-  precisionRun.add('t1', precision, 1);
+  const recallExperiment = new Experiment();
+  const precisionExperiment = new Experiment();
+  recallExperiment.add('t1', scorecard, 1);
+  precisionExperiment.add('t1', precision, 1);
 
   assert.throws(
     () =>
-      paired.verdict(precisionRun, recallRun, 'recall', {
+      paired.verdict(precisionExperiment, recallExperiment, 'recall', {
         higherIsBetter: true,
       }),
     {
       name: 'Error',
-      message: 'No scorecard of the baseline run gave a ratio named "recall"',
+      message:
+        'No scorecard of the baseline experiment gave a ratio named "recall"',
     },
   );
   assert.throws(
     () =>
-      paired.verdict(recallRun, precisionRun, 'recall', {
+      paired.verdict(recallExperiment, precisionExperiment, 'recall', {
         higherIsBetter: true,
       }),
     {
       name: 'Error',
-      message: 'No scorecard of the change run gave a ratio named "recall"',
+      message:
+        'No scorecard of the change experiment gave a ratio named "recall"',
     },
   );
 });
 
 test('the difference of a paired comparison weighs each test by the weight of its case', () => {
   const recall = (ratio: Ratio) => ({ ratios: new Map([['recall', ratio]]) });
-  const baseline = new Run();
-  const change = new Run();
+  const baseline = new Experiment();
+  const change = new Experiment();
   baseline.add('t1', recall(new Ratio(1, 2)), 3);
   change.add('t1', recall(new Ratio(2, 2)), 3);
   baseline.add('t2', recall(new Ratio(2, 2)), 1);
@@ -156,12 +158,12 @@ test('the difference of a paired comparison weighs each test by the weight of it
   assert.equal(verdict.difference.observed, 0.125);
 });
 
-test('a bootstrap resample where a run has no whole is left out, and the interval comes from the resamples that are left', () => {
+test('a bootstrap resample where an experiment has no whole is left out, and the interval comes from the resamples that are left', () => {
   const recall = (part: number, whole: number) => ({
     ratios: new Map([['recall', new Ratio(part, whole)]]),
   });
-  const baseline = new Run();
-  const change = new Run();
+  const baseline = new Experiment();
+  const change = new Experiment();
   baseline.add('t1', recall(0, 0), 1);
   change.add('t1', recall(0, 0), 1);
   baseline.add('t2', recall(0, 1), 1);
@@ -208,12 +210,12 @@ test('a bootstrap resample where a run has no whole is left out, and the interva
   );
 });
 
-test('a paired comparison where no bootstrap resample gives both runs a whole gives an untested verdict, with no difference, interval or p', () => {
+test('a paired comparison where no bootstrap resample gives both experiments a whole gives an untested verdict, with no difference, interval or p', () => {
   const recall = (part: number, whole: number) => ({
     ratios: new Map([['recall', new Ratio(part, whole)]]),
   });
-  const baseline = new Run();
-  const change = new Run();
+  const baseline = new Experiment();
+  const change = new Experiment();
   baseline.add('t1', recall(0, 0), 1);
   change.add('t1', recall(0, 0), 1);
   baseline.add('t2', recall(1, 1), 1);
@@ -239,20 +241,20 @@ test('a paired comparison where no bootstrap resample gives both runs a whole gi
   });
 });
 
-test('a paired comparison where no resample of the permutation test gives both runs a whole gives an untested verdict', () => {
+test('a paired comparison where no resample of the permutation test gives both experiments a whole gives an untested verdict', () => {
   const recall = (part: number, whole: number) => ({
     ratios: new Map([['recall', new Ratio(part, whole)]]),
   });
-  const baseline = new Run();
-  const change = new Run();
+  const baseline = new Experiment();
+  const change = new Experiment();
   baseline.add('t1', recall(1, 1), 1);
   change.add('t1', recall(0, 0), 1);
   baseline.add('t2', recall(0, 0), 1);
   change.add('t2', recall(1, 1), 1);
-  // The bootstrap's 3 resamples are [t1, t2], which give both runs a whole.
-  // 2^2 swap patterns are more than 3 resamples, so the permutation test
-  // draws, and each of its resamples swaps t1 alone, which leaves the
-  // baseline with no whole.
+  // The bootstrap's 3 resamples are [t1, t2], which give both experiments a
+  // whole. 2^2 swap patterns are more than 3 resamples, so the permutation test
+  // draws, and each of its resamples swaps t1 alone, which leaves the baseline
+  // with no whole.
   const draws = [0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0];
   const comparison = new PairedComparison({
     nResamples: 3,
@@ -284,8 +286,8 @@ test('a paired comparison on one test is untested and draws nothing, since a per
   const recall = (part: number) => ({
     ratios: new Map([['recall', new Ratio(part, 1)]]),
   });
-  const baseline = new Run();
-  const change = new Run();
+  const baseline = new Experiment();
+  const change = new Experiment();
   baseline.add('t1', recall(0), 1);
   change.add('t1', recall(1), 1);
   const comparison = new PairedComparison({
@@ -327,7 +329,7 @@ test('an untested verdict cannot hold a difference, an interval or a p', () => {
 });
 
 // 30 tests of one epoch and weight 1, so the unit of each test is its ratio.
-const seededRuns = () => {
+const seededExperiments = () => {
   const values = defaultRng(19);
   const value = () => values.random(1)[0] ?? Number.NaN;
   const baseline: Ratio[] = [];
@@ -337,13 +339,17 @@ const seededRuns = () => {
     baseline.push(new Ratio(before, 1));
     change.push(new Ratio(before + (value() - 0.4) * 0.3, 1));
   }
-  const runOf = (ratios: readonly Ratio[]) => {
-    const run = new Run();
+  const experimentOf = (ratios: readonly Ratio[]) => {
+    const experiment = new Experiment();
     for (const [at, ratio] of ratios.entries())
-      run.add(`q${at}`, { ratios: new Map([['ndcg', ratio]]) }, 1);
-    return run;
+      experiment.add(`q${at}`, { ratios: new Map([['ndcg', ratio]]) }, 1);
+    return experiment;
   };
-  return { baseline, change, runs: [runOf(baseline), runOf(change)] as const };
+  return {
+    baseline,
+    change,
+    experiments: [experimentOf(baseline), experimentOf(change)] as const,
+  };
 };
 
 const quotient = (ratios: readonly Ratio[]) =>
@@ -355,8 +361,8 @@ const percentile = new PercentileInterval({
   method: new Linear(),
 });
 
-test("a verdict's p is the p of PairedPermutation on the units of the two runs, drawn from the generator after the bootstrap's draws", () => {
-  const { baseline, change, runs } = seededRuns();
+test("a verdict's p is the p of PairedPermutation on the units of the two experiments, drawn from the generator after the bootstrap's draws", () => {
+  const { baseline, change, experiments } = seededExperiments();
   const generator = defaultRng(5);
   const comparison = new PairedComparison({
     nResamples: 500,
@@ -370,7 +376,7 @@ test("a verdict's p is the p of PairedPermutation on the units of the two runs, 
     randomIndex: (n) => replay.integers(0, n, 1)[0] ?? Number.NaN,
   }).test(baseline, change, (x, y) => quotient(y) - quotient(x));
 
-  const verdict = comparison.verdict(...runs, 'ndcg', {
+  const verdict = comparison.verdict(...experiments, 'ndcg', {
     higherIsBetter: true,
   });
 
@@ -379,7 +385,7 @@ test("a verdict's p is the p of PairedPermutation on the units of the two runs, 
 });
 
 test("a verdict's interval is the percentile interval of IidBootstrap on the pairs of units, drawn first", () => {
-  const { baseline, change, runs } = seededRuns();
+  const { baseline, change, experiments } = seededExperiments();
   const generator = defaultRng(5);
   const comparison = new PairedComparison({
     nResamples: 500,
@@ -398,7 +404,7 @@ test("a verdict's interval is the percentile interval of IidBootstrap on the pai
     percentile,
   );
 
-  const verdict = comparison.verdict(...runs, 'ndcg', {
+  const verdict = comparison.verdict(...experiments, 'ndcg', {
     higherIsBetter: true,
   });
 
@@ -417,12 +423,12 @@ test("a verdict's interval is the percentile interval of IidBootstrap on the pai
   );
 });
 
-test('the p of a drawn permutation test is never 0: with no resample as extreme as the runs themselves it is 2 / (resamples + 1)', () => {
+test('the p of a drawn permutation test is never 0: with no resample as extreme as the experiments themselves it is 2 / (resamples + 1)', () => {
   const recall = (part: number) => ({
     ratios: new Map([['recall', new Ratio(part, 1)]]),
   });
-  const baseline = new Run();
-  const change = new Run();
+  const baseline = new Experiment();
+  const change = new Experiment();
   for (let at = 0; at < 11; at += 1) {
     baseline.add(`t${at}`, recall(0), 1);
     change.add(`t${at}`, recall(1), 1);
@@ -480,8 +486,8 @@ void test.each(
       const recall = (part: number, whole: number) => ({
         ratios: new Map([['recall', new Ratio(part, whole)]]),
       });
-      const baseline = new Run();
-      const change = new Run();
+      const baseline = new Experiment();
+      const change = new Experiment();
       baseline.add('t1', recall(1, 1), 1);
       change.add('t1', recall(0, 1), 1);
       for (let at = 2; at <= 11; at += 1) {

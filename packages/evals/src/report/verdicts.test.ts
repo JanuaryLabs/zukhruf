@@ -124,9 +124,14 @@ const scripted = (...extreme: number[]) => {
 };
 
 // The baseline and the change of the pair, with the ids of their logs.
-const runsOf = (pair: RunPair<string, Weighted>) => ({
-  baseline: { id: pair.baseline.info.id, run: pair.baseline.run() },
-  changes: [{ id: pair.change.info.id, run: pair.change.run() }] as const,
+const experimentsOf = (pair: RunPair<string, Weighted>) => ({
+  baseline: {
+    id: pair.baseline.info.id,
+    experiment: pair.baseline.experiment(),
+  },
+  changes: [
+    { id: pair.change.info.id, experiment: pair.change.experiment() },
+  ] as const,
 });
 
 // The section of the verdicts that ManyToOneVerdicts gives on the pair, its
@@ -135,7 +140,9 @@ const verdictsSection = (
   pair: RunPair<string, Weighted>,
   options: ConstructorParameters<typeof ManyToOneVerdicts>[0],
 ) => {
-  const [verdicts] = new ManyToOneVerdicts(options).verdicts(runsOf(pair));
+  const [verdicts] = new ManyToOneVerdicts(options).verdicts(
+    experimentsOf(pair),
+  );
   return new Verdicts(pair, { verdicts });
 };
 
@@ -150,7 +157,7 @@ const texts = (section: Verdicts<string, Weighted>) => {
   return { columns, rows: rows.map((cells) => cells.map(({ text }) => text)) };
 };
 
-test('each row gives Run#total of each run and the numbers of its verdict, with the primary score first and the secondary scores in the order of the verdicts', () => {
+test('each row gives Experiment#total of each run and the numbers of its verdict, with the primary score first and the secondary scores in the order of the verdicts', () => {
   const ratios = (recall: Ratio, precision: Ratio, f1: Ratio) => ({
     recall,
     precision,
@@ -191,8 +198,8 @@ test('each row gives Run#total of each run and the numbers of its verdict, with 
     ]),
   );
   const generator = defaultRng(11);
-  const baseline = pair.baseline.run();
-  const change = pair.change.run();
+  const baseline = pair.baseline.experiment();
+  const change = pair.change.experiment();
   const [verdicts] = new ManyToOneVerdicts({
     primary: higher('recall'),
     secondaries: [higher('precision'), higher('f1')],
@@ -202,8 +209,8 @@ test('each row gives Run#total of each run and the numbers of its verdict, with 
       interval: percentile,
     }),
   }).verdicts({
-    baseline: { id: 'baseline', run: baseline },
-    changes: [{ id: 'change', run: change }],
+    baseline: { id: 'baseline', experiment: baseline },
+    changes: [{ id: 'change', experiment: change }],
   });
   const signed = (value: number) =>
     value.toLocaleString('en', {
@@ -570,7 +577,7 @@ test('a difference from fewer resamples than the bootstrap drew says how many it
 
 test('the claim names the family when it holds more than one change', () => {
   const pair = pairOf({ values_f1: 'rises', recall: 'rises' });
-  const { baseline, changes } = runsOf(pair);
+  const { baseline, changes } = experimentsOf(pair);
   const [deepseek] = changes;
 
   const [verdicts] = new ManyToOneVerdicts({
@@ -581,8 +588,8 @@ test('the claim names the family when it holds more than one change', () => {
     baseline,
     changes: [
       deepseek,
-      { id: 'qwen', run: deepseek.run },
-      { id: 'mistral', run: deepseek.run },
+      { id: 'qwen', experiment: deepseek.experiment },
+      { id: 'mistral', experiment: deepseek.experiment },
     ],
   });
 
@@ -600,15 +607,15 @@ void test.each(
   ({ name, baseline, change }) =>
     test(`a pair whose ids are not the verdicts' is a RangeError: ${name}`, () => {
       const pair = pairOf({ values_f1: 'rises' });
-      const runs = runsOf(pair);
+      const experiments = experimentsOf(pair);
 
       const [verdicts] = new ManyToOneVerdicts({
         primary: higher('values_f1'),
         secondaries: [],
         comparison: scripted(0),
       }).verdicts({
-        baseline: { ...runs.baseline, id: baseline },
-        changes: [{ ...runs.changes[0], id: change }],
+        baseline: { ...experiments.baseline, id: baseline },
+        changes: [{ ...experiments.changes[0], id: change }],
       });
 
       assert.throws(() => new Verdicts(pair, { verdicts }), {

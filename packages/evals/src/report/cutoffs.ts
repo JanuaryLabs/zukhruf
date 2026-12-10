@@ -23,10 +23,11 @@ const shown = ({ value, ends }: Numbers) => withEnds(value, ends);
 // one step for each cut-off k, labelled "@k", and one series for each run, the
 // baseline first, whose value at a step is the run's total of
 // `${score}_at_${k}` with its interval, as trec_eval prints a measure at each
-// cut-off. The value is Run#total and the interval Bootstrap's (measure), drawn
-// run by run and cut-off by cut-off, so the bootstrap keeps its state across
-// the calls. A cut-off where a run has no value is a gap in its series. The
-// claim says no more than its numbers (report ADR 0002, report ADR 0007).
+// cut-off. The value is Experiment#total and the interval Bootstrap's
+// (measure), drawn run by run and cut-off by cut-off, so the bootstrap keeps
+// its state across the calls. A cut-off where a run has no value is a gap in
+// its series. The claim says no more than its numbers (report ADR 0002, report
+// ADR 0007).
 export class Cutoffs<Answer, C extends Weighted> implements Section {
   readonly id = 'cutoffs';
   readonly claim: string;
@@ -56,12 +57,12 @@ export class Cutoffs<Answer, C extends Weighted> implements Section {
         `A cut-off is a positive whole number, not ${wrong.join(', ')}`,
       );
     const names = cutoffs.map((k) => `${score}_at_${k}`);
-    // Run#total throws for a score that no sample of a run gives, as in
+    // Experiment#total throws for a score that no sample of a run gives, as in
     // Summary and Trend, so a misspelt score or a cut-off that the scorers do
     // not give is an error, not a line of gaps.
     const measureRun = (log: RunLog<Answer, C>): Measured => {
-      const run = log.run();
-      for (const name of names) run.total(name);
+      const experiment = log.experiment();
+      for (const name of names) experiment.total(name);
       return {
         label: log.info.label,
         numbers: names.map((name) =>

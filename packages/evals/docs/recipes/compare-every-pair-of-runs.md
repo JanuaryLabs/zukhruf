@@ -57,10 +57,10 @@ const logs = [
   ),
 ] as const;
 
-// The run of each log, with the id that names it in the verdicts.
+// The experiment of each log, with the id that names it in the verdicts.
 const identified = (each: (typeof logs)[number]) => ({
   id: each.info.id,
-  run: each.run(),
+  experiment: each.experiment(),
 });
 
 let seed = 42;

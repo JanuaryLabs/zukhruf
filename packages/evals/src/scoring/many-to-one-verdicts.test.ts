@@ -7,12 +7,12 @@ import { Linear, PercentileInterval } from '@zukhruf/statistics';
 import {
   type ChangeVerdicts,
   type ClosedGate,
-  type IdentifiedRun,
+  Experiment,
+  type IdentifiedExperiment,
   ManyToOneVerdicts,
   type OpenGate,
   PairedComparison,
   Ratio,
-  Run,
 } from '../index.ts';
 import { higher } from '../testing/higher.ts';
 
@@ -45,11 +45,11 @@ const tests = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k'] as const;
 type Movement = keyof typeof movements;
 type Scores = Record<string, Movement>;
 
-// The baseline and one run for each change, on the tests. Each change moves
-// its scores from the baseline's parts of the first change.
-const runs = (first: Scores, ...rest: Scores[]) => {
-  const run = (scores: Scores, offset: 0 | 2) => {
-    const result = new Run();
+// The baseline and one experiment for each change, on the tests. Each change
+// moves its scores from the baseline's parts of the first change.
+const experiments = (first: Scores, ...rest: Scores[]) => {
+  const experiment = (scores: Scores, offset: 0 | 2) => {
+    const result = new Experiment();
     for (const testId of tests)
       result.add(
         testId,
@@ -70,12 +70,12 @@ const runs = (first: Scores, ...rest: Scores[]) => {
       );
     return result;
   };
-  const change = (scores: Scores, at: number): IdentifiedRun => ({
+  const change = (scores: Scores, at: number): IdentifiedExperiment => ({
     id: `change ${at + 1}`,
-    run: run(scores, 2),
+    experiment: experiment(scores, 2),
   });
   return {
-    baseline: { id: 'baseline', run: run(first, 0) },
+    baseline: { id: 'baseline', experiment: experiment(first, 0) },
     changes: [
       change(first, 0),
       ...rest.map((scores, at) => change(scores, at + 1)),
@@ -164,7 +164,7 @@ void test.each(
   ] as const,
   ({ movement, result, gate, secondary }) =>
     test(`a primary score that is ${result} leaves the gate ${gate}, and its secondary score that rises reads ${secondary[0]} with an adjusted p of ${secondary[1]}`, () => {
-      const { baseline, changes } = runs({
+      const { baseline, changes } = experiments({
         primary: movement,
         secondary: 'rises',
       });
@@ -191,8 +191,8 @@ void test.each(
 test('a change that is worse on its primary score, on 200 noisy tests, gets no claim on its secondary scores that rise beyond chance (repro-7746)', () => {
   const generator = defaultRng(7);
   const noise = () => generator.random(1)[0] ?? Number.NaN;
-  const baseline = new Run();
-  const change = new Run();
+  const baseline = new Experiment();
+  const change = new Experiment();
   for (let at = 0; at < 200; at += 1) {
     const primary = noise();
     const secondary = noise() * 0.5;
@@ -230,8 +230,8 @@ test('a change that is worse on its primary score, on 200 noisy tests, gets no c
       }),
     }),
   }).verdicts({
-    baseline: { id: 'baseline', run: baseline },
-    changes: [{ id: 'halved', run: change }],
+    baseline: { id: 'baseline', experiment: baseline },
+    changes: [{ id: 'halved', experiment: change }],
   });
 
   // The raw verdict of each secondary score is better; the family's is not.
@@ -319,7 +319,7 @@ void test.each(
   ({ name, changes: scores, secondaries, extreme, expected }) =>
     test(`a primary score that is worse hands its weight to the other primary scores and none to its own secondary scores: ${name}`, () => {
       const [first, ...rest] = scores;
-      const { baseline, changes } = runs(first, ...rest);
+      const { baseline, changes } = experiments(first, ...rest);
 
       const verdicts = new ManyToOneVerdicts({
         primary: higher('primary'),
@@ -598,7 +598,7 @@ void test.each(
         ),
       );
       const [first = {}, ...rest] = scores;
-      const { baseline, changes } = runs(first, ...rest);
+      const { baseline, changes } = experiments(first, ...rest);
 
       const verdicts = new ManyToOneVerdicts({
         primary: higher('primary'),
@@ -644,14 +644,14 @@ void test.each(
   ],
   ({ extreme, expected }) =>
     test(`three changes with raw p ${extreme.map((count) => (count + 1) / 100).join(', ')} are corrected as one family, with the decisions of Holm: ${expected.map(([result]) => result).join(', ')}`, () => {
-      const { baseline, changes } = runs(
+      const { baseline, changes } = experiments(
         { primary: 'rises' },
         { primary: 'rises' },
         { primary: 'rises' },
       );
       const raw = scripted(199, ...extreme).comparison;
       const alone = changes.map((change) =>
-        raw.verdict(baseline.run, change.run, 'primary', {
+        raw.verdict(baseline.experiment, change.experiment, 'primary', {
           higherIsBetter: true,
         }),
       );
@@ -718,7 +718,7 @@ void test.each(
   ],
   ({ name, extreme, expected }) =>
     test(`the graph passes a change's weight on to the other primary scores only when it passes on all its scores: ${name}`, () => {
-      const { baseline, changes } = runs(
+      const { baseline, changes } = experiments(
         { primary: 'rises', secondary: 'rises' },
         { primary: 'rises', secondary: 'rises' },
       );
@@ -735,7 +735,7 @@ void test.each(
 
 test("two secondary scores in each change: the scores are drawn change by change, and the ε edge hands change 1's weight to change 2 only after both of its secondary scores pass", () => {
   const scores = { primary: 'rises', one: 'rises', two: 'rises' } as const;
-  const { baseline, changes } = runs(scores, scores);
+  const { baseline, changes } = experiments(scores, scores);
   const { comparison, counter } = scripted(199, 0, 0, 1, 19, 0, 0);
 
   const verdicts = new ManyToOneVerdicts({
@@ -773,7 +773,7 @@ test("two secondary scores in each change: the scores are drawn change by change
 });
 
 test('a change whose primary score is untested leaves the family, its gate is closed, and its secondary scores get no weight', () => {
-  const { baseline, changes } = runs(
+  const { baseline, changes } = experiments(
     { primary: 'vanishes', secondary: 'rises' },
     { primary: 'rises', secondary: 'rises' },
   );
@@ -824,8 +824,8 @@ void test.each(
     test(`${name} is a RangeError that names the id`, () => {
       const {
         baseline,
-        changes: [{ run }],
-      } = runs({ primary: 'rises' });
+        changes: [{ experiment }],
+      } = experiments({ primary: 'rises' });
       const [first = '', second = ''] = ids;
       const verdicts = new ManyToOneVerdicts({
         primary: higher('primary'),
@@ -838,20 +838,20 @@ void test.each(
           verdicts.verdicts({
             baseline,
             changes: [
-              { id: first, run },
-              { id: second, run },
+              { id: first, experiment },
+              { id: second, experiment },
             ],
           }),
         {
           name: 'RangeError',
-          message: `Two runs have the id "${id}": each run of a comparison has its own id`,
+          message: `Two experiments have the id "${id}": each experiment of a comparison has its own id`,
         },
       );
     }),
 );
 
-// One change is the two-run comparison: the primary score at 0.05, then Holm
-// on the secondary scores at 0.05, only when the primary score is better.
+// One change is the two-experiment comparison: the primary score at 0.05, then
+// Holm on the secondary scores at 0.05, only when the primary score is better.
 void test.each(
   [
     {
@@ -884,7 +884,7 @@ void test.each(
   ],
   ({ name, extreme, expected }) =>
     test(`one change tests its primary score at 0.05 and its secondary scores with Holm: ${name}`, () => {
-      const { baseline, changes } = runs({
+      const { baseline, changes } = experiments({
         primary: 'rises',
         recall: 'rises',
         precision: 'rises',
@@ -927,7 +927,7 @@ void test.each(
   ] as const,
   ({ movement, higherIsBetter, extreme, result }) =>
     test(`a primary score that ${movement}, better ${higherIsBetter ? 'higher' : 'lower'}, with a p of ${Math.min(1, (extreme + 1) / 50)}, is ${result}`, () => {
-      const { baseline, changes } = runs({ cost: movement });
+      const { baseline, changes } = experiments({ cost: movement });
 
       const [verdicts] = new ManyToOneVerdicts({
         primary: { name: 'cost', higherIsBetter },
@@ -940,7 +940,7 @@ void test.each(
 );
 
 test('a secondary score that no resample gives a whole is untested, and leaves the Holm family of its change', () => {
-  const { baseline, changes } = runs({
+  const { baseline, changes } = experiments({
     primary: 'rises',
     empty: 'vanishes',
     recall: 'rises',
@@ -966,10 +966,10 @@ test('a secondary score that no resample gives a whole is untested, and leaves t
   );
 });
 
-// A drawn permutation p counts the runs themselves as one resample: 24 of
-// 1999 resamples as extreme as recall's observed difference give
-// p = 2 · 25 / 2000 = 0.025, which Holm doubles beside precision's p of 1 to
-// 0.05 exactly, as `decide` decides it.
+// A drawn permutation p counts the experiments themselves as one resample: 24
+// of 1999 resamples as extreme as recall's observed difference give p = 2 · 25
+// / 2000 = 0.025, which Holm doubles beside precision's p of 1 to 0.05 exactly,
+// as `decide` decides it.
 void test.each(
   [
     { extreme: 24, adjusted: 0.05, result: 'better' },
@@ -977,7 +977,7 @@ void test.each(
   ] as const,
   ({ extreme, adjusted, result }) =>
     test(`a secondary score whose adjusted p is ${adjusted} is ${result}`, () => {
-      const { baseline, changes } = runs({
+      const { baseline, changes } = experiments({
         primary: 'rises',
         recall: 'rises',
         precision: 'rises',
@@ -1003,7 +1003,10 @@ void test.each(
 );
 
 test('the types refuse an open gate that is not better, a closed gate with a better secondary score, and no change', () => {
-  const { baseline, changes } = runs({ primary: 'rises', secondary: 'rises' });
+  const { baseline, changes } = experiments({
+    primary: 'rises',
+    secondary: 'rises',
+  });
   const many = new ManyToOneVerdicts({
     primary: higher('primary'),
     secondaries: [higher('secondary')],

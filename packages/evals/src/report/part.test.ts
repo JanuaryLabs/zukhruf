@@ -40,7 +40,7 @@ const counting = () => {
   };
 };
 
-test('the value and the interval are Run#total and Bootstrap.interval on a run of the samples', () => {
+test('the value and the interval are Experiment#total and Bootstrap.interval on an experiment of the samples', () => {
   const samples = [
     sample('a', { recall: new Ratio(1, 1) }),
     sample('a', { recall: new Ratio(0, 3) }, { epoch: 1 }),
@@ -51,13 +51,13 @@ test('the value and the interval are Run#total and Bootstrap.interval on a run o
     ...samples,
     sample('d', { recall: new Ratio(0, 9) }),
   ]);
-  const run = new RunLog(info, samples).run();
-  const expected = seeded(7).interval(run, 'recall');
+  const experiment = new RunLog(info, samples).experiment();
+  const expected = seeded(7).interval(experiment, 'recall');
 
   const numbers = measure(log, samples, 'recall', seeded(7));
 
   assert.deepEqual(numbers, {
-    value: run.total('recall').value,
+    value: experiment.total('recall').value,
     ends: { low: expected?.low, high: expected?.high },
     interval: expected,
   });

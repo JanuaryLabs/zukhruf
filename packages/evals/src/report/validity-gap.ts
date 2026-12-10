@@ -43,12 +43,12 @@ export class ValidityGap<Answer, C extends Weighted> implements Section {
     const [first, ...rest] = scores;
     if (first === undefined)
       throw new RangeError('A ValidityGap section needs a score to show');
-    // Run#total throws for a name that no sample of the run gives, as in
+    // Experiment#total throws for a name that no sample of the run gives, as in
     // Summary and Slices, so a misspelt name is an error, not a row of
     // dashes.
-    const run = log.run();
+    const experiment = log.experiment();
     for (const name of [validity, ...scores.map(({ name }) => name)])
-      run.total(name);
+      experiment.total(name);
     const valid = log.samples.filter(({ scorecard }) => {
       const ratio = scorecard.ratios.get(validity);
       return (

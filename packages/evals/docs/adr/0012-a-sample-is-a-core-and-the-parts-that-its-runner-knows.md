@@ -1,5 +1,7 @@
 # A sample is a core and the parts that its runner knows
 
+Changed 2026-12-10, #7501 step 0: Run is Experiment. The scorecard class `Run` is `Experiment`, Braintrust's and LangSmith's word for one scored pass over a dataset, so that "run" can mean the TREC run (test-collections design ADR 0007). `IdentifiedRun` is `IdentifiedExperiment`, whose field is `experiment`, `RunLog#run()` is `RunLog#experiment()`, and `src/scoring/run.ts` is `src/scoring/experiment.ts`. The text below keeps the names of its date.
+
 Status: Accepted 2026-12-08 (backlog #7630, #7501).
 
 Status update (2026-12-08, 786d2685, #7630): the replay variant of `Call` is `{ readonly replayed: true; readonly latencyMs?: never }`, not `{ replayed: true }` as the decision below gives it. A blind review of a6cc34f9 found that TypeScript splits a boolean discriminant, so `{ replayed: cached, latencyMs }` with `cached: boolean` was a `Call` and a replay could still hold a latency; only an object literal was refused. With `latencyMs?: never` the boolean form does not compile, and the illegal-state row "A replay claims a latency" holds. A type test in `src/scoring/run-log.test.ts` pins it, with a model call's required `requestModel` and a new call's required `latencyMs`. The same commit makes `Cost` show "—" or "<sum> (<n> of <N> calls)" for a value that only some calls know, never a zero for an unknown, and its claim name a spend only over the calls whose price it knows (report ADR 0002).

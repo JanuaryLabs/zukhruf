@@ -1,5 +1,6 @@
 import { GraphicalBonferroni } from '@zukhruf/statistics';
 
+import type { Experiment } from './experiment.ts';
 import {
   ALPHA,
   type PairedComparison,
@@ -8,7 +9,6 @@ import {
   type Verdict,
   resultOf,
 } from './paired-comparison.ts';
-import type { Run } from './run.ts';
 
 // A score and its direction, as PairedComparison.verdict reads them.
 export type Score = {
@@ -16,9 +16,12 @@ export type Score = {
   readonly higherIsBetter: boolean;
 };
 
-// A run with the id that names it in the verdicts: the info.id of its RunLog,
-// which Verdicts of ./report checks against the RunPair it renders.
-export type IdentifiedRun = { readonly id: string; readonly run: Run };
+// An experiment with the id that names it in the verdicts: the info.id of its
+// RunLog, which Verdicts of ./report checks against the RunPair it renders.
+export type IdentifiedExperiment = {
+  readonly id: string;
+  readonly experiment: Experiment;
+};
 
 type Decided = TestedVerdict['result'];
 
@@ -84,7 +87,7 @@ type Scored = { readonly score: Score; readonly verdict: Verdict };
 // The verdicts of one change, as drawn: its primary score, then each of its
 // secondary scores in their order.
 type Drawn = {
-  readonly change: IdentifiedRun;
+  readonly change: IdentifiedExperiment;
   readonly primary: Scored;
   readonly secondaries: readonly Scored[];
 };
@@ -161,17 +164,16 @@ const adjustedOf = (
 };
 
 // Is each change better than the baseline beyond chance? The family is the
-// changes whose primary score is tested and their tested secondary scores,
-// in one graph of Bretz et al. (2009), whose adjusted p-values
-// GraphicalBonferroni of @zukhruf/statistics gives (ADR 0013): each primary
-// score starts with 0.05 / k, a change's secondary scores get weight only
-// from its primary score, and a change that passes on all its scores hands
-// its weight to the other primary scores. A primary score observed worse
-// hands its weight straight to the other primary scores, so its secondary
-// scores never get any (rule (c)). Two runs with different tests, a score
-// that a run does not give, and two runs with one id are errors:
-// PairedComparison throws the first two, and verdicts throws a RangeError for
-// the third.
+// changes whose primary score is tested and their tested secondary scores, in
+// one graph of Bretz et al. (2009), whose adjusted p-values GraphicalBonferroni
+// of @zukhruf/statistics gives (ADR 0013): each primary score starts with 0.05
+// / k, a change's secondary scores get weight only from its primary score, and
+// a change that passes on all its scores hands its weight to the other primary
+// scores. A primary score observed worse hands its weight straight to the other
+// primary scores, so its secondary scores never get any (rule (c)). Two
+// experiments with different tests, a score that an experiment does not give,
+// and two experiments with one id are errors: PairedComparison throws the first
+// two, and verdicts throws a RangeError for the third.
 export class ManyToOneVerdicts {
   readonly #primary: Score;
   readonly #secondaries: readonly Score[];
@@ -199,24 +201,32 @@ export class ManyToOneVerdicts {
     baseline,
     changes,
   }: {
-    readonly baseline: IdentifiedRun;
-    readonly changes: readonly [IdentifiedRun, ...IdentifiedRun[]];
+    readonly baseline: IdentifiedExperiment;
+    readonly changes: readonly [
+      IdentifiedExperiment,
+      ...IdentifiedExperiment[],
+    ];
   }): readonly [ChangeVerdicts, ...ChangeVerdicts[]] {
     const seen = new Set<string>();
     for (const { id } of [baseline, ...changes]) {
       if (seen.has(id))
         throw new RangeError(
-          `Two runs have the id "${id}": each run of a comparison has its own id`,
+          `Two experiments have the id "${id}": each experiment of a comparison has its own id`,
         );
       seen.add(id);
     }
-    const draw = (change: IdentifiedRun, score: Score): Scored => ({
+    const draw = (change: IdentifiedExperiment, score: Score): Scored => ({
       score,
-      verdict: this.#comparison.verdict(baseline.run, change.run, score.name, {
-        higherIsBetter: score.higherIsBetter,
-      }),
+      verdict: this.#comparison.verdict(
+        baseline.experiment,
+        change.experiment,
+        score.name,
+        {
+          higherIsBetter: score.higherIsBetter,
+        },
+      ),
     });
-    const drawn = (change: IdentifiedRun): Drawn => ({
+    const drawn = (change: IdentifiedExperiment): Drawn => ({
       change,
       primary: draw(change, this.#primary),
       secondaries: this.#secondaries.map((score) => draw(change, score)),

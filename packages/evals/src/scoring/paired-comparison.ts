@@ -7,13 +7,18 @@ import {
 
 import { RatioOfSums } from '../aggregation/ratio-of-sums.ts';
 import type { Ratio } from '../aggregation/ratio.ts';
-import { type Run, pairTests, runTests, testUnit } from './run.ts';
+import {
+  type Experiment,
+  experimentTests,
+  pairTests,
+  testUnit,
+} from './experiment.ts';
 
-// The verdict of a name on two runs. A tested verdict's result comes from its
-// p and the sign of its observed difference (decide), and its interval is
-// there to read; an untested verdict has no difference, no interval and no p
-// (PairedComparison says when). Both count the tests that the change
-// improves, regresses and ties.
+// The verdict of a name on two experiments. A tested verdict's result comes
+// from its p and the sign of its observed difference (decide), and its interval
+// is there to read; an untested verdict has no difference, no interval and no p
+// (PairedComparison says when). Both count the tests that the change improves,
+// regresses and ties.
 export type Verdict = TestedVerdict | UntestedVerdict;
 
 type Counts = {
@@ -32,7 +37,7 @@ export type TestedVerdict = Counts & {
   // correction. It is never 0.
   readonly p: number;
   // The bootstrap resamples that the interval comes from: those where both
-  // runs have a value, of the nResamples drawn.
+  // experiments have a value, of the nResamples drawn.
   readonly resamples: number;
   readonly nResamples: number;
 };
@@ -65,8 +70,8 @@ export const decide = (
   higherIsBetter: boolean,
 ): TestedVerdict['result'] => resultOf(p <= ALPHA, observed, higherIsBetter);
 
-// One test in the two runs: its unit in each run, the mean of its epochs
-// times the weight of its case (testUnit).
+// One test in the two experiments: its unit in each experiment, the mean of its
+// epochs times the weight of its case (testUnit).
 type Pair = {
   readonly baseline: Ratio;
   readonly change: Ratio;
@@ -91,43 +96,43 @@ const pairDifference = (pairs: readonly Pair[]): number | undefined =>
     pairs.map((pair) => pair.change),
   );
 
-// The tests of the two runs, paired by test id in the order of the
+// The tests of the two experiments, paired by test id in the order of the
 // baseline's first adds (pairTests).
 const joinedTests = (
-  baseline: Run,
-  change: Run,
+  baseline: Experiment,
+  change: Experiment,
   name: string,
 ): ReturnType<typeof pairTests> => {
   const joined = pairTests(baseline, change, 'A paired comparison');
-  const baselineTests = runTests(baseline);
-  const changeTests = runTests(change);
-  for (const [run, tests] of [
+  const baselineTests = experimentTests(baseline);
+  const changeTests = experimentTests(change);
+  for (const [side, tests] of [
     ['baseline', baselineTests],
     ['change', changeTests],
   ] as const)
     if (!tests.values().some((test) => test.gives(name)))
       throw new Error(
-        `No scorecard of the ${run} run gave a ratio named "${name}"`,
+        `No scorecard of the ${side} experiment gave a ratio named "${name}"`,
       );
   return joined;
 };
 
-// Two runs on the same tests, compared on a name (ADR 0004, ADR 0014). The
-// statistic is the ratio of sums of the name over the change minus the same
-// over the baseline. Its interval is the paired bootstrap's (Koehn 2004):
-// each resample draws as many tests as there are, with replacement. Its p is
-// the paired permutation test's (PairedPermutation of @zukhruf/statistics,
-// scipy's permutation_test with permutation_type='samples'): each resample
-// swaps the baseline and the change of each test, or keeps them. The result is
-// decide(p, observed), in the direction of the name, not the side of 0 that
-// the interval lies on (#6367). A resample of either kind where a run has no
-// whole has no difference and is left out (#6267).
+// Two experiments on the same tests, compared on a name (ADR 0004, ADR 0014).
+// The statistic is the ratio of sums of the name over the change minus the same
+// over the baseline. Its interval is the paired bootstrap's (Koehn 2004): each
+// resample draws as many tests as there are, with replacement. Its p is the
+// paired permutation test's (PairedPermutation of @zukhruf/statistics, scipy's
+// permutation_test with permutation_type='samples'): each resample swaps the
+// baseline and the change of each test, or keeps them. The result is decide(p,
+// observed), in the direction of the name, not the side of 0 that the interval
+// lies on (#6367). A resample of either kind where an experiment has no whole
+// has no difference and is left out (#6267).
 //
-// A verdict is untested in four cases: the runs have fewer than two tests (a
-// permutation test needs two pairs, as scipy's does), the bootstrap kept no
-// resample, either run has no whole on all the tests, so the observed
-// difference has no value, or the permutation test kept no resample. Fewer
-// than two tests draw nothing.
+// A verdict is untested in four cases: the experiments have fewer than two
+// tests (a permutation test needs two pairs, as scipy's does), the bootstrap
+// kept no resample, either experiment has no whole on all the tests, so the
+// observed difference has no value, or the permutation test kept no resample.
+// Fewer than two tests draw nothing.
 //
 // The bootstrap draws first and the permutation test next, from the same
 // generator, which keeps its state between calls: the order of the calls is
@@ -155,8 +160,8 @@ export class PairedComparison {
   }
 
   verdict(
-    baseline: Run,
-    change: Run,
+    baseline: Experiment,
+    change: Experiment,
     name: string,
     { higherIsBetter }: { readonly higherIsBetter: boolean },
   ): Verdict {
