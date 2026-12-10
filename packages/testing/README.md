@@ -378,6 +378,32 @@ A connection to container be70d49cdb1b… failed. The container exited with code
 
 A container that runs says "The container is running." The engine removes a shared server when it stops, so the error of a shared server that stopped says only "The engine removed the container." ([ADR 0046](./docs/adr/0046-a-connection-to-a-sql-server-that-fails-after-its-readiness-rejects-with-the-state-and-the-last-lines-of-the-output-of-its-container.md)).
 
+##### Log in as a user with only some permissions
+
+`database.login()` creates a login of the server for the test, with a user of the same name in the handle's database that has no permission. It gives `user`, `password` and `config`, the database's `config` with the login's user and password. The test grants what it needs over its own connection of `database.config`, with `quoteIdentifier(login.user)` of `@zukhruf/sql`, then connects with `login.config` ([ADR 0054](./docs/adr/0054-a-sql-server-database-creates-a-login-with-no-permission-and-the-logins-disposal-ends-its-sessions-before-it-drops-it.md)):
+
+```ts
+import { SqlServerDataSource, quoteIdentifier } from '@zukhruf/sql/sqlserver';
+import { SqlServer } from '@zukhruf/testing/sqlserver';
+
+const sqlServer = new SqlServer({ environment: process.env });
+
+test('a reader reads the items', async (t) => {
+  await using database = await sqlServer.database();
+  await using owner = new SqlServerDataSource(database.config);
+  await owner.query('CREATE TABLE dbo.item (id int)', {});
+  await using login = await database.login();
+  await owner.query(
+    `GRANT SELECT ON OBJECT::dbo.item TO ${quoteIdentifier(login.user)}`,
+    {},
+  );
+  await using reader = new SqlServerDataSource(login.config);
+  t.assert.deepEqual(await reader.query('SELECT id FROM dbo.item', {}), []);
+});
+```
+
+Each call gives a new login with a new name and password, created with `CHECK_POLICY = OFF`. The disposal disables the login, ends each of its sessions and waits until they are gone, then drops the user and the login: a login belongs to the server, so the drop of the database does not take it with it. A login whose database was dropped first is dropped too; that drop already ended its sessions in the database. A second disposal does nothing. A test process that dies before the disposal leaves its login on the shared server until the server goes.
+
 ##### SQL Server has Full-Text Search
 
 Microsoft's images have no Full-Text Search, so `CONTAINSTABLE` and `FREETEXTTABLE` fail on them. `SqlServer` runs an image that it builds on the engine: SQL Server 2025 CU11 by digest, with the package `mssql-server-fts` of its version ([ADR 0027](./docs/adr/0027-a-sql-server-with-full-text-search-runs-an-image-that-the-fixture-builds-on-the-engine-from-the-plain-image.md), [ADR 0051](./docs/adr/0051-a-sql-server-runs-one-image-sql-server-2025-cu11-by-digest-with-full-text-search-as-express.md)). The server keeps `VECTOR` and `VECTOR_DISTANCE`.
@@ -830,6 +856,12 @@ interface SqlServerConfig {
 }
 interface SqlServerDatabase extends Database {
   readonly config: SqlServerConfig; // new SqlServerDataSource(config), new sql.ConnectionPool(config)
+  login(options?: CancelOptions): Promise<SqlServerLogin>; // a new login and its user, with no permission
+}
+interface SqlServerLogin extends AsyncDisposable {
+  readonly user: string; // the name of the login and of its user
+  readonly password: string;
+  readonly config: SqlServerConfig; // the database's config as this login
 }
 type SqlServerOptions = Omit<DatabaseOptions, 'image'>; // one image: 2025 CU11 by digest, with Full-Text Search
 class SqlServer {
@@ -997,6 +1029,7 @@ function notInstalled(...packages: [string, ...string[]]): string;
 - [ADR 0051](./docs/adr/0051-a-sql-server-runs-one-image-sql-server-2025-cu11-by-digest-with-full-text-search-as-express.md): a SQL Server runs one image: SQL Server 2025 CU11 by digest, with Full-Text Search, as Express.
 - [ADR 0052](./docs/adr/0052-a-sql-server-keeps-a-stock-of-databases-made-ahead-and-database-takes-one-by-a-rename.md): a SQL Server keeps a stock of databases made ahead, and `database()` takes one by a rename.
 - [ADR 0053](./docs/adr/0053-a-shared-server-can-take-more-than-one-start-attempt.md): a shared server can take more than one start attempt.
+- [ADR 0054](./docs/adr/0054-a-sql-server-database-creates-a-login-with-no-permission-and-the-logins-disposal-ends-its-sessions-before-it-drops-it.md): a SQL Server database creates a login with no permission, and the login's disposal ends its sessions before it drops it.
 
 **Copied code**: [Code copied into this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 

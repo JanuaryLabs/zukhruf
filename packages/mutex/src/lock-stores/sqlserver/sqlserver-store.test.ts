@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -8,6 +7,7 @@ import { createClock } from '@sinonjs/fake-timers';
 import type { Clock } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
+import { quoteIdentifier } from '@zukhruf/sql/sqlserver';
 import { waitFor } from '@zukhruf/testing/async';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
@@ -17,6 +17,7 @@ import {
   type Server,
   serverAt,
   serverFixture,
+  serverOf,
 } from '../../testing/subjects/server.ts';
 import {
   installOn,
@@ -333,41 +334,33 @@ test('open gives its signal to the check, and closes the session whose query the
 });
 
 test('a user with SELECT, INSERT and UPDATE on the table, UPDATE on the sequence and SELECT on the ledger can open and acquire', async () => {
-  // Arrange: the owner installed the store; the user of the app may use it, and create nothing.
-  await using fixture = await sqlServerFixture(process.env);
-  const server = serverAt(fixture.location);
-  const login = `mutex_app_${randomUUID().replaceAll('-', '')}`;
-  const password = `A1!${randomUUID()}`;
+  // Arrange: the owner installed the store; the login of the app may use it, and create nothing.
+  await using database = await new SqlServer({
+    environment: process.env,
+  }).database();
+  await installOn(database);
+  await using login = await database.login();
+  const user = quoteIdentifier(login.user);
   await observe(
-    server,
-    `CREATE LOGIN ${login} WITH PASSWORD = '${password}', CHECK_POLICY = OFF;
-     CREATE USER ${login} FOR LOGIN ${login};
-     GRANT SELECT, INSERT, UPDATE ON OBJECT::dbo.zukhruf_mutex_leases TO ${login};
-     GRANT UPDATE ON OBJECT::dbo.zukhruf_mutex_tokens TO ${login};
-     GRANT SELECT ON OBJECT::dbo.zukhruf_schema_drift TO ${login};`,
+    database,
+    `GRANT SELECT, INSERT, UPDATE ON OBJECT::dbo.zukhruf_mutex_leases TO ${user};
+     GRANT UPDATE ON OBJECT::dbo.zukhruf_mutex_tokens TO ${user};
+     GRANT SELECT ON OBJECT::dbo.zukhruf_schema_drift TO ${user};`,
   );
-  try {
-    // Act
-    const store = await openIn({ ...server, user: login, password });
-    const token = await (async () => {
-      await using held = await store.acquire('report:daily');
-      return held.token.value;
-    })();
 
-    // Assert
-    assert.equal(token, 1n);
-  } finally {
-    // A login belongs to the server, not to the database of the test.
-    await observe(
-      server,
-      `DECLARE @kill nvarchar(max) = N'';
-       SELECT @kill += N'KILL ' + CAST(session_id AS nvarchar(10)) + N';' FROM sys.dm_exec_sessions WHERE login_name = @login;
-       EXEC (@kill);
-       DROP USER ${login};
-       DROP LOGIN ${login};`,
-      { login },
-    );
-  }
+  // Act
+  const store = await openIn({
+    ...serverOf(database),
+    user: login.user,
+    password: login.password,
+  });
+  const token = await (async () => {
+    await using held = await store.acquire('report:daily');
+    return held.token.value;
+  })();
+
+  // Assert
+  assert.equal(token, 1n);
 });
 
 test('a holder that stops renewing loses its key to a waiter leaseDuration after its last renewal, on the clock of the server', async (t) => {

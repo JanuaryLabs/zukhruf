@@ -66,6 +66,10 @@ _Avoid_: Snapshot (the word of Testcontainers for a copy that replaces one datab
 A database that `database()` of a template creates as a copy of the template database, with `STRATEGY FILE_COPY`. It is a database of the run like the others: a database record names it, and the disposal drops it (ADR 0038).
 _Avoid_: Copy, instance (the word of pgtestdb)
 
+**Login**:
+A SQL Server login that `login()` of a database handle creates for one test, with a user of the same name in that database that has no permission: the test grants what it needs. Its handle, `SqlServerLogin`, gives `user`, `password` and `config`. A login belongs to the server, not to the database, so its own disposal ends its sessions, then drops its user and the login (ADR 0054).
+_Avoid_: Account, read-only user (what it may do is the test's grants)
+
 **Lease**:
 A container that runs `cat` on the standard input of the attach of its holder process. When the holder exits for any reason, the attach closes and the engine removes the lease. A process lease tells a reaper that a test process uses one shared server now. `reuse()` takes one for each process and shared server. A creator lease tells a new reaper that the process that created it lives, until that process holds it (ADR 0033).
 _Avoid_: Heartbeat, lock, Ryuk session

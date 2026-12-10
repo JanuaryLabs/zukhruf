@@ -184,7 +184,64 @@ export interface SqlServerDatabase extends Database {
    * database (ADR 0052).
    */
   readonly config: SqlServerConfig;
+  /**
+   * Creates a login of the server for this test, with a user of the same
+   * name in this database that has no permission: the test grants what it
+   * needs over a connection of `config`. The signal ends each wait of the
+   * call (ADR 0054).
+   */
+  login(cancel?: CancelOptions): Promise<SqlServerLogin>;
 }
+
+/**
+ * A handle of a login that `login()` of a SQL Server database created. Its
+ * disposal ends the sessions of the login, then drops its user, when the
+ * database still exists, and the login: a login belongs to the server, not
+ * to the database (ADR 0054).
+ */
+export interface SqlServerLogin extends AsyncDisposable {
+  /** The name of the login and of its user in the database. */
+  readonly user: string;
+  readonly password: string;
+  /** The connection options of the login on the test's database, in the shape of the database's `config`. */
+  readonly config: SqlServerConfig;
+}
+
+/** The prefix of the name of a login that `login()` creates. */
+const LOGIN_PREFIX = 'zukhruf_login_';
+
+/**
+ * The statements that drop the login `user` and its user in `database`. It
+ * disables the login first, so no new session of it starts, kills each of
+ * its sessions once and waits until the server removed them, since DROP
+ * LOGIN fails with 15434 while a session of the login lives. A session that
+ * ended before its KILL fails the KILL with 6106. A database that was
+ * dropped first took the user with it. A login that is gone needs no drop,
+ * so a second disposal does nothing (ADR 0054).
+ */
+const dropLogin = (user: string, database: string) =>
+  `IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'${user}') RETURN;
+ALTER LOGIN [${user}] DISABLE;
+DECLARE @killed TABLE (session_id int PRIMARY KEY);
+DECLARE @session int, @kill nvarchar(30);
+WHILE 1 = 1
+BEGIN
+  SET @session = NULL;
+  SELECT TOP (1) @session = session_id FROM sys.dm_exec_sessions
+  WHERE login_name = N'${user}' AND session_id NOT IN (SELECT session_id FROM @killed);
+  IF @session IS NOT NULL
+  BEGIN
+    INSERT INTO @killed VALUES (@session);
+    SET @kill = N'KILL ' + CAST(@session AS nvarchar(10));
+    BEGIN TRY EXEC (@kill); END TRY
+    BEGIN CATCH IF ERROR_NUMBER() <> 6106 THROW; END CATCH;
+  END
+  ELSE IF EXISTS (SELECT 1 FROM sys.dm_exec_sessions WHERE login_name = N'${user}')
+    WAITFOR DELAY '00:00:00.010';
+  ELSE BREAK;
+END;
+IF DB_ID(N'${database}') IS NOT NULL EXEC (N'USE [${database}]; DROP USER IF EXISTS [${user}];');
+DROP LOGIN [${user}];`;
 
 /**
  * The lines of output that the error of a failed connection carries: the
@@ -318,7 +375,7 @@ export class SqlServer {
         runId,
         sqlserver,
         container.container,
-        (name) => this.#drop(container, name),
+        (name) => this.#dispose(container, sqlserver.drop(name)),
         (name) => this.#take(master, name, cancel.signal),
         cancel,
       );
@@ -628,13 +685,17 @@ SELECT @made AS made;`,
   }
 
   /**
-   * Drops the database `name` through mssql: it ends the sessions in it, then
-   * drops it. A server that is gone or stopped took its databases with it, so
-   * that drop resolves; a paused server still holds them, so that drop
-   * rejects (ADR 0032). Only the reaper of a dead process drops with `sqlcmd`
-   * in the server (ADR 0020 item 8).
+   * Runs the `statements` of a disposal on master through mssql: the drop of
+   * a database, which ends the sessions in it first, or of a login. A server
+   * that is gone or stopped took its databases and its logins with it, so
+   * that disposal resolves; a paused server still holds them, so that
+   * disposal rejects (ADR 0032). Only the reaper of a dead process drops with
+   * `sqlcmd` in the server (ADR 0020 item 8).
    */
-  async #drop(container: ServiceContainer, name: string): Promise<void> {
+  async #dispose(
+    container: ServiceContainer,
+    statements: string,
+  ): Promise<void> {
     const pool = new sql.ConnectionPool({
       ...this.#config(container, 'master'),
       requestTimeout: 0,
@@ -642,7 +703,7 @@ SELECT @made AS made;`,
     pool.on('error', () => {});
     try {
       await pool.connect();
-      await pool.request().query(sqlserver.drop(name));
+      await pool.request().query(statements);
     } catch (error) {
       if (await ended(container.container)) return;
       throw error;
@@ -711,8 +772,50 @@ SELECT @made AS made;`,
       containerId: container.container.id,
       host: config.server,
       port: config.port,
+      login: (cancel = {}) => this.#login(container, database, cancel),
       cleanup: release,
       [Symbol.asyncDispose]: release,
+    };
+  }
+
+  /**
+   * Creates a login with a new name and password, and its user in
+   * `database`, in one transaction, so a create that fails leaves neither.
+   * The login takes CHECK_POLICY = OFF: the policy of the server is not the
+   * test's, and a test needs no password rule (ADR 0054).
+   */
+  async #login(
+    container: ServiceContainer,
+    database: string,
+    cancel: CancelOptions,
+  ): Promise<SqlServerLogin> {
+    const user = `${LOGIN_PREFIX}${randomUUID().replaceAll('-', '')}`;
+    const password = randomUUID();
+    const { signal } = cancel;
+    const master = await this.#master(container, cancel);
+    try {
+      const request = master.request();
+      using _cancelling =
+        signal === undefined
+          ? undefined
+          : addAbortListener(signal, () => request.cancel());
+      await request.query(`SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+CREATE LOGIN [${user}] WITH PASSWORD = N'${password}', CHECK_POLICY = OFF;
+EXEC (N'USE [${database}]; CREATE USER [${user}] FOR LOGIN [${user}];');
+COMMIT TRANSACTION;`);
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw error;
+    } finally {
+      await master.close();
+    }
+    return {
+      user,
+      password,
+      config: { ...this.#config(container, database), user, password },
+      [Symbol.asyncDispose]: () =>
+        this.#dispose(container, dropLogin(user, database)),
     };
   }
 }
