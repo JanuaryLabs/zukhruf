@@ -1,8 +1,10 @@
 # Makes the fixture of graphical-bonferroni.golden.test.ts: the adjusted
 # p-values of graph_test_shortcut of R's graphicalMCP 0.3.1 for each case,
-# capped at 1. graphicalMCP caps at 1 + 1e-14 after its sweep; GraphicalBonferroni
-# caps at 1, as Holm and statsmodels do (ADR 0004), so the script writes
-# pmin(adjusted_p, 1). Below 1 the two caps give the same value.
+# capped at 1, and its rejected hypotheses at the case's alpha (graphicalMCP's
+# default 0.025 unless the case names another). graphicalMCP caps at
+# 1 + 1e-14 after its sweep; GraphicalBonferroni caps at 1, as Holm and
+# statsmodels do (ADR 0004), so the script writes pmin(adjusted_p, 1). Below 1
+# the two caps give the same value.
 #
 # The cases:
 # - the published examples: the shortcut-testing, introduction and
@@ -13,6 +15,8 @@
 # - the Holm graph (bonferroni_holm) for 2 to 5 hypotheses;
 # - the graphs of @zukhruf/evals ManyToOneVerdicts (its ADR 0013): k primary
 #   hypotheses with 1/k each, followed by the secondary hypotheses of each;
+# - adjusted p-values a few ulps above alpha, which graphicalMCP rejects
+#   (round(adjusted_p, 10) <= alpha), and decimal ties of R's round(x, 10);
 # - ties of p / w, where the first hypothesis goes first (which.min);
 # - hypotheses with weight 0, with and without weight later;
 # - seeded random graphs: random_graph of graphicalMCP, and sparse graphs with
@@ -36,19 +40,21 @@ if (packageVersion("graphicalMCP") != "0.3.1") {
 }
 
 cases <- list()
-add <- function(name, hypotheses, transitions, p) {
+add <- function(name, hypotheses, transitions, p, alpha = 0.025) {
   graph <- graph_create(hypotheses, transitions)
-  adjusted <- graph_test_shortcut(graph, p)$outputs$adjusted_p
+  outputs <- graph_test_shortcut(graph, p, alpha)$outputs
   cases[[length(cases) + 1]] <<- list(
     case = name,
     weights = unname(graph$hypotheses),
     transitions = unname(graph$transitions),
     p = p,
-    adjusted = pmin(unname(adjusted), 1)
+    adjusted = pmin(unname(outputs$adjusted_p), 1),
+    alpha = alpha,
+    rejected = unname(outputs$rejected)
   )
 }
-add_graph <- function(name, graph, p) {
-  add(name, unname(graph$hypotheses), unname(graph$transitions), p)
+add_graph <- function(name, graph, p, alpha = 0.025) {
+  add(name, unname(graph$hypotheses), unname(graph$transitions), p, alpha)
 }
 
 # The published examples ------------------------------------------------------
@@ -175,9 +181,9 @@ evals_graph <- function(m, worse = rep(FALSE, length(m)), eps = 2^-20) {
   }
   list(hypotheses = hypotheses, transitions = transitions)
 }
-add_evals <- function(name, m, p, worse = rep(FALSE, length(m))) {
+add_evals <- function(name, m, p, worse = rep(FALSE, length(m)), alpha = 0.025) {
   g <- evals_graph(m, worse)
-  add(name, g$hypotheses, g$transitions, p)
+  add(name, g$hypotheses, g$transitions, p, alpha)
 }
 add_evals("evals: 3 changes, no secondary scores", c(0, 0, 0), c(0.01, 0.03, 0.02))
 add_evals("evals: 1 change, 2 secondary scores", c(2), c(0.01, 0.02, 0.03))
@@ -199,6 +205,30 @@ add_evals(
   "evals: bootstrap p-values of 0 and 1",
   c(2, 2), c(0, 0, 0.02, 1, 0, 0)
 )
+
+# Adjusted p-values at alpha ----------------------------------------------------
+# zukhruf #7746: the weight that comes back to P2 over the 1/3 edges is a few
+# ulps below 1/2, so its adjusted p-value is 0.05000000000048254, and
+# graphicalMCP rejects it at 0.05.
+add_evals(
+  "alpha: 2 changes, 3 secondary scores each, P2 a few ulps above alpha (#7746)",
+  c(3, 3), c(0.01, 0.001, 0.001, 0.001, 0.05, 0.5, 0.5, 0.5),
+  alpha = 0.05
+)
+add_graph("alpha: the Holm graph of 2, an adjusted p-value of alpha", bonferroni_holm(2), c(0.025, 0.04), alpha = 0.05)
+# 0.0500000004 rounds to itself at 10 decimals, so it is not rejected at 0.05;
+# at 9 decimals it would round to 0.05.
+add("alpha: 4e-10 above alpha", 1, matrix(0, 1, 1), 0.0500000004, alpha = 0.05)
+# The doubles 0.05000000005 and 0.025000000049999999 are decimal ties at the
+# 11th digit that R's round(x, 10) takes down (to the even 10th digit), where
+# round(x * 1e10) / 1e10 would take them up, above alpha.
+add("alpha: a decimal tie above 0.05", 1, matrix(0, 1, 1), 0.05000000005, alpha = 0.05)
+add("alpha: a decimal tie above 0.025", 1, matrix(0, 1, 1), 0.025000000049999999, alpha = 0.025)
+add("alpha: 0", c(0.5, 0.5), rbind(c(0, 1), c(1, 0)), c(0, 0.01), alpha = 0)
+# graphicalMCP decides before it caps the adjusted p-values: at alpha 1, an
+# adjusted p-value of 1 is rejected and one of 2 (p 1, weight 1/2) is not.
+add("alpha: 1, an adjusted p-value of 1", 1, matrix(0, 1, 1), 1, alpha = 1)
+add("alpha: 1, adjusted p-values above 1 before the cap", c(0.5, 0.5), rbind(c(0, 1), c(1, 0)), c(1, 0.6), alpha = 1)
 
 # Ties of p / w ----------------------------------------------------------------
 add_graph("ties: the Holm graph of 4, equal p-values", bonferroni_holm(4), c(0.01, 0.01, 0.01, 0.01))
@@ -287,7 +317,9 @@ case_json <- function(case) {
     "   \"weights\": ", vector_json(case$weights), ",\n",
     "   \"transitions\": ", matrix_json(case$transitions), ",\n",
     "   \"p\": ", vector_json(case$p), ",\n",
-    "   \"adjusted\": ", vector_json(case$adjusted), "\n",
+    "   \"adjusted\": ", vector_json(case$adjusted), ",\n",
+    "   \"alpha\": ", number(case$alpha), ",\n",
+    "   \"rejected\": [", paste(tolower(case$rejected), collapse = ", "), "]\n",
     "  }"
   )
 }

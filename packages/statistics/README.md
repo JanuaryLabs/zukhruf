@@ -55,7 +55,7 @@ nanmean([1, NaN, 3]); // 2, as numpy.nanmean(a)
 | `ConfidenceIntervalMethod` | the `method` of `scipy.stats.bootstrap`                                            | A rule that gives the confidence interval of a bootstrap distribution: `of(distribution)`, and states its `level`, the share of the distribution that the interval covers, such as 0.95 (`confidence_level` of SciPy). `PercentileInterval` is one. A caller with a rule of its own writes another.                                                                                                                                                                                                                                                                                                                                                                                      |
 | `PercentileInterval`       | `method='percentile'` of `scipy.stats.bootstrap`                                   | The `low` and the `high` quantile of a bootstrap distribution, both read with one quantile method, as `numpy.percentile` reads them. It sorts a copy, so the distribution does not change. Its `level` is `high` minus `low`.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `IidBootstrap`             | `arch.bootstrap.IIDBootstrap`; `n_resamples` and `bootstrap_distribution` of SciPy | Draws `nResamples` resamples of the data, with replacement. `distribution(data, statistic)` gives the statistic of each resample that has one: a statistic that gives `undefined` for a resample, such as a ratio whose resample has no whole, leaves that resample out, as R boot's `boot.ci` keeps only the finite statistics. `interval(data, statistic, method)` gives the `BootstrapInterval` that a `ConfidenceIntervalMethod` reads from that distribution, with `resamples`, the count it kept, and `nResamples`; when no resample has a value it is `undefined`, and a statistic that always gives a number always gives an interval. Data with no items throws a `RangeError`. |
-| `GraphicalBonferroni`      | `graph_test_shortcut` of R's graphicalMCP 0.3.1                                    | The graphical procedure of Bretz et al. (2009) with weighted Bonferroni tests. `new GraphicalBonferroni({ weights, transitions })` checks the graph as `graph_create` does and keeps a copy; `adjust(pValues)` gives the adjusted p-value of each hypothesis (Bretz et al. 2011), to the last bit of graphicalMCP. A hypothesis whose weight stays 0 gets 1.                                                                                                                                                                                                                                                                                                                             |
+| `GraphicalBonferroni`      | `graph_test_shortcut` of R's graphicalMCP 0.3.1                                    | The graphical procedure of Bretz et al. (2009) with weighted Bonferroni tests. `new GraphicalBonferroni({ weights, transitions })` checks the graph as `graph_create` does and keeps a copy; `adjust(pValues)` gives the adjusted p-value of each hypothesis (Bretz et al. 2011), to the last bit of graphicalMCP; `test(pValues, { alpha })` also gives graphicalMCP's `rejected`. A hypothesis whose weight stays 0 gets 1.                                                                                                                                                                                                                                                            |
 
 The random generator is an input. `randomIndex(n)` gives an index from 0 to n − 1. Each item of a resample takes one call, in order, resample by resample, as a Python loop over the same generator does. So `(n) => random.randrange(n)` of python-random draws as CPython's `random.Random`, and a port of NumPy's `default_rng` draws as `integers(0, n, n)` when it draws one index for each call. An index out of range throws a `RangeError`.
 
@@ -106,9 +106,10 @@ const graph = new GraphicalBonferroni({
   ],
 });
 graph.adjust([0.018, 0.01, 0.105, 0.006]); // [0.023999999999999997, 0.02, 0.105, 0.023999999999999997]
+graph.test([0.018, 0.01, 0.105, 0.006], { alpha: 0.025 }).rejected; // [true, true, false, true]
 ```
 
-The sweep takes the hypothesis with the smallest p / w, the first one on a tie, gives it the largest p / w met so far, capped at 1, and updates the graph (Algorithm 1). A hypothesis whose weight is 0 has p / w = Infinity, also when p is 0, so its adjusted p-value is 1 until it gets weight. A hypothesis is rejected at alpha when its adjusted p-value is at most alpha. The recipe [Test many hypotheses with a graph](./docs/recipes/test-many-hypotheses-with-a-graph.md) walks through the example.
+The sweep takes the hypothesis with the smallest p / w, the first one on a tie, gives it the largest p / w met so far, capped at 1, and updates the graph (Algorithm 1). A hypothesis whose weight is 0 has p / w = Infinity, also when p is 0, so its adjusted p-value is 1 until it gets weight. `test` rejects a hypothesis at alpha as `graph_test_shortcut` does: when its adjusted p-value before the cap, rounded to 10 decimals as R's `round` rounds, is at most alpha. The sweep carries weight in doubles, so an adjusted p-value that is alpha in theory can come out a few ulps above it, such as 0.05000000000048254, and it is still rejected (ADR 0005). Read `rejected` rather than comparing the adjusted p-values with alpha yourself. The recipe [Test many hypotheses with a graph](./docs/recipes/test-many-hypotheses-with-a-graph.md) walks through the example.
 
 ## Errors
 
@@ -130,6 +131,7 @@ Each error is a `RangeError`. Its message says which input is out of range.
 | `RangeError` | A row of `transitions` sums to more than 1: `The transitions from hypothesis 3 sum to at most 1, not 1.25`.                                               |
 | `RangeError` | `GraphicalBonferroni.adjust` gets another number of p-values: `A graph of 4 hypotheses adjusts 4 p-values, not 3`.                                        |
 | `RangeError` | `GraphicalBonferroni.adjust` gets a p-value below 0, above 1, or NaN: `A p-value is from 0 to 1, not 1.2 (hypothesis 2)`.                                 |
+| `RangeError` | `GraphicalBonferroni.test` gets an alpha below 0, above 1, or NaN: `Alpha is from 0 to 1, not 1.5`. It checks the p-values first, as `adjust` does.       |
 
 The bounds of a graph allow the tolerance of R's `all.equal`, 2^-26, as `graph_create` of graphicalMCP does. Hypotheses are numbered from 1 in the messages, as graphicalMCP names them H1, H2 and so on.
 
@@ -206,6 +208,12 @@ class GraphicalBonferroni implements MultipleTestCorrection {
     readonly transitions: readonly (readonly number[])[];
   });
   adjust(pValues: readonly number[]): number[];
+  // graphicalMCP's rejected: round(adjusted p before the cap at 1, 10) <= alpha.
+  // Throws RangeError for an alpha out of 0 to 1.
+  test(
+    pValues: readonly number[],
+    options: { readonly alpha: number },
+  ): { adjusted: number[]; rejected: boolean[] };
 }
 
 class IidBootstrap {
@@ -248,4 +256,5 @@ class BootstrapInterval extends ConfidenceInterval {
 - [ADR 0001: one home for the percentile bootstrap that six places copied, reached through a workspace path](docs/adr/0001-one-home-for-the-percentile-bootstrap-that-six-places-copied.md)
 - [ADR 0002: one home for the pairwise sum of NumPy that four places copied](docs/adr/0002-one-home-for-the-pairwise-sum-of-numpy-that-four-places-copied.md)
 - [ADR 0003: a multiple-test correction is a Strategy, and Holm moves here from mteb](docs/adr/0003-a-multiple-test-correction-is-a-strategy-and-holm-moves-here-from-mteb.md)
-- [ADR 0004: graphical multiple testing lives here beside Holm, with the values of graphicalMCP](docs/adr/0004-graphical-multiple-testing-lives-here-beside-holm-with-the-values-of-graphicalmcp.md)
+- [ADR 0004: graphical multiple testing lives here beside Holm, with the values of graphicalMCP](docs/adr/0004-graphical-multiple-testing-lives-here-beside-holm-with-the-values-of-graphicalmcp.md) (superseded in part by ADR 0005)
+- [ADR 0005: GraphicalBonferroni also gives the rejections of graphicalMCP at alpha](docs/adr/0005-graphical-bonferroni-also-gives-the-rejections-of-graphicalmcp-at-alpha.md)

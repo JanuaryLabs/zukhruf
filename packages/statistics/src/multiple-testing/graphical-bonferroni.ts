@@ -88,6 +88,32 @@ export class GraphicalBonferroni implements MultipleTestCorrection {
   // updates the graph. A hypothesis whose weight is 0 has p / w = Infinity,
   // also when p is 0, so its adjusted p-value is 1 until it gets weight.
   adjust(pValues: readonly number[]): number[] {
+    return this.#sweep(pValues).map((p) => Math.min(p, 1));
+  }
+
+  // The decision of graph_test_shortcut of graphicalMCP 0.3.1 at the level
+  // alpha, in the order of the weights: the adjusted p-values, as adjust gives
+  // them, and whether each hypothesis is rejected. A hypothesis is rejected
+  // when its adjusted p-value before the cap at 1, rounded to 10 decimals, is
+  // at most alpha (graph_test_shortcut.R:162). The sweep carries weight over
+  // edges such as 1/3 in doubles, so an adjusted p-value that is alpha in
+  // theory can come out a few ulps above it, and it is still rejected
+  // (graphicalMCP, graph_test_closure.R:315-319; ADR 0004). alpha is checked
+  // as graphicalMCP checks it: from 0 to 1, after the p-values.
+  test(
+    pValues: readonly number[],
+    { alpha }: { readonly alpha: number },
+  ): { adjusted: number[]; rejected: boolean[] } {
+    const uncapped = this.#sweep(pValues);
+    if (!(alpha >= 0 && alpha <= 1))
+      throw new RangeError(`Alpha is from 0 to 1, not ${alpha}`);
+    return {
+      adjusted: uncapped.map((p) => Math.min(p, 1)),
+      rejected: uncapped.map((p) => roundTo10Decimals(p) <= alpha),
+    };
+  }
+
+  #sweep(pValues: readonly number[]): number[] {
     const n = this.#weights.length;
     if (pValues.length !== n)
       throw new RangeError(
@@ -118,12 +144,32 @@ export class GraphicalBonferroni implements MultipleTestCorrection {
         }
       }
       running = Math.max(running, smallest);
-      adjusted[chosen] = Math.min(running, 1);
+      adjusted[chosen] = running;
       left.delete(chosen);
       [weights, transitions] = deleted(weights, transitions, chosen);
     }
     return adjusted;
   }
+}
+
+// R's round(x, 10) (R 4.0.0 and later, src/nmath/fround.c) for an x of 0 or
+// more: of x * 10^10 rounded down and up, each divided by 10^10, the one
+// nearer to x, and the one rounded down when that is even and the two are as
+// near. fround returns an x of about 10^5 or more as it is, which this port
+// may change in its last digits; such an x is above every alpha either way.
+// It is not Math.round(x * 1e10) / 1e10: the double 0.05000000005 rounds to
+// 0.05 in R and to 0.0500000001 with Math.round. 10^10 is a double exactly,
+// as R_pow_di computes it.
+function roundTo10Decimals(x: number): number {
+  const scaled = x * 1e10;
+  const down = Math.floor(scaled);
+  const lower = down / 1e10;
+  const upper = Math.ceil(scaled) / 1e10;
+  const toUpper = upper - x;
+  const toLower = x - lower;
+  return toUpper < toLower || (down % 2 === 1 && toUpper === toLower)
+    ? upper
+    : lower;
 }
 
 // The graph after hypothesis j leaves it (Bretz et al. 2009, Algorithm 1),

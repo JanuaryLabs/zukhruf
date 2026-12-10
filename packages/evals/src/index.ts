@@ -33,11 +33,20 @@ export {
   decide,
 } from './scoring/paired-bootstrap.ts';
 export {
-  type ComparisonVerdicts,
-  type CorrectedVerdict,
-  PairedVerdicts,
-  type PrimaryVerdict,
-} from './scoring/paired-verdicts.ts';
+  type AdjustedVerdict,
+  type ChangeVerdicts,
+  type ClosedGate,
+  type IdentifiedRun,
+  ManyToOneVerdicts,
+  type OpenGate,
+  type Score,
+  type SecondaryVerdict,
+  type UntestedScore,
+} from './scoring/many-to-one-verdicts.ts';
+export {
+  AllPairsVerdicts,
+  type PairVerdict,
+} from './scoring/all-pairs-verdicts.ts';
 export {
   Bars,
   type Cell,

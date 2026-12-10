@@ -5,15 +5,15 @@ import { defaultRng } from '@zukhruf/random';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
 import {
-  type CorrectedVerdict,
+  type AdjustedVerdict,
+  ManyToOneVerdicts,
   PairedBootstrap,
-  PairedVerdicts,
-  type PrimaryVerdict,
   Ratio,
   RunLog,
   RunPair,
   type Sample,
   Table,
+  type UntestedScore,
   type Weighted,
 } from '../index.ts';
 import { higher } from '../testing/higher.ts';
@@ -88,18 +88,21 @@ const scripted = (...against: number[]) => {
   });
 };
 
-// The section of the verdicts that PairedVerdicts gives on the two runs of
-// the pair, as a host composes them.
+// The baseline and the change of the pair, with the ids of their logs.
+const runsOf = (pair: RunPair<string, Weighted>) => ({
+  baseline: { id: pair.baseline.info.id, run: pair.baseline.run() },
+  changes: [{ id: pair.change.info.id, run: pair.change.run() }] as const,
+});
+
+// The section of the verdicts that ManyToOneVerdicts gives on the pair, its
+// change the one change of the family, as a host composes them.
 const verdictsSection = (
   pair: RunPair<string, Weighted>,
-  options: ConstructorParameters<typeof PairedVerdicts>[0],
-) =>
-  new Verdicts(pair, {
-    verdicts: new PairedVerdicts(options).verdicts(
-      pair.baseline.run(),
-      pair.change.run(),
-    ),
-  });
+  options: ConstructorParameters<typeof ManyToOneVerdicts>[0],
+) => {
+  const [verdicts] = new ManyToOneVerdicts(options).verdicts(runsOf(pair));
+  return new Verdicts(pair, { verdicts });
+};
 
 const table = (section: Verdicts<string, Weighted>) => {
   const [primitive] = section.primitives;
@@ -112,7 +115,7 @@ const texts = (section: Verdicts<string, Weighted>) => {
   return { columns, rows: rows.map((cells) => cells.map(({ text }) => text)) };
 };
 
-test('each row gives Run#total of each run and the numbers of its verdict, with the primary score first and the others in the order of the verdicts', () => {
+test('each row gives Run#total of each run and the numbers of its verdict, with the primary score first and the secondary scores in the order of the verdicts', () => {
   const ratios = (recall: Ratio, precision: Ratio, f1: Ratio) => ({
     recall,
     precision,
@@ -135,23 +138,26 @@ test('each row gives Run#total of each run and the numbers of its verdict, with 
   const generator = defaultRng(11);
   const baseline = pair.baseline.run();
   const change = pair.change.run();
-  const verdicts = new PairedVerdicts({
-    scores: [higher('recall'), higher('precision'), higher('f1')],
-    primary: 'precision',
+  const [verdicts] = new ManyToOneVerdicts({
+    primary: higher('recall'),
+    secondaries: [higher('precision'), higher('f1')],
     bootstrap: new PairedBootstrap({
       nResamples: 200,
       randomIndex: (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
       interval: percentile,
     }),
-  }).verdicts(baseline, change);
+  }).verdicts({
+    baseline: { id: 'baseline', run: baseline },
+    changes: [{ id: 'change', run: change }],
+  });
   const signed = (value: number) =>
     value.toLocaleString('en', {
       signDisplay: 'exceptZero',
       minimumFractionDigits: 3,
       maximumFractionDigits: 3,
     });
-  const row = (entry: PrimaryVerdict | CorrectedVerdict) => {
-    assert.ok(entry.result !== 'untested');
+  const row = (entry: AdjustedVerdict | UntestedScore) => {
+    assert.ok('adjusted' in entry);
     const {
       name,
       difference: { observed, low, high },
@@ -163,29 +169,30 @@ test('each row gives Run#total of each run and the numbers of its verdict, with 
       change.total(name).value.toFixed(3),
       `${signed(observed)} [${signed(low)}, ${signed(high)}]`,
       p.toFixed(3),
-      'holm' in entry ? entry.holm.toFixed(3) : '—',
+      entry.adjusted.toFixed(3),
     ];
   };
 
   const { rows } = texts(new Verdicts(pair, { verdicts }));
 
+  assert.equal(verdicts.gate, 'open');
   assert.deepEqual(
     rows.map((cells) => cells.slice(0, -1)),
-    [verdicts.primary, ...verdicts.others].map(row),
+    [verdicts.primary, ...verdicts.secondaries].map(row),
   );
   assert.deepEqual(
     rows.map(([name]) => name),
-    ['precision', 'recall', 'f1'],
+    ['recall', 'precision', 'f1'],
   );
 });
 
-test('the columns name each number, and the difference is signed with its interval', () => {
+test('the columns name each number, the difference is signed with its interval, and a score behind a closed gate shows its numbers and reads no difference', () => {
   const section = verdictsSection(
     pairOf({ values_f1: 'rises', recall: 'falls' }),
     {
-      scores: [higher('values_f1'), higher('recall')],
-      primary: 'values_f1',
-      bootstrap: scripted(50, 50),
+      primary: higher('values_f1'),
+      secondaries: [higher('recall')],
+      bootstrap: scripted(50, 0),
     },
   );
 
@@ -196,7 +203,7 @@ test('the columns name each number, and the difference is signed with its interv
       'change',
       'difference',
       'p',
-      'Holm p',
+      'adjusted p',
       'verdict',
     ],
     rows: [
@@ -206,15 +213,15 @@ test('the columns name each number, and the difference is signed with its interv
         '0.750',
         '+0.500 [-1.000, +0.500]',
         '1.000',
-        '—',
+        '1.000',
         'no difference',
       ],
       [
         'recall',
         '0.750',
         '0.250',
-        '-0.500 [-0.500, +1.000]',
-        '1.000',
+        '-0.500 [-0.500, -0.500]',
+        '0.000',
         '1.000',
         'no difference',
       ],
@@ -228,7 +235,7 @@ void test.each(
       name: 'a p of 0.04 among two scores is 0.08 after Holm',
       against: [2, 2, 10],
       expected: [
-        ['primary', '0.040', '—', 'better'],
+        ['primary', '0.040', '0.040', 'better'],
         ['recall', '0.040', '0.080', 'no difference'],
         ['precision', '0.200', '0.200', 'no difference'],
       ],
@@ -237,19 +244,19 @@ void test.each(
       name: 'a p of 0.02 among two scores is 0.04 after Holm',
       against: [2, 1, 10],
       expected: [
-        ['primary', '0.040', '—', 'better'],
+        ['primary', '0.040', '0.040', 'better'],
         ['recall', '0.020', '0.040', 'better'],
         ['precision', '0.200', '0.200', 'no difference'],
       ],
     },
   ],
   ({ name, against, expected }) =>
-    test(`the primary score's row has no Holm p and each other row shows its Holm p: ${name}`, () => {
+    test(`each row shows its adjusted p: ${name}`, () => {
       const section = verdictsSection(
         pairOf({ primary: 'rises', recall: 'rises', precision: 'rises' }),
         {
-          scores: [higher('primary'), higher('recall'), higher('precision')],
-          primary: 'primary',
+          primary: higher('primary'),
+          secondaries: [higher('recall'), higher('precision')],
           bootstrap: scripted(...against),
         },
       );
@@ -314,8 +321,8 @@ void test.each(
   ({ shape, higherIsBetter, against, verdict, tone }) =>
     test(`a score that ${shape}, better ${higherIsBetter ? 'higher' : 'lower'}, with a p of ${(2 * against) / 100}, reads ${verdict} with the tone ${tone}`, () => {
       const section = verdictsSection(pairOf({ cost: shape }), {
-        scores: [{ name: 'cost', higherIsBetter }],
-        primary: 'cost',
+        primary: { name: 'cost', higherIsBetter },
+        secondaries: [],
         bootstrap: scripted(against),
       });
 
@@ -334,18 +341,25 @@ void test.each(
         'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]',
     },
     {
-      name: 'a primary score worse beyond chance, and two other scores',
+      name: 'a primary score worse beyond chance, and two secondary scores behind its closed gate',
       scores: { values_f1: 'falls', recall: 'rises', precision: 'rises' },
-      against: [0, 0, 50],
+      against: [0, 0, 0],
       claim:
-        'deepseek is worse than haiku beyond chance on values_f1: -0.500 [-0.500, -0.500]; of the other 2 scores, after Holm, 1 better and 0 worse',
+        'deepseek is worse than haiku beyond chance on values_f1: -0.500 [-0.500, -0.500]; the other 2 scores are not beyond chance: the primary score is worse',
     },
     {
-      name: 'a primary score with no difference, and one other score',
+      name: 'a primary score with no difference, and one secondary score behind its closed gate',
       scores: { values_f1: 'rises', recall: 'falls' },
       against: [50, 0],
       claim:
-        'No difference beyond chance on values_f1 (+0.500 [-1.000, +0.500]); of the other 1 score, after Holm, 0 better and 1 worse',
+        'No difference beyond chance on values_f1 (+0.500 [-1.000, +0.500]); the other score is not beyond chance: the primary score did not pass',
+    },
+    {
+      name: 'a primary score better beyond chance, and two secondary scores',
+      scores: { values_f1: 'rises', recall: 'rises', precision: 'falls' },
+      against: [0, 0, 50],
+      claim:
+        'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]; of the other 2 scores, 1 better and 0 worse',
     },
     {
       name: 'an untested primary score, with no other score',
@@ -354,11 +368,32 @@ void test.each(
       claim: 'values_f1 is untested: no resample gave it a whole in both runs',
     },
     {
-      name: 'an untested primary score, and two other scores of which one is untested',
+      name: 'an untested primary score, and two secondary scores behind its closed gate of which one is untested',
       scores: { values_f1: 'empty', recall: 'rises', precision: 'empty' },
       against: [0, 0, 0],
       claim:
-        'values_f1 is untested: no resample gave it a whole in both runs; of the other 2 scores, after Holm, 1 better, 0 worse and 1 untested',
+        'values_f1 is untested: no resample gave it a whole in both runs; of the other 2 scores, 1 not beyond chance and 1 untested: the primary score did not pass',
+    },
+    {
+      name: 'an untested primary score, and two tested secondary scores behind its closed gate',
+      scores: { values_f1: 'empty', recall: 'rises', precision: 'falls' },
+      against: [0, 0, 0],
+      claim:
+        'values_f1 is untested: no resample gave it a whole in both runs; the other 2 scores are not beyond chance: the primary score did not pass',
+    },
+    {
+      name: 'a primary score worse beyond chance, and two secondary scores behind its closed gate that are untested',
+      scores: { values_f1: 'falls', recall: 'empty', precision: 'empty' },
+      against: [0, 0, 0],
+      claim:
+        'deepseek is worse than haiku beyond chance on values_f1: -0.500 [-0.500, -0.500]; the other 2 scores are untested',
+    },
+    {
+      name: 'a primary score better beyond chance, and two secondary scores of which one is untested',
+      scores: { values_f1: 'rises', recall: 'rises', precision: 'empty' },
+      against: [0, 0, 0],
+      claim:
+        'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]; of the other 2 scores, 1 better, 0 worse and 1 untested',
     },
     {
       name: 'a primary score better beyond chance, and one other score that is untested',
@@ -368,18 +403,19 @@ void test.each(
         'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]; the other score is untested',
     },
     {
-      name: 'every score untested',
-      scores: { values_f1: 'empty', recall: 'empty', precision: 'empty' },
+      name: 'a primary score better beyond chance, and two secondary scores that are untested',
+      scores: { values_f1: 'rises', recall: 'empty', precision: 'empty' },
       against: [0, 0, 0],
       claim:
-        'values_f1 is untested: no resample gave it a whole in both runs; the other 2 scores are untested',
+        'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]; the other 2 scores are untested',
     },
   ] as const,
   ({ name, scores, against, claim }) =>
     test(`the claim leads with the primary score: ${name}`, () => {
+      const [, ...secondaries] = Object.keys(scores);
       const section = verdictsSection(pairOf(scores), {
-        scores: Object.keys(scores).map(higher),
-        primary: 'values_f1',
+        primary: higher('values_f1'),
+        secondaries: secondaries.map(higher),
         bootstrap: scripted(...against),
       });
 
@@ -391,8 +427,8 @@ test('the row of an untested score has its totals of no whole, no difference and
   const section = verdictsSection(
     pairOf({ primary: 'rises', empty: 'empty', recall: 'rises' }),
     {
-      scores: [higher('primary'), higher('empty'), higher('recall')],
-      primary: 'primary',
+      primary: higher('primary'),
+      secondaries: [higher('empty'), higher('recall')],
       bootstrap: scripted(2, 0, 2),
     },
   );
@@ -423,8 +459,8 @@ test('verdicts render as HTML and Markdown with their claim and with no NaN', ()
   const section = verdictsSection(
     pairOf({ values_f1: 'rises', recall: 'falls' }),
     {
-      scores: [higher('values_f1'), { name: 'recall', higherIsBetter: false }],
-      primary: 'values_f1',
+      primary: higher('values_f1'),
+      secondaries: [{ name: 'recall', higherIsBetter: false }],
       bootstrap: scripted(0, 50),
     },
   );
@@ -439,7 +475,7 @@ test('verdicts render as HTML and Markdown with their claim and with no NaN', ()
       html: { claim: true, nan: false },
       markdown: {
         heading:
-          'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]; of the other 1 score, after Holm, 0 better and 0 worse',
+          'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]; of the other 1 score, 0 better and 0 worse',
         nan: false,
       },
     },
@@ -461,8 +497,8 @@ test('a difference from fewer resamples than the bootstrap drew says how many it
   const draws = [0, 0, 1, 1];
 
   const section = verdictsSection(pair, {
-    scores: [higher('recall')],
-    primary: 'recall',
+    primary: higher('recall'),
+    secondaries: [],
     bootstrap: new PairedBootstrap({
       nResamples: 2,
       randomIndex: () => draws.shift() ?? Number.NaN,
@@ -475,3 +511,53 @@ test('a difference from fewer resamples than the bootstrap drew says how many it
     ['+1.000 [+1.000, +1.000] from 1 of 2 resamples'],
   );
 });
+
+test('the claim names the family when it holds more than one change', () => {
+  const pair = pairOf({ values_f1: 'rises', recall: 'rises' });
+  const { baseline, changes } = runsOf(pair);
+  const [deepseek] = changes;
+
+  const [verdicts] = new ManyToOneVerdicts({
+    primary: higher('values_f1'),
+    secondaries: [higher('recall')],
+    bootstrap: scripted(0, 0, 0, 0, 0, 0),
+  }).verdicts({
+    baseline,
+    changes: [
+      deepseek,
+      { id: 'qwen', run: deepseek.run },
+      { id: 'mistral', run: deepseek.run },
+    ],
+  });
+
+  assert.equal(
+    new Verdicts(pair, { verdicts }).claim,
+    'deepseek is better than haiku beyond chance on values_f1, corrected for 3 changes: +0.500 [+0.500, +0.500]; of the other 1 score, 1 better and 0 worse',
+  );
+});
+
+void test.each(
+  [
+    { name: "the baseline's", baseline: 'gpt', change: 'deepseek' },
+    { name: "the change's", baseline: 'haiku', change: 'gpt' },
+  ],
+  ({ name, baseline, change }) =>
+    test(`a pair whose ids are not the verdicts' is a RangeError: ${name}`, () => {
+      const pair = pairOf({ values_f1: 'rises' });
+      const runs = runsOf(pair);
+
+      const [verdicts] = new ManyToOneVerdicts({
+        primary: higher('values_f1'),
+        secondaries: [],
+        bootstrap: scripted(0),
+      }).verdicts({
+        baseline: { ...runs.baseline, id: baseline },
+        changes: [{ ...runs.changes[0], id: change }],
+      });
+
+      assert.throws(() => new Verdicts(pair, { verdicts }), {
+        name: 'RangeError',
+        message: `The pair compares "deepseek" with "haiku", and the verdicts compare "${change}" with "${baseline}"`,
+      });
+    }),
+);

@@ -182,6 +182,38 @@ void test.each(
         new GraphicalBonferroni(holmGraph(2)).adjust([0.5, Number.NaN]),
       message: 'A p-value is from 0 to 1, not NaN (hypothesis 2)',
     },
+    {
+      when: 'test gets an alpha above 1',
+      act: () =>
+        new GraphicalBonferroni(holmGraph(2)).test([0.01, 0.02], {
+          alpha: 1.5,
+        }),
+      message: 'Alpha is from 0 to 1, not 1.5',
+    },
+    {
+      when: 'test gets an alpha below 0',
+      act: () =>
+        new GraphicalBonferroni(holmGraph(2)).test([0.01, 0.02], {
+          alpha: -0.05,
+        }),
+      message: 'Alpha is from 0 to 1, not -0.05',
+    },
+    {
+      when: 'test gets an alpha that is NaN',
+      act: () =>
+        new GraphicalBonferroni(holmGraph(2)).test([0.01, 0.02], {
+          alpha: Number.NaN,
+        }),
+      message: 'Alpha is from 0 to 1, not NaN',
+    },
+    {
+      when: 'test gets a p-value above 1 and an alpha above 1, as graphicalMCP checks the p-values first',
+      act: () =>
+        new GraphicalBonferroni(holmGraph(2)).test([0.01, 1.2], {
+          alpha: 1.5,
+        }),
+      message: 'A p-value is from 0 to 1, not 1.2 (hypothesis 2)',
+    },
   ],
   ({ when, act, message }) =>
     test(`GraphicalBonferroni throws a RangeError for ${when}`, () => {

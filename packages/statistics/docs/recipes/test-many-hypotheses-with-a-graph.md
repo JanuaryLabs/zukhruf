@@ -9,8 +9,7 @@
 1. Write the hypothesis weights: `weights[i]` is the share of alpha that hypothesis i holds at the start. Each is from 0 to 1, and they sum to at most 1.
 2. Write the transition weights as a matrix: `transitions[i][j]` is the share of the weight of hypothesis i that goes to hypothesis j when i is rejected. Each is from 0 to 1, each row sums to at most 1, and `transitions[i][i]` is 0.
 3. Make a `GraphicalBonferroni` with both. A graph out of these bounds throws a `RangeError`.
-4. Give the p-values, in the order of the weights, to `adjust`.
-5. Reject each hypothesis whose adjusted p-value is at most alpha.
+4. Give the p-values, in the order of the weights, and alpha to `test`. It gives the adjusted p-values and which hypotheses are rejected at alpha, as `graph_test_shortcut` gives them.
 
 ## The program
 
@@ -31,11 +30,10 @@ const graph = new GraphicalBonferroni({
   ],
 });
 const p = [0.018, 0.01, 0.105, 0.006];
-const adjusted = graph.adjust(p);
-const alpha = 0.025;
+const { adjusted, rejected } = graph.test(p, { alpha: 0.025 });
 for (const [index, value] of adjusted.entries())
   console.log(
-    `H${index + 1}: p ${p[index]}, adjusted ${value}, rejected ${value <= alpha}`,
+    `H${index + 1}: p ${p[index]}, adjusted ${value}, rejected ${rejected[index]}`,
   );
 
 // The same p-values with Holm, which treats the four hypotheses alike.
@@ -62,12 +60,12 @@ graphicalMCP prints the same values to 3 digits: `0.024 0.020 0.105 0.024`.
 
 ## Things to know
 
-- **The result is the adjusted p-values only, as `Holm` gives them.** A hypothesis is rejected at alpha when its adjusted p-value is at most alpha (Bretz et al. 2011). There is no `alpha` argument, no list of rejections and no order of the sweep ([ADR 0004](../adr/0004-graphical-multiple-testing-lives-here-beside-holm-with-the-values-of-graphicalmcp.md)).
+- **Read `rejected`, not `adjusted <= alpha`.** `test` rejects a hypothesis when its adjusted p-value, rounded to 10 decimals as R's `round` rounds, is at most alpha, as graphicalMCP does. The sweep carries weight over edges such as 1/3 in doubles, so an adjusted p-value that is alpha in theory can come out a few ulps above it: in the graph of `@zukhruf/evals` with 2 changes and 3 secondary scores each, P2 gets 0.05000000000048254, and graphicalMCP and `test` reject it at 0.05 ([ADR 0005](../adr/0005-graphical-bonferroni-also-gives-the-rejections-of-graphicalmcp-at-alpha.md)). `adjust` gives the adjusted p-values alone, as `Holm` does. There is no order of the sweep ([ADR 0004](../adr/0004-graphical-multiple-testing-lives-here-beside-holm-with-the-values-of-graphicalmcp.md)).
 - **A tie goes to the first hypothesis.** Among the hypotheses left, the sweep takes the one with the smallest p / w, and the first one on a tie, as R's `which.min`. Another order of a tie can change the last bit of a later value.
 - **A hypothesis whose weight is 0 has p / w = Infinity, also when p is 0.** Until it gets weight, its adjusted p-value is 1. graphicalMCP throws when only such hypotheses with p 0 are left, and gMCP gives them 0 ([ADR 0004](../adr/0004-graphical-multiple-testing-lives-here-beside-holm-with-the-values-of-graphicalmcp.md)).
 - **The checks allow R's tolerance.** A weight, a transition or a sum within 2^-26 (about 1.49e-8, R's `all.equal`) of 0 or 1 is taken, as `graph_create` takes it. So the Holm graph of 10, whose rows of nine transitions of 1/9 add up to 1.0000000000000002, is taken.
 - **The constructor keeps a copy of the graph.** A later change to the arrays changes no adjusted p-value.
 - **The Holm graph gives Holm's decisions, not its bits.** The graph with weights 1/n and transitions 1/(n − 1) computes p / (1/n) and updated weights, where `Holm` computes p · (n − k + 1). The values differ by at most 4 machine epsilons, relative (`src/multiple-testing/graphical-bonferroni.test.ts`). Use `Holm` when you need statsmodels' bits.
-- **A graph with sign-dependent edges is built by its caller.** `@zukhruf/evals` builds its graph from the observed signs before it calls `adjust` (its ADR 0013). The procedure has no notion of the direction of a rejection.
+- **A graph with sign-dependent edges is built by its caller.** `@zukhruf/evals` builds its graph from the observed signs before it calls `test` (its ADR 0013). The procedure has no notion of the direction of a rejection.
 
 The errors are in the [README](../../README.md#errors).

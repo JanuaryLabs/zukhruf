@@ -52,7 +52,7 @@ The confidence interval that two quantiles of the bootstrap distribution give, b
 The confidence interval of (change − baseline). It lies above 0 when the change is better on every likely resample, and below 0 when it is worse. `DifferenceInterval` also holds the observed difference: the difference that the data gives. The verdict that a caller reads from it stays with the caller.
 
 **Adjusted p-value**:
-The p-value of one test of a family after a multiple-test correction: the smallest level at which the correction rejects the test. A test is rejected at a level when its adjusted p-value is at most that level (Bretz et al. 2011). `Holm` and `GraphicalBonferroni` give one for each p-value, in the order of the p-values.
+The p-value of one test of a family after a multiple-test correction: the smallest level at which the correction rejects the test. A test is rejected at a level when its adjusted p-value is at most that level (Bretz et al. 2011); `GraphicalBonferroni.test` reads it rounded to 10 decimals, as graphicalMCP does, so float error a few ulps above the level still rejects (ADR 0005). `Holm` and `GraphicalBonferroni` give one for each p-value, in the order of the p-values.
 _Avoid_: corrected p-value, q-value (the term of a false discovery rate)
 
 **Graph**:

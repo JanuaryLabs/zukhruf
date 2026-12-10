@@ -38,8 +38,21 @@ export type TestedVerdict = Counts & {
 
 export type UntestedVerdict = Counts & { readonly result: 'untested' };
 
-// The level at or below which a deciding p-value counts.
-const ALPHA = 0.05;
+// The level of every test of a comparison: at or below it a deciding p-value
+// counts.
+export const ALPHA = 0.05;
+
+// The result of a test that rejected its null hypothesis or not, read in the
+// direction of its score: a test that did not reject is inconclusive, and the
+// sign of the observed difference of one that did says better or worse.
+export const resultOf = (
+  rejected: boolean,
+  observed: number,
+  higherIsBetter: boolean,
+): TestedVerdict['result'] => {
+  if (!rejected) return 'inconclusive';
+  return observed * (higherIsBetter ? 1 : -1) > 0 ? 'better' : 'worse';
+};
 
 // The result of a test from the p-value that decides it, read in the
 // direction of its score: a difference counts when p is at most 0.05, as a
@@ -49,16 +62,60 @@ export const decide = (
   p: number,
   observed: number,
   higherIsBetter: boolean,
-): TestedVerdict['result'] => {
-  if (p > ALPHA) return 'inconclusive';
-  return observed * (higherIsBetter ? 1 : -1) > 0 ? 'better' : 'worse';
-};
+): TestedVerdict['result'] => resultOf(p <= ALPHA, observed, higherIsBetter);
 
 // One test in the two runs: its unit in each run, the mean of its epochs
 // times the weight of its case (testUnit).
 type Pair = {
   readonly baseline: Ratio;
   readonly change: Ratio;
+};
+
+// Two times the smaller share of the differences at or below 0 and at or
+// above 0, at most 1. A share is of the resamples that have a difference.
+const pOf = (distribution: readonly number[]): number => {
+  const share = (side: (value: number) => boolean) =>
+    distribution.filter(side).length / distribution.length;
+  return Math.min(
+    1,
+    2 *
+      Math.min(
+        share((value) => value <= 0),
+        share((value) => value >= 0),
+      ),
+  );
+};
+
+// No value when either run has no whole on the pairs.
+const differenceOf = (pairs: readonly Pair[]): number | undefined => {
+  const change = RatioOfSums.of(pairs.map((pair) => pair.change)).ratio
+    .quotient;
+  const baseline = RatioOfSums.of(pairs.map((pair) => pair.baseline)).ratio
+    .quotient;
+  return change === undefined || baseline === undefined
+    ? undefined
+    : change - baseline;
+};
+
+// The tests of the two runs, paired by test id in the order of the
+// baseline's first adds (pairTests).
+const joinedTests = (
+  baseline: Run,
+  change: Run,
+  name: string,
+): ReturnType<typeof pairTests> => {
+  const joined = pairTests(baseline, change, 'A paired bootstrap');
+  const baselineTests = runTests(baseline);
+  const changeTests = runTests(change);
+  for (const [run, tests] of [
+    ['baseline', baselineTests],
+    ['change', changeTests],
+  ] as const)
+    if (!tests.values().some((test) => test.gives(name)))
+      throw new Error(
+        `No scorecard of the ${run} run gave a ratio named "${name}"`,
+      );
+  return joined;
 };
 
 // The paired bootstrap of two runs on the same tests (Koehn 2004): each
@@ -98,15 +155,12 @@ export class PairedBootstrap {
     name: string,
     { higherIsBetter }: { readonly higherIsBetter: boolean },
   ): Verdict {
-    const joined = PairedBootstrap.#joined(baseline, change, name);
+    const joined = joinedTests(baseline, change, name);
     const pairs = joined.map((test): Pair => ({
       baseline: testUnit(test.baseline, name),
       change: testUnit(test.change, name),
     }));
-    const distribution = this.#bootstrap.distribution(
-      pairs,
-      PairedBootstrap.#difference,
-    );
+    const distribution = this.#bootstrap.distribution(pairs, differenceOf);
     const direction = higherIsBetter ? 1 : -1;
     const signs = joined.map((test) =>
       Math.sign(
@@ -121,11 +175,11 @@ export class PairedBootstrap {
       ties: signs.filter((sign) => sign === 0).length,
       tests: pairs.length,
     };
-    const observed = PairedBootstrap.#difference(pairs);
+    const observed = differenceOf(pairs);
     if (observed === undefined || distribution.length === 0)
       return { ...counts, result: 'untested' };
     const interval = this.#interval.of(distribution);
-    const p = PairedBootstrap.#p(distribution);
+    const p = pOf(distribution);
     const difference = new DifferenceInterval(
       interval.low,
       interval.high,
@@ -139,52 +193,5 @@ export class PairedBootstrap {
       resamples: distribution.length,
       nResamples: this.#nResamples,
     };
-  }
-
-  // Two times the smaller share of the differences at or below 0 and at or
-  // above 0, at most 1. A share is of the resamples that have a difference.
-  static #p(distribution: readonly number[]): number {
-    const share = (side: (value: number) => boolean) =>
-      distribution.filter(side).length / distribution.length;
-    return Math.min(
-      1,
-      2 *
-        Math.min(
-          share((value) => value <= 0),
-          share((value) => value >= 0),
-        ),
-    );
-  }
-
-  // No value when either run has no whole on the pairs.
-  static #difference(pairs: readonly Pair[]): number | undefined {
-    const change = RatioOfSums.of(pairs.map((pair) => pair.change)).ratio
-      .quotient;
-    const baseline = RatioOfSums.of(pairs.map((pair) => pair.baseline)).ratio
-      .quotient;
-    return change === undefined || baseline === undefined
-      ? undefined
-      : change - baseline;
-  }
-
-  // The tests of the two runs, paired by test id in the order of the
-  // baseline's first adds (pairTests).
-  static #joined(
-    baseline: Run,
-    change: Run,
-    name: string,
-  ): ReturnType<typeof pairTests> {
-    const joined = pairTests(baseline, change, 'A paired bootstrap');
-    const baselineTests = runTests(baseline);
-    const changeTests = runTests(change);
-    for (const [run, tests] of [
-      ['baseline', baselineTests],
-      ['change', changeTests],
-    ] as const)
-      if (!tests.values().some((test) => test.gives(name)))
-        throw new Error(
-          `No scorecard of the ${run} run gave a ratio named "${name}"`,
-        );
-    return joined;
   }
 }

@@ -1,5 +1,7 @@
 # Graphical multiple testing lives here beside Holm, with the values of graphicalMCP
 
+Superseded in part on 2026-12-10 (#7746) for decision 1 and the first considered option. `GraphicalBonferroni` also gives graphicalMCP's decision at alpha, `test(pValues, { alpha })`, which rejects a hypothesis when its adjusted p-value rounded to 10 decimals is at most alpha; graphicalMCP rounds so that an adjusted p-value a few ulps above alpha by float error is still rejected, not to keep two copies in step ([ADR 0005](./0005-graphical-bonferroni-also-gives-the-rejections-of-graphicalmcp-at-alpha.md)).
+
 Status: Accepted 2026-12-10 (backlog #7746).
 
 Decision-makers: Ezz, on the home of the procedure ("the graph procedure lives in @zukhruf/statistics", 2026-12-10) and on the drafted API ("Go as drafted", 2026-12-10). The zukhruf session of #7746 step A2 on the rest, from the leaders below.
