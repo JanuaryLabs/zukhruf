@@ -1,7 +1,5 @@
 # @zukhruf/sql
 
-> **`./postgres` is not built yet.** `./sqlserver` is built. This README, the glossary and the decision records are the accepted API (Ezz, 2026-12-10, backlog #6882); the code of `./postgres` follows them.
-
 Each host wrote the mssql code behind the driver-free ports of the zukhruf stores: 11 adapters, 12 pools, 9 timeout settings, 7 error classifiers and 5 cancel paths in 4 repos. A fix reached some copies only, such as the rule that a rollback after `XACT_ABORT` checks `@@TRANCOUNT` first. This package owns the ports and the client, so no host writes one.
 
 `./sqlserver` gives a SQL Server client built on mssql: a data source and a transaction, each with the port that the stores call. mssql owns the pool, the transaction and the parameter types. The package forces the mssql settings that the stores need, and adds what mssql lacks: a signal on each call, a class per error kind and `quoteIdentifier` ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)). `./postgres` gives the same port for Postgres, with adapters over the host's postgres.js or pg. The name follows Go's `database/sql`.
@@ -177,34 +175,53 @@ const store = await PostgresCheckpointStore.open({
 });
 ```
 
-With pg, use `new NodePostgresQueryable(pool)`. An error that Postgres sent is a `PostgresError`, or one of its kinds, with `sqlState` and `isTransient`.
+With pg, use `new NodePostgresQueryable(pool)` over the host's `Pool`. `postgres`, `pg` and `@types/pg` are optional peers: the host installs the driver it uses, and the adapter imports only its types, so the package and the host share one copy of the driver.
+
+A parameter is positional, written `$1`, `$2` and on. It is a `string`, `number`, `bigint`, `boolean`, `Date`, `Uint8Array` or `null`; the driver writes it. An object or an array is a type error. Stringify JSON first.
+
+```ts
+const rows = await queryable.query(
+  'SELECT id, name FROM customers WHERE region = $1 AND active = $2',
+  ['EU', true],
+);
+```
+
+`transaction` commits when the work resolves, and rolls back when it throws. The work gets a `PostgresQueryable` whose calls run on the connection of the transaction. A `transaction` inside it joins the outer transaction and makes no savepoint, as on SQL Server; an inner `isolationLevel` is a `TypeError`. When you give no `isolationLevel`, the transaction runs at the session's level, `read committed` unless the server or the role sets another.
+
+Each call takes `{ signal }`, and an abort rejects at once with `signal.reason`:
+
+- `PostgresJsQueryable` passes the signal to postgres.js: a running query gets a cancel request on a connection of its own, and a transaction that waits for a connection leaves the queue.
+- `NodePostgresQueryable` runs `pg_cancel_backend` with the backend's process id on another client of the pool, since pg has no cancel in its API. That cancel waits for a free client: in a pool of one, the query runs on until it ends. The client goes back to the pool when its statement ends.
+
+An error that Postgres sent is a `PostgresError`, or one of its kinds, with `sqlState` and `isTransient`. A connection that the network ended under a call is `PostgresConnectionClosedError`: pg's `ECONNRESET`, as Prisma's pg adapter maps it, and postgres.js's `CONNECTION_CLOSED`.
 
 ## Errors
 
-| Error                                                                       | When                                                                                                                                                                                                                                                                              |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SqlServerUniqueConstraintViolationError`                                   | A duplicate key: 2601, 2627, 1505.                                                                                                                                                                                                                                                |
-| `SqlServerForeignKeyConstraintViolationError`                               | A foreign key refuses the change: 547.                                                                                                                                                                                                                                            |
-| `SqlServerNullConstraintViolationError`                                     | A `NULL` in a `NOT NULL` column: 515.                                                                                                                                                                                                                                             |
-| `SqlServerTableDoesNotExistError`                                           | The table or view is not there: 208.                                                                                                                                                                                                                                              |
-| `SqlServerColumnNotFoundError`                                              | The column is not there: 207.                                                                                                                                                                                                                                                     |
-| `SqlServerTransactionWriteConflictError`                                    | The server chose this transaction as the deadlock victim: 1205.                                                                                                                                                                                                                   |
-| `SqlServerTransactionAlreadyClosedError`                                    | A commit or a rollback with no open transaction: 3902, 3903, 3971. A commit after `XACT_ABORT` rolled the transaction back (mssql's `EABORT`).                                                                                                                                    |
-| `SqlServerAuthenticationFailedError`                                        | The login failed: 18456.                                                                                                                                                                                                                                                          |
-| `SqlServerDatabaseDoesNotExistError`                                        | The database cannot be opened: 4060.                                                                                                                                                                                                                                              |
-| `SqlServerDatabaseAlreadyExistsError`                                       | `CREATE DATABASE` of a name that exists: 1801.                                                                                                                                                                                                                                    |
-| `SqlServerTooManyConnectionsError`                                          | The server has no free connection: 5828.                                                                                                                                                                                                                                          |
-| `SqlServerLengthMismatchError`                                              | A value is too long for its column: 2628.                                                                                                                                                                                                                                         |
-| `SqlServerInconsistentColumnDataError`                                      | A value cannot convert to `uniqueidentifier`: 8169.                                                                                                                                                                                                                               |
-| `SqlServerValueOutOfRangeError`                                             | A value is out of range for its type, such as an arithmetic overflow: Prisma's 57 numbers, from 108 to 9839 ([ADR 0010](./docs/adr/0010-a-sql-server-error-is-a-class-per-kind-under-one-base-class-that-carries-the-server-number.md)).                                          |
-| `SqlServerLockTimeoutError`                                                 | The lock timeout of the session passed: 1222.                                                                                                                                                                                                                                     |
-| `SqlServerPermissionDeniedError`                                            | The login has no permission: 229, 230, 262.                                                                                                                                                                                                                                       |
-| `SqlServerError`                                                            | Any other number that SQL Server sent. The base class of the kinds above.                                                                                                                                                                                                         |
-| `SqlServerConnectionClosedError`                                            | The server or the network ended the session: mssql's `ESOCKET`, `ECONNCLOSED` or `EINVALIDSTATE` (on the error or its `originalError`), or the server's 596, "the session is in the kill state". Which one comes depends on when a KILL lands. The package does not borrow again. |
-| `SqlServerDatabaseNotReachableError`                                        | A connect reached no server: mssql's `ETIMEOUT`, `EINSTLOOKUP`, `ESOCKET` before the login, or `ELOGIN` with no server number (Prisma kind `DatabaseNotReachable`).                                                                                                               |
-| `signal.reason`                                                             | The caller's signal aborted the call.                                                                                                                                                                                                                                             |
-| `RangeError`                                                                | `quoteIdentifier` got a name longer than 128 characters.                                                                                                                                                                                                                          |
-| `PostgresError` and its kinds (`PostgresUniqueConstraintViolationError`, …) | An error that Postgres sent, by SQLSTATE ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)).                                                                                                     |
+| Error                                                                       | When                                                                                                                                                                                                                                                      |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SqlServerUniqueConstraintViolationError`                                   | A duplicate key: 2601, 2627, 1505.                                                                                                                                                                                                                        |
+| `SqlServerForeignKeyConstraintViolationError`                               | A foreign key refuses the change: 547.                                                                                                                                                                                                                    |
+| `SqlServerNullConstraintViolationError`                                     | A `NULL` in a `NOT NULL` column: 515.                                                                                                                                                                                                                     |
+| `SqlServerTableDoesNotExistError`                                           | The table or view is not there: 208.                                                                                                                                                                                                                      |
+| `SqlServerColumnNotFoundError`                                              | The column is not there: 207.                                                                                                                                                                                                                             |
+| `SqlServerTransactionWriteConflictError`                                    | The server chose this transaction as the deadlock victim: 1205.                                                                                                                                                                                           |
+| `SqlServerTransactionAlreadyClosedError`                                    | A commit or a rollback with no open transaction: 3902, 3903, 3971.                                                                                                                                                                                        |
+| `SqlServerAuthenticationFailedError`                                        | The login failed: 18456.                                                                                                                                                                                                                                  |
+| `SqlServerDatabaseDoesNotExistError`                                        | The database cannot be opened: 4060.                                                                                                                                                                                                                      |
+| `SqlServerDatabaseAlreadyExistsError`                                       | `CREATE DATABASE` of a name that exists: 1801.                                                                                                                                                                                                            |
+| `SqlServerTooManyConnectionsError`                                          | The server has no free connection: 5828.                                                                                                                                                                                                                  |
+| `SqlServerLengthMismatchError`                                              | A value is too long for its column: 2628.                                                                                                                                                                                                                 |
+| `SqlServerInconsistentColumnDataError`                                      | A value cannot convert to `uniqueidentifier`: 8169.                                                                                                                                                                                                       |
+| `SqlServerValueOutOfRangeError`                                             | A value is out of range for its type, such as an arithmetic overflow: Prisma's 57 numbers, from 108 to 9839 ([ADR 0010](./docs/adr/0010-a-sql-server-error-is-a-class-per-kind-under-one-base-class-that-carries-the-server-number.md)).                  |
+| `SqlServerLockTimeoutError`                                                 | The lock timeout of the session passed: 1222.                                                                                                                                                                                                             |
+| `SqlServerPermissionDeniedError`                                            | The login has no permission: 229, 230, 262.                                                                                                                                                                                                               |
+| `SqlServerError`                                                            | Any other number that SQL Server sent. The base class of the kinds above.                                                                                                                                                                                 |
+| `SqlServerConnectionClosedError`                                            | The server or the network ended the session: mssql's `ESOCKET`, `ECONNCLOSED`, `ECONNRESET` or `EINVALIDSTATE`, or the server's 596, "the session is in the kill state". Which one comes depends on when a KILL lands. The package does not borrow again. |
+| `SqlServerDatabaseNotReachableError`                                        | A connect reached no server: mssql's `ETIMEOUT`, `EINSTLOOKUP`, `ESOCKET` before the login, or `ELOGIN` with no server number (Prisma kind `DatabaseNotReachable`).                                                                                       |
+| `signal.reason`                                                             | The caller's signal aborted the call.                                                                                                                                                                                                                     |
+| `RangeError`                                                                | `quoteIdentifier` got a name longer than 128 characters.                                                                                                                                                                                                  |
+| `PostgresError` and its kinds (`PostgresUniqueConstraintViolationError`, …) | An error that Postgres sent, by SQLSTATE ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)). A SQLSTATE with no kind gives `PostgresError`.                              |
+| `PostgresConnectionClosedError`                                             | The network ended the connection under a call: pg's `ECONNRESET` (Prisma kind `ConnectionClosed`), or postgres.js's `CONNECTION_CLOSED`.                                                                                                                  |
 
 A login that the server refuses carries its number, 18456, and gives `SqlServerAuthenticationFailedError`. A connect that reaches no server (`ETIMEOUT`, `EINSTLOOKUP`, `ESOCKET` before the login, `ELOGIN` with no server number) gives `SqlServerDatabaseNotReachableError` (Prisma kind `DatabaseNotReachable`), a class of its own that extends `Error`, as `SqlServerConnectionClosedError` does: the server sent no number.
 
@@ -269,19 +286,19 @@ The changes that callers see:
 
 mssql owns the pool, the borrow check, the transaction and the parameter types. Each problem that mssql has gets one fix: a forced setting, a default that the package adopts, or code that the package adds ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)). The line numbers are of mssql 12.8.0.
 
-| mssql problem                                                                                                                                                  | Fix                                                                                                                                                       |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| It runs `SELECT 1` on each borrow, and no signal stops it (`validateConnection` is `true`, `lib/base/connection-pool.js:78`).                                  | Forced setting: `validateConnection: 'socket'`. It checks the login state and the socket, and runs no SQL (mssql README, "Connection Validation").        |
-| It cuts each request at 15 s (`lib/tedious/connection-pool.js:43`).                                                                                            | Forced setting: `requestTimeout: 0`.                                                                                                                      |
-| A borrow waits at most 30 s: tarn turns a missing `acquireTimeoutMillis` into 30000 (`tarn/dist/Pool.js:72`).                                                  | Forced setting: `pool.acquireTimeoutMillis: 2_147_483_647`, so the caller's signal ends a wait first.                                                     |
-| It runs with the server's `XACT_ABORT`, which is `OFF`.                                                                                                        | Forced setting: `options.abortTransactionOnError: true`.                                                                                                  |
-| It never resets a pooled session ("reset" has 0 hits in `lib`).                                                                                                | The package adds no reset. Each statement runs inside `sp_executesql`, so a `SET` option or a `#temp` table ends with it, and the package has no `batch`. |
-| It sends a `Date` as `DateTime`, which rounds to 1/300 s (`lib/shared.js:38`).                                                                                 | The package gives each `Date` input `DateTime2(7)`. It does not call `sql.map.register`, which changes mssql's table for the whole process.               |
-| It takes no `AbortSignal` ("signal" has 0 hits in `lib`).                                                                                                      | The package adds `{ signal }`: on an abort it calls `request.cancel()` and rejects at once with `signal.reason`.                                          |
-| It gives one `RequestError` for every server error, with `number`.                                                                                             | The package adds a class per error kind, and maps `EABORT`, `ESOCKET` and `ECONNCLOSED` too. mssql's classes never leave the package.                     |
-| Its pool emits `'error'` (`lib/base/connection-pool.js:418-421`, `lib/tedious/connection-pool.js:108-114`), and with no listener the process ends (elt #3282). | The package listens, and drops the event: the call that failed rejects with the same error.                                                               |
-| It has no `QUOTENAME`.                                                                                                                                         | The package adds `quoteIdentifier`.                                                                                                                       |
-| A login limit of 15 s, 10 connections, `encrypt` on, `trustServerCertificate` off, `read committed` when no level is given.                                    | Defaults that the package adopts and does not restate.                                                                                                    |
+| mssql problem                                                                                                                                                  | Fix                                                                                                                                                                                                                           |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| It runs `SELECT 1` on each borrow, and no signal stops it (`validateConnection` is `true`, `lib/base/connection-pool.js:78`).                                  | Forced setting: `validateConnection: 'socket'`. It checks the login state and the socket, and runs no SQL (mssql README, "Connection Validation").                                                                            |
+| It cuts each request at 15 s (`lib/tedious/connection-pool.js:43`).                                                                                            | Forced setting: `requestTimeout: 0`.                                                                                                                                                                                          |
+| A borrow waits at most 30 s: tarn turns a missing `acquireTimeoutMillis` into 30000 (`tarn/dist/Pool.js:72`).                                                  | Forced setting: `pool.acquireTimeoutMillis: 2_147_483_647`, so the caller's signal ends a wait first.                                                                                                                         |
+| It runs with the server's `XACT_ABORT`, which is `OFF`.                                                                                                        | Forced setting: `options.abortTransactionOnError: true`.                                                                                                                                                                      |
+| It never resets a pooled session ("reset" has 0 hits in `lib`).                                                                                                | The package adds no reset. Each statement runs inside `sp_executesql`, so a `SET` option or a `#temp` table ends with it, and the package has no `batch`.                                                                     |
+| It sends a `Date` as `DateTime`, which rounds to 1/300 s (`lib/shared.js:38`).                                                                                 | The package gives each `Date` input `DateTime2(7)`. It does not call `sql.map.register`, which changes mssql's table for the whole process.                                                                                   |
+| It takes no `AbortSignal` ("signal" has 0 hits in `lib`).                                                                                                      | The package adds `{ signal }`: on an abort it calls `request.cancel()` and rejects at once with `signal.reason`.                                                                                                              |
+| It gives one `RequestError` for every server error, with `number`.                                                                                             | The package adds a class per error kind, and maps `ESOCKET`, `ECONNCLOSED`, `ECONNRESET` and `EINVALIDSTATE` to `SqlServerConnectionClosedError`. `EABORT` never reaches the caller. mssql's classes never leave the package. |
+| Its pool emits `'error'` (`lib/base/connection-pool.js:418-421`, `lib/tedious/connection-pool.js:108-114`), and with no listener the process ends (elt #3282). | The package listens, and drops the event: the call that failed rejects with the same error.                                                                                                                                   |
+| It has no `QUOTENAME`.                                                                                                                                         | The package adds `quoteIdentifier`.                                                                                                                                                                                           |
+| A login limit of 15 s, 10 connections, `encrypt` on, `trustServerCertificate` off, `read committed` when no level is given.                                    | Defaults that the package adopts and does not restate.                                                                                                                                                                        |
 
 A host passes the forced settings to no one: `SqlServerDataSourceOptions` has no key for them.
 
@@ -293,7 +310,7 @@ import type * as mssql from 'mssql';
 
 export type SqlServerDataSourceOptions = Omit<
   mssql.config,
-  'requestTimeout' | 'validateConnection' | 'options' | 'pool'
+  'requestTimeout' | 'validateConnection' | 'options' | 'pool' | 'beforeConnect'
 > & {
   readonly options?: Omit<
     mssql.IOptions,
@@ -303,7 +320,7 @@ export type SqlServerDataSourceOptions = Omit<
     mssql.PoolOpts<mssql.Connection>,
     'acquireTimeoutMillis'
   >;
-}; // mssql's config without the keys that the package forces
+}; // mssql's config without the keys that the package forces, and beforeConnect, which reads a refused login's number
 
 export type SqlServerParameter =
   string | number | boolean | Date | Buffer | null;
@@ -361,7 +378,7 @@ export class SqlServerNullConstraintViolationError extends SqlServerError {} // 
 export class SqlServerTableDoesNotExistError extends SqlServerError {} // 208
 export class SqlServerColumnNotFoundError extends SqlServerError {} // 207
 export class SqlServerTransactionWriteConflictError extends SqlServerError {} // 1205
-export class SqlServerTransactionAlreadyClosedError extends SqlServerError {} // 3902, 3903, 3971, mssql's EABORT
+export class SqlServerTransactionAlreadyClosedError extends SqlServerError {} // 3902, 3903, 3971
 export class SqlServerAuthenticationFailedError extends SqlServerError {} // 18456
 export class SqlServerDatabaseDoesNotExistError extends SqlServerError {} // 4060
 export class SqlServerDatabaseAlreadyExistsError extends SqlServerError {} // 1801
@@ -373,7 +390,7 @@ export class SqlServerLockTimeoutError extends SqlServerError {} // 1222
 export class SqlServerPermissionDeniedError extends SqlServerError {} // 229, 230, 262
 
 export class SqlServerConnectionClosedError extends Error {
-  readonly cause: unknown; // mssql's ESOCKET or ECONNCLOSED
+  readonly cause: unknown; // mssql's ESOCKET, ECONNCLOSED, ECONNRESET or EINVALIDSTATE, or the server's 596
 }
 
 export class SqlServerDatabaseNotReachableError extends Error {
@@ -394,6 +411,9 @@ export type PostgresParameter =
   string | number | bigint | boolean | Date | Uint8Array | null;
 export type PostgresRow = Readonly<Record<string, unknown>>;
 
+export type PostgresIsolationLevel =
+  'read committed' | 'repeatable read' | 'serializable';
+
 export interface PostgresQueryable {
   query(
     sql: string,
@@ -404,10 +424,9 @@ export interface PostgresQueryable {
     work: (transaction: PostgresQueryable) => Promise<void>,
     options?: {
       readonly signal?: AbortSignal;
-      readonly isolationLevel?:
-        'read committed' | 'repeatable read' | 'serializable';
+      readonly isolationLevel?: PostgresIsolationLevel;
     },
-  ): Promise<void>;
+  ): Promise<void>; // an inner transaction joins the outer one
 }
 
 export class PostgresJsQueryable implements PostgresQueryable {
@@ -417,7 +436,7 @@ export class PostgresJsQueryable implements PostgresQueryable {
 }
 
 export class NodePostgresQueryable implements PostgresQueryable {
-  constructor(client: import('pg').Pool | import('pg').PoolClient);
+  constructor(pool: import('pg').Pool);
   query: PostgresQueryable['query'];
   transaction: PostgresQueryable['transaction'];
 }
@@ -442,6 +461,10 @@ export class PostgresTableDoesNotExistError extends PostgresError {} // 42P01
 export class PostgresColumnNotFoundError extends PostgresError {} // 42703
 export class PostgresDatabaseAlreadyExistsError extends PostgresError {} // 42P04
 export class PostgresTooManyConnectionsError extends PostgresError {} // 53300
+
+export class PostgresConnectionClosedError extends Error {
+  readonly cause: unknown; // pg's ECONNRESET, postgres.js's CONNECTION_CLOSED
+}
 ```
 
 ## Documentation
@@ -473,11 +496,15 @@ hosts (elt, deepagents, datahub, text2sql)
   │
   ├──> stores (checkpoint, schema-drift, retrieval, embedding-cache, vectors, mutex)
   │       │
-  │       └──> @zukhruf/sql/sqlserver: ports + errors
+  │       └──> @zukhruf/sql/sqlserver, @zukhruf/sql/postgres: ports + errors
   │
-  └──> @zukhruf/sql/sqlserver: SqlServerDataSource
+  ├──> @zukhruf/sql/sqlserver: SqlServerDataSource
+  │       │
+  │       └──> mssql (over tedious and tarn)
+  │
+  └──> @zukhruf/sql/postgres: PostgresJsQueryable, NodePostgresQueryable
           │
-          └──> mssql (over tedious and tarn)
+          └──> the host's postgres or pg (optional peers, types only)
 ```
 
-A store imports only the port types and the error classes. A host builds the data source and passes it to the store. Only this package imports mssql: the `no-mssql` rule of `@zukhruf/eslint` refuses it in a host, and the `no-tedious` rule refuses tedious everywhere. The published declarations name mssql's config type, so `@types/mssql` is a dependency of the package, not a devDependency.
+A store imports only the port types and the error classes. A host builds the data source and passes it to the store. Only this package imports mssql. The `no-mssql` rule of `@zukhruf/eslint` warns on an import of mssql in a host, and the `no-tedious` rule warns on tedious everywhere; both are warnings in `zukhruf/base` until the hosts move onto `@zukhruf/sql`, and then they become errors ([eslint ADR 0019](../eslint/docs/adr/0019-no-mssql-and-no-tedious-are-warnings-until-the-hosts-move-onto-zukhruf-sql.md)). The published declarations name mssql's config type, so `@types/mssql` is a dependency of the package, not a devDependency.

@@ -18,6 +18,10 @@ _Avoid_: Unit of work, trx, tx, nested transaction (SQL Server has no real neste
 The port that a store calls: `query` and `transaction`. A data source and a transaction each implement it. Prisma's `SqlQueryable`; sqlc's `DBTX` in Go. `SqlServerQueryable` and `PostgresQueryable`.
 _Avoid_: Session (zukhruf's own word, which Go uses only for the state on the server), executor, runner, handle
 
+**Adapter**:
+The class that implements `PostgresQueryable` over the host's own Postgres driver: `PostgresJsQueryable` over a postgres.js `Sql`, `NodePostgresQueryable` over a pg `Pool`. The host owns the driver and its pool; the adapter imports only the driver's types ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)). Drizzle's `drizzle-orm/node-postgres` and `drizzle-orm/postgres-js`.
+_Avoid_: Driver (postgres.js and pg are the drivers), client, wrapper, data source (the package makes no Postgres pool)
+
 **mssql**:
 The npm package (node-mssql) that the SQL Server client is built on. It owns the pool, the borrow check, the transaction and the parameter types, and it runs over tedious, the TDS driver. The package forces four of its settings: `validateConnection: 'socket'`, `requestTimeout: 0`, `pool.acquireTimeoutMillis` and `options.abortTransactionOnError: true` ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)). No host imports it.
 _Avoid_: Driver (tedious is the driver), node-mssql (the repository's name, not the npm name)
@@ -37,7 +41,7 @@ A session setting of SQL Server. When it is `ON`, a run-time error rolls back th
 _Avoid_: Abort on error, auto rollback
 
 **Connection closed**:
-The state of a connection whose session the server or the network ended (`KILL`, a dropped socket). The call on it rejects with `SqlServerConnectionClosedError`, from mssql's `ESOCKET` or `ECONNCLOSED`. The package does not borrow again. Prisma's `ConnectionClosed` kind; Go's `driver.ErrBadConn`; SqlClient's `ConnectionState.Broken`.
+The state of a connection whose session the server or the network ended (`KILL`, a dropped socket). The call on it rejects with `SqlServerConnectionClosedError`, from mssql's `ESOCKET`, `ECONNCLOSED`, `ECONNRESET` or `EINVALIDSTATE`, or from the server's 596, "the session is in the kill state". The package does not borrow again. On Postgres it is `PostgresConnectionClosedError`, from pg's `ECONNRESET` or postgres.js's `CONNECTION_CLOSED`. Prisma's `ConnectionClosed` kind; Go's `driver.ErrBadConn`; SqlClient's `ConnectionState.Broken`.
 _Avoid_: Connection lost, disconnected, reconnect, disposed (the caller disposes; a closed connection was ended by the other side)
 
 ### Values and errors
@@ -50,12 +54,16 @@ _Avoid_: Binding, argument, variable, input, typed value (the package takes none
 An error that SQL Server sent: `SqlServerError`, with the server's error `number`, `state` and `severity`. It is the base class of every error kind. The package makes it from mssql's `RequestError`. Go's `mssql.Error{Number}`; .NET's `SqlException.Number`.
 _Avoid_: Request error (mssql's class, which never leaves the package), database error, driver error, code (Postgres says SQLSTATE; SQL Server says number)
 
+**Postgres error**:
+An error that Postgres sent: `PostgresError`, with its five-character `sqlState`. It is the base class of every Postgres error kind. An adapter makes it from postgres.js's `PostgresError` or pg's `DatabaseError`. Npgsql's `PostgresException.SqlState`.
+_Avoid_: Code (the drivers' field name; Postgres says SQLSTATE), database error
+
 **Error kind**:
 A subclass of `SqlServerError` or `PostgresError` for the numbers that need the same next step, such as `SqlServerUniqueConstraintViolationError` for 2601, 2627 and 1505. The kind names are Prisma's `MappedError` kinds. `SqlServerLockTimeoutError` and `SqlServerPermissionDeniedError` are our own words: Prisma has no kind for them. A number with no kind gives the base class.
 _Avoid_: Error code, error type, category
 
 **Transient**:
-A SQL Server error that can succeed when the caller runs the same work again, such as a deadlock (1205) or a database that is not available yet (40613). `isTransient` reads EF Core's list (`SqlServerTransientExceptionDetector`): 175 numbers, without 203, which EF Core counts only with a Win32Exception inside. .NET's `DbException.IsTransient`. The caller decides on a retry.
+A SQL Server error that can succeed when the caller runs the same work again, such as a deadlock (1205) or a database that is not available yet (40613). `isTransient` reads EF Core's list (`SqlServerTransientExceptionDetector`): 175 numbers, without 203, which EF Core counts only with a Win32Exception inside. On Postgres it reads Npgsql's list (`PostgresException.IsTransient`): 22 SQLSTATEs, such as 40001 and 40P01. .NET's `DbException.IsTransient`. The caller decides on a retry.
 _Avoid_: Retryable (the package does not retry), temporary, recoverable
 
 **Quote identifier**:

@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-10 (backlog #6882).
 
+Amended on 2026-12-10, when the Postgres part was built: a nested `transaction()` joins the outer transaction and makes no savepoint, as on SQL Server ([ADR 0013](./0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)) and as the copies it replaces already did (elt's two postgres.js adapters, pg-boss's `Db` in deepagents). An inner call that passes `isolationLevel` rejects with a `TypeError`. The contract tests below test the join, not a savepoint. A socket that ends gives `PostgresConnectionClosedError`: pg's `ECONNRESET`, which Prisma's pg adapter also maps, and postgres.js's `CONNECTION_CLOSED`. The table below does not list that class.
+
 Decision-makers: Ezz, on 2026-12-10. He ruled on four forks: one port `SqlServerQueryable`, a class per error kind, `XACT_ABORT ON` in every session, and the name `SqlServerDataSource`. The other decisions follow the survey of the leaders (`~/.claude/scratch/research/sqlserver-2026-12-10/`), and were shown to him in chat before he ruled.
 
 The adapter from a Postgres driver to zukhruf's `PostgresSession` port is in 5 production places in 3 repos (report `sqlserver-client-name-and-leaders.md`, section 4):

@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/sql",
   "version": "0.8.70",
-  "description": "A SQL Server client built on mssql, with a signal on each call, a class per error kind and quoteIdentifier, and the ports that the stores of zukhruf call to run SQL.",
+  "description": "A SQL Server client built on mssql, with a signal on each call, a class per error kind and quoteIdentifier; the ports that the stores of zukhruf call to run SQL; and adapters of the Postgres port over postgres.js and pg.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -16,6 +16,9 @@
     "sql",
     "sql-server",
     "mssql",
+    "postgres",
+    "pg",
+    "postgres.js",
     "data-source",
     "transaction",
     "abort-signal"
@@ -23,6 +26,12 @@
   "type": "module",
   "exports": {
     "./package.json": "./package.json",
+    "./postgres": {
+      "@zukhruf/source": "./src/postgres/index.ts",
+      "types": "./dist/postgres/index.d.ts",
+      "import": "./dist/postgres/index.js",
+      "default": "./dist/postgres/index.js"
+    },
     "./sqlserver": {
       "@zukhruf/source": "./src/sqlserver/index.ts",
       "types": "./dist/sqlserver/index.d.ts",
@@ -42,8 +51,27 @@
     "mssql": "^12.8.4"
   },
   "devDependencies": {
+    "@types/pg": "^8.23.1",
     "@zukhruf/parameterized-test": "^0.8.70",
-    "@zukhruf/testing": "^0.8.70"
+    "@zukhruf/testing": "^0.8.70",
+    "pg": "^8.23.1",
+    "postgres": "^4.3.0"
+  },
+  "peerDependencies": {
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
+    "postgres": "^4.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@types/pg": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    },
+    "postgres": {
+      "optional": true
+    }
   },
   "publishConfig": {
     "access": "public"
