@@ -2,9 +2,10 @@ import { hash } from 'node:crypto';
 
 import { FencingToken } from '@zukhruf/fencing';
 import { PostgresDeclaration } from '@zukhruf/schema-drift/postgres';
-import type {
-  PostgresParameter,
-  PostgresQueryable,
+import {
+  type PostgresParameter,
+  type PostgresQueryable,
+  quoteIdentifier,
 } from '@zukhruf/sql/postgres';
 
 import { batches } from '../batches.ts';
@@ -13,7 +14,6 @@ import type {
   CheckpointKey,
   CheckpointSummary,
   Json,
-  SignalOption,
   StateChanges,
   StoredCheckpoint,
   StoredValue,
@@ -40,8 +40,8 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
 
   private constructor(queryable: PostgresQueryable, schema: string) {
     this.#queryable = queryable;
-    this.#checkpoints = `${identifier(schema)}.zukhruf_checkpoints`;
-    this.#states = `${identifier(schema)}.zukhruf_checkpoint_states`;
+    this.#checkpoints = `${quoteIdentifier(schema)}.zukhruf_checkpoints`;
+    this.#states = `${quoteIdentifier(schema)}.zukhruf_checkpoint_states`;
   }
 
   /**
@@ -52,8 +52,8 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
   static declaration(schema = 'public'): PostgresDeclaration {
     return new PostgresDeclaration(
       [
-        `CREATE TABLE ${identifier(schema)}.zukhruf_checkpoints (id bytea PRIMARY KEY, consumer_group text NOT NULL, stream text NOT NULL, partition text NOT NULL, group_id bytea NOT NULL, stream_id bytea NOT NULL, epoch bigint NOT NULL, checkpoint_id bigint, version integer, position text)`,
-        `CREATE TABLE ${identifier(schema)}.zukhruf_checkpoint_states (id bytea NOT NULL, state_id bytea NOT NULL, key_id bytea NOT NULL, key text NOT NULL, version integer NOT NULL, value text NOT NULL, PRIMARY KEY (id, state_id, key_id))`,
+        `CREATE TABLE ${quoteIdentifier(schema)}.zukhruf_checkpoints (id bytea PRIMARY KEY, consumer_group text NOT NULL, stream text NOT NULL, partition text NOT NULL, group_id bytea NOT NULL, stream_id bytea NOT NULL, epoch bigint NOT NULL, checkpoint_id bigint, version integer, position text)`,
+        `CREATE TABLE ${quoteIdentifier(schema)}.zukhruf_checkpoint_states (id bytea NOT NULL, state_id bytea NOT NULL, key_id bytea NOT NULL, key text NOT NULL, version integer NOT NULL, value text NOT NULL, PRIMARY KEY (id, state_id, key_id))`,
       ],
       { name: '@zukhruf/checkpoint/postgres', ledgerSchema: schema },
     );
@@ -79,7 +79,7 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
 
   async claim(
     key: CheckpointKey,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<FencingToken> {
     const [row] = await this.#queryable.query(
       `INSERT INTO ${this.#checkpoints} AS c (id, consumer_group, stream, partition, group_id, stream_id, epoch) VALUES ($1, $2, $3, $4, $5, $6, 1)
@@ -99,7 +99,7 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
 
   async read(
     key: CheckpointKey,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<StoredCheckpoint | undefined> {
     const [row] = await this.#queryable.query(
       `SELECT checkpoint_id, version, position FROM ${this.#checkpoints}
@@ -119,7 +119,7 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
     key: CheckpointKey,
     state: string,
     keys: readonly string[],
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<ReadonlyMap<string, StoredValue>> {
     const rows = await this.#queryable.query(
       `SELECT key, version, value FROM ${this.#states}
@@ -134,7 +134,7 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
   async *scan(
     key: CheckpointKey,
     state: string,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): AsyncIterable<readonly [string, StoredValue]> {
     let after: Buffer | null = null;
     for (;;) {
@@ -160,7 +160,7 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
     epoch: FencingToken,
     checkpoint: StoredCheckpoint,
     changes: StateChanges,
-    options?: SignalOption & { readonly write?: PostgresWrite },
+    options?: { readonly signal?: AbortSignal; readonly write?: PostgresWrite },
   ): Promise<void> {
     const id = checkpointId(key);
     await this.#queryable.transaction(async (transaction) => {
@@ -237,7 +237,7 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
 
   async *list(
     consumerGroup: string,
-    options?: SignalOption & { readonly stream?: string },
+    options?: { readonly signal?: AbortSignal; readonly stream?: string },
   ): AsyncIterable<CheckpointSummary> {
     const rows = await this.#queryable.query(
       `SELECT stream, partition, checkpoint_id, epoch FROM ${this.#checkpoints}
@@ -269,7 +269,7 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
   async reset(
     consumerGroup: string,
     target: { readonly stream: string; readonly partition?: string },
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<void> {
     const parameters = [
       streamId(consumerGroup, target.stream),
@@ -296,10 +296,6 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
       );
     });
   }
-}
-
-function identifier(name: string): string {
-  return `"${name.replaceAll('"', '""')}"`;
 }
 
 /** A key that a commit deletes from a map state, or sets in it, as one row of a batch. */
@@ -437,7 +433,9 @@ function toJson(parsed: unknown): Json {
 }
 
 /** The signal of a call, without its other options, for the host's query. */
-function signalOf(options?: SignalOption): SignalOption {
+function signalOf(options?: { readonly signal?: AbortSignal }): {
+  readonly signal?: AbortSignal;
+} {
   return options?.signal === undefined ? {} : { signal: options.signal };
 }
 

@@ -13,7 +13,6 @@ import type {
   CheckpointKey,
   CheckpointSummary,
   Json,
-  SignalOption,
   StateChanges,
   StoredCheckpoint,
   StoredValue,
@@ -76,7 +75,7 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
 
   async claim(
     key: CheckpointKey,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<FencingToken> {
     const [row] = await this.#queryable.query(
       `MERGE ${this.#checkpoints} WITH (HOLDLOCK) AS c
@@ -100,7 +99,7 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
 
   async read(
     key: CheckpointKey,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<StoredCheckpoint | undefined> {
     const [row] = await this.#queryable.query(
       `SELECT checkpoint_id, version, position FROM ${this.#checkpoints}
@@ -120,7 +119,7 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
     key: CheckpointKey,
     state: string,
     keys: readonly string[],
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<ReadonlyMap<string, StoredValue>> {
     const rows = await this.#queryable.query(
       `SELECT [key], version, value FROM ${this.#states}
@@ -135,7 +134,7 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
   async *scan(
     key: CheckpointKey,
     state: string,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): AsyncIterable<readonly [string, StoredValue]> {
     let after: Buffer = Buffer.alloc(32);
     for (;;) {
@@ -160,7 +159,10 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
     epoch: FencingToken,
     checkpoint: StoredCheckpoint,
     changes: StateChanges,
-    options?: SignalOption & { readonly write?: SqlServerWrite },
+    options?: {
+      readonly signal?: AbortSignal;
+      readonly write?: SqlServerWrite;
+    },
   ): Promise<void> {
     const id = checkpointId(key);
     const signal = signalOf(options);
@@ -215,7 +217,7 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
 
   async *list(
     consumerGroup: string,
-    options?: SignalOption & { readonly stream?: string },
+    options?: { readonly signal?: AbortSignal; readonly stream?: string },
   ): AsyncIterable<CheckpointSummary> {
     const rows = await this.#queryable.query(
       `SELECT stream, partition, checkpoint_id, epoch FROM ${this.#checkpoints}
@@ -247,7 +249,7 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
   async reset(
     consumerGroup: string,
     target: { readonly stream: string; readonly partition?: string },
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<void> {
     const parameters = {
       streamId: streamId(consumerGroup, target.stream),
@@ -323,7 +325,9 @@ function streamId(consumerGroup: string, stream: string): Buffer {
   return sha256OfJson([consumerGroup, stream]);
 }
 
-function signalOf(options?: SignalOption): SignalOption {
+function signalOf(options?: { readonly signal?: AbortSignal }): {
+  readonly signal?: AbortSignal;
+} {
   return options?.signal === undefined ? {} : { signal: options.signal };
 }
 

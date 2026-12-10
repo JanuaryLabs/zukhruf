@@ -2,7 +2,7 @@
 
 Each host wrote the mssql code behind the driver-free ports of the zukhruf stores: 11 adapters, 12 pools, 9 timeout settings, 7 error classifiers and 5 cancel paths in 4 repos. A fix reached some copies only, such as the rule that a rollback after `XACT_ABORT` checks `@@TRANCOUNT` first. This package owns the ports and the client, so no host writes one.
 
-`./sqlserver` gives a SQL Server client built on mssql: a data source and a transaction, each with the port that the stores call. mssql owns the pool, the transaction and the parameter types. The package forces the mssql settings that the stores need, and adds what mssql lacks: a signal on each call, a class per error kind and `quoteIdentifier` ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)). `./postgres` gives the same port for Postgres, with adapters over the host's postgres.js or pg. The name follows Go's `database/sql`.
+`./sqlserver` gives a SQL Server client built on mssql: a data source and a transaction, each with the port that the stores call. mssql owns the pool, the transaction and the parameter types. The package forces the mssql settings that the stores need, and adds what mssql lacks: a signal on each call, a class per error kind and `quoteIdentifier` ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)). `./postgres` gives the same port for Postgres, with adapters over the host's postgres.js or pg, its error classes and `quoteIdentifier`. The name follows Go's `database/sql`.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -150,13 +150,22 @@ The package never retries and never prints. The data source listens to mssql's `
 
 ## Quote an identifier
 
-SQL Server takes no name as a parameter. `quoteIdentifier` makes a name safe as one identifier, as `QUOTENAME` does ([ADR 0011](./docs/adr/0011-quote-identifier-doubles-each-closing-bracket-as-quotename-does-and-refuses-a-name-over-128-characters.md)).
+SQL Server and Postgres take no name as a parameter. `quoteIdentifier` of each subpath makes a name safe as one identifier of its engine. On SQL Server it quotes as `QUOTENAME` does ([ADR 0011](./docs/adr/0011-quote-identifier-doubles-each-closing-bracket-as-quotename-does-and-refuses-a-name-over-128-characters.md)).
 
 ```ts
 import { quoteIdentifier } from '@zukhruf/sql/sqlserver';
 
 const table = `${quoteIdentifier(schema)}.${quoteIdentifier('checkpoints')}`;
 // quoteIdentifier('a]b') gives '[a]]b]'
+```
+
+On Postgres it quotes as pg's `escapeIdentifier` does, and refuses a name over 63 bytes in UTF-8, which Postgres would cut to 63 bytes with only a NOTICE ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)).
+
+```ts
+import { quoteIdentifier } from '@zukhruf/sql/postgres';
+
+const table = `${quoteIdentifier(schema)}.${quoteIdentifier('checkpoints')}`;
+// quoteIdentifier('a"b') gives '"a""b"'
 ```
 
 ## Use the Postgres ports
@@ -219,7 +228,7 @@ An error that Postgres sent is a `PostgresError`, or one of its kinds, with `sql
 | `SqlServerConnectionClosedError`                                            | The server or the network ended the session: mssql's or tedious's `ESOCKET`, `ECONNCLOSED`, `ECONNRESET` or `EINVALIDSTATE`, or the server's 596, "the session is in the kill state". Which one comes depends on when a KILL lands. The package does not borrow again.                                                                                                                                            |
 | `SqlServerDatabaseNotReachableError`                                        | A connect reached no server: mssql's `ETIMEOUT`, `EINSTLOOKUP`, `ESOCKET` before the login, or `ELOGIN` with no server number (Prisma kind `DatabaseNotReachable`).                                                                                                                                                                                                                                               |
 | `signal.reason`                                                             | The caller's signal aborted the call.                                                                                                                                                                                                                                                                                                                                                                             |
-| `RangeError`                                                                | `quoteIdentifier` got a name longer than 128 characters.                                                                                                                                                                                                                                                                                                                                                          |
+| `RangeError`                                                                | `quoteIdentifier` got a name longer than 128 characters on SQL Server, or longer than 63 bytes in UTF-8 on Postgres.                                                                                                                                                                                                                                                                                              |
 | `PostgresError` and its kinds (`PostgresUniqueConstraintViolationError`, …) | An error that Postgres sent, by SQLSTATE ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)). A SQLSTATE with no kind gives `PostgresError`. A host's own adapter over pg or postgres.js gets the same classes from `mapDriverError(error)`.                                                                                      |
 | `PostgresConnectionClosedError`                                             | The network ended the connection under a call: pg's `ECONNRESET` (Prisma kind `ConnectionClosed`), or postgres.js's `CONNECTION_CLOSED`. Or the host ended postgres.js: `CONNECTION_ENDED`, or `CONNECTION_DESTROYED` when the timeout of `sql.end` ran out.                                                                                                                                                      |
 
@@ -472,6 +481,8 @@ export class PostgresConnectionClosedError extends Error {
 
 /** The package's error of an error that pg or postgres.js threw, for a host's own adapter; any other value comes back as it is. */
 export function mapDriverError(error: unknown): unknown;
+
+export function quoteIdentifier(name: string): string; // RangeError over 63 bytes in UTF-8
 ```
 
 ## Documentation

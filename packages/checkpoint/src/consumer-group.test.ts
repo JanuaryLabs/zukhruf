@@ -12,7 +12,6 @@ import {
   IncompatibleCheckpointError,
   MemoryCheckpointStore,
   type PartitionContext,
-  type SignalOption,
   type StateChanges,
   type StoredCheckpoint,
   type StoredValue,
@@ -55,7 +54,7 @@ class HostStore implements CheckpointStore<Write> {
 
   async claim(
     key: CheckpointKey,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<FencingToken> {
     this.#fail('claim');
     return this.#memory.claim(key);
@@ -63,7 +62,7 @@ class HostStore implements CheckpointStore<Write> {
 
   async read(
     key: CheckpointKey,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<StoredCheckpoint | undefined> {
     this.#fail('read');
     return this.#memory.read(key);
@@ -73,7 +72,7 @@ class HostStore implements CheckpointStore<Write> {
     key: CheckpointKey,
     state: string,
     keys: readonly string[],
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<ReadonlyMap<string, StoredValue>> {
     this.#fail('get');
     return this.#memory.get(key, state, keys);
@@ -82,7 +81,7 @@ class HostStore implements CheckpointStore<Write> {
   async *scan(
     key: CheckpointKey,
     state: string,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): AsyncIterable<readonly [string, StoredValue]> {
     this.#fail('scan');
     yield* this.#memory.scan(key, state);
@@ -93,7 +92,7 @@ class HostStore implements CheckpointStore<Write> {
     epoch: FencingToken,
     checkpoint: StoredCheckpoint,
     changes: StateChanges,
-    options?: SignalOption & { readonly write?: Write },
+    options?: { readonly signal?: AbortSignal; readonly write?: Write },
   ): Promise<void> {
     this.#fail('commit');
     await this.#memory.commit(key, epoch, checkpoint, changes);
@@ -107,7 +106,7 @@ class HostStore implements CheckpointStore<Write> {
 
   async *list(
     consumerGroup: string,
-    options?: SignalOption & { readonly stream?: string },
+    options?: { readonly signal?: AbortSignal; readonly stream?: string },
   ): AsyncIterable<CheckpointSummary> {
     this.#fail('list');
     yield* this.#memory.list(consumerGroup, {
@@ -118,7 +117,7 @@ class HostStore implements CheckpointStore<Write> {
   async reset(
     consumerGroup: string,
     target: { readonly stream: string; readonly partition?: string },
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<void> {
     this.#fail('reset');
     await this.#memory.reset(consumerGroup, target);

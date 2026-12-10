@@ -1,5 +1,3 @@
-import type { SignalOption } from './checkpoint.ts';
-
 type Batch<P> = {
   readonly position: P;
   readonly size: number;
@@ -102,7 +100,7 @@ export class CappedTracker<P> {
   async track(
     position: P,
     size: number,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<() => P | undefined> {
     while (!this.#fits(size)) await this.#wait(options?.signal);
     options?.signal?.throwIfAborted();

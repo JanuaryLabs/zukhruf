@@ -159,6 +159,7 @@ test('the built package imports only node built-ins, its dependencies and its ow
       .toSorted(),
     [
       '@zukhruf/async',
+      '@zukhruf/sql/postgres',
       '@zukhruf/sql/sqlserver',
       '@zukhruf/statistics',
       '@zukhruf/vectors',

@@ -1,4 +1,4 @@
-import type { PostgresParameter } from '@zukhruf/sql/postgres';
+import { type PostgresParameter, quoteIdentifier } from '@zukhruf/sql/postgres';
 
 import {
   type FieldOf,
@@ -12,14 +12,15 @@ import {
   statementFragments,
 } from '../grouping.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
-import { identifier } from '../sql/identifier.ts';
 import { bind as bindTo } from './bind.ts';
 
 const storedFields = new Set(['source', 'seq', 'start', 'end']);
 
 /** The column of the passages that holds a passage field or `metadata.<key>`. */
 const columnOf = (field: string): string =>
-  identifier(storedFields.has(field) ? field : field.slice('metadata.'.length));
+  quoteIdentifier(
+    storedFields.has(field) ? field : field.slice('metadata.'.length),
+  );
 
 /**
  * The grouping SQL of Postgres, over the passages `passages` (one qualified
@@ -37,7 +38,7 @@ export function postgresGroupingSql<M extends Metadata, S extends ScoreScale>(
 ): GroupingSql<StoredPassage<M>, S> {
   const { sql, bind, alias } = statementFragments();
   const column = (row: Fragment, name: string): Fragment =>
-    sql`${row}.${fragment([identifier(name)])}`;
+    sql`${row}.${fragment([quoteIdentifier(name)])}`;
   const relation = fragment([passages]);
   const field = (row: Fragment, name: string): Fragment =>
     sql`(SELECT p.${fragment([columnOf(name)])} FROM ${relation} p WHERE p."id" = ${column(row, 'id')})`;

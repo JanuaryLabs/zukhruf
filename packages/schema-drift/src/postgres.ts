@@ -1,4 +1,1 @@
-export {
-  PostgresDeclaration,
-  type SignalOption,
-} from './postgres/postgres-declaration.ts';
+export { PostgresDeclaration } from './postgres/postgres-declaration.ts';

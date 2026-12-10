@@ -9,7 +9,6 @@ import type {
   CheckpointKey,
   CheckpointSummary,
   Json,
-  SignalOption,
   StateChanges,
   StoredCheckpoint,
   StoredValue,
@@ -57,7 +56,7 @@ export class SqliteCheckpointStore implements CheckpointStore<SqliteWrite> {
 
   async claim(
     key: CheckpointKey,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<FencingToken> {
     options?.signal?.throwIfAborted();
     const row = this.#database
@@ -71,7 +70,7 @@ export class SqliteCheckpointStore implements CheckpointStore<SqliteWrite> {
 
   async read(
     key: CheckpointKey,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<StoredCheckpoint | undefined> {
     options?.signal?.throwIfAborted();
     const row = this.#database
@@ -92,7 +91,7 @@ export class SqliteCheckpointStore implements CheckpointStore<SqliteWrite> {
     key: CheckpointKey,
     state: string,
     keys: readonly string[],
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<ReadonlyMap<string, StoredValue>> {
     options?.signal?.throwIfAborted();
     const select = this.#database.prepare(
@@ -116,7 +115,7 @@ export class SqliteCheckpointStore implements CheckpointStore<SqliteWrite> {
   async *scan(
     key: CheckpointKey,
     state: string,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): AsyncIterable<readonly [string, StoredValue]> {
     options?.signal?.throwIfAborted();
     const where = [key.consumerGroup, key.stream, key.partition, state];
@@ -144,7 +143,7 @@ export class SqliteCheckpointStore implements CheckpointStore<SqliteWrite> {
     epoch: FencingToken,
     checkpoint: StoredCheckpoint,
     changes: StateChanges,
-    options?: SignalOption & { readonly write?: SqliteWrite },
+    options?: { readonly signal?: AbortSignal; readonly write?: SqliteWrite },
   ): Promise<void> {
     options?.signal?.throwIfAborted();
     const database = this.#database;
@@ -205,7 +204,7 @@ export class SqliteCheckpointStore implements CheckpointStore<SqliteWrite> {
 
   async *list(
     consumerGroup: string,
-    options?: SignalOption & { readonly stream?: string },
+    options?: { readonly signal?: AbortSignal; readonly stream?: string },
   ): AsyncIterable<CheckpointSummary> {
     options?.signal?.throwIfAborted();
     const stream = options?.stream ?? null;
@@ -241,7 +240,7 @@ export class SqliteCheckpointStore implements CheckpointStore<SqliteWrite> {
   async reset(
     consumerGroup: string,
     target: { readonly stream: string; readonly partition?: string },
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<void> {
     options?.signal?.throwIfAborted();
     const database = this.#database;

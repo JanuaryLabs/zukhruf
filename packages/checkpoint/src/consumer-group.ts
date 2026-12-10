@@ -3,7 +3,6 @@ import type {
   CheckpointKey,
   CheckpointSummary,
   Format,
-  SignalOption,
   StoredCheckpoint,
   StreamPartition,
 } from './checkpoint.ts';
@@ -30,7 +29,7 @@ export class ConsumerGroup<W> {
   async claim<P>(
     partition: StreamPartition,
     format: Format<P>,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<PartitionContext<P, W>> {
     options?.signal?.throwIfAborted();
     const key: CheckpointKey = {
@@ -55,9 +54,10 @@ export class ConsumerGroup<W> {
   }
 
   /** The partitions of this group that have a checkpoint (ADR 0009). */
-  async *list(
-    options?: SignalOption & { readonly stream?: string },
-  ): AsyncIterable<CheckpointSummary> {
+  async *list(options?: {
+    readonly signal?: AbortSignal;
+    readonly stream?: string;
+  }): AsyncIterable<CheckpointSummary> {
     options?.signal?.throwIfAborted();
     yield* this.#store.list(this.name, options);
   }
@@ -68,7 +68,7 @@ export class ConsumerGroup<W> {
    */
   async reset(
     target: { readonly stream: string; readonly partition?: string },
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<void> {
     options?.signal?.throwIfAborted();
     await this.#store.reset(this.name, target, options);

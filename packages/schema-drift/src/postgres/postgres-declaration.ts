@@ -6,6 +6,7 @@ import {
   type PostgresQueryable,
   type PostgresRow,
   PostgresTableDoesNotExistError,
+  quoteIdentifier,
 } from '@zukhruf/sql/postgres';
 
 import type {
@@ -25,8 +26,6 @@ import {
   type DeclaredTrigger,
   declared,
 } from './postgres-statement.ts';
-
-export type SignalOption = { readonly signal?: AbortSignal };
 
 type ObjectDrift = 'missing' | 'stale';
 
@@ -94,12 +93,8 @@ END`;
 // a disabled one is stale, as sqlpackage's IgnoreDmlTriggerState=False has it.
 const DISABLED = `d.kind = 'trigger' AND EXISTS (${TRIGGER} AND t.tgenabled = 'D')`;
 
-function quote(identifier: string): string {
-  return `"${identifier.replaceAll('"', '""')}"`;
-}
-
 function qualify({ schema, name }: CatalogName): string {
-  return `${quote(schema)}.${quote(name)}`;
+  return `${quoteIdentifier(schema)}.${quoteIdentifier(name)}`;
 }
 
 function sameName(a: CatalogName | undefined, b: CatalogName): boolean {
@@ -209,13 +204,13 @@ export class PostgresDeclaration {
       if (statement.kind === 'trigger') ordered(statement, read, index);
     }
     this.#statements = read;
-    this.#ledger = `${quote(options.ledgerSchema ?? 'public')}.${quote(LEDGER)}`;
+    this.#ledger = `${quoteIdentifier(options.ledgerSchema ?? 'public')}.${quoteIdentifier(LEDGER)}`;
   }
 
   /** The drift of the declaration, and each declared object that is missing or stale, in the order of the declaration. */
   async drift(
     queryable: Pick<PostgresQueryable, 'query'>,
-    options: SignalOption = {},
+    options: { readonly signal?: AbortSignal } = {},
   ): Promise<DriftReport> {
     let rows: readonly PostgresRow[];
     try {
@@ -238,7 +233,7 @@ export class PostgresDeclaration {
   /** Throws SchemaDriftError when the drift is not 'fits'. A package calls it when it opens (ADR 0007). */
   async check(
     queryable: Pick<PostgresQueryable, 'query'>,
-    options: SignalOption = {},
+    options: { readonly signal?: AbortSignal } = {},
   ): Promise<void> {
     const { drift, objects } = await this.drift(queryable, options);
     if (drift !== 'fits') throw new SchemaDriftError(objects);
@@ -247,7 +242,7 @@ export class PostgresDeclaration {
   /** The host chooses rows when it applies. It has no default. */
   async apply(
     queryable: PostgresQueryable,
-    options: { readonly rows: Rows } & SignalOption,
+    options: { readonly rows: Rows; readonly signal?: AbortSignal },
   ): Promise<void> {
     const { rows, ...queryOptions } = options;
     if (rows !== 'replace' && rows !== 'keep')
@@ -398,7 +393,7 @@ FROM (SELECT pg_catalog.to_regclass($1) AS oid) AS r`,
   async #read(
     queryable: Pick<PostgresQueryable, 'query'>,
     ledger: 'none' | 'checksum' | 'owner',
-    options: SignalOption,
+    options: { readonly signal?: AbortSignal },
     leftovers = false,
   ): Promise<readonly PostgresRow[]> {
     if (this.#statements.length === 0) return [];
@@ -481,7 +476,7 @@ ORDER BY 1, 6, 7`,
   async #undeclared(
     queryable: Pick<PostgresQueryable, 'query'>,
     ledger: boolean,
-    options: SignalOption,
+    options: { readonly signal?: AbortSignal },
   ): Promise<{ sql: string; kind: string; qualified: string }[]> {
     const relations = this.#statements.filter(
       (statement): statement is DeclaredObject =>
@@ -548,7 +543,7 @@ ORDER BY 1, 2, 3, 4`,
         ? []
         : [
             {
-              sql: `DROP TRIGGER ${quote(name)} ON ${qualify(object)}`,
+              sql: `DROP TRIGGER ${quoteIdentifier(name)} ON ${qualify(object)}`,
               kind: 'trigger',
               qualified,
             },
@@ -625,7 +620,7 @@ class Application {
   readonly #statements: readonly DeclaredStatement[];
   readonly #drifts: Map<DeclaredStatement, ObjectDrift>;
   readonly #rows: Rows;
-  readonly #queryOptions: SignalOption;
+  readonly #queryOptions: { readonly signal?: AbortSignal };
   readonly #made = new Set<DeclaredStatement>();
   // The declared triggers that apply dropped with their table, their view or
   // the function that they execute. The run loop makes each at its own place,
@@ -642,7 +637,7 @@ class Application {
     statements: readonly DeclaredStatement[],
     drifts: Map<DeclaredStatement, ObjectDrift>,
     rows: Rows,
-    queryOptions: SignalOption,
+    queryOptions: { readonly signal?: AbortSignal },
   ) {
     this.#queryable = queryable;
     this.#statements = statements;
@@ -727,7 +722,7 @@ class Application {
       const statement = this.#declaredTrigger(trigger.table, trigger.name);
       if (statement === undefined) continue;
       await this.#query(
-        `DROP TRIGGER ${quote(trigger.name)} ON ${qualify(trigger.table)}`,
+        `DROP TRIGGER ${quoteIdentifier(trigger.name)} ON ${qualify(trigger.table)}`,
       );
       this.#pending.add(statement);
     }
@@ -744,7 +739,7 @@ class Application {
     for (const { object, table } of present('trigger'))
       if (table !== null)
         await this.#query(
-          `DROP TRIGGER ${quote(object.name)} ON ${qualify(table)}`,
+          `DROP TRIGGER ${quoteIdentifier(object.name)} ON ${qualify(table)}`,
         );
     const drop = async (what: string, objects: readonly CatalogName[]) => {
       if (objects.length > 0)
@@ -816,9 +811,9 @@ class Application {
         (statement.kind === 'table' || statement.kind === 'view') &&
         rest.startsWith(`${statement.qualified}.`)
       )
-        return `COMMENT ON COLUMN ${qualify(statement.object)}.${quote(rest.slice(statement.qualified.length + 1))} IS NULL`;
+        return `COMMENT ON COLUMN ${qualify(statement.object)}.${quoteIdentifier(rest.slice(statement.qualified.length + 1))} IS NULL`;
       if (statement.kind === target && statement.qualified === rest)
-        return `COMMENT ON ${target.toUpperCase()} ${target === 'schema' ? quote(statement.object.name) : qualify(statement.object)} IS NULL`;
+        return `COMMENT ON ${target.toUpperCase()} ${target === 'schema' ? quoteIdentifier(statement.object.name) : qualify(statement.object)} IS NULL`;
     }
     return undefined;
   }
@@ -855,7 +850,7 @@ class Application {
         break;
       case 'trigger':
         await this.#query(
-          `DROP TRIGGER ${quote(statement.object.name)} ON ${qualify(statement.table)}`,
+          `DROP TRIGGER ${quoteIdentifier(statement.object.name)} ON ${qualify(statement.table)}`,
         );
         break;
       case 'schema':
@@ -919,7 +914,7 @@ WHERE k.contype = 'f' AND k.confrelid = $1::pg_catalog.regclass AND k.conrelid <
     ]);
     for (const { table, name } of foreignKeys)
       await this.#query(
-        `ALTER TABLE ${qualify(table)} DROP CONSTRAINT ${quote(name)}`,
+        `ALTER TABLE ${qualify(table)} DROP CONSTRAINT ${quoteIdentifier(name)}`,
       );
     const kept = new Map<DeclaredObject, string>();
     if (this.#rows === 'keep')
@@ -930,15 +925,15 @@ WHERE k.contype = 'f' AND k.confrelid = $1::pg_catalog.regclass AND k.conrelid <
         // each name that the statement makes is free (ADR 0012).
         const old = this.#away();
         await this.#query(
-          `ALTER TABLE ${qualify(table.object)} RENAME TO ${quote(old)}`,
+          `ALTER TABLE ${qualify(table.object)} RENAME TO ${quoteIdentifier(old)}`,
         );
         for (const index of capture.indexes)
           await this.#query(
-            `ALTER INDEX ${qualify(index)} RENAME TO ${quote(this.#away())}`,
+            `ALTER INDEX ${qualify(index)} RENAME TO ${quoteIdentifier(this.#away())}`,
           );
         for (const sequence of capture.sequences)
           await this.#query(
-            `ALTER SEQUENCE ${qualify(sequence)} RENAME TO ${quote(this.#away())}`,
+            `ALTER SEQUENCE ${qualify(sequence)} RENAME TO ${quoteIdentifier(this.#away())}`,
           );
         kept.set(table, old);
       }
@@ -969,7 +964,7 @@ WHERE k.contype = 'f' AND k.confrelid = $1::pg_catalog.regclass AND k.conrelid <
     }
     for (const { table, name, definition } of foreignKeys)
       await this.#query(
-        `ALTER TABLE ${qualify(table)} ADD CONSTRAINT ${quote(name)} ${definition}`,
+        `ALTER TABLE ${qualify(table)} ADD CONSTRAINT ${quoteIdentifier(name)} ${definition}`,
       );
     await this.#views(views);
   }
@@ -992,18 +987,20 @@ ORDER BY a.attnum`,
       )
     ).filter(({ name }) => capture.columns.includes(String(name)));
     if (columns.length === 0) return;
-    const names = columns.map(({ name }) => quote(String(name))).join(', ');
+    const names = columns
+      .map(({ name }) => quoteIdentifier(String(name)))
+      .join(', ');
     const order =
       capture.key.length === 0
         ? ''
-        : ` ORDER BY ${capture.key.map(quote).join(', ')}`;
+        : ` ORDER BY ${capture.key.map(quoteIdentifier).join(', ')}`;
     await this.#query(
       `INSERT INTO ${qualify(table)} (${names}) OVERRIDING SYSTEM VALUE SELECT ${names} FROM ${qualify(old)}${order}`,
     );
     for (const { name, sequence } of columns)
       if (typeof sequence === 'string')
         await this.#query(
-          `SELECT pg_catalog.setval($1, m.value) FROM (SELECT max(${quote(String(name))}) AS value FROM ${qualify(table)}) AS m WHERE m.value IS NOT NULL`,
+          `SELECT pg_catalog.setval($1, m.value) FROM (SELECT max(${quoteIdentifier(String(name))}) AS value FROM ${qualify(table)}) AS m WHERE m.value IS NOT NULL`,
           [sequence],
         );
   }
@@ -1032,7 +1029,7 @@ ORDER BY a.attnum`,
     }));
     for (const trigger of triggers) {
       await this.#query(
-        `DROP TRIGGER ${quote(trigger.name)} ON ${qualify(trigger.table)}`,
+        `DROP TRIGGER ${quoteIdentifier(trigger.name)} ON ${qualify(trigger.table)}`,
       );
       const statement = this.#declaredTrigger(trigger.table, trigger.name);
       if (statement !== undefined) this.#pending.add(statement);

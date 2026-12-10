@@ -26,8 +26,6 @@ import {
   declared,
 } from './sqlserver-statement.ts';
 
-export type SignalOption = { readonly signal?: AbortSignal };
-
 type ObjectDrift = 'missing' | 'stale';
 
 const LEDGER = 'zukhruf_schema_drift';
@@ -271,7 +269,7 @@ export class SqlServerDeclaration {
   /** The drift of the declaration, and each declared object that is missing or stale, in the order of the declaration. */
   async drift(
     queryable: Pick<SqlServerQueryable, 'query'>,
-    options: SignalOption = {},
+    options: { readonly signal?: AbortSignal } = {},
   ): Promise<DriftReport> {
     const rows = await this.#readAll(queryable, options);
     return this.#report(
@@ -283,7 +281,7 @@ export class SqlServerDeclaration {
   /** Throws SchemaDriftError when the drift is not 'fits'. A package calls it when it opens (ADR 0007). */
   async check(
     queryable: Pick<SqlServerQueryable, 'query'>,
-    options: SignalOption = {},
+    options: { readonly signal?: AbortSignal } = {},
   ): Promise<void> {
     const { drift, objects } = await this.drift(queryable, options);
     if (drift !== 'fits') throw new SchemaDriftError(objects);
@@ -292,7 +290,7 @@ export class SqlServerDeclaration {
   /** The host chooses rows when it applies. It has no default. */
   async apply(
     queryable: SqlServerQueryable,
-    options: { readonly rows: Rows } & SignalOption,
+    options: { readonly rows: Rows; readonly signal?: AbortSignal },
   ): Promise<void> {
     const { rows, ...queryOptions } = options;
     if (rows !== 'replace' && rows !== 'keep')
@@ -414,7 +412,7 @@ SELECT CASE WHEN OBJECT_ID(@ledger, N'U') IS NULL THEN 0 ELSE 1 END AS ledger, C
   // uses it (error 7613), nor a catalog while an index is in it (7668).
   async #dropFullText(
     queryable: Pick<SqlServerQueryable, 'query'>,
-    options: SignalOption,
+    options: { readonly signal?: AbortSignal },
   ): Promise<void> {
     const rows = await this.#readAll(queryable, options);
     this.#refuseOthers(rows);
@@ -480,7 +478,7 @@ DELETE FROM ${this.#ledger} WHERE kind = @kind AND name = @name AND owner = @own
   // inside its transaction (ADR 0014).
   async #makeFullText(
     queryable: Pick<SqlServerQueryable, 'query'>,
-    options: SignalOption,
+    options: { readonly signal?: AbortSignal },
   ): Promise<void> {
     const fullText = this.#statements.filter(
       (statement): statement is FullTextStatement => !inTransaction(statement),
@@ -531,7 +529,7 @@ END`,
   // and the owner of its ledger row, and the leftovers, in one query.
   async #readAll(
     queryable: Pick<SqlServerQueryable, 'query'>,
-    options: SignalOption,
+    options: { readonly signal?: AbortSignal },
   ): Promise<readonly SqlServerRow[]> {
     try {
       return await this.#read(queryable, 'owner', options, true);
@@ -572,7 +570,7 @@ END`,
   async #read(
     queryable: Pick<SqlServerQueryable, 'query'>,
     ledger: 'none' | 'checksum' | 'owner',
-    options: SignalOption,
+    options: { readonly signal?: AbortSignal },
     leftovers = false,
   ): Promise<readonly SqlServerRow[]> {
     if (this.#statements.length === 0) return [];
@@ -711,7 +709,7 @@ class Application {
   readonly #statements: readonly TransactionalStatement[];
   readonly #drifts: Map<TransactionalStatement, ObjectDrift>;
   readonly #rows: Rows;
-  readonly #queryOptions: SignalOption;
+  readonly #queryOptions: { readonly signal?: AbortSignal };
   readonly #made = new Set<TransactionalStatement>();
   // The views that are not schema-bound and read an object that remove
   // dropped: refresh runs sp_refreshview on each.
@@ -736,7 +734,7 @@ class Application {
     statements: readonly TransactionalStatement[],
     drifts: Map<TransactionalStatement, ObjectDrift>,
     rows: Rows,
-    queryOptions: SignalOption,
+    queryOptions: { readonly signal?: AbortSignal },
   ) {
     this.#queryable = queryable;
     this.#statements = statements;

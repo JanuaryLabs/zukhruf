@@ -863,8 +863,6 @@ export class SqliteDeclaration {
 ```ts
 // @zukhruf/schema-drift/postgres
 
-export type SignalOption = { readonly signal?: AbortSignal };
-
 // PostgresQueryable is the port of @zukhruf/sql/postgres.
 
 /** Each element is a CREATE statement, or a COMMENT ON statement that describes an object of an earlier element. */
@@ -879,25 +877,23 @@ export class PostgresDeclaration {
   /** Each query gets the signal. */
   drift(
     queryable: Pick<PostgresQueryable, 'query'>,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<DriftReport>;
   /** Throws SchemaDriftError when the drift is not 'fits'. */
   check(
     queryable: Pick<PostgresQueryable, 'query'>,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<void>;
   /** The host chooses rows when it applies. It has no default. An aborted signal rejects before the transaction begins. */
   apply(
     queryable: PostgresQueryable,
-    options: { readonly rows: Rows } & SignalOption,
+    options: { readonly rows: Rows; readonly signal?: AbortSignal },
   ): Promise<void>;
 }
 ```
 
 ```ts
 // @zukhruf/schema-drift/sqlserver
-
-export type SignalOption = { readonly signal?: AbortSignal };
 
 // SqlServerQueryable is the port of @zukhruf/sql/sqlserver.
 
@@ -912,17 +908,17 @@ export class SqlServerDeclaration {
   /** Each query gets the signal. */
   drift(
     queryable: Pick<SqlServerQueryable, 'query'>,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<DriftReport>;
   /** Throws SchemaDriftError when the drift is not 'fits'. */
   check(
     queryable: Pick<SqlServerQueryable, 'query'>,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<void>;
   /** The host chooses rows when it applies. It has no default. An aborted signal rejects before the transaction begins. */
   apply(
     queryable: SqlServerQueryable,
-    options: { readonly rows: Rows } & SignalOption,
+    options: { readonly rows: Rows; readonly signal?: AbortSignal },
   ): Promise<void>;
 }
 ```

@@ -20,6 +20,7 @@ export {
   mapDriverError,
 } from './postgres-error.ts';
 export { PostgresJsQueryable } from './postgres-js-queryable.ts';
+export { quoteIdentifier } from './quote-identifier.ts';
 export type {
   PostgresIsolationLevel,
   PostgresParameter,

@@ -1,11 +1,11 @@
-import type {
-  PostgresParameter,
-  PostgresQueryable,
+import {
+  type PostgresParameter,
+  type PostgresQueryable,
+  quoteIdentifier,
 } from '@zukhruf/sql/postgres';
 
 import type { PassageStore } from '../passage-store.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
-import { identifier } from '../sql/identifier.ts';
 import { bind } from './bind.ts';
 import { passage, passageJson } from './passage-row.ts';
 
@@ -86,8 +86,8 @@ export class PostgresPassageStore<
 
   #relation(name: string): string {
     return this.#schema === undefined
-      ? identifier(name)
-      : `${identifier(this.#schema)}.${identifier(name)}`;
+      ? quoteIdentifier(name)
+      : `${quoteIdentifier(this.#schema)}.${quoteIdentifier(name)}`;
   }
 
   async get(

@@ -3,7 +3,6 @@ import type { FencingToken } from '@zukhruf/fencing';
 import type {
   CheckpointKey,
   CheckpointSummary,
-  SignalOption,
   StateChanges,
   StoredCheckpoint,
   StoredValue,
@@ -15,21 +14,24 @@ import type {
  */
 export interface CheckpointStore<W> {
   /** Raises the epoch of the key in one atomic write, and gives it. */
-  claim(key: CheckpointKey, options?: SignalOption): Promise<FencingToken>;
+  claim(
+    key: CheckpointKey,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<FencingToken>;
   read(
     key: CheckpointKey,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<StoredCheckpoint | undefined>;
   get(
     key: CheckpointKey,
     state: string,
     keys: readonly string[],
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<ReadonlyMap<string, StoredValue>>;
   scan(
     key: CheckpointKey,
     state: string,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): AsyncIterable<readonly [string, StoredValue]>;
   /**
    * In one transaction: checks that the stored epoch is `epoch`, else throws
@@ -41,12 +43,12 @@ export interface CheckpointStore<W> {
     epoch: FencingToken,
     checkpoint: StoredCheckpoint,
     changes: StateChanges,
-    options?: SignalOption & { readonly write?: W },
+    options?: { readonly signal?: AbortSignal; readonly write?: W },
   ): Promise<void>;
   /** The partitions of the group that have a checkpoint. */
   list(
     consumerGroup: string,
-    options?: SignalOption & { readonly stream?: string },
+    options?: { readonly signal?: AbortSignal; readonly stream?: string },
   ): AsyncIterable<CheckpointSummary>;
   /**
    * Removes the checkpoint and the map states of one partition, or of each
@@ -55,6 +57,6 @@ export interface CheckpointStore<W> {
   reset(
     consumerGroup: string,
     target: { readonly stream: string; readonly partition?: string },
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<void>;
 }

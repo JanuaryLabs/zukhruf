@@ -3,6 +3,7 @@ import { PostgresDeclaration } from '@zukhruf/schema-drift/postgres';
 import {
   type PostgresQueryable as SchemaDriftSession,
   mapDriverError,
+  quoteIdentifier,
 } from '@zukhruf/sql/postgres';
 
 import { keyDigest } from '../../shared/key-digest.ts';
@@ -48,7 +49,7 @@ export interface PostgresStoreOptions {
 }
 
 const tokensIn = (schema: string) =>
-  `"${schema.replaceAll('"', '""')}".zukhruf_mutex_tokens`;
+  `${quoteIdentifier(schema)}.zukhruf_mutex_tokens`;
 
 /**
  * The objects of the store in `schema`, with the ledger of schema-drift in

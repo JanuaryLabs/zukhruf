@@ -5,7 +5,6 @@ import type {
   Checkpoint,
   CheckpointKey,
   Format,
-  SignalOption,
   StateChanges,
   StoredValue,
 } from './checkpoint.ts';
@@ -75,7 +74,7 @@ export class PartitionContext<P, W> {
    */
   async commit(
     position: P,
-    options?: SignalOption & { readonly write?: W },
+    options?: { readonly signal?: AbortSignal; readonly write?: W },
   ): Promise<Checkpoint<P>> {
     options?.signal?.throwIfAborted();
     const checkpointId = this.#checkpointId + 1;

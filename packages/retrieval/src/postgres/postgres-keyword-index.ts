@@ -1,7 +1,6 @@
-import type { PostgresQueryable } from '@zukhruf/sql/postgres';
+import { type PostgresQueryable, quoteIdentifier } from '@zukhruf/sql/postgres';
 
 import type { Metadata } from '../passage.ts';
-import { identifier } from '../sql/identifier.ts';
 import {
   type PostgresPassageStore,
   contractOf,
@@ -62,7 +61,7 @@ export class PostgresKeywordIndex<M extends Metadata = Metadata> {
       queryable,
       passages,
       metadata,
-      column: identifier(options.column),
+      column: quoteIdentifier(options.column),
       columnName: options.column,
       configuration: options.configuration ?? 'english',
     };

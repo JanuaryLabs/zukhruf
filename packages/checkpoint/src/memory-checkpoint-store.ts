@@ -4,7 +4,6 @@ import type { CheckpointStore } from './checkpoint-store.ts';
 import type {
   CheckpointKey,
   CheckpointSummary,
-  SignalOption,
   StateChanges,
   StoredCheckpoint,
   StoredValue,
@@ -27,7 +26,7 @@ export class MemoryCheckpointStore implements CheckpointStore<never> {
 
   async claim(
     key: CheckpointKey,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<FencingToken> {
     options?.signal?.throwIfAborted();
     const row = this.#row(key);
@@ -37,7 +36,7 @@ export class MemoryCheckpointStore implements CheckpointStore<never> {
 
   async read(
     key: CheckpointKey,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<StoredCheckpoint | undefined> {
     options?.signal?.throwIfAborted();
     return this.#rows.get(id(key))?.checkpoint;
@@ -47,7 +46,7 @@ export class MemoryCheckpointStore implements CheckpointStore<never> {
     key: CheckpointKey,
     state: string,
     keys: readonly string[],
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<ReadonlyMap<string, StoredValue>> {
     options?.signal?.throwIfAborted();
     const values = this.#rows.get(id(key))?.states.get(state);
@@ -62,7 +61,7 @@ export class MemoryCheckpointStore implements CheckpointStore<never> {
   async *scan(
     key: CheckpointKey,
     state: string,
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): AsyncIterable<readonly [string, StoredValue]> {
     options?.signal?.throwIfAborted();
     const values = this.#rows.get(id(key))?.states.get(state);
@@ -74,7 +73,7 @@ export class MemoryCheckpointStore implements CheckpointStore<never> {
     epoch: FencingToken,
     checkpoint: StoredCheckpoint,
     changes: StateChanges,
-    options?: SignalOption & { readonly write?: never },
+    options?: { readonly signal?: AbortSignal; readonly write?: never },
   ): Promise<void> {
     options?.signal?.throwIfAborted();
     const row = this.#rows.get(id(key));
@@ -95,7 +94,7 @@ export class MemoryCheckpointStore implements CheckpointStore<never> {
 
   async *list(
     consumerGroup: string,
-    options?: SignalOption & { readonly stream?: string },
+    options?: { readonly signal?: AbortSignal; readonly stream?: string },
   ): AsyncIterable<CheckpointSummary> {
     options?.signal?.throwIfAborted();
     for (const row of this.#rows.values()) {
@@ -115,7 +114,7 @@ export class MemoryCheckpointStore implements CheckpointStore<never> {
   async reset(
     consumerGroup: string,
     target: { readonly stream: string; readonly partition?: string },
-    options?: SignalOption,
+    options?: { readonly signal?: AbortSignal },
   ): Promise<void> {
     options?.signal?.throwIfAborted();
     for (const row of this.#rows.values()) {

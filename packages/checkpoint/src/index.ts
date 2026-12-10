@@ -4,7 +4,6 @@ export type {
   CheckpointSummary,
   Format,
   Json,
-  SignalOption,
   StateChanges,
   StoredCheckpoint,
   StoredValue,

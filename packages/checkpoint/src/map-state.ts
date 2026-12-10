@@ -1,10 +1,5 @@
 import type { CheckpointStore } from './checkpoint-store.ts';
-import type {
-  CheckpointKey,
-  Format,
-  SignalOption,
-  StoredValue,
-} from './checkpoint.ts';
+import type { CheckpointKey, Format, StoredValue } from './checkpoint.ts';
 import { IncompatibleCheckpointError } from './errors.ts';
 
 /**
@@ -13,9 +8,17 @@ import { IncompatibleCheckpointError } from './errors.ts';
  * Changes stay in memory until the next commit.
  */
 export interface MapState<V> {
-  get(key: string, options?: SignalOption): Promise<V | undefined>;
-  has(key: string, options?: SignalOption): Promise<boolean>;
-  entries(options?: SignalOption): AsyncIterable<[key: string, value: V]>;
+  get(
+    key: string,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<V | undefined>;
+  has(
+    key: string,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<boolean>;
+  entries(options?: {
+    readonly signal?: AbortSignal;
+  }): AsyncIterable<[key: string, value: V]>;
   set(key: string, value: V): void;
   delete(key: string): void;
   clear(): void;
@@ -53,7 +56,10 @@ export class MapStateView<V, W> implements MapState<V> {
     this.#pending = pending;
   }
 
-  async get(key: string, options?: SignalOption): Promise<V | undefined> {
+  async get(
+    key: string,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<V | undefined> {
     options?.signal?.throwIfAborted();
     const pending = this.#pending.get(this.#name);
     const change = pending?.values.get(key);
@@ -65,7 +71,10 @@ export class MapStateView<V, W> implements MapState<V> {
     return value === undefined ? undefined : this.#decode(value);
   }
 
-  async has(key: string, options?: SignalOption): Promise<boolean> {
+  async has(
+    key: string,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<boolean> {
     options?.signal?.throwIfAborted();
     const pending = this.#pending.get(this.#name);
     const change = pending?.values.get(key);
@@ -75,7 +84,9 @@ export class MapStateView<V, W> implements MapState<V> {
     return stored.has(key);
   }
 
-  async *entries(options?: SignalOption): AsyncIterable<[string, V]> {
+  async *entries(options?: {
+    readonly signal?: AbortSignal;
+  }): AsyncIterable<[string, V]> {
     options?.signal?.throwIfAborted();
     const pending = this.#pending.get(this.#name);
     if (pending?.kind !== 'replace') {

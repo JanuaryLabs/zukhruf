@@ -67,5 +67,3 @@ export type CheckpointSummary = {
   readonly checkpointId: number;
   readonly epoch: FencingToken;
 };
-
-export type SignalOption = { readonly signal?: AbortSignal };
