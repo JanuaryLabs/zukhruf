@@ -71,31 +71,48 @@ export class MemorySnapshotIndex implements SnapshotIndex {
     }
   }
 
-  // Gives what the diff changed, and makes its edits the snapshot.
+  // Gives what the diff changed since its last state, and makes those edits
+  // the snapshot. The diff goes on with the keys it listed.
+  flush(): SnapshotChanges {
+    return { snapshot: this.#apply(), listed: { put: [], remove: [] } };
+  }
+
+  // Gives what the diff changed since its last state, and makes its edits
+  // the snapshot.
   finish(continues: boolean): SnapshotChanges {
-    const edits = this.#edits;
-    this.#edits = new Edits();
+    const { seen } = this.#edits;
     const changes = {
-      snapshot: {
-        put: [...edits.put].filter(([key, entry]) => {
-          const before = this.#snapshot.get(key);
-          return before === undefined || !sameEntry(before, entry);
-        }),
-        remove: [...edits.dropped].filter((key) => this.#snapshot.has(key)),
-      },
+      snapshot: this.#apply(),
       listed: continues
         ? {
-            put: [...edits.seen.difference(this.#listed)].map(
+            put: [...seen.difference(this.#listed)].map(
               (key) => [key, true] as const,
             ),
             remove: [],
           }
         : { put: [], remove: [...this.#listed] },
     };
-    for (const key of edits.dropped) this.#snapshot.delete(key);
-    for (const [key, entry] of edits.put) this.#snapshot.set(key, entry);
-    if (continues) for (const key of edits.seen) this.#listed.add(key);
+    if (continues) for (const key of seen) this.#listed.add(key);
     else this.#listed.clear();
+    this.#edits = new Edits();
+    return changes;
+  }
+
+  // Makes the entries put and the keys dropped since the last state the
+  // snapshot, and gives what they changed in it.
+  #apply(): SnapshotChanges['snapshot'] {
+    const { put, dropped } = this.#edits;
+    const changes = {
+      put: [...put].filter(([key, entry]) => {
+        const before = this.#snapshot.get(key);
+        return before === undefined || !sameEntry(before, entry);
+      }),
+      remove: [...dropped].filter((key) => this.#snapshot.has(key)),
+    };
+    for (const key of dropped) this.#snapshot.delete(key);
+    for (const [key, entry] of put) this.#snapshot.set(key, entry);
+    put.clear();
+    dropped.clear();
     return changes;
   }
 

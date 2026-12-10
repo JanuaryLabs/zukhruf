@@ -92,7 +92,7 @@ for await (const change of differential.diff(contacts, index)) {
 - The diff yields an insert for each record whose key the snapshot does not have.
 - The diff yields an update for each record whose key the snapshot has with a different fingerprint. The update has `savedFingerprint`, the fingerprint that the snapshot saved for the key.
 - The diff yields nothing for a record that did not change.
-- The diff yields the snapshot changes last: for each collection, the saved entries to put under their keys and the keys to remove. Save them only after you applied the changes before them. The collections of `diff` are `snapshot`, each key with what the scan saw of it, and `listed`, the listed keys of an open scan in parts.
+- The diff yields the snapshot changes last: for each collection, the saved entries to put under their keys and the keys to remove. Save them only after you applied the changes before them. With `stateEvery`, it also yields them after every `stateEvery` changes (see [A large diff can yield its state in pieces](#a-large-diff-can-yield-its-state-in-pieces)). The collections of `diff` are `snapshot`, each key with what the scan saw of it, and `listed`, the listed keys of an open scan in parts.
 - Then the index holds the new snapshot, and the next diff compares with it.
 - A rescan that changed nothing puts and removes nothing.
 - A failed read must throw. An empty scan makes every key a vanished key.
@@ -113,7 +113,7 @@ A snapshot index holds the snapshot that a diff compares a scan with. It is the 
 - A SQLite index keeps its tables in an anonymous temporary file of SQLite: a `TEMP` table with `PRAGMA temp_store = FILE`. SQLite removes the name of the file when it makes it, so the file goes when the index is disposed, and also when the process dies. Set `SQLITE_TMPDIR` to choose its folder.
 - The heap of a diff holds one key, or one group, at a time with a SQLite index. With a memory index, it holds the whole snapshot.
 - Dispose of an index with `await using`.
-- The snapshot changes of a SQLite index are read from the index. Read them before the next diff of that index begins. Then they throw a `TypeError`.
+- The snapshot changes of a SQLite index are read from the index. Read them before the diff yields its next state, and before the next diff of that index begins. Then they throw a `TypeError`.
 
 [Recipe: Diff a scan with each snapshot index](./docs/recipes/diff-a-scan-with-each-snapshot-index.md) runs the same scans with both grouped indexes.
 
@@ -288,6 +288,28 @@ for await (const page of profile.pages(after)) {
 - The parts can be in different runs. Save the snapshot changes after each part. Give the same index to the next part, or a new index with the saved entries in the next run.
 - The next scan starts with no listed keys.
 
+## A large diff can yield its state in pieces
+
+A first load gives an insert for each record, and its state puts every key. A caller that commits the records with the state after them holds the whole load in one commit. Give `diff` or `diffGroups` the option `stateEvery` to bound each commit:
+
+```ts
+for await (const change of differential.diff(records, index, {
+  stateEvery: 10_000,
+})) {
+  if (change.type === 'state') await store.commit(change.state);
+  else await store.write(change);
+}
+```
+
+- The diff yields a state after every `stateEvery` changes (inserts and updates), and a state at the end. A diff that changes nothing yields one state.
+- Each state has the entries that the diff put since the state before it. Commit them with the records that the diff yielded before that state.
+- `diffGroups` yields a state only after a group: after the group that brings the changes since the last state to `stateEvery` or more. No group is in two states.
+- It is one scan. A key or a group that comes twice in it is refused, also when a state came between the two.
+- The diff judges the vanished keys once, after the scan. Only the last state removes them, drops the groups that the scan did not list, and changes the listed keys or groups.
+- A state of `diffGroups` leaves a whole snapshot. It puts each group that a record moved out of, and a key that left a group it read waits in `unknown` with that group until the last state judges it.
+- A run that stops after some states needs no other step. The next complete scan, with the same index or a new one with the saved entries, skips the keys that did not change and judges each key that it does not list.
+- Use `stateEvery` for a scan that the upstream lists in one call. Use `continues` for an upstream that cannot ([ADR 0013](./docs/adr/0013-a-diff-can-yield-its-state-in-pieces.md)).
+
 ## A record and a key can hold bytes
 
 A `Uint8Array` is bytes, and a `Buffer` is a `Uint8Array`. A `BLOB` column of SQLite gives bytes. A record can hold bytes at any depth, and a key value can be bytes:
@@ -346,7 +368,8 @@ Each failure is a `TypeError`. A diff that fails yields no snapshot changes, and
 | `TypeError` | A record has no timestamp in its `expiresBy` field, in the format of `Date#toISOString`: `Snapshot <name> records must carry <field> as a timestamp to expire`.                                                                                                                                                                                                                                                            |
 | `TypeError` | A saved entry that an index gets is not one that this package wrote, also a key that a saved snapshot holds twice or that two groups hold, or a holder that names no group of the snapshot: `Saved entry <key> of <collection> is not one that a snapshot differential wrote`.                                                                                                                                             |
 | `TypeError` | A SQLite index gets a fill after its first diff: `A SqliteSnapshotIndex fills before its first diff`, or the same of `SqliteGroupedSnapshotIndex`.                                                                                                                                                                                                                                                                         |
-| `TypeError` | A caller reads the snapshot changes of a SQLite index after the next diff of that index began: `The changes of a diff are read before the next diff of its index`.                                                                                                                                                                                                                                                         |
+| `TypeError` | A caller reads the snapshot changes of a SQLite index after the next diff of that index began: `The changes of a diff are read before the next diff of its index`. Or after the diff yielded its next state: `The changes of a state are read before the next state of its diff`.                                                                                                                                          |
+| `TypeError` | `diff` or `diffGroups` gets a `stateEvery` that is not a positive integer: `Snapshot <name> takes stateEvery as a positive integer, not <stateEvery>`.                                                                                                                                                                                                                                                                     |
 | `TypeError` | A vanished key of the saved snapshot has fewer values than `primaryKey` has fields, such as a key saved before a field was added to `primaryKey`: `Snapshot key <key> does not match <name>'s primary key`.                                                                                                                                                                                                                |
 | `TypeError` | `Retention` gets a horizon that is not a timestamp: `Retention horizon <horizon> is not a timestamp`.                                                                                                                                                                                                                                                                                                                      |
 
@@ -361,6 +384,7 @@ Each failure is a `TypeError`. A diff that fails yields no snapshot changes, and
 | `expired`, `Retention`   | Cassandra's TTL; Kafka's `retention.ms`                                                                                                                                                                                                                                                 |
 | `rereads`                | The lookback of dbt incremental models; the re-sync window of Fivetran                                                                                                                                                                                                                  |
 | `continues`              | The incremental marking of a mark-and-sweep garbage collector: each part marks, and the last part sweeps                                                                                                                                                                                |
+| `stateEvery`             | The checkpoint interval of a reader: Airbyte's `state_checkpoint_interval`; the Singer SDK's `STATE_MSG_FREQUENCY`                                                                                                                                                                      |
 | Groups and fingerprints  | The up-to-date checks of Make and Bazel                                                                                                                                                                                                                                                 |
 | Snapshot changes         | The offsets of Kafka Connect's `OffsetStorageWriter`, which flushes only the partitions written since the last flush; the incremental checkpoint of Flink's `RocksIncrementalSnapshotStrategy`, which uploads only new SST files                                                        |
 | `SnapshotIndex`          | The Strategy pattern of Gamma et al., _Design Patterns_                                                                                                                                                                                                                                 |
@@ -433,7 +457,7 @@ type SnapshotChange<Data, State> =
       readonly type: 'delete';
       readonly key: Readonly<Record<string, KeyValue>>;
     }
-  | { readonly type: 'state'; readonly state: State }; // last
+  | { readonly type: 'state'; readonly state: State }; // last, and after every stateEvery changes
 
 // What a scan saw of one key: its fingerprint, with its expiry when the differential has expiresBy.
 type SavedEntry = string | readonly [fingerprint: string, expiresBy: string];
@@ -488,7 +512,8 @@ interface SnapshotIndex extends AsyncDisposable {
   put(key: string, entry: SavedEntry): void;
   drop(key: string): void;
   unseen(): Iterable<UnseenKey>; // in key order
-  finish(continues: boolean): SnapshotChanges; // the edits become the snapshot
+  flush(): SnapshotChanges; // the edits since the last state become the snapshot; the scan goes on
+  finish(continues: boolean): SnapshotChanges; // the edits since the last state become the snapshot
 }
 
 interface GroupedSnapshotIndex extends AsyncDisposable {
@@ -503,6 +528,7 @@ interface GroupedSnapshotIndex extends AsyncDisposable {
   movedFrom(): Iterable<MovedFromGroup>;
   vanished(): Iterable<VanishedKey>;
   wait(key: string, entry: UnknownEntry): void; // in no group of the new snapshot
+  flush(): GroupedSnapshotChanges;
   finish(continues: boolean): GroupedSnapshotChanges;
 }
 
@@ -552,6 +578,7 @@ class SnapshotDifferential<Data extends Record<string, unknown>> {
     options?: {
       readonly rereads?: (record: Data) => boolean;
       readonly continues?: boolean; // default: false
+      readonly stateEvery?: number; // a positive integer; default: one state, at the end
     },
   ): AsyncGenerator<SnapshotChange<Data, SnapshotChanges>>;
   diffGroups(
@@ -559,7 +586,10 @@ class SnapshotDifferential<Data extends Record<string, unknown>> {
       | AsyncIterable<SnapshotGroup<Data> | KeptGroup | FailedGroup>
       | Iterable<SnapshotGroup<Data> | KeptGroup | FailedGroup>,
     index: GroupedSnapshotIndex,
-    options?: { readonly continues?: boolean }, // default: false
+    options?: {
+      readonly continues?: boolean; // default: false
+      readonly stateEvery?: number; // a state after the group that reaches it
+    },
   ): AsyncGenerator<SnapshotChange<Data, GroupedSnapshotChanges>>;
 }
 ```
@@ -601,6 +631,7 @@ Save each entry of the snapshot changes as the diff gives it, and give it back u
 - [ADR 0010: A scan keeps a group that it failed to read](./docs/adr/0010-a-scan-keeps-a-group-that-it-failed-to-read.md)
 - [ADR 0011: A grouped diff gives what changed in each keyed collection](./docs/adr/0011-a-grouped-diff-gives-what-changed-in-each-keyed-collection.md) (superseded in part by ADR 0012)
 - [ADR 0012: The snapshot is in a snapshot index](./docs/adr/0012-the-snapshot-is-in-a-snapshot-index.md)
+- [ADR 0013: A diff can yield its state in pieces](./docs/adr/0013-a-diff-can-yield-its-state-in-pieces.md)
 
 **Copied code**
 

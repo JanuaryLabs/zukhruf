@@ -7,9 +7,9 @@
 ## The steps
 
 1. At each pass, make a new index, and give it what the store saved. A memory index takes it in its constructor. A SQLite index takes it in `fill`, one entry at a time, also from an async iterable.
-2. Give the groups of the scan and the index to `diffGroups`.
+2. Give the groups of the scan and the index to `diffGroups`, with `stateEvery` to bound each commit of a first load.
 3. Apply each insert, update and delete.
-4. Save the snapshot changes of the state in the store: remove the keys of `remove`, and put the entries of `put`.
+4. Save the snapshot changes of each state in the store: remove the keys of `remove`, and put the entries of `put`.
 5. Dispose of the index with `await using`.
 
 ## The program
@@ -68,23 +68,31 @@ function saved(
   };
 }
 
-// Diffs one scan, prints its changes, and saves what changed in the snapshot.
+// Diffs one scan, prints its changes, and saves what changed in the snapshot
+// at each state. A real mailbox gives a stateEvery such as 10,000.
 async function scan(
   index: GroupedSnapshotIndex,
   groups: SnapshotGroup<Header>[],
   store: Store,
 ): Promise<void> {
-  for await (const change of headers.diffGroups(groups, index)) {
+  for await (const change of headers.diffGroups(groups, index, {
+    stateEvery: 2,
+  })) {
     if (change.type === 'insert') console.log('  insert', change.record.id);
     else if (change.type === 'update')
       console.log('  update', change.record.id);
     else if (change.type === 'delete') console.log('  delete', change.key.id);
-    else
+    else {
       for (const name of ['groups', 'unknown', 'listed'] as const) {
         for (const key of change.state[name].remove) store[name].delete(key);
         for (const [key, value] of change.state[name].put)
           store[name].set(key, JSON.stringify(value));
       }
+      console.log(
+        '  state, saved groups:',
+        [...store.groups.keys()].join(', '),
+      );
+    }
   }
 }
 
@@ -125,7 +133,6 @@ for (const strategy of [
       await scan(index, groups, store);
     }
   }
-  console.log('  saved groups:', [...store.groups.keys()].join(', '));
 }
 ```
 
@@ -135,21 +142,26 @@ Output:
 MemoryGroupedSnapshotIndex
   insert <1@mail>
   insert <2@mail>
+  state, saved groups: a.emlx, b.emlx
+  state, saved groups: a.emlx, b.emlx
   insert <3@mail>
   delete <2@mail>
-  saved groups: a.emlx, c.emlx
+  state, saved groups: a.emlx, c.emlx
 SqliteGroupedSnapshotIndex
   insert <1@mail>
   insert <2@mail>
+  state, saved groups: a.emlx, b.emlx
+  state, saved groups: a.emlx, b.emlx
   insert <3@mail>
   delete <2@mail>
-  saved groups: a.emlx, c.emlx
+  state, saved groups: a.emlx, c.emlx
 ```
 
 ## What the output shows
 
 - **The two indexes give the same changes.** Each one inserts the three headers, and deletes the header of `b.emlx`, which the second scan does not list.
 - **The store holds the same snapshot.** After the second scan, the store has the groups `a.emlx` and `c.emlx` with each index.
+- **The first scan commits in a state before its end.** Its second insert brings the changes to `stateEvery`, so the diff yields a state after `b.emlx`, and its last state, which has nothing more to save. The second scan has one change, so it yields one state, at its end, with the delete before it. See [ADR 0013](../adr/0013-a-diff-can-yield-its-state-in-pieces.md).
 - **The SQLite index reads the store as it goes.** `fill` takes the rows of the store from an async generator, one entry at a time. The memory index takes arrays, because its constructor cannot wait.
 
 ## Things to know
@@ -157,5 +169,5 @@ SqliteGroupedSnapshotIndex
 - **Choose the SQLite index for a snapshot that may not fit in the heap.** Its tables are `TEMP` tables of SQLite in an anonymous temporary file, so the heap holds one group of the scan at a time. The test "a grouped scan larger than the heap diffs under SqliteGroupedSnapshotIndex, and runs out of heap under MemoryGroupedSnapshotIndex" in `src/snapshot-differential.test.ts` diffs a million keys in a heap of 48 MB. See [ADR 0012](../adr/0012-the-snapshot-is-in-a-snapshot-index.md).
 - **Choose the memory index for a small snapshot, and for tests.** It needs no SQLite, and it keeps the snapshot object of each group that the store gives.
 - **One index can serve the parts of one scan in parts.** Give the same index to the next part: the last diff made it the new snapshot. Make a new index at the next pass, from the store.
-- **Read the snapshot changes before the next diff of the index.** The snapshot changes of a SQLite index are read from its tables, and they throw a `TypeError` once the next diff begins.
+- **Read the snapshot changes of a state before the next state.** The snapshot changes of a SQLite index are read from its tables, and they throw a `TypeError` once the diff yields its next state or the next diff begins.
 - **A process that dies leaves no file.** SQLite removes the name of its temporary file when it makes it. Set `SQLITE_TMPDIR` to choose the folder of that file.

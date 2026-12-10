@@ -179,33 +179,18 @@ export class MemoryGroupedSnapshotIndex implements GroupedSnapshotIndex {
     this.#edits.waiting.set(key, entry);
   }
 
-  // Gives what the diff changed, and makes its edits the snapshot: the keys
-  // of each group it put or dropped and of each unknown key leave first, then
-  // the new ones come in.
+  // Gives what the diff changed since its last state, and makes those edits
+  // the snapshot. The diff goes on with the keys and groups it listed.
+  flush(): GroupedSnapshotChanges {
+    return { ...this.#apply(), listed: { put: [], remove: [] } };
+  }
+
+  // Gives what the diff changed since its last state, and makes its edits
+  // the snapshot.
   finish(continues: boolean): GroupedSnapshotChanges {
-    const edits = this.#edits;
-    this.#edits = new Edits();
-    const listed = [...edits.listed.keys()];
+    const listed = [...this.#edits.listed.keys()];
     const changes = {
-      groups: {
-        put: [...edits.put].filter(
-          ([key, group]) => !this.#unchanged(key, group),
-        ),
-        remove: [...edits.dropped],
-      },
-      unknown: {
-        put: [...edits.waiting].filter(([key, entry]) => {
-          const before = this.#unknown.get(key);
-          return (
-            before === undefined ||
-            !sameEntry(before.saved, entry.saved) ||
-            before.holder !== entry.holder
-          );
-        }),
-        remove: [...this.#unknown.keys()].filter(
-          (key) => !edits.waiting.has(key),
-        ),
-      },
+      ...this.#apply(),
       listed: continues
         ? {
             put: listed
@@ -215,14 +200,43 @@ export class MemoryGroupedSnapshotIndex implements GroupedSnapshotIndex {
           }
         : { put: [], remove: [...this.#listed] },
     };
-    for (const key of [...edits.put.keys(), ...edits.dropped])
+    if (continues) for (const key of listed) this.#listed.add(key);
+    else this.#listed.clear();
+    this.#edits = new Edits();
+    return changes;
+  }
+
+  // Makes the groups put and dropped and the keys that wait since the last
+  // state the snapshot, and gives what they changed in it: the keys of each
+  // group put or dropped and of each unknown key leave first, then the new
+  // ones come in.
+  #apply(): Omit<GroupedSnapshotChanges, 'listed'> {
+    const { put, dropped, waiting } = this.#edits;
+    const changes = {
+      groups: {
+        put: [...put].filter(([key, group]) => !this.#unchanged(key, group)),
+        remove: [...dropped],
+      },
+      unknown: {
+        put: [...waiting].filter(([key, entry]) => {
+          const before = this.#unknown.get(key);
+          return (
+            before === undefined ||
+            !sameEntry(before.saved, entry.saved) ||
+            before.holder !== entry.holder
+          );
+        }),
+        remove: [...this.#unknown.keys()].filter((key) => !waiting.has(key)),
+      },
+    };
+    for (const key of [...put.keys(), ...dropped])
       for (const record of Object.keys(this.#groups.get(key)?.snapshot ?? {})) {
         this.#saved.delete(record);
         this.#holders.delete(record);
       }
     for (const key of this.#unknown.keys()) this.#saved.delete(key);
-    for (const key of edits.dropped) this.#groups.delete(key);
-    for (const [key, group] of edits.put) {
+    for (const key of dropped) this.#groups.delete(key);
+    for (const [key, group] of put) {
       this.#groups.set(key, group);
       for (const [record, saved] of Object.entries(group.snapshot)) {
         this.#saved.set(record, saved);
@@ -230,12 +244,13 @@ export class MemoryGroupedSnapshotIndex implements GroupedSnapshotIndex {
       }
     }
     this.#unknown.clear();
-    for (const [key, unknown] of edits.waiting) {
+    for (const [key, unknown] of waiting) {
       this.#unknown.set(key, unknown);
       this.#saved.set(key, unknown.saved);
     }
-    if (continues) for (const key of listed) this.#listed.add(key);
-    else this.#listed.clear();
+    put.clear();
+    dropped.clear();
+    waiting.clear();
     return changes;
   }
 

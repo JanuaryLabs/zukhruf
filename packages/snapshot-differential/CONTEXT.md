@@ -29,7 +29,7 @@ The snapshot of a grouped scan, as three keyed collections: `groups`, each group
 _Avoid_: Grouped state (the state change holds only the snapshot changes)
 
 **Snapshot index**:
-The Strategy that holds the snapshot which a diff compares a scan with: `SnapshotIndex` for `diff`, and `GroupedSnapshotIndex` for `diffGroups`. The differential asks it about one key or one group at a time, and writes the edits of the diff into it. When the diff ends, the index makes the edits its snapshot. `MemorySnapshotIndex` and `MemoryGroupedSnapshotIndex` hold the snapshot in `Map`s. `SqliteSnapshotIndex` and `SqliteGroupedSnapshotIndex` hold it in `TEMP` tables of SQLite, on disk, for a snapshot larger than memory (Labio and Garcia-Molina's disk-based algorithms, VLDB 1996).
+The Strategy that holds the snapshot which a diff compares a scan with: `SnapshotIndex` for `diff`, and `GroupedSnapshotIndex` for `diffGroups`. The differential asks it about one key or one group at a time, and writes the edits of the diff into it. At each state, the index makes the edits its snapshot. `MemorySnapshotIndex` and `MemoryGroupedSnapshotIndex` hold the snapshot in `Map`s. `SqliteSnapshotIndex` and `SqliteGroupedSnapshotIndex` hold it in `TEMP` tables of SQLite, on disk, for a snapshot larger than memory (Labio and Garcia-Molina's disk-based algorithms, VLDB 1996).
 _Avoid_: Store (a store saves the snapshot changes between runs), cache, state
 
 **Fill**:
@@ -45,11 +45,15 @@ The group that held a key that waits in `unknown` for the last part's judgment. 
 _Avoid_: Owner, parent
 
 **Change**:
-What a diff yields: an insert, an update, a delete of a key, and the snapshot changes last.
+What a diff yields: an insert, an update, a delete of a key, and a state.
 _Avoid_: Event, message (an ELT pipeline's word for what a source yields)
 
+**State**:
+The change that gives the snapshot changes. A diff yields one at its end, and, with `stateEvery`, one after every `stateEvery` inserts and updates. A state before the last one leaves the scan open: the keys and groups it listed stay listed, and no vanished key is judged until the last state.
+_Avoid_: Part (a part is one call of a scan in parts), checkpoint, batch
+
 **Snapshot changes**:
-What one diff changed in each collection of the snapshot since the snapshot that its index held: for each collection, the saved entries to put under their keys, and the keys to remove. The collections of `diff` are `snapshot` and `listed`; those of `diffGroups` are `groups`, `unknown` and `listed`. A store that applies the snapshot changes of each diff in order has the saved entries of the new snapshot.
+What one state of a diff changed in each collection of the snapshot since the snapshot that its index held: for each collection, the saved entries to put under their keys, and the keys to remove. The collections of `diff` are `snapshot` and `listed`; those of `diffGroups` are `groups`, `unknown` and `listed`. A store that applies the snapshot changes of each state in order has the saved entries of the new snapshot.
 _Avoid_: Delta, patch, diff (the diff is the comparison of a scan with the snapshot)
 
 **Put**:

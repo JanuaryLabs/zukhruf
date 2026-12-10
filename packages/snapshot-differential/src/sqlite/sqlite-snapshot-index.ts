@@ -17,7 +17,7 @@ import {
 } from '../snapshot-state.ts';
 
 // The snapshot and its listed keys; the edits of the diff that runs; and
-// what the last finished diff changed, which its changes read. Each table is
+// what the last state of a diff changed, which its changes read. Each table is
 // TEMP, so SQLite keeps it in an anonymous temporary file that the system
 // removes when the connection closes or the process dies.
 const schema = `
@@ -43,6 +43,9 @@ export class SqliteSnapshotIndex implements SnapshotIndex {
   // Counts the diffs: the changes of a diff read the tables only until the
   // next one begins, and only an index that no diff used takes a fill.
   #diffs = 0;
+  // Counts the states: the changes of a state read the tables only until the
+  // diff yields its next state.
+  #states = 0;
 
   constructor() {
     this.#database = open(':memory:');
@@ -79,11 +82,13 @@ export class SqliteSnapshotIndex implements SnapshotIndex {
   }
 
   begin(): void {
-    // A diff that did not finish holds its transaction: its edits go.
+    // A diff that did not finish holds its transaction: the edits since its
+    // last state go, and so do the keys it listed before that state.
     if (this.#database.isTransaction) this.#database.exec('ROLLBACK');
     this.#diffs++;
     this.#database.exec(`
       BEGIN;
+      DELETE FROM seen;
       DELETE FROM put_changes;
       DELETE FROM remove_changes;
       DELETE FROM listed_put_changes;
@@ -117,18 +122,19 @@ export class SqliteSnapshotIndex implements SnapshotIndex {
       };
   }
 
-  // Keeps what the diff changed, makes its edits the snapshot, and commits.
+  // Keeps what the diff changed since its last state, makes those edits the
+  // snapshot, and commits. The diff goes on with the keys it listed, in a
+  // new transaction.
+  flush(): SnapshotChanges {
+    this.#apply();
+    this.#database.exec('BEGIN');
+    return this.#changes();
+  }
+
+  // Keeps what the diff changed since its last state, makes its edits the
+  // snapshot, and commits.
   finish(continues: boolean): SnapshotChanges {
     this.#database.exec(`
-      INSERT INTO put_changes
-        SELECT p.key, p.fingerprint, p.expires_by FROM put p
-        LEFT JOIN saved s ON s.key = p.key
-        WHERE s.key IS NULL
-          OR s.fingerprint IS NOT p.fingerprint
-          OR s.expires_by IS NOT p.expires_by;
-      INSERT INTO remove_changes
-        SELECT d.key FROM dropped d
-        WHERE EXISTS (SELECT 1 FROM saved s WHERE s.key = d.key);
       ${
         continues
           ? `INSERT INTO listed_put_changes
@@ -138,13 +144,42 @@ export class SqliteSnapshotIndex implements SnapshotIndex {
           : `INSERT INTO listed_remove_changes SELECT key FROM listed;
              DELETE FROM listed;`
       }
+      DELETE FROM seen;
+    `);
+    this.#apply();
+    return this.#changes();
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    if (this.#database.isOpen) this.#database.close();
+  }
+
+  // Keeps what the edits since the last state change in the snapshot, makes
+  // them the snapshot, and commits.
+  #apply(): void {
+    this.#states++;
+    this.#database.exec(`
+      DELETE FROM put_changes;
+      DELETE FROM remove_changes;
+      INSERT INTO put_changes
+        SELECT p.key, p.fingerprint, p.expires_by FROM put p
+        LEFT JOIN saved s ON s.key = p.key
+        WHERE s.key IS NULL
+          OR s.fingerprint IS NOT p.fingerprint
+          OR s.expires_by IS NOT p.expires_by;
+      INSERT INTO remove_changes
+        SELECT d.key FROM dropped d
+        WHERE EXISTS (SELECT 1 FROM saved s WHERE s.key = d.key);
       DELETE FROM saved WHERE key IN (SELECT key FROM dropped);
       INSERT OR REPLACE INTO saved SELECT key, fingerprint, expires_by FROM put;
-      DELETE FROM seen;
       DELETE FROM put;
       DELETE FROM dropped;
       COMMIT;
     `);
+  }
+
+  // The snapshot changes of the last state.
+  #changes(): SnapshotChanges {
     const statements = this.#statements;
     const rows = this.#rows.bind(this);
     return {
@@ -162,21 +197,22 @@ export class SqliteSnapshotIndex implements SnapshotIndex {
     };
   }
 
-  async [Symbol.asyncDispose](): Promise<void> {
-    if (this.#database.isOpen) this.#database.close();
-  }
-
-  // The rows of a statement as the caller iterates them, while the diff that
-  // gave them is the last one.
+  // The rows of a statement as the caller iterates them, while the state
+  // that gave them is the last one.
   #rows<Value>(
     statement: StatementSync,
     value: (row: Row) => Value,
   ): Iterable<Value> {
     const diff = this.#diffs;
+    const state = this.#states;
     const current = () => {
       if (diff !== this.#diffs)
         throw new TypeError(
           'The changes of a diff are read before the next diff of its index',
+        );
+      if (state !== this.#states)
+        throw new TypeError(
+          'The changes of a state are read before the next state of its diff',
         );
     };
     return {
