@@ -9,7 +9,13 @@
   "exclude": ["src/**/*.test.ts"],
   "references": [
     {
+      "path": "../fs/tsconfig.lib.json"
+    },
+    {
       "path": "../parameterized-test/tsconfig.lib.json"
+    },
+    {
+      "path": "../snapshot-differential/tsconfig.lib.json"
     }
   ]
 }

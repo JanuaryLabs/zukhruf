@@ -1,5 +1,7 @@
 export { InvalidPipelineError } from './invalid-pipeline-error.ts';
+export { LockFileError } from './lock-file-error.ts';
 export { Pipeline } from './pipeline.ts';
+export { Plan } from './plan.ts';
 export type {
   AutomaticStage,
   Glob,

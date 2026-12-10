@@ -1,8 +1,22 @@
-import { posix, win32 } from 'node:path';
+import { join, posix, resolve, win32 } from 'node:path';
 
+import type { ResolverFactory } from 'oxc-resolver';
+
+import { codeIdentity, codeResolver } from './code-identity.ts';
+import {
+  definitionFingerprint,
+  inputFingerprints,
+  outputFingerprints,
+  runtime,
+} from './fingerprint.ts';
 import { InvalidPipelineError } from './invalid-pipeline-error.ts';
+import { type Lock, readLock } from './lock.ts';
+import { Plan } from './plan.ts';
 import { type GraphEdge, type GraphNode, StageGraph } from './stage-graph.ts';
-import type { Glob, RelativePath, Stage } from './stage.ts';
+import type { Glob, Input, RelativePath, Stage } from './stage.ts';
+import { reasonsAgainst } from './staleness.ts';
+import type { PlanStep, Reason, Selection } from './status.ts';
+import { UnknownTargetError } from './unknown-target-error.ts';
 
 // An input as the order reads it: a path, or a glob with the folder that
 // every file it matches is inside.
@@ -16,8 +30,25 @@ type Checked = {
   readonly outputs: readonly RelativePath[];
 };
 
+// A stage in run order, with its normalized files and the positions of the
+// stages whose outputs it reads.
+type Ordered = {
+  readonly stage: Stage;
+  readonly inputs: readonly Input[];
+  readonly outputs: readonly RelativePath[];
+  readonly upstream: readonly number[];
+};
+
+// What a selection does with a stage: run it when it is stale, or show it.
+type Role = 'select' | 'hold';
+
 export class Pipeline {
   readonly #graph: StageGraph;
+  readonly #root: string;
+  readonly #lock: RelativePath;
+  readonly #conditions: readonly string[];
+  readonly #ordered: readonly Ordered[];
+  readonly #names: readonly string[];
 
   /** Checks the list and builds the graph, with no I/O. Throws InvalidPipelineError. */
   constructor(options: {
@@ -41,13 +72,141 @@ export class Pipeline {
     problems.push(...selfReads(checked), ...cycles(checked, successors));
     if (problems.length > 0) throw new InvalidPipelineError(problems);
 
-    this.#graph = graphOf(checked, sorted(successors));
+    const order = sorted(successors);
+    this.#graph = graphOf(checked, order);
+    this.#root = resolve(options.root);
+    this.#lock = normalized(options.lock);
+    this.#conditions = options.conditions;
+    this.#names = options.stages.map((stage) => stage.name);
+    this.#ordered = orderedOf(checked, successors, order);
   }
 
   /** The stages in run order and the files between them. No I/O. */
   graph(): StageGraph {
     return this.#graph;
   }
+
+  /** A dry run: reads the lock and the files, runs nothing, writes nothing. */
+  async plan(selection: Selection = {}): Promise<Plan> {
+    const roles = this.#roles(selection.targets);
+    const lock = await readLock(join(this.#root, this.#lock), this.#lock);
+    const resolver = codeResolver(this.#conditions);
+    const runs = new Set<number>();
+    const steps: PlanStep[] = [];
+    for (const [position, ordered] of this.#ordered.entries()) {
+      const role = roles.get(position);
+      if (role === undefined) continue;
+      const reasons = await this.#reasons(ordered, lock, resolver);
+      for (const upstream of ordered.upstream)
+        if (runs.has(upstream))
+          reasons.push({
+            kind: 'upstream',
+            stage: this.#ordered[upstream]!.stage.name,
+          });
+      const { stage } = ordered;
+      const [first, ...rest] = reasons;
+      if (role === 'hold' && stage.trigger === 'manual')
+        steps.push({
+          action: 'hold',
+          stage: stage.name,
+          trigger: stage.trigger,
+          status:
+            first === undefined
+              ? { state: 'up-to-date' }
+              : { state: 'stale', reasons: [first, ...rest] },
+        });
+      else if (first === undefined)
+        steps.push({
+          action: 'skip',
+          stage: stage.name,
+          trigger: stage.trigger,
+        });
+      else {
+        runs.add(position);
+        steps.push({
+          action: 'run',
+          stage: stage.name,
+          trigger: stage.trigger,
+          reasons: [first, ...rest],
+        });
+      }
+    }
+    return new Plan(steps);
+  }
+
+  // The stages that a selection selects or holds, by their run order
+  // position. No targets: every automatic stage, and each manual one held.
+  // Targets: each target, and upstream of it each automatic stage; a manual
+  // stage that is not a target is held, and its upstream is not selected
+  // through it.
+  #roles(targets: Selection['targets']): Map<number, Role> {
+    const roles = new Map<number, Role>();
+    if (targets === undefined) {
+      for (const [position, { stage }] of this.#ordered.entries())
+        roles.set(position, stage.trigger === 'automatic' ? 'select' : 'hold');
+      return roles;
+    }
+    const positions = new Map(
+      this.#ordered.map(({ stage }, position) => [stage.name, position]),
+    );
+    const walk: number[] = [];
+    for (const target of targets) {
+      const position = positions.get(target);
+      if (position === undefined)
+        throw new UnknownTargetError(target, this.#names);
+      roles.set(position, 'select');
+      walk.push(position);
+    }
+    for (const position of walk)
+      for (const upstream of this.#ordered[position]!.upstream) {
+        if (roles.get(upstream) === 'select') continue;
+        if (this.#ordered[upstream]!.stage.trigger === 'manual') {
+          roles.set(upstream, 'hold');
+          continue;
+        }
+        roles.set(upstream, 'select');
+        walk.push(upstream);
+      }
+    return roles;
+  }
+
+  // Every reason the stage is stale, in DVC's order, before the upstream.
+  async #reasons(
+    { stage, inputs, outputs }: Ordered,
+    lock: Lock,
+    resolver: ResolverFactory,
+  ): Promise<Reason[]> {
+    if (lock.kind === 'absent') return [{ kind: 'never-run' }];
+    if (lock.kind === 'other-format')
+      return [{ kind: 'lock-format', found: lock.found }];
+    const entry = lock.stages[stage.name];
+    if (entry === undefined) return [{ kind: 'never-run' }];
+    return reasonsAgainst(entry, {
+      definition: definitionFingerprint(stage.definition),
+      runtime: runtime(),
+      code: await codeIdentity(this.#root, resolver, stage.code),
+      inputs: await inputFingerprints(this.#root, inputs),
+      outputs: await outputFingerprints(this.#root, outputs),
+    });
+  }
+}
+
+function orderedOf(
+  checked: readonly Checked[],
+  successors: readonly (readonly number[])[],
+  order: readonly number[],
+): Ordered[] {
+  const positionOf = new Map(order.map((index, position) => [index, position]));
+  return order.map((index) => ({
+    stage: checked[index]!.stage,
+    inputs: checked[index]!.reads.map((read) =>
+      read.kind === 'path' ? read.path : read.glob,
+    ),
+    outputs: checked[index]!.outputs,
+    upstream: successors.flatMap((readers, writer) =>
+      readers.includes(index) ? [positionOf.get(writer)!] : [],
+    ),
+  }));
 }
 
 // Why a declared path is not a path under the root, or undefined when it is.

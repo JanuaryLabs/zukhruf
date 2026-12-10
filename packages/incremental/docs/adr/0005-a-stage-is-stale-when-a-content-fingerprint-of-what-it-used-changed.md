@@ -2,6 +2,15 @@
 
 Status: Accepted 2026-12-10 (backlog #7756): Ezz gave the go on the API with its name.
 
+Changed 2026-12-10 (step B of #7756): the resolver is `oxc-resolver` 11.25.0, and the imports are read with `oxc-parser` 0.162.0. The probe compared each resolver with Node's own `import.meta.resolve(specifier, parent)` (`--experimental-import-meta-resolve`, the same conditions) for every import of a closure:
+
+| Closure                                                                        | Imports | `oxc-resolver` | TypeScript 6.0.2 `resolveModuleName`, NodeNext | Time, oxc / TypeScript |
+| ------------------------------------------------------------------------------ | ------- | -------------- | ---------------------------------------------- | ---------------------- |
+| zukhruf `packages/evals/src/index.ts`, `@zukhruf/source` (57 files)            | 108     | 108            | 105                                            | 3 ms / 5 ms            |
+| retrieval-eval `apps/scifact/systems/sqlite-bm25.ts`, `@retrieval-eval/source` | 9       | 9              | 3                                              | 0 ms / 3 ms            |
+
+TypeScript answers the `.d.ts` that it type checks against, not the `.js` that Node runs, and an untyped package's types come from another package (`@types/…`). The newest TypeScript, 7.0.2, exports no `resolveModuleName`: only `version` and an `unstable/sync` API. `oxc-resolver` matches Node once the legacy `main` of a package with no `exports` looks up extensions and index files (`@stdlib/blas-ext-base-gsumpw` has `"main": "./lib"`). `oxc-parser` gives the static imports and re-exports with their `type` marks, and the `import()` calls, so no second parser is needed. The code identity of SciFact's `sqlite-bm25` system (3 own modules and 195 installed packages, through the installed-tree walk) takes 11 ms to 19 ms for each call on this machine.
+
 Decision-makers: the zukhruf session of #7756, from the leaders below.
 
 A stage's result depends on its settings, its code, the runtime, its input files, and whether its outputs are still the ones it wrote. A checkout or a copy changes modification times, so a time says nothing about content. Code that a stage declares by hand misses the helper that someone forgot (retrieval-eval ADR 0002).
@@ -30,7 +39,7 @@ A stage's result depends on its settings, its code, the runtime, its input files
 
 ## Consequences
 
-- `typescript` or `oxc-resolver` is a dependency, chosen at build time.
+- `oxc-resolver` and `oxc-parser` are dependencies, chosen at build time (see "Changed" above).
 - The cost of hashing large inputs and of walking the installed tree is not measured. The `FileStamp` shortcut of `@zukhruf/fs` waits for a need.
 
 ## Confirmation

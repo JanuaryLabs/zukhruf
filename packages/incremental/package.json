@@ -37,7 +37,13 @@
     "!**/*.tsbuildinfo",
     "!**/*.test.*"
   ],
+  "dependencies": {
+    "@zukhruf/snapshot-differential": "*",
+    "oxc-parser": "^0.162.0",
+    "oxc-resolver": "^11.25.0"
+  },
   "devDependencies": {
+    "@zukhruf/fs": "*",
     "@zukhruf/parameterized-test": "*"
   }
 }

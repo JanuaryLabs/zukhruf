@@ -1,6 +1,6 @@
 # @zukhruf/incremental
 
-> **In progress.** This README, the glossary and the decision records are the accepted API on paper (Ezz, 2026-12-10, backlog #7756); the code follows them. Built so far: the types, the errors, and `Pipeline`'s constructor checks, order and `graph()`. `plan` and `run` are not built yet.
+> **In progress.** This README, the glossary and the decision records are the accepted API on paper (Ezz, 2026-12-10, backlog #7756); the code follows them. Built so far: the types, the errors, `Pipeline`'s constructor checks, order and `graph()`, and `plan`. `run` is not built yet.
 
 A program that makes files in steps, such as an evaluation that runs systems, asks a model for judgments and scores the runs, repeats every step at each call. A step that takes an hour or costs money must not run again when nothing it used changed. A step that must run again must not be skipped. This package runs such steps as stages: each stage declares the files it reads, the files it writes, the settings that change its result, and the modules of its code. The package orders the stages by their files, and runs a stage only when a fingerprint of what it used changed since its last run. It records each run in a lock file, so the next process knows what the last one used.
 
@@ -185,7 +185,10 @@ The lock file is the record of what made each output: for each stage, the hash o
 - **The runtime.** `process.version`, `process.platform` and `process.arch`, as wireit records the Node version and the platform.
 - **What cannot be known is stale.** An `import()` of an expression, an unresolved specifier or a non-file URL makes the stage stale at every call, with the reason `untracked-code`. Gradle turns off caching for code that it cannot identify, and wireit runs a script that is not fully tracked at every call.
 
-The resolver is chosen at build time by a probe: TypeScript's `resolveModuleName` with NodeNext resolution and the conditions, or `oxc-resolver`. Node cannot resolve another module's imports in-process: `import.meta.resolve(specifier, parent)` ignores `parent` without a flag.
+- **Several installed versions of one package** are one key with the versions sorted and joined by `, `, such as `"semver": "6.3.1, 7.7.2"`, so the lock keeps one key per name.
+- **A module outside the root**, such as a workspace package beside it, has a path with `..` from the root, such as `../../packages/retrieval/src/index.ts`.
+
+The package resolves with `oxc-resolver`, and reads the imports of a module with `oxc-parser` ([ADR 0005](./docs/adr/0005-a-stage-is-stale-when-a-content-fingerprint-of-what-it-used-changed.md), "Changed"). It gives the resolver the host's conditions and Node's own (`node`, `import`, `module-sync`), a relative specifier needs its extension, and the legacy `main` of a package with no `exports` looks up index files, as Node's ESM loader does. An `import type` or `export type` is erased by Node, so it is not followed. Node cannot resolve another module's imports in-process: `import.meta.resolve(specifier, parent)` ignores `parent` without a flag.
 
 ## Errors
 
