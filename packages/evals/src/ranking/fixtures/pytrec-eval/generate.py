@@ -29,7 +29,12 @@
 #   them; then the measures of the first group again under "<name> (-J)",
 #   from an evaluator with judged_docs_only_flag, trec_eval's -J, which
 #   removes the documents that the qrels do not hold or grade below 0 before
-#   any measure. pytrec_eval imports numpy, so the header pins it.
+#   any measure. Then, from evaluators with relevance_level=2, trec_eval's
+#   -l 2, which reads a grade of 2 or more as relevant: the measures of the
+#   first group, bpref and infAP under "<name> (-l 2)", and the measures of
+#   the first group with judged_docs_only_flag under "<name> (-l 2 -J)".
+#   ndcg_cut is among them, as trec_eval's nDCG reads the grade and not the
+#   level. pytrec_eval imports numpy, so the header pins it.
 # - means: the mean of each measure over those queries as MTEB and BEIR
 #   take it, sum(values) / len(values) with CPython's sum.
 # Never edit expected.json by hand: run this script again.
@@ -115,12 +120,30 @@ try:
         ).evaluate(run)
         incomplete = pytrec_eval.RelevanceEvaluator(qrels, {f"unj.{cutoffs}", "bpref", "infAP"}).evaluate(run)
         incomplete_names = [f"unj_{k}" for k in golden["k"]] + ["bpref", "infAP"]
-        assert judged_only.keys() == evaluation.keys() == incomplete.keys()
+        level_2 = pytrec_eval.RelevanceEvaluator(
+            qrels,
+            {f"ndcg_cut.{cutoffs}", f"recall.{cutoffs}", f"P.{cutoffs}", f"map_cut.{cutoffs}", "map", "recip_rank",
+             f"success.{cutoffs}", "bpref", "infAP"},
+            relevance_level=2,
+        ).evaluate(run)
+        level_2_names = names + ["bpref", "infAP"]
+        level_2_judged_only = pytrec_eval.RelevanceEvaluator(
+            qrels,
+            {f"ndcg_cut.{cutoffs}", f"recall.{cutoffs}", f"P.{cutoffs}", f"map_cut.{cutoffs}", "map", "recip_rank",
+             f"success.{cutoffs}"},
+            relevance_level=2,
+            judged_docs_only_flag=True,
+        ).evaluate(run)
+        assert (judged_only.keys() == evaluation.keys() == incomplete.keys() == level_2.keys()
+                == level_2_judged_only.keys())
         queries = [[query, {**{name: evaluation[query][name] for name in names},
                             **{name: incomplete[query][name] for name in incomplete_names},
-                            **{f"{name} (-J)": judged_only[query][name] for name in names}}]
+                            **{f"{name} (-J)": judged_only[query][name] for name in names},
+                            **{f"{name} (-l 2)": level_2[query][name] for name in level_2_names},
+                            **{f"{name} (-l 2 -J)": level_2_judged_only[query][name] for name in names}}]
                    for query in run if query in evaluation]
-        names += incomplete_names + [f"{name} (-J)" for name in names]
+        names += (incomplete_names + [f"{name} (-J)" for name in names]
+                  + [f"{name} (-l 2)" for name in level_2_names] + [f"{name} (-l 2 -J)" for name in names])
         values = {name: [measures[name] for _, measures in queries] for name in names}
         cases.append({"qrels": golden["qrels"], "run": golden["run"], "k": golden["k"], "queries": queries,
                       "means": {name: sum(values[name]) / len(values[name]) for name in names}})

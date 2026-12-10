@@ -2,9 +2,9 @@ import type { Weighted } from '../scoring/scorecard-scorer.ts';
 
 // What one query gives the scorers of a ranked list: its qrels, the grade of
 // each document of the pool by its id, and its weight. A grade is a whole
-// number, as trec_eval reads it: a grade of 1 or more is relevant (the
-// relevance level 1), 0 is judged nonrelevant, and a grade below 0 is in the
-// pool but unjudged.
+// number, as trec_eval reads it: 0 is judged nonrelevant, a grade below 0 is
+// in the pool but unjudged, and a measure reads a grade at or above its
+// relevance level as relevant.
 export class QrelsCase implements Weighted {
   readonly expected: ReadonlyMap<string, number>;
   readonly weight: number;

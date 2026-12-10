@@ -230,7 +230,7 @@ One ranked list compared with the qrels of its query: the grade at each rank (un
 The number k of the first ranks that a measure reads, such as nDCG@10. A cutoff is a whole number of 1 or more. A cutoff beyond the end of a list reads the whole list. `AveragePrecision` and `ReciprocalRank` with no cutoff read the whole list. trec_eval writes it after the measure: `ndcg_cut_10`.
 
 **Relevance level**:
-The lowest grade that is relevant. It is 1, trec_eval's and pytrec_eval's default, and no option sets another (ranking ADR 0001). nDCG reads the grades, not the level.
+The lowest grade that a binary measure reads as relevant: trec_eval's `-l`, ir_measures' `rel`. It is an option of each binary measure, `relevanceLevel`, a whole number of 1 or more; a measure without one reads 1, trec_eval's and pytrec_eval's default (ranking ADR 0005). nDCG and `Unjudged` take no level: nDCG reads the grades.
 
 **Pool**:
 The documents that a test collection graded, as trec_eval reads the qrels: each document that the qrels hold. A grade below 0 is in the pool but unjudged, such as a document that a sampled pool did not grade (trec_eval's `RELVALUE_UNJUDGED`); a document that the qrels do not hold is not in the pool (`RELVALUE_NONPOOL`).

@@ -319,6 +319,168 @@ test('infAP skips a document of a negative grade in its counts and adds a 0 for 
   assert.deepEqual(scored.get('infAP'), new Ratio(1, 2));
 });
 
+// pytrec_eval 0.5.11 with relevance_level=2, trec_eval's -l 2, for the
+// qrels { a: 1, b: 2, c: 3 } and the list a, b, c: a, of grade 1, is judged
+// nonrelevant, so R is 2 and N is 1. nDCG reads the grade at every level.
+void test.each(
+  [
+    {
+      name: 'RR(rel=2)',
+      scorer: new ReciprocalRank({ relevanceLevel: 2 }),
+      value: 0.5,
+    },
+    {
+      name: 'P(rel=2)@1',
+      scorer: new Precision(new RankedMatches({ k: 1, relevanceLevel: 2 })),
+      value: 0,
+    },
+    {
+      name: 'P(rel=2)@3',
+      scorer: new Precision(new RankedMatches({ k: 3, relevanceLevel: 2 })),
+      value: 0.6666666666666666,
+    },
+    {
+      name: 'R(rel=2)@1',
+      scorer: new Recall(new RankedMatches({ k: 1, relevanceLevel: 2 })),
+      value: 0,
+    },
+    {
+      name: 'R(rel=2)@3',
+      scorer: new Recall(new RankedMatches({ k: 3, relevanceLevel: 2 })),
+      value: 1,
+    },
+    {
+      name: 'Success(rel=2)@1',
+      scorer: new HitRate({ k: 1, relevanceLevel: 2 }),
+      value: 0,
+    },
+    {
+      name: 'Success(rel=2)@3',
+      scorer: new HitRate({ k: 3, relevanceLevel: 2 }),
+      value: 1,
+    },
+    {
+      name: 'AP(rel=2)',
+      scorer: new AveragePrecision({ relevanceLevel: 2 }),
+      value: 0.5833333333333333,
+    },
+    {
+      name: 'Bpref(rel=2)',
+      scorer: new BinaryPreference({ relevanceLevel: 2 }),
+      value: 0,
+    },
+    {
+      name: 'infAP(rel=2)',
+      scorer: new InferredAveragePrecision({ relevanceLevel: 2 }),
+      value: 0.5833358332833343,
+    },
+    {
+      name: 'nDCG@3',
+      scorer: new NormalizedDcg({ k: 3 }),
+      value: 0.7899980042460358,
+    },
+  ],
+  ({ name, scorer, value }) =>
+    test(`${name} of the list a, b, c against the qrels { a: 1, b: 2, c: 3 } is ${value}, as pytrec_eval gives at relevance_level=2`, () => {
+      const scored = ratios({ [name]: scorer }, ['a', 'b', 'c'], {
+        a: 1,
+        b: 2,
+        c: 3,
+      });
+
+      assert.equal(scored.get(name)?.value, value);
+    }),
+);
+
+test('bpref and infAP at level 2 read a judged document below the level as nonrelevant: in N, and in the judged documents above a relevant one', () => {
+  const scored = ratios(
+    {
+      bpref: new BinaryPreference({ relevanceLevel: 2 }),
+      infAP: new InferredAveragePrecision({ relevanceLevel: 2 }),
+    },
+    ['a', 'r1', 'b', 'r2'],
+    { r1: 2, r2: 2, a: 1, b: 0 },
+  );
+
+  // R 2 and N 2 (a and b): r1 has a above it, 1 - 1/2; r2 has a and b,
+  // 1 - 2/2. infAP: r1 at rank 2 has one judged nonrelevant document above
+  // it, r2 at rank 4 one relevant of three judged. pytrec_eval with
+  // relevance_level=2 gives bpref 0.25 and infAP 0.50000291661389.
+  assert.deepEqual(
+    {
+      bpref: scored.get('bpref'),
+      infAP: scored.get('infAP')?.value,
+    },
+    { bpref: new Ratio(0.5, 2), infAP: 0.50000291661389 },
+  );
+});
+
+void test.each(
+  [
+    {
+      name: 'Recall of RankedMatches',
+      scorer: new Recall(new RankedMatches({ k: 3, relevanceLevel: 2 })),
+      whole: 0,
+    },
+    {
+      name: 'AveragePrecision',
+      scorer: new AveragePrecision({ relevanceLevel: 2 }),
+      whole: 0,
+    },
+    {
+      name: 'ReciprocalRank',
+      scorer: new ReciprocalRank({ relevanceLevel: 2 }),
+      whole: 0,
+    },
+    {
+      name: 'HitRate',
+      scorer: new HitRate({ k: 3, relevanceLevel: 2 }),
+      whole: 0,
+    },
+    {
+      name: 'BinaryPreference',
+      scorer: new BinaryPreference({ relevanceLevel: 2 }),
+      whole: 0,
+    },
+    {
+      name: 'InferredAveragePrecision',
+      scorer: new InferredAveragePrecision({ relevanceLevel: 2 }),
+      whole: 0,
+    },
+    {
+      name: 'Precision of RankedMatches',
+      scorer: new Precision(new RankedMatches({ k: 3, relevanceLevel: 2 })),
+      whole: 3,
+    },
+  ],
+  ({ name, scorer, whole }) =>
+    test(`a query whose best grade is 1 gives ${name} at level 2 the part 0 of the whole ${whole}`, () => {
+      const scored = ratios({ [name]: scorer }, ['a', 'b', 'c'], {
+        a: 1,
+        b: 0,
+        c: 1,
+      });
+
+      assert.deepEqual(scored.get(name), new Ratio(0, whole));
+    }),
+);
+
+test('a query whose best grade is 1 keeps its nDCG, which reads the grade and no level', () => {
+  const scored = ratios(
+    { ndcg: new NormalizedDcg({ k: 3 }) },
+    ['a', 'b', 'c'],
+    {
+      a: 1,
+      b: 0,
+      c: 1,
+    },
+  );
+
+  // 1 / log2(2) + 1 / log2(4) of 1 / log2(2) + 1 / log2(3); pytrec_eval
+  // gives ndcg_cut_3 0.9197207891481876 at relevance_level 1 and 2.
+  assert.equal(scored.get('ndcg')?.value, 0.9197207891481876);
+});
+
 test('a judged-only measure removes the documents that the qrels do not hold or grade below 0 anywhere in the list, then cuts the condensed list at k', () => {
   const scored = ratios(
     {
@@ -363,6 +525,18 @@ test('the measures of incomplete qrels take no judgedOnly, and the unjudged shar
   assert.equal(illegal.length, 4);
 });
 
+test('nDCG and the unjudged share take no relevance level: such a measure does not compile', () => {
+  // typecheck proves this test: an @ts-expect-error that has no error fails it.
+  const illegal = [
+    // @ts-expect-error nDCG's gain is the grade, at every level.
+    () => new NormalizedDcg({ k: 10, relevanceLevel: 2 }),
+    // @ts-expect-error The unjudged share reads whether a grade is judged.
+    () => new Unjudged({ k: 10, relevanceLevel: 2 }),
+  ];
+
+  assert.equal(illegal.length, 2);
+});
+
 const cutoffClasses = [
   { name: 'RankedMatches', make: (k: number) => new RankedMatches({ k }) },
   { name: 'NormalizedDcg', make: (k: number) => new NormalizedDcg({ k }) },
@@ -387,6 +561,54 @@ void test.each(
 
 void test.each(cutoffClasses, ({ name, make }) =>
   test(`${name} takes the k 1`, () => {
+    assert.doesNotThrow(() => make(1));
+  }),
+);
+
+const levelClasses = [
+  {
+    name: 'RankedMatches',
+    make: (relevanceLevel: number) =>
+      new RankedMatches({ k: 10, relevanceLevel }),
+  },
+  {
+    name: 'AveragePrecision',
+    make: (relevanceLevel: number) => new AveragePrecision({ relevanceLevel }),
+  },
+  {
+    name: 'ReciprocalRank',
+    make: (relevanceLevel: number) => new ReciprocalRank({ relevanceLevel }),
+  },
+  {
+    name: 'HitRate',
+    make: (relevanceLevel: number) => new HitRate({ k: 10, relevanceLevel }),
+  },
+  {
+    name: 'BinaryPreference',
+    make: (relevanceLevel: number) => new BinaryPreference({ relevanceLevel }),
+  },
+  {
+    name: 'InferredAveragePrecision',
+    make: (relevanceLevel: number) =>
+      new InferredAveragePrecision({ relevanceLevel }),
+  },
+];
+
+void test.each(
+  levelClasses.flatMap((levelClass) =>
+    [0, -1, 1.5, Number.NaN, Infinity].map((level) => ({
+      ...levelClass,
+      level,
+    })),
+  ),
+  ({ name, make, level }) =>
+    test(`${name} refuses the relevance level ${level}, below 1 or not a whole number, with a RangeError`, () => {
+      assert.throws(() => make(level), RangeError);
+    }),
+);
+
+void test.each(levelClasses, ({ name, make }) =>
+  test(`${name} takes the relevance level 1`, () => {
     assert.doesNotThrow(() => make(1));
   }),
 );

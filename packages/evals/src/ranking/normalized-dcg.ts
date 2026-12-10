@@ -6,7 +6,9 @@ import { type Ranking, cutoff, scoredRanking } from './ranking.ts';
 // ideal ranking, trec_eval's ndcg_cut_k: the gain of a document is its grade,
 // discounted by log2(rank + 1), and the ideal ranking orders the positive
 // grades of the qrels from the highest, also those of documents that the
-// list does not hold. A query with no relevant document gives Ratio(0, 0).
+// list does not hold. It reads the grade, not a relevance level, as
+// trec_eval's nDCG does (m_ndcg_cut.c): a query with no positive grade gives
+// Ratio(0, 0).
 // With judgedOnly, it scores the condensed list (Ranking.judgedOnly), as
 // ir_measures' judged_only and trec_eval's -J do.
 export class NormalizedDcg implements Scorer<Ranking> {

@@ -1,6 +1,6 @@
 import { Ratio } from '../aggregation/ratio.ts';
 import type { Scorer } from '../scorers/scorer.ts';
-import { type Ranking, isRelevant } from './ranking.ts';
+import { type Ranking, isRelevant, relevanceLevel } from './ranking.ts';
 
 // INFAP_EPSILON of trec_eval.h.
 const EPSILON = 0.00001;
@@ -12,20 +12,30 @@ const EPSILON = 0.00001;
 // the qrels do not hold adds a 0 to the share of the documents above each
 // relevant one ("average in 0's from higher docs that were not in the
 // judgment pool"). Of the relevant documents of the qrels; a query with no
-// relevant document gives Ratio(0, 0).
+// relevant document gives Ratio(0, 0). A document is relevant from a grade
+// of relevanceLevel (trec_eval's -l, 1 by default), and a judged document
+// below it is nonrelevant (m_infap.c).
 export class InferredAveragePrecision implements Scorer<Ranking> {
-  score({ grades, relevant }: Ranking): Ratio {
+  readonly #level: number;
+
+  constructor({
+    relevanceLevel: level = 1,
+  }: { readonly relevanceLevel?: number } = {}) {
+    this.#level = relevanceLevel(level);
+  }
+
+  score(ranking: Ranking): Ratio {
     let relevantAbove = 0;
     let nonrelevantAbove = 0;
     let unjudgedAbove = 0;
     let sum = 0;
-    for (const [index, grade] of grades.entries()) {
+    for (const [index, grade] of ranking.grades.entries()) {
       if (grade === undefined) continue;
       if (grade < 0) {
         unjudgedAbove++;
         continue;
       }
-      if (!isRelevant(grade)) {
+      if (!isRelevant(grade, this.#level)) {
         nonrelevantAbove++;
         continue;
       }
@@ -39,6 +49,6 @@ export class InferredAveragePrecision implements Scorer<Ranking> {
                 (relevantAbove + nonrelevantAbove + 2 * EPSILON));
       relevantAbove++;
     }
-    return new Ratio(sum, relevant);
+    return new Ratio(sum, ranking.relevant(this.#level));
   }
 }

@@ -424,26 +424,28 @@ A list that holds a document twice is a `RangeError`, as trec_eval refuses it.
 
 These rules come from trec_eval:
 
-- A grade of 1 or more is relevant (the relevance level 1). A grade of 0 is judged nonrelevant.
+- A measure reads a grade at or above its relevance level as relevant. The level is 1 unless the measure says another, and nDCG reads the grade. A grade of 0 is judged nonrelevant, and a judged grade below the level is nonrelevant too.
 - A negative grade is in the pool but unjudged, such as a document that a sampled pool did not grade. A document that the qrels do not hold is not in the pool. Both are unjudged documents.
 - Most measures read a grade of 0 and an unjudged document as not relevant. Such a document takes its rank, so it pushes the documents after it down. `Unjudged`, `BinaryPreference`, `InferredAveragePrecision` and the judged-only measures tell them apart.
 - A query with no relevant document gives a ratio with the whole 0. `new SampleAveraged(scorer, { whenEmpty })` says what it is worth. `whenEmpty: 0` is the rule of trec_eval and pytrec_eval.
 
-| Scorer                                    | Ratio for one query                                                                                                                                                                                | trec_eval    |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| `new NormalizedDcg({ k })`                | DCG of the first k ranks over the DCG of the ideal ranking; gain = grade, discount log2(rank + 1); the ideal ranks the positive grades of the qrels, also of documents that the list does not hold | `ndcg_cut_k` |
-| `new Recall(new RankedMatches({ k }))`    | relevant documents in the first k ranks, of the relevant documents of the qrels                                                                                                                    | `recall_k`   |
-| `new Precision(new RankedMatches({ k }))` | relevant documents in the first k ranks, of k (nonrelevant documents fill a short list)                                                                                                            | `P_k`        |
-| `new AveragePrecision({ k })`             | the sum of the precision at each relevant rank in the first k, of the relevant documents                                                                                                           | `map_cut_k`  |
-| `new AveragePrecision()`                  | the same, over the whole list                                                                                                                                                                      | `map`        |
-| `new ReciprocalRank({ k })`               | 1 of the rank of the first relevant document in the first k, else 0 of 1                                                                                                                           | —            |
-| `new ReciprocalRank()`                    | the same, over the whole list                                                                                                                                                                      | `recip_rank` |
-| `new HitRate({ k })`                      | 1 of 1 when a relevant document is in the first k ranks, else 0 of 1                                                                                                                               | `success_k`  |
-| `new Unjudged({ k })`                     | unjudged documents in the first k ranks, of k (judged documents fill a short list)                                                                                                                 | `unj_k`      |
-| `new BinaryPreference()`                  | for each relevant document, 1 − min(judged nonrelevant above it, R) / min(N, R), of R; R and N are the relevant and the judged nonrelevant documents of the qrels; unjudged documents are skipped  | `bpref`      |
-| `new InferredAveragePrecision()`          | average precision estimated from a sampled pool: a negative grade is pooled but unjudged, and a document outside the qrels adds a 0                                                                | `infAP`      |
+| Scorer                                    | Ratio for one query                                                                                                                                                                                | Relevance level  | trec_eval    |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ------------ |
+| `new NormalizedDcg({ k })`                | DCG of the first k ranks over the DCG of the ideal ranking; gain = grade, discount log2(rank + 1); the ideal ranks the positive grades of the qrels, also of documents that the list does not hold | none: the grade  | `ndcg_cut_k` |
+| `new Recall(new RankedMatches({ k }))`    | relevant documents in the first k ranks, of the relevant documents of the qrels                                                                                                                    | `relevanceLevel` | `recall_k`   |
+| `new Precision(new RankedMatches({ k }))` | relevant documents in the first k ranks, of k (nonrelevant documents fill a short list)                                                                                                            | `relevanceLevel` | `P_k`        |
+| `new AveragePrecision({ k })`             | the sum of the precision at each relevant rank in the first k, of the relevant documents                                                                                                           | `relevanceLevel` | `map_cut_k`  |
+| `new AveragePrecision()`                  | the same, over the whole list                                                                                                                                                                      | `relevanceLevel` | `map`        |
+| `new ReciprocalRank({ k })`               | 1 of the rank of the first relevant document in the first k, else 0 of 1                                                                                                                           | `relevanceLevel` | —            |
+| `new ReciprocalRank()`                    | the same, over the whole list                                                                                                                                                                      | `relevanceLevel` | `recip_rank` |
+| `new HitRate({ k })`                      | 1 of 1 when a relevant document is in the first k ranks, else 0 of 1                                                                                                                               | `relevanceLevel` | `success_k`  |
+| `new Unjudged({ k })`                     | unjudged documents in the first k ranks, of k (judged documents fill a short list)                                                                                                                 | none             | `unj_k`      |
+| `new BinaryPreference()`                  | for each relevant document, 1 − min(judged nonrelevant above it, R) / min(N, R), of R; R and N are the relevant and the judged nonrelevant documents of the qrels; unjudged documents are skipped  | `relevanceLevel` | `bpref`      |
+| `new InferredAveragePrecision()`          | average precision estimated from a sampled pool: a negative grade is pooled but unjudged, and a document outside the qrels adds a 0                                                                | `relevanceLevel` | `infAP`      |
 
 `k` is a whole number of 1 or more. Any other `k` is a `RangeError`. A `k` beyond the end of the list reads the whole list.
+
+A measure with `relevanceLevel` reads a grade of that level or more as relevant, as trec_eval's `-l` and ir_measures' `rel` do: `new ReciprocalRank({ relevanceLevel: 2 })` is `RR(rel=2)`, the official measure of TREC DL. The level is 1 when the measure has none. It is a whole number of 1 or more; any other level is a `RangeError`. R, bpref's N and the whole of each binary measure follow the level, so a query with no grade at the level gives the whole 0. `NormalizedDcg` and `Unjudged` take no level: nDCG's gain is the grade at every level, as trec_eval's is. Measures of different levels can share one `ScorerSet`; give each a label that names its level ([ranking ADR 0005](docs/adr/ranking/0005-a-binary-measure-reads-its-relevance-level-and-ndcg-reads-the-grade.md), [recipe](docs/recipes/score-at-a-relevance-level.md)).
 
 `RankedMatches`, `NormalizedDcg`, `AveragePrecision`, `ReciprocalRank` and `HitRate` take `judgedOnly: true`. The measure then scores the condensed list: the list without its unjudged documents, in the same order, against the same qrels, as trec_eval's `-J` and ir_measures' `judged_only` do. R and the ideal of nDCG stay those of the qrels. Give a measure twice, with and without `judgedOnly`, to see how much the unjudged documents cost a run. trec_eval warns that numbers made with `-J` are easy to take for ordinary ones, so give them their own labels, such as `nDCG'@10`.
 
@@ -606,28 +608,28 @@ An assertion that throws is not a failed call either: it is a defect of the scor
 
 The package throws the built-in error classes, and `UnscoredAnswerError` of `./promptfoo`. A `RangeError` is a value outside the rules of a part. An `Error` is a name that no scorecard gives, or a case field that a case reader cannot read. A `TypeError` is a value of the wrong type.
 
-| Error                 | When                                                                                                                                                                                                                                                                        |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RangeError`          | `run.add` gets another weight for a test id that the run has.                                                                                                                                                                                                               |
-| `RangeError`          | `paired.verdict` gets a test id that is in one run only, or a test whose weight differs between the two runs.                                                                                                                                                               |
-| `RangeError`          | `pairedVerdicts.verdicts` runs with a primary score that is not one of the scores.                                                                                                                                                                                          |
-| `RangeError`          | A penalty of `Penalized` gives a factor outside [0, 1].                                                                                                                                                                                                                     |
-| `RangeError`          | `ShortfallPenalty` gets a target or a power that is not more than 0.                                                                                                                                                                                                        |
-| `RangeError`          | `BinaryAverage` reads multilabel counts, a class set of more than two classes, or a positive label outside the class set.                                                                                                                                                   |
-| `RangeError`          | `ProbabilityComparer` gets a case that does not have exactly one expected label, or a probability outside [0, 1].                                                                                                                                                           |
-| `RangeError`          | `ClassCounts` gets a row of a label indicator matrix that does not hold one 0 or 1 for each column, sides and weights of different lengths, or a multiclass answer with no label or more than one label on a side. `confusionMatrix()` of multilabel counts also throws it. |
-| `RangeError`          | `brierScore.mean` gets weights of another length, or an answer with no probability of the label that it reads.                                                                                                                                                              |
-| `RangeError`          | `RankingComparer` or `Ranking` gets a ranked list that holds a document twice. `RankedMatches`, `NormalizedDcg`, `AveragePrecision`, `ReciprocalRank`, `HitRate` or `Unjudged` gets a `k` that is not a whole number of 1 or more.                                          |
-| `UnscoredAnswerError` | `PromptfooSamples` reads a run with answers that no assertion scored, since an assertion threw or failed with no score; `tests` holds each test and epoch with promptfoo's reason.                                                                                          |
-| `Error`               | `totals.get(name)` gets a name that no scorecard gave.                                                                                                                                                                                                                      |
-| `Error`               | `bootstrap.interval` gets a name that a scorecard does not give.                                                                                                                                                                                                            |
-| `Error`               | `paired.verdict` gets a name that no scorecard of the baseline run or of the change run gives.                                                                                                                                                                              |
-| `Error`               | `LabelVarsCase` reads an expected value that is not a label or a list of labels. `LabelVarsCase` reads a `vars.weight` that is not a number.                                                                                                                                |
-| `TypeError`           | `BrierScore` without a `positiveLabel` sorts the labels of an answer, and they mix a number and a string, which scikit-learn refuses.                                                                                                                                       |
-| `TypeError`           | `LabelComparer` gets an actual answer that is not a label, a list of labels or text, such as a `Map` or a `Set`.                                                                                                                                                            |
-| `TypeError`           | `ProbabilityComparer` gets an actual answer that is not a `Map`, a plain object or the JSON text of an object.                                                                                                                                                              |
-| `TypeError`           | `RankingComparer` gets an actual answer that is not a list of ids, a list of `{ id, score }` with a finite score, or the JSON text of one.                                                                                                                                  |
-| `TypeError`           | `QrelsVarsCase` reads a `vars.expected` that is missing or not an object, or a `vars.weight` that is not a number. `QrelsCase` gets a grade that is not a whole number; the message names the document.                                                                     |
+| Error                 | When                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RangeError`          | `run.add` gets another weight for a test id that the run has.                                                                                                                                                                                                                                                                                                                                                          |
+| `RangeError`          | `paired.verdict` gets a test id that is in one run only, or a test whose weight differs between the two runs.                                                                                                                                                                                                                                                                                                          |
+| `RangeError`          | `pairedVerdicts.verdicts` runs with a primary score that is not one of the scores.                                                                                                                                                                                                                                                                                                                                     |
+| `RangeError`          | A penalty of `Penalized` gives a factor outside [0, 1].                                                                                                                                                                                                                                                                                                                                                                |
+| `RangeError`          | `ShortfallPenalty` gets a target or a power that is not more than 0.                                                                                                                                                                                                                                                                                                                                                   |
+| `RangeError`          | `BinaryAverage` reads multilabel counts, a class set of more than two classes, or a positive label outside the class set.                                                                                                                                                                                                                                                                                              |
+| `RangeError`          | `ProbabilityComparer` gets a case that does not have exactly one expected label, or a probability outside [0, 1].                                                                                                                                                                                                                                                                                                      |
+| `RangeError`          | `ClassCounts` gets a row of a label indicator matrix that does not hold one 0 or 1 for each column, sides and weights of different lengths, or a multiclass answer with no label or more than one label on a side. `confusionMatrix()` of multilabel counts also throws it.                                                                                                                                            |
+| `RangeError`          | `brierScore.mean` gets weights of another length, or an answer with no probability of the label that it reads.                                                                                                                                                                                                                                                                                                         |
+| `RangeError`          | `RankingComparer` or `Ranking` gets a ranked list that holds a document twice. `RankedMatches`, `NormalizedDcg`, `AveragePrecision`, `ReciprocalRank`, `HitRate` or `Unjudged` gets a `k` that is not a whole number of 1 or more. `RankedMatches`, `AveragePrecision`, `ReciprocalRank`, `HitRate`, `BinaryPreference` or `InferredAveragePrecision` gets a `relevanceLevel` that is not a whole number of 1 or more. |
+| `UnscoredAnswerError` | `PromptfooSamples` reads a run with answers that no assertion scored, since an assertion threw or failed with no score; `tests` holds each test and epoch with promptfoo's reason.                                                                                                                                                                                                                                     |
+| `Error`               | `totals.get(name)` gets a name that no scorecard gave.                                                                                                                                                                                                                                                                                                                                                                 |
+| `Error`               | `bootstrap.interval` gets a name that a scorecard does not give.                                                                                                                                                                                                                                                                                                                                                       |
+| `Error`               | `paired.verdict` gets a name that no scorecard of the baseline run or of the change run gives.                                                                                                                                                                                                                                                                                                                         |
+| `Error`               | `LabelVarsCase` reads an expected value that is not a label or a list of labels. `LabelVarsCase` reads a `vars.weight` that is not a number.                                                                                                                                                                                                                                                                           |
+| `TypeError`           | `BrierScore` without a `positiveLabel` sorts the labels of an answer, and they mix a number and a string, which scikit-learn refuses.                                                                                                                                                                                                                                                                                  |
+| `TypeError`           | `LabelComparer` gets an actual answer that is not a label, a list of labels or text, such as a `Map` or a `Set`.                                                                                                                                                                                                                                                                                                       |
+| `TypeError`           | `ProbabilityComparer` gets an actual answer that is not a `Map`, a plain object or the JSON text of an object.                                                                                                                                                                                                                                                                                                         |
+| `TypeError`           | `RankingComparer` gets an actual answer that is not a list of ids, a list of `{ id, score }` with a finite score, or the JSON text of one.                                                                                                                                                                                                                                                                             |
+| `TypeError`           | `QrelsVarsCase` reads a `vars.expected` that is missing or not an object, or a `vars.weight` that is not a number. `QrelsCase` gets a grade that is not a whole number; the message names the document.                                                                                                                                                                                                                |
 
 ## What the package does not do
 
@@ -647,6 +649,7 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `NormalizedDcg`, `RankedMatches` with `Recall` and `Precision`, `AveragePrecision`, `ReciprocalRank`, `HitRate` | trec_eval and pytrec_eval: `ndcg_cut`, `recall`, `P`, `map_cut` and `map`, `recip_rank`, `success`; ranx: `ndcg@k`, `recall@k`, `precision@k`, `map@k`, `mrr@k`, `hit_rate@k`; ir_measures: `nDCG@k`, `R@k`, `P@k`, `AP@k`, `RR@k`, `Success@k`; MTEB: `HitRate@k` |
 | `Unjudged`                                                                                                      | trec_eval 10.0: `unj_k`; ir_measures: `Judged@k`, its complement with other rules (of min(k, length); a negative grade is judged); BEIR: `Hole@k`, against the qrels of every query                                                                                |
 | `BinaryPreference`, `InferredAveragePrecision`                                                                  | trec_eval, pytrec_eval and ir_measures: `bpref`, `infAP`; ranx: `bpref`                                                                                                                                                                                            |
+| `relevanceLevel`                                                                                                | trec_eval: `-l`; pytrec_eval: `relevance_level`, one for each evaluator; ir_measures: `rel` of each measure, `RR(rel=2)`; ranx: the suffix `-l2`, also on nDCG, where it drops the grades below the level                                                          |
 | `judgedOnly`                                                                                                    | trec_eval: `-J`; pytrec_eval: `judged_docs_only_flag`; ir_measures: `judged_only`; Sakai 2007: the condensed list (AP', nDCG')                                                                                                                                     |
 | Qrels, a ranked list of `{ id, score }`                                                                         | trec_eval: the qrels file and the run file; pytrec_eval: the `qrel` and `run` dicts                                                                                                                                                                                |
 | `ScorerAssertion`: `weight`, `threshold`; the named score with the whole as its weight                          | promptfoo: the weight and threshold of an assertion; `namedScores` and `namedScoreWeights` of a GradingResult; DeepEval: a metric's `threshold`                                                                                                                    |
@@ -1184,17 +1187,17 @@ export class QrelsCase implements Weighted {
 /** Reads `vars.expected` (an object of document ids and grades) and `vars.weight` (1 when none). */
 export class QrelsVarsCase implements CaseReader<QrelsCase> {}
 
-/** One ranked list against the qrels of its query. A grade of 1 or more is relevant; a negative grade is pooled but unjudged. */
+/** One ranked list against the qrels of its query. A negative grade is pooled but unjudged. */
 export class Ranking {
   constructor(ids: readonly string[], qrels: ReadonlyMap<string, number>);
   /** The grade at each rank: undefined for a document that the qrels do not hold. */
   readonly grades: readonly (number | undefined)[];
-  /** The relevant documents of the qrels. */
-  readonly relevant: number;
-  /** The judged nonrelevant documents of the qrels (grade 0). */
-  readonly nonrelevant: number;
-  /** The positive grades of the qrels, from the highest. */
+  /** The positive grades of the qrels, from the highest: nDCG's ideal, at every level. */
   readonly ideal: readonly number[];
+  /** The documents of the qrels with a grade of level or more: trec_eval's num_rel at -l level. */
+  relevant(level: number): number;
+  /** The documents of the qrels with a grade from 0 to level - 1: bpref's N. */
+  nonrelevant(level: number): number;
   /** The condensed list: the documents of grade 0 or more, in their order, against the same qrels (trec_eval's -J). */
   judgedOnly(): Ranking;
 }
@@ -1203,32 +1206,52 @@ export class RankingComparer implements Comparer<QrelsCase, Ranking> {}
 
 /** hits: relevant in the first k; actual: k; expected: relevant in the qrels. */
 export class RankedMatches implements Matches<Ranking> {
-  constructor(options: { k: number; judgedOnly?: boolean });
+  constructor(options: {
+    k: number;
+    judgedOnly?: boolean;
+    relevanceLevel?: number;
+  });
 }
-/** trec_eval's ndcg_cut_k. */
+/** trec_eval's ndcg_cut_k. The gain is the grade, at every level. */
 export class NormalizedDcg implements Scorer<Ranking> {
   constructor(options: { k: number; judgedOnly?: boolean });
 }
 /** trec_eval's map_cut_k, and map with no k. */
 export class AveragePrecision implements Scorer<Ranking> {
-  constructor(options?: { k?: number; judgedOnly?: boolean });
+  constructor(options?: {
+    k?: number;
+    judgedOnly?: boolean;
+    relevanceLevel?: number;
+  });
 }
 /** Ratio(1, rank) of the first relevant document in the first k, else Ratio(0, 1); trec_eval's recip_rank with no k. */
 export class ReciprocalRank implements Scorer<Ranking> {
-  constructor(options?: { k?: number; judgedOnly?: boolean });
+  constructor(options?: {
+    k?: number;
+    judgedOnly?: boolean;
+    relevanceLevel?: number;
+  });
 }
 /** Ratio(1, 1) when a relevant document is in the first k, else Ratio(0, 1); trec_eval's success_k. */
 export class HitRate implements Scorer<Ranking> {
-  constructor(options: { k: number; judgedOnly?: boolean });
+  constructor(options: {
+    k: number;
+    judgedOnly?: boolean;
+    relevanceLevel?: number;
+  });
 }
 /** Unjudged documents in the first k, of k; trec_eval's unj_k. */
 export class Unjudged implements Scorer<Ranking> {
   constructor(options: { k: number });
 }
-/** trec_eval's bpref. */
-export class BinaryPreference implements Scorer<Ranking> {}
-/** trec_eval's infAP. */
-export class InferredAveragePrecision implements Scorer<Ranking> {}
+/** trec_eval's bpref: N is the judged documents below the level. */
+export class BinaryPreference implements Scorer<Ranking> {
+  constructor(options?: { relevanceLevel?: number });
+}
+/** trec_eval's infAP: a judged document below the level is nonrelevant. */
+export class InferredAveragePrecision implements Scorer<Ranking> {
+  constructor(options?: { relevanceLevel?: number });
+}
 /** MTEB's confidence_scores of one query from its scores in the order of the answer; 0 for each with no scores. */
 export function confidenceScores(scores: readonly number[]): {
   readonly max: number;
@@ -1258,6 +1281,7 @@ The package was built in two items: mutex #3888 (the core, `./promptfoo` and the
 
 - [Compare a change with a baseline run](docs/recipes/compare-a-change-with-a-baseline-run.md)
 - [Score a whole promptfoo run in an afterAll hook](docs/recipes/score-a-whole-promptfoo-run-in-an-afterall-hook.md)
+- [Score a ranked list at a relevance level](docs/recipes/score-at-a-relevance-level.md)
 
 **Decisions**
 
@@ -1276,7 +1300,8 @@ The package was built in two items: mutex #3888 (the core, `./promptfoo` and the
 
 **Decisions of `./ranking`**
 
-- [Ranking ADR 0001: ranking follows pytrec_eval per query, and the run takes the mean of the queries](docs/adr/ranking/0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md) (superseded in part by ranking ADRs 0002, 0003 and 0004)
+- [Ranking ADR 0001: ranking follows pytrec_eval per query, and the run takes the mean of the queries](docs/adr/ranking/0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md) (superseded in part by ranking ADRs 0002, 0003, 0004 and 0005)
 - [Ranking ADR 0002: ranking orders scored ids by the exact score, as trec_eval 10.0 does](docs/adr/ranking/0002-ranking-orders-scored-ids-by-the-exact-score-as-trec-eval-10-does.md)
 - [Ranking ADR 0003: nAUC is in the core, and the confidence scores of a query in ./ranking](docs/adr/ranking/0003-nauc-is-in-the-core-and-the-confidence-scores-of-a-query-in-ranking.md)
 - [Ranking ADR 0004: ranking scores incomplete qrels as trec_eval 10.0 does](docs/adr/ranking/0004-ranking-scores-incomplete-qrels-as-trec-eval-10-does.md)
+- [Ranking ADR 0005: a binary measure reads its relevance level, and nDCG reads the grade](docs/adr/ranking/0005-a-binary-measure-reads-its-relevance-level-and-ndcg-reads-the-grade.md)

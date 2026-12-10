@@ -29,8 +29,10 @@ import {
 // fixtures/pytrec-eval/expected.json holds what pytrec_eval 0.5.11, built
 // against trec_eval 10.0, gave for the 44 cases of fixtures/pytrec-eval/
 // cases.json: the measures of each query, each of the first group also
-// under "<name> (-J)" from trec_eval's -J, and the mean of each measure as
-// MTEB and BEIR take it (CPython's sum over the queries, divided by their
+// under "<name> (-J)" from trec_eval's -J, the first group, bpref and infAP
+// under "<name> (-l 2)" from trec_eval's -l 2, the first group under
+// "<name> (-l 2 -J)" from both, and the mean of each measure as MTEB and BEIR
+// take it (CPython's sum over the queries, divided by their
 // count).
 // generate.py makes it. A Python dict is a list of [key, value] pairs, so its
 // order survives.
@@ -52,12 +54,18 @@ const { cases }: { cases: readonly Golden[] } = JSON.parse(
 
 // The scorers of a case under pytrec_eval's measure names, each the mean
 // over the queries as trec_eval takes it: a query with no relevant document
-// scores 0. The measures that take judgedOnly come twice, the second time
-// judged-only under "<name> (-J)".
+// scores 0. The measures that take judgedOnly come again judged-only under
+// "<name> (-J)", and the binary measures at relevance level 2 under
+// "<name> (-l 2)" and "<name> (-l 2 -J)". nDCG takes no level: under
+// "(-l 2)", it is the same NormalizedDcg, as trec_eval's nDCG reads the grade.
 function scorers(k: readonly number[]): Record<string, Scorer<Ranking>> {
   const mean = (scorer: Scorer<Ranking>) =>
     new SampleAveraged(scorer, { whenEmpty: 0 });
-  const measures = (judgedOnly: boolean, suffix: string) => ({
+  const measures = (
+    judgedOnly: boolean,
+    relevanceLevel: number,
+    suffix: string,
+  ) => ({
     ...Object.fromEntries(
       k.flatMap((cutoff) => [
         [
@@ -66,33 +74,49 @@ function scorers(k: readonly number[]): Record<string, Scorer<Ranking>> {
         ],
         [
           `recall_${cutoff}${suffix}`,
-          mean(new Recall(new RankedMatches({ k: cutoff, judgedOnly }))),
+          mean(
+            new Recall(
+              new RankedMatches({ k: cutoff, judgedOnly, relevanceLevel }),
+            ),
+          ),
         ],
         [
           `P_${cutoff}${suffix}`,
-          mean(new Precision(new RankedMatches({ k: cutoff, judgedOnly }))),
+          mean(
+            new Precision(
+              new RankedMatches({ k: cutoff, judgedOnly, relevanceLevel }),
+            ),
+          ),
         ],
         [
           `map_cut_${cutoff}${suffix}`,
-          mean(new AveragePrecision({ k: cutoff, judgedOnly })),
+          mean(new AveragePrecision({ k: cutoff, judgedOnly, relevanceLevel })),
         ],
         [
           `success_${cutoff}${suffix}`,
-          mean(new HitRate({ k: cutoff, judgedOnly })),
+          mean(new HitRate({ k: cutoff, judgedOnly, relevanceLevel })),
         ],
       ]),
     ),
-    [`map${suffix}`]: mean(new AveragePrecision({ judgedOnly })),
-    [`recip_rank${suffix}`]: mean(new ReciprocalRank({ judgedOnly })),
+    [`map${suffix}`]: mean(
+      new AveragePrecision({ judgedOnly, relevanceLevel }),
+    ),
+    [`recip_rank${suffix}`]: mean(
+      new ReciprocalRank({ judgedOnly, relevanceLevel }),
+    ),
   });
   return {
-    ...measures(false, ''),
+    ...measures(false, 1, ''),
     ...Object.fromEntries(
       k.map((cutoff) => [`unj_${cutoff}`, mean(new Unjudged({ k: cutoff }))]),
     ),
     bpref: mean(new BinaryPreference()),
     infAP: mean(new InferredAveragePrecision()),
-    ...measures(true, ' (-J)'),
+    ...measures(true, 1, ' (-J)'),
+    ...measures(false, 2, ' (-l 2)'),
+    'bpref (-l 2)': mean(new BinaryPreference({ relevanceLevel: 2 })),
+    'infAP (-l 2)': mean(new InferredAveragePrecision({ relevanceLevel: 2 })),
+    ...measures(true, 2, ' (-l 2 -J)'),
   };
 }
 

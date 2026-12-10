@@ -1,16 +1,16 @@
 // One ranked list compared with the qrels of its query: the grade of the
 // document at each rank, the relevant and the judged nonrelevant documents of
-// the qrels, and the ideal grades, the positive grades of the qrels from the
-// highest. As trec_eval reads the qrels (form_res_rels.c), a document that
-// the qrels do not hold is not in the pool (its grade is undefined), and a
-// negative grade is in the pool but unjudged; a grade of 0 is judged
-// nonrelevant, and a grade of 1 or more is relevant (the relevance level 1).
-// Most measures read every document below the level as nonrelevant. A list
-// holds each id once, as trec_eval refuses a document twice in one query.
+// the qrels at a relevance level, and the ideal grades, the positive grades of
+// the qrels from the highest. As trec_eval reads the qrels (form_res_rels.c),
+// a document that the qrels do not hold is not in the pool (its grade is
+// undefined), and a negative grade is in the pool but unjudged; a grade of 0
+// is judged nonrelevant, and a grade at or above the level of a measure is
+// relevant (trec_eval's -l, 1 unless the measure says another). Most measures
+// read every document below the level as nonrelevant; nDCG reads the grade.
+// A list holds each id once, as trec_eval refuses a document twice in one
+// query.
 export class Ranking {
   readonly grades: readonly (number | undefined)[];
-  readonly relevant: number;
-  readonly nonrelevant: number;
   readonly ideal: readonly number[];
   readonly #ids: readonly string[];
   readonly #qrels: ReadonlyMap<string, number>;
@@ -26,14 +26,23 @@ export class Ranking {
     this.#ids = ids;
     this.#qrels = qrels;
     this.grades = ids.map((id) => qrels.get(id));
-    const judged = [...qrels.values()];
-    this.relevant = judged.filter(isRelevant).length;
-    this.nonrelevant = judged.filter(
-      (grade) => isJudged(grade) && !isRelevant(grade),
-    ).length;
-    this.ideal = judged
+    this.ideal = [...qrels.values()]
       .filter((grade) => grade > 0)
       .toSorted((left, right) => right - left);
+  }
+
+  // The documents of the qrels with a grade of level or more: trec_eval's
+  // num_rel at -l level.
+  relevant(level: number): number {
+    return [...this.#qrels.values()].filter((grade) => isRelevant(grade, level))
+      .length;
+  }
+
+  // The documents of the qrels with a grade from 0 to level - 1: bpref's N.
+  nonrelevant(level: number): number {
+    return [...this.#qrels.values()].filter(
+      (grade) => isJudged(grade) && !isRelevant(grade, level),
+    ).length;
   }
 
   // The condensed list (Sakai 2007): the judged documents in their order,
@@ -46,8 +55,8 @@ export class Ranking {
   }
 }
 
-export function isRelevant(grade: number | undefined): boolean {
-  return grade !== undefined && grade >= 1;
+export function isRelevant(grade: number | undefined, level: number): boolean {
+  return grade !== undefined && grade >= level;
 }
 
 export function isJudged(grade: number | undefined): boolean {
@@ -59,6 +68,19 @@ export function cutoff(k: number): number {
   if (!Number.isInteger(k) || k < 1)
     throw new RangeError(`k is a whole number of 1 or more, not ${k}`);
   return k;
+}
+
+// The relevance level of a measure: the lowest grade that it reads as
+// relevant, trec_eval's -l. A whole number of 1 or more, as pytrec_eval
+// refuses a level below 1: at 0, a judged nonrelevant document would be
+// relevant. No upper bound: the package does not know a collection's scale,
+// and a level above every grade gives each measure the whole 0.
+export function relevanceLevel(level: number): number {
+  if (!Number.isInteger(level) || level < 1)
+    throw new RangeError(
+      `A relevance level is a whole number of 1 or more, not ${level}`,
+    );
+  return level;
 }
 
 // The ranking that a measure scores: its condensed list when the measure is
