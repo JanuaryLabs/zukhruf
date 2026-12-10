@@ -2379,26 +2379,103 @@ exec sleep 3600`,
     assert.deepEqual(await recordsOfDatabase(database), []);
   });
 
-  // Each kind drops with its own client and SQL.
+  test('a reaper removes each database record, of any run, whose server is gone, and keeps each record of a server that exists, of its own run and of another run', async (t) => {
+    const run = randomUUID();
+    const other = randomUUID();
+    const others: string[] = [];
+    await using cleanup = new AsyncDisposableStack();
+    cleanup.defer(() => removeRun(other));
+    cleanup.defer(() => removeRun(run, others));
+    await present('alpine:latest');
+    await present(REAPER_IMAGE);
+    // A shared Postgres server with no psql: the drop of the run's own
+    // record in it fails, so that record stays through the run's pass.
+    const live = await docker.containers.create({
+      Image: 'alpine:latest',
+      Cmd: ['sleep', '3600'],
+      Labels: { [SERVER_LABEL]: randomUUID(), [KIND_LABEL]: 'postgres' },
+    });
+    others.push(live.id);
+    await live.start();
+    const removed = await docker.containers.create({
+      Image: 'alpine:latest',
+      Cmd: ['true'],
+    });
+    await removed.remove({ force: true });
+    // The records of databases on these servers, as database() writes them
+    // (ADR 0032): no fixture leaves a record of another run whose reaper
+    // never comes back.
+    const record = async (owner: string, server: string) => {
+      const database = `test_${owner.replaceAll('-', '')}_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
+      const name = `zukhruf-testing-database-${database}`;
+      await docker.volumes.create({
+        Name: name,
+        Labels: {
+          [RUN_LABEL]: owner,
+          [DATABASE_LABEL]: database,
+          [DATABASE_SERVER_LABEL]: server,
+          [KIND_LABEL]: 'postgres',
+        },
+      });
+      return name;
+    };
+    const orphan = await record(other, removed.id);
+    const otherLive = await record(other, live.id);
+    const ownLive = await record(run, live.id);
+    const reaper = await docker.containers.create(
+      reaperRequest(
+        run,
+        { ...quick, passes: 0 },
+        '/var/run/docker.sock',
+        directoryParent(docker.host),
+        GONE_CREATOR,
+      ),
+      { name: reaperName(run) },
+    );
+
+    await reaper.start();
+
+    await reaperRemoved(t, run, async () => {});
+    assert.deepEqual(
+      {
+        orphan: await volumeExists(orphan),
+        otherLive: await volumeExists(otherLive),
+        ownLive: await volumeExists(ownLive),
+      },
+      { orphan: false, otherLive: true, ownLive: true },
+    );
+  });
+
+  // Each kind drops with its own client and SQL. The disposal of a SQL Server
+  // database drops it through mssql, over a connection of its own to master
+  // (ADR 0052): no exec of the engine carries that drop.
   void test.each(
     [
       {
         name: 'postgres',
         fixture: 'Postgres',
         module: '../databases/postgres.ts',
+        drops: 'by an exec',
       },
-      { name: 'mysql', fixture: 'Mysql', module: '../databases/mysql.ts' },
+      {
+        name: 'mysql',
+        fixture: 'Mysql',
+        module: '../databases/mysql.ts',
+        drops: 'by an exec',
+      },
       {
         name: 'mariadb',
         fixture: 'Mariadb',
         module: '../databases/mariadb.ts',
+        drops: 'by an exec',
       },
       {
         name: 'sqlserver',
         fixture: 'SqlServer',
         module: '../databases/sqlserver.ts',
+        drops: 'over a connection',
       },
-    ],
+    ] as const,
     (fixture) =>
       test(
         `a reaper removes the record of a database that its process dropped and was killed before it removed the record (${fixture.name})`,
@@ -2444,23 +2521,59 @@ exec sleep 3600`,
             'removing',
             'the disposal removes the record',
           );
+          if (fixture.drops === 'over a connection') {
+            // The proxy holds the removal of the record: the server has no
+            // database of that name at this moment.
+            const container = await docker.containers.find(server);
+            assert.ok(container);
+            const password = (await container.inspect()).Config?.Env?.find(
+              (variable) => variable.startsWith('MSSQL_SA_PASSWORD='),
+            )?.slice('MSSQL_SA_PASSWORD='.length);
+            assert.ok(password !== undefined, 'the server has its password');
+            const { exitCode, stdout, output } = await container.exec({
+              Cmd: [
+                '/opt/mssql-tools18/bin/sqlcmd',
+                '-C',
+                '-S',
+                'localhost',
+                '-U',
+                'sa',
+                '-P',
+                password,
+                '-b',
+                '-h',
+                '-1',
+                '-W',
+                '-Q',
+                `SET NOCOUNT ON; SELECT DB_ID('${database}')`,
+              ],
+            });
+            assert.equal(exitCode, 0, output);
+            assert.equal(
+              stdout.trim(),
+              'NULL',
+              `the disposal dropped ${database} before it removed the record`,
+            );
+          }
           await killed(worker.child);
           assert.equal((await recordsOfDatabase(database)).length, 1);
-          const removal = proxy.requests.findIndex(
-            ({ method, path }) =>
-              method === 'DELETE' && path.startsWith('/volumes/'),
-          );
-          assert.ok(
-            proxy.requests
-              .slice(0, removal)
-              .some(
-                ({ method, path, body }) =>
-                  method === 'POST' &&
-                  path === `/containers/${server}/exec` &&
-                  body.includes('DROP DATABASE'),
-              ),
-            `the disposal dropped ${database} before it removed the record`,
-          );
+          if (fixture.drops === 'by an exec') {
+            const removal = proxy.requests.findIndex(
+              ({ method, path }) =>
+                method === 'DELETE' && path.startsWith('/volumes/'),
+            );
+            assert.ok(
+              proxy.requests
+                .slice(0, removal)
+                .some(
+                  ({ method, path, body }) =>
+                    method === 'POST' &&
+                    path === `/containers/${server}/exec` &&
+                    body.includes('DROP DATABASE'),
+                ),
+              `the disposal dropped ${database} before it removed the record`,
+            );
+          }
 
           await killed(first);
 

@@ -211,8 +211,9 @@ function dropBranch(collector: Collector): string {
  * that comes back stops the countdown. Then it closes the door, removes the
  * run's containers, drops the databases that the run recorded (ADR 0032),
  * removes the run's other volumes and its host directories, does the
- * re-check passes and removes the expired shared servers and the expired
- * stopped reapers, with the door closed. It removes itself, or keeps its
+ * re-check passes and removes the expired shared servers, the database
+ * records of any run whose server is gone (ADR 0032) and the expired stopped
+ * reapers, with the door closed. It removes itself, or keeps its
  * container when a call hit its request time limit (ADR 0031).
  */
 function script(): string {
@@ -424,13 +425,32 @@ expired() {
   [ $((($(date -u +%s) - born) * 1000)) -gt "$2" ]
 }
 
-expire() {
-  servers=$(once docker ps -a --no-trunc --filter "label=${SERVER_LABEL}" --format '{{.ID}} {{.Label "${SERVER_LABEL}"}}') || return 0
-  echo "$servers" | while read -r id fingerprint; do
-    [ -n "$fingerprint" ] || continue
-    expired "$id" "$REAPER_SERVER_TTL" || continue
-    sweep "$id" "$fingerprint"
+# Removes each database record, of any run, whose server is gone: the server
+# took the database with it, and the reaper of the record's run may never come
+# back (#7801). A record names a server that existed when it was written, and
+# the list comes before each look, so a server that a look misses is gone for
+# good. Each look asks for the server by its id, as the garbage collector of
+# Kubernetes asks for the owner of a dependent: one inspect, and no exec in a
+# server. A look that fails for any other reason keeps the record.
+orphans() {
+  listed=$(once docker volume ls --filter "label=${DATABASE_LABEL}" --format '{{.Name}} {{.Label "${DATABASE_SERVER_LABEL}"}}') || return 0
+  echo "$listed" | while read -r record server; do
+    [ -n "$server" ] || continue
+    look=$(once docker inspect --type container -f . "$server" 2>&1) && continue
+    case $look in *"No such container"*) ;; *) continue ;; esac
+    once docker volume rm "$record" >/dev/null 2>&1
   done
+}
+
+expire() {
+  if servers=$(once docker ps -a --no-trunc --filter "label=${SERVER_LABEL}" --format '{{.ID}} {{.Label "${SERVER_LABEL}"}}'); then
+    echo "$servers" | while read -r id fingerprint; do
+      [ -n "$fingerprint" ] || continue
+      expired "$id" "$REAPER_SERVER_TTL" || continue
+      sweep "$id" "$fingerprint"
+    done
+  fi
+  orphans
 }
 
 # Removes each stopped reaper that is older than REAPER_KEPT_TTL, such as a
@@ -627,17 +647,19 @@ function socketSources(endpoint: string): string[] {
  * the volumes), each with its first try and `retries` more, `interval` apart
  * and each within `requestTimeout`, and one list of the shared servers. The expiry pass lists the servers and, for one expired
  * server, inspects it, waits `sweepWait` at most for its sweep lease, lists
- * its process leases and removes it. The removal of an expired stopped reaper
- * lists them, inspects one and removes it. The start of a reaper left
- * `created` lists them, inspects one twice and starts it. Each database to
- * drop, each other expired server or stopped reaper and each other reaper to
- * start adds to this, so a hold that waits longer fails.
+ * its process leases and removes it; then it lists the database records, and
+ * for one record inspects its server and removes the record. The removal of
+ * an expired stopped reaper lists them, inspects one and removes it. The
+ * start of a reaper left `created` lists them, inspects one twice and starts
+ * it. Each database to drop, each other expired server, database record or
+ * stopped reaper and each other reaper to start adds to this, so a hold that
+ * waits longer fails.
  */
 export function closingTime(settings: ReaperSettings): number {
   const { requestTimeout, retries, interval, passes, sweepWait } = settings;
   const removal = (retries + 1) * requestTimeout + retries * interval;
   const pass = 4 * removal + requestTimeout;
-  const expiry = 4 * requestTimeout + sweepWait;
+  const expiry = 7 * requestTimeout + sweepWait;
   const forgetting = 3 * requestTimeout;
   const revival = 4 * requestTimeout;
   const directories = 2 * requestTimeout;
