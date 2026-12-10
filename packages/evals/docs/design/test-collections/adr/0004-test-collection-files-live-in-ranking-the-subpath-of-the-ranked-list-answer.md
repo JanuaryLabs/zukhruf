@@ -1,19 +1,37 @@
 # Test-collection files live in ./ranking, the subpath of the ranked-list answer
 
-Status: Proposed 2026-12-07 (backlog #7501), for Ezz's review.
+Status: Proposed 2026-12-10 (backlog #7501).
 
-[Package ADR 0001](../../../adr/0001-one-package-with-a-subpath-for-each-shape-of-answer.md) gives one subpath to each shape of answer. Qrels and runs are the inputs and answers of the ranked-list shape: `QrelsCase` already holds one query's qrels and `RankingComparer` one query's ranked list. The survey of the devbox evals (2026-12-07) finds TREC and BEIR files only beside ranking evals.
+Decision-makers: Ezz, on the home of the work ("Revive all of #7501", 2026-12-10: the REVIVED note of #7501 puts the item back in `@zukhruf/evals`); the zukhruf session 0271221c, on the subpath, from package ADR 0001 and the copies below.
+
+A **test collection** is the corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC). A **run** is one system's ranked documents for each query. trec_eval, pytrec_eval, ir_measures, ranx and BEIR read them from files. `@zukhruf/evals/ranking` scores ranked lists as these tools do, but it reads none of their files.
+
+[Package ADR 0001](../../../adr/0001-one-package-with-a-subpath-for-each-shape-of-answer.md) gives one subpath to each shape of answer. Qrels and runs are the input and the answer of the ranked-list shape: `QrelsCase` holds the qrels of one query, and `RankingComparer` reads the ranked list of one query.
+
+The home moved three times in #7501:
+
+- 2026-12-07: Ezz ruled `@zukhruf/evals/retrieval`, a new subpath (torchmetrics' `retrieval/`).
+- 2026-12-07, the same day: Ezz superseded it. Nothing was built in packages. retrieval-eval became the prototype repo.
+- 2026-12-10, the REVIVED note: Ezz reversed the drop for the whole item. BEIR reading is at strike 3, and agent-backlog `apps/eval` waits on TREC files. The work is in `@zukhruf/evals`, and the shape comes from the leaders, not from the copies.
 
 ## Decision
 
-`Qrels`, `Rankings` and `TestCollection` are exports of `@zukhruf/evals/ranking`. No new subpath.
+`Qrels`, `Run`, `RunSamples` and `TestCollection` are exports of `@zukhruf/evals/ranking`. The package gets no new subpath.
 
 ## Considered Options
 
-- **A new subpath `./collection`.** It would split one shape over two subpaths and break package ADR 0001, which maps subpaths to shapes of answer, not to file formats.
-- **A new package.** The readers return `QrelsCase` and feed `RunLog`, so they depend on the package; a package of its own would only re-export it.
+- **`./retrieval`, Ezz's ruling of 2026-12-07 morning.** He superseded it the same day. A second subpath for the ranked-list shape would split one shape over two subpaths, against package ADR 0001.
+- **A new subpath `./collection`.** It maps a subpath to a file format, not to a shape of answer. Package ADR 0001 maps subpaths to shapes.
+- **A new package.** The readers give `QrelsCase` and feed `RunLog`. A package of its own would depend on `@zukhruf/evals` for both and add nothing.
 - **In ./ranking.** This option is proposed.
 
 ## Consequences
 
-- `./ranking` gains `node:fs/promises` use in `TestCollection` (read and write); the string parsers stay pure.
+- `./ranking` uses `node:fs/promises` in `TestCollection` only. The text parsers and writers of `Qrels` and `Run` stay pure functions of strings.
+- The README sentence "It does not run the harness, load the dataset or store the results" (`packages/evals/README.md:3`, `:683`) changes. The package reads and writes the files of a test collection. It still downloads no collection, runs no system and judges no document, so package ADR 0001 rule 6 ("no benchmark, no runner and no LLM judge") stays true.
+- When Ezz accepts the paper, this ADR moves to `docs/adr/ranking/` as ranking ADR 0006. Ranking ADRs 0001 to 0005 exist, so design ADRs 0004 to 0009 become ranking ADRs 0006 to 0011.
+
+## Confirmation
+
+- The import test `src/import-paths.test.ts` imports `Qrels`, `Run`, `RunSamples` and `TestCollection` from `@zukhruf/evals/ranking`.
+- The copies by knowledge (research report `~/.claude/scratch/research/evals-test-collections-refresh.md`, K1 to K3): the BEIR corpus, queries and qrels readers are in retrieval-eval `packages/collection/src/files/`, agent-plugin `skills/memory-curator/eval/data.ts:71-144` and mteb `recipes/beir-keyword/beir.ts:89-127`. That is strike 3.

@@ -1,19 +1,49 @@
 # A BEIR folder is read as BEIR's GenericDataLoader reads it
 
-Status: Proposed 2026-12-07 (backlog #7501), for Ezz's review.
+Status: Proposed 2026-12-10 (backlog #7501).
 
-BEIR's `GenericDataLoader` (`data_loader.py:69-73`, `:104-134`, commit 94d916a) reads `corpus.jsonl` (`_id`, `title` via `.get`, `text`), `queries.jsonl` (`_id`, `text`) and `qrels/<split>.tsv` (tab, QUOTE_MINIMAL, the header skipped by `next(reader)`, `int(score)`), and keeps only the queries that the qrels hold. memory-curator and mteb's beir-keyword read the same layout; the MTEB Hub variant keeps qrels as JSON Lines, which `@zukhruf/mteb`'s loader reads.
+Decision-makers: the zukhruf session 0271221c, from the sources of the leaders below. No split is left for Ezz.
+
+BEIR 2.2.0 owns the folder format. Its `GenericDataLoader` (`beir/datasets/data_loader.py`) reads three files:
+
+- `corpus.jsonl`: one JSON object on each line, with `_id`, `title` (read with `.get`, so it is optional) and `text` (`:104-112`).
+- `queries.jsonl`: one JSON object on each line, with `_id` and `text` (`:114-118`).
+- `qrels/<split>.tsv`: a tab-separated file. `next(reader)` skips the first line, the header. Each row gives the query, the document and `int(row[2])`, a whole-number grade. A pair listed twice overwrites the first (`:120-134`).
+
+The loader then keeps only the queries that the qrels hold (`:87`). It does not change the type of an `_id`: `line.get("_id")` keeps the JSON type. Only the Hugging Face loader casts ids to strings (`data_loader_hf.py:119`, `:142`). BEIR's writers write `title` as `""` when it is missing, add `metadata: {}` (`util.py:107-123`), and write the header `query-id\tcorpus-id\tscore` (`util.py:126-131`).
+
+ir_datasets 0.6.3 asserts the exact header (`datasets/beir.py:239`). memory-curator (`data.ts:71-144`), mteb's beir-keyword (`beir.ts:89-127`) and retrieval-eval (`packages/collection/src/files/`) read the same layout. The MTEB Hub variant keeps qrels as JSON Lines, and `@zukhruf/mteb`'s loader reads it.
 
 ## Decision
 
-`TestCollection.read(directory, { split })` reads the BEIR layout as BEIR does: string ids (numbers coerced), `title` optional, CR stripped, a whole-number grade, only the queries that the qrels hold. `write` writes the same layout with a `query-id\tcorpus-id\tscore` header.
+`TestCollection.read(directory, { format: 'beir', split })` reads the folder as BEIR does:
+
+1. `corpus.jsonl`: `_id` and `text` are JSON strings, and `title` is a JSON string or missing. Other fields, such as `metadata`, are ignored.
+2. `queries.jsonl`: `_id` and `text` are JSON strings. Other fields, such as `metadata`, are ignored.
+3. `qrels/<split>.tsv`: the first line is skipped, as BEIR's `next(reader)` skips it, whatever it holds. Each other line is split on a tab, and a CR is stripped. The first three fields are the query, the document and the grade. The grade follows [design ADR 0005](0005-trec-files-are-read-as-trec-eval-reads-them.md), rule 4 (a `TypeError` when it is not a whole number), and a pair listed twice is a `RangeError`, as in rule 7.
+4. The collection keeps only the queries that the qrels hold, as BEIR does.
+5. An `_id` that is a JSON number is cast to its string, as BEIR's Hugging Face loader (`data_loader_hf.py:119`, `:142`) and mteb's `beir.ts:35` cast it: two of the three readers do, and the qrels hold every id as text. An `_id` of any other JSON type is a `TypeError`. A number `1` and a string `"1"` in one file give one id twice, which rule 6 refuses.
+6. An `_id` listed twice in `corpus.jsonl` or in `queries.jsonl` is a `RangeError`. BEIR overwrites it. No leader refuses it, but two documents under one id is the same error as a pair listed twice in qrels, which the package refuses.
+
+`testCollection.write(directory, { format: 'beir', split })` writes the same three files. A document without a title is written without `title`, so a read gives the same corpus back. The qrels file starts with the header `query-id\tcorpus-id\tscore`, as BEIR's `write_to_tsv` writes it. An id that holds a tab or a line break is a `RangeError`.
+
+The other form of the folder, `{ format: 'json' }`, reads and writes `qrels.json` in place of `qrels/<split>.tsv` ([design ADR 0008](0008-qrels-on-disk-are-ranxs-qrels-json.md)). Rules 1, 2, 4, 5 and 6 are the same.
 
 ## Considered Options
 
-- **Also read MTEB's JSON Lines qrels now.** `@zukhruf/mteb` already reads them; kept for later on the map.
-- **Require `title`, as memory-curator does.** BEIR reads it with `.get`, so a corpus without titles is valid BEIR.
+- **Assert the header (ir_datasets).** BEIR owns the format and skips any first line.
+- **Refuse a number `_id` (BEIR's generic loader keeps the JSON type).** One reader of three. Its kept number never matches the text id of a qrels line, so a lookup fails with no error.
+- **Require `title` (memory-curator).** BEIR reads it with `.get`, so a corpus without titles is valid BEIR.
+- **Also read MTEB's JSON Lines qrels now.** `@zukhruf/mteb` already reads them. It stays on the map as later.
 - **The BEIR layout as BEIR reads it.** This option is proposed.
 
 ## Consequences
 
-- mteb/scifact's `qrels/test.tsv` (CRLF, header, survey probe) reads correctly by rule, not by luck.
+- mteb/scifact's `qrels/test.tsv` (CRLF, a header) reads correctly by rule.
+- The first draft of this ADR said "BEIR coerces ids". That was wrong for the generic loader (research report, Conflicts). Rule 5 replaces it.
+- retrieval-eval's checks across the files (a qrels document that the corpus does not hold) and its list of all problems (`collection-loader.ts:15-47`, `problems.ts:1-24`) stay in retrieval-eval: one copy, and no leader checks it.
+
+## Confirmation
+
+- A test reads mteb/scifact's test split and compares the counts of documents, queries and pairs with BEIR 2.2.0's `GenericDataLoader` on the same folder.
+- Each rule has a test through the public surface: a header of any text, CRLF, a missing title, `metadata` on a query, a number `_id` (read as its string), a `true` `_id` (`TypeError`), an `_id` twice and a pair twice (`RangeError`), and a write and a read that give the same collection.
