@@ -50,3 +50,19 @@ The confidence interval that two quantiles of the bootstrap distribution give, b
 
 **Difference interval**:
 The confidence interval of (change − baseline). It lies above 0 when the change is better on every likely resample, and below 0 when it is worse. `DifferenceInterval` also holds the observed difference: the difference that the data gives. The verdict that a caller reads from it stays with the caller.
+
+**Adjusted p-value**:
+The p-value of one test of a family after a multiple-test correction: the smallest level at which the correction rejects the test. A test is rejected at a level when its adjusted p-value is at most that level (Bretz et al. 2011). `Holm` and `GraphicalBonferroni` give one for each p-value, in the order of the p-values.
+_Avoid_: corrected p-value, q-value (the term of a false discovery rate)
+
+**Graph**:
+A rule for a family of hypotheses with an order, after Bretz, Maurer, Brannath and Posch (2009): a hypothesis weight for each hypothesis and a transition weight for each pair. When a hypothesis is rejected, its weight flows along its transition weights, and the graph is updated (their Algorithm 1). graphicalMCP calls it an `initial_graph`.
+_Avoid_: gatekeeping tree (one kind of graph)
+
+**Hypothesis weight**:
+The share of alpha that a hypothesis of a graph holds, from 0 to 1. The weights of a graph sum to at most 1. A hypothesis whose weight is 0 cannot be rejected until it gets weight. The term is graphicalMCP's (`hypotheses` of `graph_create`).
+_Avoid_: local alpha (the weight times alpha)
+
+**Transition weight**:
+The share of the weight of one hypothesis of a graph that goes to another hypothesis when the first one is rejected, from 0 to 1. The transition weights out of a hypothesis sum to at most 1, and a hypothesis passes no weight to itself. The term is graphicalMCP's (`transitions` of `graph_create`).
+_Avoid_: edge weight (also used for the weight of a hypothesis), transition probability
