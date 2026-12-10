@@ -33,6 +33,7 @@ import noStateManagers from '../imports/no-state-managers.ts';
 import noTestFileImport from '../imports/no-test-file-import.ts';
 import noZodToJsonSchema from '../imports/no-zod-to-json-schema.ts';
 import noTsBesideDts from '../language/no-ts-beside-dts.ts';
+import noOfSuffix from '../naming/no-of-suffix.ts';
 import noReflectGetChain from '../payloads/no-reflect-get-chain.ts';
 import noProcessGlobalWrite from '../process-state/no-process-global-write.ts';
 import requireShadcnConfig from '../react/require-shadcn-config.ts';
@@ -59,6 +60,7 @@ const rules = {
   'no-captured-assignment': noCapturedAssignment,
   'no-node-env': noNodeEnv,
   'no-ts-beside-dts': noTsBesideDts,
+  'no-of-suffix': noOfSuffix,
   'no-reflect-get-chain': noReflectGetChain,
   'no-process-global-write': noProcessGlobalWrite,
   'no-add-issue-string': noAddIssueString,
@@ -213,6 +215,14 @@ export const base: Concept = {
         name: 'zukhruf/base/node-env',
         files: SOURCE,
         rules: { 'zukhruf/no-node-env': 'error' },
+      },
+      {
+        // A function named for the data it reads (signalOf) is behaviour kept
+        // outside the type that owns that data. A warning until the repos
+        // redesign their findings (ADR 0018, #7718).
+        name: 'zukhruf/base/naming',
+        files: SOURCE,
+        rules: { 'zukhruf/no-of-suffix': 'warn' },
       },
       {
         // A payload walked with Reflect.get one field at a time guesses its
