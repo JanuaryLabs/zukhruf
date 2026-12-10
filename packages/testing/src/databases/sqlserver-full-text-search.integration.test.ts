@@ -44,7 +44,7 @@ async function boundedRequests(
 
 test(
   'the server has the full-text component and runs SQL Server 2025 CU11, the version of the pinned digest',
-  { skip: emulation, todo: '#6800' },
+  { skip: emulation },
   async (t) => {
     // Arrange
     const sqlServer = new SqlServer({ environment: process.env });
@@ -66,7 +66,7 @@ test(
 
 test(
   'the server answers CONTAINSTABLE over a full-text index with the matching keys and their rank',
-  { skip: emulation, todo: '#6800' },
+  { skip: emulation },
   async (t) => {
     // Arrange
     await using database = await new SqlServer({
