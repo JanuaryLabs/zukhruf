@@ -1,7 +1,5 @@
 # @zukhruf/incremental
 
-> **In progress.** This README, the glossary and the decision records are the accepted API on paper (Ezz, 2026-12-10, backlog #7756); the code follows them. Built so far: the types, the errors, `Pipeline`'s constructor checks, order and `graph()`, `plan`, and `run` with the lock writer. The package is not published yet.
-
 A program that makes files in steps, such as an evaluation that runs systems, asks a model for judgments and scores the runs, repeats every step at each call. A step that takes an hour or costs money must not run again when nothing it used changed. A step that must run again must not be skipped. This package runs such steps as stages: each stage declares the files it reads, the files it writes, the settings that change its result, and the modules of its code. The package orders the stages by their files, and runs a stage only when a fingerprint of what it used changed since its last run. It records each run in a lock file, so the next process knows what the last one used.
 
 This is an incremental build in the sense of Make, Gradle and DVC, for in-process functions. The name names the defining property: a stage runs again only when what it used changed.

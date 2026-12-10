@@ -1,8 +1,7 @@
 {
   "name": "@zukhruf/incremental",
   "version": "0.8.70",
-  "private": true,
-  "description": "Stages that make files from files: ordered by the files they read and write, and run again only when what they used changed, with a lock file to commit. In progress, built one unit at a time.",
+  "description": "Stages that make files from files: ordered by the files they read and write, and run again only when what they used changed, with a lock file to commit.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -38,14 +37,17 @@
     "!**/*.test.*"
   ],
   "dependencies": {
-    "@zukhruf/fs": "*",
-    "@zukhruf/snapshot-differential": "*",
+    "@zukhruf/fs": "^0.8.70",
+    "@zukhruf/snapshot-differential": "^0.8.70",
     "canonicalize": "^5.1.0",
     "oxc-parser": "^0.162.0",
     "oxc-resolver": "^11.25.0"
   },
   "devDependencies": {
-    "@zukhruf/parameterized-test": "*",
-    "@zukhruf/process": "*"
+    "@zukhruf/parameterized-test": "^0.8.70",
+    "@zukhruf/process": "^0.8.70"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
