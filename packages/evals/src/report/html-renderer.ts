@@ -75,9 +75,22 @@ const cell = ({ text, tone }: Cell) =>
 // table is (ADR 0011).
 export class HtmlRenderer implements PrimitiveVisitor<string> {
   render(page: Page): string {
+    // Each id of the page is unique, as pandoc's uniqueIdent and
+    // github-slugger make the id of a heading: the first section of an id
+    // keeps it, and a repeat takes the first of id-1, id-2, … that the page
+    // does not hold yet, such as one Verdicts section for each change of a
+    // family (report ADR 0008). The tooltip holds its id from the start.
+    const taken = new Set(['tip']);
+    const unique = (id: string) => {
+      let candidate = id;
+      for (let repeat = 1; taken.has(candidate); repeat++)
+        candidate = `${id}-${repeat}`;
+      taken.add(candidate);
+      return candidate;
+    };
     const sections = page.sections
       .map(
-        (section) => `<section class="section" id="${esc(section.id)}">
+        (section) => `<section class="section" id="${esc(unique(section.id))}">
   <h2>${esc(section.claim)}</h2>
   ${section.primitives.map((primitive) => primitive.accept(this)).join('\n  ')}
 </section>`,

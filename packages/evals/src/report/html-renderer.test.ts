@@ -72,6 +72,64 @@ test('the page is one text with no html, head or body, its title as the heading,
   );
 });
 
+void test.each(
+  [
+    {
+      name: 'two sections of one kind, such as a Verdicts section for each change of a family',
+      ids: ['verdicts', 'verdicts'],
+      expected: ['verdicts', 'verdicts-1'],
+    },
+    {
+      name: 'three sections of one kind',
+      ids: ['verdicts', 'summary', 'verdicts', 'verdicts'],
+      expected: ['verdicts', 'summary', 'verdicts-1', 'verdicts-2'],
+    },
+    {
+      name: 'a repeat whose next id a section already holds',
+      ids: ['a', 'a-1', 'a'],
+      expected: ['a', 'a-1', 'a-2'],
+    },
+    {
+      name: 'a section whose id is the id of the tooltip',
+      ids: ['tip'],
+      expected: ['tip-1'],
+    },
+    {
+      name: 'sections of other kinds',
+      ids: ['recall', 'precision'],
+      expected: ['recall', 'precision'],
+    },
+  ],
+  ({ name, ids, expected }) =>
+    test(`each id of a page is unique, and each section holds its own id, for ${name}`, () => {
+      const html = new HtmlRenderer().render(
+        new Page(
+          'offers',
+          ids.map((id, index) => ({
+            id,
+            claim: `claim ${index}`,
+            primitives: [new Note('a')],
+          })),
+        ),
+      );
+
+      const held = [...html.matchAll(/ id="([^"]*)"/g)].map(
+        (match) => match[1],
+      );
+      const sections = [
+        ...html.matchAll(
+          /<section class="section" id="([^"]*)">\s*<h2>([^<]*)<\/h2>/g,
+        ),
+      ].map((match) => ({ id: match[1], claim: match[2] }));
+
+      assert.equal(new Set(held).size, held.length);
+      assert.deepEqual(
+        sections,
+        expected.map((id, index) => ({ id, claim: `claim ${index}` })),
+      );
+    }),
+);
+
 test('the page has dark theme tokens for the system setting and for data-theme', () => {
   const html = render(new Note('a'));
 
