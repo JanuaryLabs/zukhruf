@@ -164,6 +164,7 @@ if (position) await context.commit(position);
 
 - `entries` of these stores gives the keys in the order of their hashes.
 - A commit writes the state changes in batches of at most 1000 rows and 4 MiB, in its one transaction, so its memory does not grow with the state ([ADR 0015](./docs/adr/0015-a-commit-writes-the-state-changes-in-batches-of-at-most-1000-rows-and-4-mib-in-its-one-transaction.md)). The SQLite store writes one row for each statement.
+- A Postgres commit waits for the fence, then sends the position, the cleared map states and a batch of the changes of every map state together, and waits once for each batch ([ADR 0016](./docs/adr/0016-a-postgres-commit-sends-the-statements-that-need-no-reply-together-and-waits-once-for-each-batch.md)). The session of a transaction runs its queries in the order sent: postgres.js does, and node-postgres in pipeline mode (`pipeline: true`). The SQL Server store waits for each statement, as tedious runs one request at a time.
 - `list` and `reset` find a consumer group and a stream by their hashes, so names that differ only in case or a trailing space stay apart.
 - The tables of a Postgres store before 2026-11-29 (#6505) are keyed by the text of the names. `open` names them as stale. Apply the declaration with `rows: 'replace'`: it makes the tables of the new shape, and each partition then starts with no checkpoint.
 
@@ -480,4 +481,5 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
 - [ADR 0012](./docs/adr/0012-the-package-owns-three-error-classes-one-for-each-next-step.md): the package owns three error classes, one for each next step (superseded in part by ADR 0014).
 - [ADR 0013](./docs/adr/0013-the-package-is-in-the-base-layer.md): the package is in the base layer.
 - [ADR 0014](./docs/adr/0014-a-store-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md): a store checks its tables when it opens, and the host applies the declaration that the store exports.
-- [ADR 0015](./docs/adr/0015-a-commit-writes-the-state-changes-in-batches-of-at-most-1000-rows-and-4-mib-in-its-one-transaction.md): a commit writes the state changes in batches of at most 1000 rows and 4 MiB, in its one transaction.
+- [ADR 0015](./docs/adr/0015-a-commit-writes-the-state-changes-in-batches-of-at-most-1000-rows-and-4-mib-in-its-one-transaction.md): a commit writes the state changes in batches of at most 1000 rows and 4 MiB, in its one transaction (amended in part by ADR 0016).
+- [ADR 0016](./docs/adr/0016-a-postgres-commit-sends-the-statements-that-need-no-reply-together-and-waits-once-for-each-batch.md): a Postgres commit sends the statements that need no reply together, and waits once for each batch.

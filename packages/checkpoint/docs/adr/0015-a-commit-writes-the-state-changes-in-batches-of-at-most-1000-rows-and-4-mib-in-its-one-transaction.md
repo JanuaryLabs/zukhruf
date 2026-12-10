@@ -1,6 +1,6 @@
 # A commit writes the state changes in batches of at most 1000 rows and 4 MiB, in its one transaction
 
-Status: Accepted 2026-12-10 (elt backlog #7611, part b).
+Status: Accepted 2026-12-10 (elt backlog #7611, part b). Amended in part by [ADR 0016](./0016-a-postgres-commit-sends-the-statements-that-need-no-reply-together-and-waits-once-for-each-batch.md) on 2026-12-10: a batch of the Postgres store holds the changes of every map state of the commit, and goes out with the position and the cleared map states.
 
 Decision-makers: Ezz ruled on 2026-12-10 (#7611): every store writes the state changes of a commit in bounded batches, by rows and by bytes, inside its one transaction, so that no statement and no parameter grows with the state. A store must not need memory in proportion to its whole state to commit it. The implementer session of 2026-12-10 chose the bounds from the measures below.
 

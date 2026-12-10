@@ -20,7 +20,9 @@ import { CheckpointFencedError, CorruptCheckpointError } from '../errors.ts';
  * The port through which the store sends its SQL; the host writes it over its
  * own driver. Parameters are positional (`$1`). `transaction` runs the work on
  * one connection in one transaction, and gives the work a session of that
- * transaction.
+ * transaction. A commit sends a query of that session before the reply of
+ * the one before (ADR 0016), and the session runs them in the order sent, as
+ * postgres.js and node-postgres in pipeline mode do.
  */
 export type PostgresSession = {
   query(
@@ -186,45 +188,66 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
       if (row === undefined || integer(key, row, 'epoch') !== epoch.value)
         throw new CheckpointFencedError(key, epoch);
       await options?.write?.(session);
+      // No statement below needs the reply of another, so each goes out
+      // without a wait for the one before. The commit waits once for each
+      // batch of key changes, before it encodes the next (ADR 0016). The
+      // session answers in the order sent, so the first error is that of the
+      // first statement that failed, not the abort of those after it.
+      const send = (sql: string, parameters: unknown[]) =>
+        session.query(sql, parameters, signalOf(options));
+      let pending = [
+        send(
+          `UPDATE ${this.#checkpoints} SET checkpoint_id = $2, version = $3, position = $4 WHERE id = $1`,
+          [
+            id,
+            checkpoint.checkpointId,
+            checkpoint.version,
+            JSON.stringify(checkpoint.json),
+          ],
+        ),
+      ];
       if (changes.cleared.size > 0)
-        await session.query(
-          `DELETE FROM ${this.#states} WHERE id = $1 AND state_id = ANY($2::bytea[])`,
-          [id, [...changes.cleared].map(digest)],
-          signalOf(options),
+        pending.push(
+          send(
+            `DELETE FROM ${this.#states} WHERE id = $1 AND state_id = ANY($2::bytea[])`,
+            [id, [...changes.cleared].map(digest)],
+          ),
         );
-      for (const [state, keys] of changes.deleted)
-        for (const batch of batches(keys, digest, (keyHash) => keyHash.length))
-          await session.query(
-            `DELETE FROM ${this.#states} WHERE id = $1 AND state_id = $2 AND key_id = ANY($3::bytea[])`,
-            [id, digest(state), batch],
-            signalOf(options),
+      for (const batch of batches(keyChanges(changes), (row) => row, bytesOf)) {
+        const deleted = batch.filter((row) => row.kind === 'deleted');
+        const set = batch.filter((row) => row.kind === 'set');
+        if (deleted.length > 0)
+          pending.push(
+            send(
+              `DELETE FROM ${this.#states} AS s USING unnest($2::bytea[], $3::bytea[]) AS t(state_id, key_id)
+               WHERE s.id = $1 AND s.state_id = t.state_id AND s.key_id = t.key_id`,
+              [
+                id,
+                deleted.map((row) => row.stateId),
+                deleted.map((row) => row.keyId),
+              ],
+            ),
           );
-      for (const [state, values] of changes.set)
-        for (const batch of batches(values, stateRow, stateRowBytes))
-          await session.query(
-            `INSERT INTO ${this.#states} (id, state_id, key_id, key, version, value)
-             SELECT $1, $2, i, k, v, j FROM unnest($3::bytea[], $4::text[], $5::integer[], $6::text[]) AS t(i, k, v, j)
-             ON CONFLICT (id, state_id, key_id) DO UPDATE SET version = excluded.version, value = excluded.value`,
-            [
-              id,
-              digest(state),
-              batch.map((written) => written.keyId),
-              batch.map((written) => written.key),
-              batch.map((written) => written.version),
-              batch.map((written) => written.value),
-            ],
-            signalOf(options),
+        if (set.length > 0)
+          pending.push(
+            send(
+              `INSERT INTO ${this.#states} (id, state_id, key_id, key, version, value)
+               SELECT $1, s, i, k, v, j FROM unnest($2::bytea[], $3::bytea[], $4::text[], $5::integer[], $6::text[]) AS t(s, i, k, v, j)
+               ON CONFLICT (id, state_id, key_id) DO UPDATE SET version = excluded.version, value = excluded.value`,
+              [
+                id,
+                set.map((row) => row.stateId),
+                set.map((row) => row.keyId),
+                set.map((row) => row.key),
+                set.map((row) => row.version),
+                set.map((row) => row.value),
+              ],
+            ),
           );
-      await session.query(
-        `UPDATE ${this.#checkpoints} SET checkpoint_id = $2, version = $3, position = $4 WHERE id = $1`,
-        [
-          id,
-          checkpoint.checkpointId,
-          checkpoint.version,
-          JSON.stringify(checkpoint.json),
-        ],
-        signalOf(options),
-      );
+        await Promise.all(pending);
+        pending = [];
+      }
+      await Promise.all(pending);
     });
   }
 
@@ -295,25 +318,51 @@ function identifier(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
 }
 
-/** A map state value as one row of the states table. */
-type StateRow = {
-  readonly keyId: Buffer;
-  readonly key: string;
-  readonly version: number;
-  readonly value: string;
-};
+/** A key that a commit deletes from a map state, or sets in it, as one row of a batch. */
+type KeyChange =
+  | {
+      readonly kind: 'deleted';
+      readonly stateId: Buffer;
+      readonly keyId: Buffer;
+    }
+  | {
+      readonly kind: 'set';
+      readonly stateId: Buffer;
+      readonly keyId: Buffer;
+      readonly key: string;
+      readonly version: number;
+      readonly value: string;
+    };
 
-function stateRow([name, stored]: readonly [string, StoredValue]): StateRow {
-  return {
-    keyId: digest(name),
-    key: JSON.stringify(name),
-    version: stored.version,
-    value: JSON.stringify(stored.json),
-  };
+/**
+ * The deleted keys, then the set values, of each map state of a commit, one
+ * at a time, so that a batch encodes only its own rows (ADR 0015).
+ */
+function* keyChanges(changes: StateChanges): Generator<KeyChange> {
+  for (const [state, keys] of changes.deleted) {
+    const stateId = digest(state);
+    for (const name of keys)
+      yield { kind: 'deleted', stateId, keyId: digest(name) };
+  }
+  for (const [state, values] of changes.set) {
+    const stateId = digest(state);
+    for (const [name, stored] of values)
+      yield {
+        kind: 'set',
+        stateId,
+        keyId: digest(name),
+        key: JSON.stringify(name),
+        version: stored.version,
+        value: JSON.stringify(stored.json),
+      };
+  }
 }
 
-function stateRowBytes(written: StateRow): number {
-  return Buffer.byteLength(written.key) + Buffer.byteLength(written.value);
+/** The bytes of a row for the bound of a batch: its key hash, or its key and value text. */
+function bytesOf(row: KeyChange): number {
+  return row.kind === 'deleted'
+    ? row.keyId.length
+    : Buffer.byteLength(row.key) + Buffer.byteLength(row.value);
 }
 
 /**
