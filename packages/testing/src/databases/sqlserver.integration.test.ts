@@ -349,6 +349,48 @@ test('two processes that take databases from one stock at once get different dat
   }
 });
 
+test('while another session is in the oldest database of the stock, database() takes the next one and leaves the oldest in the stock', async (t) => {
+  // Arrange: a shared server of this test's own scope with at least two databases in its stock, and a session in the oldest one.
+  const scope = randomUUID();
+  const scoped = new SqlServer({
+    environment: process.env,
+    labels: { [VERIFICATION]: scope },
+  });
+  try {
+    await using observer = await scoped.database({ signal: t.signal });
+    await waitFor(async () => assert.ok((await stocked(observer)) >= 2), {
+      signal: t.signal,
+      interval: 100,
+    });
+    await using pool = await master(observer);
+    const { recordset } = await pool.request().query<{
+      name: string;
+    }>(`SELECT TOP (1) name FROM sys.databases WHERE ${STOCK} ORDER BY create_date, name`);
+    const oldest = recordset[0]?.name;
+    assert.ok(oldest);
+    await using held = await connect({
+      ...observer.config,
+      database: oldest,
+      // The pool would close its idle session after 30 s, and so leave the database before the act ends.
+      pool: { min: 1 },
+    });
+    // A connected pool keeps its session only once a request has run on it.
+    await held.request().query('SELECT 1');
+
+    // Act
+    await using database = await scoped.database({ signal: t.signal });
+
+    // Assert
+    assert.notEqual(database.database, oldest);
+    assert.ok(
+      await exists(observer, oldest),
+      `The held database ${oldest} must keep its name`,
+    );
+  } finally {
+    await removeScope(scope);
+  }
+});
+
 test('with the stock of its shared server empty, database() creates its database', async (t) => {
   // Arrange: a shared server of this test's own scope whose stock is full, then emptied.
   const scope = randomUUID();

@@ -69,11 +69,13 @@ const startingWith = (prefix: string) =>
 
 /**
  * The errors of a rename that lost the take of a database of the stock to
- * another session: 911, the database no longer has the name, and 1205, the
- * rename was the victim of a deadlock with the rename that won. 30 sessions
- * that took from one stock of 20 at once met only these two (ADR 0052).
+ * another session: 911, the database no longer has the name; 1205, the
+ * rename was the victim of a deadlock with the rename that won; and 5030,
+ * another session is in the database, which a rename meets at once. A test
+ * must not get a database that another session uses, so the take tries the
+ * next database (ADR 0052).
  */
-const LOST_TAKE = new Set([911, 1205]);
+const LOST_TAKE = new Set([911, 1205, 5030]);
 
 const FULL_TEXT_SEARCH_DOCKERFILE = new URL(
   'sqlserver-full-text-search.Dockerfile',
@@ -544,9 +546,9 @@ END`);
   /**
    * Gives a database of the stock the name `database`: it renames the oldest
    * database of the stock, and tries the next one when another session took
-   * it first. A rename needs no lock but the database's own and runs in about
-   * 2 ms, also while a CREATE holds model. With the stock empty, it creates
-   * the database (ADR 0052).
+   * it first or is in it. A rename needs no lock but the database's own and
+   * runs in about 2 ms, also while a CREATE holds model. With the stock empty,
+   * it creates the database (ADR 0052).
    */
   async #take(
     master: sql.ConnectionPool,

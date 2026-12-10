@@ -55,7 +55,7 @@ The SHA-256 hash of a request to `reuse()`: the container body after the testbed
 _Avoid_: Key, ID (for the hash)
 
 **Stock**:
-The empty databases that a shared SQL Server makes ahead, one after another under its create lock, named `zukhruf_stock_<uuid>`. `database()` takes the oldest by a rename to the test's name; a process that loses the race gets 911 or 1205 and tries the next, and an empty stock falls back to CREATE (ADR 0052).
+The empty databases that a shared SQL Server makes ahead, one after another under its create lock, named `zukhruf_stock_<uuid>`. `database()` takes the oldest by a rename to the test's name; a process that loses the race gets 911, 1205 or 5030 (another session is in the database) and tries the next, and an empty stock falls back to CREATE (ADR 0052).
 _Avoid_: Pool (a pool here is a client's connections), cache
 
 **Database record**:
