@@ -3,9 +3,9 @@ import { wait } from './wait.ts';
 
 export interface SlicerOptions {
   readonly stream: Stream;
-  /** Bytes; more than 0. */
+  /** Whole bytes; more than 0. */
   readonly averageSize: number;
-  /** Bytes; from 0 to `averageSize`. */
+  /** Whole bytes; from 0 to `averageSize`. */
   readonly sizeVariation: number;
   /** Milliseconds after each piece. */
   readonly delay: number;
@@ -25,11 +25,17 @@ export class Slicer implements Toxic {
   readonly #delay: number;
 
   constructor({ stream, averageSize, sizeVariation, delay }: SlicerOptions) {
-    if (!(averageSize > 0))
-      throw new RangeError(`averageSize must be more than 0: ${averageSize}`);
-    if (!(sizeVariation >= 0 && sizeVariation <= averageSize))
+    if (!(Number.isInteger(averageSize) && averageSize > 0))
       throw new RangeError(
-        `sizeVariation must be from 0 to averageSize: ${sizeVariation}`,
+        `averageSize must be a whole number more than 0: ${averageSize}`,
+      );
+    if (!(
+      Number.isInteger(sizeVariation) &&
+      sizeVariation >= 0 &&
+      sizeVariation <= averageSize
+    ))
+      throw new RangeError(
+        `sizeVariation must be a whole number from 0 to averageSize: ${sizeVariation}`,
       );
     this.stream = stream;
     this.#averageSize = averageSize;
@@ -52,7 +58,19 @@ export class Slicer implements Toxic {
     }
   }
 
-  /** The end of each piece of `[start, end)`: Toxiproxy's `chunk`. */
+  /**
+   * The end of each piece of `[start, end)`: Toxiproxy's `chunk`. When
+   * `sizeVariation` is `averageSize`, a piece of `2 * averageSize + 1` bytes
+   * can draw its cut at `start`; Toxiproxy then keeps the piece whole, one
+   * byte over the bound, so the cut moves to `start + 1` here.
+   *
+   * Toxiproxy's `mid >= end` has no branch here, since the sizes are whole
+   * numbers: a piece that is cut holds n bytes, with n at least
+   * averageSize + sizeVariation + 1, so at least 2 and at least
+   * 2 * sizeVariation + 1. Its cut is at most floor(n / 2) bytes in when
+   * sizeVariation is 0, and floor(n / 2) + sizeVariation - 1 otherwise; both
+   * are below n.
+   */
   #cuts(start: number, end: number): number[] {
     if (end - start - this.#averageSize <= this.#sizeVariation) return [end];
     let middle = start + Math.floor((end - start) / 2);
@@ -60,7 +78,7 @@ export class Slicer implements Toxic {
       middle +=
         Math.floor(Math.random() * this.#sizeVariation * 2) -
         this.#sizeVariation;
-    if (middle <= start || middle >= end) return [end];
+    middle = Math.max(middle, start + 1);
     return [...this.#cuts(start, middle), ...this.#cuts(middle, end)];
   }
 }

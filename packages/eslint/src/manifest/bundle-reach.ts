@@ -77,12 +77,20 @@ function loadsByPattern(text: string): boolean {
   return false;
 }
 
-/** The text of a workspace file, or `undefined` when the file map names a file that is gone. */
+/** The codes of a read whose path names no file: none there, or a folder on the way or at the end. */
+const NO_FILE = new Set(['ENOENT', 'ENOTDIR', 'EISDIR']);
+
+/**
+ * The text of a workspace file, or `undefined` when no file is at the path:
+ * the file map names a file that is gone, or the walk tries a path on disk.
+ */
 function readSource(file: string): string | undefined {
   try {
     return readFileSync(join(workspaceRoot, file), 'utf8');
   } catch (error) {
-    if (isRecord(error) && error['code'] === 'ENOENT') return undefined;
+    if (isRecord(error) && NO_FILE.has(String(error['code']))) {
+      return undefined;
+    }
     throw error;
   }
 }
@@ -131,7 +139,8 @@ export interface BundleReachOptions {
  * build inputs, less `ignoredFiles`). It reads each module's imports with
  * `ts.preProcessFile`: static, type-only, `export … from`, side-effect, a
  * literal `import()` and `require()`. A relative import leads to the file the
- * bundler finds in Nx's file map; a workspace package's name and subpath
+ * bundler finds in Nx's file map, or on disk when the map lacks it, as it
+ * lacks a generated, gitignored module; a workspace package's name and subpath
  * through its `exports` (or `main` and `module`), under every condition; a
  * `#x` through the importing package's `imports`.
  *
@@ -183,6 +192,14 @@ class ModuleWalk {
   private readonly files = new Map<
     string,
     { readonly project: string; readonly data: FileData }
+  >();
+  /**
+   * The modules on disk that the file map lacks, such as a generated,
+   * gitignored client, with the project whose folder holds each and its text.
+   */
+  private readonly unmapped = new Map<
+    string,
+    { readonly project: string; readonly text: string }
   >();
   private readonly packages = new Map<string, ProjectGraphProjectNode>();
   private readonly npm: ReadonlySet<string>;
@@ -239,12 +256,13 @@ class ModuleWalk {
   }
 
   private read(file: string): void {
-    const entry = this.files.get(file);
-    if (!entry || INERT.test(file)) return;
-    const { project, data } = entry;
+    const mapped = this.files.get(file);
+    const unmapped = this.unmapped.get(file);
+    const project = mapped?.project ?? unmapped?.project;
+    if (project === undefined || INERT.test(file)) return;
     const accounted = new Set([project]);
     const script = SCRIPT.test(file);
-    const text = script ? readSource(file) : '';
+    const text = script ? (unmapped?.text ?? readSource(file)) : '';
     let blind = !script || text === undefined || loadsByPattern(text);
     const specifiers = script
       ? ts.preProcessFile(text ?? '', true, true).importedFiles
@@ -265,7 +283,7 @@ class ModuleWalk {
       }
     }
     if (blind) this.reachWhole(project);
-    for (const dependency of data.deps ?? []) {
+    for (const dependency of mapped?.data.deps ?? []) {
       const target = this.nx.fileDataDepTarget(dependency);
       if (blind || !accounted.has(target)) this.reachWhole(target);
     }
@@ -297,18 +315,23 @@ class ModuleWalk {
       : { kind: 'project', project: node.name };
   }
 
-  /** The file the bundler finds for a relative specifier, or the project whose folder holds the path. */
+  /**
+   * The file the bundler finds for a relative specifier: in the file map, else
+   * on disk, as a generated, gitignored module that the map lacks. Without
+   * one, the project whose folder holds the path.
+   */
   private relative(file: string, specifier: string): Resolution {
     const base = posix.normalize(posix.join(posix.dirname(file), specifier));
     const extension = posix.extname(base);
-    const found = [
+    const candidates = [
       base,
       ...(SOURCES_OF[extension] ?? []).map(
         (source) => base.slice(0, -extension.length) + source,
       ),
       ...EXTENSIONS.map((added) => base + added),
       ...EXTENSIONS.map((added) => `${base}/index${added}`),
-    ].find((candidate) => this.files.has(candidate));
+    ];
+    const found = candidates.find((candidate) => this.files.has(candidate));
     if (found !== undefined) {
       return {
         kind: 'files',
@@ -316,7 +339,18 @@ class ModuleWalk {
         project: this.files.get(found)?.project,
       };
     }
-    return { kind: 'unknown', project: this.projectHolding(base) };
+    const project = this.projectHolding(base);
+    if (project === undefined || base.startsWith('../')) {
+      return { kind: 'unknown', project };
+    }
+    for (const candidate of candidates) {
+      const known = this.unmapped.get(candidate);
+      const text = known ? known.text : readSource(candidate);
+      if (text === undefined) continue;
+      this.unmapped.set(candidate, { project, text });
+      return { kind: 'files', files: [candidate], project };
+    }
+    return { kind: 'unknown', project };
   }
 
   /** The source files of the workspace that `subpath` of `project`'s package maps to. */

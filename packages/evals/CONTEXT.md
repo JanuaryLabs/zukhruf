@@ -128,7 +128,19 @@ The confidence interval of the paired difference over the resamples, with the ob
 The result of a paired bootstrap for one name: better, worse or inconclusive, with the paired difference, its difference interval, a p-value and the counts of the tests; or untested, with the counts of the tests only, when no resample gives the name a whole in both runs (#6267). The words better, worse and inconclusive come from the `ChangeVerdict.result` of mteb's paired bootstrap test, which #6112 deleted. The p-value has no correction: a caller that tests many names corrects it, such as with Holm.
 
 **Primary score**:
-The one score of a comparison that is chosen before the runs and tested alone at 0.05; the p-values of the other scores are corrected together with Holm (report ADR 0004, point 3). `PairedVerdicts` gives the verdicts of a comparison: the primary score's, decided by its own p, and each other score's, decided by its Holm-adjusted p (#7631). `Verdicts` of `./report` renders them.
+The one score of a comparison that is chosen before the runs, and that a ship decision reads first. In a family of k changes it starts with 0.05 / k, and the secondary scores of its change wait for it (ADR 0013). `ManyToOneVerdicts` gives the verdicts of each change, and `Verdicts` of `./report` renders those of one change.
+
+**Secondary score**:
+A score of a comparison other than its primary score: the FDA's secondary endpoint. It holds weight of the family only once its primary score passes as better, so it can pass only behind an open gate (ADR 0013).
+
+**Family**:
+The set of tests whose combined chance of a false "better" or "worse" a comparison keeps at 0.05: the family-wise error rate (FWER). The family of `ManyToOneVerdicts` is the changes whose primary score is tested and their tested secondary scores; the family of `AllPairsVerdicts` is the pairs that have a p. An untested score leaves the family (#6267). A change's verdict is read with its family: "corrected for 3 changes".
+
+**Gate**:
+The rule that a change's secondary scores can pass only when its primary score is better (serial gatekeeping, Dmitrienko and Tamhane 2007). An open gate holds secondary scores of any result. A closed gate, after a primary score that is worse, inconclusive or untested, holds secondary scores that are inconclusive or untested: each has its p and an adjusted p that the graph does not reject at 0.05, or 1 behind a worse primary score, whose weight goes to the other changes' primary scores (rule (c)).
+
+**Many-to-one** and **all-pairs**:
+The two designs of a comparison of many runs, by the names of R PMCMRplus and of multcomp's Dunnett and Tukey contrasts. Many-to-one compares k changes with one baseline: k tests (`ManyToOneVerdicts`). All-pairs compares every pair of k runs on one score: k(k − 1) / 2 tests, with no baseline and no gate (`AllPairsVerdicts`). A two-run comparison is many-to-one with one change.
 
 **Improvements**, **regressions** and **ties**:
 The tests whose value is better, worse or the same in the change run, by the direction of the name. Braintrust's `summarize()` gives improvements and regressions. "Ties" is the label of this package.

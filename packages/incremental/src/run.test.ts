@@ -1,0 +1,822 @@
+import assert from 'node:assert/strict';
+import { hash } from 'node:crypto';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import type { Readable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
+
+import { TemporaryFiles } from '@zukhruf/fs';
+import { test } from '@zukhruf/parameterized-test';
+import { NodeCommand } from '@zukhruf/process';
+
+import {
+  type JsonValue,
+  MissingOutputError,
+  Pipeline,
+  PipelineBusyError,
+  type Reason,
+  type RunEvent,
+  type Stage,
+  StageFailedError,
+} from './index.ts';
+
+// rank reads the corpus and writes a run; score reads the run and writes a
+// score; report reads the score.
+const files: Readonly<Record<string, string>> = {
+  'code/rank.ts': 'export const rank = 1;\n',
+  'code/score.ts': 'export const score = 1;\n',
+  'corpus/a.txt': 'a',
+};
+
+const lockName = 'incremental.lock.json';
+
+function digest(content: string): string {
+  return `sha256:${hash('sha256', content)}`;
+}
+
+async function put(root: string, path: string, content: string) {
+  await mkdir(dirname(join(root, path)), { recursive: true });
+  await writeFile(join(root, path), content);
+}
+
+type Work = Stage['run'];
+
+function writes(root: string, path: string, content: string): Work {
+  return () => put(root, path, content);
+}
+
+function rank(
+  root: string,
+  run: Work,
+  definition: JsonValue = { depth: 1 },
+): Stage {
+  return {
+    name: 'rank',
+    trigger: 'automatic',
+    inputs: ['corpus'],
+    outputs: ['runs/rank.txt'],
+    definition,
+    code: [pathToFileURL(join(root, 'code/rank.ts'))],
+    run,
+  };
+}
+
+function score(root: string, run: Work, definition: JsonValue = null): Stage {
+  return {
+    name: 'score',
+    trigger: 'automatic',
+    inputs: ['runs/rank.txt'],
+    outputs: ['scores/score.txt'],
+    definition,
+    code: [pathToFileURL(join(root, 'code/score.ts'))],
+    run,
+  };
+}
+
+function report(root: string, run: Work): Stage {
+  return {
+    name: 'report',
+    trigger: 'automatic',
+    inputs: ['scores'],
+    outputs: ['report.md'],
+    definition: null,
+    code: [pathToFileURL(join(root, 'code/score.ts'))],
+    run,
+  };
+}
+
+function pipelineOf(root: string, stages: readonly Stage[]): Pipeline {
+  return new Pipeline({ root, lock: lockName, conditions: [], stages });
+}
+
+// The events a run gave before it ended, and the error it ended with.
+async function drain(
+  stream: Readable,
+): Promise<{ events: RunEvent[]; error: unknown }> {
+  const events: RunEvent[] = [];
+  try {
+    for await (const event of stream) events.push(event);
+  } catch (error) {
+    return { events, error };
+  }
+  return { events, error: undefined };
+}
+
+async function lockText(root: string): Promise<string> {
+  return readFile(join(root, lockName), 'utf8');
+}
+
+const thisRuntime = `node ${process.version} ${process.platform} ${process.arch}`;
+
+test('a first run runs each stage in order and writes the lock in its documented form', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const pipeline = pipelineOf(root.path, [
+    score(root.path, writes(root.path, 'scores/score.txt', '0.5')),
+    rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked')),
+  ]);
+
+  // Act
+  const events = await pipeline.run().toArray();
+
+  // Assert
+  assert.deepEqual(events, [
+    { type: 'start', stage: 'rank', reasons: [{ kind: 'never-run' }] },
+    { type: 'done', stage: 'rank' },
+    { type: 'start', stage: 'score', reasons: [{ kind: 'never-run' }] },
+    { type: 'done', stage: 'score' },
+  ]);
+  assert.equal(
+    await lockText(root.path),
+    `${JSON.stringify(
+      {
+        version: 1,
+        stages: {
+          rank: {
+            definition: digest('{"depth":1}'),
+            runtime: thisRuntime,
+            modules: { 'code/rank.ts': digest(files['code/rank.ts']!) },
+            packages: {},
+            inputs: { 'corpus/a.txt': digest('a') },
+            outputs: { 'runs/rank.txt': digest('ranked') },
+          },
+          score: {
+            definition: digest('null'),
+            runtime: thisRuntime,
+            modules: { 'code/score.ts': digest(files['code/score.ts']!) },
+            packages: {},
+            inputs: { 'runs/rank.txt': digest('ranked') },
+            outputs: { 'scores/score.txt': digest('0.5') },
+          },
+        },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+});
+
+test('a second run with no change skips every stage, runs nothing and leaves the lock bytes as they were', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const called: string[] = [];
+  const stages = [
+    rank(root.path, async () => {
+      called.push('rank');
+      await put(root.path, 'runs/rank.txt', 'ranked');
+    }),
+    score(root.path, async () => {
+      called.push('score');
+      await put(root.path, 'scores/score.txt', '0.5');
+    }),
+  ];
+  await pipelineOf(root.path, stages).run().toArray();
+  const before = await lockText(root.path);
+  called.length = 0;
+
+  // Act
+  const events = await pipelineOf(root.path, stages).run().toArray();
+
+  // Assert
+  assert.deepEqual(events, [
+    { type: 'skip', stage: 'rank' },
+    { type: 'skip', stage: 'score' },
+  ]);
+  assert.deepEqual(called, []);
+  assert.equal(await lockText(root.path), before);
+});
+
+void test.each(
+  [
+    {
+      upstream: 'writes the same bytes, so the stage below is cut off',
+      written: 'ranked',
+      expected: [{ type: 'cutoff', stage: 'score' }],
+      scored: [],
+    },
+    {
+      upstream: 'writes other bytes, so the stage below runs',
+      written: 'ranked again',
+      expected: [
+        {
+          type: 'start',
+          stage: 'score',
+          reasons: [
+            { kind: 'input', path: 'runs/rank.txt', change: 'modified' },
+          ],
+        },
+        { type: 'done', stage: 'score' },
+      ],
+      scored: ['score'],
+    },
+  ] satisfies readonly {
+    upstream: string;
+    written: string;
+    expected: readonly RunEvent[];
+    scored: readonly string[];
+  }[],
+  ({ upstream, written, expected, scored }) =>
+    test(`an upstream stage that runs again and ${upstream}`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files,
+      });
+      const called: string[] = [];
+      const scoring = score(root.path, async () => {
+        called.push('score');
+        await put(root.path, 'scores/score.txt', '0.5');
+      });
+      await pipelineOf(root.path, [
+        rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked')),
+        scoring,
+      ])
+        .run()
+        .toArray();
+      called.length = 0;
+
+      // Act
+      const events = await pipelineOf(root.path, [
+        rank(root.path, writes(root.path, 'runs/rank.txt', written), {
+          depth: 2,
+        }),
+        scoring,
+      ])
+        .run()
+        .toArray();
+
+      // Assert
+      assert.deepEqual(events, [
+        { type: 'start', stage: 'rank', reasons: [{ kind: 'definition' }] },
+        { type: 'done', stage: 'rank' },
+        ...expected,
+      ]);
+      assert.deepEqual(called, scored);
+    }),
+);
+
+void test.each(
+  [
+    {
+      failure: 'throws',
+      run: (): Work => () => Promise.reject(new Error('the scorer broke')),
+      cause: (error: unknown) => {
+        assert.ok(Error.isError(error));
+        assert.equal(error.message, 'the scorer broke');
+      },
+    },
+    {
+      failure: 'does not write a declared output',
+      run:
+        (root: string): Work =>
+        () =>
+          rm(join(root, 'scores/score.txt')),
+      cause: (error: unknown) => {
+        assert.ok(error instanceof MissingOutputError);
+        assert.equal(error.path, 'scores/score.txt');
+      },
+    },
+  ],
+  ({ failure, run, cause }) =>
+    test(`a stage that ${failure} ends the run with StageFailedError; the stages before it stay in the lock, it keeps its old entry, and no stage after it runs`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files,
+      });
+      const reported: string[] = [];
+      const reporting = report(root.path, async () => {
+        reported.push('report');
+        await put(root.path, 'report.md', '# Report');
+      });
+      await pipelineOf(root.path, [
+        rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked')),
+        score(root.path, writes(root.path, 'scores/score.txt', '0.5')),
+        reporting,
+      ])
+        .run()
+        .toArray();
+      const before = JSON.parse(await lockText(root.path));
+      reported.length = 0;
+
+      // Act
+      const { events, error } = await drain(
+        pipelineOf(root.path, [
+          rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked')),
+          score(root.path, run(root.path), { measure: 'ndcg' }),
+          reporting,
+        ]).run(),
+      );
+
+      // Assert
+      assert.deepEqual(events, [
+        { type: 'skip', stage: 'rank' },
+        { type: 'start', stage: 'score', reasons: [{ kind: 'definition' }] },
+      ]);
+      assert.ok(error instanceof StageFailedError);
+      assert.equal(error.stage, 'score');
+      cause(error.cause);
+      assert.deepEqual(reported, []);
+      assert.deepEqual(JSON.parse(await lockText(root.path)), before);
+    }),
+);
+
+test('a stage that fails after a stage that ran leaves the lock with the new entry of that stage', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+
+  // Act
+  const { events, error } = await drain(
+    pipelineOf(root.path, [
+      rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked')),
+      score(root.path, () => Promise.reject(new Error('the scorer broke'))),
+    ]).run(),
+  );
+
+  // Assert
+  assert.deepEqual(
+    events.map((event) => [event.type, event.stage]),
+    [
+      ['start', 'rank'],
+      ['done', 'rank'],
+      ['start', 'score'],
+    ],
+  );
+  assert.ok(error instanceof StageFailedError);
+  assert.deepEqual(Object.keys(JSON.parse(await lockText(root.path)).stages), [
+    'rank',
+  ]);
+});
+
+test('the lock lists its stages by name, whatever order they ran in', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+
+  // Act
+  await pipelineOf(root.path, [
+    rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked')),
+    score(root.path, writes(root.path, 'scores/score.txt', '0.5')),
+    report(root.path, writes(root.path, 'report.md', '# Report')),
+  ])
+    .run()
+    .toArray();
+
+  // Assert
+  assert.deepEqual(Object.keys(JSON.parse(await lockText(root.path)).stages), [
+    'rank',
+    'report',
+    'score',
+  ]);
+});
+
+test('a stage that runs again after an input was deleted no longer records it', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files: { ...files, 'corpus/b.txt': 'b' },
+  });
+  const stages = [
+    rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked')),
+  ];
+  await pipelineOf(root.path, stages).run().toArray();
+  await rm(join(root.path, 'corpus/b.txt'));
+  await pipelineOf(root.path, stages).run().toArray();
+
+  // Act
+  const plan = await pipelineOf(root.path, stages).plan();
+
+  // Assert
+  assert.deepEqual(plan.steps, [
+    { action: 'skip', stage: 'rank', trigger: 'automatic' },
+  ]);
+});
+
+test('an input that the stage edits during its run makes the next plan say the input was modified', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const pipeline = pipelineOf(root.path, [
+    rank(root.path, async () => {
+      await put(root.path, 'corpus/a.txt', 'a, edited during the run');
+      await put(root.path, 'runs/rank.txt', 'ranked');
+    }),
+  ]);
+  await pipeline.run().toArray();
+
+  // Act
+  const plan = await pipeline.plan();
+
+  // Assert
+  assert.deepEqual(plan.steps, [
+    {
+      action: 'run',
+      stage: 'rank',
+      trigger: 'automatic',
+      reasons: [{ kind: 'input', path: 'corpus/a.txt', change: 'modified' }],
+    },
+  ]);
+});
+
+test('a stage gets the input files that were fingerprinted, absolute and sorted', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files: { ...files, 'corpus/c.txt': 'c', 'corpus/b/b.txt': 'b' },
+  });
+  const given: (readonly string[])[] = [];
+
+  // Act
+  await pipelineOf(root.path, [
+    rank(root.path, async ({ inputs }) => {
+      given.push(inputs);
+      await put(root.path, 'runs/rank.txt', 'ranked');
+    }),
+  ])
+    .run()
+    .toArray();
+
+  // Assert
+  assert.deepEqual(given, [
+    [
+      join(root.path, 'corpus/a.txt'),
+      join(root.path, 'corpus/b/b.txt'),
+      join(root.path, 'corpus/c.txt'),
+    ],
+  ]);
+});
+
+test('a stage that the list no longer declares has no entry after the next write', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  await pipelineOf(root.path, [
+    rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked')),
+    score(root.path, writes(root.path, 'scores/score.txt', '0.5')),
+  ])
+    .run()
+    .toArray();
+
+  // Act
+  await pipelineOf(root.path, [
+    rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked'), {
+      depth: 2,
+    }),
+  ])
+    .run()
+    .toArray();
+
+  // Assert
+  assert.deepEqual(Object.keys(JSON.parse(await lockText(root.path)).stages), [
+    'rank',
+  ]);
+});
+
+test('a run never deletes an output: a stage that adds to its folder finds its earlier files', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const found: string[][] = [];
+  const judge = (definition: JsonValue, file: string): Stage => ({
+    name: 'judge',
+    trigger: 'manual',
+    inputs: ['corpus'],
+    outputs: ['judgments'],
+    definition,
+    code: [pathToFileURL(join(root.path, 'code/score.ts'))],
+    run: async () => {
+      await mkdir(join(root.path, 'judgments'), { recursive: true });
+      found.push((await readdir(join(root.path, 'judgments'))).sort());
+      await put(root.path, `judgments/${file}`, '{}');
+    },
+  });
+  await pipelineOf(root.path, [judge({ pool: 1 }, 'q1.json')])
+    .run({ targets: ['judge'] })
+    .toArray();
+
+  // Act
+  await pipelineOf(root.path, [judge({ pool: 2 }, 'q2.json')])
+    .run({ targets: ['judge'] })
+    .toArray();
+
+  // Assert
+  assert.deepEqual(found, [[], ['q1.json']]);
+});
+
+test('a manual stage that is not a target does not run and gives no event', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const called: string[] = [];
+  const judge: Stage = {
+    ...rank(root.path, async () => {
+      called.push('judge');
+    }),
+    name: 'judge',
+    trigger: 'manual',
+  };
+
+  // Act
+  const events = await pipelineOf(root.path, [
+    judge,
+    score(root.path, writes(root.path, 'scores/score.txt', '0.5')),
+  ])
+    .run()
+    .toArray();
+
+  // Assert
+  assert.deepEqual(events, [
+    { type: 'start', stage: 'score', reasons: [{ kind: 'never-run' }] },
+    { type: 'done', stage: 'score' },
+  ]);
+  assert.deepEqual(called, []);
+});
+
+test('an abort between two stages ends the run with the abort reason before the next stage', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const controller = new AbortController();
+  const called: string[] = [];
+
+  // Act
+  const { events, error } = await drain(
+    pipelineOf(root.path, [
+      rank(root.path, async () => {
+        await put(root.path, 'runs/rank.txt', 'ranked');
+        controller.abort();
+      }),
+      score(root.path, async () => {
+        called.push('score');
+      }),
+    ]).run({ signal: controller.signal }),
+  );
+
+  // Assert
+  assert.deepEqual(events, [
+    { type: 'start', stage: 'rank', reasons: [{ kind: 'never-run' }] },
+    { type: 'done', stage: 'rank' },
+  ]);
+  assert.equal(error, controller.signal.reason);
+  assert.deepEqual(called, []);
+});
+
+test('an abort during a stage reaches the stage, and ends the run with the abort reason', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const controller = new AbortController();
+  const stream = pipelineOf(root.path, [
+    rank(
+      root.path,
+      ({ signal }) =>
+        new Promise((resolve, reject) => {
+          // A stage that never gets the abort ends after the wait, with no
+          // output, and fails with another cause.
+          const timer = setTimeout(resolve, 10_000);
+          const stop = () => {
+            clearTimeout(timer);
+            reject(signal.reason);
+          };
+          if (signal.aborted) stop();
+          else signal.addEventListener('abort', stop, { once: true });
+        }),
+    ),
+  ]).run({ signal: controller.signal });
+
+  // Act
+  const events: RunEvent[] = [];
+  const error = await (async () => {
+    try {
+      for await (const event of stream) {
+        events.push(event);
+        if (event.type === 'start') controller.abort();
+      }
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  })();
+
+  // Assert
+  assert.deepEqual(
+    events.map((event) => event.type),
+    ['start'],
+  );
+  assert.equal(error, controller.signal.reason);
+});
+
+// A process that runs a pipeline whose one stage never ends, and says so.
+function holderSource(root: string): string {
+  return `
+    import { Pipeline } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
+    const pipeline = new Pipeline({
+      root: ${JSON.stringify(root)},
+      lock: ${JSON.stringify(lockName)},
+      conditions: [],
+      stages: [{
+        name: 'hold',
+        trigger: 'automatic',
+        inputs: [],
+        outputs: ['held.txt'],
+        definition: null,
+        code: [new URL(${JSON.stringify(pathToFileURL(join(root, 'code/rank.ts')).href)})],
+        run: () => {
+          setInterval(() => {}, 1000);
+          process.send({ type: 'running' });
+          return new Promise(() => {});
+        },
+      }],
+    });
+    for await (const event of pipeline.run());
+  `;
+}
+
+test('a run while another process runs the pipeline is a PipelineBusyError, and a killed holder frees the lock', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  await using holder = await new NodeCommand(holderSource(root.path), {
+    name: 'holder',
+    env: process.env,
+    clock: globalThis,
+  }).start({ ready: { message: 'running' } });
+  const called: string[] = [];
+  const pipeline = pipelineOf(root.path, [
+    rank(root.path, async () => {
+      called.push('rank');
+      await put(root.path, 'runs/rank.txt', 'ranked');
+    }),
+  ]);
+
+  // Act
+  const busy = await drain(pipeline.run());
+  holder.process.signal('SIGKILL');
+  await holder.process.ended;
+  const after = await pipeline.run().toArray();
+
+  // Assert
+  assert.deepEqual(busy.events, []);
+  assert.ok(busy.error instanceof PipelineBusyError);
+  assert.equal(busy.error.lock, `${lockName}.lock`);
+  assert.deepEqual(
+    after.map((event) => event.type),
+    ['start', 'done'],
+  );
+  assert.deepEqual(called, ['rank']);
+});
+
+void test.each(
+  [
+    {
+      module: 'a .cjs file, also under a package.json of "type": "module"',
+      code: {
+        'code/package.json': '{"type":"module"}',
+        'code/rank.cjs': 'module.exports = 1;\n',
+      },
+      entry: 'code/rank.cjs',
+      reasons: [
+        { kind: 'untracked-code', module: 'code/rank.cjs', why: 'commonjs' },
+      ],
+    },
+    {
+      module: 'a .js file under a package.json of "type": "commonjs"',
+      code: {
+        'code/package.json': '{"type":"commonjs"}',
+        'code/rank.js': 'export const rank = 1;\n',
+      },
+      entry: 'code/rank.js',
+      reasons: [
+        { kind: 'untracked-code', module: 'code/rank.js', why: 'commonjs' },
+      ],
+    },
+    {
+      module: 'a .js file with no package.json "type" and no import or export',
+      code: { 'code/rank.js': 'globalThis.rank = 1;\n' },
+      entry: 'code/rank.js',
+      reasons: [
+        { kind: 'untracked-code', module: 'code/rank.js', why: 'commonjs' },
+      ],
+    },
+    {
+      module: 'an ES module that requires through createRequire',
+      code: {
+        'code/rank.mjs': [
+          "import { createRequire } from 'node:module';",
+          'const require = createRequire(import.meta.url);',
+          "export const rank = require('./helper.cjs');",
+          '',
+        ].join('\n'),
+      },
+      entry: 'code/rank.mjs',
+      reasons: [
+        {
+          kind: 'untracked-code',
+          module: 'code/rank.mjs',
+          specifier: 'createRequire(import.meta.url)',
+          why: 'require',
+        },
+        {
+          kind: 'untracked-code',
+          module: 'code/rank.mjs',
+          specifier: "require('./helper.cjs')",
+          why: 'require',
+        },
+      ],
+    },
+    {
+      module: 'an ES module that calls module.require',
+      code: {
+        'code/rank.mjs': "export const rank = module.require('./x.cjs');\n",
+      },
+      entry: 'code/rank.mjs',
+      reasons: [
+        {
+          kind: 'untracked-code',
+          module: 'code/rank.mjs',
+          specifier: "module.require('./x.cjs')",
+          why: 'require',
+        },
+      ],
+    },
+  ] satisfies readonly {
+    module: string;
+    code: Readonly<Record<string, string>>;
+    entry: string;
+    reasons: readonly Reason[];
+  }[],
+  ({ module, code, entry, reasons }) =>
+    test(`${module} is untracked code, so its stage runs at every call`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files: { ...files, ...code },
+      });
+      const stages = [
+        {
+          ...rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked')),
+          code: [pathToFileURL(join(root.path, entry))] as const,
+        },
+      ];
+      await pipelineOf(root.path, stages).run().toArray();
+
+      // Act
+      const events = await pipelineOf(root.path, stages).run().toArray();
+
+      // Assert
+      assert.deepEqual(events, [
+        { type: 'start', stage: 'rank', reasons },
+        { type: 'done', stage: 'rank' },
+      ]);
+    }),
+);
+
+void test.each(
+  [
+    {
+      module: 'a .js file with no package.json "type" and an import',
+      code: {
+        'code/rank.js': "import './helper.js';\n",
+        'code/helper.js': 'export const helper = 1;\n',
+      },
+      entry: 'code/rank.js',
+    },
+    {
+      module: 'a .js file under a package.json of "type": "module"',
+      code: {
+        'code/package.json': '{"type":"module"}',
+        'code/rank.js': 'globalThis.rank = 1;\n',
+      },
+      entry: 'code/rank.js',
+    },
+  ],
+  ({ module, code, entry }) =>
+    test(`${module} is an ES module, so its stage is skipped when nothing changed`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files: { ...files, ...code },
+      });
+      const stages = [
+        {
+          ...rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked')),
+          code: [pathToFileURL(join(root.path, entry))] as const,
+        },
+      ];
+      await pipelineOf(root.path, stages).run().toArray();
+
+      // Act
+      const events = await pipelineOf(root.path, stages).run().toArray();
+
+      // Assert
+      assert.deepEqual(events, [{ type: 'skip', stage: 'rank' }]);
+    }),
+);

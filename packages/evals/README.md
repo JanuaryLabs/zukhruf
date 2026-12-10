@@ -6,21 +6,21 @@ The answers of evals have different shapes: a structured record, a label, a rank
 
 ## The parts
 
-| Import path                         | Job                                                                                                                                                                                                                                                                                                                                                            |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@zukhruf/evals`                    | The core: scorers, ratios, gates, scorer sets, scorecards, totals, bootstrap intervals, runs and paired bootstraps.                                                                                                                                                                                                                                            |
-| `@zukhruf/evals/promptfoo`          | The adapter that makes a scorer or a scorer set a promptfoo assertion, and reads the rows of a promptfoo run as the samples of a run log.                                                                                                                                                                                                                      |
-| `@zukhruf/evals/structured`         | Compares a structured value with the value that a person labelled.                                                                                                                                                                                                                                                                                             |
-| `@zukhruf/evals/classification`     | Compares the actual labels of an answer with its expected labels, as scikit-learn's `sklearn.metrics` does (ADR 0003).                                                                                                                                                                                                                                         |
-| `@zukhruf/evals/ranking`            | Compares a ranked list with the qrels of its query, as trec_eval 10.0 does through pytrec_eval 0.5.11 (ranking ADRs 0001, 0002 and 0004).                                                                                                                                                                                                                      |
-| `@zukhruf/evals/clustering` (later) | Compares a partition with a labelled partition, as the CoNLL reference scorer does.                                                                                                                                                                                                                                                                            |
-| `@zukhruf/evals/report`             | Pages that a host composes from building blocks over one run, a run pair or many runs, and their renderers: `Page`, `HtmlRenderer`, `MarkdownRenderer`, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `Latency`, `Cost`, `Verdicts`, `TestsMoved`, `Trend`, `Influence`, `Cutoffs` and `TestScores` are built ([docs/report.md](docs/report.md), #6108). |
+| Import path                         | Job                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@zukhruf/evals`                    | The core: scorers, ratios, gates, scorer sets, scorecards, totals, bootstrap intervals, runs and paired bootstraps.                                                                                                                                                                                                                                                        |
+| `@zukhruf/evals/promptfoo`          | The adapter that makes a scorer or a scorer set a promptfoo assertion, and reads the rows of a promptfoo run as the samples of a run log.                                                                                                                                                                                                                                  |
+| `@zukhruf/evals/structured`         | Compares a structured value with the value that a person labelled.                                                                                                                                                                                                                                                                                                         |
+| `@zukhruf/evals/classification`     | Compares the actual labels of an answer with its expected labels, as scikit-learn's `sklearn.metrics` does (ADR 0003).                                                                                                                                                                                                                                                     |
+| `@zukhruf/evals/ranking`            | Compares a ranked list with the qrels of its query, as trec_eval 10.0 does through pytrec_eval 0.5.11 (ranking ADRs 0001, 0002 and 0004).                                                                                                                                                                                                                                  |
+| `@zukhruf/evals/clustering` (later) | Compares a partition with a labelled partition, as the CoNLL reference scorer does.                                                                                                                                                                                                                                                                                        |
+| `@zukhruf/evals/report`             | Pages that a host composes from building blocks over one run, a run pair or many runs, and their renderers: `Page`, `HtmlRenderer`, `MarkdownRenderer`, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `Latency`, `Cost`, `Verdicts`, `AllPairs`, `TestsMoved`, `Trend`, `Influence`, `Cutoffs` and `TestScores` are built ([docs/report.md](docs/report.md), #6108). |
 
 > **Design for review (#6108).** [docs/report.md](docs/report.md) adds a run log, a run pair, sections and primitives to the core, an adapter of promptfoo runs to `./promptfoo`, `./report` (a page, its renderers and the building blocks of every family), and the building blocks of structured answers to `./structured`. With it, the package also shows the results that the runner stores. Built so far: the run log and run pair of the core, `PromptfooSamples`, the primitives of the core, `Page`, `HtmlRenderer` and `MarkdownRenderer` of `./report`, its building blocks of one run, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `Latency`, `Cost` and `Influence` (offers-evals #4282), the building blocks of a run pair `Verdicts`, `TestsMoved` and `Influence` (#6462), `Cutoffs` (of one run or a run pair) and `TestScores` (of a run pair) (#6112, report ADR 0007), the building block of many runs `Trend`, and `FieldErrors` and `FieldDiff` (of one run and of a run pair) of `./structured`. Every building block is built; the hosts move onto them next (docs/report.md, "The order of the work", step 7).
 
 A subpath imports only the core. It never imports another subpath.
 
-The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Run`, `RunLog`, `RunPair`, `PairedBootstrap` and `PairedVerdicts`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion` and `BreakdownAssertion`. The families are `./structured`, `./classification` and `./ranking`.
+The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Run`, `RunLog`, `RunPair`, `PairedBootstrap`, `ManyToOneVerdicts` and `AllPairsVerdicts`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion` and `BreakdownAssertion`. The families are `./structured`, `./classification` and `./ranking`.
 
 The package has three required peers, `mdast-util-to-markdown`, `mdast-util-gfm-table` and `@types/mdast`, which npm installs with it: `MarkdownRenderer` of `./report` writes its Markdown with them, and `./report` cannot be imported without them ([report ADR 0003](docs/adr/report/0003-a-page-is-html-or-markdown-text-in-the-base-layer.md)).
 
@@ -175,21 +175,24 @@ const brier = paired.verdict(baseline, change, 'brier', {
 
 A run holds the scorecards of one model. It reads only their ratios, as `Totals` does, so a host that scores without a scorer of this package adds `{ ratios }` alone. A second `add` of a test id is one more epoch of that test: startup-credits adds three runs of one model as three epochs of one `Run`. To test many names, call `verdict` once for each name, and correct the p-values, such as with `Holm` of `@zukhruf/statistics`. To test one name, use its p-value as it is.
 
-`PairedVerdicts` does both for a list of scores: the primary score, chosen before the runs, is decided by its own p, and the p-values of the others are corrected together with Holm ([report ADR 0004](docs/adr/report/0004-a-summary-interval-bootstraps-the-statistic-of-the-score-and-verdicts-of-many-scores-are-corrected-with-holm.md), point 3). It draws one verdict for each score in the order of the scores, and Holm corrects only the scores that have a p. `Verdicts` of `./report` renders what it gives (#7631):
+`ManyToOneVerdicts` does both for one baseline and one or more changes, on a primary score chosen before the runs and its secondary scores ([ADR 0013](docs/adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md), [recipe](docs/recipes/compare-many-changes-with-one-control.md)). The family is the changes whose primary score is tested and their tested secondary scores, and the chance of one false "better" or "worse" in it stays at 0.05. The procedure is the graph of Bretz et al. (2009), whose adjusted p-values `GraphicalBonferroni` of `@zukhruf/statistics` gives: each primary score starts with 0.05 / k for k changes; a change's secondary scores get weight only when its primary score passes as better (the gate); a primary score that is worse hands its weight to the other primary scores only; and a change that passes on all its scores hands its weight to the other primary scores. A score passes when the graph rejects it at 0.05, as graphicalMCP decides: its adjusted p, rounded to 10 decimals, is at most 0.05, so a p of 0.05 that the sweep's floating point puts a few ulps above 0.05 still passes. With one change it is the primary score at 0.05, then Holm on the secondary scores at 0.05 behind the gate. `Verdicts` of `./report` renders the verdicts of one change (#7631, #7746):
 
 ```ts
-const verdicts = new PairedVerdicts({
-  scores: [
-    { name: 'recall', higherIsBetter: true },
-    { name: 'brier', higherIsBetter: false },
-  ],
-  primary: 'recall',
+const [verdicts] = new ManyToOneVerdicts({
+  primary: { name: 'recall', higherIsBetter: true },
+  secondaries: [{ name: 'brier', higherIsBetter: false }],
   bootstrap: paired,
-}).verdicts(baseline, change);
+}).verdicts({
+  baseline: { id: 'haiku', run: baseline },
+  changes: [{ id: 'deepseek', run: change }],
+});
 verdicts.primary.result; // 'better', 'worse', 'inconclusive' or 'untested'
-for (const other of verdicts.others)
-  if (other.result !== 'untested') other.holm; // the Holm-adjusted p
+for (const secondary of verdicts.secondaries)
+  if (secondary.result !== 'untested') secondary.adjusted; // the adjusted p
+// Behind a closed gate a secondary score is 'inconclusive' or 'untested'.
 ```
+
+`AllPairsVerdicts` compares every pair of two or more runs on one score, with no baseline and no gate: its family is the pairs that have a p, corrected with Holm, as ranx and Sakai make one family for each measure. `AllPairs` of `./report` shows its verdicts as one section ([report ADR 0009](docs/adr/report/0009-an-all-pairs-family-shows-each-run-with-the-runs-it-is-better-than-and-each-pair-with-its-holm-adjusted-p.md), [recipe](docs/recipes/compare-every-pair-of-runs.md)).
 
 ```ts
 // @zukhruf/evals: two runs side by side
@@ -248,37 +251,81 @@ export class PairedBootstrap {
   ): Verdict;
 }
 
-/** The primary score's verdict, decided by its own p. */
-export type PrimaryVerdict =
-  | {
-      readonly verdict: TestedVerdict;
-      readonly result: TestedVerdict['result'];
-    }
-  | { readonly verdict: UntestedVerdict; readonly result: 'untested' };
+/** A run with the id that names it in the verdicts: the info.id of its RunLog. */
+export type IdentifiedRun = { readonly id: string; readonly run: Run };
 
-/** Another score's verdict, decided by its Holm-adjusted p. */
-export type CorrectedVerdict =
-  | {
-      readonly verdict: TestedVerdict;
-      readonly holm: number;
-      readonly result: TestedVerdict['result'];
-    }
-  | { readonly verdict: UntestedVerdict; readonly result: 'untested' };
+export type Score = { readonly name: string; readonly higherIsBetter: boolean };
 
-export type ComparisonVerdicts = {
-  readonly primary: PrimaryVerdict;
-  readonly others: readonly CorrectedVerdict[];
+/** A tested verdict with the adjusted p of the family and the result it gives; verdict.p and verdict.result stay raw. */
+export type AdjustedVerdict<
+  R extends 'better' | 'worse' | 'inconclusive' =
+    'better' | 'worse' | 'inconclusive',
+> = {
+  readonly verdict: TestedVerdict;
+  readonly adjusted: number;
+  readonly result: R;
 };
 
-/** The verdicts of many scores on two runs: the primary alone, the others with Holm. */
-export class PairedVerdicts {
+/** A score that no resample gave a whole in both runs. */
+export type UntestedScore = {
+  readonly verdict: UntestedVerdict;
+  readonly result: 'untested';
+};
+
+export type SecondaryVerdict = AdjustedVerdict | UntestedScore;
+
+/** The primary score is better, so the change's secondary scores have weight. */
+export type OpenGate = {
+  readonly baseline: string;
+  readonly change: string;
+  /** The changes whose primary score is tested: the k of the family. */
+  readonly family: number;
+  readonly gate: 'open';
+  readonly primary: AdjustedVerdict<'better'>;
+  readonly secondaries: readonly SecondaryVerdict[];
+};
+
+/** The primary score is worse, inconclusive or untested, so no secondary score can pass. */
+export type ClosedGate = {
+  readonly baseline: string;
+  readonly change: string;
+  readonly family: number;
+  readonly gate: 'closed';
+  readonly primary: AdjustedVerdict<'worse' | 'inconclusive'> | UntestedScore;
+  readonly secondaries: readonly (
+    AdjustedVerdict<'inconclusive'> | UntestedScore
+  )[];
+};
+
+export type ChangeVerdicts = OpenGate | ClosedGate;
+
+/** k changes against one baseline, as one family in the graph of Bretz et al. (2009). */
+export class ManyToOneVerdicts {
   constructor(options: {
-    scores: readonly { name: string; higherIsBetter: boolean }[];
-    primary: string;
+    primary: Score;
+    secondaries: readonly Score[];
     bootstrap: PairedBootstrap;
   });
-  /** A primary score that is not one of the scores is a RangeError. */
-  verdicts(baseline: Run, change: Run): ComparisonVerdicts;
+  /** One entry for each change, in their order. Two runs with one id are a RangeError. */
+  verdicts(runs: {
+    baseline: IdentifiedRun;
+    changes: readonly [IdentifiedRun, ...IdentifiedRun[]];
+  }): readonly [ChangeVerdicts, ...ChangeVerdicts[]];
+}
+
+/** The verdict of second against first: the difference is second − first. */
+export type PairVerdict = {
+  readonly first: string;
+  readonly second: string;
+} & (AdjustedVerdict | UntestedScore);
+
+/** Every pair of the runs on one score, as one Holm family. */
+export class AllPairsVerdicts {
+  constructor(options: { score: Score; bootstrap: PairedBootstrap });
+  /** The pairs (i, j) with i < j in the order of the runs. Two runs with one id are a RangeError. */
+  verdicts(
+    runs: readonly [IdentifiedRun, IdentifiedRun, ...IdentifiedRun[]],
+  ): readonly PairVerdict[];
 }
 ```
 
@@ -612,7 +659,7 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `RangeError`          | `run.add` gets another weight for a test id that the run has.                                                                                                                                                                                                                                                                                                                                                          |
 | `RangeError`          | `paired.verdict` gets a test id that is in one run only, or a test whose weight differs between the two runs.                                                                                                                                                                                                                                                                                                          |
-| `RangeError`          | `pairedVerdicts.verdicts` runs with a primary score that is not one of the scores.                                                                                                                                                                                                                                                                                                                                     |
+| `RangeError`          | `verdicts` of `ManyToOneVerdicts` or `AllPairsVerdicts` gets two runs with one id; `new Verdicts(pair, { verdicts })` gets a pair whose ids are not the verdicts' ids; `new AllPairs(logs, { verdicts })` gets logs whose pairs are not the verdicts' pairs.                                                                                                                                                           |
 | `RangeError`          | A penalty of `Penalized` gives a factor outside [0, 1].                                                                                                                                                                                                                                                                                                                                                                |
 | `RangeError`          | `ShortfallPenalty` gets a target or a power that is not more than 0.                                                                                                                                                                                                                                                                                                                                                   |
 | `RangeError`          | `BinaryAverage` reads multilabel counts, a class set of more than two classes, or a positive label outside the class set.                                                                                                                                                                                                                                                                                              |
@@ -1280,6 +1327,7 @@ The package was built in two items: mutex #3888 (the core, `./promptfoo` and the
 **Recipes**
 
 - [Compare a change with a baseline run](docs/recipes/compare-a-change-with-a-baseline-run.md)
+- [Compare many changes with one baseline](docs/recipes/compare-many-changes-with-one-control.md)
 - [Score a whole promptfoo run in an afterAll hook](docs/recipes/score-a-whole-promptfoo-run-in-an-afterall-hook.md)
 - [Score a ranked list at a relevance level](docs/recipes/score-at-a-relevance-level.md)
 
@@ -1297,6 +1345,7 @@ The package was built in two items: mutex #3888 (the core, `./promptfoo` and the
 - [ADR 0010: a bootstrap resamples the tests of a run and recomputes the statistic of `Totals`](docs/adr/0010-a-bootstrap-resamples-the-tests-of-a-run-and-recomputes-the-statistic-of-totals.md)
 - [ADR 0011: a chart carries the table that a reader reads in its place](docs/adr/0011-a-chart-carries-the-table-that-a-reader-reads-in-its-place.md)
 - [ADR 0012: a sample is a core and the parts that its runner knows](docs/adr/0012-a-sample-is-a-core-and-the-parts-that-its-runner-knows.md)
+- [ADR 0013: many changes are compared with one baseline as one family, whose secondary scores wait for their primary](docs/adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md)
 
 **Decisions of `./ranking`**
 

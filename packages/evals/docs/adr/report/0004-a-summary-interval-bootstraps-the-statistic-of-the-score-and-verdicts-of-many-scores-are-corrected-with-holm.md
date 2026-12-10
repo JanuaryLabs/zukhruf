@@ -10,6 +10,8 @@ Status, 2026-11-28 (#6267, 75c239dc): a bootstrap resample whose statistic has n
 
 Status, 2026-12-08 (#7631): the core's `PairedVerdicts` computes the verdicts of point 3, and `Verdicts` renders them. `new PairedVerdicts({ scores, primary, bootstrap }).verdicts(baseline, change)` gives the primary score's verdict, decided by its own p, and the others' with their Holm-adjusted p, as `Verdicts` computed them before; `new Verdicts(pair, { verdicts })` reads each run's total and label from the pair. A host can compute the verdicts once, keep them and render them later.
 
+Status, 2026-12-10 (#7746): point 3 is superseded by [core ADR 0013](../0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md). `PairedVerdicts` is deleted. `ManyToOneVerdicts` compares one or more changes with one baseline as one family, in the graph of Bretz et al. (2009): each primary score starts with 0.05 / k, and a change's secondary scores are tested only when its primary score is better. With one change, the primary score is tested at 0.05 and the secondary scores with Holm at 0.05 behind that gate. `Verdicts` takes the verdicts of one change.
+
 ## Context
 
 A score of a run is a ratio of sums over its answers: `Totals`. For a score per item (offers' `values_recall` and `values_precision`), each expected value counts once, so a page with 65 offers weighs 65 times a page with one. For a score per row (`values_f1`), each answer counts once. `Bootstrap` resamples the value of each scorecard, the samples average, so its interval is the interval of a score per item only when each whole is 1 (#4234; found on ipay: 44/45 exact precision gave [12.3%, 21.1%]).

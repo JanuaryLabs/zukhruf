@@ -1,0 +1,101 @@
+# Incremental
+
+Stages that make files from files, run again only when what they used changed. The words are DVC's where DVC has one, and Gradle's or Bazel's where DVC has none. The words below have one meaning each in the documents of this package.
+
+## Language
+
+### The pipeline
+
+**Pipeline**:
+A checked list of stages under one root, with one lock. A `Pipeline` with a cycle, a name used twice or two writers of one path cannot exist: its constructor refuses the list. DVC uses the word for the stages of one `dvc.yaml`.
+_Avoid_: Workflow, DAG (the graph is a part of the pipeline), build
+
+**Stage**:
+One unit of work: a name, its inputs, its outputs, its definition, its code and the function that runs it. DVC's word. go-task, doit and Gradle say "task"; Make, MSBuild and Bazel say "target".
+_Avoid_: Task (a promise, a test of `node:test`, a job of a scheduler), target (a selected stage), step (a line of a plan), job
+
+**Input**:
+A file, a folder or a glob under the root that a stage reads. A folder holds every file under it. A glob with no match is a valid, empty input. Gradle and MSBuild say "inputs"; DVC says "deps"; go-task says "sources"; doit says "file_dep".
+_Avoid_: Dependency, dep (a stage depends on another stage through a file), source
+
+**Output**:
+A file or a folder under the root that a stage writes, and that exists after its run. Gradle and MSBuild say "outputs"; DVC says "outs"; go-task says "generates"; doit and Make say "targets". A stage that reads its own earlier outputs does not declare them as inputs: DVC calls such an output `persist`.
+_Avoid_: Artifact, product, target
+
+**Definition**:
+The JSON value of the settings that change a stage's result beyond its files, such as a model name or a depth. Its sha256 over canonical JSON is in the lock. DVC's `cmd` holds the same role.
+_Avoid_: Config, params (DVC's params file is a kind of input), options
+
+**Code identity**:
+What the code of a stage is: the content of each own module of the static import closure of its entry modules, the name and version of each package that the closure reaches and of each package under it in the installed tree, and the runtime. Gradle hashes the classpath of a task's actions; Nx and Turborepo hash files and lockfile entries.
+_Avoid_: Code hash, version, commit (an uncommitted edit does not change a commit)
+
+**Root**:
+The folder that every path of the pipeline is relative to.
+_Avoid_: Workspace, cwd
+
+### The record
+
+**Lock**:
+The JSON file that records, for each stage, what its last successful run used and made: the hash of its definition, its runtime, its modules, its packages, its inputs and its outputs. Its path is an input of the pipeline. The host commits it to git. DVC's `dvc.lock`; go-task keeps `.task/`, doit `.doit.db`.
+_Avoid_: Cache (it restores nothing), state, manifest, database
+
+**File lock**:
+The lock of `@zukhruf/fs` on `<lock>.lock`, which one run holds at a time. It is not the lock.
+_Avoid_: Mutex, lock (the record)
+
+**Fingerprint**:
+The sha256 of a file's content, of a definition's canonical JSON, or of a module. A package's fingerprint is its version.
+_Avoid_: Checksum, digest, hash (when the role is meant), mtime
+
+### The status
+
+**Up to date**:
+A stage whose lock entry matches what it uses now: the same definition, runtime, code identity, inputs and outputs. Gradle's and MSBuild's word.
+_Avoid_: Fresh, cached, clean, unchanged
+
+**Stale**:
+A stage that is not up to date. It has at least one reason. DVC says "changed"; Make says "out of date".
+_Avoid_: Dirty, invalid, changed, outdated
+
+**Reason**:
+One fact that makes a stage stale, such as an input that was modified or a package at another version. A stale stage reports every reason, as `dvc status` does.
+_Avoid_: Cause (the cause of an error), diff
+
+**Untracked code**:
+Code whose closure the package cannot know: an `import()` of an expression, an unresolved specifier, a URL that is not a file, a module that Node runs as CommonJS, a call that requires. A stage with untracked code is stale at every call. Gradle's `doNotTrackState`, wireit's "not fully tracked".
+_Avoid_: Dynamic code, unknown
+
+### Selection and running
+
+**Target**:
+A stage that a call names by its name. Make's and MSBuild's word for the thing to make.
+_Avoid_: Goal, entry
+
+**Selection**:
+The targets and the automatic stages upstream of them; with no targets, every automatic stage.
+_Avoid_: Filter, scope
+
+**Automatic stage**:
+A stage with the trigger `automatic`: it runs when it is stale and selected.
+_Avoid_: Normal stage, auto
+
+**Manual stage**:
+A stage with the trigger `manual`: it runs only as a target. When it is not a target, its outputs are read as they are, and its upstream is not selected through it. Bazel's `tags = ["manual"]` keeps a target out of wildcard builds; DVC's frozen stage has its outputs read as they are.
+_Avoid_: Frozen (DVC's frozen stage never runs, even as a target), paid stage, by-hand stage
+
+**Plan**:
+The steps of a selection in run order, each `skip`, `run` or `hold`, read from the lock and the files with nothing run and nothing written. `dvc status`, `make -n` and `task --dry` give the same.
+_Avoid_: Dry run (the call that gives a plan), schedule
+
+**Hold**:
+The step of a plan for a manual stage that is not a target: it is shown with its status, and it never runs.
+_Avoid_: Skip (a skipped stage is up to date), frozen
+
+**Run event**:
+One item of the stream that a run gives: `skip`, `start`, `done` or `cutoff`.
+_Avoid_: Log, message, progress line
+
+**Early cutoff**:
+An upstream stage ran and wrote the same bytes, so a stage downstream stays up to date and does not run. The term is from Mokhov, Mitchell and Peyton Jones, "Build Systems à la Carte" (2018). Bazel gets it from action keys made of input digests; Nx and Turborepo do not have it.
+_Avoid_: Short circuit, memo hit
