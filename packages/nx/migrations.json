@@ -41,7 +41,7 @@
       "implementation": "./dist/migrations/update-0-8-66/rename-eslint-react-config.js"
     },
     "move-peers-in-project-manifests": {
-      "version": "0.8.439",
+      "version": "0.8.441",
       "description": "A package that packageJsonUpdates moves in the root package.json moves in each project's package.json that declares it too, in the section that declares it, never down and never into a project that does not declare it, so the root and the apps install one copy, one React; each move is logged (#5296).",
       "implementation": "./dist/migrations/update-0-8-70/move-peers-in-project-manifests.js"
     },
@@ -249,8 +249,8 @@
         }
       }
     },
-    "0.8.436": {
-      "version": "0.8.436",
+    "0.8.441": {
+      "version": "0.8.441",
       "packages": {
         "@types/pg": {
           "version": "8.23.1",
