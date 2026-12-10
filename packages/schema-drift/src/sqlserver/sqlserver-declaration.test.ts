@@ -322,7 +322,7 @@ void test.each(
 );
 
 const UNREADABLE =
-  'A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE, TRIGGER or SCHEMA) and its name: ';
+  'A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE, TRIGGER, SCHEMA, FULLTEXT CATALOG or FULLTEXT INDEX) and its name: ';
 
 void test.each(
   [
@@ -2036,7 +2036,12 @@ async function sent(
   return queries();
 }
 
-test('drift sends two queries to a new database, check and drift one and apply four to a fitting one, for 2 declared tables as for 12', async () => {
+// apply sends five queries to a fitting database: the read before its
+// transaction, then the four of the transaction. Every declaration pays that
+// read, one round trip for each apply, also one that declares no full-text
+// statement: a release that removed its full-text index needs it to find the
+// leftover and drop it before the transaction (ADR 0019).
+test('drift sends two queries to a new database, check and drift one and apply five to a fitting one, for 2 declared tables as for 12', async () => {
   const counts = [];
 
   for (const [schema, count] of [
@@ -2057,8 +2062,8 @@ test('drift sends two queries to a new database, check and drift one and apply f
   }
 
   assert.deepEqual(counts, [
-    { fresh: 2, check: 1, drift: 1, apply: 4 },
-    { fresh: 2, check: 1, drift: 1, apply: 4 },
+    { fresh: 2, check: 1, drift: 1, apply: 5 },
+    { fresh: 2, check: 1, drift: 1, apply: 5 },
   ]);
 });
 
@@ -2156,4 +2161,313 @@ test('drift of a ledger that a version before the owner wrote lists no leftover'
     ),
     { drift: 'fits', objects: [], leftovers: [] },
   );
+});
+
+// SQL Server 2025 crashes at start about once in 41 starts when an arm64
+// engine emulates amd64 (#5469), so a test of a 2025 server runs only where
+// the engine runs amd64 natively, as on CI.
+const emulation = await SqlServer.emulation({ environment: process.env });
+
+const fullTextSearch = () =>
+  new SqlServer({
+    environment: process.env,
+    image: 'mcr.microsoft.com/mssql/server:2025-latest',
+    fullTextSearch: true,
+  }).database();
+
+const DOCS =
+  'CREATE TABLE app.docs (id int NOT NULL CONSTRAINT pk_docs PRIMARY KEY, body nvarchar(max) NOT NULL)';
+const CATALOG = 'CREATE FULLTEXT CATALOG docs_catalog';
+const FULL_TEXT_INDEX =
+  'CREATE FULLTEXT INDEX ON app.docs (body LANGUAGE 1033) KEY INDEX pk_docs ON docs_catalog WITH STOPLIST = SYSTEM, CHANGE_TRACKING AUTO';
+
+// The full-text index of each table, with its key index and its catalog.
+const FULL_TEXT_INDEXES = `SELECT s.name + N'.' + o.name AS [table], i.name AS key_index, c.name AS catalog, f.change_tracking_state_desc AS tracking
+FROM sys.fulltext_indexes AS f
+JOIN sys.objects AS o ON o.object_id = f.object_id
+JOIN sys.schemas AS s ON s.schema_id = o.schema_id
+JOIN sys.indexes AS i ON i.object_id = f.object_id AND i.index_id = f.unique_index_id
+JOIN sys.fulltext_catalogs AS c ON c.fulltext_catalog_id = f.fulltext_catalog_id
+ORDER BY 1`;
+
+test(
+  'on a server without Full-Text Search, apply rejects with the error of the database, 7609',
+  { skip: emulation },
+  async () => {
+    await using db = await new SqlServer({
+      environment: process.env,
+      image: 'mcr.microsoft.com/mssql/server:2025-latest',
+    }).database();
+    const pool = await db.pool();
+    const declaration = new SqlServerDeclaration(
+      ['CREATE SCHEMA app', DOCS, CATALOG, FULL_TEXT_INDEX],
+      { name: 'test' },
+    );
+
+    await assert.rejects(
+      declaration.apply(session(pool), { rows: 'replace' }),
+      { number: 7609 },
+    );
+  },
+);
+
+test(
+  'a full-text statement that fails leaves no lock of the package on the session',
+  { skip: emulation },
+  async () => {
+    await using db = await fullTextSearch();
+    const pool = await db.pool();
+    // A key index must be unique (error 7653).
+    const declaration = new SqlServerDeclaration(
+      [
+        'CREATE SCHEMA app',
+        DOCS,
+        'CREATE INDEX docs_by_id ON app.docs (id)',
+        CATALOG,
+        'CREATE FULLTEXT INDEX ON app.docs (body) KEY INDEX docs_by_id ON docs_catalog',
+      ],
+      { name: 'test' },
+    );
+
+    await assert.rejects(
+      declaration.apply(session(pool), { rows: 'replace' }),
+      { number: 7653 },
+    );
+    assert.deepEqual(
+      await rows(
+        pool,
+        "SELECT request_session_id FROM sys.dm_tran_locks WHERE resource_type = N'APPLICATION' AND resource_database_id = DB_ID()",
+      ),
+      [],
+    );
+  },
+);
+
+test(
+  'apply makes a declared full-text catalog and full-text index with their ledger rows, and check then passes',
+  { skip: emulation },
+  async () => {
+    await using db = await fullTextSearch();
+    const pool = await db.pool();
+    const declaration = new SqlServerDeclaration(
+      ['CREATE SCHEMA app', DOCS, CATALOG, FULL_TEXT_INDEX],
+      { name: 'test' },
+    );
+
+    const before = await declaration.drift(session(pool));
+    await declaration.apply(session(pool), { rows: 'replace' });
+
+    assert.deepEqual(before, {
+      drift: 'missing',
+      objects: [
+        { name: 'app', kind: 'schema', drift: 'missing' },
+        { name: 'app.docs', kind: 'table', drift: 'missing' },
+        { name: 'docs_catalog', kind: 'fulltext catalog', drift: 'missing' },
+        { name: 'app.docs', kind: 'fulltext index', drift: 'missing' },
+      ],
+      leftovers: [],
+    });
+    await declaration.check(session(pool));
+    assert.deepEqual(await rows(pool, FULL_TEXT_INDEXES), [
+      {
+        table: 'app.docs',
+        key_index: 'pk_docs',
+        catalog: 'docs_catalog',
+        tracking: 'AUTO',
+      },
+    ]);
+    assert.deepEqual(
+      await rows(
+        pool,
+        "SELECT kind, name, owner FROM dbo.zukhruf_schema_drift WHERE kind LIKE N'fulltext %' ORDER BY kind",
+      ),
+      [
+        { kind: 'fulltext catalog', name: 'docs_catalog', owner: 'test' },
+        { kind: 'fulltext index', name: 'app.docs', owner: 'test' },
+      ],
+    );
+  },
+);
+
+void test.each(
+  [
+    {
+      change: 'a person drops the full-text index by hand',
+      by: 'DROP FULLTEXT INDEX ON app.docs',
+      declared: FULL_TEXT_INDEX,
+      drift: 'missing',
+    },
+    {
+      change: 'the statement of the full-text index changes',
+      by: 'SELECT 1',
+      declared: FULL_TEXT_INDEX.replace(
+        'CHANGE_TRACKING AUTO',
+        'CHANGE_TRACKING MANUAL',
+      ),
+      drift: 'stale',
+    },
+  ] as const,
+  ({ change, by, declared, drift }) =>
+    test(
+      `drift reports the full-text index ${drift} when ${change}`,
+      { skip: emulation },
+      async () => {
+        await using db = await fullTextSearch();
+        const pool = await db.pool();
+        await new SqlServerDeclaration(
+          ['CREATE SCHEMA app', DOCS, CATALOG, FULL_TEXT_INDEX],
+          { name: 'test' },
+        ).apply(session(pool), { rows: 'replace' });
+        await rows(pool, by);
+
+        const report = await new SqlServerDeclaration(
+          ['CREATE SCHEMA app', DOCS, CATALOG, declared],
+          { name: 'test' },
+        ).drift(session(pool));
+
+        assert.deepEqual(report, {
+          drift: 'stale',
+          objects: [{ name: 'app.docs', kind: 'fulltext index', drift }],
+          leftovers: [],
+        });
+      },
+    ),
+);
+
+void test.each(
+  [
+    {
+      change: 'the full-text index and its key index',
+      tracking: 'MANUAL',
+    },
+    { change: 'only its key index', tracking: 'AUTO' },
+  ] as const,
+  ({ change, tracking }) =>
+    test(
+      `apply replaces a stale key index of a full-text index, which cannot drop while the full-text index uses it, when ${change} change, and the declaration fits`,
+      { skip: emulation },
+      async () => {
+        await using db = await fullTextSearch();
+        const pool = await db.pool();
+        const fullTextIndex = (changeTracking: string) =>
+          `CREATE FULLTEXT INDEX ON app.docs (body) KEY INDEX docs_key ON docs_catalog WITH CHANGE_TRACKING ${changeTracking}`;
+        await new SqlServerDeclaration(
+          [
+            'CREATE SCHEMA app',
+            DOCS,
+            'CREATE UNIQUE INDEX docs_key ON app.docs (id)',
+            CATALOG,
+            fullTextIndex('AUTO'),
+          ],
+          { name: 'test' },
+        ).apply(session(pool), { rows: 'keep' });
+        const declaration = new SqlServerDeclaration(
+          [
+            'CREATE SCHEMA app',
+            DOCS,
+            'CREATE UNIQUE INDEX docs_key ON app.docs (id) WITH (FILLFACTOR = 90)',
+            CATALOG,
+            fullTextIndex(tracking),
+          ],
+          { name: 'test' },
+        );
+
+        await declaration.apply(session(pool), { rows: 'keep' });
+
+        await declaration.check(session(pool));
+        assert.deepEqual(await rows(pool, FULL_TEXT_INDEXES), [
+          {
+            table: 'app.docs',
+            key_index: 'docs_key',
+            catalog: 'docs_catalog',
+            tracking,
+          },
+        ]);
+      },
+    ),
+);
+
+void test.each(['keep', 'replace'] as const, (rowsOption) =>
+  test(
+    `a table that apply with rows ${rowsOption} makes again gets its full-text index back, and the declaration fits`,
+    { skip: emulation },
+    async () => {
+      await using db = await fullTextSearch();
+      const pool = await db.pool();
+      await new SqlServerDeclaration(
+        ['CREATE SCHEMA app', DOCS, CATALOG, FULL_TEXT_INDEX],
+        { name: 'test' },
+      ).apply(session(pool), { rows: rowsOption });
+      await rows(pool, "INSERT INTO app.docs (id, body) VALUES (1, N'one')");
+      const declaration = new SqlServerDeclaration(
+        [
+          'CREATE SCHEMA app',
+          'CREATE TABLE app.docs (id int NOT NULL CONSTRAINT pk_docs PRIMARY KEY, body nvarchar(max) NOT NULL, title nvarchar(100) NULL)',
+          CATALOG,
+          FULL_TEXT_INDEX,
+        ],
+        { name: 'test' },
+      );
+
+      await declaration.apply(session(pool), { rows: rowsOption });
+
+      await declaration.check(session(pool));
+      assert.deepEqual(await rows(pool, FULL_TEXT_INDEXES), [
+        {
+          table: 'app.docs',
+          key_index: 'pk_docs',
+          catalog: 'docs_catalog',
+          tracking: 'AUTO',
+        },
+      ]);
+      assert.deepEqual(
+        await rows(pool, 'SELECT id FROM app.docs'),
+        rowsOption === 'keep' ? [{ id: 1 }] : [],
+      );
+    },
+  ),
+);
+
+test(
+  'apply drops the full-text index and the catalog that the declaration no longer names, with their ledger rows',
+  { skip: emulation },
+  async () => {
+    await using db = await fullTextSearch();
+    const pool = await db.pool();
+    await new SqlServerDeclaration(
+      ['CREATE SCHEMA app', DOCS, CATALOG, FULL_TEXT_INDEX],
+      { name: 'test' },
+    ).apply(session(pool), { rows: 'keep' });
+    const declaration = new SqlServerDeclaration(['CREATE SCHEMA app', DOCS], {
+      name: 'test',
+    });
+    const before = await declaration.drift(session(pool));
+
+    await declaration.apply(session(pool), { rows: 'keep' });
+
+    assert.deepEqual(before.leftovers, [
+      { name: 'docs_catalog', kind: 'fulltext catalog' },
+      { name: 'app.docs', kind: 'fulltext index' },
+    ]);
+    assert.deepEqual(await declaration.drift(session(pool)), {
+      drift: 'fits',
+      objects: [],
+      leftovers: [],
+    });
+    assert.deepEqual(
+      await rows(
+        pool,
+        "SELECT (SELECT COUNT(*) FROM sys.fulltext_indexes) AS indexes, (SELECT COUNT(*) FROM sys.fulltext_catalogs) AS catalogs, (SELECT COUNT(*) FROM dbo.zukhruf_schema_drift WHERE kind LIKE N'fulltext %') AS ledger",
+      ),
+      [{ indexes: 0, catalogs: 0, ledger: 0 }],
+    );
+  },
+);
+
+test('the constructor refuses a full-text catalog with a schema in its name, which SQL Server refuses too', () => {
+  const statement = 'CREATE FULLTEXT CATALOG app.docs_catalog';
+
+  assert.throws(() => new SqlServerDeclaration([statement], { name: 'test' }), {
+    message: `A full-text catalog has no schema in its name: ${statement}`,
+  });
 });

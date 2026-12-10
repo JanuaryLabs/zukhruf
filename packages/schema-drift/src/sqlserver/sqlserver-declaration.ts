@@ -12,6 +12,8 @@ import { SchemaDriftError } from '../schema-drift-error.ts';
 import {
   type CatalogName,
   type DeclaredStatement,
+  type FullTextStatement,
+  type TransactionalStatement,
   declared,
 } from './sqlserver-statement.ts';
 
@@ -49,6 +51,8 @@ const TYPES: Readonly<Record<DeclaredStatement['kind'], string>> = {
   trigger: ' TR TA ',
   index: '',
   schema: '',
+  'fulltext catalog': '',
+  'fulltext index': '',
 };
 
 // The DML trigger of the catalog that a row of d declares: its name in its
@@ -60,6 +64,8 @@ const TRIGGER = `SELECT 1 FROM sys.triggers AS t JOIN sys.objects AS o ON o.obje
 const PRESENT = `CASE
   WHEN d.kind = N'schema' THEN CASE WHEN EXISTS (SELECT 1 FROM sys.schemas AS s WHERE s.name = d.name) THEN 1 ELSE 0 END
   WHEN d.kind = N'trigger' THEN CASE WHEN EXISTS (${TRIGGER}) THEN 1 ELSE 0 END
+  WHEN d.kind = N'fulltext catalog' THEN CASE WHEN EXISTS (SELECT 1 FROM sys.fulltext_catalogs AS c WHERE c.name = d.name) THEN 1 ELSE 0 END
+  WHEN d.kind = N'fulltext index' THEN CASE WHEN EXISTS (SELECT 1 FROM sys.fulltext_indexes AS f WHERE f.object_id = OBJECT_ID(QUOTENAME(d.[schema]) + N'.' + QUOTENAME(d.name), N'U')) THEN 1 ELSE 0 END
   WHEN d.kind = N'index' THEN CASE WHEN EXISTS (SELECT 1 FROM sys.indexes AS i JOIN sys.objects AS o ON o.object_id = i.object_id JOIN sys.schemas AS s ON s.schema_id = o.schema_id WHERE s.name = d.[schema] AND o.name = d.[table] AND i.name = d.name) THEN 1 ELSE 0 END
   ELSE CASE WHEN EXISTS (SELECT 1 FROM sys.objects AS o JOIN sys.schemas AS s ON s.schema_id = o.schema_id WHERE s.name = d.[schema] AND o.name = d.name AND CHARINDEX(N' ' + RTRIM(o.type) + N' ', d.types) > 0) THEN 1 ELSE 0 END
 END`;
@@ -72,6 +78,80 @@ const DISABLED = `CASE WHEN d.kind = N'trigger' AND EXISTS (${TRIGGER} AND t.is_
 const LOCK = `DECLARE @locked int;
 EXEC @locked = sys.sp_getapplock @Resource = N'@zukhruf/schema-drift', @LockMode = 'Exclusive', @LockOwner = 'Transaction';
 IF @locked < 0 THROW 51000, N'apply could not take the lock of @zukhruf/schema-drift.', 1;`;
+
+// One statement of full-text DDL under the lock of the package, which the
+// session owns: the DDL cannot run in a user transaction (error 574). The
+// statement releases the lock itself, also when the work fails, so a pooled
+// session that the host's driver does not reset keeps no lock (ADR 0019).
+function underSessionLock(work: string): string {
+  const release = `EXEC sys.sp_releaseapplock @Resource = N'@zukhruf/schema-drift', @LockOwner = 'Session';`;
+  return `DECLARE @locked int;
+EXEC @locked = sys.sp_getapplock @Resource = N'@zukhruf/schema-drift', @LockMode = 'Exclusive', @LockOwner = 'Session';
+IF @locked < 0 THROW 51000, N'apply could not take the lock of @zukhruf/schema-drift.', 1;
+BEGIN TRY
+${work}
+${release}
+END TRY
+BEGIN CATCH
+${release}
+THROW;
+END CATCH`;
+}
+
+// The ledger rows of the objects that apply made: their checksum and their
+// owner, whether a row was there or not.
+function ledgerMerge(
+  ledger: string,
+  owner: string,
+  written: readonly DeclaredStatement[],
+): { readonly sql: string; readonly parameters: Record<string, unknown> } {
+  return {
+    sql: `MERGE ${ledger} WITH (HOLDLOCK) AS l
+USING (VALUES ${written.map((_, index) => `(@n${index}, @k${index}, @c${index})`).join(', ')}) AS d (name, kind, checksum)
+ON l.kind = d.kind AND l.name = d.name
+WHEN MATCHED THEN UPDATE SET checksum = d.checksum, applied_at = SYSUTCDATETIME(), owner = @owner
+WHEN NOT MATCHED THEN INSERT (name, kind, checksum, owner) VALUES (d.name, d.kind, d.checksum, @owner);`,
+    parameters: {
+      owner,
+      ...Object.fromEntries(
+        written.flatMap(({ qualified, kind, checksum }, index) => [
+          [`n${index}`, qualified],
+          [`k${index}`, kind],
+          [`c${index}`, checksum],
+        ]),
+      ),
+    },
+  };
+}
+
+function inTransaction(
+  statement: DeclaredStatement,
+): statement is TransactionalStatement {
+  return (
+    statement.kind !== 'fulltext catalog' && statement.kind !== 'fulltext index'
+  );
+}
+
+// The schema, the name and the table that PRESENT reads from a row of d.
+function catalogColumns(
+  statement: DeclaredStatement,
+): readonly [schema: string, name: string, table: string] {
+  switch (statement.kind) {
+    case 'fulltext catalog':
+      return ['', statement.name, ''];
+    case 'fulltext index':
+      return [statement.table.schema, statement.table.name, ''];
+    case 'index':
+    case 'trigger':
+      return [
+        statement.object.schema,
+        statement.object.name,
+        statement.table.name,
+      ];
+    default:
+      return [statement.object.schema, statement.object.name, ''];
+  }
+}
 
 // A ledger row that the declaration owns and no longer names, with the
 // names of its object as the catalog has them, or null when the catalog does
@@ -94,7 +174,8 @@ const LEDGER_TYPES = `CASE l.kind ${Object.entries(TYPES)
 const NAMED = `SELECT 1 FROM OPENJSON(@named) WITH (kind nvarchar(20) '$[0]', name nvarchar(400) '$[1]') AS d WHERE d.kind = l.kind AND d.name = l.name`;
 
 // One batch for the ledger rows of the declaration (@owner): it deletes the
-// rows that the declaration owns and does not name, and gives each with its
+// rows that the declaration owns and does not name, but for the full-text
+// rows, which apply removes outside its transaction, and gives each with its
 // object in the catalog; and it claims the rows of its objects that an older
 // version wrote, with no owner, though nothing drifted.
 // The object in the catalog of the ledger row l: its schema, its name and,
@@ -107,12 +188,20 @@ const CATALOG_OBJECT = `SELECT TOP (1) c.[schema], c.object, c.[table] FROM (
   SELECT s.name, i.name, o.name
   FROM sys.indexes AS i JOIN sys.objects AS o ON o.object_id = i.object_id JOIN sys.schemas AS s ON s.schema_id = o.schema_id
   WHERE l.kind = N'index' AND s.name + N'.' + o.name + N'.' + i.name = l.name
+  UNION ALL
+  SELECT CAST(NULL AS sysname), c.name, CAST(NULL AS sysname)
+  FROM sys.fulltext_catalogs AS c
+  WHERE l.kind = N'fulltext catalog' AND c.name = l.name
+  UNION ALL
+  SELECT s.name, o.name, o.name
+  FROM sys.fulltext_indexes AS f JOIN sys.objects AS o ON o.object_id = f.object_id JOIN sys.schemas AS s ON s.schema_id = o.schema_id
+  WHERE l.kind = N'fulltext index' AND s.name + N'.' + o.name = l.name
 ) AS c`;
 
 const REMOVED = (
   ledger: string,
 ) => `DECLARE @deleted TABLE (kind nvarchar(20) NOT NULL, name nvarchar(400) NOT NULL);
-DELETE l OUTPUT deleted.kind, deleted.name INTO @deleted FROM ${ledger} AS l WHERE l.owner = @owner AND NOT EXISTS (${NAMED});
+DELETE l OUTPUT deleted.kind, deleted.name INTO @deleted FROM ${ledger} AS l WHERE l.owner = @owner AND l.kind NOT IN (N'fulltext catalog', N'fulltext index') AND NOT EXISTS (${NAMED});
 UPDATE l SET owner = @owner FROM ${ledger} AS l WHERE l.owner IS NULL AND EXISTS (${NAMED});
 SELECT l.kind, l.name, x.[schema], x.object, x.[table]
 FROM @deleted AS l
@@ -212,19 +301,7 @@ export class SqlServerDeclaration {
     session: Pick<SqlServerSession, 'query'>,
     options: SignalOption = {},
   ): Promise<DriftReport> {
-    let rows: readonly Record<string, unknown>[];
-    try {
-      rows = await this.#read(session, 'owner', options, true);
-    } catch (error) {
-      // A ledger that a version before the owner wrote has no owner column
-      // (207), so it shows no leftover; a database with no ledger (208) has
-      // none either.
-      if (hasNumber(error, 207))
-        rows = await this.#read(session, 'checksum', options);
-      else if (invalidObjectName(error))
-        rows = await this.#read(session, 'none', options);
-      else throw error;
-    }
+    const rows = await this.#readAll(session, options);
     return this.#report(
       this.#drifts(rows.filter(({ position }) => position !== null)),
       leftoversOf(rows),
@@ -253,6 +330,9 @@ export class SqlServerDeclaration {
     // The transaction of the session takes no signal: an aborted signal
     // stops apply before it begins one.
     options.signal?.throwIfAborted();
+    // Full-text DDL cannot run inside a user transaction (error 574), so it
+    // runs before the transaction and after it (ADR 0019).
+    await this.#dropFullText(session, queryOptions);
     await session.transaction(async (transaction) => {
       // The lock's batch asks the catalog whether the ledger exists, and
       // whether it has the owner of each row, where drift tries the ledger
@@ -279,26 +359,19 @@ SELECT CASE WHEN OBJECT_ID(@ledger, N'U') IS NULL THEN 0 ELSE 1 END AS ledger, C
         ledger ? 'owner' : 'none',
         queryOptions,
       );
-      refuseOthers(
-        this.#name,
-        read.flatMap((row) => {
-          const statement = this.#statements[Number(row.position)];
-          return statement === undefined
-            ? []
-            : [
-                {
-                  qualified: statement.qualified,
-                  kind: statement.kind,
-                  owner: row.owner,
-                },
-              ];
-        }),
+      this.#refuseOthers(read);
+      const drifts = this.#drifts(read);
+      const transactional = this.#statements.filter(inTransaction);
+      const work = new Map(
+        [...drifts].filter(
+          (entry): entry is [TransactionalStatement, ObjectDrift] =>
+            inTransaction(entry[0]),
+        ),
       );
-      const drifts = new Map(this.#drifts(read));
       const application = new Application(
         transaction,
-        this.#statements,
-        drifts,
+        transactional,
+        work,
         rows,
         queryOptions,
       );
@@ -338,32 +411,20 @@ SELECT CASE WHEN OBJECT_ID(@ledger, N'U') IS NULL THEN 0 ELSE 1 END AS ledger, C
           `DELETE l FROM ${this.#ledger} AS l WHERE l.owner IS NULL AND EXISTS (SELECT 1 FROM OPENJSON(@dropped) WITH (kind nvarchar(20) '$[0]', name nvarchar(400) '$[1]') AS d WHERE d.kind = l.kind AND d.name = l.name)`,
           { dropped: JSON.stringify(undeclared) },
         );
-      if (drifts.size > 0) {
-        const made = await application.run();
-        if (!ledger)
-          await application.query(
-            `CREATE TABLE ${this.#ledger} (name nvarchar(400) NOT NULL, kind nvarchar(20) NOT NULL, checksum char(64) NOT NULL, applied_at datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), owner nvarchar(400) NULL, PRIMARY KEY (kind, name))`,
-          );
-        const written = this.#statements.filter((statement) =>
-          made.has(statement),
-        );
+      const made =
+        work.size > 0
+          ? await application.run()
+          : new Set<TransactionalStatement>();
+      // The full-text step after the transaction writes its rows into the
+      // ledger that the transaction makes.
+      if (!ledger && drifts.size > 0)
         await application.query(
-          `MERGE ${this.#ledger} WITH (HOLDLOCK) AS l
-USING (VALUES ${written.map((_, index) => `(@n${index}, @k${index}, @c${index})`).join(', ')}) AS d (name, kind, checksum)
-ON l.kind = d.kind AND l.name = d.name
-WHEN MATCHED THEN UPDATE SET checksum = d.checksum, applied_at = SYSUTCDATETIME(), owner = @owner
-WHEN NOT MATCHED THEN INSERT (name, kind, checksum, owner) VALUES (d.name, d.kind, d.checksum, @owner);`,
-          {
-            owner: this.#name,
-            ...Object.fromEntries(
-              written.flatMap(({ qualified, kind, checksum }, index) => [
-                [`n${index}`, qualified],
-                [`k${index}`, kind],
-                [`c${index}`, checksum],
-              ]),
-            ),
-          },
+          `CREATE TABLE ${this.#ledger} (name nvarchar(400) NOT NULL, kind nvarchar(20) NOT NULL, checksum char(64) NOT NULL, applied_at datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), owner nvarchar(400) NULL, PRIMARY KEY (kind, name))`,
         );
+      const written = transactional.filter((statement) => made.has(statement));
+      if (written.length > 0) {
+        const merge = ledgerMerge(this.#ledger, this.#name, written);
+        await application.query(merge.sql, merge.parameters);
       }
       await application.removeLate();
       // A view that is not schema-bound and read a dropped object is
@@ -371,6 +432,166 @@ WHEN NOT MATCHED THEN INSERT (name, kind, checksum, owner) VALUES (d.name, d.kin
       // dropped object fails with the error of the database.
       await application.refresh();
     });
+    await this.#makeFullText(session, queryOptions);
+  }
+
+  // Before the transaction: drops each full-text index that the name owns
+  // and the declaration no longer names, each declared one that is stale or
+  // whose catalog or key index is stale, and then each catalog that the name
+  // owns and no longer names. A key index cannot drop while a full-text index
+  // uses it (error 7613), nor a catalog while an index is in it (7668).
+  async #dropFullText(
+    session: SqlServerSession,
+    options: SignalOption,
+  ): Promise<void> {
+    const rows = await this.#readAll(session, options);
+    this.#refuseOthers(rows);
+    const drifts = this.#drifts(rows);
+    const stale = (statement: DeclaredStatement | undefined) =>
+      statement !== undefined && drifts.get(statement) === 'stale';
+    for (const statement of this.#statements) {
+      if (statement.kind !== 'fulltext index') continue;
+      const drift = drifts.get(statement);
+      if (drift === 'missing') continue;
+      if (
+        drift === 'stale' ||
+        stale(
+          this.#statements.find(
+            (catalog) =>
+              catalog.kind === 'fulltext catalog' &&
+              catalog.name === statement.catalog,
+          ),
+        ) ||
+        stale(
+          this.#statements.find(
+            (index) =>
+              index.kind === 'index' &&
+              sameName(index.table, statement.table) &&
+              index.object.name === statement.keyIndex,
+          ),
+        )
+      )
+        await session.query(
+          underSessionLock(
+            `IF EXISTS (SELECT 1 FROM sys.fulltext_indexes WHERE object_id = OBJECT_ID(@table, N'U')) EXEC sys.sp_executesql @drop;`,
+          ),
+          {
+            table: qualify(statement.table),
+            drop: `DROP FULLTEXT INDEX ON ${qualify(statement.table)}`,
+          },
+          options,
+        );
+    }
+    const leftovers = leftoversOf(rows);
+    for (const kind of ['fulltext index', 'fulltext catalog'] as const)
+      for (const leftover of leftovers.filter((row) => row.kind === kind))
+        await session.query(
+          underSessionLock(
+            `DECLARE @drop nvarchar(max) = ${
+              kind === 'fulltext index'
+                ? `(SELECT TOP (1) N'DROP FULLTEXT INDEX ON ' + QUOTENAME(s.name) + N'.' + QUOTENAME(o.name) FROM sys.fulltext_indexes AS f JOIN sys.objects AS o ON o.object_id = f.object_id JOIN sys.schemas AS s ON s.schema_id = o.schema_id WHERE s.name + N'.' + o.name = @name)`
+                : `(SELECT N'DROP FULLTEXT CATALOG ' + QUOTENAME(c.name) FROM sys.fulltext_catalogs AS c WHERE c.name = @name)`
+            };
+IF @drop IS NOT NULL EXEC sys.sp_executesql @drop;
+DELETE FROM ${this.#ledger} WHERE kind = @kind AND name = @name AND owner = @owner;`,
+          ),
+          { name: leftover.name, kind, owner: this.#name },
+          options,
+        );
+  }
+
+  // After the transaction: makes each missing or stale catalog, then each
+  // missing or stale full-text index, with its ledger row. A table that the
+  // transaction replaced or rebuilt lost its full-text index, so the step
+  // reads the catalog again after the commit. Inside the lock, it makes an
+  // object only when it still does not fit, as apply reads the ledger again
+  // inside its transaction (ADR 0014).
+  async #makeFullText(
+    session: SqlServerSession,
+    options: SignalOption,
+  ): Promise<void> {
+    const fullText = this.#statements.filter(
+      (statement): statement is FullTextStatement => !inTransaction(statement),
+    );
+    if (fullText.length === 0) return;
+    const drifts = this.#drifts(await this.#readAll(session, options));
+    const ordered = [
+      ...fullText.filter(({ kind }) => kind === 'fulltext catalog'),
+      ...fullText.filter(({ kind }) => kind === 'fulltext index'),
+    ];
+    for (const statement of ordered) {
+      if (!drifts.has(statement)) continue;
+      const [present, drop] =
+        statement.kind === 'fulltext catalog'
+          ? [
+              'EXISTS (SELECT 1 FROM sys.fulltext_catalogs WHERE name = @object)',
+              `DROP FULLTEXT CATALOG ${quote(statement.name)}`,
+            ]
+          : [
+              `EXISTS (SELECT 1 FROM sys.fulltext_indexes WHERE object_id = OBJECT_ID(@object, N'U'))`,
+              `DROP FULLTEXT INDEX ON ${qualify(statement.table)}`,
+            ];
+      const merge = ledgerMerge(this.#ledger, this.#name, [statement]);
+      await session.query(
+        underSessionLock(
+          `IF NOT (${present}) OR NOT EXISTS (SELECT 1 FROM ${this.#ledger} WHERE kind = @k0 AND name = @n0 AND checksum = @c0)
+BEGIN
+  IF ${present} EXEC sys.sp_executesql @drop;
+  EXEC sys.sp_executesql @statement;
+  ${merge.sql}
+END`,
+        ),
+        {
+          ...merge.parameters,
+          object:
+            statement.kind === 'fulltext catalog'
+              ? statement.name
+              : qualify(statement.table),
+          drop,
+          statement: statement.statement,
+        },
+        options,
+      );
+    }
+  }
+
+  // The declared objects, whether the catalog lists each one, the checksum
+  // and the owner of its ledger row, and the leftovers, in one query.
+  async #readAll(
+    session: Pick<SqlServerSession, 'query'>,
+    options: SignalOption,
+  ): Promise<readonly Record<string, unknown>[]> {
+    try {
+      return await this.#read(session, 'owner', options, true);
+    } catch (error) {
+      // A ledger that a version before the owner wrote has no owner column
+      // (207), so it shows no leftover; a database with no ledger (208) has
+      // none either.
+      if (hasNumber(error, 207))
+        return this.#read(session, 'checksum', options);
+      if (invalidObjectName(error)) return this.#read(session, 'none', options);
+      throw error;
+    }
+  }
+
+  // apply refuses, before any change, a declared object that another name
+  // owns.
+  #refuseOthers(rows: readonly Record<string, unknown>[]): void {
+    refuseOthers(
+      this.#name,
+      rows.flatMap((row) => {
+        const statement = this.#statements[Number(row.position)];
+        return statement === undefined
+          ? []
+          : [
+              {
+                qualified: statement.qualified,
+                kind: statement.kind,
+                owner: row.owner,
+              },
+            ];
+      }),
+    );
   }
 
   // One query: the declared objects, whether the catalog lists each one, and
@@ -387,20 +608,18 @@ WHEN NOT MATCHED THEN INSERT (name, kind, checksum, owner) VALUES (d.name, d.kin
         `(@i${index}, @k${index}, @s${index}, @n${index}, @t${index}, @q${index}, @y${index})`,
     );
     const parameters = Object.fromEntries(
-      this.#statements.flatMap((statement, index) => [
-        [`i${index}`, index],
-        [`k${index}`, statement.kind],
-        [`s${index}`, statement.object.schema],
-        [`n${index}`, statement.object.name],
-        [
-          `t${index}`,
-          statement.kind === 'index' || statement.kind === 'trigger'
-            ? statement.table.name
-            : '',
-        ],
-        [`q${index}`, statement.qualified],
-        [`y${index}`, TYPES[statement.kind]],
-      ]),
+      this.#statements.flatMap((statement, index) => {
+        const [schema, name, table] = catalogColumns(statement);
+        return [
+          [`i${index}`, index],
+          [`k${index}`, statement.kind],
+          [`s${index}`, schema],
+          [`n${index}`, name],
+          [`t${index}`, table],
+          [`q${index}`, statement.qualified],
+          [`y${index}`, TYPES[statement.kind]],
+        ];
+      }),
     );
     const columns =
       '(position, kind, [schema], name, [table], qualified, types)';
@@ -516,18 +735,18 @@ type Capture = {
 // an error rolls the whole transaction back.
 class Application {
   readonly #session: SqlServerSession;
-  readonly #statements: readonly DeclaredStatement[];
-  readonly #drifts: Map<DeclaredStatement, ObjectDrift>;
+  readonly #statements: readonly TransactionalStatement[];
+  readonly #drifts: Map<TransactionalStatement, ObjectDrift>;
   readonly #rows: Rows;
   readonly #queryOptions: SignalOption;
-  readonly #made = new Set<DeclaredStatement>();
+  readonly #made = new Set<TransactionalStatement>();
   // The views that are not schema-bound and read an object that remove
   // dropped: refresh runs sp_refreshview on each.
   readonly #stale: View[] = [];
   // The declared triggers that apply dropped with their table or their view.
   // The run loop makes each at its own place, after the old table of a
   // rebuild, which holds the trigger's name in the schema, is gone (#7060).
-  readonly #pending = new Set<DeclaredStatement>();
+  readonly #pending = new Set<TransactionalStatement>();
   readonly #temporary = randomBytes(6).toHex();
   #renamed = 0;
   // The removed tables, and the routines and sequences that go after them,
@@ -541,8 +760,8 @@ class Application {
 
   constructor(
     session: SqlServerSession,
-    statements: readonly DeclaredStatement[],
-    drifts: Map<DeclaredStatement, ObjectDrift>,
+    statements: readonly TransactionalStatement[],
+    drifts: Map<TransactionalStatement, ObjectDrift>,
     rows: Rows,
     queryOptions: SignalOption,
   ) {
@@ -553,7 +772,7 @@ class Application {
     this.#queryOptions = queryOptions;
   }
 
-  async run(): Promise<ReadonlySet<DeclaredStatement>> {
+  async run(): Promise<ReadonlySet<TransactionalStatement>> {
     for (const statement of this.#statements) {
       if (this.#pending.has(statement)) {
         await this.#make(statement);
@@ -784,7 +1003,7 @@ WHERE EXISTS (SELECT 1 FROM sys.sql_expression_dependencies AS d WHERE d.referen
     );
   }
 
-  async #replace(statement: DeclaredStatement): Promise<void> {
+  async #replace(statement: TransactionalStatement): Promise<void> {
     const name = qualify(statement.object);
     switch (statement.kind) {
       case 'table':
@@ -823,7 +1042,9 @@ WHERE EXISTS (SELECT 1 FROM sys.sql_expression_dependencies AS d WHERE d.referen
 
   // The stale table, and each declared table that refers to one of them, so
   // no kept row refers to a row that is gone (rows: 'replace').
-  async #referring(table: DeclaredStatement): Promise<DeclaredStatement[]> {
+  async #referring(
+    table: TransactionalStatement,
+  ): Promise<TransactionalStatement[]> {
     const group = [table];
     for (let index = 0; index < group.length; index += 1) {
       const referred = group[index];
@@ -853,7 +1074,7 @@ WHERE k.referenced_object_id = OBJECT_ID(@table) AND k.parent_object_id <> k.ref
 
   // Replaces (rows: 'replace') or rebuilds (rows: 'keep') each table of the
   // group, and makes again what depends on them (ADR 0012).
-  async #tables(group: readonly DeclaredStatement[]): Promise<void> {
+  async #tables(group: readonly TransactionalStatement[]): Promise<void> {
     const captures: Capture[] = [];
     for (const table of group) captures.push(await this.#capture(table.object));
     const views = merged(captures.flatMap(({ views }) => views));
@@ -871,7 +1092,7 @@ WHERE k.referenced_object_id = OBJECT_ID(@table) AND k.parent_object_id <> k.ref
       await this.query(
         `ALTER TABLE ${qualify(table)} DROP CONSTRAINT ${quote(name)}`,
       );
-    const kept = new Map<DeclaredStatement, CatalogName>();
+    const kept = new Map<TransactionalStatement, CatalogName>();
     if (this.#rows === 'keep')
       for (const [index, table] of group.entries()) {
         const capture = captures[index];
@@ -950,7 +1171,7 @@ ORDER BY n.column_id`,
   // A stale view is dropped with the schema-bound views that read it, made
   // from its statement, and the views that read it are made again or
   // refreshed.
-  async #view(view: DeclaredStatement): Promise<void> {
+  async #view(view: TransactionalStatement): Promise<void> {
     const views = await this.#dependents(view.object);
     await this.#dropBound(views);
     await this.query(`DROP VIEW ${qualify(view.object)}`);
@@ -962,7 +1183,7 @@ ORDER BY n.column_id`,
   // A stale function is dropped after the schema-bound views that call it,
   // made from its statement, and the views that call it are made again or
   // refreshed (ADR 0018).
-  async #function(routine: DeclaredStatement): Promise<void> {
+  async #function(routine: TransactionalStatement): Promise<void> {
     const views = await this.#dependents(routine.object);
     await this.#dropBound(views);
     this.#dropped(droppedByBound(views));
@@ -973,7 +1194,7 @@ ORDER BY n.column_id`,
 
   // A stale sequence is made from its statement. With rows: 'keep', it
   // keeps its last value: its next value follows the last one given.
-  async #sequence(sequence: DeclaredStatement): Promise<void> {
+  async #sequence(sequence: TransactionalStatement): Promise<void> {
     const name = qualify(sequence.object);
     const [last] =
       this.#rows === 'keep'
@@ -1152,7 +1373,7 @@ EXEC sys.sp_executesql @definition;`,
 
   // CREATE VIEW, FUNCTION, PROCEDURE and SCHEMA must be the only statement
   // of their batch, so each statement runs through sp_executesql.
-  async #make(statement: DeclaredStatement): Promise<void> {
+  async #make(statement: TransactionalStatement): Promise<void> {
     await this.query('EXEC sys.sp_executesql @statement', {
       statement: statement.statement,
     });

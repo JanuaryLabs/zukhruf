@@ -11,10 +11,16 @@ type Token = {
 /** A name of the catalog: its schema and its own name, as the statement writes them. */
 export type CatalogName = { readonly schema: string; readonly name: string };
 
-type Kind = Exclude<ObjectKind, 'virtual table' | 'comment'>;
+type Kind = Exclude<
+  ObjectKind,
+  'virtual table' | 'comment' | 'fulltext catalog' | 'fulltext index'
+>;
 
 /** One element of a declaration, read: what it makes, and the checksum of its tokens. */
-export type DeclaredStatement =
+export type DeclaredStatement = TransactionalStatement | FullTextStatement;
+
+/** An element that apply runs inside its transaction. */
+export type TransactionalStatement =
   | {
       readonly statement: string;
       readonly kind: Exclude<Kind, 'index' | 'table' | 'trigger'>;
@@ -53,6 +59,34 @@ export type DeclaredStatement =
       readonly qualified: string;
       /** The table or the view of the DML trigger, from the head after ON. */
       readonly table: CatalogName;
+      readonly checksum: string;
+    };
+
+/**
+ * An element whose statement cannot run inside a user transaction (error
+ * 574), so apply runs it outside its transaction (ADR 0019).
+ */
+export type FullTextStatement =
+  | {
+      readonly statement: string;
+      readonly kind: 'fulltext catalog';
+      /** A catalog has no schema: its name is unique in the database. */
+      readonly name: string;
+      /** The name of the report and the ledger: 'docs_catalog'. */
+      readonly qualified: string;
+      readonly checksum: string;
+    }
+  | {
+      readonly statement: string;
+      readonly kind: 'fulltext index';
+      /** The table of the index, from the head after ON. A table has at most one full-text index, and the index has no name of its own. */
+      readonly table: CatalogName;
+      /** The qualified name of the report and the ledger, the name of its table: 'dbo.docs'. */
+      readonly qualified: string;
+      /** The unique index after KEY INDEX, which the index uses as the key of its rows. */
+      readonly keyIndex: string;
+      /** The catalog after ON, or null: the index is in the default catalog of the database. */
+      readonly catalog: string | null;
       readonly checksum: string;
     };
 
@@ -196,7 +230,7 @@ export function declared(statement: string): DeclaredStatement {
   let at = 0;
   const unreadable = (): never => {
     throw new Error(
-      `A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE, TRIGGER or SCHEMA) and its name: ${statement}`,
+      `A statement of a declaration must start with CREATE, a kind (TABLE, INDEX, VIEW, SEQUENCE, FUNCTION, PROCEDURE, TRIGGER, SCHEMA, FULLTEXT CATALOG or FULLTEXT INDEX) and its name: ${statement}`,
     );
   };
   const notExists = (): never => {
@@ -224,12 +258,13 @@ export function declared(statement: string): DeclaredStatement {
     }
     return unreadable();
   };
-  const dot = (): boolean => {
+  const symbol = (text: string): boolean => {
     const token = found[at];
-    if (token?.type !== 'symbol' || token.text !== '.') return false;
+    if (token?.type !== 'symbol' || token.text !== text) return false;
     at += 1;
     return true;
   };
+  const dot = (): boolean => symbol('.');
   const qualifiedName = (): CatalogName => {
     const first = identifier();
     if (!dot())
@@ -245,6 +280,63 @@ export function declared(statement: string): DeclaredStatement {
   // hides a stale object behind its name, as IF NOT EXISTS does.
   if (word() === 'IF') notExists();
   if (!take('CREATE')) unreadable();
+  const sum = checksum(found);
+  const oneStatement = (): void => {
+    if (found.some(({ type, text }) => type === 'symbol' && text === ';'))
+      throw new Error(
+        `An element of a declaration holds one statement: ${statement}`,
+      );
+  };
+  if (take('FULLTEXT')) {
+    oneStatement();
+    if (take('CATALOG')) {
+      // CREATE FULLTEXT CATALOG <name>: a catalog belongs to the database,
+      // not to a schema (error 102 for a name with one).
+      const name = identifier();
+      if (dot())
+        throw new Error(
+          `A full-text catalog has no schema in its name: ${statement}`,
+        );
+      return {
+        statement,
+        kind: 'fulltext catalog',
+        name,
+        qualified: name,
+        checksum: sum,
+      };
+    }
+    // CREATE FULLTEXT INDEX ON <schema>.<table> [(<columns>)] KEY INDEX
+    // <index> [ON <catalog> | ON (<catalog>, FILEGROUP <filegroup>)] …
+    if (!take('INDEX') || !take('ON')) unreadable();
+    const table = qualifiedName();
+    if (symbol('('))
+      for (let depth = 1; depth > 0;) {
+        const token = found[at] ?? unreadable();
+        at += 1;
+        if (token.type === 'symbol' && token.text === '(') depth += 1;
+        else if (token.type === 'symbol' && token.text === ')') depth -= 1;
+      }
+    if (!take('KEY') || !take('INDEX')) unreadable();
+    const keyIndex = identifier();
+    let catalog: string | null = null;
+    if (take('ON')) {
+      const grouped = symbol('(');
+      do {
+        if (take('FILEGROUP')) identifier();
+        else catalog = identifier();
+      } while (grouped && symbol(','));
+      if (grouped && !symbol(')')) unreadable();
+    }
+    return {
+      statement,
+      kind: 'fulltext index',
+      table,
+      qualified: `${table.schema}.${table.name}`,
+      keyIndex,
+      catalog,
+      checksum: sum,
+    };
+  }
   const orAlter = take('OR') ? take('ALTER') || unreadable() : false;
   const unique = take('UNIQUE');
   const clustering = take('CLUSTERED') || take('NONCLUSTERED');
@@ -255,14 +347,7 @@ export function declared(statement: string): DeclaredStatement {
   if (orAlter && !['view', 'function', 'procedure', 'trigger'].includes(kind))
     unreadable();
   if (word() === 'IF' && word(1) === 'NOT' && word(2) === 'EXISTS') notExists();
-  if (
-    !MODULES.has(kind) &&
-    found.some(({ type, text }) => type === 'symbol' && text === ';')
-  )
-    throw new Error(
-      `An element of a declaration holds one statement: ${statement}`,
-    );
-  const sum = checksum(found);
+  if (!MODULES.has(kind)) oneStatement();
 
   if (kind === 'schema') {
     const name = identifier();

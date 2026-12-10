@@ -21,7 +21,14 @@ export type CatalogName = { readonly schema: string; readonly name: string };
 /** One element of a declaration that makes an object, read: what it makes, and the checksum of its tokens. */
 export type DeclaredObject = {
   readonly statement: string;
-  readonly kind: Exclude<ObjectKind, 'virtual table' | 'trigger' | 'comment'>;
+  readonly kind: Exclude<
+    ObjectKind,
+    | 'virtual table'
+    | 'trigger'
+    | 'comment'
+    | 'fulltext catalog'
+    | 'fulltext index'
+  >;
   readonly object: CatalogName;
   /** The qualified name of the report and the ledger: '_warehouse.extraction_coverage'. */
   readonly qualified: string;

@@ -51,6 +51,8 @@ const OBJECT_KINDS: ReadonlySet<string> = new Set<ObjectKind>([
   'procedure',
   'schema',
   'comment',
+  'fulltext catalog',
+  'fulltext index',
 ]);
 
 // Whether a kind that a ledger row holds is a kind of the package.
