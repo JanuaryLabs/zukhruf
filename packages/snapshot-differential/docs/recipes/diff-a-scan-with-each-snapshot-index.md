@@ -9,7 +9,7 @@
 1. At each pass, make a new index, and give it what the store saved. A memory index takes it in its constructor. A SQLite index takes it in `fill`, one entry at a time, also from an async iterable.
 2. Give the groups of the scan and the index to `diffGroups`, with `stateEvery` to bound each commit of a first load.
 3. Apply each insert, update and delete.
-4. Save the snapshot changes of each state in the store: remove the keys of `remove`, and put the entries of `put`.
+4. Save the snapshot changes of each state, a flush or the finish, in the store: remove the keys of `remove`, and put the entries of `put`.
 5. Dispose of the index with `await using`.
 
 ## The program
@@ -89,7 +89,7 @@ async function scan(
           store[name].set(key, JSON.stringify(value));
       }
       console.log(
-        '  state, saved groups:',
+        `  ${change.type}, saved groups:`,
         [...store.groups.keys()].join(', '),
       );
     }
@@ -142,26 +142,26 @@ Output:
 MemoryGroupedSnapshotIndex
   insert <1@mail>
   insert <2@mail>
-  state, saved groups: a.emlx, b.emlx
-  state, saved groups: a.emlx, b.emlx
+  flush, saved groups: a.emlx, b.emlx
+  finish, saved groups: a.emlx, b.emlx
   insert <3@mail>
   delete <2@mail>
-  state, saved groups: a.emlx, c.emlx
+  finish, saved groups: a.emlx, c.emlx
 SqliteGroupedSnapshotIndex
   insert <1@mail>
   insert <2@mail>
-  state, saved groups: a.emlx, b.emlx
-  state, saved groups: a.emlx, b.emlx
+  flush, saved groups: a.emlx, b.emlx
+  finish, saved groups: a.emlx, b.emlx
   insert <3@mail>
   delete <2@mail>
-  state, saved groups: a.emlx, c.emlx
+  finish, saved groups: a.emlx, c.emlx
 ```
 
 ## What the output shows
 
 - **The two indexes give the same changes.** Each one inserts the three headers, and deletes the header of `b.emlx`, which the second scan does not list.
 - **The store holds the same snapshot.** After the second scan, the store has the groups `a.emlx` and `c.emlx` with each index.
-- **The first scan commits in a state before its end.** Its second insert brings the changes to `stateEvery`, so the diff yields a state after `b.emlx`, and its last state, which has nothing more to save. The second scan has one change, so it yields one state, at its end, with the delete before it. See [ADR 0013](../adr/0013-a-diff-can-yield-its-state-in-pieces.md).
+- **The first scan commits in a state before its end.** Its second insert brings the changes to `stateEvery`, so the diff yields a flush after `b.emlx`, and then its finish, which has nothing more to save. The second scan has one change, so it yields only its finish, with the delete before it. The finish is always the last change of a diff. See [ADR 0013](../adr/0013-a-diff-can-yield-its-state-in-pieces.md).
 - **The SQLite index reads the store as it goes.** `fill` takes the rows of the store from an async generator, one entry at a time. The memory index takes arrays, because its constructor cannot wait.
 
 ## Things to know

@@ -43,7 +43,7 @@ const scans: Contact[][] = [
 ];
 for (const scan of scans) {
   for await (const change of contacts.diff(scan, index)) {
-    if (change.type === 'state') continue;
+    if ('state' in change) continue;
     if (change.type === 'delete') console.log('delete', change.key);
     else console.log(change.type, change.record);
   }
@@ -92,7 +92,7 @@ for await (const change of differential.diff(contacts, index)) {
 - The diff yields an insert for each record whose key the snapshot does not have.
 - The diff yields an update for each record whose key the snapshot has with a different fingerprint. The update has `savedFingerprint`, the fingerprint that the snapshot saved for the key.
 - The diff yields nothing for a record that did not change.
-- The diff yields the snapshot changes last: for each collection, the saved entries to put under their keys and the keys to remove. Save them only after you applied the changes before them. With `stateEvery`, it also yields them after every `stateEvery` changes (see [A large diff can yield its state in pieces](#a-large-diff-can-yield-its-state-in-pieces)). The collections of `diff` are `snapshot`, each key with what the scan saw of it, and `listed`, the listed keys of an open scan in parts.
+- The diff yields the snapshot changes last, in a `finish`: for each collection, the saved entries to put under their keys and the keys to remove. Save them only after you applied the changes before them. With `stateEvery`, it also yields them in a `flush` after every `stateEvery` changes (see [A large diff can yield its state in pieces](#a-large-diff-can-yield-its-state-in-pieces)). A flush and a finish are the two kinds of state, and each has `state`. The collections of `diff` are `snapshot`, each key with what the scan saw of it, and `listed`, the listed keys of an open scan in parts.
 - Then the index holds the new snapshot, and the next diff compares with it.
 - A rescan that changed nothing puts and removes nothing.
 - A failed read must throw. An empty scan makes every key a vanished key.
@@ -239,7 +239,7 @@ await index.fill({
   listed: store.entries('listed'),
 });
 for await (const change of differential.diffGroups(pages, index)) {
-  if (change.type !== 'state') continue; // the inserts, updates and deletes come first
+  if (!('state' in change)) continue; // the inserts, updates and deletes come first
   for (const name of ['groups', 'unknown', 'listed'] as const) {
     for (const key of change.state[name].remove) await store.remove(name, key);
     for (const [key, value] of change.state[name].put)
@@ -285,7 +285,7 @@ for await (const page of profile.pages(after)) {
 - The last part judges each saved key that no part of the scan listed.
 - In `diffGroups`, a record that leaves a group that a part reads again waits in `unknown` for the last part's judgment, with the group that held it.
 - Two parts can list the same key. One part cannot list a key twice.
-- The parts can be in different runs. Save the snapshot changes after each part. Give the same index to the next part, or a new index with the saved entries in the next run.
+- Each part ends with a `finish`, which saves the keys or groups that the part listed. The finish of a part that continues the scan judges no key. The parts can be in different runs. Save the snapshot changes after each part. Give the same index to the next part, or a new index with the saved entries in the next run.
 - The next scan starts with no listed keys.
 
 ## A large diff can yield its state in pieces
@@ -296,17 +296,19 @@ A first load gives an insert for each record, and its state puts every key. A ca
 for await (const change of differential.diff(records, index, {
   stateEvery: 10_000,
 })) {
-  if (change.type === 'state') await store.commit(change.state);
+  if (change.type === 'flush') await store.commit(change.state);
+  else if (change.type === 'finish') await store.commit(change.state, cursor);
   else await store.write(change);
 }
 ```
 
-- The diff yields a state after every `stateEvery` changes (inserts and updates), and a state at the end. A diff that changes nothing yields one state.
+- The diff yields a `flush` after every `stateEvery` changes (inserts and updates), and a `finish` at the end. The finish is always the last change, and a diff yields exactly one. A diff that changes nothing yields only the finish.
+- A caller that keeps its own state of the upstream with the snapshot, such as `cursor` above, moves it only with the finish. A run that stops after a flush then reads the scan again from the cursor it had.
 - Each state has the entries that the diff put since the state before it. Commit them with the records that the diff yielded before that state.
 - `diffGroups` yields a state only after a group: after the group that brings the changes since the last state to `stateEvery` or more. No group is in two states.
 - It is one scan. A key or a group that comes twice in it is refused, also when a state came between the two.
-- The diff judges the vanished keys once, after the scan. Only the last state removes them, drops the groups that the scan did not list, and changes the listed keys or groups.
-- A state of `diffGroups` leaves a whole snapshot. It puts each group that a record moved out of, and a key that left a group it read waits in `unknown` with that group until the last state judges it.
+- The diff judges the vanished keys once, after the scan. Only the finish removes them, drops the groups that the scan did not list, and changes the listed keys or groups.
+- A state of `diffGroups` leaves a whole snapshot. It puts each group that a record moved out of, and a key that left a group it read waits in `unknown` with that group until the finish judges it.
 - A run that stops after some states needs no other step. The next complete scan, with the same index or a new one with the saved entries, skips the keys that did not change and judges each key that it does not list.
 - Use `stateEvery` for a scan that the upstream lists in one call. Use `continues` for an upstream that cannot ([ADR 0013](./docs/adr/0013-a-diff-can-yield-its-state-in-pieces.md)).
 
@@ -457,7 +459,8 @@ type SnapshotChange<Data, State> =
       readonly type: 'delete';
       readonly key: Readonly<Record<string, KeyValue>>;
     }
-  | { readonly type: 'state'; readonly state: State }; // last, and after every stateEvery changes
+  | { readonly type: 'flush'; readonly state: State } // after every stateEvery changes; the diff goes on
+  | { readonly type: 'finish'; readonly state: State }; // last: the end of the diff, also of a part
 
 // What a scan saw of one key: its fingerprint, with its expiry when the differential has expiresBy.
 type SavedEntry = string | readonly [fingerprint: string, expiresBy: string];
@@ -512,8 +515,8 @@ interface SnapshotIndex extends AsyncDisposable {
   put(key: string, entry: SavedEntry): void;
   drop(key: string): void;
   unseen(): Iterable<UnseenKey>; // in key order
-  flush(): SnapshotChanges; // the edits since the last state become the snapshot; the scan goes on
-  finish(continues: boolean): SnapshotChanges; // the edits since the last state become the snapshot
+  flush(): SnapshotChanges; // the edits since the last state become the snapshot; the scan goes on (a flush)
+  finish(continues: boolean): SnapshotChanges; // the edits since the last state become the snapshot (the finish)
 }
 
 interface GroupedSnapshotIndex extends AsyncDisposable {
@@ -578,7 +581,7 @@ class SnapshotDifferential<Data extends Record<string, unknown>> {
     options?: {
       readonly rereads?: (record: Data) => boolean;
       readonly continues?: boolean; // default: false
-      readonly stateEvery?: number; // a positive integer; default: one state, at the end
+      readonly stateEvery?: number; // a positive integer; default: no flush, only the finish
     },
   ): AsyncGenerator<SnapshotChange<Data, SnapshotChanges>>;
   diffGroups(
@@ -588,7 +591,7 @@ class SnapshotDifferential<Data extends Record<string, unknown>> {
     index: GroupedSnapshotIndex,
     options?: {
       readonly continues?: boolean; // default: false
-      readonly stateEvery?: number; // a state after the group that reaches it
+      readonly stateEvery?: number; // a flush after the group that reaches it
     },
   ): AsyncGenerator<SnapshotChange<Data, GroupedSnapshotChanges>>;
 }

@@ -76,7 +76,12 @@ export type SnapshotChange<Data, State> =
       readonly type: 'delete';
       readonly key: Readonly<Record<string, KeyValue>>;
     }
-  | { readonly type: 'state'; readonly state: State };
+  // A state: the snapshot changes since the state before it. A flush comes
+  // after every stateEvery changes and leaves the diff open; the finish ends
+  // the diff, as its last change, also when the diff is a part that
+  // continues the scan.
+  | { readonly type: 'flush'; readonly state: State }
+  | { readonly type: 'finish'; readonly state: State };
 
 // A vanished key as the policy judges it.
 type Vanished = {
@@ -90,9 +95,9 @@ type Vanished = {
 // with the snapshot that an index holds, and yields an insert for each record
 // whose key the snapshot does not have, an update for each record whose key
 // it has with another fingerprint, a delete for each key the policy judges
-// deleted, and what changed in the snapshot last. The index becomes the new
-// snapshot for its next diff. An empty scan judges every key, so a failed
-// read must throw, never yield nothing.
+// deleted, and what changed in the snapshot last, in a finish. The index
+// becomes the new snapshot for its next diff. An empty scan judges every key,
+// so a failed read must throw, never yield nothing.
 export class SnapshotDifferential<Data extends Record<string, unknown>> {
   readonly name: string;
   readonly primaryKey: readonly string[];
@@ -124,9 +129,9 @@ export class SnapshotDifferential<Data extends Record<string, unknown>> {
   // with, for an upstream that cannot list everything at once: the part
   // judges no vanished key and keeps every key, and the part that ends the
   // scan judges every saved key that no part listed. stateEvery yields a
-  // state after every stateEvery inserts and updates, with the entries of
+  // flush after every stateEvery inserts and updates, with the entries of
   // the records before it, so that no commit holds more; the vanished keys
-  // are judged once, after the scan, and the last state has them.
+  // are judged once, after the scan, and the finish has them.
   async *diff(
     records: AsyncIterable<Data> | Iterable<Data>,
     index: SnapshotIndex,
@@ -161,7 +166,7 @@ export class SnapshotDifferential<Data extends Record<string, unknown>> {
       else continue;
       if (++changes === stateEvery) {
         changes = 0;
-        yield { type: 'state', state: index.flush() };
+        yield { type: 'flush', state: index.flush() };
       }
     }
     // A part that continues the scan keeps every key it did not list, and
@@ -170,7 +175,7 @@ export class SnapshotDifferential<Data extends Record<string, unknown>> {
       yield* this.#judge(unlisted(index.unseen()), (key, _saved, verdict) => {
         if (verdict !== 'unknown') index.drop(key);
       });
-    yield { type: 'state', state: index.finish(continues) };
+    yield { type: 'finish', state: index.finish(continues) };
   }
 
   // diff for a scan whose records come from inputs the source fingerprints
@@ -180,7 +185,7 @@ export class SnapshotDifferential<Data extends Record<string, unknown>> {
   // judged over the complete scan. continues makes this call one part of a
   // scan in parts, as for diff. The state change gives what changed in each
   // collection of the snapshot, so a store saves only the entries that
-  // changed. stateEvery yields a state as for diff, after the group that
+  // changed. stateEvery yields a flush as for diff, after the group that
   // brings the changes since the last state to stateEvery, so no group is
   // split between two states.
   async *diffGroups(
@@ -243,7 +248,7 @@ export class SnapshotDifferential<Data extends Record<string, unknown>> {
         // out of loses it, and a key that no group holds any more waits.
         moveRecords(index);
         waitVanished(index);
-        yield { type: 'state', state: index.flush() };
+        yield { type: 'flush', state: index.flush() };
       }
     }
     // A group this call did not read keeps what the scan saw of it while the
@@ -270,7 +275,7 @@ export class SnapshotDifferential<Data extends Record<string, unknown>> {
           if (verdict === 'unknown') index.wait(key, { saved });
         },
       );
-    yield { type: 'state', state: index.finish(continues) };
+    yield { type: 'finish', state: index.finish(continues) };
   }
 
   // stateEvery counts changes: a number that is not a positive integer, such

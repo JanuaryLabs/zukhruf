@@ -25,6 +25,19 @@ A scan in parts (ADR 0002) is for an upstream that cannot list everything in one
 
 A run that stops after some states is followed by a complete scan against the entries that the store saved. That scan skips the keys whose entries did not change, and judges each key that it does not list, as any scan does. The package keeps no record of which states of a scan were committed.
 
+### 2026-12-10: a flush and a finish
+
+As built first, every state was the same change, `{ type: 'state' }`. A caller could not tell a state in the middle of a diff from the state at its end. elt needs to know: a source that keeps its own state with the snapshot, such as the date to read from, may move it only with the state that ends the diff (elt #7611, its report `/Users/ezzabuzaid/.claude/scratch/implement/elt-7611-position.md`, Open 1). elt held back each state until the next change came, so an intermediate state committed late. Only the differential knows which state ends the diff, so it says so.
+
+A state is now one of two changes, each with `state`:
+
+- `{ type: 'flush', state }`: a state before the end of the diff, which `index.flush()` gives. Only a diff with `stateEvery` yields one.
+- `{ type: 'finish', state }`: the state that ends the diff, which `index.finish(continues)` gives. Each diff yields exactly one, as its last change.
+
+The names are those of the two methods of the index that make the states (decision 6), so one word means one thing from the index to the caller. Both names are new, and `'state'` is no type of change: each caller that compared with `'state'` fails to compile, and decides which of the two it means. A caller that commits every state narrows on `'state' in change`.
+
+The finish ends the diff, not the scan. A part that continues a scan in parts (ADR 0002) ends with a finish too. Its finish saves the keys and groups that the part listed, and the parts can be in different runs, so the end of a part is a point that a caller resumes from: a source that pages moves its cursor to the next page with it. A flush is not such a point: a run that stops after a flush reads the part again from its start. Thus a caller with `stateEvery` and `continues` needs the line between a flush and a finish in each part. Whether the finish also ends the scan is no news to the caller, which gave `continues`, so the change does not repeat it.
+
 ## Considered Options
 
 - **Separate diffs with `continues: true`, cut by the caller.** This was step 2 of #7611. It loses the refusal of a key or group that comes twice in one scan, as the review found.
@@ -42,4 +55,5 @@ A run that stops after some states is followed by a complete scan against the en
 ## Confirmation
 
 - `src/snapshot-differential.test.ts`, each test with both strategies: a diff of 25,000 new keys with `stateEvery: 10_000` yields 3 states with the entries of the records before each, and a store that commits them holds what one state at the end gives; a key of `diff`, a key of `diffGroups` and a group listed twice with a state between them are refused; a grouped diff yields its state after the group that reaches `stateEvery`; the vanished keys come only in the last state, in `diff` and `diffGroups`; a diff that stops after a state leaves its index and a store that committed that state, so that a complete scan with either ends with the store of a scan that did not stop, also after a record moved out of a group not read yet; a `stateEvery` that is not a positive integer is refused; the changes of a SQLite state throw after the next state. Each of these 23 tests failed on the code before this change.
+- 2026-12-10, `src/snapshot-differential.test.ts`, each test with both indexes and with `diff` and `diffGroups`: a diff with `stateEvery` yields a flush for each state before its end and one finish last; a diff with no `stateEvery` yields one finish, after its deletes; each part of a scan in parts ends with a finish that saves its listed keys or groups, after its flushes. Each of these 6 tests failed on the code before this change, which yielded `'state'`.
 - Mutants, each caught: a state with no moved records, a state with no waiting keys, a state after `stateEvery + 1` changes, a grouped count not reset at a state, a SQLite `begin` that keeps the listed keys of a diff that stopped (plain and grouped), no guard on the changes of an earlier state, a memory `flush` that clears the listed keys, and a SQLite grouped state that keeps the changes of the state before it.

@@ -72,7 +72,10 @@ export async function tableChanges(
       case 'delete':
         events.push({ table: table.name, op: 'delete', key: change.key });
         break;
-      case 'state':
+      // A diff with no stateEvery yields no flush.
+      case 'flush':
+        break;
+      case 'finish':
         return { events, fingerprints: fingerprintsOf(change.state) };
     }
   }
@@ -86,7 +89,7 @@ export async function snapshotOf(
 ): Promise<TableChanges['fingerprints']> {
   await using index = new MemorySnapshotIndex();
   for await (const change of differentialOf(table).diff(table.rows(), index))
-    if (change.type === 'state') return fingerprintsOf(change.state);
+    if (change.type === 'finish') return fingerprintsOf(change.state);
   throw new TypeError(`The differential of ${table.name} gave no snapshot`);
 }
 
