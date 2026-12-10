@@ -28,8 +28,8 @@ Three places hold the BEIR reader: strike 3. A single-space split (memory-curato
 
 A **test collection** is what a retrieval eval needs on disk: the **corpus** (the documents), the **queries** and the **qrels** (for each query, the grade of each judged document). A **run** is one system's ranked answer for every query. `./ranking` reads and writes them in the two formats that every leader reads:
 
-- **TREC files**, as trec_eval reads them ([ranking ADR 0005](adr/0005-trec-files-are-read-as-trec-eval-reads-them.md)): qrels lines `query 0 document grade`, run lines `query Q0 document rank score tag`, fields split on any white space.
-- **BEIR folders**, as BEIR's `GenericDataLoader` reads them ([ranking ADR 0006](adr/0006-a-beir-folder-is-read-as-beirs-generic-data-loader-reads-it.md)): `corpus.jsonl`, `queries.jsonl` and `qrels/<split>.tsv`.
+- **TREC files**, as trec_eval reads them ([design ADR 0005](adr/0005-trec-files-are-read-as-trec-eval-reads-them.md)): qrels lines `query 0 document grade`, run lines `query Q0 document rank score tag`, fields split on any white space.
+- **BEIR folders**, as BEIR's `GenericDataLoader` reads them ([design ADR 0006](adr/0006-a-beir-folder-is-read-as-beirs-generic-data-loader-reads-it.md)): `corpus.jsonl`, `queries.jsonl` and `qrels/<split>.tsv`.
 
 ```ts
 import { Qrels, Rankings, TestCollection } from '@zukhruf/evals/ranking';
@@ -137,5 +137,5 @@ class TestCollection {
 
 - **Test collection**: the corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC).
 - **Qrels**: query relevance judgments: for each query, the whole-number grade of each judged document.
-- **Run**: one system's ranked documents for every query; `Rankings` in this package, because `Run` is the core's run of scorecards ([ranking ADR 0007](adr/0007-a-run-file-reads-into-rankings-because-run-is-the-cores-run-of-scorecards.md)).
+- **Run**: one system's ranked documents for every query; `Rankings` in this package, because `Run` is the core's run of scorecards ([design ADR 0007](adr/0007-a-run-file-reads-into-rankings-because-run-is-the-cores-run-of-scorecards.md)).
 - **TREC file / BEIR folder**: the two on-disk forms above.
