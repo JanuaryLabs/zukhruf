@@ -1,0 +1,43 @@
+{
+  "name": "@zukhruf/incremental",
+  "version": "0.8.70",
+  "private": true,
+  "description": "Stages that make files from files: ordered by the files they read and write, and run again only when what they used changed, with a lock file to commit. In progress, built one unit at a time.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JanuaryLabs/zukhruf",
+    "directory": "packages/incremental"
+  },
+  "bugs": {
+    "url": "https://github.com/JanuaryLabs/zukhruf/issues"
+  },
+  "homepage": "https://github.com/JanuaryLabs/zukhruf/tree/main/packages/incremental#readme",
+  "keywords": [
+    "incremental",
+    "build",
+    "pipeline",
+    "stages",
+    "dvc",
+    "lock"
+  ],
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@zukhruf/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/spec/**",
+    "!**/*.tsbuildinfo",
+    "!**/*.test.*"
+  ],
+  "devDependencies": {
+    "@zukhruf/parameterized-test": "*"
+  }
+}

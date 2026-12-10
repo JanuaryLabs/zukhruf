@@ -1,0 +1,7 @@
+{
+  "name": "incremental",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/incremental/src",
+  "projectType": "library",
+  "tags": ["layer:island", "std:base"]
+}

@@ -1,6 +1,6 @@
 # @zukhruf/incremental
 
-> **Not built yet.** This README, the glossary and the decision records are the accepted API on paper (Ezz, 2026-12-10, backlog #7756); the code follows them.
+> **In progress.** This README, the glossary and the decision records are the accepted API on paper (Ezz, 2026-12-10, backlog #7756); the code follows them. Built so far: the types, the errors, and `Pipeline`'s constructor checks, order and `graph()`. `plan` and `run` are not built yet.
 
 A program that makes files in steps, such as an evaluation that runs systems, asks a model for judgments and scores the runs, repeats every step at each call. A step that takes an hour or costs money must not run again when nothing it used changed. A step that must run again must not be skipped. This package runs such steps as stages: each stage declares the files it reads, the files it writes, the settings that change its result, and the modules of its code. The package orders the stages by their files, and runs a stage only when a fingerprint of what it used changed since its last run. It records each run in a lock file, so the next process knows what the last one used.
 
@@ -92,10 +92,10 @@ A stage is data with one function. Each field says one thing that the stage uses
 The order comes from the files only ([ADR 0003](./docs/adr/0003-the-order-of-the-stages-comes-from-their-files-only.md)). A stage that reads a path that another stage writes runs after that stage:
 
 - An input and an output overlap when one path is the other, or one is inside the other. A folder output orders a reader of a file inside it.
-- A glob input overlaps an output when the output's path matches the glob, or is inside the glob's literal base.
+- A glob input overlaps an output when the output is inside the glob's literal base (the leading folders with no pattern character), or is a folder that holds that base. Each path that the glob matches is inside its base, so the order needs no `path.matchesGlob`; an output that the glob or its `exclude` would skip still orders its reader, which errs on the safe side.
 - Stages with no file between them keep the order of the list.
 
-The constructor refuses a list that cannot be ordered, with every problem at once: a name used twice, two stages that write one path, an output inside another output, a path outside the root, and a cycle. Every cycle is refused, also one through a manual stage. DVC, doit, go-task, Gradle, Bazel, Nx, Turborepo and wireit refuse one; Make drops the edge with a warning ([ADR 0004](./docs/adr/0004-every-cycle-is-refused-and-a-manual-stage-runs-only-as-a-target.md)).
+The constructor refuses a list that cannot be ordered, with every problem at once: a name used twice, two stages that write one path, an output inside another output, a path that is absolute, goes outside the root through `..` or is the root itself (the lock's path too), a stage that reads its own output, and a cycle. Every cycle is refused, also one through a manual stage. DVC, doit, go-task, Gradle, Bazel, Nx, Turborepo and wireit refuse one; Make drops the edge with a warning ([ADR 0004](./docs/adr/0004-every-cycle-is-refused-and-a-manual-stage-runs-only-as-a-target.md)).
 
 ## Select what to run
 
@@ -115,7 +115,7 @@ A target that names no stage is an `UnknownTargetError`, which names the known s
 | `run`  | The stage is stale. The step has every reason.                               |
 | `hold` | A manual stage that is not a target. It never runs. The step has its status. |
 
-`Plan#toString()` gives one line for each step, and `Plan#toJSON()` the steps as data. `pipeline.graph()` gives the stages and files as nodes and edges, and `StageGraph#toMermaid()` a Mermaid `flowchart TD`. The package prints nothing: the host prints what it chooses ([ADR 0006](./docs/adr/0006-the-package-prints-nothing-and-a-run-is-a-stream-of-events.md)).
+`Plan#toString()` gives one line for each step, and `Plan#toJSON()` the steps as data. `pipeline.graph()` gives the stages and files as nodes and edges: the stages in run order, a `writes` edge from a stage to each of its outputs, and a `reads` edge to a stage from each output that its input overlaps, or from the input's own node when no stage writes it. `StageGraph#toMermaid()` gives a Mermaid `flowchart TD` with the flowchart symbols of ISO 5807: an automatic stage is a rectangle (a process), a manual stage an inverted trapezoid (a manual operation, Mermaid's `manual` shape), and a file or glob a parallelogram (data, Mermaid's `in-out` shape). The package prints nothing: the host prints what it chooses ([ADR 0006](./docs/adr/0006-the-package-prints-nothing-and-a-run-is-a-stream-of-events.md)).
 
 ## Know why a stage is stale
 

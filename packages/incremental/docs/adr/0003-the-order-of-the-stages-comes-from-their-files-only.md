@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-10 (backlog #7756): Ezz gave the go on the API with its name.
 
+Changed 2026-12-10, when the order was built: a glob overlaps an output when the output is inside the glob's literal base (its leading folders with no pattern character), or is a folder that holds that base. `path.matchesGlob` is not called: each path it accepts is inside the base, so it adds no edge, and a test could not tell it was there. An output that the glob or its `exclude` would skip still orders its reader, which errs on the safe side (an extra order, never a missing one).
+
 Decision-makers: the zukhruf session of #7756, from the leaders below.
 
 A stage that reads a file must run after the stage that writes it. Some tools also take an order by name (doit's `task_dep`, go-task's `deps`). Two sources of order can disagree: a name says A before B while no file goes from A to B, or a file goes from B to A.

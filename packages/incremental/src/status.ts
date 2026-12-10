@@ -1,0 +1,98 @@
+import type { RelativePath, Stage } from './stage.ts';
+
+export type Change = 'modified' | 'deleted' | 'new';
+
+/** Why a stage is stale. */
+export type Reason =
+  | { readonly kind: 'never-run' }
+  | { readonly kind: 'lock-format'; readonly found: number }
+  | { readonly kind: 'definition' }
+  | {
+      readonly kind: 'runtime';
+      readonly before: string;
+      readonly after: string;
+    }
+  | {
+      readonly kind: 'module';
+      readonly path: RelativePath;
+      readonly change: Change;
+    }
+  | {
+      readonly kind: 'package';
+      readonly name: string;
+      readonly change: 'new';
+      readonly version: string;
+    }
+  | {
+      readonly kind: 'package';
+      readonly name: string;
+      readonly change: 'deleted';
+      readonly version: string;
+    }
+  | {
+      readonly kind: 'package';
+      readonly name: string;
+      readonly change: 'modified';
+      readonly before: string;
+      readonly after: string;
+    }
+  | {
+      readonly kind: 'untracked-code';
+      readonly module: string;
+      readonly specifier: string;
+      readonly why: 'dynamic' | 'unresolved' | 'not-a-file';
+    }
+  | {
+      readonly kind: 'input';
+      readonly path: RelativePath;
+      readonly change: Change;
+    }
+  | {
+      readonly kind: 'output';
+      readonly path: RelativePath;
+      readonly change: Change;
+    }
+  | { readonly kind: 'upstream'; readonly stage: string };
+
+export type Reasons = readonly [Reason, ...Reason[]];
+
+export type Status =
+  | { readonly state: 'up-to-date' }
+  | { readonly state: 'stale'; readonly reasons: Reasons };
+
+/** One stage of a plan, in run order. */
+export type PlanStep =
+  | {
+      readonly action: 'skip';
+      readonly stage: string;
+      readonly trigger: Stage['trigger'];
+    }
+  | {
+      readonly action: 'run';
+      readonly stage: string;
+      readonly trigger: Stage['trigger'];
+      readonly reasons: Reasons;
+    }
+  /** A manual stage that is not a target: shown, never run. */
+  | {
+      readonly action: 'hold';
+      readonly stage: string;
+      readonly trigger: 'manual';
+      readonly status: Status;
+    };
+
+/** Targets by name. No targets: every automatic stage. */
+export type Selection = {
+  readonly targets?: readonly [string, ...string[]];
+};
+
+/** One item of the stream that a run gives. */
+export type RunEvent =
+  | { readonly type: 'skip'; readonly stage: string }
+  | {
+      readonly type: 'start';
+      readonly stage: string;
+      readonly reasons: Reasons;
+    }
+  | { readonly type: 'done'; readonly stage: string }
+  | { readonly type: 'cutoff'; readonly stage: string };
