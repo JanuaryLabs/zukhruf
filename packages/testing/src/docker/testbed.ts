@@ -48,6 +48,16 @@ export interface ServiceOptions extends CancelOptions {
    * limit. A server that stops first fails with its exit.
    */
   wait?: Wait<ServiceContainer>;
+  /**
+   * How many containers the acquisition starts, one after the other, while
+   * each exits before it is ready, as Testcontainers' withStartupAttempts
+   * does; 1 by default (ADR 0053). The testbed removes each exited container
+   * and its volumes before it starts the next. A container that still runs
+   * at its readiness time limit is not replaced. When every attempt fails,
+   * the acquisition rejects with the error of the last, and the exit of each
+   * earlier attempt is the `cause` of the exit after it.
+   */
+  startupAttempts?: number;
 }
 
 export interface DockerTestbedOptions {
@@ -153,6 +163,48 @@ const byKey = ([a]: [string, unknown], [b]: [string, unknown]): number => {
   if (a > b) return 1;
   return 0;
 };
+
+/** A container that exited before it was ready. Its cause is the exit of the attempt before it (ADR 0053). */
+class ContainerExitedError extends Error {
+  constructor(
+    container: Container,
+    { exitCode, output }: ExecResult,
+    earlier: ContainerExitedError | undefined,
+  ) {
+    super(
+      `Container ${container.id} exited with code ${exitCode} before it was ready:\n${output}`,
+      earlier === undefined ? undefined : { cause: earlier },
+    );
+  }
+}
+
+/** The exit of the container of an attempt that failed with it, also when serve() put the exit in the cause of its own error. */
+function containerExit(error: unknown): ContainerExitedError | undefined {
+  if (error instanceof ContainerExitedError) return error;
+  if (Error.isError(error) && error.cause instanceof ContainerExitedError)
+    return error.cause;
+  return undefined;
+}
+
+/**
+ * Runs `attempt` until it gives its value, at most `attempts` times: only an
+ * attempt whose container exited before it was ready is followed by another,
+ * which gets that exit (ADR 0053).
+ */
+async function attempting<T>(
+  attempts: number,
+  attempt: (earlier: ContainerExitedError | undefined) => Promise<T>,
+): Promise<T> {
+  let earlier: ContainerExitedError | undefined;
+  for (let left = attempts; ; left -= 1) {
+    try {
+      return await attempt(earlier);
+    } catch (error) {
+      earlier = containerExit(error);
+      if (earlier === undefined || left <= 1) throw error;
+    }
+  }
+}
 
 /** The name of the build lease of the image `tag` on an engine: a tag has characters that a container name cannot have. */
 function buildLeaseName(tag: string): string {
@@ -270,19 +322,31 @@ export class DockerTestbed {
   /**
    * Starts a dedicated server. Failure or disposal removes it. A server that
    * is not ready rejects with its container's output, read before the removal.
+   * A server that exits before it is ready is replaced while start attempts
+   * are left (ADR 0053).
    */
   async serve(
     body: EngineApi.ContainerCreateRequest,
     options: ServiceOptions,
   ): Promise<DedicatedServer> {
-    const { signal } = options;
-    const cancel: CancelOptions = signal === undefined ? {} : { signal };
-    const engine = await untilAborted(this.#engine(), signal);
+    const engine = await untilAborted(this.#engine(), options.signal);
     const published = this.#published(
       this.#owned(body),
       options.internalPort,
       engine.address,
     );
+    return attempting(options.startupAttempts ?? 1, (earlier) =>
+      this.#serving(engine, published, options, earlier),
+    );
+  }
+  async #serving(
+    engine: Engine,
+    published: EngineApi.ContainerCreateRequest,
+    options: ServiceOptions,
+    earlier: ContainerExitedError | undefined,
+  ): Promise<DedicatedServer> {
+    const { signal } = options;
+    const cancel: CancelOptions = signal === undefined ? {} : { signal };
     // The create takes no signal: an abort after the engine made the
     // container would leave it. The start that follows takes it, and a
     // failed start removes the container.
@@ -319,6 +383,7 @@ export class DockerTestbed {
             { signal: ready, exited },
           ),
         cancel,
+        earlier,
       );
     } catch (error) {
       await using removal = new AsyncDisposableStack();
@@ -344,7 +409,9 @@ export class DockerTestbed {
    * Reuse one server per request on this engine, across processes, runs and
    * versions of this package. Docker reserves the name atomically. Readiness
    * failure leaves it running. The server has no disposal: it runs on for
-   * its other users. The engine removes the server when it stops.
+   * its other users. The engine removes the server when it stops. A server
+   * that exits before it is ready is removed, and a new one replaces it while
+   * start attempts are left (ADR 0053).
    */
   async reuse(
     body: EngineApi.ContainerCreateRequest,
@@ -379,34 +446,45 @@ export class DockerTestbed {
       ...request,
       Labels: { ...request.Labels, [SERVER_LABEL]: fingerprint },
     };
-    const { container } = await this.#creating(
-      engine,
-      () => engine.client.containers.createOrGet(shared, { name, ...cancel }),
-      cancel,
-    );
-    const inspected = await container.inspect(cancel);
-    if (inspected.Config?.Labels?.[SERVER_LABEL] !== fingerprint)
-      throw new Error(
-        `Container ${name} does not match the shared test configuration`,
+    return attempting(options.startupAttempts ?? 1, async (earlier) => {
+      const { container } = await this.#creating(
+        engine,
+        () => engine.client.containers.createOrGet(shared, { name, ...cancel }),
+        cancel,
       );
-    return this.#ready(
-      container,
-      async (cancel) => {
-        if (inspected.State?.Status !== 'running')
-          await container.start(cancel);
-      },
-      (ready, exited) =>
-        this.#answering(
+      const inspected = await container.inspect(cancel);
+      if (inspected.Config?.Labels?.[SERVER_LABEL] !== fingerprint)
+        throw new Error(
+          `Container ${name} does not match the shared test configuration`,
+        );
+      try {
+        return await this.#ready(
           container,
-          options,
-          (port) => {
-            publishedPorts.add(port);
-            return new SharedServer(container, port);
+          async (cancel) => {
+            if (inspected.State?.Status !== 'running')
+              await container.start(cancel);
           },
-          { signal: ready, exited },
-        ),
-      cancel,
-    );
+          (ready, exited) =>
+            this.#answering(
+              container,
+              options,
+              (port) => {
+                publishedPorts.add(port);
+                return new SharedServer(container, port);
+              },
+              { signal: ready, exited },
+            ),
+          cancel,
+          earlier,
+        );
+      } catch (error) {
+        // AutoRemove removes a server that stopped, after the exit: the
+        // next createOrGet() must not get it while that removal runs.
+        if (containerExit(error) !== undefined)
+          await container.remove({ force: true, v: true });
+        throw error;
+      }
+    });
   }
 
   /** Runs a container to completion and gives its output and exit code. The container is removed afterwards. */
@@ -563,21 +641,20 @@ export class DockerTestbed {
    * dies at once are not lost, also when AutoRemove removes it. A container
    * that exits first ends the wait and rejects with its exit code and output.
    * An abort of the caller's signal ends the start and the wait, and rejects
-   * with its reason.
+   * with its reason. `earlier` is the exit of the attempt before this one.
    */
   async #ready<Ready>(
     container: Container,
     start: (cancel: CancelOptions) => Promise<void>,
     answer: (signal: AbortSignal, exited: Promise<never>) => Promise<Ready>,
     cancel: CancelOptions,
+    earlier?: ContainerExitedError,
   ): Promise<Ready> {
     const { signal } = cancel;
     const watching = new AbortController();
     const attached = await container.attach({ signal: watching.signal });
-    const exited = attached.collect().then(({ exitCode, output }) => {
-      throw new Error(
-        `Container ${container.id} exited with code ${exitCode} before it was ready:\n${output}`,
-      );
+    const exited = attached.collect().then((result) => {
+      throw new ContainerExitedError(container, result, earlier);
     });
     const ready =
       signal === undefined
