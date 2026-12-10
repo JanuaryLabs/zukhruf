@@ -41,7 +41,7 @@ A session setting of SQL Server. When it is `ON`, a run-time error rolls back th
 _Avoid_: Abort on error, auto rollback
 
 **Connection closed**:
-The state of a connection whose session the server or the network ended (`KILL`, a dropped socket). The call on it rejects with `SqlServerConnectionClosedError`, from mssql's `ESOCKET`, `ECONNCLOSED`, `ECONNRESET` or `EINVALIDSTATE`, or from the server's 596, "the session is in the kill state". The package does not borrow again. On Postgres it is `PostgresConnectionClosedError`, from pg's `ECONNRESET` or postgres.js's `CONNECTION_CLOSED`. Prisma's `ConnectionClosed` kind; Go's `driver.ErrBadConn`; SqlClient's `ConnectionState.Broken`.
+The state of a connection whose session the server or the network ended (`KILL`, a dropped socket). The call on it rejects with `SqlServerConnectionClosedError`, from mssql's `ESOCKET`, `ECONNCLOSED`, `ECONNRESET` or `EINVALIDSTATE`, or from the server's 596, "the session is in the kill state". The package does not borrow again. On Postgres it is `PostgresConnectionClosedError`, from pg's `ECONNRESET` or postgres.js's `CONNECTION_CLOSED`. The same class is the error of a call after the host ended its client: postgres.js's `CONNECTION_ENDED` or `CONNECTION_DESTROYED`, and pg-pool's "Cannot use a pool after calling end on the pool". Prisma's `ConnectionClosed` kind; Go's `driver.ErrBadConn`; SqlClient's `ConnectionState.Broken`.
 _Avoid_: Connection lost, disconnected, reconnect, disposed (the caller disposes; a closed connection was ended by the other side)
 
 ### Values and errors

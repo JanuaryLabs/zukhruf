@@ -476,7 +476,7 @@ export class PostgresDatabaseAlreadyExistsError extends PostgresError {} // 42P0
 export class PostgresTooManyConnectionsError extends PostgresError {} // 53300
 
 export class PostgresConnectionClosedError extends Error {
-  readonly cause: unknown; // pg's ECONNRESET, postgres.js's CONNECTION_CLOSED, CONNECTION_ENDED or CONNECTION_DESTROYED
+  readonly cause: unknown; // pg's ECONNRESET, pg-pool's error after pool.end(), postgres.js's CONNECTION_CLOSED, CONNECTION_ENDED or CONNECTION_DESTROYED
 }
 
 /** The package's error of an error that pg or postgres.js threw, for a host's own adapter; any other value comes back as it is. */
