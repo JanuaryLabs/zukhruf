@@ -77,7 +77,7 @@ const mutex = new Mutex(
 );
 ```
 
-`session` is the `SqlServerSession` of [`@zukhruf/schema-drift/sqlserver`](../../../schema-drift/README.md#work-on-sql-server) that the host writes over its driver: `query`, with parameters of any type, and `transaction`. It is not the session of the store, which sends only `nvarchar` parameters and has no `transaction`.
+`session` is a `SqlServerQueryable` of [`@zukhruf/sql/sqlserver`](../../../sql/README.md), such as the host's `SqlServerDataSource`: `query`, with typed parameters, and `transaction`. It is not the session of the store, which sends only `nvarchar` parameters and has no `transaction`.
 
 ## Why
 

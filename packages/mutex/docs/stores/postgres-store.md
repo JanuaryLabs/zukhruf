@@ -36,7 +36,7 @@ const mutex = new Mutex(
 );
 ```
 
-`session` is the `PostgresSession` of [`@zukhruf/schema-drift/postgres`](../../../schema-drift/README.md#work-on-postgres) that the host writes over its driver: `query` and `transaction`. It is not the session of the store, which has no `transaction`.
+`session` is a `PostgresQueryable` of [`@zukhruf/sql/postgres`](../../../sql/README.md), such as a `NodePostgresQueryable` or `PostgresJsQueryable` over the host's driver: `query` and `transaction`. It is not the session of the store, which has no `transaction`.
 
 ## Why
 
