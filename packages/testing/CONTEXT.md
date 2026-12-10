@@ -54,8 +54,12 @@ _Avoid_: Global container, singleton
 The SHA-256 hash of a request to `reuse()`: the container body after the testbed adds its defaults and the published port, and the `internalPort`. The order of the keys does not change it. It names the shared server of the request, `zukhruf-testing-<fingerprint>` when the request gives no `name`, and the label `dev.zukhruf.testing.server` of that server holds it (ADR 0019).
 _Avoid_: Key, ID (for the hash)
 
+**Stock**:
+The empty databases that a shared SQL Server makes ahead, one after another under its create lock, named `zukhruf_stock_<uuid>`. `database()` takes the oldest by a rename to the test's name; a process that loses the race gets 911 or 1205 and tries the next, and an empty stock falls back to CREATE (ADR 0052).
+_Avoid_: Pool (a pool here is a client's connections), cache
+
 **Database record**:
-A volume of a run, `zukhruf-testing-database-<name>`, that names one database of a shared server: its name, the id of its server and its kind, in labels. `database()` writes it before it creates the database, and the disposal removes it after the drop. The reaper of the run drops each recorded database that a test process left, and visits no other shared server (ADR 0032).
+A volume of a run, `zukhruf-testing-database-<name>`, that names one database of a shared server: its name, the id of its server and its kind, in labels. `database()` writes it before it creates the database (on SQL Server, at the take of a stock database, under its final name), and the disposal removes it after the drop. The reaper of the run drops each recorded database that a test process left, and visits no other shared server (ADR 0032).
 _Avoid_: Database lease, marker
 
 **Template database**:
