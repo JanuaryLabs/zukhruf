@@ -4,6 +4,8 @@ Status: Accepted 2026-12-10 (backlog #6882).
 
 Amended on 2026-12-10 (1a04b038): `no-tedious` is off for two test files that drive tedious itself, this package's `src/sqlserver/sqlserver-data-source.test.ts` and mutex's tedious lease subject; `tedious` is a devDependency of the package for that test only.
 
+Amended on 2026-12-10 (3e5b445d): zukhruf's `eslint.config.mjs` turns `no-mssql` off for a second path, `packages/testing/src/databases/**`: the SQL Server fixture of `@zukhruf/testing` cannot import this package without an nx build cycle (testing ADR 0052), so it keeps its own mssql connections.
+
 Decision-makers: Ezz, on 2026-12-10. He rejected the client over tedious and tarn of [ADR 0003](./0003-a-data-source-pools-tedious-connections-over-tarn-and-pins-one-with-connect.md): "God, no. Why not just use MS SQL? What's wrong with it?" To the question "Should the shared SQL Server client be built on mssql or on tedious?" he chose "On mssql". Then he ruled: "instead of rebuilding [mssql] you should think what we can build on top of it that fixes the problems". He also kept the class per error kind of [ADR 0010](./0010-a-sql-server-error-is-a-class-per-kind-under-one-base-class-that-carries-the-server-number.md). The split of each job below follows mssql 12.8.0's README and `lib`, read in the workspace's `node_modules`.
 
 ADRs 0003 to 0009 gave the package its own pool over tarn, its own pinned connection, its own session reset, its own savepoints and its own table of parameter types. mssql already has a pool, a transaction and a table of parameter types, and every host of zukhruf already uses mssql. The problems that made the package reject mssql in its survey are three settings and four gaps:

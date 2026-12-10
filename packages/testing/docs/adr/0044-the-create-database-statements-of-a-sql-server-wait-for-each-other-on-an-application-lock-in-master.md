@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-02 (backlog #6997).
 
+Amended on 2026-12-10 (3e5b445d, ADR 0052): the burst test that the text below names (a CREATE of a burst of 5 waiting on model past mssql's 15 s) is gone with the CREATE path it measured; a `database()` takes a database from the stock, and the test 'a burst of database() calls while a session holds model all resolve' replaces it.
+
 Changed in part on 2026-12-05 (#7297; Ezz approved the error text): the batch also turns AUTO_CLOSE off after the CREATE (#7143, 716a5747). A CREATE that failed with 1807 lets the batch go on: the ALTER fails on a database that does not exist, and the call rejected with 5069 "ALTER DATABASE statement failed", the last error. Now `database()` rejects with the first error of the batch: SQL Server sends 1807, then 1802 "CREATE DATABASE failed", then the ALTER's errors, and mssql rejects with the last one and keeps the earlier ones in `precedingErrors`. Stopping the batch at the first error (TRY/CATCH with THROW) changes nothing that a caller sees, because the release of the application lock waits for the end of the session either way, so the batch stays as it is. The wait for `model` was measured at 20.66 s at least (20 trials on devbox, idle or with the CPU starved).
 
 Decision-makers: the zukhruf session of #6997 decided from the evidence below; the brief of #6997 asked for the fix that is correct by construction over one that absorbs the failure.
