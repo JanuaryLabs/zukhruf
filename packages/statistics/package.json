@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/statistics",
   "version": "0.8.70",
-  "description": "The percentile bootstrap, NumPy's quantile methods and its sum, mean, nanmean and std, the Holm correction of statsmodels and the graphical multiple tests of graphicalMCP, in JavaScript to the last bit.",
+  "description": "The percentile bootstrap, the paired permutation test of SciPy, NumPy's quantile methods and its sum, mean, nanmean and std, the Holm correction of statsmodels and the graphical multiple tests of graphicalMCP, in JavaScript to the last bit.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -16,6 +16,7 @@
     "statistics",
     "bootstrap",
     "confidence-interval",
+    "permutation-test",
     "quantile",
     "numpy"
   ],
