@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -121,12 +121,38 @@ function pipeline(root: string, stages: readonly Stage[]): Pipeline {
   });
 }
 
+// Runs the stage once with work that writes nothing: its output is in the
+// files already. The lock then holds the entry of that run.
+async function runOnce(root: string): Promise<void> {
+  await pipeline(root, [{ ...stage(root, 'rank'), run: async () => {} }])
+    .run()
+    .toArray();
+}
+
+test('a run records the entry that the hand-written locks below hold', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+
+  // Act
+  await runOnce(root.path);
+
+  // Assert
+  assert.deepEqual(
+    JSON.parse(
+      await readFile(join(root.path, 'incremental.lock.json'), 'utf8'),
+    ),
+    { version: 1, stages: { rank: entry } },
+  );
+});
+
 test('a stage whose lock entry matches its files is skipped', async () => {
   // Arrange
   await using root = await new TemporaryFiles().directory('incremental-', {
     files,
   });
-  await writeLock(root.path, { version: 1, stages: { rank: entry } });
+  await runOnce(root.path);
 
   // Act
   const plan = await pipeline(root.path, [stage(root.path, 'rank')]).plan();
@@ -349,10 +375,8 @@ void test.each(
       await using root = await new TemporaryFiles().directory('incremental-', {
         files,
       });
-      await writeLock(
-        root.path,
-        'lock' in row ? row.lock : { version: 1, stages: { rank: entry } },
-      );
+      if ('lock' in row) await writeLock(root.path, row.lock);
+      else await runOnce(root.path);
       await write(root.path, 'edit' in row ? row.edit : {});
       for (const path of 'remove' in row ? row.remove : [])
         await rm(join(root.path, path));
@@ -393,7 +417,7 @@ void test.each(
       await using root = await new TemporaryFiles().directory('incremental-', {
         files,
       });
-      await writeLock(root.path, { version: 1, stages: { rank: entry } });
+      await runOnce(root.path);
       await write(root.path, edit);
 
       // Act

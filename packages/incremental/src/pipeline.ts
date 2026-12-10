@@ -1,6 +1,10 @@
+import { stat } from 'node:fs/promises';
 import { join, posix, resolve, win32 } from 'node:path';
+import { Readable } from 'node:stream';
 
 import type { ResolverFactory } from 'oxc-resolver';
+
+import { FileLock } from '@zukhruf/fs';
 
 import { codeIdentity, codeResolver } from './code-identity.ts';
 import {
@@ -9,13 +13,17 @@ import {
   outputFingerprints,
   runtime,
 } from './fingerprint.ts';
+import { hasCode } from './guards.ts';
 import { InvalidPipelineError } from './invalid-pipeline-error.ts';
-import { type Lock, readLock } from './lock.ts';
+import { type Lock, readLock, writeLock } from './lock.ts';
+import { MissingOutputError } from './missing-output-error.ts';
+import { PipelineBusyError } from './pipeline-busy-error.ts';
 import { Plan } from './plan.ts';
+import { StageFailedError } from './stage-failed-error.ts';
 import { type GraphEdge, type GraphNode, StageGraph } from './stage-graph.ts';
 import type { Glob, Input, RelativePath, Stage } from './stage.ts';
-import { reasonsAgainst } from './staleness.ts';
-import type { PlanStep, Reason, Selection } from './status.ts';
+import { type Current, entryOf, reasonsAgainst } from './staleness.ts';
+import type { PlanStep, Reason, RunEvent, Selection } from './status.ts';
 import { UnknownTargetError } from './unknown-target-error.ts';
 
 // An input as the order reads it: a path, or a glob with the folder that
@@ -170,25 +178,115 @@ export class Pipeline {
     return roles;
   }
 
+  /**
+   * Takes the file lock, then runs the plan one stage at a time, and gives
+   * its events. The status of each stage is computed again just before it,
+   * so an upstream that wrote the same bytes cuts the run off there.
+   */
+  run(selection: Selection & { readonly signal?: AbortSignal } = {}): Readable {
+    return Readable.from(this.#events(selection));
+  }
+
+  async *#events({
+    targets,
+    signal = new AbortController().signal,
+  }: Selection & { readonly signal?: AbortSignal }): AsyncGenerator<RunEvent> {
+    const roles = this.#roles(targets);
+    const lockPath = join(this.#root, this.#lock);
+    using fileLock = FileLock.open(`${lockPath}.lock`);
+    if (!fileLock.tryLock()) throw new PipelineBusyError(`${this.#lock}.lock`);
+    const lock = await readLock(lockPath, this.#lock);
+    const names = new Set(this.#names);
+    // The entries of the declared stages: a stage that the list no longer
+    // declares has none after the next write.
+    const entries = new Map(
+      lock.kind === 'current'
+        ? Object.entries(lock.stages).filter(([name]) => names.has(name))
+        : [],
+    );
+    const resolver = codeResolver(this.#conditions);
+    const ran = new Set<number>();
+    for (const [position, ordered] of this.#ordered.entries()) {
+      if (roles.get(position) !== 'select') continue;
+      signal.throwIfAborted();
+      const { stage } = ordered;
+      const current = await this.#current(ordered, resolver);
+      const entry = entries.get(stage.name);
+      const [first, ...rest] =
+        entry === undefined
+          ? [missingEntry(lock)]
+          : await reasonsAgainst(entry, current);
+      if (first === undefined) {
+        const cutoff = ordered.upstream.some((upstream) => ran.has(upstream));
+        yield { type: cutoff ? 'cutoff' : 'skip', stage: stage.name };
+        continue;
+      }
+      yield { type: 'start', stage: stage.name, reasons: [first, ...rest] };
+      try {
+        await stage.run({
+          signal,
+          inputs: [...current.inputs.keys()].map((path) =>
+            join(this.#root, path),
+          ),
+        });
+        await this.#checkOutputs(ordered.outputs);
+      } catch (error) {
+        // An abort ends the run with the signal's reason, during a stage as
+        // between two stages, as Node's functions that take a signal do.
+        signal.throwIfAborted();
+        throw new StageFailedError(stage.name, { cause: error });
+      }
+      const outputs = await outputFingerprints(this.#root, ordered.outputs);
+      entries.set(stage.name, await entryOf(entry, { ...current, outputs }));
+      await writeLock(lockPath, entries);
+      ran.add(position);
+      yield { type: 'done', stage: stage.name };
+    }
+  }
+
+  // Each declared output is there after the run: a file, or a folder.
+  async #checkOutputs(outputs: readonly RelativePath[]): Promise<void> {
+    for (const output of outputs)
+      try {
+        await stat(join(this.#root, output));
+      } catch (error) {
+        if (hasCode(error, 'ENOENT')) throw new MissingOutputError(output);
+        throw error;
+      }
+  }
+
   // Every reason the stage is stale, in DVC's order, before the upstream.
   async #reasons(
-    { stage, inputs, outputs }: Ordered,
+    ordered: Ordered,
     lock: Lock,
     resolver: ResolverFactory,
   ): Promise<Reason[]> {
-    if (lock.kind === 'absent') return [{ kind: 'never-run' }];
-    if (lock.kind === 'other-format')
-      return [{ kind: 'lock-format', found: lock.found }];
-    const entry = lock.stages[stage.name];
-    if (entry === undefined) return [{ kind: 'never-run' }];
-    return reasonsAgainst(entry, {
+    if (lock.kind !== 'current') return [missingEntry(lock)];
+    const entry = lock.stages[ordered.stage.name];
+    if (entry === undefined) return [missingEntry(lock)];
+    return reasonsAgainst(entry, await this.#current(ordered, resolver));
+  }
+
+  // What the stage uses now: the inputs before its run.
+  async #current(
+    { stage, inputs, outputs }: Ordered,
+    resolver: ResolverFactory,
+  ): Promise<Current> {
+    return {
       definition: definitionFingerprint(stage.definition),
       runtime: runtime(),
       code: await codeIdentity(this.#root, resolver, stage.code),
       inputs: await inputFingerprints(this.#root, inputs),
       outputs: await outputFingerprints(this.#root, outputs),
-    });
+    };
   }
+}
+
+// Why a stage has no entry to compare with: a lock of another format, or none.
+function missingEntry(lock: Lock): Reason {
+  return lock.kind === 'other-format'
+    ? { kind: 'lock-format', found: lock.found }
+    : { kind: 'never-run' };
 }
 
 function orderedOf(

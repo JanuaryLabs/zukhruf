@@ -1,6 +1,6 @@
 # @zukhruf/incremental
 
-> **In progress.** This README, the glossary and the decision records are the accepted API on paper (Ezz, 2026-12-10, backlog #7756); the code follows them. Built so far: the types, the errors, `Pipeline`'s constructor checks, order and `graph()`, and `plan`. `run` is not built yet.
+> **In progress.** This README, the glossary and the decision records are the accepted API on paper (Ezz, 2026-12-10, backlog #7756); the code follows them. Built so far: the types, the errors, `Pipeline`'s constructor checks, order and `graph()`, `plan`, and `run` with the lock writer. The package is not published yet.
 
 A program that makes files in steps, such as an evaluation that runs systems, asks a model for judgments and scores the runs, repeats every step at each call. A step that takes an hour or costs money must not run again when nothing it used changed. A step that must run again must not be skipped. This package runs such steps as stages: each stage declares the files it reads, the files it writes, the settings that change its result, and the modules of its code. The package orders the stages by their files, and runs a stage only when a fingerprint of what it used changed since its last run. It records each run in a lock file, so the next process knows what the last one used.
 
@@ -79,7 +79,7 @@ A stage is data with one function. Each field says one thing that the stage uses
 | `trigger`    | `'automatic'`: runs when it is stale and selected. `'manual'`: runs only when it is a target ([ADR 0004](./docs/adr/0004-every-cycle-is-refused-and-a-manual-stage-runs-only-as-a-target.md)). |
 | `inputs`     | Paths and globs under the root. A path to a folder holds every file under it. A glob with no match is a valid, empty input.                                                                    |
 | `outputs`    | Paths of files and folders under the root that the stage writes. Each must exist after the run.                                                                                                |
-| `definition` | A JSON value of the settings that change the result beyond the files, such as a model name or a depth. It is hashed as canonical JSON.                                                         |
+| `definition` | A JSON value of the settings that change the result beyond the files, such as a model name or a depth. It is hashed as canonical JSON (RFC 8785, with the npm package `canonicalize`).         |
 | `code`       | The entry modules of the code that the stage runs, at least one. The package fingerprints their static import closure.                                                                         |
 | `run`        | The work. It gets the input files that the package fingerprinted, and a signal.                                                                                                                |
 
@@ -121,18 +121,18 @@ A target that names no stage is an `UnknownTargetError`, which names the known s
 
 A stage is up to date when its lock entry matches what it uses now. The package compares in DVC's order, and reports every reason, not only the first ([ADR 0005](./docs/adr/0005-a-stage-is-stale-when-a-content-fingerprint-of-what-it-used-changed.md)):
 
-| Reason           | When                                                                                                                                                           |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `never-run`      | The lock has no entry for the stage.                                                                                                                           |
-| `lock-format`    | The lock was written in another format version.                                                                                                                |
-| `definition`     | The canonical JSON of the definition has another sha256.                                                                                                       |
-| `runtime`        | Node's version, the platform or the architecture changed.                                                                                                      |
-| `module`         | A module of the code closure that is not under `node_modules` is new, modified or deleted.                                                                     |
-| `package`        | A package that the closure reaches, or a package that it depends on in the installed tree, is new, deleted or at another version.                              |
-| `untracked-code` | The closure cannot be known: an `import()` of an expression, a specifier that does not resolve, or a URL that is not a file. The stage is stale at every call. |
-| `input`          | An input file is new, modified or deleted.                                                                                                                     |
-| `output`         | An output file is modified or deleted.                                                                                                                         |
-| `upstream`       | A stage upstream will run. The run checks this stage again after it.                                                                                           |
+| Reason           | When                                                                                                                                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `never-run`      | The lock has no entry for the stage.                                                                                                                                                                                      |
+| `lock-format`    | The lock was written in another format version.                                                                                                                                                                           |
+| `definition`     | The canonical JSON of the definition has another sha256.                                                                                                                                                                  |
+| `runtime`        | Node's version, the platform or the architecture changed.                                                                                                                                                                 |
+| `module`         | A module of the code closure that is not under `node_modules` is new, modified or deleted.                                                                                                                                |
+| `package`        | A package that the closure reaches, or a package that it depends on in the installed tree, is new, deleted or at another version.                                                                                         |
+| `untracked-code` | The closure cannot be known: an `import()` of an expression, a specifier that does not resolve, a URL that is not a file, a module that Node runs as CommonJS, or a call that requires. The stage is stale at every call. |
+| `input`          | An input file is new, modified or deleted.                                                                                                                                                                                |
+| `output`         | An output file is modified or deleted.                                                                                                                                                                                    |
+| `upstream`       | A stage upstream will run. The run checks this stage again after it.                                                                                                                                                      |
 
 The input fingerprints are taken before the stage runs, and the output fingerprints after it. An input edited during a run is thus stale at the next call.
 
@@ -150,7 +150,10 @@ The input fingerprints are taken before the stage runs, and the output fingerpri
 - The status of each stage is computed again just before it, so an upstream stage that wrote the same bytes cuts the run off there (early cutoff).
 - After each stage, the lock is written again with `atomicWrite` of `@zukhruf/fs`, as DVC writes `dvc.lock` after each stage.
 - A stage that throws, or that does not write a declared output, ends the stream with `StageFailedError`. The lock keeps the stages before it. The failed stage keeps its old entry, and no stage after it runs.
-- The `signal` stops the run before the next stage, and the running stage gets it.
+- The `signal` stops the run before the next stage, and the running stage gets it. An abort ends the stream with the signal's reason, between two stages and during one, as Node's functions that take a signal end; the aborted stage writes no lock entry. A stage that throws while the signal is not aborted fails as `StageFailedError`, with its error as the `cause`.
+- A manual stage that is not a target gives no event: it never runs, and `plan` shows it as `hold`.
+- The lock is written after each stage that ran. A run in which every stage is skipped or cut off does not write it.
+- The file lock `<lock>.lock` is a SQLite file that stays beside the lock. The host keeps it out of git.
 - The package never deletes an output, before or after a run ([ADR 0008](./docs/adr/0008-the-package-never-deletes-an-output.md)).
 
 ## Commit the lock file
@@ -173,7 +176,7 @@ The lock file is the record of what made each output: for each stage, the hash o
 }
 ```
 
-- The keys are sorted, so a run that changed nothing writes the same bytes and git shows no diff.
+- The stage names and the keys of `modules`, `packages`, `inputs` and `outputs` are sorted, and each entry has its fields in the order above, as JSON indented by two spaces with a newline at the end. A run that changed nothing writes the same bytes, so git shows no diff.
 - `modules`, `packages`, `inputs` and `outputs` are four snapshots of `@zukhruf/snapshot-differential`. Their keys are plain paths and package names, as in `dvc.lock`, so a git diff of the lock reads plainly; at the boundary each becomes the differential's key, the JSON array of the primary key values ([ADR 0009](./docs/adr/0009-the-lock-compares-its-snapshots-with-zukhruf-snapshot-differential.md)).
 - A stage that the list no longer declares has no entry after the next write, as DVC rewrites `dvc.lock` from the stages it knows.
 - The lock's path is an input of the `Pipeline`, under its root. Its file lock is `<lock>.lock` beside it.
@@ -183,7 +186,7 @@ The lock file is the record of what made each output: for each stage, the hash o
 - **Own code by content.** The package resolves the static imports of each entry module, with the given export conditions, as the process resolves them. A module whose real path has no `node_modules` segment is own code, and its sha256 is in the lock. A workspace package behind a symlink is own code too, because its version does not change when its source does.
 - **Packages by version.** A module under `node_modules` is a package: its name and version come from its `package.json`, and the walk of the source stops there. The package then walks the installed tree from that package, through each `dependencies` entry resolved from its folder, and records every name and version, so a bump of a nested package is seen. Gradle hashes what is installed in the same way.
 - **The runtime.** `process.version`, `process.platform` and `process.arch`, as wireit records the Node version and the platform.
-- **What cannot be known is stale.** An `import()` of an expression, an unresolved specifier or a non-file URL makes the stage stale at every call, with the reason `untracked-code`. Gradle turns off caching for code that it cannot identify, and wireit runs a script that is not fully tracked at every call.
+- **What cannot be known is stale.** An `import()` of an expression, an unresolved specifier or a non-file URL makes the stage stale at every call, with the reason `untracked-code`. So does an own module that Node runs as CommonJS (`why: 'commonjs'`), and a call of `require`, of `createRequire` or of a member named `require` in an ES module (`why: 'require'`, with the call's text): the package follows ESM loads only. A module is CommonJS by Node's rule: a `.cjs` or `.cts` file, or another file whose nearest `package.json` says `"type": "commonjs"`, or has no `"type"` and the file has no `import` or `export` (Node's syntax detection). Gradle turns off caching for code that it cannot identify, and wireit runs a script that is not fully tracked at every call.
 
 - **Several installed versions of one package** are one key with the versions sorted and joined by `, `, such as `"semver": "6.3.1, 7.7.2"`, so the lock keeps one key per name.
 - **A module outside the root**, such as a workspace package beside it, has a path with `..` from the root, such as `../../packages/retrieval/src/index.ts`.
@@ -252,7 +255,7 @@ The stages of retrieval-eval, with no fill stage (retrieval-eval 69d6304: the ju
 ```ts
 // @zukhruf/incremental
 
-/** A JSON value. A definition is hashed as canonical JSON (sorted keys, no spaces). */
+/** A JSON value. A definition is hashed as canonical JSON (RFC 8785: sorted keys, no spaces). NaN, an infinity and a lone surrogate are refused. */
 type JsonValue =
   | null
   | boolean
@@ -335,8 +338,14 @@ type Reason =
   | {
       readonly kind: 'untracked-code';
       readonly module: string;
-      readonly specifier: string;
-      readonly why: 'dynamic' | 'unresolved' | 'not-a-file';
+      readonly specifier: string; // the specifier, the expression of an import(), or the call that requires
+      readonly why: 'dynamic' | 'unresolved' | 'not-a-file' | 'require';
+    }
+  /** A module that Node runs as CommonJS. */
+  | {
+      readonly kind: 'untracked-code';
+      readonly module: string;
+      readonly why: 'commonjs';
     }
   | {
       readonly kind: 'input';
@@ -455,12 +464,12 @@ class PipelineBusyError extends Error {
 
 ## What a call does underneath
 
-| Call                  | What happens                                                                                                                                                                                                                                                                                                                                                      |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new Pipeline({...})` | Normalizes each path to POSIX under the root. Builds an edge from each writer to each reader whose input overlaps its output, also from a manual stage. Sorts the stages with Kahn's algorithm, ties in list order. Throws `InvalidPipelineError` with every problem at once. No I/O.                                                                             |
-| `graph()`             | Gives the nodes and edges that the constructor built.                                                                                                                                                                                                                                                                                                             |
-| `plan(selection)`     | Checks the targets. Selects the targets and the automatic stages upstream of them. Reads the lock. For each stage in order, compares the lock entry with the definition, the runtime, the code closure, the inputs and the outputs, and collects every reason. A stage downstream of one that will run gets `upstream`. Writes nothing.                           |
-| `run(selection)`      | `FileLock.tryLock()` of `@zukhruf/fs` on `<lock>.lock`, else `PipelineBusyError`. For each stage of the plan: computes the status again; up to date gives `skip` or `cutoff`; stale fingerprints the inputs, calls `run`, fingerprints the outputs, then writes the lock with `atomicWrite`. A throw or a missing output ends the stream with `StageFailedError`. |
+| Call                  | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new Pipeline({...})` | Normalizes each path to POSIX under the root. Builds an edge from each writer to each reader whose input overlaps its output, also from a manual stage. Sorts the stages with Kahn's algorithm, ties in list order. Throws `InvalidPipelineError` with every problem at once. No I/O.                                                                                                                                                             |
+| `graph()`             | Gives the nodes and edges that the constructor built.                                                                                                                                                                                                                                                                                                                                                                                             |
+| `plan(selection)`     | Checks the targets. Selects the targets and the automatic stages upstream of them. Reads the lock. For each stage in order, compares the lock entry with the definition, the runtime, the code closure, the inputs and the outputs, and collects every reason. A stage downstream of one that will run gets `upstream`. Writes nothing.                                                                                                           |
+| `run(selection)`      | `FileLock.tryLock()` of `@zukhruf/fs` on `<lock>.lock`, else `PipelineBusyError`. For each selected stage in order: computes the status again; up to date gives `skip`, or `cutoff` when an upstream stage ran in this call; stale fingerprints the code and the inputs, calls `run`, checks each output, fingerprints the outputs, then writes the lock with `atomicWrite`. A throw or a missing output ends the stream with `StageFailedError`. |
 
 ## Why not an npm package
 

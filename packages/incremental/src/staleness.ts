@@ -95,15 +95,58 @@ function packageReason(difference: Difference): Reason {
   };
 }
 
-// A diff of the lock's snapshot with the scan. The lock keeps plain paths
-// and names; the differential's key is the JSON array of the primary key
-// values (its glossary's "Key"), so each key is converted here and back.
-// The diff never reaches its state's store: plan writes nothing.
+/**
+ * The lock entry of a run: the finish state of each set's diff with the saved
+ * entry, or with nothing when the stage has none.
+ */
+export async function entryOf(
+  saved: LockEntry | undefined,
+  current: Current,
+): Promise<LockEntry> {
+  const snapshot = async (
+    name: string,
+    entries: Fingerprints | undefined,
+    scan: ReadonlyMap<string, string>,
+  ): Promise<Fingerprints> =>
+    (await diffOf(name, entries ?? {}, scan)).snapshot;
+  return {
+    definition: current.definition,
+    runtime: current.runtime,
+    modules: await snapshot('modules', saved?.modules, current.code.modules),
+    packages: await snapshot(
+      'packages',
+      saved?.packages,
+      current.code.packages,
+    ),
+    inputs: await snapshot('inputs', saved?.inputs, current.inputs),
+    outputs: await snapshot('outputs', saved?.outputs, current.outputs),
+  };
+}
+
 async function differences(
   name: string,
   saved: Fingerprints,
   scan: ReadonlyMap<string, string>,
-): Promise<Difference[]> {
+): Promise<readonly Difference[]> {
+  return (await diffOf(name, saved, scan)).differences;
+}
+
+type Diff = {
+  readonly differences: readonly Difference[];
+  /** The saved entries with the finish state applied, sorted by key. */
+  readonly snapshot: Fingerprints;
+};
+
+// A diff of the lock's snapshot with the scan. The lock keeps plain paths
+// and names; the differential's key is the JSON array of the primary key
+// values (its glossary's "Key"), so each key is converted here and back.
+// The finish state is applied to a copy of the saved entries: plan uses only
+// the differences, and run writes the snapshot.
+async function diffOf(
+  name: string,
+  saved: Fingerprints,
+  scan: ReadonlyMap<string, string>,
+): Promise<Diff> {
   const differential = new SnapshotDifferential<Fingerprinted>({
     name,
     primaryKey: ['path'],
@@ -122,6 +165,7 @@ async function differences(
     .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([path, fingerprint]) => ({ path, fingerprint }));
   const found: Difference[] = [];
+  const snapshot = new Map(Object.entries(saved));
   for await (const change of differential.diff(records, index)) {
     if (change.type === 'insert')
       found.push({
@@ -143,7 +187,30 @@ async function differences(
           `The ${name} snapshot deleted a key that is not a path`,
         );
       found.push({ key, change: 'deleted', before: saved[key]! });
+    } else if (change.type === 'finish') {
+      for (const key of change.state.snapshot.remove)
+        snapshot.delete(pathOf(name, key));
+      for (const [key, entry] of change.state.snapshot.put) {
+        if (typeof entry !== 'string')
+          throw new TypeError(
+            `The ${name} snapshot saved an expiry, which the lock does not keep`,
+          );
+        snapshot.set(pathOf(name, key), entry);
+      }
     }
   }
-  return found;
+  return {
+    differences: found,
+    snapshot: Object.fromEntries(
+      [...snapshot].sort(([a], [b]) => (a < b ? -1 : 1)),
+    ),
+  };
+}
+
+// The plain path of a differential's key, the JSON array of one path.
+function pathOf(name: string, key: string): string {
+  const values: unknown = JSON.parse(key);
+  if (!Array.isArray(values) || typeof values[0] !== 'string')
+    throw new TypeError(`The ${name} snapshot has a key that is not a path`);
+  return values[0];
 }

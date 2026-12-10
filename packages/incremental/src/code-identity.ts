@@ -1,9 +1,9 @@
 import { readFile, realpath } from 'node:fs/promises';
 import { findPackageJSON, isBuiltin } from 'node:module';
-import { dirname, extname, relative } from 'node:path';
+import { basename, dirname, extname, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { parseSync } from 'oxc-parser';
+import { Visitor, parseSync } from 'oxc-parser';
 import { ResolverFactory } from 'oxc-resolver';
 
 import { fileFingerprint, posixPath } from './fingerprint.ts';
@@ -83,9 +83,18 @@ export async function codeIdentity(
     }
     modules.set(shown(file), await fileFingerprint(file));
     if (!parsed.has(extname(file))) continue;
-    for (const request of await requestsOf(file)) {
-      if (request.kind === 'dynamic') {
-        untracked.push(untrackedCode(shown(file), request.text, 'dynamic'));
+    const loads = await loadsOf(file);
+    if (loads.kind === 'commonjs') {
+      untracked.push({
+        kind: 'untracked-code',
+        module: shown(file),
+        why: 'commonjs',
+      });
+      continue;
+    }
+    for (const request of loads.requests) {
+      if (request.kind !== 'static') {
+        untracked.push(untrackedCode(shown(file), request.text, request.kind));
         continue;
       }
       const resolved = resolve(resolver, file, request.specifier);
@@ -109,28 +118,39 @@ export async function codeIdentity(
   };
 }
 
+type UntrackedRequest = Extract<UntrackedCode, { readonly specifier: string }>;
+
 function untrackedCode(
   module: string,
   specifier: string,
-  why: UntrackedCode['why'],
+  why: UntrackedRequest['why'],
 ): UntrackedCode {
   return { kind: 'untracked-code', module, specifier, why };
 }
 
 type Request =
   | { readonly kind: 'static'; readonly specifier: string }
-  | { readonly kind: 'dynamic'; readonly text: string };
+  | { readonly kind: 'dynamic' | 'require'; readonly text: string };
 
-// The modules that a module loads: each static import and re-export that is
-// not `import type` or `export type`, which Node erases, and each import()
-// of a string literal. An import() of any other expression cannot be known.
-async function requestsOf(file: string): Promise<Request[]> {
+// What a module loads, as Node runs it. A CommonJS module loads through
+// require(), which the package does not follow, so it is not read further.
+type Loads =
+  | { readonly kind: 'commonjs' }
+  | { readonly kind: 'esm'; readonly requests: readonly Request[] };
+
+// The modules that an ES module loads: each static import and re-export that
+// is not `import type` or `export type`, which Node erases, and each import()
+// of a string literal. An import() of any other expression cannot be known,
+// nor can a call of require, of createRequire or of a member named require.
+async function loadsOf(file: string): Promise<Loads> {
   const source = await readFile(file, 'utf8');
-  const { module, errors } = parseSync(file, source);
+  const { module, program, errors } = parseSync(file, source);
   if (errors.length > 0)
     throw new SyntaxError(
       `The code module ${file} does not parse: ${errors[0]!.message}`,
     );
+  if (await isCommonJs(file, module.hasModuleSyntax))
+    return { kind: 'commonjs' };
   const erased = (start: number): boolean =>
     /^(?:import|export)\s+type\b/.test(source.slice(start));
   const requests: Request[] = [];
@@ -153,7 +173,47 @@ async function requestsOf(file: string): Promise<Request[]> {
         : { kind: 'static', specifier: literal.at(-1)! },
     );
   }
-  return requests;
+  new Visitor({
+    CallExpression(call) {
+      const { callee } = call;
+      const requires =
+        callee.type === 'Identifier'
+          ? callee.name === 'require' || callee.name === 'createRequire'
+          : callee.type === 'MemberExpression' &&
+            !callee.computed &&
+            callee.property.name === 'require';
+      if (requires)
+        requests.push({
+          kind: 'require',
+          text: source.slice(call.start, call.end),
+        });
+    },
+  }).visit(program);
+  return { kind: 'esm', requests };
+}
+
+// Node's rule for the module type: .cjs and .cts are CommonJS, .mjs and .mts
+// are ES modules, and any other file takes the "type" of its nearest
+// package.json; with no "type", a file with import or export syntax is an
+// ES module (Node's syntax detection).
+async function isCommonJs(
+  file: string,
+  hasModuleSyntax: boolean,
+): Promise<boolean> {
+  const extension = extname(file);
+  if (extension === '.cjs' || extension === '.cts') return true;
+  if (extension === '.mjs' || extension === '.mts') return false;
+  // With no package.json above the file, Node 26.14's findPackageJSON gives
+  // the file's own path, not undefined as its documentation says.
+  const manifestPath = findPackageJSON(pathToFileURL(file));
+  const manifest: unknown =
+    manifestPath === undefined || basename(manifestPath) !== 'package.json'
+      ? undefined
+      : JSON.parse(await readFile(manifestPath, 'utf8'));
+  const type = isRecord(manifest) ? manifest.type : undefined;
+  if (type === 'module') return false;
+  if (type === 'commonjs') return true;
+  return !hasModuleSyntax;
 }
 
 type Resolved =

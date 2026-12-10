@@ -39,8 +39,15 @@ export type Reason =
   | {
       readonly kind: 'untracked-code';
       readonly module: string;
+      /** The source text of the request: the specifier, the expression of an import(), or the call that requires. */
       readonly specifier: string;
-      readonly why: 'dynamic' | 'unresolved' | 'not-a-file';
+      readonly why: 'dynamic' | 'unresolved' | 'not-a-file' | 'require';
+    }
+  /** A module that Node runs as CommonJS: the package follows only ESM loads. */
+  | {
+      readonly kind: 'untracked-code';
+      readonly module: string;
+      readonly why: 'commonjs';
     }
   | {
       readonly kind: 'input';

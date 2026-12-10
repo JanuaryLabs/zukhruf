@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-10 (backlog #7756): Ezz gave the go on the API with its name.
 
+Changed 2026-12-10 (step C of #7756): an abort ends the stream with the signal's reason, between two stages and during one, as Node's functions that take a signal end; a host tells "stopped" from "failed" with one check. A stage that throws while the signal is not aborted fails with `StageFailedError` and its error as the `cause`. A manual stage that is not a target gives no event: no event of the four means "held", and `plan` shows it.
+
 Decision-makers: the zukhruf session of #7756, from the leaders below.
 
 A host prints its own headers and decides its exit codes. A package that prints takes that from the host. The progress of a run can be pushed to an observer or pulled from a stream.

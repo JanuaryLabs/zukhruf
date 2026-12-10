@@ -63,7 +63,7 @@ One fact that makes a stage stale, such as an input that was modified or a packa
 _Avoid_: Cause (the cause of an error), diff
 
 **Untracked code**:
-Code whose closure the package cannot know: an `import()` of an expression, an unresolved specifier, a URL that is not a file. A stage with untracked code is stale at every call. Gradle's `doNotTrackState`, wireit's "not fully tracked".
+Code whose closure the package cannot know: an `import()` of an expression, an unresolved specifier, a URL that is not a file, a module that Node runs as CommonJS, a call that requires. A stage with untracked code is stale at every call. Gradle's `doNotTrackState`, wireit's "not fully tracked".
 _Avoid_: Dynamic code, unknown
 
 ### Selection and running

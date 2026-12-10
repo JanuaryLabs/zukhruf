@@ -51,7 +51,9 @@ function textOf(reason: Reason): string {
         ? `package ${reason.name} ${reason.before} -> ${reason.after}`
         : `package ${reason.name}@${reason.version} ${reason.change}`;
     case 'untracked-code':
-      return `untracked code: ${reason.why} "${reason.specifier}" in "${reason.module}"`;
+      return reason.why === 'commonjs'
+        ? `untracked code: commonjs "${reason.module}"`
+        : `untracked code: ${reason.why} "${reason.specifier}" in "${reason.module}"`;
     case 'upstream':
       return `upstream "${reason.stage}"`;
   }

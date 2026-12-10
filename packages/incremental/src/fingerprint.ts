@@ -4,26 +4,14 @@ import { glob, readdir, stat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
+import canonicalize from 'canonicalize';
+
 import { hasCode } from './guards.ts';
 import type { Input, JsonValue, RelativePath } from './stage.ts';
 
-/** The fingerprint of a definition: sha256 of its canonical JSON. */
+/** The fingerprint of a definition: sha256 of its canonical JSON (RFC 8785). */
 export function definitionFingerprint(definition: JsonValue): string {
-  return `sha256:${hash('sha256', canonicalJson(definition))}`;
-}
-
-// The canonical JSON of RFC 8785: object keys sorted by UTF-16 code units, no
-// white space. Strike 2 of this knowledge: the first is
-// packages/vector-decisions/src/service/canonical-json.ts, which takes
-// unknown values; this one takes a JsonValue only.
-function canonicalJson(value: JsonValue): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (typeof value === 'object' && value !== null)
-    return `{${Object.entries(value)
-      .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`)
-      .join(',')}}`;
-  return JSON.stringify(value);
+  return `sha256:${hash('sha256', canonicalize(definition)!)}`;
 }
 
 export function runtime(): string {
