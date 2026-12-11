@@ -1,0 +1,542 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import {
+  type IncomingMessage,
+  type ServerResponse,
+  createServer,
+} from 'node:http';
+import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
+import { describe, test } from 'node:test';
+
+import { createAnthropic } from '@ai-sdk/anthropic';
+import type { Experimental_BatchV4 } from '@ai-sdk/provider';
+import { calcPrice } from '@pydantic/genai-prices';
+import { createClock } from '@sinonjs/fake-timers';
+import { Output } from 'ai';
+import { MockLanguageModelV4, MockProviderV4 } from 'ai/test';
+import { z } from 'zod';
+
+import { TemporaryFiles } from '@zukhruf/fs';
+
+import { AnthropicTokenCounter } from './anthropic/index.ts';
+import { BatchMismatchError } from './batch-mismatch-error.ts';
+import type { BatchRequest } from './batch.ts';
+import { LocalBatch } from './local-batch.ts';
+import { ProviderBatch } from './provider-batch.ts';
+import { UnknownPriceError } from './unknown-price-error.ts';
+
+const score = z.object({ score: z.literal([0, 1, 2, 3]) });
+
+const countBody = z.object({
+  messages: z.tuple([
+    z.object({
+      content: z.tuple([
+        z.object({ type: z.literal('text'), text: z.string() }),
+      ]),
+    }),
+  ]),
+});
+
+// Anthropic's API on a local port. It answers a count_tokens call with the
+// input tokens that inputTokens gives for the request's one prompt, and
+// every other call with 404. received holds each call that reached it, with
+// its JSON body. A body it cannot read gets 500, so the count fails.
+async function anthropicApi(inputTokens: (prompt: string) => Promise<number>) {
+  const received: { readonly route: string; readonly body: unknown }[] = [];
+  async function answer(request: IncomingMessage, response: ServerResponse) {
+    const route = `${request.method} ${request.url}`;
+    const body: unknown = JSON.parse((await text(request)) || 'null');
+    received.push({ route, body });
+    if (route !== 'POST /v1/messages/count_tokens') {
+      response.writeHead(404).end();
+      return;
+    }
+    const [{ content }] = countBody.parse(body).messages;
+    const input_tokens = await inputTokens(content[0].text);
+    response
+      .writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ input_tokens }));
+  }
+  const server = createServer((request, response) => {
+    answer(request, response).catch((error: unknown) => {
+      response.writeHead(500).end(String(error));
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(typeof address === 'object' && address !== null);
+  return {
+    baseURL: `http://127.0.0.1:${address.port}/v1`,
+    received,
+    async [Symbol.asyncDispose]() {
+      server.closeAllConnections();
+      server.close();
+      await once(server, 'close');
+    },
+  };
+}
+
+// Counts of the two prompts of `requests`.
+async function promptTokens(prompt: string): Promise<number> {
+  const tokens = new Map([
+    ['grade q1', 100],
+    ['grade q2', 200],
+  ]).get(prompt);
+  assert.ok(tokens !== undefined, `No count for the prompt ${prompt}`);
+  return tokens;
+}
+
+const requests: readonly BatchRequest[] = [
+  {
+    id: 'q1',
+    type: 'text',
+    instructions: 'You grade.',
+    prompt: 'grade q1',
+    temperature: 0,
+    maxOutputTokens: 40,
+  },
+  {
+    id: 'q2',
+    type: 'text',
+    instructions: 'You grade.',
+    prompt: 'grade q2',
+    temperature: 0,
+    maxOutputTokens: 60,
+  },
+];
+
+// genai-prices' price of Claude Haiku 5.5 for each [input, output] usage,
+// summed in that order.
+function summedCost(
+  usages: readonly (readonly [number, number])[],
+  priceContext: { readonly processing?: 'batch' },
+) {
+  let sum = { input_price: 0, output_price: 0, total_price: 0 };
+  for (const [input_tokens, output_tokens] of usages) {
+    const price = calcPrice(
+      { input_tokens, output_tokens },
+      'claude-haiku-5-5',
+      {
+        providerId: 'anthropic',
+        priceContext,
+      },
+    );
+    assert.ok(price);
+    sum = {
+      input_price: sum.input_price + price.input_price,
+      output_price: sum.output_price + price.output_price,
+      total_price: sum.total_price + price.total_price,
+    };
+  }
+  return sum;
+}
+
+// A batch API whose batch stays pending, so a send waits until its signal
+// aborts and its reference file stays. checked resolves at the first status
+// check, after the file was written.
+function pendingBatchApi() {
+  const checked = Promise.withResolvers<void>();
+  const provider: Experimental_BatchV4 = {
+    specificationVersion: 'v4',
+    provider: 'anthropic.batch',
+    supportedUrls: {},
+    async doStartBatch() {
+      return { batchId: 'batch-1', status: 'pending', warnings: [] };
+    },
+    async doGetBatchStatus() {
+      checked.resolve();
+      return { status: 'pending' };
+    },
+    async doGetBatchResults() {
+      throw new TypeError('A pending batch has no results');
+    },
+  };
+  return { provider, checked: checked.promise };
+}
+
+describe('estimate', () => {
+  test('a provider batch with an Anthropic counter gives the counted input tokens, the max output tokens and their batch price, summed over the requests', async () => {
+    // Arrange
+    await using api = await anthropicApi(promptTokens);
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const batch = new ProviderBatch({
+      provider: createAnthropic({
+        apiKey: 'test-key',
+        baseURL: api.baseURL,
+      }).experimental_batch(),
+      counter: new AnthropicTokenCounter({
+        apiKey: 'test-key',
+        baseURL: api.baseURL,
+      }),
+      model: 'claude-haiku-5-5',
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+
+    // Act
+    const estimate = await batch.estimate({
+      requests,
+      output: Output.object({ schema: score }),
+      signal: undefined,
+    });
+
+    // Assert
+    assert.deepEqual(estimate, {
+      status: 'counted',
+      requests: 2,
+      inputTokens: 300,
+      maxOutputTokens: 100,
+      cost: {
+        low: summedCost(
+          [
+            [100, 0],
+            [200, 0],
+          ],
+          { processing: 'batch' },
+        ),
+        high: summedCost(
+          [
+            [100, 40],
+            [200, 60],
+          ],
+          { processing: 'batch' },
+        ),
+      },
+    });
+  });
+
+  test('the Anthropic counter sends each request to count_tokens with its system and output_config and without max_tokens or temperature, and sends no Message Batch', async () => {
+    // Arrange
+    await using api = await anthropicApi(promptTokens);
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const batch = new ProviderBatch({
+      provider: createAnthropic({
+        apiKey: 'test-key',
+        baseURL: api.baseURL,
+      }).experimental_batch(),
+      counter: new AnthropicTokenCounter({
+        apiKey: 'test-key',
+        baseURL: api.baseURL,
+      }),
+      model: 'claude-haiku-5-5',
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+
+    // Act
+    await batch.estimate({
+      requests,
+      output: Output.object({ schema: score }),
+      signal: undefined,
+    });
+
+    // Assert
+    const format = await Output.object({ schema: score }).responseFormat;
+    assert.ok(format?.type === 'json');
+    assert.deepEqual(
+      api.received.map(({ route }) => route),
+      ['POST /v1/messages/count_tokens', 'POST /v1/messages/count_tokens'],
+    );
+    for (const { body } of api.received) {
+      const { messages, ...rest } = z
+        .record(z.string(), z.unknown())
+        .parse(body);
+      assert.ok(messages !== undefined);
+      assert.deepEqual(rest, {
+        model: 'claude-haiku-5-5',
+        system: [{ type: 'text', text: 'You grade.' }],
+        output_config: {
+          format: { type: 'json_schema', schema: format.schema },
+        },
+      });
+    }
+  });
+
+  test('a provider batch with no counter gives uncounted', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const batch = new ProviderBatch({
+      provider: pendingBatchApi().provider,
+      model: 'claude-haiku-5-5',
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+
+    // Act
+    const estimate = await batch.estimate({
+      requests,
+      output: Output.object({ schema: score }),
+      signal: undefined,
+    });
+
+    // Assert
+    assert.deepEqual(estimate, { status: 'uncounted', requests: 2 });
+  });
+
+  test('a local batch with no counter gives uncounted, and makes no call', async () => {
+    // Arrange
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({
+        languageModels: {
+          'claude-haiku-5-5': new MockLanguageModelV4({
+            provider: 'anthropic.messages',
+            modelId: 'claude-haiku-5-5',
+            doGenerate: async () => {
+              throw new TypeError('An estimate makes no call');
+            },
+          }),
+        },
+      }),
+      model: 'claude-haiku-5-5',
+      concurrency: 2,
+    });
+
+    // Act
+    const estimate = await batch.estimate({
+      requests,
+      output: Output.object({ schema: score }),
+      signal: undefined,
+    });
+
+    // Assert
+    assert.deepEqual(estimate, { status: 'uncounted', requests: 2 });
+  });
+
+  test('a local batch with an Anthropic counter prices the counted tokens at the standard price', async () => {
+    // Arrange
+    await using api = await anthropicApi(promptTokens);
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({
+        languageModels: {
+          'claude-haiku-5-5': new MockLanguageModelV4({
+            provider: 'anthropic.messages',
+            modelId: 'claude-haiku-5-5',
+          }),
+        },
+      }),
+      counter: new AnthropicTokenCounter({
+        apiKey: 'test-key',
+        baseURL: api.baseURL,
+      }),
+      model: 'claude-haiku-5-5',
+      concurrency: 2,
+    });
+
+    // Act
+    const estimate = await batch.estimate({
+      requests,
+      output: Output.object({ schema: score }),
+      signal: undefined,
+    });
+
+    // Assert
+    assert.deepEqual(estimate, {
+      status: 'counted',
+      requests: 2,
+      inputTokens: 300,
+      maxOutputTokens: 100,
+      cost: {
+        low: summedCost(
+          [
+            [100, 0],
+            [200, 0],
+          ],
+          {},
+        ),
+        high: summedCost(
+          [
+            [100, 40],
+            [200, 60],
+          ],
+          {},
+        ),
+      },
+    });
+  });
+
+  test('a provider batch whose reference holds a batch of the same requests gives resumed, and counts nothing', async () => {
+    // Arrange
+    await using api = await anthropicApi(promptTokens);
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const pending = pendingBatchApi();
+    const batch = new ProviderBatch({
+      provider: pending.provider,
+      counter: new AnthropicTokenCounter({
+        apiKey: 'test-key',
+        baseURL: api.baseURL,
+      }),
+      model: 'claude-haiku-5-5',
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+    const controller = new AbortController();
+    const first = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: controller.signal,
+      }),
+    );
+    await pending.checked;
+    controller.abort(new Error('the process ended'));
+    await assert.rejects(first);
+
+    // Act
+    const estimate = await batch.estimate({
+      requests,
+      output: Output.object({ schema: score }),
+      signal: undefined,
+    });
+
+    // Assert
+    assert.deepEqual(estimate, { status: 'resumed', requests: 2 });
+    assert.deepEqual(api.received, []);
+  });
+
+  test('a provider batch whose reference holds a batch of other requests throws BatchMismatchError', async () => {
+    // Arrange
+    await using api = await anthropicApi(promptTokens);
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const pending = pendingBatchApi();
+    const batch = new ProviderBatch({
+      provider: pending.provider,
+      counter: new AnthropicTokenCounter({
+        apiKey: 'test-key',
+        baseURL: api.baseURL,
+      }),
+      model: 'claude-haiku-5-5',
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+    const controller = new AbortController();
+    const first = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: controller.signal,
+      }),
+    );
+    await pending.checked;
+    controller.abort(new Error('the process ended'));
+    await assert.rejects(first);
+
+    // Act
+    const estimate = batch.estimate({
+      requests: requests.slice(0, 1),
+      output: Output.object({ schema: score }),
+      signal: undefined,
+    });
+
+    // Assert
+    await assert.rejects(estimate, BatchMismatchError);
+    assert.deepEqual(api.received, []);
+  });
+
+  test('a request to a model with no price throws UnknownPriceError, and counts nothing', async () => {
+    // Arrange
+    await using api = await anthropicApi(promptTokens);
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const batch = new ProviderBatch({
+      provider: pendingBatchApi().provider,
+      counter: new AnthropicTokenCounter({
+        apiKey: 'test-key',
+        baseURL: api.baseURL,
+      }),
+      model: 'claude-haiku-5-5',
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+
+    // Act
+    const estimate = batch.estimate({
+      requests: [
+        ...requests,
+        { id: 'q3', type: 'text', model: 'no-such-model', prompt: 'grade q3' },
+      ],
+      output: Output.object({ schema: score }),
+      signal: undefined,
+    });
+
+    // Assert
+    await assert.rejects(estimate, UnknownPriceError);
+    assert.deepEqual(api.received, []);
+  });
+
+  test("the signal's abort during a count rejects the estimate with its reason", async () => {
+    // Arrange
+    const arrived = Promise.withResolvers<void>();
+    await using api = await anthropicApi(async () => {
+      arrived.resolve();
+      return new Promise<number>(() => {});
+    });
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const batch = new ProviderBatch({
+      provider: pendingBatchApi().provider,
+      counter: new AnthropicTokenCounter({
+        apiKey: 'test-key',
+        baseURL: api.baseURL,
+      }),
+      model: 'claude-haiku-5-5',
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+    const controller = new AbortController();
+    const reason = new Error('the caller stopped');
+
+    // Act
+    const estimate = batch.estimate({
+      requests,
+      output: Output.object({ schema: score }),
+      signal: controller.signal,
+    });
+    await arrived.promise;
+    controller.abort(reason);
+
+    // Assert
+    await assert.rejects(estimate, (error) => error === reason);
+  });
+
+  test('an estimate of no requests is counted at zero, and calls nothing', async () => {
+    // Arrange
+    await using api = await anthropicApi(promptTokens);
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const batch = new ProviderBatch({
+      provider: pendingBatchApi().provider,
+      counter: new AnthropicTokenCounter({
+        apiKey: 'test-key',
+        baseURL: api.baseURL,
+      }),
+      model: 'claude-haiku-5-5',
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+    const free = { input_price: 0, output_price: 0, total_price: 0 };
+
+    // Act
+    const estimate = await batch.estimate({
+      requests: [],
+      output: Output.object({ schema: score }),
+      signal: undefined,
+    });
+
+    // Assert
+    assert.deepEqual(estimate, {
+      status: 'counted',
+      requests: 0,
+      inputTokens: 0,
+      maxOutputTokens: 0,
+      cost: { low: free, high: free },
+    });
+    assert.deepEqual(api.received, []);
+  });
+});

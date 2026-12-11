@@ -60,8 +60,47 @@ export type LanguageModelProvider = {
   languageModel(modelId: string): Exclude<LanguageModel, string>;
 };
 
+// What a send of the same options would pay, known before it (ADR 0010):
+// counted, with the input tokens that the provider's count endpoint gives
+// for the requests, and their cost from no output (low) up to each
+// request's max output (high); resumed, when a saved batch of the same
+// requests runs already, so nothing new is paid; or uncounted, when the
+// batch has no token counter, so the cost is not known.
+export type BatchEstimate =
+  | {
+      readonly status: 'counted';
+      readonly requests: number;
+      readonly inputTokens: number;
+      readonly maxOutputTokens: number;
+      readonly cost: {
+        readonly low: ModelPriceCalculationResult;
+        readonly high: ModelPriceCalculationResult;
+      };
+    }
+  | { readonly status: 'resumed'; readonly requests: number }
+  | { readonly status: 'uncounted'; readonly requests: number };
+
+// The tokens of one request as its provider counts them: its input, and the
+// most output that the request lets the model give.
+export type TokenCount = {
+  readonly inputTokens: number;
+  readonly maxOutputTokens: number;
+};
+
+// Counts the tokens of requests through one provider's own count endpoint,
+// the way that provider gets them (Strategy, one for each provider). It
+// gives one count for each request, keyed by the request's id.
+export interface TokenCounter {
+  count(options: {
+    readonly requests: readonly ModelRequest[];
+    readonly output: Output.Output<unknown>;
+    readonly signal: AbortSignal | undefined;
+  }): Promise<ReadonlyMap<string, TokenCount>>;
+}
+
 // How many requests travel (Strategy): through a provider's batch API, or
 // one call each from here. A batch knows nothing of what the requests ask.
 export interface Batch {
   send(options: BatchOptions): AsyncIterable<BatchResult>;
+  estimate(options: BatchOptions): Promise<BatchEstimate>;
 }

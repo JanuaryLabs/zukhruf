@@ -1,0 +1,47 @@
+# A batch estimates a send from the provider's own token count and its price
+
+Status: Accepted 2026-12-11 (backlog #7910).
+
+Decision-makers: Ezz, on the API (his go on 2026-12-11, after the before and after in chat) and on the source of the count ("It's important not to use any kind of tokenizers to actually measure this, unless the API can tell you how much this would cost, then just skip it."); the session that implemented #7910, on the rest from the evidence below.
+
+retrieval-eval's `plan` must show what each held judge stage costs, and its `judge` must refuse a batch above a declared budget (#7866, finding 13). A batch knew its cost only after the provider ran it: `send` was the one method of `Batch`, and a result carried its `cost` ([ADR 0009](./0009-a-batch-prices-each-succeeded-result-with-genai-prices.md)). The AI SDK has no API that counts tokens: no `countTokens` in `ai` 7.1.4, `@ai-sdk/provider` 4.0.40 or the provider packages, and vercel/ai#19376 ("Add provider-aware input token counting") is open. The providers do count: Anthropic's `POST /v1/messages/count_tokens` takes a Messages body and gives `{ input_tokens }`, at no cost, with a rate limit apart from message calls ([token counting](https://platform.claude.com/docs/en/build-with-claude/token-counting)).
+
+## Decision
+
+- `Batch` has `estimate(options: BatchOptions): Promise<BatchEstimate>` beside `send`. It fills the requests with the same `BatchDefaults` as `send` ([ADR 0007](./0007-a-batch-holds-the-default-model-and-provider-options-and-a-request-may-replace-them.md)), so it counts the requests that `send` sends.
+- `BatchEstimate` is a discriminated union:
+  - `counted`: `requests`, `inputTokens` (the sum of each request's count), `maxOutputTokens` (the sum of each request's most output) and `cost: { low, high }`, each a genai-prices `ModelPriceCalculationResult`.
+  - `resumed`: the `ProviderBatch`'s reference holds a batch with the sha256 of these requests ([ADR 0004](./0004-a-provider-batch-saves-its-reference-with-the-sha256-of-its-requests.md)). A `send` attaches to it, so nothing new is paid, and nothing is counted. A reference of other requests throws `BatchMismatchError`, as `send` does. A `LocalBatch` saves no state, so it never gives `resumed`.
+  - `uncounted`: the batch has no token counter, so the cost is not known.
+- A token counter (`TokenCounter`) counts requests through one provider's own count endpoint (Strategy, as LiteLLM's `BaseTokenCounter`). The host gives it to the batch: `new ProviderBatch({ counter, … })`, `new LocalBatch({ counter, … })`. With no counter, the estimate is `uncounted`. The package never counts on its own: no tokenizer, no characters ÷ 4, no `ai`'s `tokenUsage()` (Ezz's ruling).
+- Each request is priced on its own with the batch's `BatchPrices` and `PriceContext` (`{ processing: 'batch' }` for `ProviderBatch`, `{}` for `LocalBatch`), then the batch sums them: `low` at the counted input and no output, `high` at the counted input and the request's most output. A price can depend on the size of one request (genai-prices bills each token of a Claude Haiku 5.5 request above 100,000 prompt tokens at the higher rate), so a sum of tokens priced once would be wrong. Every input token is priced at the uncached rate, the higher one: which cache reads a send hits is not known before it.
+- The estimate looks up each model's price before anything else, as `send` does, so a model with no price throws `UnknownPriceError` before a count.
+- An estimate of no requests is `counted` at zero and calls nothing, in the spirit of [ADR 0008](./0008-an-empty-send-gives-no-result.md): an empty send pays nothing and reads no file.
+- `AnthropicTokenCounter`, from the subpath `@zukhruf/batch/anthropic`, counts each request with the body that the batch sends for it. It builds its own Anthropic batch API with `createAnthropic({ apiKey, baseURL, fetch })`, and runs the same `experimental_startBatch` that `ProviderBatch` runs. Its `fetch` keeps the body of the `POST …/messages/batches` and throws a private error, so nothing is sent; the counter catches only that error. Then it posts each request's `params` to `…/messages/count_tokens`, with the headers of the batch request, at most 10 at once, under the caller's signal. The count body keeps only the fields of `@anthropic-ai/sdk` 1.6.0's `MessageCountTokensParams` (an allow-list), because the endpoint refuses every other field. `maxOutputTokens` is each request's `params.max_tokens`, which the AI SDK fills with the model's maximum output when the request sets no `maxOutputTokens`.
+- `@ai-sdk/anthropic` is an optional peer dependency of `@zukhruf/batch`. Only the `./anthropic` subpath imports it, so a host that does not use Anthropic does not load it. This follows `@zukhruf/sql`, whose engine subpath `./postgres` takes `pg` and `postgres` as optional peers, as Drizzle's driver subpaths do ([sql ADR 0001](../../../sql/docs/adr/0001-one-package-zukhruf-sql-gives-the-sql-server-and-postgres-ports-and-clients-under-an-engine-subpath.md)).
+- The budget stays in the host. A batch is a way of sending ([ADR 0002](./0002-a-batch-is-a-way-of-sending-not-a-model.md)); how much a caller may spend is the caller's policy. Inspect AI's `cost_limit` and LiteLLM's `max_budget` also live in the runner, not in the client that counts.
+
+## Considered Options
+
+- **A count body built by the package from the filled request** (research option B1). It copies what the AI SDK does inside `startBatch` (the prompt conversion, the structured output's schema in `output_config.format`, the system message), so it can count another body than the one sent. LiteLLM and LangChain count with the body of their own send path, which is the reason for the chosen option.
+- **A count through the AI SDK** (`doCountTokens`, vercel/ai#19376, option B3). It is the root fix, but it is not ours to ship: the PR #12176 for it closed unmerged. When it lands, the counter changes its mechanism and keeps its shape.
+- **Count a sample of the requests and extrapolate.** That is a local estimate, which the ruling excludes. The count is free, and Anthropic's lowest tier allows 5,000 count calls a minute.
+- **A `budget` option on `send`.** It fails the zero-consumer test, and it would choose between `low` and `high` for the host.
+- **`cost?: …` beside the counts.** An optional field that is empty for a resumed or an uncounted batch would hold filler. Each case is its own member of the union.
+
+## Consequences
+
+- A host shows the cost range of a batch before it pays, and refuses it above its budget with one comparison.
+- A count is one call for each request: 2,000 requests take 2,000 free calls.
+- `high` uses the model's maximum output (for example 64,000 tokens) for a request with no `maxOutputTokens`. A host that wants a tight `high` sets `maxOutputTokens` on its requests.
+- The counter depends on the URL and the body of the AI SDK's Anthropic batch call, which no public API guarantees. A change there shows as a failed estimate test, not as a wrong count: a call to another URL throws `TypeError`, and a body without `requests[].params.max_tokens` fails its parse.
+- The counter takes the API key and base URL apart from the batch's provider, so a host gives them twice.
+- Anthropic calls its count an estimate that can differ from the billed input by a small amount. The count ignores prompt caching.
+- The AI Gateway and OpenRouter have no count endpoint, so their batches give `uncounted`. OpenAI (`POST /v1/responses/input_tokens`) and Gemini (`countTokens`) have one; a counter for each can come when a host needs it.
+
+## Confirmation
+
+- The offline probe of 2026-12-11 (#7910): `createAnthropic({ fetch, baseURL })` with a local `node:http` server as `baseURL`. `experimental_startBatch` called the given `fetch` once with `POST …/v1/messages/batches` and the body `{ requests: [{ custom_id, params }] }` (`params` with `model`, `max_tokens` 64000, `temperature`, `output_config`, `system`, `messages`). The thrown error came back to the caller as it was, and the server saw no request.
+- The free count calls of 2026-12-11 with Ezz's key (model `claude-haiku-5-5`, `anthropic-version: 2023-06-01`): `model` and `messages` gave 15 tokens, with `system` 22, with an `output_config` JSON schema 200. `max_tokens`, `temperature`, `stop_sequences`, `metadata` and `top_p` each gave 400 "Extra inputs are not permitted".
+- `src/estimate.test.ts`, with a local `node:http` server as Anthropic's API: the counted sums and both costs of two requests; the count bodies keep `system` and `output_config` and hold no `max_tokens` or `temperature`; no `/messages/batches` request reaches the server; `uncounted` without a counter, for both batches; the standard price for a `LocalBatch`; `resumed` after a send stopped during its wait; `BatchMismatchError` for other requests; `UnknownPriceError` before a count; the signal's reason when it aborts during a count; zero for no requests. 14 of 15 mutants were caught; the one that drops the signal made the abort test hang until the time limit.
+- Leaders: LiteLLM `litellm/llms/base_llm/base_utils.py` `BaseTokenCounter` (one counter for each provider; `None` when it cannot count); LangChain `langchain_anthropic/chat_models.py` `get_num_tokens_from_messages` (counts with the kwargs it sends); Inspect AI `src/inspect_ai/util/_limit.py` `cost_limit` (the budget in the runner).
