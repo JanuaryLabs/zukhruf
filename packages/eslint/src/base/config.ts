@@ -7,6 +7,7 @@ import tseslint from 'typescript-eslint';
 
 import noCollectLoop from '../async-values/no-collect-loop.ts';
 import noPromiseField from '../async-values/no-promise-field.ts';
+import noStaticMethod from '../class-shape/no-static-method.ts';
 import noPhaseFlag from '../class-state/no-phase-flag.ts';
 import noCapturedAssignment from '../closure-state/no-captured-assignment.ts';
 import { type Concept, enable } from '../concept.ts';
@@ -63,6 +64,7 @@ const rules = {
   'no-node-env': noNodeEnv,
   'no-ts-beside-dts': noTsBesideDts,
   'no-of-suffix': noOfSuffix,
+  'no-static-method': noStaticMethod,
   'no-reflect-get-chain': noReflectGetChain,
   'no-process-global-write': noProcessGlobalWrite,
   'no-add-issue-string': noAddIssueString,
@@ -227,6 +229,15 @@ export const base: Concept = {
         name: 'zukhruf/base/naming',
         files: SOURCE,
         rules: { 'zukhruf/no-of-suffix': 'warn' },
+      },
+      {
+        // A static method other than a sync from or parse that returns its own
+        // class is a factory, a format or a helper parked on a class. A
+        // warning until the packages move off their statics (ADR 0020, #6278).
+        // It reads types, so it covers the files that typed lint parses.
+        name: 'zukhruf/base/static-method',
+        files: TYPESCRIPT,
+        rules: { 'zukhruf/no-static-method': 'warn' },
       },
       {
         // A SQL Server client written over mssql or tedious owns its sessions,
