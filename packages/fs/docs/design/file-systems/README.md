@@ -220,7 +220,7 @@ _Avoid_: Checksum, fingerprint, version, stamp (a file stamp is the stat data of
 
 1. [Read a test collection at a Hub commit](../../recipes/draft-read-a-test-collection-at-a-hub-commit.md)
 2. [Know when a result is stale](../../recipes/draft-know-when-a-result-is-stale.md)
-3. [Read parquet rows at a Hub commit](../../recipes/draft-read-parquet-rows-at-a-hub-commit.md)
+3. [Read parquet rows at a Hub commit](../../recipes/read-parquet-rows-at-a-hub-commit.md)
 4. [Tell a missing file apart](../../recipes/draft-tell-a-missing-file-apart.md)
 
 ## Decisions

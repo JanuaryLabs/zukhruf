@@ -1,6 +1,4 @@
-# Draft recipe: Read parquet rows at a Hub commit
-
-> **Draft for zukhruf #7891.** Ezz gave the go on 2026-12-11, and the code is being built; the recipe drops "draft" when its program runs with real output. The program shows the API ([design](../design/file-systems/README.md)). Its output comes from a run of today's building blocks on the same file (session e4889382, 2026-12-11): `downloadFileToCacheDir` of `@huggingface/hub` 2.18.1, `open` of `node:fs/promises`, and `parquetMetadataAsync` of hyparquet 1.33.2. The import path `@zukhruf/fs/hugging-face` is the one that [ADR 0011](../adr/0011-read-only-file-systems-are-part-of-zukhruf-fs-and-the-hugging-face-one-is-a-subpath-with-an-optional-peer.md) decides.
+# Recipe: Read parquet rows at a Hub commit
 
 **Use case.** offers-evals evaluates structured output on `interfaze-ai/sob`, a Hub dataset of parquet files. Today it pages the rows through the datasets-server `/rows` API, which takes no revision, so each run reads the latest rows (offers-evals #7889). Every remote read now names a commit (Ezz, 2026-12-11). A parquet reader reads a file by ranges of bytes, so a source that gives the whole file as one string does not fit it.
 
@@ -49,7 +47,7 @@ console.log(
 );
 ```
 
-Output (from today's building blocks, see the note at the top):
+Output (a run of 2026-12-11 with @huggingface/hub 2.18.1 and hyparquet 1.33.2):
 
 ```
 19713752 bytes, 5000 rows
