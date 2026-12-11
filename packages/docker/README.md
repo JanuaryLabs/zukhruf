@@ -328,7 +328,7 @@ A command keeps the process running until it ends, as each request in flight doe
 await reaper.spawn({ Cmd: ['cat'] }, { stdin: true, ref: false });
 ```
 
-`spawn()` gives an exec process: a container process with the `id` of the exec and `inspect()`, which reads the state of the exec (`GET /exec/{id}/json`). `Pid` is 0 until the engine starts the process, also when the answer of the start already came and `Running` is true. `ExitCode` is `null` until the process ends. The engine drops an exec with its container, so for a removed container `inspect()` rejects with `ContainerNotFoundError`. `attach()` gives a container process with no `id`: an attached container has no exec.
+`spawn()` gives an exec process: a container process with the `id` of the exec and `inspect()`, which reads the state of the exec (`GET /exec/{id}/json`). `Pid` is 0 until the engine starts the process, also when the answer of the start already came and `Running` is true. `ExitCode` is `null` until the process ends. The engine drops an exec with its container, so for a removed container `inspect()` and `exitCode` reject with `ContainerNotFoundError`. `attach()` gives a container process with no `id`: an attached container has no exec.
 
 ```ts
 const shell = await container.spawn({ Cmd: ['sh', '-c', 'sleep 300'] });
