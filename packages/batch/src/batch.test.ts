@@ -49,6 +49,8 @@ describe('the batch types', () => {
       provider: new MockProviderV4({
         languageModels: {
           m: new MockLanguageModelV4({
+            provider: 'anthropic.messages',
+            modelId: 'claude-haiku-4-5',
             doGenerate: async () => ({
               content: [{ type: 'text', text: '{"score":2}' }],
               finishReason: { unified: 'stop', raw: 'stop' },
@@ -85,5 +87,57 @@ describe('the batch types', () => {
     // @ts-expect-error the output is unknown until the caller narrows it
     assert.equal(result.output.score, 2);
     assert.equal(score.parse(result.output).score, 2);
+  });
+
+  test('a succeeded result carries its cost, and a failed result has none', async () => {
+    // Arrange
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({
+        languageModels: {
+          m: new MockLanguageModelV4({
+            provider: 'anthropic.messages',
+            modelId: 'claude-haiku-4-5',
+            doGenerate: async () => ({
+              content: [{ type: 'text', text: 'ok' }],
+              finishReason: { unified: 'stop', raw: 'stop' },
+              usage: {
+                inputTokens: {
+                  total: 1,
+                  noCache: 1,
+                  cacheRead: undefined,
+                  cacheWrite: undefined,
+                },
+                outputTokens: { total: 1, text: 1, reasoning: undefined },
+              },
+              warnings: [],
+            }),
+          }),
+        },
+      }),
+      model: 'm',
+      concurrency: 1,
+    });
+
+    // Act
+    const results = await Array.fromAsync(
+      batch.send({
+        requests: [
+          { id: 'priced', type: 'text', prompt: 'p' },
+          { id: 'missing', type: 'text', model: 'missing', prompt: 'p' },
+        ],
+        output: Output.text(),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    const byId = new Map(results.map((result) => [result.id, result]));
+    const priced = byId.get('priced');
+    assert.equal(priced?.status, 'succeeded');
+    assert.ok(priced.cost.total_price > 0);
+    const missing = byId.get('missing');
+    assert.equal(missing?.status, 'failed');
+    // @ts-expect-error a failed result carries no cost
+    assert.equal(missing.cost, undefined);
   });
 });

@@ -59,3 +59,7 @@ test('BrierScore refuses an answer without the probability of the positive label
     /have 1 and 2 values/,
   );
 });
+
+test("BrierScore is a loss, so it declares higherIsBetter false, as scikit-learn's neg_brier_score has greater_is_better=False", () => {
+  assert.equal(new BrierScore().higherIsBetter, false);
+});

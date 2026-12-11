@@ -42,7 +42,7 @@ The rule of a family that compares an answer with its case and gives the input o
 _Avoid_: comparator (that is the rule for two leaves in `./structured`)
 
 **Scorer**:
-An object that gives one ratio for one input, such as `new Recall(new ClassMatches('program'))`. A scorer is named by what it measures. It keeps no result.
+An object that gives one ratio for one input, such as `new Recall(new ClassMatches('program'))`. A scorer is named by what it measures. It keeps no result. It declares its direction, whether a higher value is a better answer (`higherIsBetter`): false for `Unjudged` and `BrierScore`, true for the other scorers of the package.
 _Avoid_: metric (a metric adds the values of many answers)
 
 **Ratio**:
@@ -154,7 +154,7 @@ The two designs of a comparison of many experiments, by the names of R PMCMRplus
 The tests whose value is better, worse or the same in the change experiment, by the direction of the name. Braintrust's `summarize()` gives improvements and regressions. "Ties" is the label of this package.
 
 **Direction**:
-If a higher value of a name is better: `higherIsBetter`, as lm-evaluation-harness gives each metric a `higher_is_better`. The caller gives it, because a scorecard holds names and not scorers. The Brier score is lower-is-better.
+If a higher value of a name is better: `higherIsBetter`, as lm-evaluation-harness gives each metric a `higher_is_better`. Each scorer declares it (ADR 0015). The caller gives it for a name, because a scorecard holds names and not scorers, and reads it from the scorer of that name. The Brier score and `Unjudged` are lower-is-better.
 
 **Scorer assertion**:
 A scorer with its weight, the threshold at which it passes, and the metric it reports under. It reads the case from the vars of the test. An assertion module gives it to promptfoo.

@@ -4,6 +4,7 @@ import type { Scorer } from './scorer.ts';
 
 // The hits of the actual values: Ratio(hits, actual).
 export class Precision<Input> implements Scorer<Input> {
+  readonly higherIsBetter = true;
   readonly #matches: Matches<Input>;
 
   constructor(matches: Matches<Input>) {

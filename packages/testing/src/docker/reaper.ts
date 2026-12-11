@@ -87,8 +87,8 @@ export interface ReaperSettings {
   /** The time a `created` sweep lease gets to start before the reaper removes it. */
   leasePatience: number;
   /**
-   * The readiness bound of a hold: the longest that a process waits for it,
-   * with its image pull, create, start, check of the socket and answer
+   * The readiness bound of a hold: the longest that a process waits for it
+   * from the reaper that runs, with the check of the socket and the answer
    * (ADR 0020, item 15).
    */
   readiness: number;
@@ -501,11 +501,14 @@ expire() {
 
 # Removes each stopped reaper that is older than REAPER_KEPT_TTL, such as a
 # reaper that kept its container (ADR 0031). With no -f: the engine refuses
-# the removal of a reaper that runs.
+# the removal of a reaper that runs. The list gives the time of each create,
+# in the time zone of the reaper, UTC, so the reaper inspects none of them.
 forget() {
-  stopped=$(once docker ps -aq --no-trunc --filter "label=${REAPER_LABEL}" --filter status=exited --filter status=dead) || return 0
-  for id in $stopped; do
-    expired "$id" "$REAPER_KEPT_TTL" || continue
+  stopped=$(once docker ps -a --no-trunc --filter "label=${REAPER_LABEL}" --filter status=exited --filter status=dead --format '{{.ID}} {{.CreatedAt}}') || return 0
+  echo "$stopped" | while read -r id day time rest; do
+    [ -n "$id" ] || continue
+    born=$(date -u -D '%Y-%m-%d %H:%M:%S' -d "$day $time" +%s) || continue
+    [ $((($(date -u +%s) - born) * 1000)) -gt "$REAPER_KEPT_TTL" ] || continue
     once docker rm -v "$id" >/dev/null 2>&1
   done
 }
@@ -622,6 +625,12 @@ done
  * `sh` is PID 1 with no trap for SIGTERM, so SIGTERM does not end it, and the
  * engine sent SIGKILL after the 10 s of the stop timeout. A start after a kill
  * is safe at each point (ADR 0022, ADR 0034).
+ *
+ * The script is the last variable of its environment, and `sh` runs it with
+ * `eval`: the engine's list of containers carries each command and no
+ * environment, and each reaper lists every stopped reaper at its end
+ * (`forget`), so a script in the command made that list grow by its size with
+ * each kept reaper (ADR 0034).
  */
 export function reaperRequest(
   runId: string,
@@ -633,7 +642,7 @@ export function reaperRequest(
   const self = randomUUID();
   return {
     Image: REAPER_IMAGE,
-    Entrypoint: ['sh', '-c', script()],
+    Entrypoint: ['sh', '-c', 'eval "$REAPER_SCRIPT"'],
     Cmd: [],
     StopSignal: 'SIGKILL',
     Env: [
@@ -651,6 +660,7 @@ export function reaperRequest(
       `REAPER_SWEEP_WAIT=${settings.sweepWait}`,
       `REAPER_SWEEP_TRIES=${settings.sweepTries}`,
       `REAPER_LEASE_PATIENCE=${settings.leasePatience}`,
+      `REAPER_SCRIPT=${script()}`,
     ],
     Labels: {
       [REAPER_LABEL]: runId,
@@ -695,7 +705,7 @@ function socketSources(endpoint: string): string[] {
  * server, inspects it, waits `sweepWait` at most for its sweep lease, lists
  * its process leases and removes it; then it lists the database records, and
  * for one record inspects its server and removes the record. The removal of
- * an expired stopped reaper lists them, inspects one and removes it. The
+ * an expired stopped reaper lists them with their ages and removes one. The
  * start of a reaper left `created` lists them, inspects one twice and starts
  * it. Each database to drop, each other expired server, database record or
  * stopped reaper and each other reaper to start adds to this, so a hold that
@@ -706,7 +716,7 @@ export function closingTime(settings: ReaperSettings): number {
   const removal = (retries + 1) * requestTimeout + retries * interval;
   const pass = 4 * removal + requestTimeout;
   const expiry = 7 * requestTimeout + sweepWait;
-  const forgetting = 3 * requestTimeout;
+  const forgetting = 2 * requestTimeout;
   const revival = 4 * requestTimeout;
   const directories = 2 * requestTimeout;
   return (
@@ -770,12 +780,14 @@ interface RunningReaper {
 /**
  * A creator lease of the run `runId` (ADR 0033): the engine removes it when
  * this process ends, and a new reaper waits for its first hold until a hold
- * comes or this lease is gone. A missing image is pulled.
+ * comes or this lease is gone. A missing image is pulled, as a step of its
+ * own.
  */
 async function creatorLease(
   docker: Docker,
   runId: string,
   signal: AbortSignal,
+  steps: HoldSteps,
 ): Promise<EngineLease> {
   const labels = { [TEST_RUN_LABEL]: runId, [LEASE_LABEL]: 'creator' };
   for (;;) {
@@ -784,7 +796,9 @@ async function creatorLease(
       if (lease !== undefined) return lease;
     } catch (error) {
       if (!(error instanceof ImageNotFoundError)) throw error;
+      steps.begin(`the pull of the image ${error.image}`);
       await docker.images.pull(error.image, { signal });
+      steps.begin('the creator lease of the reaper');
     }
   }
 }
@@ -797,7 +811,8 @@ async function creatorLease(
  * one. A missing image is pulled. A reaper that ended and stays, for example
  * one that was stopped, is removed here: nobody else removes it. A `socket` that the
  * engine's host does not have rejects with BindSourceNotFoundError. Each
- * call to the engine stops when `signal` aborts.
+ * call to the engine stops when the signal of `bound` aborts, and `bound`
+ * starts once the reaper runs: each step before waits for its answer.
  *
  * A process that creates the reaper takes a creator lease first, and the
  * reaper names it, as Kubernetes writes the owner of an object when it
@@ -811,16 +826,19 @@ async function running(
   settings: ReaperSettings,
   clock: Clock,
   socket: string,
-  signal: AbortSignal,
+  bound: ReadinessBound,
   steps: HoldSteps,
 ): Promise<RunningReaper | undefined> {
   const name = reaperName(runId);
+  const { signal } = bound;
   await using creation = new AsyncDisposableStack();
   steps.begin('the find of the reaper');
   let reaper = await docker.containers.find(name, { signal });
   if (reaper === undefined) {
     steps.begin('the creator lease of the reaper');
-    const lease = creation.use(await creatorLease(docker, runId, signal));
+    const lease = creation.use(
+      await creatorLease(docker, runId, signal, steps),
+    );
     const request = reaperRequest(
       runId,
       settings,
@@ -874,6 +892,7 @@ async function running(
     throw error;
   }
   if (state === 'running') {
+    bound.start();
     const lease = creation.move();
     return {
       container: reaper,
@@ -962,7 +981,8 @@ const UNVERIFIED = /^unverified (.*)$/;
  * found itself through its socket. A reaper whose socket does not reach its
  * engine is removed, and the next of `sources` is tried. Rejects with an
  * error that names the engine and each source with its result when no source
- * reaches it. Each call to the engine stops when `signal` aborts.
+ * reaches it. Each call to the engine stops when the signal of `bound`
+ * aborts.
  */
 async function answer(
   docker: Docker,
@@ -971,9 +991,10 @@ async function answer(
   settings: ReaperSettings,
   clock: Clock,
   sources: readonly string[],
-  signal: AbortSignal,
+  bound: ReadinessBound,
   steps: HoldSteps,
 ): Promise<Answer> {
+  const { signal } = bound;
   const results = new Map<string, string>();
   for (;;) {
     const socket = sources.find((source) => !results.has(source));
@@ -994,7 +1015,7 @@ async function answer(
         settings,
         clock,
         socket,
-        signal,
+        bound,
         steps,
       );
     } catch (error) {
@@ -1106,36 +1127,67 @@ async function ask(
 }
 
 /**
- * Runs `hold`, a hold of the reaper of `runId`, within its readiness bound
- * (ADR 0020, item 15). The waits of a hold keep no process running, as its
- * exec does not; the timer of the bound does, unless `ref` is false. Past the
- * bound, the signal of the hold aborts with an error that names the reaper,
- * the bound and the step of the hold that was still pending (`HoldSteps`):
- * each call to the engine of the hold stops, and the hold rejects with that
- * error, also for each caller that joined it.
+ * The readiness bound of one try of a hold (ADR 0020, item 15). It starts
+ * when the reaper runs, found running or after its start, as the time limit
+ * of Ryuk and the startup time limit of a server start after their start:
+ * the find, the creator lease, the create and the start of the reaper and
+ * the pulls of their images wait for their answer. Past the bound, `signal`
+ * aborts with an error that names the reaper, the bound and the step of the
+ * hold that was still pending (`HoldSteps`). The timer of the bound keeps
+ * the process running, unless `ref` is false.
  */
-async function whileHeld(
-  hold: (signal: AbortSignal, steps: HoldSteps) => Promise<void>,
-  runId: string,
-  settings: ReaperSettings,
-  clock: Clock,
-  ref: boolean,
-): Promise<void> {
-  using limit = timeout(settings.readiness, { clock, ref });
-  const steps = new HoldSteps(clock);
-  const bound = new AbortController();
-  limit.signal.addEventListener(
-    'abort',
-    () =>
-      bound.abort(
-        new Error(
-          `The hold of the reaper ${reaperName(runId)} was not ready within its readiness bound of ${settings.readiness} ms: ${steps.describe()}`,
-          { cause: limit.signal.reason },
+class ReadinessBound implements Disposable {
+  readonly #runId: string;
+  readonly #settings: ReaperSettings;
+  readonly #clock: Clock;
+  readonly #ref: boolean;
+  readonly #steps: HoldSteps;
+  readonly #controller = new AbortController();
+  readonly #timers = new DisposableStack();
+
+  constructor(
+    runId: string,
+    settings: ReaperSettings,
+    clock: Clock,
+    ref: boolean,
+    steps: HoldSteps,
+  ) {
+    this.#runId = runId;
+    this.#settings = settings;
+    this.#clock = clock;
+    this.#ref = ref;
+    this.#steps = steps;
+  }
+
+  get signal(): AbortSignal {
+    return this.#controller.signal;
+  }
+
+  /**
+   * Starts the bound. A try whose reaper on one socket source did not verify
+   * it starts it again for the next source, and that timer ends no earlier.
+   */
+  start(): void {
+    const { readiness } = this.#settings;
+    const limit = this.#timers.use(
+      timeout(readiness, { clock: this.#clock, ref: this.#ref }),
+    );
+    limit.signal.addEventListener(
+      'abort',
+      () =>
+        this.#controller.abort(
+          new Error(
+            `The hold of the reaper ${reaperName(this.#runId)} was not ready within its readiness bound of ${readiness} ms: ${this.#steps.describe()}`,
+            { cause: limit.signal.reason },
+          ),
         ),
-      ),
-    { once: true },
-  );
-  await untilAborted(hold(bound.signal, steps), bound.signal);
+      { once: true },
+    );
+  }
+
+  [Symbol.dispose](): void {
+    this.#timers.dispose();
+  }
 }
 
 /**
@@ -1235,33 +1287,44 @@ export class ReaperHold {
    * again by the next call.
    */
   async held(): Promise<void> {
-    await whileHeld(
-      (signal, steps) => this.#hold(signal, steps),
-      this.#runId,
-      this.#settings,
-      this.#clock,
-      true,
-    );
+    await this.#hold(true);
   }
 
   /**
    * The hold, once at a time: it is cleared when the hold ends, and a failed
-   * one is not kept. A call while one runs waits for that one, which stops at
-   * the signal of the call that started it.
+   * one is not kept. A call while one runs joins that one, and rejects with
+   * its failure. The hold belongs to this process, not to a caller: a caller
+   * that leaves leaves it in flight, as `untilAborted` does, for the next
+   * caller to join (testbed.ts). Each try has its readiness bound, from the
+   * reaper that runs to its answer (`ReadinessBound`); the timer of the bound
+   * keeps the process running when `ref` is true. The waits of a hold keep
+   * no process running, as its exec does not.
    */
   readonly #hold = pMemoize(
-    async (signal: AbortSignal, steps: HoldSteps): Promise<void> => {
+    async (ref: boolean): Promise<void> => {
       const { retries } = this.#settings;
+      const steps = new HoldSteps(this.#clock);
       for (let attempt = 0; attempt <= retries; attempt++) {
-        const reply = await answer(
-          this.#docker,
-          this.#endpoint,
+        using bound = new ReadinessBound(
           this.#runId,
           this.#settings,
           this.#clock,
-          this.#sources,
-          signal,
+          ref,
           steps,
+        );
+        // The abort ends the try also for a call that ignores its signal.
+        const reply = await untilAborted(
+          answer(
+            this.#docker,
+            this.#endpoint,
+            this.#runId,
+            this.#settings,
+            this.#clock,
+            this.#sources,
+            bound,
+            steps,
+          ),
+          bound.signal,
         );
         if (reply.kind === 'ended') continue;
         const { socket } = reply;
@@ -1274,12 +1337,15 @@ export class ReaperHold {
           return;
         }
         steps.begin('the end of the closing reaper');
-        await closed(
-          this.#docker,
-          reply.reaper,
-          this.#settings,
-          this.#clock,
-          signal,
+        await untilAborted(
+          closed(
+            this.#docker,
+            reply.reaper,
+            this.#settings,
+            this.#clock,
+            bound.signal,
+          ),
+          bound.signal,
         );
       }
       throw new Error(
@@ -1316,13 +1382,7 @@ export class ReaperHold {
     await poll(
       async () => {
         try {
-          await whileHeld(
-            (signal, steps) => this.#hold(signal, steps),
-            this.#runId,
-            this.#settings,
-            this.#clock,
-            false,
-          );
+          await this.#hold(false);
           return true;
         } catch {
           // The watch has no caller: held() reports a failure of the hold.

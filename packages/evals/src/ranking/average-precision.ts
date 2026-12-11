@@ -16,6 +16,7 @@ import {
 // With judgedOnly, it scores the condensed list (Ranking.judgedOnly), as
 // ir_measures' judged_only and trec_eval's -J do.
 export class AveragePrecision implements Scorer<Ranking> {
+  readonly higherIsBetter = true;
   readonly #k: number;
   readonly #judgedOnly: boolean;
   readonly #level: number;

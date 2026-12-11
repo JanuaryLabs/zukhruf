@@ -2,6 +2,8 @@
 
 Status: accepted by Ezz on 2026-12-09 (#7713).
 
+A succeeded item now also carries its `cost`, from genai-prices ([ADR 0009](./0009-a-batch-prices-each-succeeded-result-with-genai-prices.md)).
+
 A local batch calls `generateText`, which throws `NoObjectGeneratedError` for the whole call when the reply does not fit the output. A provider batch reads its results with `getBatchResults`, which gives such a reply as `succeeded` with an `outputError`, and keeps its text and usage (`parseBatchOutput` in `ai` 7.1.3: "Failures are reported as `outputError` so that one malformed item does not affect the rest of the batch or discard the item's text and usage").
 
 ## Decision

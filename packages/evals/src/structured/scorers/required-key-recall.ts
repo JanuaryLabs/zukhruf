@@ -19,6 +19,7 @@ import { dictGet } from '../comparison/json-value.ts';
 // under an array where the actual value has an item, as the `items` of a JSON
 // Schema asks nothing of an array with no item.
 export class RequiredKeyRecall implements Scorer<Comparison> {
+  readonly higherIsBetter = true;
   readonly #actualItemsOnly: boolean;
 
   constructor({

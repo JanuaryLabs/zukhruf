@@ -11,6 +11,7 @@ import type { Scorer } from './scorer.ts';
 // times as much as precision. The form is the arithmetic of the value, and
 // CountsForm is the form of scikit-learn.
 export class FBeta<Input> implements Scorer<Input> {
+  readonly higherIsBetter = true;
   readonly #matches: Matches<Input>;
   readonly #beta: number;
   readonly #form: FMeasureForm;

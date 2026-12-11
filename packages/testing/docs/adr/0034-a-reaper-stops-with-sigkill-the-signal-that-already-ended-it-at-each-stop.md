@@ -28,3 +28,11 @@ The container of the reaper has the stop signal SIGKILL (`StopSignal: 'SIGKILL'`
 - The test objects of those tests (`objectOn`, a `sleep` that is PID 1) have the same stop signal, for the same reason.
 - The rebuild of the reaper (#5739, steps S3 to S9) keeps a reaper that a kill can end at each point. The stop signal goes with the container request, also into the package of S9.
 - `EngineLease` and the claim of `DockerEngineStore` are containers of the same kind: `sh` as PID 1 with no trap. No test stops their engine. Backlog #6210 gives them the same stop signal.
+
+## Amendment, 2026-12-11 (backlog #7525): the script is in the environment, not in the command
+
+The command of the reaper is `sh -c 'eval "$REAPER_SCRIPT"'`, and the script is the last variable of its environment, `REAPER_SCRIPT`. `eval` runs the script in the same `sh`, so `sh` is still PID 1 with no trap, and this ADR holds as it is.
+
+The engine's list of containers (`GET /containers/json`) carries the command of each container, and not its environment. At its end, each reaper lists every stopped reaper of its engine (`forget`), and the CLI's `-q` changes only what the CLI prints: the engine still sends each whole entry. With the script in the command, the entry of a reaper was 22,270 bytes, of which 19,288 were the command; with the script in the environment it is 2,068 bytes, with a command of 29 bytes (measured on 2026-12-11 with `curl` on the socket of the local engine, for a reaper that `reaperRequest` made). With 635 kept reapers (ADR 0031) that list was 11.6 MB, and it took 5 to 9.5 s while about 35 reapers ended at once, against a request time limit of 10 s: their lists hit it, and each such reaper was kept and made the next list longer (#7267, #7450). `forget` also reads the age of each stopped reaper from that list (`{{.CreatedAt}}`, in UTC, the time zone of the reaper), and no longer inspects each one.
+
+`revive` reads the environment of a reaper with `docker inspect`, which has the script too: the settings come before it, and `value` takes the first line of a variable.

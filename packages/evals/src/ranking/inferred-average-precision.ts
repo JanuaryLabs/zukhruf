@@ -16,6 +16,7 @@ const EPSILON = 0.00001;
 // of relevanceLevel (trec_eval's -l, 1 by default), and a judged document
 // below it is nonrelevant (m_infap.c).
 export class InferredAveragePrecision implements Scorer<Ranking> {
+  readonly higherIsBetter = true;
   readonly #level: number;
 
   constructor({

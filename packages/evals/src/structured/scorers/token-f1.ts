@@ -18,6 +18,7 @@ import type { LeafValue } from '../comparison/leaf-pair.ts';
 // actual null when the comparison reads null as missing. The form is the
 // arithmetic of each F1: evaluate.py's is PrecisionRecallForm.
 export class TokenF1 implements Scorer<Comparison> {
+  readonly higherIsBetter = true;
   readonly #whenNoWords: number;
   readonly #absentAs: LeafValue;
   readonly #form: FMeasureForm;
