@@ -13,7 +13,14 @@ import { isDeepStrictEqual } from 'node:util';
 import { createClock } from '@sinonjs/fake-timers';
 import PQueue from 'p-queue';
 
-import { Latch, type WallClock, delay, untilAborted } from '@zukhruf/async';
+import {
+  type AttachableClock,
+  Latch,
+  WaitGroup,
+  type WallClock,
+  delay,
+  untilAborted,
+} from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { NoServerError, PipeAddress } from '@zukhruf/pipes';
@@ -25,6 +32,7 @@ import {
 } from '@zukhruf/sqlite-queue';
 import { SqliteJobQueueThread } from '@zukhruf/sqlite-queue/thread';
 import { waitFor } from '@zukhruf/testing/async';
+import { TestClock } from '@zukhruf/testing/clock';
 
 import {
   DeprecatedRevisionError,
@@ -333,7 +341,7 @@ function hostKind(settings: {
  * The test's own connection to the store, as a host that only sends. On a
  * fake clock it stamps its jobs with the time of the owner's clock.
  */
-async function sender(store: string, clock?: FakeClock) {
+async function sender(store: string, clock?: TestClock) {
   {
     using database = open(store);
     SqliteJobQueue.install(database, { rows: 'keep' });
@@ -1328,9 +1336,14 @@ describe(
     test('a hill-climbing owner grows past its first two workers while a backlog of slow jobs waits', async (t) => {
       await using folder = await new TemporaryFiles().directory('pool-');
       const store = join(folder.path, 'store.sqlite');
-      const clock = attachable(createClock(Date.now()));
+      await using clock = new TestClock(t, Date.now());
       let ended = 0;
+      const changes = new Conditions();
       const created: EchoWorker[] = [];
+      // The worker processes are the test's: their work holds the clock.
+      await using _children = await clock.attach({
+        idle: () => workersIdle(created),
+      });
       await using workers = lendingOn(clock, store, {
         // Room for four workers: four CPUs, and memory for many more.
         size: new HillClimbing({
@@ -1348,7 +1361,8 @@ describe(
           const worker = new Working(async () => {
             await delay(20, { clock, signal: undefined });
             ended++;
-          });
+            changes.check();
+          }, changes);
           worker.release();
           created.push(worker);
           return worker;
@@ -1359,7 +1373,7 @@ describe(
       assert.equal(created.length, 2);
 
       await Array.fromAsync({ length: 1500 }, () => pool.start('job'));
-      await drive(clock, [workers], () => ended === 1500, 60_000);
+      await clock.until(changes.when(() => ended === 1500));
       assert.ok(
         created.length > 2,
         `the owner started ${created.length} workers`,
@@ -1395,197 +1409,19 @@ void describe('an owner whose sizing keeps learning', () => {
       { Learning: Gradient, units: 2, own: 10 },
     ],
     ({ Learning, units, own }) =>
-      test(
-        `a ${Learning.name} owner that settled grows again when the work changes so that one more worker pays`,
-        {
-          skip: '#7115: hangs to the test limit and starves its machine until IdleClock (#7148)',
-        },
-        async (t) => {
-          const clock = attachable(createClock(Date.now()));
-          await using folder = await new TemporaryFiles().directory('pool-');
-          const store = join(folder.path, 'store.sqlite');
-          await using pool = new Pool({ kind: echo(), store, clock });
-          const engine = new PQueue({ concurrency: units });
-          const created: EchoWorker[] = [];
-          const load = closedLoad(pool, 16);
-          const job = async () => {
-            await delay(own, { clock, signal: undefined });
-            await engine.add(() => delay(50, { clock, signal: undefined }));
-          };
-          await using owner = lendingOn(clock, store, {
-            // Four CPUs, and memory for many more workers.
-            size: new Learning({
-              memoryPerWorker: 1,
-              computer: {
-                availableParallelism: () => 4,
-                availableMemory: () => 2 ** 40,
-              },
-            }),
-            startup: new Parallel(),
-            eviction: new NoEviction(),
-            create: () => {
-              const worker = new Working(load.work(job));
-              worker.release();
-              created.push(worker);
-              return worker;
-            },
-          });
-          await owner.ready();
-          await load.start();
-          try {
-            // The pool closes the worker of a step that did not pay: it settled.
-            await untilDropped(t, clock, owner, created, 60_000);
-            const known = created.length;
-
-            // Four units: a fourth worker pays for both sizings.
-            engine.concurrency = 4;
-
-            // A step with one more worker starts it. The pool keeps the
-            // worker when it pays, and closes it after the step when it does
-            // not.
-            await drive(clock, [owner], () => created.length > known, 60_000);
-            const added = created[known]!;
-            await driveFor(clock, [owner], 15_000);
-            await untilExited(t, owner, created);
-            assert.equal(
-              added.dead,
-              false,
-              'the pool kept the worker that paid',
-            );
-          } finally {
-            load.stop();
-            await drive(clock, [owner], load.drained, 60_000);
-          }
-        },
-      ),
-  );
-
-  void test.each(
-    [
-      { Learning: HillClimbing, units: 3, own: 0 },
-      { Learning: Gradient, units: 2, own: 10 },
-    ],
-    ({ Learning, units, own }) =>
-      test(
-        `a ${Learning.name} owner shrinks only after fewer workers did as well in two steps in a row`,
-        {
-          skip: '#7115: hangs to the test limit and starves its machine until IdleClock (#7148)',
-        },
-        async (t) => {
-          const clock = attachable(createClock(Date.now()));
-          await using folder = await new TemporaryFiles().directory('pool-');
-          const store = join(folder.path, 'store.sqlite');
-          await using pool = new Pool({ kind: echo(), store, clock });
-          const engine = new PQueue({ concurrency: units });
-          let thrashing = false;
-          const created: EchoWorker[] = [];
-          const load = closedLoad(pool, 16);
-          const job = async () => {
-            await delay(own, { clock, signal: undefined });
-            await engine.add(() =>
-              delay(thrashing ? 30 * engine.pending ** 2 : 50, {
-                clock,
-                signal: undefined,
-              }),
-            );
-          };
-          await using owner = lendingOn(clock, store, {
-            // Four CPUs, and memory for many more workers.
-            size: new Learning({
-              memoryPerWorker: 1,
-              computer: {
-                availableParallelism: () => 4,
-                availableMemory: () => 2 ** 40,
-              },
-            }),
-            startup: new Parallel(),
-            eviction: new NoEviction(),
-            create: () => {
-              const worker = new Working(load.work(job));
-              worker.release();
-              created.push(worker);
-              return worker;
-            },
-          });
-          await owner.ready();
-          await load.start();
-          const timeline: { at: number; lent: number; idle: number }[] = [];
-          const sampler = clock.setInterval(() => {
-            const { lent, idle } = owner.stats;
-            timeline.push({ at: clock.now, lent, idle });
-          }, 20);
-          try {
-            // The pool closes the worker of a step that did not pay: it settled.
-            await untilDropped(t, clock, owner, created, 60_000);
-            const settled = created.filter((worker) => !worker.dead);
-
-            // The engine thrashes: a job takes longer the more jobs share it,
-            // so fewer workers do as well for both sizings.
-            thrashing = true;
-            engine.concurrency = Infinity;
-
-            await untilDropped(t, clock, owner, settled, 120_000);
-            const shrank = timeline.length;
-            // A step with fewer workers runs fewer for a whole window and
-            // keeps the others alive and idle. A step with one more lends one
-            // more, so the steps with fewer after it were in a row.
-            let steps = 0;
-            let since: number | undefined;
-            for (const { at, lent, idle } of timeline.slice(0, shrank)) {
-              if (lent > settled.length) {
-                steps = 0;
-                since = undefined;
-              } else if (
-                lent < settled.length &&
-                lent + idle === settled.length
-              )
-                since ??= at;
-              else {
-                if (since !== undefined && at - since >= 1_000) steps++;
-                since = undefined;
-              }
-            }
-            assert.equal(steps, 2, `the pool shrank after ${steps} such steps`);
-
-            // The work gets light again: the size the pool left pays again.
-            thrashing = false;
-            engine.concurrency = units;
-            const known = created.length;
-
-            await drive(clock, [owner], () => created.length > known, 90_000);
-            const added = created[known]!;
-            await driveFor(clock, [owner], 15_000);
-            await untilExited(t, owner, created);
-            assert.equal(
-              added.dead,
-              false,
-              'the pool kept the worker that paid',
-            );
-          } finally {
-            clock.clearInterval(sampler);
-            load.stop();
-            await drive(clock, [owner], load.drained, 60_000);
-          }
-        },
-      ),
-  );
-
-  void test.each(
-    [
-      { Learning: HillClimbing, units: 3, own: 0 },
-      { Learning: Gradient, units: 2, own: 10 },
-    ],
-    ({ Learning, units, own }) =>
-      test(`a ${Learning.name} owner under steady work starts a worker to try less and less often`, async (t) => {
-        const clock = attachable(createClock(Date.now()));
+      test(`a ${Learning.name} owner that settled grows again when the work changes so that one more worker pays`, async (t) => {
+        await using clock = new TestClock(t, Date.now());
+        const changes = new Conditions();
         await using folder = await new TemporaryFiles().directory('pool-');
         const store = join(folder.path, 'store.sqlite');
         await using pool = new Pool({ kind: echo(), store, clock });
         const engine = new PQueue({ concurrency: units });
         const created: EchoWorker[] = [];
-        const born = new Map<EchoWorker, number>();
-        const died = new Map<EchoWorker, number>();
-        const load = closedLoad(pool, 16);
+        // The worker processes are the test's: their work holds the clock.
+        await using _children = await clock.attach({
+          idle: () => workersIdle(created),
+        });
+        const load = closedLoad(pool, 16, changes);
         const job = async () => {
           await delay(own, { clock, signal: undefined });
           await engine.add(() => delay(50, { clock, signal: undefined }));
@@ -1602,11 +1438,10 @@ void describe('an owner whose sizing keeps learning', () => {
           startup: new Parallel(),
           eviction: new NoEviction(),
           create: () => {
-            const worker = new Working(load.work(job));
+            const worker = new Working(load.work(job), changes);
             worker.release();
             created.push(worker);
-            born.set(worker, clock.now);
-            void worker.exited().then(() => died.set(worker, clock.now));
+            changes.check();
             return worker;
           },
         });
@@ -1614,15 +1449,190 @@ void describe('an owner whose sizing keeps learning', () => {
         await load.start();
         try {
           // The pool closes the worker of a step that did not pay: it settled.
-          await untilDropped(t, clock, owner, created, 60_000);
+          await untilDropped(t, clock, changes, owner, created);
+          const known = created.length;
+
+          // Four units: a fourth worker pays for both sizings.
+          engine.concurrency = 4;
+
+          // A step with one more worker starts it. The pool keeps the
+          // worker when it pays, and closes it after the step when it does
+          // not.
+          await clock.until(changes.when(() => created.length > known));
+          const added = created[known]!;
+          await clock.tick(15_000);
+          await untilExited(t, owner, created);
+          assert.equal(added.dead, false, 'the pool kept the worker that paid');
+        } finally {
+          load.stop();
+          await clock.until(changes.when(load.drained));
+        }
+      }),
+  );
+
+  void test.each(
+    [
+      { Learning: HillClimbing, units: 3, own: 0 },
+      { Learning: Gradient, units: 2, own: 10 },
+    ],
+    ({ Learning, units, own }) =>
+      test(`a ${Learning.name} owner shrinks only after fewer workers did as well in two steps in a row`, async (t) => {
+        await using clock = new TestClock(t, Date.now());
+        const changes = new Conditions();
+        await using folder = await new TemporaryFiles().directory('pool-');
+        const store = join(folder.path, 'store.sqlite');
+        await using pool = new Pool({ kind: echo(), store, clock });
+        const engine = new PQueue({ concurrency: units });
+        let thrashing = false;
+        const created: EchoWorker[] = [];
+        // The worker processes are the test's: their work holds the clock.
+        await using _children = await clock.attach({
+          idle: () => workersIdle(created),
+        });
+        const load = closedLoad(pool, 16, changes);
+        const job = async () => {
+          await delay(own, { clock, signal: undefined });
+          await engine.add(() =>
+            delay(thrashing ? 30 * engine.pending ** 2 : 50, {
+              clock,
+              signal: undefined,
+            }),
+          );
+        };
+        await using owner = lendingOn(clock, store, {
+          // Four CPUs, and memory for many more workers.
+          size: new Learning({
+            memoryPerWorker: 1,
+            computer: {
+              availableParallelism: () => 4,
+              availableMemory: () => 2 ** 40,
+            },
+          }),
+          startup: new Parallel(),
+          eviction: new NoEviction(),
+          create: () => {
+            const worker = new Working(load.work(job), changes);
+            worker.release();
+            created.push(worker);
+            changes.check();
+            return worker;
+          },
+        });
+        await owner.ready();
+        await load.start();
+        const timeline: { at: number; lent: number; idle: number }[] = [];
+        let sampler = clock.setTimeout(function sample() {
+          const { lent, idle } = owner.stats;
+          timeline.push({ at: clock.Date.now(), lent, idle });
+          sampler = clock.setTimeout(sample, 20);
+        }, 20);
+        try {
+          // The pool closes the worker of a step that did not pay: it settled.
+          await untilDropped(t, clock, changes, owner, created);
+          const settled = created.filter((worker) => !worker.dead);
+
+          // The engine thrashes: a job takes longer the more jobs share it,
+          // so fewer workers do as well for both sizings.
+          thrashing = true;
+          engine.concurrency = Infinity;
+
+          await untilDropped(t, clock, changes, owner, settled);
+          const shrank = timeline.length;
+          // A step with fewer workers runs fewer for a whole window and
+          // keeps the others alive and idle. A step with one more lends one
+          // more, so the steps with fewer after it were in a row.
+          let steps = 0;
+          let since: number | undefined;
+          for (const { at, lent, idle } of timeline.slice(0, shrank)) {
+            if (lent > settled.length) {
+              steps = 0;
+              since = undefined;
+            } else if (lent < settled.length && lent + idle === settled.length)
+              since ??= at;
+            else {
+              if (since !== undefined && at - since >= 1_000) steps++;
+              since = undefined;
+            }
+          }
+          assert.equal(steps, 2, `the pool shrank after ${steps} such steps`);
+
+          // The work gets light again: the size the pool left pays again.
+          thrashing = false;
+          engine.concurrency = units;
+          const known = created.length;
+
+          await clock.until(changes.when(() => created.length > known));
+          const added = created[known]!;
+          await clock.tick(15_000);
+          await untilExited(t, owner, created);
+          assert.equal(added.dead, false, 'the pool kept the worker that paid');
+        } finally {
+          clock.clearTimeout(sampler);
+          load.stop();
+          await clock.until(changes.when(load.drained));
+        }
+      }),
+  );
+
+  void test.each(
+    [
+      { Learning: HillClimbing, units: 3, own: 0 },
+      { Learning: Gradient, units: 2, own: 10 },
+    ],
+    ({ Learning, units, own }) =>
+      test(`a ${Learning.name} owner under steady work starts a worker to try less and less often`, async (t) => {
+        await using clock = new TestClock(t, Date.now());
+        const changes = new Conditions();
+        await using folder = await new TemporaryFiles().directory('pool-');
+        const store = join(folder.path, 'store.sqlite');
+        await using pool = new Pool({ kind: echo(), store, clock });
+        const engine = new PQueue({ concurrency: units });
+        const created: EchoWorker[] = [];
+        // The worker processes are the test's: their work holds the clock.
+        await using _children = await clock.attach({
+          idle: () => workersIdle(created),
+        });
+        const born = new Map<EchoWorker, number>();
+        const died = new Map<EchoWorker, number>();
+        const load = closedLoad(pool, 16, changes);
+        const job = async () => {
+          await delay(own, { clock, signal: undefined });
+          await engine.add(() => delay(50, { clock, signal: undefined }));
+        };
+        await using owner = lendingOn(clock, store, {
+          // Four CPUs, and memory for many more workers.
+          size: new Learning({
+            memoryPerWorker: 1,
+            computer: {
+              availableParallelism: () => 4,
+              availableMemory: () => 2 ** 40,
+            },
+          }),
+          startup: new Parallel(),
+          eviction: new NoEviction(),
+          create: () => {
+            const worker = new Working(load.work(job), changes);
+            worker.release();
+            created.push(worker);
+            changes.check();
+            born.set(worker, clock.Date.now());
+            void worker.exited().then(() => died.set(worker, clock.Date.now()));
+            return worker;
+          },
+        });
+        await owner.ready();
+        await load.start();
+        try {
+          // The pool closes the worker of a step that did not pay: it settled.
+          await untilDropped(t, clock, changes, owner, created);
           const settled = created.filter((worker) => !worker.dead);
           const known = created.length;
 
           // Each worker that a step tries warms up for nothing: a step back
           // to back would start one about every 12 seconds.
-          await driveFor(clock, [owner], 60_000);
+          await clock.tick(60_000);
 
-          const now = clock.now;
+          const now = clock.Date.now();
           const tried = created.slice(known);
           assert.ok(
             tried.length <= 2,
@@ -1642,36 +1652,38 @@ void describe('an owner whose sizing keeps learning', () => {
           // No step closed a worker the pool settled on, and each returned
           // to it.
           assert.ok(settled.every((worker) => !worker.dead));
-          await drive(
-            clock,
-            [owner],
-            () => owner.stats.lent === settled.length,
-            60_000,
+          await clock.until(
+            changes.when(() => owner.stats.lent === settled.length),
           );
         } finally {
           load.stop();
-          await drive(clock, [owner], load.drained, 60_000);
+          await clock.until(changes.when(load.drained));
         }
       }),
   );
 
   test('a hill-climbing owner keeps one more worker that pays in a later step, also while the work gets slower across that step', async (t) => {
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
+    const changes = new Conditions();
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     await using pool = new Pool({ kind: echo(), store, clock });
     // Eight units: each worker up to four adds a third of the jobs of three.
     const engine = new PQueue({ concurrency: 8 });
     const created: EchoWorker[] = [];
-    const load = closedLoad(pool, 16);
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
+    const load = closedLoad(pool, 16, changes);
     // A job takes a third longer each two seconds of the clock since the
     // test began, as photos follow stickers (ADR 0002): a step that tries
     // four workers measures the jobs of three faster before it and slower
     // after it.
-    const began = clock.now;
+    const began = clock.Date.now();
     const job = () =>
       engine.add(() =>
-        delay(50 * (4 / 3) ** ((clock.now - began) / 2_000), {
+        delay(50 * (4 / 3) ** ((clock.Date.now() - began) / 2_000), {
           clock,
           signal: undefined,
         }),
@@ -1688,9 +1700,10 @@ void describe('an owner whose sizing keeps learning', () => {
       startup: new Parallel(),
       eviction: new NoEviction(),
       create: () => {
-        const worker = new Working(load.work(job));
+        const worker = new Working(load.work(job), changes);
         worker.release();
         created.push(worker);
+        changes.check();
         return worker;
       },
     });
@@ -1699,11 +1712,11 @@ void describe('an owner whose sizing keeps learning', () => {
     try {
       // The first step keeps a third worker, and the next step at once
       // tries a fourth.
-      await drive(clock, [owner], () => created.length >= 4, 60_000);
+      await clock.until(changes.when(() => created.length >= 4));
       const fourth = created[3]!;
 
       // The step measures three again after it tried four, and decides.
-      await driveFor(clock, [owner], 8_000);
+      await clock.tick(8_000);
       await untilExited(t, owner, created);
 
       assert.equal(
@@ -1713,7 +1726,7 @@ void describe('an owner whose sizing keeps learning', () => {
       );
     } finally {
       load.stop();
-      await drive(clock, [owner], load.drained, 120_000);
+      await clock.until(changes.when(load.drained));
     }
   });
 
@@ -1724,13 +1737,18 @@ void describe('an owner whose sizing keeps learning', () => {
     ],
     ({ Learning, units, own }) =>
       test(`a ${Learning.name} owner takes no step while no job waits`, async (t) => {
-        const clock = attachable(createClock(Date.now()));
+        await using clock = new TestClock(t, Date.now());
+        const changes = new Conditions();
         await using folder = await new TemporaryFiles().directory('pool-');
         const store = join(folder.path, 'store.sqlite');
         await using pool = new Pool({ kind: echo(), store, clock });
         const engine = new PQueue({ concurrency: units });
         const created: EchoWorker[] = [];
-        const busy = closedLoad(pool, 16);
+        // The worker processes are the test's: their work holds the clock.
+        await using _children = await clock.attach({
+          idle: () => workersIdle(created),
+        });
+        const busy = closedLoad(pool, 16, changes);
         const work = busy.work(async () => {
           await delay(own, { clock, signal: undefined });
           await engine.add(() => delay(50, { clock, signal: undefined }));
@@ -1738,7 +1756,7 @@ void describe('an owner whose sizing keeps learning', () => {
         // One job at a time: no job waits, so no window says how many pay.
         // It starts once the busy load ran all of its jobs, so each run
         // after that is one of its jobs.
-        const trickle = closedLoad(pool, 1);
+        const trickle = closedLoad(pool, 1, changes);
         const trickling = trickle.work(() =>
           delay(50, { clock, signal: undefined }),
         );
@@ -1755,7 +1773,10 @@ void describe('an owner whose sizing keeps learning', () => {
           startup: new Parallel(),
           eviction: new NoEviction(),
           create: () => {
-            const worker = new Working(() => (quiet ? trickling() : work()));
+            const worker = new Working(
+              () => (quiet ? trickling() : work()),
+              changes,
+            );
             worker.release();
             created.push(worker);
             return worker;
@@ -1765,17 +1786,17 @@ void describe('an owner whose sizing keeps learning', () => {
         await busy.start();
         try {
           // The pool closes the worker of a step that did not pay: it settled.
-          await untilDropped(t, clock, owner, created, 60_000);
+          await untilDropped(t, clock, changes, owner, created);
           busy.stop();
-          await drive(clock, [owner], busy.drained, 60_000);
+          await clock.until(changes.when(busy.drained));
           const settled = created.filter((worker) => !worker.dead);
           const known = created.length;
 
           quiet = true;
           await trickle.start();
-          await driveFor(clock, [owner], 30_000);
+          await clock.tick(30_000);
           trickle.stop();
-          await drive(clock, [owner], trickle.drained, 60_000);
+          await clock.until(changes.when(trickle.drained));
 
           assert.equal(created.length, known, 'no step started a worker');
           assert.ok(
@@ -1785,11 +1806,8 @@ void describe('an owner whose sizing keeps learning', () => {
         } finally {
           busy.stop();
           trickle.stop();
-          await drive(
-            clock,
-            [owner],
-            () => busy.drained() && trickle.drained(),
-            60_000,
+          await clock.until(
+            changes.when(() => busy.drained() && trickle.drained()),
           );
         }
       }),
@@ -1802,12 +1820,17 @@ void describe('an owner whose sizing keeps learning', () => {
     ],
     ({ Learning, units, own }) =>
       test(`a ${Learning.name} owner runs fewer workers when the memory they need is no longer free`, async (t) => {
-        const clock = attachable(createClock(Date.now()));
+        await using clock = new TestClock(t, Date.now());
+        const changes = new Conditions();
         await using folder = await new TemporaryFiles().directory('pool-');
         const store = join(folder.path, 'store.sqlite');
         await using pool = new Pool({ kind: echo(), store, clock });
         const engine = new PQueue({ concurrency: units });
         const created: EchoWorker[] = [];
+        // The worker processes are the test's: their work holds the clock.
+        await using _children = await clock.attach({
+          idle: () => workersIdle(created),
+        });
         // Free memory for eight workers, until other processes take it.
         const memoryPerWorker = 2 ** 30;
         let free = 8 * memoryPerWorker;
@@ -1815,7 +1838,7 @@ void describe('an owner whose sizing keeps learning', () => {
           availableParallelism: () => 4,
           availableMemory: () => free,
         };
-        const load = closedLoad(pool, 16);
+        const load = closedLoad(pool, 16, changes);
         const job = async () => {
           await delay(own, { clock, signal: undefined });
           await engine.add(() => delay(50, { clock, signal: undefined }));
@@ -1825,7 +1848,7 @@ void describe('an owner whose sizing keeps learning', () => {
           startup: new Parallel(),
           eviction: new NoEviction(),
           create: () => {
-            const worker = new Working(load.work(job));
+            const worker = new Working(load.work(job), changes);
             worker.release();
             created.push(worker);
             return worker;
@@ -1835,7 +1858,7 @@ void describe('an owner whose sizing keeps learning', () => {
         await load.start();
         try {
           // The pool closes the worker of a step that did not pay: it settled.
-          await untilDropped(t, clock, owner, created, 60_000);
+          await untilDropped(t, clock, changes, owner, created);
           const settled = created.filter((worker) => !worker.dead);
           assert.ok(
             settled.length > 2,
@@ -1845,37 +1868,41 @@ void describe('an owner whose sizing keeps learning', () => {
           // Other processes take the memory: two workers still find theirs free.
           free = 2.5 * memoryPerWorker;
 
-          await drive(
-            clock,
-            [owner],
-            () =>
-              settled.filter((worker) => !worker.dead).length === 2 &&
-              owner.stats.lent <= 2,
-            60_000,
+          await clock.until(
+            changes.when(
+              () =>
+                settled.filter((worker) => !worker.dead).length === 2 &&
+                owner.stats.lent <= 2,
+            ),
           );
         } finally {
           load.stop();
-          await drive(clock, [owner], load.drained, 60_000);
+          await clock.until(changes.when(load.drained));
         }
       }),
   );
 
   void test.each([HillClimbing, Gradient], (Learning) =>
     test(`a ${Learning.name} owner never runs more workers than the computer affords, also when more would pay`, async (t) => {
-      const clock = attachable(createClock(Date.now()));
+      await using clock = new TestClock(t, Date.now());
+      const changes = new Conditions();
       await using folder = await new TemporaryFiles().directory('pool-');
       const store = join(folder.path, 'store.sqlite');
       await using pool = new Pool({ kind: echo(), store, clock });
       // Eight units: every worker up to eight adds as much as the one before.
       const engine = new PQueue({ concurrency: 8 });
       const created: EchoWorker[] = [];
+      // The worker processes are the test's: their work holds the clock.
+      await using _children = await clock.attach({
+        idle: () => workersIdle(created),
+      });
       // Free memory for three and a half workers.
       const memoryPerWorker = 2 ** 30;
       const computer = {
         availableParallelism: () => 4,
         availableMemory: () => 3.5 * memoryPerWorker,
       };
-      const load = closedLoad(pool, 16);
+      const load = closedLoad(pool, 16, changes);
       const job = () =>
         engine.add(() => delay(50, { clock, signal: undefined }));
       await using owner = lendingOn(clock, store, {
@@ -1883,7 +1910,7 @@ void describe('an owner whose sizing keeps learning', () => {
         startup: new Parallel(),
         eviction: new NoEviction(),
         create: () => {
-          const worker = new Working(load.work(job));
+          const worker = new Working(load.work(job), changes);
           worker.release();
           created.push(worker);
           return worker;
@@ -1892,20 +1919,21 @@ void describe('an owner whose sizing keeps learning', () => {
       await owner.ready();
       await load.start();
       let most = 0;
-      const sampler = clock.setInterval(() => {
+      let sampler = clock.setTimeout(function sample() {
         most = Math.max(most, created.filter((worker) => !worker.dead).length);
+        sampler = clock.setTimeout(sample, 20);
       }, 20);
       try {
-        await drive(clock, [owner], () => owner.stats.lent === 3, 60_000);
+        await clock.until(changes.when(() => owner.stats.lent === 3));
 
         // Steps keep trying sizes while the work runs.
-        await driveFor(clock, [owner], 40_000);
+        await clock.tick(40_000);
 
         assert.equal(most, 3);
       } finally {
-        clock.clearInterval(sampler);
+        clock.clearTimeout(sampler);
         load.stop();
-        await drive(clock, [owner], load.drained, 60_000);
+        await clock.until(changes.when(load.drained));
       }
     }),
   );
@@ -1913,18 +1941,23 @@ void describe('an owner whose sizing keeps learning', () => {
   test('a Gradient owner measures the time of a job with two workers again, so it shrinks when the work gets heavier for every size', async (t) => {
     // Four units and 10 ms of the job's own: a job takes 60 ms with up to four
     // workers, so the pool grows to the four that the memory affords.
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
+    const changes = new Conditions();
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     await using pool = new Pool({ kind: echo(), store, clock });
     const engine = new PQueue({ concurrency: 4 });
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     const memoryPerWorker = 2 ** 30;
     const computer = {
       availableParallelism: () => 4,
       availableMemory: () => 4.5 * memoryPerWorker,
     };
-    const load = closedLoad(pool, 16);
+    const load = closedLoad(pool, 16, changes);
     const job = async () => {
       await delay(10, { clock, signal: undefined });
       await engine.add(() => delay(50, { clock, signal: undefined }));
@@ -1934,16 +1967,17 @@ void describe('an owner whose sizing keeps learning', () => {
       startup: new Parallel(),
       eviction: new NoEviction(),
       create: () => {
-        const worker = new Working(load.work(job));
+        const worker = new Working(load.work(job), changes);
         worker.release();
         created.push(worker);
+        changes.check();
         return worker;
       },
     });
     await owner.ready();
     await load.start();
     try {
-      await drive(clock, [owner], () => owner.stats.lent === 4, 60_000);
+      await clock.until(changes.when(() => owner.stats.lent === 4));
       const settled = created.filter((worker) => !worker.dead);
 
       // Two units: a job takes 75 ms with three workers and 100 ms with four,
@@ -1951,10 +1985,10 @@ void describe('an owner whose sizing keeps learning', () => {
       // because the time with two that the pool measured before is stale.
       engine.concurrency = 2;
 
-      await untilDropped(t, clock, owner, settled, 120_000);
+      await untilDropped(t, clock, changes, owner, settled);
     } finally {
       load.stop();
-      await drive(clock, [owner], load.drained, 60_000);
+      await clock.until(changes.when(load.drained));
     }
   });
 });
@@ -1967,104 +2001,99 @@ describe('PoolWorkers of six owners on one clock', () => {
       { Learning: Gradient, units: 2, own: 10 },
     ],
     ({ Learning, units, own }) =>
-      test(
-        `${Learning.name} owners under the same work do not try one more worker at the same moments`,
-        {
-          skip: '#7115: hangs to the test limit and starves its machine until IdleClock (#7148)',
-        },
-        async () => {
-          const clock = attachable(createClock(Date.now()));
-          // Each owner has its own store and its own engine.
-          await using stack = new AsyncDisposableStack();
-          const runs = await Array.fromAsync({ length: 6 }, async () => {
-            const folder = stack.use(
-              await new TemporaryFiles().directory('pool-'),
-            );
-            const store = join(folder.path, 'store.sqlite');
-            const pool = stack.use(new Pool({ kind: echo(), store, clock }));
-            const engine = new PQueue({ concurrency: units });
-            const created: { worker: EchoWorker; at: number }[] = [];
-            const load = closedLoad(pool, 16);
-            const job = async () => {
-              await delay(own, { clock, signal: undefined });
-              await engine.add(() => delay(50, { clock, signal: undefined }));
-            };
-            const owner = stack.use(
-              lendingOn(clock, store, {
-                // Four CPUs, and memory for many more workers.
-                size: new Learning({
-                  memoryPerWorker: 1,
-                  computer: {
-                    availableParallelism: () => 4,
-                    availableMemory: () => 2 ** 40,
-                  },
-                }),
-                startup: new Parallel(),
-                eviction: new NoEviction(),
-                create: () => {
-                  const worker = new Working(load.work(job));
-                  worker.release();
-                  created.push({ worker, at: clock.now });
-                  return worker;
+      test(`${Learning.name} owners under the same work do not try one more worker at the same moments`, async (t) => {
+        await using clock = new TestClock(t, Date.now());
+        const changes = new Conditions();
+        const workers: EchoWorker[] = [];
+        await using _children = await clock.attach({
+          idle: () => workersIdle(workers),
+        });
+        // Each owner has its own store and its own engine.
+        await using stack = new AsyncDisposableStack();
+        const runs = await Array.fromAsync({ length: 6 }, async () => {
+          const folder = stack.use(
+            await new TemporaryFiles().directory('pool-'),
+          );
+          const store = join(folder.path, 'store.sqlite');
+          const pool = stack.use(new Pool({ kind: echo(), store, clock }));
+          const engine = new PQueue({ concurrency: units });
+          const created: { worker: EchoWorker; at: number }[] = [];
+          const load = closedLoad(pool, 16, changes);
+          const job = async () => {
+            await delay(own, { clock, signal: undefined });
+            await engine.add(() => delay(50, { clock, signal: undefined }));
+          };
+          const owner = stack.use(
+            lendingOn(clock, store, {
+              // Four CPUs, and memory for many more workers.
+              size: new Learning({
+                memoryPerWorker: 1,
+                computer: {
+                  availableParallelism: () => 4,
+                  availableMemory: () => 2 ** 40,
                 },
               }),
-            );
-            return { created, load, owner };
-          });
-          const all = runs.map(({ owner }) => owner);
-          await Promise.all(all.map((owner) => owner.ready()));
-          for (const { load } of runs) await load.start();
-          try {
-            // Each owner lets the worker of a step that did not pay go: it
-            // settled, and holds one worker fewer at once, before that worker
-            // exits. Then it tries one more worker.
-            const settled = new Map<number, { at: number; known: number }>();
-            const last = all.map((owner) => holds(owner));
-            await drive(
-              clock,
-              all,
-              () => {
-                for (const [index, { created, owner }] of runs.entries()) {
-                  const now = holds(owner);
-                  if (!settled.has(index) && now < last[index]!)
-                    settled.set(index, {
-                      at: clock.now,
-                      known: created.length,
-                    });
-                  last[index] = now;
-                }
-                return runs.every(({ created }, index) => {
-                  const known = settled.get(index)?.known;
-                  return known !== undefined && created.length > known;
-                });
+              startup: new Parallel(),
+              eviction: new NoEviction(),
+              create: () => {
+                const worker = new Working(load.work(job), changes);
+                worker.release();
+                created.push({ worker, at: clock.Date.now() });
+                workers.push(worker);
+                changes.check();
+                return worker;
               },
-              120_000,
-            );
-            const delays = runs.map(({ created }, index) => {
-              const { at, known } = settled.get(index)!;
-              return created[known]!.at - at;
-            });
+            }),
+          );
+          return { created, load, owner };
+        });
+        const all = runs.map(({ owner }) => owner);
+        await Promise.all(all.map((owner) => owner.ready()));
+        for (const { load } of runs) await load.start();
+        try {
+          // Each owner lets the worker of a step that did not pay go: it
+          // settled, and holds one worker fewer at once, before that worker
+          // exits. Then it tries one more worker.
+          const settled = new Map<number, { at: number; known: number }>();
+          const last = all.map((owner) => holds(owner));
+          await clock.until(
+            changes.when(() => {
+              for (const [index, { created, owner }] of runs.entries()) {
+                const now = holds(owner);
+                if (!settled.has(index) && now < last[index]!)
+                  settled.set(index, {
+                    at: clock.Date.now(),
+                    known: created.length,
+                  });
+                last[index] = now;
+              }
+              return runs.every(({ created }, index) => {
+                const known = settled.get(index)?.known;
+                return known !== undefined && created.length > known;
+              });
+            }),
+          );
+          const delays = runs.map(({ created }, index) => {
+            const { at, known } = settled.get(index)!;
+            return created[known]!.at - at;
+          });
 
-            // Owners that probe in step measure each other's probes, as .NET
-            // randomizes its hill climbing for other processes that run it. On
-            // one clock, owners with no jitter try one more worker the same
-            // time after they settle, to the 10 ms that the clock moves at once.
-            const spread = Math.max(...delays) - Math.min(...delays);
-            assert.ok(
-              spread >= 100,
-              `the owners tried one more worker ${delays.join(', ')} ms after they settled`,
-            );
-          } finally {
-            for (const { load } of runs) load.stop();
-            await drive(
-              clock,
-              all,
-              () => runs.every(({ load }) => load.drained()),
-              60_000,
-            );
-          }
-        },
-      ),
+          // Owners that probe in step measure each other's probes, as .NET
+          // randomizes its hill climbing for other processes that run it. On
+          // one clock, owners with no jitter try one more worker the same
+          // time after they settle.
+          const spread = Math.max(...delays) - Math.min(...delays);
+          assert.ok(
+            spread >= 100,
+            `the owners tried one more worker ${delays.join(', ')} ms after they settled`,
+          );
+        } finally {
+          for (const { load } of runs) load.stop();
+          await clock.until(
+            changes.when(() => runs.every(({ load }) => load.drained())),
+          );
+        }
+      }),
   );
 });
 
@@ -2078,8 +2107,12 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
   test('an eager owner waits before it replaces a worker that exits early: 1 s, doubled for each early exit in a row, up to 60 s', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     await using owner = lendingOn(clock, store, {
       size: new Fixed(1),
       startup: new Parallel(),
@@ -2094,20 +2127,23 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     await using pool = new Pool({ kind: echo(), store, clock });
     await owner.ready();
 
+    // The early exits in a row.
+    let exits = 0;
     for (const wait of [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000]) {
       const worker = created.at(-1)!;
       worker.kill();
       await worker.exited();
-      await runFor(clock, wait - 1);
+      exits++;
+      await clock.tick(wait - 1);
       assert.deepEqual(
         owner.stats,
         { starting: 0, idle: 0, lent: 0, waiting: 0 },
         `the owner still waits at ${wait - 1} ms`,
       );
-      // The passes of the Pool's store end on the clock at the same moment,
-      // and the event loop turns between them, so the worker may be warm.
-      await runFor(clock, 1);
+      // The step settles the warm-up of the worker that it starts.
+      await clock.tick(1);
       assert.equal(holds(owner), 1, `the owner starts at ${wait} ms`);
+      assert.equal(created.length, exits + 1);
       assert.equal(await pool.run('up'), 'up');
     }
     assert.equal(created.length, 8);
@@ -2115,8 +2151,12 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
 
   test('an eager owner starts a worker again after its warm-up fails: 1 s, doubled for each failure in a row, up to 60 s, so a warm worker waits before any job', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     const waits = [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000];
     await using owner = lendingOn(clock, join(folder.path, 'store.sqlite'), {
       size: new Fixed(1),
@@ -2132,30 +2172,25 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     });
     await assert.rejects(owner.ready(), /Echo worker exited/);
 
+    // The workers started so far: one more after each failure in a row.
+    let started = created.length;
     for (const wait of waits) {
       await created.at(-1)!.exited();
       await waitFor(() => assert.equal(owner.stats.starting, 0), {
         signal: t.signal,
         interval: 5,
       });
-      const started = created.length;
-      await runFor(clock, wait - 1);
+      await clock.tick(wait - 1);
       assert.deepEqual(
         owner.stats,
         { starting: 0, idle: 0, lent: 0, waiting: 0 },
         `the owner still waits at ${wait - 1} ms`,
       );
-      // The passes of the store end on the clock at the same moment, and the
-      // event loop turns between them, so the new worker may already have
-      // failed its warm-up: the test counts the workers the owner created.
-      await runFor(clock, 1);
-      // The worker is created a microtask after its slot starts.
-      await setImmediate();
-      assert.equal(
-        created.length,
-        started + 1,
-        `the owner starts at ${wait} ms`,
-      );
+      // The step settles the warm-up of the new worker, which may fail: the
+      // test counts the workers the owner created.
+      await clock.tick(1);
+      started++;
+      assert.equal(created.length, started, `the owner starts at ${wait} ms`);
     }
 
     await waitFor(() => assert.equal(owner.stats.idle, 1), {
@@ -2167,8 +2202,12 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
 
   test('a leader-first owner whose leader fails its warm-up starts the others, then the slot of the leader again after the back-off, so every worker is warm before the first job', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     await using owner = lendingOn(clock, join(folder.path, 'store.sqlite'), {
       size: new Fixed(2),
       startup: new LeaderFirst(),
@@ -2192,12 +2231,12 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
       'the other worker starts once the leader failed',
     );
 
-    await runFor(clock, 1_000);
+    await clock.tick(1_000);
     await waitFor(() => assert.equal(owner.stats.idle, 2), {
       signal: t.signal,
       interval: 5,
     });
-    await runFor(clock, 60_000);
+    await clock.tick(60_000);
     assert.equal(created.length, 3, 'no worker starts twice');
     assert.deepEqual(owner.stats, {
       starting: 0,
@@ -2210,8 +2249,12 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
   test('a worker that a job starts in an eager owner and whose warm-up fails fails the job, and its slot backs off for the early exits in a row and starts again', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     await using owner = lendingOn(clock, store, {
       size: new Fixed(1),
       startup: new Parallel(),
@@ -2230,7 +2273,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     // backstop once its first fetch answered: ready() waits for its workers
     // only, and the fetch runs in the store's thread on real time.
     await pool.stats();
-    await clock.settle();
+    await clock.tick(0);
     const quiet = clock.countTimers();
     // An early exit puts the slot in a back-off of 1 s.
     created[0]!.kill();
@@ -2252,13 +2295,13 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
       { signal: t.signal, interval: 5 },
     );
 
-    await runFor(clock, 1_999);
+    await clock.tick(1_999);
     assert.deepEqual(
       owner.stats,
       { starting: 0, idle: 0, lent: 0, waiting: 0 },
       'the second early exit in a row waits 2 s',
     );
-    await runFor(clock, 1);
+    await clock.tick(1);
     await waitFor(() => assert.equal(owner.stats.idle, 1), {
       signal: t.signal,
       interval: 5,
@@ -2269,8 +2312,12 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
   test('a job that needs a slot in back-off after a failed warm-up starts its worker at once, and the back-off starts no other', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     await using owner = lendingOn(clock, store, {
       size: new Fixed(1),
       startup: new Parallel(),
@@ -2294,7 +2341,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     });
     // The store's threads ask for their timers by message: the settle waits
     // until each has answered a round trip after its last one.
-    await clock.settle();
+    await clock.tick(0);
     const quiet = clock.countTimers() - 1;
 
     // The timers do not move, so the job cannot wait out the back-off.
@@ -2308,7 +2355,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
         ),
       { signal: t.signal, interval: 5 },
     );
-    await runFor(clock, 60_000);
+    await clock.tick(60_000);
     assert.equal(created.length, 2);
     assert.deepEqual(owner.stats, {
       starting: 0,
@@ -2320,8 +2367,12 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
 
   test('disposing an owner in the back-off after a failed warm-up leaves no timer on its clock and starts no worker', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     const owner = lendingOn(clock, join(folder.path, 'store.sqlite'), {
       size: new Fixed(1),
       startup: new Parallel(),
@@ -2341,15 +2392,19 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
 
     await owner[Symbol.asyncDispose]();
     assert.equal(clock.countTimers(), 0);
-    await runFor(clock, 60_000);
+    await clock.tick(60_000);
     assert.equal(created.length, 1);
   });
 
   test('an on-demand owner starts no worker after a failed warm-up until a job needs one, and that job starts one at once', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     await using owner = lendingOn(clock, store, {
       size: new Fixed(1),
       startup: new OnDemand(),
@@ -2365,7 +2420,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     await using pool = new Pool({ kind: echo(), store, clock });
     await assert.rejects(pool.run('first'), /Echo worker exited/);
 
-    await runFor(clock, 60_000);
+    await clock.tick(60_000);
     assert.equal(created.length, 1, 'no worker starts by itself');
     assert.equal(await pool.run('second'), 'second');
     assert.equal(created.length, 2);
@@ -2374,8 +2429,12 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
   test('a job that needs a slot in back-off starts its worker at once, and the back-off starts no other', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     await using owner = lendingOn(clock, store, {
       size: new Fixed(1),
       startup: new Parallel(),
@@ -2401,7 +2460,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     // The timers do not move, so the job cannot wait out the back-off. A job
     // that waits anyway fails at the limit of the test, t.signal.
     assert.equal(await pool.run('now'), 'now');
-    await runFor(clock, 60_000);
+    await clock.tick(60_000);
     assert.equal(created.length, 2);
     assert.deepEqual(owner.stats, {
       starting: 0,
@@ -2413,8 +2472,12 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
 
   test('disposing an owner in back-off leaves no timer on its clock', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     const owner = lendingOn(clock, join(folder.path, 'store.sqlite'), {
       size: new Fixed(1),
       startup: new Parallel(),
@@ -2428,7 +2491,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     });
     await owner.ready();
     // The owner rests on its backstop once its first fetch answered.
-    await clock.settle();
+    await clock.tick(0);
     const before = clock.countTimers();
     created[0]!.kill();
     await created[0]!.exited();
@@ -2449,8 +2512,12 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
   test('a worker that ran 10 minutes is replaced at once, and ends the back-off', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     await using owner = lendingOn(clock, store, {
       size: new Fixed(1),
       startup: new Parallel(),
@@ -2466,11 +2533,11 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     await owner.ready();
     created[0]!.kill();
     await created[0]!.exited();
-    await runFor(clock, 1_000);
+    await clock.tick(1_000);
     assert.equal(await pool.run('up'), 'up');
 
     // The worker runs ten minutes on the clock.
-    await runFor(clock, 600_000);
+    await clock.tick(600_000);
     created[1]!.kill();
     await created[1]!.exited();
     assert.equal(owner.stats.starting, 1);
@@ -2479,8 +2546,12 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
   test('a slot that the sizing stops keeping during its back-off starts no stray worker once the sizing runs it again', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     const sizing = new Steered();
     await using owner = lendingOn(clock, store, {
       size: sizing,
@@ -2515,7 +2586,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     assert.deepEqual(await Promise.all([run('c'), run('d')]), ['c', 'd']);
     assert.equal(created.length, 3);
 
-    await runFor(clock, 60_000);
+    await clock.tick(60_000);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 2,
@@ -2530,7 +2601,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
   test('an eager owner that kills the worker of a cancelled job starts the next worker in its slot at once, and the cancels raise no back-off', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const workers = new HeldWorkers();
     const created: HeldWorker[] = [];
     const kind = new WorkerKind<{ id: string }, { id: string }>({
@@ -2562,7 +2633,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
         const job = await pool.start({ id });
         await untilRunning(t, workers, id);
         await job.cancel();
-        await runFor(clock, TOUCH_INTERVAL_MS);
+        await clock.tick(TOUCH_INTERVAL_MS);
         // The owner releases the slot in the same turn as it kills the worker.
         await waitFor(() => assert.ok(workers.killed(id)), {
           signal: t.signal,
@@ -2584,14 +2655,14 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
       const crashed = created.at(-1)!;
       crashed.kill();
       await crashed.exited();
-      await runFor(clock, 999);
+      await clock.tick(999);
       assert.deepEqual(owner.stats, {
         starting: 0,
         idle: 0,
         lent: 0,
         waiting: 0,
       });
-      await runFor(clock, 1);
+      await clock.tick(1);
       // The worker is created a microtask after its slot starts.
       await setImmediate();
       assert.equal(created.length, 5);
@@ -2604,7 +2675,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
   test("an eager owner that kills the worker of a job at the kind's expireInSeconds starts its slot again after the back-off of an early exit", async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const workers = new HeldWorkers();
     let created = 0;
     const kind = new WorkerKind<{ id: string }, { id: string }>({
@@ -2632,11 +2703,11 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
       const hung = await pool.start({ id: 'hung' });
       await untilRunning(t, workers, 'hung');
 
-      await runFor(clock, 7_000);
+      await clock.tick(7_000);
       // The owner releases the slot before the pool reads the failure.
       await assert.rejects(hung.result(), JobFailedError);
       assert.equal(workers.killed('hung'), true);
-      await runFor(clock, 999);
+      await clock.tick(999);
       assert.deepEqual(owner.stats, {
         starting: 0,
         idle: 0,
@@ -2644,7 +2715,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
         waiting: 0,
       });
       assert.equal(created, 1);
-      await runFor(clock, 1);
+      await clock.tick(1);
       // The worker is created a microtask after its slot starts.
       await setImmediate();
       assert.equal(created, 2);
@@ -2663,7 +2734,7 @@ describe(
   () => {
     test('a job whose worker cannot warm up now waits 1 s, then 2 s, starts a new worker after each wait, and completes once one warms up', async (t) => {
       await using folder = await new TemporaryFiles().directory('pool-');
-      const clock = attachable(createClock(Date.now()));
+      await using clock = new TestClock(t, Date.now());
       const workers = new BusyWorkers({ warmUps: 2, runs: 0 });
       await using owner = busyOwner(clock, folder.path, workers, {
         retryLimit: 0,
@@ -2678,16 +2749,18 @@ describe(
       const job = await pool.start({ id: 'a' });
       await untilCreated(t, workers, 1);
 
+      // The workers the job started: one more after each wait.
+      let created = workers.created.length;
       for (const wait of [1_000, 2_000]) {
-        const created = workers.created.length;
-        await runFor(clock, wait - 1);
+        await clock.tick(wait - 1);
         assert.equal(
           workers.created.length,
           created,
           `the job still waits at ${wait - 1} ms`,
         );
-        await runFor(clock, 1);
-        await untilCreated(t, workers, created + 1);
+        await clock.tick(1);
+        created++;
+        await untilCreated(t, workers, created);
       }
 
       assert.deepEqual(await job.result(), { id: 'a' });
@@ -2698,7 +2771,7 @@ describe(
 
     test('a job whose worker cannot run it now waits 1 s and runs again on the same worker, and no other worker starts', async (t) => {
       await using folder = await new TemporaryFiles().directory('pool-');
-      const clock = attachable(createClock(Date.now()));
+      await using clock = new TestClock(t, Date.now());
       const workers = new BusyWorkers({ warmUps: 0, runs: 1 });
       await using owner = busyOwner(clock, folder.path, workers, {
         retryLimit: 0,
@@ -2713,9 +2786,9 @@ describe(
       const job = await pool.start({ id: 'a' });
       await untilRuns(t, workers, 1);
 
-      await runFor(clock, 999);
+      await clock.tick(999);
       assert.equal(workers.runs, 1, 'the job still waits at 999 ms');
-      await runFor(clock, 1);
+      await clock.tick(1);
 
       assert.deepEqual(await job.result(), { id: 'a' });
       const [stored] = await sending.jobs.findJobs(queue);
@@ -2726,7 +2799,7 @@ describe(
 
     test("a job whose worker cannot serve now stays active, and fails with the worker's error once the next wait would pass the kind's expireInSeconds", async (t) => {
       await using folder = await new TemporaryFiles().directory('pool-');
-      const clock = attachable(createClock(Date.now()));
+      await using clock = new TestClock(t, Date.now());
       const workers = new BusyWorkers({ warmUps: 0, runs: Infinity });
       await using owner = busyOwner(clock, folder.path, workers, {
         retryLimit: 0,
@@ -2744,10 +2817,10 @@ describe(
       // Runs at 0, 1, 3, 7, 15 and 31 s; the next wait, 32 s, would end at
       // 63 s, past the 60 s of the kind. The heartbeat of 10 s lapses unless
       // the owner touches the job.
-      await runFor(clock, 30_999);
+      await clock.tick(30_999);
       const [waiting] = await sending.jobs.findJobs(queue);
       assert.deepEqual([waiting?.state, workers.runs], ['active', 5]);
-      await runFor(clock, 1);
+      await clock.tick(1);
 
       await assert.rejects(job.result(), (error) => {
         assert.ok(error instanceof JobFailedError);
@@ -2762,7 +2835,7 @@ describe(
 
     test("a job that waits when the owner's term ends fails its attempt with the worker's error, the store retries it by the kind's retryLimit, and the disposal waits for no back-off", async (t) => {
       await using folder = await new TemporaryFiles().directory('pool-');
-      const clock = attachable(createClock(Date.now()));
+      await using clock = new TestClock(t, Date.now());
       const workers = new BusyWorkers({ warmUps: 0, runs: Infinity });
       await using owner = busyOwner(clock, folder.path, workers, {
         retryLimit: 1,
@@ -2776,13 +2849,13 @@ describe(
       await using sending = await sender(owner.store, clock);
       await pool.start({ id: 'a' });
       await untilRuns(t, workers, 1);
-      await runFor(clock, 1_000);
+      await clock.tick(1_000);
       await untilRuns(t, workers, 2);
 
       // The job waits 2 s now. The clock stands still, so a disposal that
       // waited for the back-off would never end.
       await owner.dispose();
-      await runFor(clock, 60_000);
+      await clock.tick(60_000);
 
       assert.equal(workers.runs, 2);
       // The next owner's fetch counts the retry.
@@ -2795,7 +2868,7 @@ describe(
 
     test("a job whose worker fails with any other error fails at once, and the store retries it by the kind's retryLimit", async (t) => {
       await using folder = await new TemporaryFiles().directory('pool-');
-      const clock = attachable(createClock(Date.now()));
+      await using clock = new TestClock(t, Date.now());
       const workers = new BusyWorkers({
         warmUps: 0,
         runs: 0,
@@ -2833,10 +2906,14 @@ describe(
 // A Pool on the same clock sends the jobs, and the owner hears of each at
 // once, so a job runs while the clock stands still.
 describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
-  test('an idle worker closes once its idle timeout passes, and not 1 ms sooner, and the stats then count it nowhere', async () => {
+  test('an idle worker closes once its idle timeout passes, and not 1 ms sooner, and the stats then count it nowhere', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     // The idle wait starts when the worker becomes ready, so the timers move
     // from before that.
     await using owner = lendingOn(clock, join(folder.path, 'store.sqlite'), {
@@ -2852,7 +2929,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     });
     await owner.ready();
 
-    await runFor(clock, 999);
+    await clock.tick(999);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 1,
@@ -2861,7 +2938,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     });
     assert.equal(created[0]!.dead, false);
 
-    await runFor(clock, 1);
+    await clock.tick(1);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 0,
@@ -2875,8 +2952,12 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
   test('a job that takes an idle worker before its idle timeout passes keeps it, and its end starts a new idle timeout', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     const ends: number[] = [];
     await using owner = lendingOn(clock, store, {
       size: new Fixed(1),
@@ -2891,15 +2972,15 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     });
     await using pool = new Pool({ kind: echo(), store, clock });
     await owner.ready();
-    const first = clock.now + 1_000;
+    const first = clock.Date.now() + 1_000;
     // The Pool listens once its store started. The owner rests on its
     // backstop once its first fetch answered: ready() waits for its workers
     // only, and the fetch runs in the store's thread on real time.
     await pool.stats();
-    await clock.settle();
+    await clock.tick(0);
     const quiet = clock.countTimers();
 
-    await runFor(clock, 999);
+    await clock.tick(999);
     assert.equal(await pool.run('busy'), 'busy');
     // The worker idles again before the first idle timeout would end. As many
     // timers wait as before the job: the job stopped the first idle timeout,
@@ -2914,7 +2995,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
       { signal: t.signal, interval: 5 },
     );
     // The job stopped the first idle timeout: at its end the worker stays.
-    await runFor(clock, first - clock.now);
+    await clock.tick(first - clock.Date.now());
     assert.deepEqual(
       owner.stats,
       { starting: 0, idle: 1, lent: 0, waiting: 0 },
@@ -2922,7 +3003,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     );
 
     // The end of the job started a new idle timeout of 1 s.
-    await runFor(clock, ends[0]! + 999 - clock.now);
+    await clock.tick(ends[0]! + 999 - clock.Date.now());
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 1,
@@ -2930,7 +3011,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
       waiting: 0,
     });
     assert.equal(created[0]!.dead, false);
-    await runFor(clock, 1);
+    await clock.tick(1);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 0,
@@ -2944,8 +3025,12 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
   test('an owner does not evict a worker while a job holds it past its idle timeout, and the end of the job starts a new idle timeout', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     const gate = new Latch();
     const ends: number[] = [];
     await using owner = lendingOn(clock, store, {
@@ -2961,14 +3046,14 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     });
     await using pool = new Pool({ kind: echo(), store, clock });
     await owner.ready();
-    const deadline = clock.now + 1_000;
+    const deadline = clock.Date.now() + 1_000;
     const held = await pool.start('held');
     try {
       await waitFor(() => assert.equal(owner.stats.lent, 1), {
         signal: t.signal,
         interval: 5,
       });
-      await runFor(clock, deadline + 1 - clock.now);
+      await clock.tick(deadline + 1 - clock.Date.now());
       assert.equal(created[0]!.dead, false, 'the lent worker was evicted');
       assert.deepEqual(owner.stats, {
         starting: 0,
@@ -2981,14 +3066,14 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
       assert.equal(await held.result(), 'held');
     }
 
-    await runFor(clock, ends[0]! + 999 - clock.now);
+    await clock.tick(ends[0]! + 999 - clock.Date.now());
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 1,
       lent: 0,
       waiting: 0,
     });
-    await runFor(clock, 1);
+    await clock.tick(1);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 0,
@@ -3008,8 +3093,12 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
         const startup = build();
         await using folder = await new TemporaryFiles().directory('pool-');
         const store = join(folder.path, 'store.sqlite');
-        const clock = attachable(createClock(Date.now()));
+        await using clock = new TestClock(t, Date.now());
         const created: EchoWorker[] = [];
+        // The worker processes are the test's: their work holds the clock.
+        await using _children = await clock.attach({
+          idle: () => workersIdle(created),
+        });
         await using owner = lendingOn(clock, store, {
           size: new Fixed(2),
           startup,
@@ -3024,9 +3113,9 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
         await using pool = new Pool({ kind: echo(), store, clock });
         await owner.ready();
 
-        await runFor(clock, 1_000);
+        await clock.tick(1_000);
         await Promise.all(created.map((worker) => worker.exited()));
-        await runFor(clock, 60_000);
+        await clock.tick(60_000);
         assert.equal(created.length, 2, `${startup.constructor.name} replaced`);
         assert.deepEqual(owner.stats, {
           starting: 0,
@@ -3042,9 +3131,9 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
       }),
   );
 
-  test('disposing an owner leaves no idle timeout on its clock', async () => {
+  test('disposing an owner leaves no idle timeout on its clock', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const owner = lendingOn(clock, join(folder.path, 'store.sqlite'), {
       size: new Fixed(1),
       startup: new Parallel(),
@@ -3061,10 +3150,14 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     assert.equal(clock.countTimers(), 0);
   });
 
-  test('an owner with no eviction keeps its idle workers', async () => {
+  test('an owner with no eviction keeps its idle workers', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     await using owner = lendingOn(clock, join(folder.path, 'store.sqlite'), {
       size: new Fixed(2),
       startup: new Parallel(),
@@ -3078,7 +3171,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     });
     await owner.ready();
 
-    await runFor(clock, 3_600_000);
+    await clock.tick(3_600_000);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 2,
@@ -3091,8 +3184,12 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
   test('an owner does not evict a worker that the sizing keeps but does not run, and evicts it once the sizing runs it again', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     const sizing = new Steered();
     // Only the job "held" waits at the gate.
     const gate = new Latch();
@@ -3125,7 +3222,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
         signal: t.signal,
         interval: 5,
       });
-      await runFor(clock, 5_000);
+      await clock.tick(5_000);
       assert.equal(created[1]!.dead, false, 'the kept worker was evicted');
     } finally {
       gate.open();
@@ -3134,14 +3231,14 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
 
     sizing.current = 2;
     assert.equal(await run('b'), 'b');
-    await runFor(clock, ends.at(-1)! + 999 - clock.now);
+    await clock.tick(ends.at(-1)! + 999 - clock.Date.now());
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 2,
       lent: 0,
       waiting: 0,
     });
-    await runFor(clock, 1);
+    await clock.tick(1);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 0,
@@ -3195,8 +3292,12 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
   test('a worker evicted after it ran 10 minutes ends the back-off', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     // A job of the kind runs at most 60 s, so the worker idles for 11 minutes
     // before its eviction, in place of a job that holds it for 10.
     await using owner = lendingOn(clock, store, {
@@ -3215,22 +3316,22 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     // An early exit starts the back-off.
     created[0]!.kill();
     await created[0]!.exited();
-    await runFor(clock, 1_000);
+    await clock.tick(1_000);
     await waitFor(() => assert.equal(owner.stats.idle, 1), {
       signal: t.signal,
       interval: 5,
     });
 
-    await runFor(clock, 660_000);
+    await clock.tick(660_000);
     await created[1]!.exited();
     assert.equal(await pool.run('again'), 'again');
 
     created[2]!.kill();
     await created[2]!.exited();
-    await runFor(clock, 999);
+    await clock.tick(999);
     assert.equal(holds(owner), 0, 'the owner still waits at 999 ms');
-    // The last settle of runFor waits in real time, so the worker may be warm.
-    await runFor(clock, 1);
+    // The last settle of the step waits for the warm-up, so the worker is warm.
+    await clock.tick(1);
     assert.equal(holds(owner), 1, 'the owner starts at 1 s, not 2 s');
   });
 });
@@ -3244,8 +3345,12 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
       async (st) => {
         await using folder = await new TemporaryFiles().directory('pool-');
         const store = join(folder.path, 'store.sqlite');
-        const clock = attachable(createClock(Date.now()));
+        await using clock = new TestClock(st, Date.now());
         const created: EchoWorker[] = [];
+        // The worker processes are the test's: their work holds the clock.
+        await using _children = await clock.attach({
+          idle: () => workersIdle(created),
+        });
         const first = new Latch();
         const second = new Latch();
         const holds: Record<string, Latch> = { first, second };
@@ -3275,7 +3380,7 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
         first.open();
         await jobs[0]!.result();
         // The touches of the second job answer while the clock moves.
-        await runFor(clock, 30_000);
+        await clock.tick(30_000);
         await created[0]!.exited();
         second.open();
         await jobs[1]!.result();
@@ -3315,8 +3420,12 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
     await t.test('a slot in a back-off', async (st) => {
       await using folder = await new TemporaryFiles().directory('pool-');
       const store = join(folder.path, 'store.sqlite');
-      const clock = attachable(createClock(Date.now()));
+      await using clock = new TestClock(st, Date.now());
       const created: EchoWorker[] = [];
+      // The worker processes are the test's: their work holds the clock.
+      await using _children = await clock.attach({
+        idle: () => workersIdle(created),
+      });
       await using owner = lendingOn(clock, store, {
         size: new Fixed(2),
         startup: new Parallel(),
@@ -3374,8 +3483,12 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
   test('jobs one at a time stay on the lowest idle worker, so the owner evicts the higher idle workers', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     await using owner = lendingOn(clock, store, {
       size: new Fixed(3),
       startup: new Parallel(),
@@ -3391,7 +3504,7 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
     await owner.ready();
 
     for (let job = 0; job < 4; job++) {
-      await runFor(clock, 500);
+      await clock.tick(500);
       assert.equal(await pool.run('pid'), String(await created[0]!.pid()));
     }
     await Promise.all([created[1]!.exited(), created[2]!.exited()]);
@@ -3408,8 +3521,12 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
   test('an eager owner replaces a worker that exits during a job once the job ends, after the back-off of an early exit', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     // The job kills its own worker, as a job with its own time limit does.
     class SelfEnding extends EchoWorker {
       override async run(text: string): Promise<string> {
@@ -3433,7 +3550,7 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
     await owner.ready();
 
     assert.equal(await pool.run('done'), 'done');
-    await runFor(clock, 999);
+    await clock.tick(999);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 0,
@@ -3442,7 +3559,7 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
     });
     // The passes of the Pool's store end on the clock at the same moment,
     // and the event loop turns between them, so the worker may be warm.
-    await runFor(clock, 1);
+    await clock.tick(1);
     assert.equal(holds(owner), 1, 'the owner starts at 1 s');
     // The worker is created a microtask after its slot starts.
     await setImmediate();
@@ -3452,8 +3569,12 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
   test('a job takes an empty slot before a slot in back-off', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const created: EchoWorker[] = [];
+    // The worker processes are the test's: their work holds the clock.
+    await using _children = await clock.attach({
+      idle: () => workersIdle(created),
+    });
     let started = false;
     class Starting extends EchoWorker {
       override run(text: string): Promise<string> {
@@ -3484,7 +3605,7 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
       interval: 5,
     });
     // The touches of the job answer while the clock moves.
-    await runFor(clock, 30_000);
+    await clock.tick(30_000);
     await created[1]!.exited();
     // An early exit during the job puts the first slot in a back-off of 1 s
     // once the job ends.
@@ -3493,7 +3614,7 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
 
     assert.equal(await pool.run('empty'), 'empty');
     assert.equal(created.length, 3);
-    await runFor(clock, 1_000);
+    await clock.tick(1_000);
     // The worker is created a microtask after its slot starts.
     await setImmediate();
     assert.equal(created.length, 4, 'the back-off starts its own worker');
@@ -3825,18 +3946,21 @@ describe('PoolWorkers when its campaign fails', () => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const claim = join(folder.path, 'echo.claim');
     await mkdir(claim);
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     // A listener, not a mock of process.emitWarning, which the tests that
     // run beside this one share. The warning comes a tick after the failure,
     // and the clock moves only after a turn of the event loop, so `at` is
     // the time of the failure.
     const failures: { warning: unknown; at: number }[] = [];
+    const changes = new Conditions();
     const onWarning = (warning: Error) => {
       if (
         warning instanceof LeaderSelectorWarning &&
         warning.detail === `election: ${claim}`
-      )
-        failures.push({ warning, at: clock.now });
+      ) {
+        failures.push({ warning, at: clock.Date.now() });
+        changes.check();
+      }
     };
     process.on('warning', onWarning);
     using listening = new DisposableStack();
@@ -3848,7 +3972,6 @@ describe('PoolWorkers when its campaign fails', () => {
       new HeldWorkers(),
     );
     const ready = host.offered.ready();
-    const readied = settledFlag(ready);
     // The clock runs one timer at a time and stands still while the campaign
     // that a timer started runs its real I/O, until the next campaign: it
     // gives the time of that campaign on the clock. The wait after a failure
@@ -3856,22 +3979,30 @@ describe('PoolWorkers when its campaign fails', () => {
     const nextCampaign = (campaigned: () => boolean) =>
       waitFor(
         async () => {
-          if (campaigned()) return clock.now;
-          await clock.settle();
-          await clock.nextAsync();
+          if (campaigned()) return clock.Date.now();
+          await clock.next();
           assert.fail('No campaign yet');
         },
         { signal: t.signal, interval: CAMPAIGN_IO_MS },
       );
 
     // Act: two campaigns fail, and then the fault is gone: the next campaign
-    // creates the claim file.
-    await drive(clock, [], () => failures.length === 1, 10_000);
+    // creates the claim file. The first campaign needs no move of the clock.
+    await untilAborted(
+      changes.when(() => failures.length === 1),
+      t.signal,
+    );
     await nextCampaign(() => failures.length >= 2);
-    const stillUnready = !readied.settled;
+    const stillUnready = await Promise.race([
+      ready.then(
+        () => false,
+        () => false,
+      ),
+      setImmediate(true),
+    ]);
     await rm(claim, { recursive: true });
     const owned = await nextCampaign(() => existsSync(claim));
-    await driveUntil(clock, ready, 10_000);
+    await clock.until(ready);
 
     // Assert: client-go's RetryPeriod of 2 s with its JitterFactor of 1.2,
     // so each campaign starts 2 s to 4.4 s after the failure before it.
@@ -3899,15 +4030,18 @@ describe('PoolWorkers when its campaign fails', () => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const claim = join(folder.path, 'echo.claim');
     await mkdir(claim);
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     // A listener of its own, as above.
     const failures: number[] = [];
+    const changes = new Conditions();
     const onWarning = (warning: Error) => {
       if (
         warning instanceof LeaderSelectorWarning &&
         warning.detail === `election: ${claim}`
-      )
-        failures.push(clock.now);
+      ) {
+        failures.push(clock.Date.now());
+        changes.check();
+      }
     };
     process.on('warning', onWarning);
     using listening = new DisposableStack();
@@ -3923,14 +4057,14 @@ describe('PoolWorkers when its campaign fails', () => {
     // stands still while the campaign that a timer started runs its real
     // I/O, so each failure is at the time of the timer that started its
     // campaign, and a gap between two failures is the wait between them.
-    await drive(clock, [], () => failures.length === 1, 10_000);
+    await untilAborted(
+      changes.when(() => failures.length === 1),
+      t.signal,
+    );
     await waitFor(
       async () => {
         const failed = failures.length >= 7;
-        if (!failed) {
-          await clock.settle();
-          await clock.nextAsync();
-        }
+        if (!failed) await clock.next();
         assert.ok(failed, `${failures.length} failed campaigns`);
       },
       { signal: t.signal, interval: CAMPAIGN_IO_MS },
@@ -3978,26 +4112,26 @@ describe('PoolWorkers when its campaign fails', () => {
         const store = join(folder.path, 'store.sqlite');
         const claim = join(folder.path, 'echo.claim');
         await mkdir(claim);
-        const clock = attachable(createClock(Date.now()));
+        await using clock = new TestClock(t, Date.now());
         // The selector arms its back-off of at least 2 s on the clock in the
         // same tick as it warns, and the warning reaches a listener a tick
         // later, so the host backs off once the listener hears it. A
         // listener, not a mock of process.emitWarning, which the tests that
         // run beside this one share.
-        let backingOff = false;
+        const backingOff = Promise.withResolvers<void>();
         const onWarning = (warning: Error) => {
           if (
             warning instanceof LeaderSelectorWarning &&
             warning.detail === `election: ${claim}`
           )
-            backingOff = true;
+            backingOff.resolve();
         };
         process.on('warning', onWarning);
         using listening = new DisposableStack();
         listening.defer(() => process.off('warning', onWarning));
         await using host = hostOf(clock, store, echoOf(1), new HeldWorkers());
         const ready = assert.rejects(host.offered.ready(), ends);
-        await drive(clock, [], () => backingOff, 10_000);
+        await untilAborted(backingOff.promise, t.signal);
 
         // Act
         await act(host, store);
@@ -4034,9 +4168,10 @@ describe('PoolWorkers in a folder on a network file system', () => {
       };
 
       // Act: nothing but the start.
+      await using clock = new TestClock(t, Date.now());
       const host = onStatfs(nfs, () =>
         hostOf(
-          attachable(createClock(Date.now())),
+          clock,
           join(folder.path, 'store.sqlite'),
           echoOf(1),
           new HeldWorkers(),
@@ -4318,8 +4453,12 @@ describe(
     test('a job joins a worker that starts before it starts one in an empty slot', async (t) => {
       await using folder = await new TemporaryFiles().directory('pool-');
       const store = join(folder.path, 'store.sqlite');
-      const clock = attachable(createClock(Date.now()));
+      await using clock = new TestClock(t, Date.now());
       const created: EchoWorker[] = [];
+      // The worker processes are the test's: their work holds the clock.
+      await using _children = await clock.attach({
+        idle: () => workersIdle(created),
+      });
       await using owner = lendingOn(clock, store, {
         size: new Fixed(2),
         startup: new Parallel(),
@@ -4339,12 +4478,12 @@ describe(
       // slot 1 go, which leaves its slot empty.
       created[0]!.kill();
       await created[0]!.exited();
-      await runFor(clock, 1_000);
+      await clock.tick(1_000);
       await waitFor(() => assert.equal(created.length, 3), {
         signal: t.signal,
         interval: 5,
       });
-      await runFor(clock, 30_000);
+      await clock.tick(30_000);
       await created[1]!.exited();
       assert.deepEqual(owner.stats, {
         starting: 1,
@@ -4593,10 +4732,10 @@ describe(
       }
     });
 
-    test('a job runs and its output arrives on a clock that stands still: the wakes carry the news, not the backstops', async () => {
+    test('a job runs and its output arrives on a clock that stands still: the wakes carry the news, not the backstops', async (t) => {
       await using folder = await new TemporaryFiles().directory('pool-');
       const store = join(folder.path, 'store.sqlite');
-      const clock = attachable(createClock(Date.now()));
+      await using clock = new TestClock(t, Date.now());
       await using owner = lendingOn(clock, store, {
         size: new Fixed(1),
         startup: new Parallel(),
@@ -4609,16 +4748,16 @@ describe(
       });
       await using pool = new Pool({ kind: echo(), store, clock });
       await owner.ready();
-      const began = clock.now;
+      const began = clock.Date.now();
 
       assert.equal(await pool.run('woken'), 'woken');
-      assert.equal(clock.now, began);
+      assert.equal(clock.Date.now(), began);
     });
 
     test('a job that a Pool starts runs on a clock that stands still before any caller waits for its output', async (t) => {
       await using folder = await new TemporaryFiles().directory('pool-');
       const store = join(folder.path, 'store.sqlite');
-      const clock = attachable(createClock(Date.now()));
+      await using clock = new TestClock(t, Date.now());
       await using owner = lendingOn(clock, store, {
         size: new Fixed(1),
         startup: new Parallel(),
@@ -4671,7 +4810,7 @@ describe(
       await onQueue(fakes, async () => {
         await using folder = await new TemporaryFiles().directory('pool-');
         const store = join(folder.path, 'store.sqlite');
-        const clock = attachable(createClock(Date.now()));
+        await using clock = new TestClock(t, Date.now());
         const held = new Latch();
         const ran: string[] = [];
         class Holding extends EchoWorker {
@@ -4716,7 +4855,7 @@ describe(
     test('a result that reads its job before the output still gets the output told during its read, on a clock that stands still', async (t) => {
       await using folder = await new TemporaryFiles().directory('pool-');
       const store = join(folder.path, 'store.sqlite');
-      const clock = attachable(createClock(Date.now()));
+      await using clock = new TestClock(t, Date.now());
       const gate = new Latch();
       class Gated extends EchoWorker {
         override async run(text: string): Promise<string> {
@@ -4787,12 +4926,12 @@ describe(
       }
     });
 
-    test('a Pool tells the owners of its waiting job again, so an owner that missed the wake runs it', async () => {
+    test('a Pool tells the owners of its waiting job again, so an owner that missed the wake runs it', async (t) => {
       await using folder = await new TemporaryFiles().directory('pool-');
       const store = join(folder.path, 'store.sqlite');
       // The owner's clock stands still, so its own backstop never reads the
       // store.
-      const clock = attachable(createClock(Date.now()));
+      await using clock = new TestClock(t, Date.now());
       await using owner = lendingOn(clock, store, {
         size: new Fixed(1),
         startup: new Parallel(),
@@ -5462,7 +5601,7 @@ describe(
     test("disposing a Pool while its run's job runs kills that job's worker at once, on a clock that stands still", async (t) => {
       await using folder = await new TemporaryFiles().directory('pool-');
       const store = join(folder.path, 'store.sqlite');
-      const clock = attachable(createClock(Date.now()));
+      await using clock = new TestClock(t, Date.now());
       class Running extends EchoWorker {
         readonly running = new Latch();
         override run(text: string): Promise<string> {
@@ -5769,11 +5908,29 @@ describe(
   "PoolWorkers on a clock that has attach, as pg-boss's TestClock",
   { concurrency: true },
   () => {
-    test('attaches both threads of its store to the clock, and detaches them when it ends', async () => {
+    test('attaches both threads of its store to the clock, and detaches them when it ends', async (t) => {
       // Arrange
       await using folder = await new TemporaryFiles().directory('pool-');
-      const clock = attachable(createClock(Date.now()));
-      const owner = lendingOn(clock, join(folder.path, 'store.sqlite'), {
+      await using clock = new TestClock(t, Date.now());
+      // The clock as the owner sees it, which counts the targets attached.
+      let targets = 0;
+      const counting: WallClock & AttachableClock = {
+        Date: clock.Date,
+        performance: clock.performance,
+        setTimeout: (callback, ms) => clock.setTimeout(callback, ms),
+        clearTimeout: (timer) => clock.clearTimeout(timer),
+        attach: async (target) => {
+          const attached = await clock.attach(target);
+          targets++;
+          return {
+            [Symbol.asyncDispose]: async () => {
+              targets--;
+              await attached[Symbol.asyncDispose]();
+            },
+          };
+        },
+      };
+      const owner = lendingOn(counting, join(folder.path, 'store.sqlite'), {
         size: new Fixed(1),
         startup: new Parallel(),
         eviction: new NoEviction(),
@@ -5788,16 +5945,13 @@ describe(
       let attached: number;
       try {
         await owner.ready();
-        attached = clock.targets.size;
+        attached = targets;
       } finally {
         await owner[Symbol.asyncDispose]();
       }
 
       // Assert
-      assert.deepEqual(
-        { attached, after: clock.targets.size },
-        { attached: 2, after: 0 },
-      );
+      assert.deepEqual({ attached, after: targets }, { attached: 2, after: 0 });
     });
 
     test('of sinon, which has no attach, an owner gets ready and ends', async () => {
@@ -5830,7 +5984,7 @@ describe(
 describe('PoolWorkers on a fake clock', { concurrency: true }, () => {
   test('a running job that the store cancels loses its worker at the next touch, and the other running job keeps its own', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const workers = new HeldWorkers();
     await using owner = await ownerOn(t, clock, folder.path, workers, {
       workers: 2,
@@ -5846,13 +6000,13 @@ describe('PoolWorkers on a fake clock', { concurrency: true }, () => {
     await untilRunning(t, workers, 'a', 'b');
 
     await a.cancel();
-    await runFor(clock, TOUCH_INTERVAL_MS - 10);
+    await clock.tick(TOUCH_INTERVAL_MS - 10);
     assert.equal(
       workers.killed('a'),
       false,
       'a keeps its worker until the touch',
     );
-    await runFor(clock, 10);
+    await clock.tick(10);
 
     assert.equal(workers.killed('a'), true);
     assert.equal(workers.killed('b'), false);
@@ -5870,7 +6024,7 @@ describe('PoolWorkers on a fake clock', { concurrency: true }, () => {
 
   test('two jobs that end together free both slots for the next two jobs, with no wait for the backstop', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const workers = new HeldWorkers();
     await using owner = await ownerOn(t, clock, folder.path, workers, {
       workers: 2,
@@ -5905,7 +6059,7 @@ describe('PoolWorkers on a fake clock', { concurrency: true }, () => {
 
   test("the owner kills the worker of a job at the kind's expireInSeconds, not before, and fails the job", async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const workers = new HeldWorkers();
     await using owner = await ownerOn(t, clock, folder.path, workers, {
       workers: 1,
@@ -5921,12 +6075,12 @@ describe('PoolWorkers on a fake clock', { concurrency: true }, () => {
     await untilRunning(t, workers, 'hung');
     // The owner fetched the job at once, with the clock still, so its time
     // limit counts from now.
-    const limit = clock.now + 7_000;
+    const limit = clock.Date.now() + 7_000;
 
-    await runFor(clock, limit - 10 - clock.now);
+    await clock.tick(limit - 10 - clock.Date.now());
     const [early] = await sending.jobs.findJobs(queue);
     assert.deepEqual([early?.state, workers.killed('hung')], ['active', false]);
-    await runFor(clock, 20);
+    await clock.tick(20);
 
     assert.equal(workers.killed('hung'), true);
     await assert.rejects(hung.result(), (error) => {
@@ -5947,7 +6101,7 @@ describe('PoolWorkers on a fake clock', { concurrency: true }, () => {
 
   test('the owner touches each running job every 5 s, so jobs that run past their heartbeat of 10 s stay active and complete', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const workers = new HeldWorkers();
     await using owner = await ownerOn(t, clock, folder.path, workers, {
       workers: 2,
@@ -5962,14 +6116,14 @@ describe('PoolWorkers on a fake clock', { concurrency: true }, () => {
     const jobs = [await pool.start({ id: 'a' }), await pool.start({ id: 'b' })];
     await untilRunning(t, workers, 'a', 'b');
 
-    await runFor(clock, 6_000);
+    await clock.tick(6_000);
     const touched = await sending.jobs.findJobs(queue);
     assert.equal(touched.length, 2);
     for (const job of touched) {
       const at = job.heartbeatOn!.getTime() - job.startedOn!.getTime();
       assert.ok(at >= 5_000 && at < 5_100, `touched at ${at}`);
     }
-    await runFor(clock, 19_000);
+    await clock.tick(19_000);
     const running = await sending.jobs.findJobs(queue);
     assert.deepEqual(
       running.map((job) => job.state),
@@ -5986,7 +6140,7 @@ describe('PoolWorkers on a fake clock', { concurrency: true }, () => {
 
   test("an owner that disposes while its worker hangs ends its disposal at the kind's expireInSeconds and fails the job", async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const workers = new HeldWorkers();
     await using owner = await ownerOn(t, clock, folder.path, workers, {
       workers: 1,
@@ -6001,15 +6155,15 @@ describe('PoolWorkers on a fake clock', { concurrency: true }, () => {
     await untilRunning(t, workers, 'hung');
     // The owner fetched the job at once, with the clock still, so its time
     // limit counts from now.
-    const limit = clock.now + 7_000;
+    const limit = clock.Date.now() + 7_000;
 
     let disposed = false;
     const disposal = owner.dispose().finally(() => {
       disposed = true;
     });
-    await runFor(clock, limit - 10 - clock.now);
+    await clock.tick(limit - 10 - clock.Date.now());
     assert.equal(disposed, false);
-    await runFor(clock, 20);
+    await clock.tick(20);
     await untilAborted(disposal, t.signal);
 
     assert.equal(workers.killed('hung'), true);
@@ -6028,7 +6182,7 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
   test('once the store holds a newer revision, start and run of an older one reject at once with DeprecatedRevisionError, with no owner anywhere', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     await using newer = new Pool({ kind: echoOf(2), store, clock });
     // A read waits for the Pool's start, which creates the queue of its
     // revision.
@@ -6047,7 +6201,7 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
   test('each job of an older revision that still waits when a newer revision comes rejects its run and the result of each handle with DeprecatedRevisionError', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     await using older = new Pool({ kind: echoOf(1), store, clock });
     await using other = new Pool({ kind: echoOf(1), store, clock });
     const a = await older.start({ id: 'a' });
@@ -6062,7 +6216,7 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     await using newer = new Pool({ kind: echoOf(2), store, clock });
     await newer.stats();
     // Each wait reads the store again at its backstop.
-    await runFor(clock, 1_000);
+    await clock.tick(1_000);
 
     const outcomes = await untilAborted(waits, t.signal);
     for (const outcome of outcomes) {
@@ -6074,7 +6228,7 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
   test('an older owner that hears of a newer revision finishes each running job with its output and steps down, so the newer host owns and runs the newer jobs, an identical input as its own job', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const olderWorkers = new HeldWorkers();
     const newerWorkers = new HeldWorkers();
     const olderKind = echoOf(1, { policy: 'exclusive' });
@@ -6093,17 +6247,26 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     // A wait for a newer job tells of it again at each backstop, so the older
     // owner hears of revision 2 while a and b still run.
     const newerOutputs = Promise.all([same.result(), d.result()]);
-    const newerOwns = settledFlag(newer.offered.ready());
-    await runFor(clock, 3_000);
+    const newerOwns = newer.offered.ready();
+    await clock.tick(3_000);
 
-    assert.equal(newerOwns.settled, false);
+    assert.equal(
+      await Promise.race([
+        newerOwns.then(
+          () => 'owns',
+          () => 'owns',
+        ),
+        setImmediate('waits'),
+      ]),
+      'waits',
+    );
     assert.equal(olderWorkers.killed('a'), false);
     assert.equal(olderWorkers.killed('b'), false);
     olderWorkers.answer('a');
     olderWorkers.answer('b');
     assert.deepEqual(await untilAborted(a.result(), t.signal), { id: 'a' });
     assert.deepEqual(await untilAborted(b.result(), t.signal), { id: 'b' });
-    await driveUntil(clock, newer.offered.ready(), 10_000);
+    await clock.until(newer.offered.ready());
     await untilRunning(t, newerWorkers, 'a', 'd');
     assert.notEqual(same.id, a.id);
     newerWorkers.answerAll();
@@ -6122,7 +6285,7 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
   test("an older owner whose running job hangs steps down at the kind's expireInSeconds and fails the job, and the newer host then owns", async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const olderWorkers = new HeldWorkers();
     const newerWorkers = new HeldWorkers();
     const olderKind = echoOf(1, { expireInSeconds: 7 });
@@ -6133,16 +6296,16 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     await untilRunning(t, olderWorkers, 'hung');
     // The owner fetched the job at once, with the clock still, so its time
     // limit counts from now.
-    const limit = clock.now + 7_000;
+    const limit = clock.Date.now() + 7_000;
 
     await using newer = hostOf(clock, store, echoOf(2), newerWorkers);
     await using newerPool = new Pool({ kind: echoOf(2), store, clock });
     const d = await newerPool.start({ id: 'd' });
-    await runFor(clock, limit - 10 - clock.now);
+    await clock.tick(limit - 10 - clock.Date.now());
     assert.equal(newerWorkers.running('d'), false);
-    await runFor(clock, 20);
+    await clock.tick(20);
 
-    await driveUntil(clock, newer.offered.ready(), 10_000);
+    await clock.until(newer.offered.ready());
     await untilRunning(t, newerWorkers, 'd');
     assert.equal(olderWorkers.killed('hung'), true);
     await assert.rejects(untilAborted(hung.result(), t.signal), (error) => {
@@ -6160,7 +6323,7 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
   test('an older owner that stepped down for a newer revision never owns again: with the newer owner gone and a newer job waiting for 5 s, it starts no worker', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const olderWorkers = new HeldWorkers();
     const newerWorkers = new HeldWorkers();
     await using older = hostOf(clock, store, echoOf(1), olderWorkers);
@@ -6170,7 +6333,7 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     {
       await using newer = hostOf(clock, store, echoOf(2), newerWorkers);
       const d = await newerPool.start({ id: 'd' });
-      await driveUntil(clock, newer.offered.ready(), 10_000);
+      await clock.until(newer.offered.ready());
       await untilRunning(t, newerWorkers, 'd');
       newerWorkers.answer('d');
       await untilAborted(d.result(), t.signal);
@@ -6180,7 +6343,7 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     // The job waits with no owner, and its Pool tells of it again at each
     // backstop.
     await newerPool.start({ id: 'e' });
-    await runFor(clock, 5_000);
+    await clock.tick(5_000);
 
     assert.equal(older.created(), created);
     assert.deepEqual(older.offered.stats, {
@@ -6194,7 +6357,7 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
   test('an older standby that hears of a newer revision never owns, and its ready() rejects with DeprecatedRevisionError', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     const newerWorkers = new HeldWorkers();
     await using owner = hostOf(clock, store, echoOf(1), new HeldWorkers());
     await owner.offered.ready();
@@ -6205,7 +6368,7 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
 
     const d = await newerPool.start({ id: 'd' });
 
-    await driveUntil(clock, newer.offered.ready(), 10_000);
+    await clock.until(newer.offered.ready());
     await untilRunning(t, newerWorkers, 'd');
     const [outcome] = await untilAborted(ready, t.signal);
     assert.equal(outcome!.status, 'rejected');
@@ -6218,7 +6381,7 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
   test('an older host that starts while a newer host owns never campaigns, and its ready() rejects with DeprecatedRevisionError at once', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     await using newer = hostOf(clock, store, echoOf(2), new HeldWorkers());
     await newer.offered.ready();
 
@@ -6236,7 +6399,7 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
   test('a newer host that starts takes over with no job sent: an older owner with no running job steps down, and an older standby never owns', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     await using owner = hostOf(clock, store, echoOf(1), new HeldWorkers());
     await owner.offered.ready();
     await using standby = hostOf(clock, store, echoOf(1), new HeldWorkers());
@@ -6244,7 +6407,7 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
 
     await using newer = hostOf(clock, store, echoOf(2), new HeldWorkers());
 
-    await driveUntil(clock, newer.offered.ready(), 10_000);
+    await clock.until(newer.offered.ready());
     assert.deepEqual(owner.offered.stats, {
       starting: 0,
       idle: 0,
@@ -6257,10 +6420,10 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     deprecatedFrom(1, 2)(outcome!.reason);
   });
 
-  test('a host learns of the newest revision when the store holds more queues of the kind than one read gives', async () => {
+  test('a host learns of the newest revision when the store holds more queues of the kind than one read gives', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     await using older = new Pool({ kind: echoOf(1), store, clock });
     await older.stats();
     // Hosts of revisions 2 to 100 and 999 started on the store. By the bytes
@@ -6273,10 +6436,10 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     await assert.rejects(older.start({ id: 'a' }), deprecatedFrom(1, 999));
   });
 
-  test('the stats of a Pool count the jobs of its own revision only', async () => {
+  test('the stats of a Pool count the jobs of its own revision only', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
-    const clock = attachable(createClock(Date.now()));
+    await using clock = new TestClock(t, Date.now());
     await using older = new Pool({ kind: echoOf(1), store, clock });
     await older.start({ id: 'a' });
     await older.start({ id: 'b' });
@@ -6284,50 +6447,13 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     await newer.start({ id: 'c' });
 
     // The counts come from the store's monitor, which counts each second.
-    await runFor(clock, 2_000);
+    await clock.tick(2_000);
 
     assert.deepEqual(await older.stats(), { waiting: 2, running: 0 });
     assert.deepEqual(await newer.stats(), { waiting: 1, running: 0 });
   });
 });
 
-type FakeClock = ReturnType<typeof attachable>;
-
-/**
- * A sinon clock that the store's threads attach their idle() to, and that
- * settles as pg-boss's TestClock does before each move (clock.js:191-200):
- * it repeats a turn of the event loop and every target's idle() until none
- * waited in the same pass.
- */
-function attachable(clock: ReturnType<typeof createClock>) {
-  const targets = new Set<() => Promise<boolean>>();
-  const idle = async (): Promise<boolean> => {
-    const waited = await Promise.all([...targets].map((target) => target()));
-    return waited.includes(true);
-  };
-  return Object.assign(clock, {
-    targets,
-    async attach(target: {
-      idle?: () => Promise<boolean>;
-    }): Promise<AsyncDisposable> {
-      const { idle: own } = target;
-      if (own) targets.add(own);
-      return {
-        [Symbol.asyncDispose]: async () => {
-          if (own) targets.delete(own);
-        },
-      };
-    },
-    /** One pass: whether a target had to wait. */
-    idle,
-    async settle(): Promise<void> {
-      for (;;) {
-        await setImmediate();
-        if (!(await idle())) return;
-      }
-    },
-  });
-}
 type BossClock = NonNullable<SqliteJobQueueOptions['clock']>;
 
 /**
@@ -6483,7 +6609,7 @@ class BusyWorker implements Worker<{ id: string }, { id: string }> {
 
 /** PoolWorkers of the "echo" kind with one slot, whose workers start when a job needs one. */
 function busyOwner(
-  clock: FakeClock,
+  clock: WallClock,
   folder: string,
   workers: BusyWorkers,
   settings: { retryLimit: number; expireInSeconds: number },
@@ -6540,7 +6666,7 @@ async function untilRuns(
 /** PoolWorkers of the "echo" kind in the test process, once it owns. */
 async function ownerOn(
   t: TestContext,
-  clock: FakeClock,
+  clock: WallClock,
   folder: string,
   workers: HeldWorkers,
   settings: { workers: number; expireInSeconds: number },
@@ -6584,58 +6710,6 @@ async function ownerOn(
 }
 
 /**
- * Moves the fake clock `ms` milliseconds, at most 10 ms at a time, each move
- * once the store's threads are quiet, so the store's real time takes no time
- * on the clock. It returns once the threads are quiet after the last move.
- */
-async function runFor(clock: FakeClock, ms: number): Promise<void> {
-  const end = clock.now + ms;
-  while (clock.now < end) {
-    await clock.settle();
-    await step(clock, end);
-  }
-  await clock.settle();
-}
-
-// The handles that stay open while no I/O is in flight: a request of the
-// event loop (a read or write of a file, a connect) is in flight.
-const OPEN = new Set([
-  'PipeWrap',
-  'ProcessWrap',
-  'TCPWrap',
-  'TTYWrap',
-  'SignalWrap',
-  'MessagePort',
-  'Timeout',
-  'Immediate',
-]);
-
-/**
- * One move of 10 ms, at most to `end`, once the caller found the store's
- * threads quiet. When no I/O of this thread is in flight either, the moves
- * before the first that holds a timer fire nothing and nothing happens in
- * real time meanwhile, so the clock makes them in one jump: an hour of idle
- * workers is a few thousand moves, not 360,000. A timer then fires at its own
- * time, and the move ends where its 10 ms move would end.
- */
-async function step(clock: FakeClock, end: number): Promise<void> {
-  const from = clock.now;
-  if (!process.getActiveResourcesInfo().every((type) => OPEN.has(type))) {
-    await clock.tickAsync(Math.min(10, end - from));
-    return;
-  }
-  // The first timer is the one nextAsync fires; this one keeps it before `end`.
-  const bound = clock.setTimeout(() => {}, end - from);
-  try {
-    await clock.nextAsync();
-  } finally {
-    clock.clearTimeout(bound);
-  }
-  const moves = Math.max(1, Math.ceil((clock.now - from) / 10));
-  await clock.tickAsync(Math.min(from + moves * 10, end) - clock.now);
-}
-
-/**
  * Waits in real time, with the clock still, until each job of `ids` runs on a
  * worker: the owner hears of each job at once, and a worker's start and the
  * election take real I/O.
@@ -6653,18 +6727,43 @@ async function untilRunning(
   );
 }
 
-/** pg-boss's clock, which the queue takes, on the fake clock. */
-function bossClock(clock: FakeClock): BossClock {
-  // pg-boss's timers are opaque, and a method's parameters are bivariant, so
-  // the fake clock's timers fit them.
-  const timers: Omit<BossClock, 'now'> = clock;
-  return {
-    now: () => clock.now,
-    setTimeout: (callback, ms) => timers.setTimeout(callback, ms),
-    clearTimeout: (timer) => timers.clearTimeout(timer),
-    setInterval: (callback, ms) => timers.setInterval(callback, ms),
-    clearInterval: (timer) => timers.clearInterval(timer),
+/**
+ * pg-boss's clock, which the queue takes, on the test's clock: a copy of
+ * bossClock() of src/store.ts (docs/copied-code.md), which the package does
+ * not export. The clock's attach stays, so the queue's thread attaches its
+ * idle() as the store's threads do.
+ */
+function bossClock(clock: TestClock): BossClock {
+  const boss: BossClock = {
+    now: () => clock.Date.now(),
+    setTimeout: (callback, ms) => clock.setTimeout(callback, ms),
+    clearTimeout: (timer) => clock.clearTimeout(timer),
+    setInterval: (callback, ms) => new Interval(clock, callback, ms),
+    clearInterval: (interval) => {
+      if (interval instanceof Interval) interval.clear();
+    },
   };
+  const attach: AttachableClock['attach'] = (target) => clock.attach(target);
+  return Object.assign(boss, { attach });
+}
+
+/** A repeating timer made of one timer at a time on the clock: a copy of Interval of src/store.ts. */
+class Interval {
+  readonly #clock: WallClock;
+  #timer: unknown;
+
+  constructor(clock: WallClock, callback: () => void, ms: number) {
+    this.#clock = clock;
+    const tick = () => {
+      this.#timer = clock.setTimeout(tick, ms);
+      callback();
+    };
+    this.#timer = clock.setTimeout(tick, ms);
+  }
+
+  clear(): void {
+    this.#clock.clearTimeout(this.#timer);
+  }
 }
 
 /** Waits until the store has `count` jobs of the queue, each settled or cancelled. */
@@ -6703,6 +6802,11 @@ class EchoWorker implements Worker<string, string> {
   readonly #warm = new Latch<PromiseSettledResult<void>>();
   // Dead once the pool kills it or its process ends.
   #phase: 'running' | 'killed' | 'ended' = 'running';
+  // The work of the process that a step of the test's clock waits for: the
+  // warm-up once the test let it begin, each line that gets an answer, and
+  // the exit once the pool told the worker to end.
+  readonly #work = new WaitGroup();
+  #inFlight = 0;
 
   constructor() {
     void new Command(process.execPath, ['-e', script], {
@@ -6713,7 +6817,10 @@ class EchoWorker implements Worker<string, string> {
       .start()
       .then(async (echo) => {
         this.#process.open(echo);
-        void echo.ended.then(() => (this.#phase = 'ended'));
+        void echo.ended.then(() => {
+          this.#phase = 'ended';
+          this.changed();
+        });
         for await (const line of echo.lines()) this.#waiting.shift()?.(line);
       });
     this.#next().then(
@@ -6741,17 +6848,41 @@ class EchoWorker implements Worker<string, string> {
     ).ended;
   }
 
+  /** Resolves once no work of the process is in flight: true when it had to wait. */
+  async idle(): Promise<boolean> {
+    if (this.#inFlight === 0) return false;
+    await this.#work.wait({ signal: undefined });
+    return true;
+  }
+
   release(): void {
     this.#write('go');
+    this.#track(this.#warm.wait());
   }
 
   fail(): void {
     this.#write('fail');
+    this.#track(this.#warm.wait());
   }
 
   run(text: string): Promise<string> {
     this.#write(text);
-    return this.#next();
+    const answer = this.#next();
+    if (text !== 'hang') this.#track(answer);
+    return answer;
+  }
+
+  /** A worker that can change a condition of the test was told to end, or ended. */
+  protected changed(): void {}
+
+  #track(work: Promise<unknown>): void {
+    const token = this.#work.add();
+    this.#inFlight++;
+    const end = () => {
+      this.#inFlight--;
+      token[Symbol.dispose]();
+    };
+    work.then(end, end);
   }
 
   #write(line: string): void {
@@ -6767,10 +6898,14 @@ class EchoWorker implements Worker<string, string> {
 
   kill(): void {
     if (this.#phase === 'running') this.#phase = 'killed';
+    this.#track(this.exited());
+    this.changed();
     void this.#process.wait().then((echo) => echo.signal('SIGTERM'));
   }
 
   async close(): Promise<void> {
+    this.#track(this.exited());
+    this.changed();
     const echo = await this.#process.wait();
     echo.stdin.end();
     await echo.ended;
@@ -6829,15 +6964,23 @@ function echo(name = 'echo'): WorkerKind<string, string> {
  */
 class Working extends EchoWorker {
   readonly #work: () => Promise<void>;
+  readonly #changes: Conditions;
 
-  constructor(work: () => Promise<void>) {
+  constructor(work: () => Promise<void>, changes: Conditions) {
     super();
     this.#work = work;
+    this.#changes = changes;
   }
 
   override async run(text: string): Promise<string> {
+    // The pool lent the worker before the run: what it lends changed.
+    this.#changes.check();
     await this.#work();
     return text;
+  }
+
+  protected override changed(): void {
+    this.#changes.check();
   }
 }
 
@@ -6866,12 +7009,12 @@ class Pid extends EchoWorker {
  */
 class Held extends EchoWorker {
   readonly #hold: (text: string) => Promise<void>;
-  readonly #clock: FakeClock;
+  readonly #clock: WallClock;
   readonly #ends: number[];
 
   constructor(
     hold: (text: string) => Promise<void>,
-    clock: FakeClock,
+    clock: WallClock,
     ends: number[],
   ) {
     super();
@@ -6883,35 +7026,45 @@ class Held extends EchoWorker {
   override async run(text: string): Promise<string> {
     await this.#hold(text);
     const echoed = await super.run(text);
-    this.#ends.push(this.#clock.now);
+    this.#ends.push(this.#clock.Date.now());
     return echoed;
   }
 }
 
 /**
- * Moves the fake clock of the owners 10 ms at a time, as step does, until
- * `done` holds, and lets the event loop turn between two moves, so that the
- * real worker processes report on time and the store settles each job
- * between two moves.
- * While a worker of an owner starts, the clock waits, so a warm-up takes no
- * time on the clock, as an owner measures no job until its workers are ready.
- * Fails when `limit` ms of the clock pass first.
+ * The conditions that a test waits for, each a promise. A condition is
+ * checked when it is made and at each event of the test that can change what
+ * it reads: a worker created, a run that starts or ends, a worker told to
+ * end, a worker's exit.
  */
-async function drive(
-  clock: FakeClock,
-  owners: readonly PoolWorkers<string, string>[],
-  done: () => boolean,
-  limit: number,
-): Promise<void> {
-  const end = clock.now + limit;
-  while (!done()) {
-    if (clock.now >= end)
-      throw new Error(`Not done after ${limit} ms on the clock`);
-    await clock.settle();
-    if (owners.every((owner) => owner.stats.starting === 0))
-      await step(clock, end);
-    else await setImmediate();
+class Conditions {
+  readonly #waiting = new Set<{
+    readonly holds: () => boolean;
+    readonly met: () => void;
+  }>();
+
+  /** Resolves once `holds` returns true. */
+  when(holds: () => boolean): Promise<void> {
+    if (holds()) return Promise.resolve();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.#waiting.add({ holds, met: resolve });
+    return promise;
   }
+
+  /** An event that can change a condition happened. */
+  check(): void {
+    for (const condition of this.#waiting)
+      if (condition.holds()) {
+        this.#waiting.delete(condition);
+        condition.met();
+      }
+  }
+}
+
+/** Waits for the warm-ups, the lines in flight and the exits of `workers`: true when it had to wait. */
+async function workersIdle(workers: readonly EchoWorker[]): Promise<boolean> {
+  const waited = await Promise.all(workers.map((worker) => worker.idle()));
+  return waited.includes(true);
 }
 
 /**
@@ -6921,7 +7074,11 @@ async function drive(
  * waiting or running. A start is a write to the store, so it takes no time on
  * the clock.
  */
-function closedLoad(pool: Pool<string, string>, clients: number) {
+function closedLoad(
+  pool: Pool<string, string>,
+  clients: number,
+  changes: Conditions,
+) {
   const stopped = new AbortController();
   let sentJobs = 0;
   let ranJobs = 0;
@@ -6937,41 +7094,35 @@ function closedLoad(pool: Pool<string, string>, clients: number) {
     work: (job: () => Promise<unknown>) => async (): Promise<void> => {
       await job();
       ranJobs++;
+      changes.check();
       if (!stopped.signal.aborted) await send();
     },
-    stop: (): void => stopped.abort(),
-    /** Whether each job that the load sent ran. */
-    drained: (): boolean => ranJobs === sentJobs,
+    stop: (): void => {
+      stopped.abort();
+      changes.check();
+    },
+    /** Whether the load stopped and each job that it sent ran. */
+    drained: (): boolean => stopped.signal.aborted && ranJobs === sentJobs,
   };
 }
 
-/** Moves the fake clock of the owners `ms` milliseconds, as drive does. */
-async function driveFor(
-  clock: FakeClock,
-  owners: readonly PoolWorkers<string, string>[],
-  ms: number,
-): Promise<void> {
-  const end = clock.now + ms;
-  await drive(clock, owners, () => clock.now >= end, ms);
-}
-
 /**
- * Moves the fake clock of an owner, as drive does, until the owner lets one
- * of `workers` go: it holds fewer than they are, and all of them ran when
- * this began. Then it waits for that worker's real exit with the clock still,
- * so that the owner takes no next step on the clock meanwhile. It does not
- * compare `alive(workers)` with what the owner holds: a worker counts as
- * alive only until its real exit, so that holds for a moment, and a busy
- * machine can miss it.
+ * Steps the clock of an owner until the owner lets one of `workers` go: it
+ * holds fewer than they are, and all of them ran when this began. Then it
+ * waits for that worker's real exit with the clock still, so that the owner
+ * takes no next step on the clock meanwhile. It does not compare
+ * `alive(workers)` with what the owner holds: a worker counts as alive only
+ * until its real exit, so that holds for a moment, and a busy machine can
+ * miss it.
  */
 async function untilDropped(
   t: TestContext,
-  clock: FakeClock,
+  clock: TestClock,
+  changes: Conditions,
   owner: PoolWorkers<string, string>,
   workers: readonly EchoWorker[],
-  limit: number,
 ): Promise<void> {
-  await drive(clock, [owner], () => holds(owner) < workers.length, limit);
+  await clock.until(changes.when(() => holds(owner) < workers.length));
   await untilExited(t, owner, workers);
 }
 
@@ -7047,7 +7198,7 @@ function echoOf(
  * started.
  */
 function hostOf(
-  clock: FakeClock,
+  clock: WallClock,
   store: string,
   kind: WorkerKind<{ id: string }, { id: string }>,
   workers: HeldWorkers,
@@ -7087,34 +7238,6 @@ function deprecatedFrom(revision: number, newest: number) {
     assert.match(error.message, /Update the host\.$/);
     return true;
   };
-}
-
-/**
- * Moves the fake clock, as drive does, until `promise` settles, and gives its
- * value. A candidate whose try met an owner that resigned waits a back-off on
- * the clock (election ADR 0007), so a hand-over needs the clock to move.
- */
-async function driveUntil<T>(
-  clock: FakeClock,
-  promise: Promise<T>,
-  limit: number,
-): Promise<T> {
-  let outcome: PromiseSettledResult<T> | undefined;
-  void Promise.allSettled([promise]).then(([settled]) => {
-    outcome = settled;
-  });
-  await drive(clock, [], () => outcome !== undefined, limit);
-  if (outcome!.status === 'rejected') throw outcome!.reason;
-  return outcome!.value;
-}
-
-/** Tells whether `promise` settled, without a wait on it. */
-function settledFlag(promise: Promise<unknown>): { readonly settled: boolean } {
-  const flag = { settled: false };
-  void Promise.allSettled([promise]).then(() => {
-    flag.settled = true;
-  });
-  return flag;
 }
 
 /**

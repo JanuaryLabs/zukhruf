@@ -270,13 +270,13 @@ The owner keeps the job active and tries again after the back-off of a slot: 1 s
 
 ## Run the pool on a clock
 
-The owner measures the time of each job, waits before it replaces a worker that exited early, and gives the eviction the clock for its waits. All of these run on the `clock` that you give. Give `globalThis` in production. A test gives `createClock()` of `@sinonjs/fake-timers` and moves it with `await clock.tickAsync(ms)`, so a back-off of 60 seconds or a sizing window of 2 seconds takes no real time ([`@zukhruf/async`](../async/README.md#run-a-wait-on-a-clock)).
+The owner measures the time of each job, waits before it replaces a worker that exited early, and gives the eviction the clock for its waits. All of these run on the `clock` that you give. Give `globalThis` in production. A test gives `TestClock` of `@zukhruf/testing/clock` and steps it with `await clock.tick(ms)` or `await clock.until(promise)`, so a back-off of 60 seconds or a sizing window of 2 seconds takes no real time ([`@zukhruf/testing`](../testing/README.md)).
 
 An eviction of your own gets the clock of the pool as the third argument of `idle(busy, evict, clock)`, so the owner and its eviction always run on one clock. See [ADR 0008](./docs/adr/0008-the-pool-measures-and-waits-on-the-clock-that-the-caller-gives.md).
 
 The store keeps the wall time of each job, so `Pool` and `PoolWorkers` take a `WallClock` of [`@zukhruf/async`](../async/README.md). The backstops of the owner and of each `Pool` run on it too, so a test that never moves its clock still runs each job: the wakes of the store carry the news.
 
-The threads of the store run in real time, so a clock that moves while a thread works gives that real time to the jobs. A `WallClock` that also has pg-boss's `attach` (`AttachableClock` of `@zukhruf/async`) gets the `idle()` of both threads of each store, from its start to its end, as pg-boss's `TestClock` gets the `idle()` of each `PgBoss`. A test moves such a clock only once every `idle()` says quiet, as `TestClock.tick` does, and a sinon clock gets `attach` from the test ([ADR 0013 of sqlite-notify](../sqlite/notify/docs/adr/0013-a-clock-that-has-attach-waits-for-the-thread.md)).
+The threads of the store run in real time, so a clock that moves while a thread works gives that real time to the jobs. A `WallClock` that also has pg-boss's `attach` (`AttachableClock` of `@zukhruf/async`) gets the `idle()` of both threads of each store, from its start to its end, as pg-boss's `TestClock` gets the `idle()` of each `PgBoss`. `TestClock` of `@zukhruf/testing/clock` is such a clock: before each move it waits until every `idle()` says quiet ([ADR 0013 of sqlite-notify](../sqlite/notify/docs/adr/0013-a-clock-that-has-attach-waits-for-the-thread.md)). Work that no thread of the store counts, such as a worker process that the test starts, holds the clock only when the test attaches it too: `await clock.attach({ idle })`.
 
 ## The rules
 
