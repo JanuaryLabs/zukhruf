@@ -13,7 +13,7 @@ import type {
   SqlServerQueryable,
   SqlServerRow,
 } from './sqlserver-queryable.ts';
-import { send } from './sqlserver-statement.ts';
+import { send, stream } from './sqlserver-statement.ts';
 
 const ISOLATION_LEVELS: Readonly<
   Record<SqlServerIsolationLevel, mssql.IIsolationLevel>
@@ -39,6 +39,32 @@ const OPEN: Phase = { name: 'open' };
 const ROLLED_BACK_BY_SERVER: Phase = { name: 'rolled back by the server' };
 
 /**
+ * Idle: a call takes its place in the line. Streaming: a stream of the
+ * transaction is open, and its reader has not left its loop.
+ */
+type Reader = { readonly name: 'idle' } | { readonly name: 'streaming' };
+
+const IDLE: Reader = { name: 'idle' };
+const STREAMING: Reader = { name: 'streaming' };
+
+/**
+ * The error that dooms a transaction that the server rolled back under a
+ * stream: the first failure of the statement, or, when the statement was
+ * cancelled, a TypeError that says so. Under XACT_ABORT ON the attention of a
+ * cancel rolls the transaction back too.
+ */
+function doom(failures: readonly unknown[]): unknown {
+  const failure = failures.find(
+    (error) =>
+      !(error instanceof mssql.RequestError && error.code === 'ECANCEL'),
+  );
+  if (failure !== undefined) return mapDriverError(failure);
+  return new TypeError(
+    'The server rolled the transaction back: a reader that leaves a stream of a transaction before its end, or an abort, cancels the statement, and under XACT_ABORT ON the cancel rolls back the transaction.',
+  );
+}
+
+/**
  * One mssql Transaction, shared by a `transaction()` call and each inner call
  * that joins it. Its requests, its commit and its rollback run one at a time,
  * in call order: mssql rejects a second request while one runs (EREQINPROG,
@@ -48,6 +74,7 @@ export class OpenTransaction {
   readonly #transaction: mssql.Transaction;
   readonly #line = new Lock();
   #phase: Phase = OPEN;
+  #reader: Reader = IDLE;
 
   constructor(pool: mssql.ConnectionPool) {
     this.#transaction = new mssql.Transaction(pool);
@@ -99,6 +126,7 @@ export class OpenTransaction {
     parameters: SqlServerParameters,
     signal: AbortSignal | undefined,
   ): Promise<readonly SqlServerRow[]> {
+    if (this.#reader === STREAMING) return Promise.reject(this.#busy());
     // The line holds until mssql ends the request, also after an abort
     // rejected the caller, so the next call never meets EREQINPROG.
     return untilAborted(
@@ -121,6 +149,55 @@ export class OpenTransaction {
         { signal },
       ),
       signal,
+    );
+  }
+
+  /**
+   * Streams one statement in the line. The line holds until mssql ends the
+   * request, also after a reader left early or an abort, so the next call
+   * never meets EREQINPROG. In stream mode mssql emits a failure when the
+   * server sends it, before the server's rollback of the transaction comes
+   * (mssql/lib/tedious/request.js:521-527), so the end of the request, not the
+   * failure, decides whether the transaction is doomed.
+   */
+  async *stream(
+    sql: string,
+    parameters: SqlServerParameters,
+    signal: AbortSignal | undefined,
+  ): AsyncGenerator<SqlServerRow, void, undefined> {
+    if (this.#reader === STREAMING) throw this.#busy();
+    using held = new DisposableStack();
+    held.use(await this.#line.acquire({ signal }));
+    if (this.#phase.name === 'doomed') throw this.#phase.by;
+    const statement = stream(
+      this.#transaction.request(),
+      sql,
+      parameters,
+      signal,
+    );
+    const line = held.move();
+    void statement.ended.then((failures) => {
+      if (this.#phase.name === 'rolled back by the server')
+        this.#phase = { name: 'doomed', by: doom(failures) };
+      line.dispose();
+    });
+    this.#reader = STREAMING;
+    try {
+      yield* statement.rows;
+    } finally {
+      this.#reader = IDLE;
+    }
+  }
+
+  /**
+   * A call while a stream of the transaction is open would wait in the line
+   * for the stream, whose reader waits for the call: it never ends. SqlClient
+   * refuses such a call too ("There is already an open DataReader associated
+   * with this Connection which must be closed first").
+   */
+  #busy(): TypeError {
+    return new TypeError(
+      'A transaction runs one statement at a time, and a stream of it is open: leave the loop of the stream before the next call of the transaction.',
     );
   }
 
@@ -177,6 +254,19 @@ export class SqlServerTransaction implements SqlServerQueryable {
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly SqlServerRow[]> {
     return this.#open.query(sql, parameters, this.#joined(options?.signal));
+  }
+
+  /**
+   * Gives the rows of the first result set of one statement as the server
+   * sends them, on the session of this transaction (ADR 0015). Until the
+   * reader leaves the loop, another call of the transaction is a TypeError.
+   */
+  stream(
+    sql: string,
+    parameters: SqlServerParameters,
+    options?: { readonly signal?: AbortSignal },
+  ): AsyncGenerator<SqlServerRow, void, undefined> {
+    return this.#open.stream(sql, parameters, this.#joined(options?.signal));
   }
 
   /**

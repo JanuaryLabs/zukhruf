@@ -18,6 +18,14 @@ _Avoid_: Unit of work, trx, tx, nested transaction (SQL Server has no real neste
 The port that a store calls: `query` and `transaction`. A data source and a transaction each implement it. Prisma's `SqlQueryable`; sqlc's `DBTX` in Go. `SqlServerQueryable` and `PostgresQueryable`.
 _Avoid_: Session (zukhruf's own word, which Go uses only for the state on the server), executor, runner, handle
 
+**Stream**:
+The rows of one statement as the server sends them: `stream(sql, parameters, { signal })` of `SqlServerDataSource` and of `SqlServerTransaction`, an async generator of the rows of the first result set. The server sends rows only as fast as the reader takes them (back pressure), so a read holds a few rows in memory. A reader that leaves the loop early, or an abort, cancels the statement with an attention; in a transaction the cancel rolls the transaction back. It is not on the port ([ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md)). Go's `sql.Rows`; .NET's `DbDataReader`; postgres.js's `cursor()`; mssql's `request.toReadableStream()`.
+_Avoid_: Cursor (a T-SQL cursor is an object on the server, which the package does not open), reader, iterator, batch
+
+**Connection string**:
+The ADO.NET text of `key=value` pairs that names a server and a login, such as `Server=host,1433;Database=app;User Id=app;Password=…`. `SqlServerDataSource` takes one in place of its options; mssql's `ConnectionPool.parseConnectionString` reads it, and the settings that the package forces win over it ([ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md)). .NET's `SqlConnectionStringBuilder`.
+_Avoid_: DSN, URL, connection URI
+
 **Adapter**:
 The class that implements `PostgresQueryable` over the host's own Postgres driver: `PostgresJsQueryable` over a postgres.js `Sql` or a reserved connection, `NodePostgresQueryable` over a pg `Pool`. The host owns the driver and its pool; the adapter imports only the driver's types ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)). Drizzle's `drizzle-orm/node-postgres` and `drizzle-orm/postgres-js`.
 _Avoid_: Driver (postgres.js and pg are the drivers), client, wrapper, data source (the package makes no Postgres pool)
