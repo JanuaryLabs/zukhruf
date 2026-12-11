@@ -105,5 +105,5 @@ A key of `allowScripts` in the root `package.json` that names a package with an 
 _Avoid_: Approval (`false` is a decision too), allowlist
 
 **State folder**:
-The folder `git-hooks` in the common git folder of the repo (`git rev-parse --git-common-dir`). Both hooks keep the installs and the nx cache there. The pre-push hook holds `build.lock` there from its first snapshot to its end. A hook holds `installs.lock` while it installs or prunes. The folder is outside the working tree, and linked worktrees use the same one.
+The folder `git-hooks` in the common git folder of the repo (`git rev-parse --git-common-dir`). Both hooks keep the installs and the nx cache there. The pre-push hook holds `build.lock` there from its first snapshot to its end. A hook holds `installs.lock` while it installs or prunes. `Build` and `AffectedTests` hold the lock of their nx cache while nx runs: `nx.lock` in the pre-push hook and `nx-pre-commit.lock` in the pre-commit hook. The folder is outside the working tree, and linked worktrees use the same one.
 _Avoid_: Cache folder (it holds more than the nx cache), `.nx`

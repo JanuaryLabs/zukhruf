@@ -1,5 +1,9 @@
 # A Hugging Face file system reads only at a commit, through the cache folder that the caller gives
 
+Amended on 2026-12-11 (#7930): `repo` is `{ type: 'dataset' | 'model' | 'space'; name }` and no longer `RepoDesignation` of `@huggingface/hub`. A bucket has no commits and `downloadFileToCacheDir` refuses it, and a string such as 'dataset/x' failed only at the first open; the compiler now refuses both. Ezz chose "Object form only" over "Keep strings, check".
+
+Amended on 2026-12-11 (#7891): `HfFileSystem` also takes `hubUrl`, the base URL of the Hub, which `@huggingface/hub` names `hubUrl` and Python's `HfFileSystem` names `endpoint`, for a mirror or a self-hosted Hub. When it is not given, `@huggingface/hub` uses its own Hub URL; the package does not repeat it. Ezz chose "Add hubUrl option" over "Real Hub in tests", so the tests of `HfFileSystem` run offline against a local fake Hub.
+
 Status: Accepted 2026-12-11 (backlog #7891).
 
 Decision-makers: Ezz, on 2026-12-11, for the pin: asked which revisions a remote source may read, he chose "Pin everything" ("every remote read names a commit; reverses the offers-evals no-pin ruling") over "Pin collections only" and "Main allowed, hash recorded". The zukhruf session e4889382 decided the rest from the evidence below.

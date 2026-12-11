@@ -53,7 +53,7 @@ test('a consumer of the built declarations gets exactly the errors marked in typ
     ...stdout.matchAll(/^(?:(.+?)\((\d+),\d+\): )?error (TS\d+):/gm),
   ].map(([, file = '', line = '', error]) => `${file}:${line} ${error}`);
   const files = stdout.split('\n').filter((line) => line.startsWith(root));
-  assert.equal(expected.length, 103, 'the fixture marks its 103 errors');
+  assert.equal(expected.length, 101, 'the fixture marks its 101 errors');
   assert.deepEqual(errors, expected);
   assert.ok(files.includes(join(root, 'dist', 'index.d.ts')));
   assert.deepEqual(

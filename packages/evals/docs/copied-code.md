@@ -19,6 +19,13 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - Changed: `ManyToOneVerdicts` checks the baseline and the changes, `AllPairsVerdicts` the experiments.
 - A fix to one copy is made in both. A third place moves it beside `IdentifiedExperiment`.
 
+**A time in milliseconds written in seconds (source code).**
+
+- Places: `src/report/latency.ts` and `src/report/build.ts` (#7167).
+- Same: ``const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;``, such as 1.24 s for 1237 ms.
+- Changed: nothing.
+- A fix to one copy is made in both. A third place moves it into `src/report/data-tables.ts`, next to `fixed`, `percent` and `signed`.
+
 ## Copies in test files
 
 **A sample of a structured answer against its case (test data).**

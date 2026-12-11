@@ -1,5 +1,7 @@
 # Qrels on disk are ranx's qrels JSON
 
+Superseded in part on 2026-12-11 (#7891) for the API shape: `Qrels.fromJson` and `toJson` become `new JsonQrels().parse(text)` and `stringify(qrels)`, and the folder layout `{ format: 'json' }` becomes `new JsonQrelsLayout()`. Qrels on disk are still ranx's qrels JSON ([ranking ADR 0013](./0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md)).
+
 Status: Accepted 2026-12-10 by Ezz ("Build it", backlog #7501).
 
 Decision-makers: Ezz, on the format ("no eval defines judgments in code or memory. An eval starts from a qrels file that a judge (human or model) wrote beforehand, and that file is a JSON map query -> document -> whole-number grade (ranx's qrels JSON, the dict pytrec_eval and BEIR evaluate() take)", #7501, 2026-12-07); the zukhruf session 0271221c, on the read and write rules, from ranx's source.

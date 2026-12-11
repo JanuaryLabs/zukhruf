@@ -1,0 +1,259 @@
+import assert from 'node:assert/strict';
+import { appendFile, chmod, mkdir, symlink } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { test } from '@zukhruf/parameterized-test';
+
+import { DirFileSystem, FileNotFoundError, TemporaryFiles } from './index.ts';
+
+const missing =
+  (path: string, root: string, code: 'ENOENT' | 'ENOTDIR') =>
+  (error: unknown) => {
+    assert.ok(error instanceof FileNotFoundError);
+    assert.equal(error.path, path);
+    assert.equal(error.root, root);
+    assert.equal(Reflect.get(Object(error.cause), 'code'), code);
+    return true;
+  };
+
+const refused = (name: string) => (error: unknown) => {
+  assert.ok(error instanceof TypeError);
+  assert.equal(Reflect.get(error, 'code'), 'ERR_INVALID_ARG_VALUE');
+  assert.ok(error.message.includes(JSON.stringify(name)), error.message);
+  return true;
+};
+
+test('open gives a handle that reads the bytes of a file in a folder of the root', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('fs-dir-', {
+    files: { 'qrels/test.tsv': 'query-id\tcorpus-id\tscore\nq1\td1\t1\n' },
+  });
+  const fileSystem = new DirFileSystem(folder.path);
+
+  // Act
+  await using file = await fileSystem.open('qrels/test.tsv');
+
+  // Assert
+  assert.equal(
+    await file.readFile('utf8'),
+    'query-id\tcorpus-id\tscore\nq1\td1\t1\n',
+  );
+});
+
+test('open of a name with no file rejects with FileNotFoundError, whose cause is ENOENT', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('fs-dir-', {
+    files: { 'qrels/test.tsv': 'q1\td1\t1\n' },
+  });
+  const fileSystem = new DirFileSystem(folder.path);
+
+  // Act
+  const opened = fileSystem.open('qrels/dev.tsv');
+
+  // Assert
+  await assert.rejects(opened, missing('qrels/dev.tsv', folder.path, 'ENOENT'));
+});
+
+test('open of a name with a file as a folder rejects with FileNotFoundError, whose cause is ENOTDIR', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('fs-dir-', {
+    files: { 'corpus.jsonl': '{}\n' },
+  });
+  const fileSystem = new DirFileSystem(folder.path);
+
+  // Act
+  const opened = fileSystem.open('corpus.jsonl/part');
+
+  // Assert
+  await assert.rejects(
+    opened,
+    missing('corpus.jsonl/part', folder.path, 'ENOTDIR'),
+  );
+});
+
+test(
+  'open of a file that the process may not read rejects with EACCES as it is',
+  {
+    skip:
+      process.platform === 'win32' || process.getuid?.() === 0
+        ? 'chmod does not refuse a read on Windows or for root'
+        : false,
+  },
+  async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('fs-dir-', {
+      files: { 'secret.txt': 'no\n' },
+    });
+    await chmod(join(folder.path, 'secret.txt'), 0o000);
+    const fileSystem = new DirFileSystem(folder.path);
+
+    // Act
+    const opened = fileSystem.open('secret.txt');
+
+    // Assert
+    await assert.rejects(opened, (error: unknown) => {
+      assert.ok(!(error instanceof FileNotFoundError));
+      assert.equal(Reflect.get(Object(error), 'code'), 'EACCES');
+      return true;
+    });
+  },
+);
+
+void test.each(
+  [
+    ['../outside.txt'],
+    ['inside/../inside.txt'],
+    ['./inside.txt'],
+    ['inside//inner.txt'],
+    ['inside/'],
+    [''],
+  ] as const,
+  ([name]) =>
+    test(`open of the name ${JSON.stringify(name)} rejects with ERR_INVALID_ARG_VALUE, though a file is at its path`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('fs-dir-', {
+        files: {
+          'outside.txt': 'outside\n',
+          'root/inside.txt': 'inside\n',
+          'root/inside/inner.txt': 'inner\n',
+        },
+      });
+      const fileSystem = new DirFileSystem(join(folder.path, 'root'));
+
+      // Act
+      const opened = fileSystem.open(name);
+
+      // Assert
+      await assert.rejects(opened, refused(name));
+    }),
+);
+
+test('open of an absolute name rejects with ERR_INVALID_ARG_VALUE, though the file is there', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('fs-dir-', {
+    files: { 'outside.txt': 'outside\n', 'root/inside.txt': 'inside\n' },
+  });
+  const fileSystem = new DirFileSystem(join(folder.path, 'root'));
+  const name = join(folder.path, 'outside.txt');
+
+  // Act
+  const opened = fileSystem.open(name);
+
+  // Assert
+  await assert.rejects(opened, refused(name));
+});
+
+test('new DirFileSystem reads nothing: a root that is not there gives FileNotFoundError only on open', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('fs-dir-');
+  const root = join(folder.path, 'not-made');
+
+  // Act
+  const fileSystem = new DirFileSystem(root);
+
+  // Assert
+  assert.equal(fileSystem.root, root);
+  await assert.rejects(
+    fileSystem.open('corpus.jsonl'),
+    missing('corpus.jsonl', root, 'ENOENT'),
+  );
+});
+
+test("snapshot gives Go's dirhash.HashDir h1 for every file under the root, in the byte order of the names", async () => {
+  // Arrange: the names sort apart by UTF-8 bytes and by UTF-16 code units,
+  // by case, and by "-" against "/"; an empty folder is not a file.
+  await using folder = await new TemporaryFiles().directory('fs-dir-', {
+    files: {
+      'B.txt': 'upper\n',
+      'a.txt': 'lower\n',
+      'a-c.txt': 'dash\n',
+      'a/b.txt': 'nested\n',
+      'deep/er/x.bin': new Uint8Array([0, 255, 10]),
+      empty: '',
+      '！.txt': 'fullwidth\n',
+      '\u{1F600}.txt': 'emoji\n',
+    },
+  });
+  await mkdir(join(folder.path, 'hollow'));
+  const fileSystem = new DirFileSystem(folder.path);
+
+  // Act
+  const snapshot = await fileSystem.snapshot();
+
+  // Assert: dirhash.HashDir(dir, "", dirhash.Hash1) of golang.org/x/mod
+  // v0.44.0 on the same files.
+  assert.equal(snapshot, 'h1:xwA/8LnSM0BxzLPf3i97E/UlZdxHubfsUU8L4FoGnL8=');
+});
+
+test("snapshot changes to Go's new h1 when a line is added to one file", async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('fs-dir-', {
+    files: {
+      'corpus.jsonl':
+        '{"_id":"d1","title":"Locks","text":"The kernel frees a file lock when its process stops."}\n' +
+        '{"_id":"d2","title":"Queues","text":"A queue keeps its jobs in SQLite."}\n',
+      'queries.jsonl':
+        '{"_id":"q1","text":"who frees a file lock"}\n' +
+        '{"_id":"q2","text":"where does a queue keep its jobs"}\n',
+      'qrels/test.tsv': 'query-id\tcorpus-id\tscore\nq1\td1\t1\n',
+      'qrels/dev.tsv': 'query-id\tcorpus-id\tscore\nq2\td2\t1\n',
+    },
+  });
+  const fileSystem = new DirFileSystem(folder.path);
+  const before = await fileSystem.snapshot();
+
+  // Act
+  await appendFile(join(folder.path, 'qrels/test.tsv'), 'q1\td2\t1\n');
+  const after = await fileSystem.snapshot();
+
+  // Assert: Go's dirhash on the same files, before and after.
+  assert.equal(before, 'h1:uH8hCHhwtO4T1ykrFQKoiLoHcXrraO4DUpYy99hzSB0=');
+  assert.equal(after, 'h1:YQ+euer+0Qs51RULhKz5OYvesmSkc+sKjEnuLDU+mQw=');
+});
+
+test(
+  "snapshot hashes a symbolic link to a file as the file's bytes under the link's name, as Go's dirhash does",
+  {
+    skip:
+      process.platform === 'win32'
+        ? 'a symbolic link needs a privilege on Windows'
+        : false,
+  },
+  async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('fs-dir-', {
+      files: { 'target.txt': 'pointed at\n' },
+    });
+    await symlink('target.txt', join(folder.path, 'link.txt'));
+    const fileSystem = new DirFileSystem(folder.path);
+
+    // Act
+    const snapshot = await fileSystem.snapshot();
+
+    // Assert: Go's dirhash on the same folder.
+    assert.equal(snapshot, 'h1:zLMYZWL7QDkElqrosfJEoWrg1KRcp/9oyo9OGiJcrI0=');
+  },
+);
+
+test(
+  'snapshot of a folder with a newline in a file name rejects with ERR_INVALID_ARG_VALUE, as Go refuses one',
+  {
+    skip:
+      process.platform === 'win32'
+        ? 'Windows refuses a newline in a file name'
+        : false,
+  },
+  async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('fs-dir-', {
+      files: { 'two\nlines.txt': 'x', 'plain.txt': 'y' },
+    });
+    const fileSystem = new DirFileSystem(folder.path);
+
+    // Act
+    const snapshot = fileSystem.snapshot();
+
+    // Assert
+    await assert.rejects(snapshot, refused('two\nlines.txt'));
+  },
+);

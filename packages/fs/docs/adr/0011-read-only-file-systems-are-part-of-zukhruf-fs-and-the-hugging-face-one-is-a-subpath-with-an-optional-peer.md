@@ -1,8 +1,8 @@
 # Read-only file systems are part of @zukhruf/fs, and the Hugging Face one is a subpath with an optional peer
 
-Status: Proposed 2026-12-11 (backlog #7891).
+Status: Accepted 2026-12-11 (backlog #7891).
 
-Decision-makers: the zukhruf session e4889382, from the evidence below. Ezz chose the scope on 2026-12-11: "Source half", a package that reads files at a place and names their bytes, and no type for a dataset of samples.
+Decision-makers: Ezz, on 2026-12-11, on the home: asked where the read-only file systems live, he chose "@zukhruf/fs + subpath" over "New package" (he had asked "cannot these file systems go in the same package, why you need them in fs?"). The zukhruf session e4889382 decided the rest from the evidence below. Ezz chose the scope on 2026-12-11: "Source half", a package that reads files at a place and names their bytes, and no type for a dataset of samples.
 
 A survey of the repositories on 2026-12-11 found three places that read a file of a Hub repository at a commit through a cache, and three that name the bytes that a load read ([design](../design/file-systems/README.md), "Why"). This is the third place of each, so the knowledge moves into a package (the Rule of Three). The code is free of any domain: it reads files and names bytes, and the word "eval" is in none of it. Thus it goes to zukhruf.
 
@@ -15,7 +15,7 @@ A survey of the repositories on 2026-12-11 found three places that read a file o
 
 ## Considered Options
 
-- **A new package beside `@zukhruf/fs`.** On 2026-11-27 Ezz chose "Fits `@zukhruf/fs`" over a new package for the files of a temporary directory, a concept that Go also keeps in its `fs` family ([ADR 0009](./0009-a-temporary-directory-writes-the-files-of-a-record-and-a-path-is-valid-as-go-fs-validpath-says.md)). Go keeps `io/fs.FS` and `os.DirFS` beside each other. A new package would split one set of words: the missing file, the name valid as `fs.ValidPath` says.
+- **A new package beside `@zukhruf/fs`.** On 2026-11-27 Ezz chose "Fits `@zukhruf/fs`" over a new package for the files of a temporary directory, a concept that Go also keeps in its `fs` family ([ADR 0009](./0009-a-temporary-directory-writes-the-files-of-a-record-and-a-path-is-valid-as-go-fs-validpath-says.md)). Go defines the interface `FS` in its own package, `io/fs`, and the folder one, `DirFS`, in `os`, the package of its file helpers, which is the role of `@zukhruf/fs`. A new package would split one set of words: the missing file, the name valid as `fs.ValidPath` says.
 - **`@huggingface/hub` as a dependency of `.`.** Each package that takes a file lock from `@zukhruf/fs` would install a Hub client.
 - **A subpath of `@zukhruf/evals`.** [evals ADR 0001](../../../evals/docs/adr/0001-one-package-with-a-subpath-for-each-shape-of-answer.md) gives one subpath to each shape of answer, and a file system is not an answer. offers-evals reads rows that are not a test collection, and mteb reads model files.
 - **Keep it in retrieval-eval.** That repository has no remote, so mteb, offers-evals and agent-plugin cannot install it.

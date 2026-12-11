@@ -1,5 +1,7 @@
 # A test collection is also parsed from the texts of its corpus and its queries, and its parsed qrels
 
+Superseded on 2026-12-11 (#7891) by [ranking ADR 0013](./0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md): `TestCollection.fromBeir` is removed. A host reads a collection through a file system and a layout, so no host passes the texts itself.
+
 Status: Accepted 2026-12-10 (backlog #7838).
 
 Decision-makers: the zukhruf session ccc72400, on the shape, from the sources of the leaders below; Ezz, on the split between a text factory and a read of given paths ("Text factory (Recommended)", #7838, 2026-12-10).

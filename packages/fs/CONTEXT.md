@@ -1,6 +1,6 @@
 # Fs
 
-Helpers that write files, and a stamp that tells that a file changed. A reader of the file never sees a part of a write. A process that stops during a write leaves the old content or the new content in the file. A file lock lets one process at a time hold a file, and the kernel frees it when that process stops.
+Helpers that write files, a stamp that tells that a file changed, and file systems that read a folder or a Hub repository at a commit. A reader of the file never sees a part of a write. A process that stops during a write leaves the old content or the new content in the file. A file lock lets one process at a time hold a file, and the kernel frees it when that process stops.
 
 ## Language
 
@@ -61,5 +61,21 @@ A directory that one acquisition owns, at its real path: empty, or with the file
 _Avoid_: Scratch directory, temp dir
 
 **Missing file**:
-No file is at the path, or a part of the path is a file and not a folder (`ENOENT`, `ENOTDIR`). A folder that the process may not search is not a missing file: its error reaches the caller.
+No file is at the path, or a part of the path is a file and not a folder (`ENOENT`, `ENOTDIR`). A folder that the process may not search is not a missing file: its error reaches the caller. Also a name that a Hub repository does not have at the revision. A file system rejects an open of a missing file with `FileNotFoundError`.
 _Avoid_: Absent, deleted (a missing file can also never have existed)
+
+**File system**:
+A tree of files that only reads. It opens a file by its name and names the bytes that it holds with a snapshot. Go's `io/fs.FS`.
+_Avoid_: Source (it names no kind of thing), provider, VFS (a VFS mounts files into the process)
+
+**Name**:
+The path of a file inside a file system: relative, with `/` between its folders, valid as `fs.ValidPath` of Go says.
+_Avoid_: Key, path (a path is a place on the disk)
+
+**Revision**:
+The 40-character commit of a Hub repository that an `HfFileSystem` reads, as the Hub and MTEB's task metadata name it.
+_Avoid_: Branch and tag (they move), version
+
+**Snapshot**:
+The name of the bytes of a whole file system: Go's `h1:` directory hash of every file of a folder, or the `hf://` root of a Hub repository at its revision. The same bytes give the same snapshot.
+_Avoid_: Checksum, fingerprint, version, stamp (a file stamp is the stat data of one file)

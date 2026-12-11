@@ -57,27 +57,43 @@ export type Sample<Answer, C extends Weighted> =
       readonly error: string;
     });
 
-// The facts of a run: its id, its label (the model or the provider, as the
-// runner names it) and its time.
+// The facts of a run that every runner knows: its id, its label (the model or
+// the provider, as the runner names it) and its time. A runner that knows more
+// of its run adds its parts by intersection, as a sample's runner does (ADR
+// 0016), such as RunInfo & { readonly build: Call }: the one-off work the run
+// did before its samples, such as embedding the corpus into an index, built
+// with its time or reused from a cache.
 export type RunInfo = {
   readonly id: string;
   readonly label: string;
   readonly createdAt: Date;
 };
 
-// The record of one run: its facts and its samples, each with the parts Part of
-// its runner, in the order of the iterable that gave them, such as the adapter
-// of a runner (ADR 0007, ADR 0012). The iterable is read once. Two samples of
-// one test and epoch are a RangeError, and so are epochs of one test with cases
-// of other weights, which Experiment refuses when the log builds its
-// experiment. The parameters are covariant (`out`): a log with more parts is a
+// The record of one run: its facts, with the parts Info of its runner, and its
+// samples, each with the parts Part of its runner, in the order of the iterable
+// that gave them, such as the adapter of a runner (ADR 0007, ADR 0012, ADR
+// 0016). The iterable is read once. Two samples of one test and epoch are a
+// RangeError, and so are epochs of one test with cases of other weights, which
+// Experiment refuses when the log builds its experiment. The parameters are
+// covariant (`out`): a log with more parts, of its samples or of its run, is a
 // log with fewer, and TypeScript measures Part wrong without the annotation, so
-// a log with no call would pass where one with calls is asked for.
-export class RunLog<out Answer, out C extends Weighted, out Part = unknown> {
-  readonly info: RunInfo;
+// a log with no call would pass where one with calls is asked for. TypeScript
+// measures Info right without one, as a log with no build is refused where one
+// with a build is asked for (ADR 0016); its annotation keeps it covariant, as a
+// field that takes an Info in, such as a function of one, would not compile.
+export class RunLog<
+  out Answer,
+  out C extends Weighted,
+  out Part = unknown,
+  out Info = unknown,
+> {
+  readonly info: RunInfo & Info;
   readonly samples: readonly (Sample<Answer, C> & Part)[];
 
-  constructor(info: RunInfo, samples: Iterable<Sample<Answer, C> & Part>) {
+  constructor(
+    info: RunInfo & Info,
+    samples: Iterable<Sample<Answer, C> & Part>,
+  ) {
     this.info = info;
     this.samples = [...samples];
     const seen = new Set<string>();
@@ -110,13 +126,18 @@ export class RunLog<out Answer, out C extends Weighted, out Part = unknown> {
 // 8). A test id that one log does not have, or a test with another weight, is
 // a RangeError when the pair is built, so a part that reads a pair never
 // meets two logs with other tests.
-export class RunPair<out Answer, out C extends Weighted, out Part = unknown> {
-  readonly baseline: RunLog<Answer, C, Part>;
-  readonly change: RunLog<Answer, C, Part>;
+export class RunPair<
+  out Answer,
+  out C extends Weighted,
+  out Part = unknown,
+  out Info = unknown,
+> {
+  readonly baseline: RunLog<Answer, C, Part, Info>;
+  readonly change: RunLog<Answer, C, Part, Info>;
 
   constructor(
-    baseline: RunLog<Answer, C, Part>,
-    change: RunLog<Answer, C, Part>,
+    baseline: RunLog<Answer, C, Part, Info>,
+    change: RunLog<Answer, C, Part, Info>,
   ) {
     pairTests(baseline.experiment(), change.experiment(), 'A run pair');
     this.baseline = baseline;

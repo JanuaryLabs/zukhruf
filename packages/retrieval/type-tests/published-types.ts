@@ -157,12 +157,19 @@ declare const pubmed: Retriever<
 >;
 declare const store: PassageStore;
 
-// A live source gives a passage without source, seq, start and end, and a
-// passage in an order only has no score.
+// A live source gives a passage with the id of its document as source and
+// without seq, start and end, and a passage in an order only has no score.
 export const web: Retriever<string, Passage<{ readonly url: string }>> = {
   retrieve: async () => ({
     passages: [
-      { passage: { id: 'u1', text: 'a result', metadata: { url: 'u' } } },
+      {
+        passage: {
+          id: 'u1',
+          text: 'a result',
+          source: 'u',
+          metadata: { url: 'u' },
+        },
+      },
     ],
     failures: new Map(),
   }),
@@ -552,8 +559,8 @@ export const oneStoreOfTwo = new PostprocessingRetriever({
 });
 
 // A Collapse names a field of its passage type: any metadata key of the
-// default StoredPassage, the keys of M with a type argument, and a live
-// passage type needs the field, since it has no source.
+// default StoredPassage, the keys of M with a type argument; with no field it
+// collapses by source, which every passage type has (ADR 0031).
 export const bySource = new Collapse();
 export const byLabel = new Collapse<StoredPassage<Label>>({
   field: 'metadata.setid',
@@ -561,8 +568,8 @@ export const byLabel = new Collapse<StoredPassage<Label>>({
 export const byTypo = new Collapse<StoredPassage<Label>>({
   field: 'metadata.setId', // TS2820
 });
-export const liveDefault = new Collapse<Passage<Label>>(); // TS2554
-export const liveSource = new Collapse<Passage<Label>>({ field: 'source' }); // TS2322
+export const liveDefault = new Collapse<Passage<Label>>();
+export const liveSource = new Collapse<Passage<Label>>({ field: 'source' });
 export const liveField = new Collapse<Passage<Label>>({
   field: 'metadata.year',
 });
@@ -583,8 +590,9 @@ export const collapsed: Of<StoredPassage<Label>> = new PostprocessingRetriever({
 }).retrieve('q');
 // With no type argument, the passages of the retriever check the field: a
 // key that M lacks does not compile over the Label engine, while a key of M
-// and a stored field do; a bag engine takes any key. A live retriever takes
-// no default source: its Collapse names its passage type.
+// and a stored field do; a bag engine takes any key. A Collapse with no type
+// argument is one of StoredPassage, so over a live retriever its Collapse
+// names its passage type.
 export const untypedField: Of<StoredPassage<Label>> =
   new PostprocessingRetriever({
     retriever: keyword,

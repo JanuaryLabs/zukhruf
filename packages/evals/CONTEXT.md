@@ -404,7 +404,7 @@ Every leaf pair of a comparison agrees, and every item has a pair. Under the nul
 > **Design for review (#6108).** The words of [docs/report.md](docs/report.md). With them, the **Runner** above runs the tests and stores the results; it no longer shows them.
 
 **Run log**:
-The record of one run: each sample with the parts of its runner, and the id, label and time of the run (core ADR 0007, ADR 0012). A building block reads a run log. Inspect AI calls it the eval log.
+The record of one run: each sample with the parts of its runner, and the id, label and time of the run with the parts of its runner, such as its **build** (core ADR 0007, ADR 0012, ADR 0016). A building block reads a run log. Inspect AI calls it the eval log.
 _Avoid_: results, experiment (an `Experiment` holds only the scorecards of ADR 0004)
 
 **Sample**:
@@ -431,6 +431,10 @@ _Avoid_: label (the name of a run that a page shows), served model
 
 **Run pair**:
 Two run logs on the same tests: a baseline and a change. A pair of logs with other tests cannot be built (core ADR 0007).
+
+**Build**:
+The one-off work a run did before its samples, such as embedding the corpus into an index: built this run, with its time, or reused from a cache, with no time of its own. A part of the run, not of a sample, as ann-benchmarks keeps `build_time` apart from the search (core ADR 0016).
+_Avoid_: setup, warm-up, index time (a build need not be an index)
 
 **Page**:
 The sections that a host puts together, about one run, a run pair, or many runs. The inputs of its sections set when it can be written (report ADR 0001).

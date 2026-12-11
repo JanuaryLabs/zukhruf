@@ -46,9 +46,9 @@ export class WebSearch implements Retriever<string, Passage> {
         throw new RetrieverUnavailableError(`HTTP ${response.status}`);
       const hits = (await response.json()) as { id: string; text: string }[];
       return {
-        passages: hits
-          .slice(0, topK)
-          .map(({ id, text }) => ({ passage: { id, text, metadata: {} } })),
+        passages: hits.slice(0, topK).map(({ id, text }) => ({
+          passage: { id, source: id, text, metadata: {} },
+        })),
         failures: new Map(),
       };
     } finally {

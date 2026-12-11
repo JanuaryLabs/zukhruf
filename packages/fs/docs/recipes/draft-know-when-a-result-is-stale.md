@@ -1,10 +1,10 @@
 # Draft recipe: Know when a result is stale
 
-> **Draft for zukhruf #7891, waiting for Ezz's go; no code yet.** The program shows the API on paper ([design](../design/file-systems/README.md)), so it cannot run before the code exists. Its snapshots come from `dirhash.HashDir(dir, "", dirhash.Hash1)` of Go (golang.org/x/mod) on the same files, before and after the same change (session e4889382, 2026-12-11).
+> **Draft for zukhruf #7891.** The file systems shipped in 75331964; this recipe reads through the layouts of #7920, and drops "draft" when its program runs with real output. The program shows the API ([design](../design/file-systems/README.md)). Its snapshots come from `dirhash.HashDir(dir, "", dirhash.Hash1)` of Go (golang.org/x/mod) on the same files, before and after the same change (session e4889382, 2026-12-11).
 
 **Use case.** An evaluation keeps its results: runs, judgments, scores. It must run a stage again when the data under the stage changes, and only then. retrieval-eval found two ways to miss a change (#7866 finding 7): the bytes of a file change, or the host reads another part of the same data, such as another split. A key that misses either keeps a stale result as up to date.
 
-**What you need.** `DirFileSystem` and `TemporaryFiles` of `@zukhruf/fs`.
+**What you need.** `DirFileSystem` and `TemporaryFiles` of `@zukhruf/fs`, and `BeirLayout` of `@zukhruf/evals/ranking`, which names itself in `toJSON()` as `{ format, split }` ([ranking ADR 0013](../../../evals/docs/adr/ranking/0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md)).
 
 ## The steps
 
@@ -20,6 +20,7 @@ The program writes a small BEIR collection with a test split and a dev split, ke
 import { appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { BeirLayout } from '@zukhruf/evals/ranking';
 import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
 
 await using folder = await new TemporaryFiles().directory('collection-', {
@@ -40,7 +41,7 @@ const collection = new DirFileSystem(folder.path);
 const key = async (split: 'test' | 'dev') =>
   JSON.stringify({
     snapshot: await collection.snapshot(),
-    layout: { format: 'beir', split },
+    layout: new BeirLayout({ split }),
   });
 
 const test = await key('test');

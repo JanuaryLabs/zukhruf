@@ -253,6 +253,64 @@ test('a run pair keeps its baseline and its change, in that order', () => {
   assert.equal(pair.change, change);
 });
 
+test('a run log keeps the parts of its run in its info: a build of this run with its time, or a reused build with none', () => {
+  const built = new RunLog(
+    { ...info, build: { replayed: false, latencyMs: 160_000 } },
+    [],
+  );
+  const reused = new RunLog({ ...info, build: { replayed: true } }, []);
+
+  assert.deepEqual(
+    [built.info, reused.info],
+    [
+      { ...info, build: { replayed: false, latencyMs: 160_000 } },
+      { ...info, build: { replayed: true } },
+    ],
+  );
+});
+
+test('a run pair keeps the parts of the run of each of its logs', () => {
+  const log = (label: string, build: Call) =>
+    new RunLog({ ...info, label, build }, [
+      {
+        test: 'a',
+        epoch: 0,
+        case: { weight: 1 },
+        scorecard: { ratios: new Map([['recall', new Ratio(1, 1)]]) },
+        metadata: {},
+        outcome: 'answered',
+        answer: 'an answer',
+      },
+    ]);
+
+  const pair = new RunPair(
+    log('bge-small', { replayed: false, latencyMs: 160_000 }),
+    log('embeddinggemma-2', { replayed: true }),
+  );
+
+  // The type checker reads the build of each log of the pair; without the
+  // Info of the logs, these two lines do not compile.
+  const baselineBuild: Call = pair.baseline.info.build;
+  const changeBuild: Call = pair.change.info.build;
+  assert.deepEqual(
+    [baselineBuild, changeBuild],
+    [{ replayed: false, latencyMs: 160_000 }, { replayed: true }],
+  );
+});
+
+test('the types refuse a log whose reused build holds a time, also when replayed is a boolean', () => {
+  const fromBoolean = (cached: boolean, latencyMs: number) =>
+    new RunLog<string, Weighted, unknown, { readonly build: Call }>(
+      // @ts-expect-error A reused build has no time of its own.
+      { ...info, build: { replayed: cached, latencyMs } },
+      [],
+    );
+
+  // The log that the types refuse still builds at run time; the claim of this
+  // test is the error that the type checker must give.
+  assert.equal(typeof fromBoolean, 'function');
+});
+
 test('the types refuse a failed sample with an answer or with no error, and an answered sample with no answer', () => {
   const facts = {
     test: 'a',

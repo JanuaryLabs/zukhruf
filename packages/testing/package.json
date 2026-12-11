@@ -33,6 +33,12 @@
       "import": "./dist/async/index.js",
       "default": "./dist/async/index.js"
     },
+    "./clock": {
+      "@zukhruf/source": "./src/clock/index.ts",
+      "types": "./dist/clock/index.d.ts",
+      "import": "./dist/clock/index.js",
+      "default": "./dist/clock/index.js"
+    },
     "./docker": {
       "@zukhruf/source": "./src/docker/index.ts",
       "types": "./dist/docker/index.d.ts",
@@ -125,7 +131,6 @@
     "@duckdb/node-api": "^2.0.1-r.1",
     "@google-cloud/bigquery": "^9.6.1",
     "@mswjs/interceptors": "^0.45.12",
-    "@sinonjs/fake-timers": "15.5.0",
     "@types/mssql": "^12.3.0",
     "@types/pg": "^8.23.1",
     "@zukhruf/chaos": "^0.8.70",
@@ -140,6 +145,7 @@
     "undici": "^8.13.1"
   },
   "dependencies": {
+    "@sinonjs/fake-timers": "^15.5.0",
     "@zukhruf/async": "^0.8.70",
     "@zukhruf/docker": "^0.8.70",
     "@zukhruf/fs": "^0.8.70",

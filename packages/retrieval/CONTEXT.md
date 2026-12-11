@@ -7,15 +7,15 @@ The query side of retrieval-augmented generation: a query goes in, and the best 
 ### Passages
 
 **Passage**:
-One part of a source that a search gives back, from any retriever: `Passage<M> = { id, text, metadata }`, where `M` is the type of the metadata, the host's own fields (LangChain.js `Document<Metadata>`). The term is the one of information retrieval for a part of a document ([ADR 0012](./docs/adr/0012-the-package-is-zukhruf-retrieval-and-its-port-is-retriever-with-retrieve-after-go.md), [ADR 0015](./docs/adr/0015-a-passage-is-typed-by-its-metadata-and-only-a-stored-passage-has-source-seq-start-and-end.md)).
+One part of a document that a search gives back, from any retriever: `Passage<M> = { id, text, source, metadata }`, where `source` is the key of its document, and `M` is the type of the metadata, the host's own fields (LangChain.js `Document<Metadata>`). Every passage names its document, as LlamaIndex's `BaseNode` does with the source node that `ref_doc_id` reads: a live source, such as a web search, gives the id it names the document by, such as a page id or a URL. The term is the one of information retrieval for a part of a document ([ADR 0012](./docs/adr/0012-the-package-is-zukhruf-retrieval-and-its-port-is-retriever-with-retrieve-after-go.md), [ADR 0015](./docs/adr/0015-a-passage-is-typed-by-its-metadata-and-only-a-stored-passage-has-source-seq-start-and-end.md), [ADR 0031](./docs/adr/0031-every-passage-carries-the-document-it-comes-from-as-its-source.md)).
 _Avoid_: Document (the whole source row), Node (LlamaIndex), Record (.NET), Chunk (the output of a cut, on the ingestion side), Hit
 
 **Stored passage**:
-A passage of the passage contract: `StoredPassage<M> = Passage<M> & { source, seq, start, end }`. The engine retrievers and the passage stores give it; a live source, such as a web search, gives a passage without them. `start` and `end` are offsets in code points in the text of the source, and `end` is exclusive, as elt's Chunking counts them (elt `packages/chunking/docs/adr/0006-each-chunk-gives-its-offsets-and-its-count-of-tokens.md`). LlamaIndex puts the offsets on `TextNode`, not on every node ([ADR 0015](./docs/adr/0015-a-passage-is-typed-by-its-metadata-and-only-a-stored-passage-has-source-seq-start-and-end.md)).
+A passage of the passage contract: `StoredPassage<M> = Passage<M> & { seq, start, end }`. The engine retrievers and the passage stores give it; a live source, such as a web search, gives a passage without them. `start` and `end` are offsets in code points in the text of the source, and `end` is exclusive, as elt's Chunking counts them (elt `packages/chunking/docs/adr/0006-each-chunk-gives-its-offsets-and-its-count-of-tokens.md`). LlamaIndex puts the offsets on `TextNode`, not on every node ([ADR 0015](./docs/adr/0015-a-passage-is-typed-by-its-metadata-and-only-a-stored-passage-has-source-seq-start-and-end.md)).
 _Avoid_: Row, contract passage, chunk
 
 **Source**:
-The key of the row or file that a passage comes from. Two passages with the same source are parts of one document. LlamaIndex keeps it as `relationships[SOURCE]`, Haystack as `meta.source_id`, pgai as the foreign key of the chunk.
+The key of the document that a passage comes from: the row or file of a stored passage, or the page id or URL of a live source's document. Two passages with the same source are parts of one document. LlamaIndex keeps it as `relationships[SOURCE]`, Haystack as `meta.source_id`, pgai as the foreign key of the chunk.
 _Avoid_: Parent, document id, origin
 
 **Passage contract**:

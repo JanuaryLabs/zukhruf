@@ -6224,10 +6224,10 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
 
     await using older = hostOf(clock, store, echoOf(1), new HeldWorkers());
 
-    // The newer host owns for as long as it lives, so only the store can end
-    // this wait.
+    // The clock stands still: the newer host owns for as long as it lives and
+    // a campaign's back-off never ends, so only the store can end this wait.
     await assert.rejects(
-      driveUntil(clock, older.offered.ready(), 5_000),
+      untilAborted(older.offered.ready(), t.signal),
       deprecatedFrom(1, 2),
     );
     assert.equal(older.created(), 0);

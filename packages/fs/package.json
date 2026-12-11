@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/fs",
   "version": "0.8.70",
-  "description": "File writes a reader never sees half done, a file lock the kernel frees when its holder dies, a file stamp that tells that a file changed, as git does, and a temporary directory at its real path. Retries Windows' short refusals. Names a file by any key.",
+  "description": "File writes a reader never sees half done, file locks the kernel frees when their holder dies, file stamps, temporary directories at their real path, and read-only file systems of a folder or a Hugging Face repository at a commit.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -38,6 +38,12 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./hugging-face": {
+      "@zukhruf/source": "./src/hugging-face/index.ts",
+      "types": "./dist/hugging-face/index.d.ts",
+      "import": "./dist/hugging-face/index.js",
+      "default": "./dist/hugging-face/index.js"
     }
   },
   "files": [
@@ -53,7 +59,16 @@
     "@zukhruf/async": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70"
   },
+  "peerDependencies": {
+    "@huggingface/hub": "^2.18.1"
+  },
+  "peerDependenciesMeta": {
+    "@huggingface/hub": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@huggingface/hub": "^2.18.1",
     "@sinonjs/fake-timers": "15.5.0",
     "@zukhruf/parameterized-test": "^0.8.70"
   }

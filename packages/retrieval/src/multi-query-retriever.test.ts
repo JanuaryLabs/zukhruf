@@ -438,7 +438,7 @@ test('the failures of the searches merge by name, in the order of the searches, 
     retrieve: async (query: QueryType): Promise<RetrievalResult<Passage>> => {
       const text = typeof query === 'string' ? query : query.query;
       return {
-        passages: [{ passage: { id: text, text, metadata: {} } }],
+        passages: [{ passage: { id: text, text, source: text, metadata: {} } }],
         failures: failures.get(text) ?? new Map(),
       };
     },
@@ -685,7 +685,12 @@ test('under ScoreFusion(none, max), a passage that two searches find keeps its g
       'rotate key',
       [
         {
-          passage: { id: 'x', text: 'x as the query found it', metadata: {} },
+          passage: {
+            id: 'x',
+            source: 'x',
+            text: 'x as the query found it',
+            metadata: {},
+          },
           score: 0.3,
         },
       ],
@@ -694,12 +699,17 @@ test('under ScoreFusion(none, max), a passage that two searches find keeps its g
       'revoke token',
       [
         {
-          passage: { id: 'y', text: 'y', metadata: {} },
+          passage: { id: 'y', source: 'y', text: 'y', metadata: {} },
           score: 0.5,
           vector: [0, 1],
         },
         {
-          passage: { id: 'x', text: 'x as the version found it', metadata: {} },
+          passage: {
+            id: 'x',
+            source: 'x',
+            text: 'x as the version found it',
+            metadata: {},
+          },
           score: 0.4,
           vector: [1, 0],
         },
@@ -728,12 +738,17 @@ test('under ScoreFusion(none, max), a passage that two searches find keeps its g
   // Assert: y = 0.5; x = max(0.3, 0.4) = 0.4, where the sum would be 0.7.
   assert.deepEqual(passages, [
     {
-      passage: { id: 'y', text: 'y', metadata: {} },
+      passage: { id: 'y', source: 'y', text: 'y', metadata: {} },
       score: 0.5,
       vector: [0, 1],
     },
     {
-      passage: { id: 'x', text: 'x as the query found it', metadata: {} },
+      passage: {
+        id: 'x',
+        source: 'x',
+        text: 'x as the query found it',
+        metadata: {},
+      },
       score: 0.4,
       vector: [1, 0],
     },
@@ -752,7 +767,12 @@ test("each fused item is the item of the first search that finds it, with every 
       'rotate key',
       [
         {
-          passage: { id: 'x', text: 'x as the query found it', metadata: {} },
+          passage: {
+            id: 'x',
+            source: 'x',
+            text: 'x as the query found it',
+            metadata: {},
+          },
           score: 0.3,
           innerHits: { total: 11 },
         },
@@ -762,12 +782,17 @@ test("each fused item is the item of the first search that finds it, with every 
       'revoke token',
       [
         {
-          passage: { id: 'y', text: 'y', metadata: {} },
+          passage: { id: 'y', source: 'y', text: 'y', metadata: {} },
           score: 0.5,
           innerHits: { total: 1 },
         },
         {
-          passage: { id: 'x', text: 'x as the version found it', metadata: {} },
+          passage: {
+            id: 'x',
+            source: 'x',
+            text: 'x as the version found it',
+            metadata: {},
+          },
           score: 0.4,
           innerHits: { total: 2 },
         },
@@ -797,12 +822,17 @@ test("each fused item is the item of the first search that finds it, with every 
   // score fails it.
   assert.deepEqual(passages, [
     {
-      passage: { id: 'x', text: 'x as the query found it', metadata: {} },
+      passage: {
+        id: 'x',
+        source: 'x',
+        text: 'x as the query found it',
+        metadata: {},
+      },
       score: 1 / 61 + 1 / 62,
       innerHits: { total: 11 },
     },
     {
-      passage: { id: 'y', text: 'y', metadata: {} },
+      passage: { id: 'y', source: 'y', text: 'y', metadata: {} },
       score: 1 / 61,
       innerHits: { total: 1 },
     },

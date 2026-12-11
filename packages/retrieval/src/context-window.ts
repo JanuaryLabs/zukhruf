@@ -18,11 +18,11 @@ import type { RankedPassage } from './ranked-passage.ts';
  * before is a `PassageGapError`. `start` and `end` become those of the
  * window; the id, source, seq, metadata, score and vector stay. A passage
  * that the store gives no window for stays as it is (ADR 0008). It needs
- * stored passages: a live source's passage has no source or seq to widen
- * (ADR 0015). `M` is the metadata of its store, so a store of another typed
- * `M` does not compile; a bag store goes over any passages, which is harmless,
- * since a window keeps the passage's own metadata. It passes the signal of
- * the call to the store (ADR 0017).
+ * stored passages: a live source's passage has no seq to widen (ADR 0015).
+ * `M` is the metadata of its store, so a store of another typed `M` does not
+ * compile; a bag store goes over any passages, which is harmless, since a
+ * window keeps the passage's own metadata. It passes the signal of the call
+ * to the store (ADR 0017).
  */
 export class ContextWindow<
   M extends Metadata = Metadata,

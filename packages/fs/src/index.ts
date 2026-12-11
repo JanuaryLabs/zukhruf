@@ -1,12 +1,15 @@
 export { atomicWrite } from './atomic-write.ts';
 export { createExclusive } from './create-exclusive.ts';
 export { CreateExclusiveWarning } from './create-exclusive-warning.ts';
+export { DirFileSystem } from './dir-file-system.ts';
 export { draftSuffixLength } from './draft.ts';
 export { durableWrite } from './durable-write.ts';
+export { FileNotFoundError } from './file-not-found-error.ts';
 export { FileStamp } from './file-stamp.ts';
 export { FileStamps } from './file-stamps.ts';
 export { isErrno } from './errno.ts';
 export { FileLock } from './file-lock.ts';
+export type { FileSystem } from './file-system.ts';
 export { assertLocalDirectory } from './local-directory.ts';
 export { NetworkDirectoryError } from './network-directory-error.ts';
 export { patiently } from './patiently.ts';

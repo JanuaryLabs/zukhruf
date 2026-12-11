@@ -6,17 +6,17 @@ The answers of evals have different shapes: a structured record, a label, a rank
 
 ## The parts
 
-| Import path                         | Job                                                                                                                                                                                                                                                                                                                                                                        |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@zukhruf/evals`                    | The core: scorers, ratios, gates, scorer sets, scorecards, totals, bootstrap intervals, runs and paired comparisons.                                                                                                                                                                                                                                                       |
-| `@zukhruf/evals/promptfoo`          | The adapter that makes a scorer or a scorer set a promptfoo assertion, and reads the rows of a promptfoo run as the samples of a run log.                                                                                                                                                                                                                                  |
-| `@zukhruf/evals/structured`         | Compares a structured value with the value that a person labelled.                                                                                                                                                                                                                                                                                                         |
-| `@zukhruf/evals/classification`     | Compares the actual labels of an answer with its expected labels, as scikit-learn's `sklearn.metrics` does (ADR 0003).                                                                                                                                                                                                                                                     |
-| `@zukhruf/evals/ranking`            | Compares a ranked list with the qrels of its query, as trec_eval 10.0 does through pytrec_eval 0.5.11 (ranking ADRs 0001, 0002 and 0004), and reads and writes TREC qrels and runs, ranx's qrels JSON and BEIR folders and the texts of their parts (ranking ADRs 0006 to 0012).                                                                                           |
-| `@zukhruf/evals/clustering` (later) | Compares a partition with a labelled partition, as the CoNLL reference scorer does.                                                                                                                                                                                                                                                                                        |
-| `@zukhruf/evals/report`             | Pages that a host composes from building blocks over one run, a run pair or many runs, and their renderers: `Page`, `HtmlRenderer`, `MarkdownRenderer`, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `Latency`, `Cost`, `Verdicts`, `AllPairs`, `TestsMoved`, `Trend`, `Influence`, `Cutoffs` and `TestScores` are built ([docs/report.md](docs/report.md), #6108). |
+| Import path                         | Job                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@zukhruf/evals`                    | The core: scorers, ratios, gates, scorer sets, scorecards, totals, bootstrap intervals, runs and paired comparisons.                                                                                                                                                                                                                                                                |
+| `@zukhruf/evals/promptfoo`          | The adapter that makes a scorer or a scorer set a promptfoo assertion, and reads the rows of a promptfoo run as the samples of a run log.                                                                                                                                                                                                                                           |
+| `@zukhruf/evals/structured`         | Compares a structured value with the value that a person labelled.                                                                                                                                                                                                                                                                                                                  |
+| `@zukhruf/evals/classification`     | Compares the actual labels of an answer with its expected labels, as scikit-learn's `sklearn.metrics` does (ADR 0003).                                                                                                                                                                                                                                                              |
+| `@zukhruf/evals/ranking`            | Compares a ranked list with the qrels of its query, as trec_eval 10.0 does through pytrec_eval 0.5.11 (ranking ADRs 0001, 0002 and 0004), and reads and writes TREC qrels and runs, ranx's qrels JSON and BEIR folders and the texts of their parts (ranking ADRs 0006 to 0012).                                                                                                    |
+| `@zukhruf/evals/clustering` (later) | Compares a partition with a labelled partition, as the CoNLL reference scorer does.                                                                                                                                                                                                                                                                                                 |
+| `@zukhruf/evals/report`             | Pages that a host composes from building blocks over one run, a run pair or many runs, and their renderers: `Page`, `HtmlRenderer`, `MarkdownRenderer`, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `Latency`, `Cost`, `Build`, `Verdicts`, `AllPairs`, `TestsMoved`, `Trend`, `Influence`, `Cutoffs` and `TestScores` are built ([docs/report.md](docs/report.md), #6108). |
 
-> **Design for review (#6108).** [docs/report.md](docs/report.md) adds a run log, a run pair, sections and primitives to the core, an adapter of promptfoo runs to `./promptfoo`, `./report` (a page, its renderers and the building blocks of every family), and the building blocks of structured answers to `./structured`. With it, the package also shows the results that the runner stores. Built so far: the run log and run pair of the core, `PromptfooSamples`, the primitives of the core, `Page`, `HtmlRenderer` and `MarkdownRenderer` of `./report`, its building blocks of one run, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `Latency`, `Cost` and `Influence` (offers-evals #4282), the building blocks of a run pair `Verdicts`, `TestsMoved` and `Influence` (#6462), `Cutoffs` (of one run or a run pair) and `TestScores` (of a run pair) (#6112, report ADR 0007), the building blocks of many runs `Trend` and `AllPairs` (#7795, report ADR 0009), and `FieldErrors` and `FieldDiff` (of one run and of a run pair) of `./structured`. Every building block is built; the hosts move onto them next (docs/report.md, "The order of the work", step 7).
+> **Design for review (#6108).** [docs/report.md](docs/report.md) adds a run log, a run pair, sections and primitives to the core, an adapter of promptfoo runs to `./promptfoo`, `./report` (a page, its renderers and the building blocks of every family), and the building blocks of structured answers to `./structured`. With it, the package also shows the results that the runner stores. Built so far: the run log and run pair of the core, `PromptfooSamples`, the primitives of the core, `Page`, `HtmlRenderer` and `MarkdownRenderer` of `./report`, its building blocks of one run, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `Latency`, `Cost` and `Influence` (offers-evals #4282), the building blocks of a run pair `Verdicts`, `TestsMoved` and `Influence` (#6462), `Cutoffs` (of one run or a run pair) and `TestScores` (of a run pair) (#6112, report ADR 0007), the building blocks of many runs `Trend` and `AllPairs` (#7795, report ADR 0009), `Build` (of one run or many, each with the one-off work it did before its samples, core ADR 0016, #7167), and `FieldErrors` and `FieldDiff` (of one run and of a run pair) of `./structured`. Every building block is built; the hosts move onto them next (docs/report.md, "The order of the work", step 7).
 
 A subpath imports only the core. It never imports another subpath.
 
@@ -1072,26 +1072,40 @@ export type ModelCall = Call & {
   readonly responseModel: string | undefined; // the model the response names (gen_ai.response.model); undefined when it names none
   readonly usage: Usage | undefined; // undefined when the runner measured none
 };
+/** What every runner knows of a run. A runner that knows more adds parts by intersection (ADR 0016), such as { readonly build: Call }: the one-off work before the samples, built with its time or reused. */
 export type RunInfo = {
   readonly id: string;
   readonly label: string;
   readonly createdAt: Date;
 };
-/** The record of one run, its samples with the parts Part of their runner, such as { readonly call: ModelCall }. A RangeError for two samples of one test and epoch, or epochs of one test with cases of other weights. */
-export class RunLog<out Answer, out C extends Weighted, out Part = unknown> {
-  constructor(info: RunInfo, samples: Iterable<Sample<Answer, C> & Part>);
-  readonly info: RunInfo;
+/** The record of one run, its facts with the parts Info of their runner, such as { readonly build: Call }, and its samples with the parts Part of their runner, such as { readonly call: ModelCall }. A RangeError for two samples of one test and epoch, or epochs of one test with cases of other weights. */
+export class RunLog<
+  out Answer,
+  out C extends Weighted,
+  out Part = unknown,
+  out Info = unknown,
+> {
+  constructor(
+    info: RunInfo & Info,
+    samples: Iterable<Sample<Answer, C> & Part>,
+  );
+  readonly info: RunInfo & Info;
   readonly samples: readonly (Sample<Answer, C> & Part)[];
   experiment(): Experiment;
 }
 /** Two run logs on the same tests. A RangeError for a test of one log only, or a test with another weight. */
-export class RunPair<out Answer, out C extends Weighted, out Part = unknown> {
+export class RunPair<
+  out Answer,
+  out C extends Weighted,
+  out Part = unknown,
+  out Info = unknown,
+> {
   constructor(
-    baseline: RunLog<Answer, C, Part>,
-    change: RunLog<Answer, C, Part>,
+    baseline: RunLog<Answer, C, Part, Info>,
+    change: RunLog<Answer, C, Part, Info>,
   );
-  readonly baseline: RunLog<Answer, C, Part>;
-  readonly change: RunLog<Answer, C, Part>;
+  readonly baseline: RunLog<Answer, C, Part, Info>;
+  readonly change: RunLog<Answer, C, Part, Info>;
 }
 /** The interval of one name over the tests of an experiment, with the statistic of Experiment#total (@zukhruf/statistics, ADR 0010). */
 export class Bootstrap {
@@ -1633,6 +1647,7 @@ The test-collection files replace these copies, each in its own repo after the r
 - [ADR 0013: many changes are compared with one baseline as one family, whose secondary scores wait for their primary](docs/adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md) (superseded in part by ADR 0014)
 - [ADR 0014: a verdict's p comes from the paired permutation test](docs/adr/0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)
 - [ADR 0015: each scorer declares whether a higher value is better](docs/adr/0015-each-scorer-declares-whether-a-higher-value-is-better.md)
+- [ADR 0016: a run's facts are a core and the parts that its runner knows](docs/adr/0016-a-runs-facts-are-a-core-and-the-parts-that-its-runner-knows.md)
 
 **Decisions of `./ranking`**
 
@@ -1642,9 +1657,10 @@ The test-collection files replace these copies, each in its own repo after the r
 - [Ranking ADR 0004: ranking scores incomplete qrels as trec_eval 10.0 does](docs/adr/ranking/0004-ranking-scores-incomplete-qrels-as-trec-eval-10-does.md)
 - [Ranking ADR 0005: a binary measure reads its relevance level, and nDCG reads the grade](docs/adr/ranking/0005-a-binary-measure-reads-its-relevance-level-and-ndcg-reads-the-grade.md)
 - [Ranking ADR 0006: test-collection files live in ./ranking, the subpath of the ranked-list answer](docs/adr/ranking/0006-test-collection-files-live-in-ranking-the-subpath-of-the-ranked-list-answer.md)
-- [Ranking ADR 0007: TREC files are read as trec_eval reads them](docs/adr/ranking/0007-trec-files-are-read-as-trec-eval-reads-them.md)
-- [Ranking ADR 0008: a BEIR folder is read as BEIR's GenericDataLoader reads it](docs/adr/ranking/0008-a-beir-folder-is-read-as-beirs-generic-data-loader-reads-it.md)
-- [Ranking ADR 0009: a TREC run is a Run, and the core's scorecard Run takes another name](docs/adr/ranking/0009-a-trec-run-is-a-run-and-the-cores-scorecard-run-takes-another-name.md)
-- [Ranking ADR 0010: qrels on disk are ranx's qrels JSON](docs/adr/ranking/0010-qrels-on-disk-are-ranxs-qrels-json.md)
+- [Ranking ADR 0007: TREC files are read as trec_eval reads them](docs/adr/ranking/0007-trec-files-are-read-as-trec-eval-reads-them.md) (superseded in part by ranking ADR 0013)
+- [Ranking ADR 0008: a BEIR folder is read as BEIR's GenericDataLoader reads it](docs/adr/ranking/0008-a-beir-folder-is-read-as-beirs-generic-data-loader-reads-it.md) (superseded in part by ranking ADR 0013)
+- [Ranking ADR 0009: a TREC run is a Run, and the core's scorecard Run takes another name](docs/adr/ranking/0009-a-trec-run-is-a-run-and-the-cores-scorecard-run-takes-another-name.md) (superseded in part by ranking ADR 0013)
+- [Ranking ADR 0010: qrels on disk are ranx's qrels JSON](docs/adr/ranking/0010-qrels-on-disk-are-ranxs-qrels-json.md) (superseded in part by ranking ADR 0013)
 - [Ranking ADR 0011: the samples of a run take a scorer and name trec_eval's query set](docs/adr/ranking/0011-the-samples-of-a-run-take-a-scorer-and-name-trec-evals-query-set.md)
-- [Ranking ADR 0012: a test collection is also parsed from the texts of its corpus and its queries, and its parsed qrels](docs/adr/ranking/0012-a-test-collection-is-also-parsed-from-the-texts-of-its-corpus-and-its-queries-and-its-parsed-qrels.md)
+- [Ranking ADR 0012: a test collection is also parsed from the texts of its corpus and its queries, and its parsed qrels](docs/adr/ranking/0012-a-test-collection-is-also-parsed-from-the-texts-of-its-corpus-and-its-queries-and-its-parsed-qrels.md) (superseded by ranking ADR 0013)
+- [Ranking ADR 0013: a layout reads and writes a test collection, and a format parses and stringifies one file](docs/adr/ranking/0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md)

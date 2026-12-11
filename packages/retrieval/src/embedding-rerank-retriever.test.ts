@@ -98,7 +98,12 @@ test('a vector that the retriever gives is replaced with the one the model made,
       retrieve: async () => ({
         passages: [
           {
-            passage: { id: 'alpha', text: 'alpha', metadata: {} },
+            passage: {
+              id: 'alpha',
+              source: 'alpha',
+              text: 'alpha',
+              metadata: {},
+            },
             score: 0.1,
             vector: [0, 0, 5],
           },
@@ -695,12 +700,12 @@ void test.each(aloneAndPostprocessed<Rescored<Collapsed>>(), ([name, around]) =>
     // Arrange: the source stored a vector of another model for alpha.
     const items: readonly Collapsed[] = [
       {
-        passage: { id: 'alpha', text: 'alpha', metadata: {} },
+        passage: { id: 'alpha', source: 'alpha', text: 'alpha', metadata: {} },
         vector: [0, 0, 5],
         innerHits: { total: 11 },
       },
       {
-        passage: { id: 'beta', text: 'beta', metadata: {} },
+        passage: { id: 'beta', source: 'beta', text: 'beta', metadata: {} },
         innerHits: { total: 0 },
       },
     ];
@@ -728,25 +733,25 @@ void test.each(aloneAndPostprocessed<Rescored<Collapsed>>(), ([name, around]) =>
     // above.
     assert.deepEqual(unasked.toSorted(byId), [
       {
-        passage: { id: 'alpha', text: 'alpha', metadata: {} },
+        passage: { id: 'alpha', source: 'alpha', text: 'alpha', metadata: {} },
         score: 0.8,
         innerHits: { total: 11 },
       },
       {
-        passage: { id: 'beta', text: 'beta', metadata: {} },
+        passage: { id: 'beta', source: 'beta', text: 'beta', metadata: {} },
         score: 0.6,
         innerHits: { total: 0 },
       },
     ]);
     assert.deepEqual(asked.toSorted(byId), [
       {
-        passage: { id: 'alpha', text: 'alpha', metadata: {} },
+        passage: { id: 'alpha', source: 'alpha', text: 'alpha', metadata: {} },
         score: 0.8,
         vector: [5, 0, 0],
         innerHits: { total: 11 },
       },
       {
-        passage: { id: 'beta', text: 'beta', metadata: {} },
+        passage: { id: 'beta', source: 'beta', text: 'beta', metadata: {} },
         score: 0.6,
         vector: [0, 5, 0],
         innerHits: { total: 0 },
