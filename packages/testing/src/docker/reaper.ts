@@ -2,7 +2,14 @@ import { randomUUID } from 'node:crypto';
 
 import pMemoize, { pMemoizeClear } from 'p-memoize';
 
-import { type Clock, Latch, poll, timeout, untilAborted } from '@zukhruf/async';
+import {
+  type Clock,
+  Latch,
+  WaitGroup,
+  poll,
+  timeout,
+  untilAborted,
+} from '@zukhruf/async';
 import {
   BindSourceNotFoundError,
   ClientDisposedError,
@@ -1246,7 +1253,7 @@ class ReadinessBound implements Disposable {
  */
 class CreatorLeaseReleases {
   readonly #runId: string;
-  readonly #pending = new Set<Promise<void>>();
+  readonly #pending = new WaitGroup();
   readonly #failures: Error[] = [];
 
   constructor(runId: string) {
@@ -1254,7 +1261,8 @@ class CreatorLeaseReleases {
   }
 
   add(release: () => Promise<void>): void {
-    const settled: Promise<void> = release()
+    const pending = this.#pending.add();
+    void release()
       .catch((error: unknown) => {
         // The disposal of the client closed the lease's attach, so the engine
         // removes the lease: the release that it stopped did not fail.
@@ -1266,13 +1274,14 @@ class CreatorLeaseReleases {
           ),
         );
       })
-      .finally(() => this.#pending.delete(settled));
-    this.#pending.add(settled);
+      .finally(() => pending[Symbol.dispose]());
   }
 
   /** Resolves when each release ended; rejects with the failure of each one that failed. */
   async settled(): Promise<void> {
-    await Promise.all(this.#pending);
+    // Each release ends by itself: the engine removes the lease, or the
+    // disposal of the client stops the release.
+    await this.#pending.wait({ signal: undefined });
     const [first, ...others] = this.#failures;
     if (first === undefined) return;
     if (others.length === 0) throw first;

@@ -2934,11 +2934,7 @@ exec sleep 3600`,
         globalThis,
       );
 
-      await within(
-        taking,
-        AbortSignal.any([t.signal, AbortSignal.timeout(30_000)]),
-        'the hold',
-      );
+      await within(taking, t.signal, 'the hold');
       await within(
         removal.reached,
         t.signal,
