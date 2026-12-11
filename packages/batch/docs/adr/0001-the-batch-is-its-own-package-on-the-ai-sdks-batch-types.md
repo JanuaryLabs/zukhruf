@@ -1,5 +1,7 @@
 # The batch is its own package, on the AI SDK's batch types
 
+Changed on 2026-12-12 (#7991) for the premise that OpenRouter "has no batch for it at a lower price": OpenRouter's catalog lists `deepseek/deepseek-v4.1-flash-1017:batch`, and the package sends to OpenRouter's Batch API through `OpenRouterBatch` ([ADR 0011](./0011-openrouters-batch-api-is-a-batch-api-of-this-package.md)).
+
 Status: accepted by Ezz on 2026-12-09 (#7713).
 
 The package also imports `@pydantic/genai-prices` since it prices each succeeded result ([ADR 0009](./0009-a-batch-prices-each-succeeded-result-with-genai-prices.md)).

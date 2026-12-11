@@ -36,6 +36,12 @@
       "types": "./dist/anthropic/index.d.ts",
       "import": "./dist/anthropic/index.js",
       "default": "./dist/anthropic/index.js"
+    },
+    "./openrouter": {
+      "@zukhruf/source": "./src/openrouter/index.ts",
+      "types": "./dist/openrouter/index.d.ts",
+      "import": "./dist/openrouter/index.js",
+      "default": "./dist/openrouter/index.js"
     }
   },
   "files": [
@@ -54,17 +60,24 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "@ai-sdk/anthropic": "^4.0.119"
+    "@ai-sdk/anthropic": "^4.0.119",
+    "@openrouter/ai-sdk-provider": "^3.1.0"
   },
   "peerDependenciesMeta": {
     "@ai-sdk/anthropic": {
+      "optional": true
+    },
+    "@openrouter/ai-sdk-provider": {
       "optional": true
     }
   },
   "devDependencies": {
     "@ai-sdk/anthropic": "4.0.119",
     "@ai-sdk/provider": "^4.0.40",
+    "@openrouter/ai-sdk-provider": "3.1.0",
     "@sinonjs/fake-timers": "15.5.0",
-    "@zukhruf/fs": "^0.8.70"
+    "@zukhruf/fs": "^0.8.70",
+    "@zukhruf/net": "^0.8.70",
+    "@zukhruf/parameterized-test": "^0.8.70"
   }
 }
