@@ -196,6 +196,38 @@ void suite.each(adapters, (adapter) =>
       );
     });
 
+    test('a statement of a transaction with a signal that already aborted rejects with its reason, and the server never runs it', async () => {
+      // Arrange
+      await using database = await new Postgres({
+        environment: process.env,
+      }).database();
+      await using opened = adapter.open(database, database, 2);
+      const { queryable } = opened;
+      await queryable.query('CREATE TABLE messages (id int)', []);
+      const reason = new Error('the caller left');
+      const outcomes: unknown[] = [];
+
+      // Act: the work catches the rejection, so the transaction commits.
+      await queryable.transaction(async (transaction) => {
+        try {
+          await transaction.query(
+            'INSERT INTO messages (id) VALUES ($1)',
+            [1],
+            { signal: AbortSignal.abort(reason) },
+          );
+        } catch (error) {
+          outcomes.push(error);
+        }
+      });
+
+      // Assert
+      assert.deepEqual(outcomes, [reason]);
+      assert.deepEqual(
+        [...(await queryable.query('SELECT id FROM messages', []))],
+        [],
+      );
+    });
+
     test('a transaction runs at the isolation level that it asks for', async () => {
       // Arrange
       await using database = await new Postgres({
@@ -719,6 +751,38 @@ test('a call of NodePostgresQueryable with a signal that already aborted rejects
   assert.equal(owned.pool.totalCount, 0);
 });
 
+test('a statement of a NodePostgresQueryable transaction with a signal that already aborted borrows no other client', async () => {
+  // Arrange
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  await using owned = postgresPool({
+    host: database.host,
+    port: database.port,
+    user: database.user,
+    password: database.password,
+    database: database.database,
+    max: 2,
+  });
+  const queryable = new NodePostgresQueryable(owned.pool);
+  const reason = new Error('the caller left');
+  const clients: number[] = [];
+
+  // Act
+  await queryable.transaction(async (transaction) => {
+    await assert.rejects(
+      transaction.query('SELECT 1 AS one', [], {
+        signal: AbortSignal.abort(reason),
+      }),
+      (error) => error === reason,
+    );
+    clients.push(owned.pool.totalCount);
+  });
+
+  // Assert: pg-pool counts a client from the moment a connect starts.
+  assert.deepEqual(clients, [1]);
+});
+
 test('a connect of NodePostgresQueryable that fails after an abort rejected the call reaches nobody', async (t) => {
   // Arrange: a server that takes the connection and never answers the startup.
   const sockets: Socket[] = [];
@@ -1156,6 +1220,37 @@ void suite('PostgresJsQueryable over a reserved connection', () => {
 
     // Assert
     assert.deepEqual(levels, ['serializable']);
+  });
+
+  test('a statement of a transaction with a signal that already aborted rejects with its reason, and the server never runs it', async () => {
+    // Arrange
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    await using sql = postgresJs(database, database, 1);
+    await using reserved = await sql.reserve();
+    const queryable = new PostgresJsQueryable(reserved);
+    await queryable.query('CREATE TABLE messages (id int)', []);
+    const reason = new Error('the caller left');
+    const outcomes: unknown[] = [];
+
+    // Act: the work catches the rejection, so the transaction commits.
+    await queryable.transaction(async (transaction) => {
+      try {
+        await transaction.query('INSERT INTO messages (id) VALUES ($1)', [1], {
+          signal: AbortSignal.abort(reason),
+        });
+      } catch (error) {
+        outcomes.push(error);
+      }
+    });
+
+    // Assert
+    assert.deepEqual(outcomes, [reason]);
+    assert.deepEqual(
+      [...(await queryable.query('SELECT id FROM messages', []))],
+      [],
+    );
   });
 
   test('a transaction whose work throws rolls back, and rejects with that error', async () => {

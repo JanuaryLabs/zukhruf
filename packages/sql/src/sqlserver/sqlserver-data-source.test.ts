@@ -653,6 +653,38 @@ test(
 );
 
 test(
+  'a statement of a transaction with a signal that already aborted rejects with its reason, and the server never runs it',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+    }).database();
+    await using source = new SqlServerDataSource(database.config);
+    await source.query('CREATE TABLE dbo.messages (id int)', {});
+    const reason = new Error('the caller left');
+    const outcomes: unknown[] = [];
+
+    // Act: the work catches the rejection, so the transaction commits.
+    await source.transaction(async (transaction) => {
+      try {
+        await transaction.query(
+          'INSERT INTO dbo.messages (id) VALUES (@id)',
+          { id: 1 },
+          { signal: AbortSignal.abort(reason) },
+        );
+      } catch (error) {
+        outcomes.push(error);
+      }
+    });
+
+    // Assert
+    assert.deepEqual(outcomes, [reason]);
+    assert.deepEqual(await source.query('SELECT id FROM dbo.messages', {}), []);
+  },
+);
+
+test(
   'work that catches the error that doomed its transaction still gets that error from transaction()',
   { skip: emulation },
   async () => {

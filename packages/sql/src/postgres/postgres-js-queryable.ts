@@ -99,12 +99,18 @@ class PostgresJsTransaction implements PostgresQueryable {
     this.#signal = signal;
   }
 
-  query(
+  /**
+   * A signal that already aborted rejects with its reason and sends nothing:
+   * postgres.js would cancel the statement, and its 57014 would fail the
+   * transaction after the call rejected.
+   */
+  async query(
     sql: string,
     parameters: readonly PostgresParameter[],
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly PostgresRow[]> {
     const signal = joinedSignal(this.#signal, options?.signal);
+    signal?.throwIfAborted();
     return untilAborted(
       run(this.#transaction, sql, parameters, signal),
       signal,
@@ -238,10 +244,27 @@ class ReservedTransactionView implements PostgresQueryable {
     parameters: readonly PostgresParameter[],
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly PostgresRow[]> {
-    const signal = joinedSignal(this.#signal, options?.signal);
-    const call = untilAborted(this.#send(sql, parameters, signal), signal);
+    const call = this.#call(
+      sql,
+      parameters,
+      joinedSignal(this.#signal, options?.signal),
+    );
     call.catch(reported);
     return call;
+  }
+
+  /**
+   * A signal that already aborted rejects with its reason and sends nothing,
+   * not even BEGIN: a statement sent on it would be kept, and its 57014 would
+   * fail the transaction after the call rejected.
+   */
+  async #call(
+    sql: string,
+    parameters: readonly PostgresParameter[],
+    signal: AbortSignal | undefined,
+  ): Promise<readonly PostgresRow[]> {
+    signal?.throwIfAborted();
+    return untilAborted(this.#send(sql, parameters, signal), signal);
   }
 
   /** Joins this transaction: no savepoint, as on SQL Server (ADR 0013). */

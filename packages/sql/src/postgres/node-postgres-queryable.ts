@@ -228,12 +228,19 @@ class Borrowed {
     this.#pid = pid;
   }
 
-  /** Sends one statement; the client stays borrowed. */
-  run(
+  /**
+   * Sends one statement; the client stays borrowed. A signal that already
+   * aborted rejects with its reason and sends nothing, as `borrow` opens no
+   * connection for it: a statement sent on it could commit with its
+   * transaction after its call rejected, and its cancel would borrow another
+   * client.
+   */
+  async run(
     sql: string,
     parameters: readonly PostgresParameter[],
     signal: AbortSignal | undefined,
   ): Promise<readonly PostgresRow[]> {
+    signal?.throwIfAborted();
     return this.#send(
       this.#client.query<PostgresRow>(sql, [...parameters]),
       signal,

@@ -137,7 +137,7 @@ for await (const row of dataSource.stream(
 
 ## Cancel with a signal
 
-Each call takes `{ signal }`. mssql takes no signal, so on an abort the package calls mssql's `request.cancel()` and rejects at once with `signal.reason`. An abort while the call waits for a connection rejects at once. An abort while a statement runs sends a TDS attention, and the server stops the statement. A transaction that aborts rolls back.
+Each call takes `{ signal }`. mssql takes no signal, so on an abort the package calls mssql's `request.cancel()` and rejects at once with `signal.reason`. An abort while the call waits for a connection rejects at once. An abort while a statement runs sends a TDS attention, and the server stops the statement. A transaction that aborts rolls back. A call whose signal already aborted rejects with its reason and sends nothing, a statement of a transaction too.
 
 No request has a time limit, and no wait for a connection has one. To bound a call, give it a timeout signal ([ADR 0008](./docs/adr/0008-every-call-and-every-borrow-takes-a-signal-and-no-request-has-a-time-limit.md)):
 
@@ -254,6 +254,8 @@ Each call takes `{ signal }`, and an abort rejects at once with `signal.reason`:
 
 - `PostgresJsQueryable` passes the signal to postgres.js: a running query gets a cancel request on a connection of its own, and a transaction that waits for a connection leaves the queue. A transaction over a reserved connection rejects with the reason once its ROLLBACK ended, so that the host's next call on the connection runs outside it.
 - `NodePostgresQueryable` runs `pg_cancel_backend` with the backend's process id on another client of the pool, since pg has no cancel in its API. That cancel waits for a free client: in a pool of one, the query runs on until it ends. A cancel that fails, such as one whose connect fails, is dropped, as postgres.js drops its own. So an abort promises only that the call rejects: the statement may still run to its end on the server. The client goes back to the pool when its statement ends.
+
+A call whose signal already aborted rejects with its reason and sends nothing. In a transaction, the work can catch that rejection and commit without the statement.
 
 An error that Postgres sent is a `PostgresError`, or one of its kinds, with `sqlState` and `isTransient`. A connection that the network ended under a call is `PostgresConnectionClosedError`: pg's `ECONNRESET`, as Prisma's pg adapter maps it, and postgres.js's `CONNECTION_CLOSED`. So is a call after the host ended postgres.js: `CONNECTION_ENDED`, or `CONNECTION_DESTROYED` when `sql.end({ timeout })` ran out. And so is a call of `NodePostgresQueryable` after the host called `pool.end()`, with pg-pool's error as its cause.
 
