@@ -4814,10 +4814,78 @@ describe(
 // send that waited for the write lock of another connection (open.ts
 // busy_timeout) stopped every timer of the host until the lock freed, and the
 // host could not commit the other connection meanwhile.
+//
+// The host is a process of its own (#7895): the other tests of this file share
+// the test's main thread, and their own work made a timer 627 ms late on a
+// loaded runner. A control thread in the host measures its timers' lateness
+// beside the main thread: a starved computer delays both, and a block of the
+// main thread only the main thread. The host builds a Pool of the "echo" kind
+// on the store of argv[1], runs once, holds the write lock on a connection of
+// its main thread, runs again, frees the lock from a 2 s timer, and reports
+// one JSON line.
+const lockWaitHost = `
+import { DatabaseSync } from 'node:sqlite';
+import { setTimeout } from 'node:timers/promises';
+import { Worker } from 'node:worker_threads';
+import { Pool, WorkerKind } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
+
+const [store] = process.argv.slice(1);
+await using pool = new Pool({
+  kind: new WorkerKind({ name: 'echo', revision: 1, policy: 'standard', retryLimit: 0, expireInSeconds: 60 }),
+  store,
+  clock: globalThis,
+});
+await pool.run('warm');
+
+// [0]: 1 while the lock is held; [1]: the control thread's worst lateness.
+const shared = new Int32Array(new SharedArrayBuffer(8));
+const lateness = [
+  "const { workerData: shared } = require('node:worker_threads');",
+  'let latest = performance.now();',
+  'setInterval(() => {',
+  '  const now = performance.now();',
+  '  if (Atomics.load(shared, 0) === 1) Atomics.store(shared, 1, Math.max(Atomics.load(shared, 1), Math.round(now - latest - 50)));',
+  '  latest = now;',
+  '}, 50);',
+].join('\\n');
+const control = new Worker(lateness, { eval: true, workerData: shared });
+await new Promise((resolve) => control.once('online', resolve));
+let mainLateness = 0;
+let latest = performance.now();
+const ticks = setInterval(() => {
+  const now = performance.now();
+  if (Atomics.load(shared, 0) === 1) mainLateness = Math.max(mainLateness, now - latest - 50);
+  latest = now;
+}, 50);
+
+const holder = new DatabaseSync(store, { timeout: 5000 });
+holder.exec('BEGIN IMMEDIATE');
+Atomics.store(shared, 0, 1);
+let ended = false;
+const outcome = pool.run('held').then(
+  (output) => ({ output }),
+  (error) => ({ error: String(error) }),
+);
+void outcome.then(() => { ended = true; });
+await setTimeout(2000);
+const waitedForTheLock = !ended;
+holder.exec('COMMIT');
+Atomics.store(shared, 0, 0);
+const result = await outcome;
+clearInterval(ticks);
+await control.terminate();
+holder.close();
+process.stdout.write(JSON.stringify({
+  waitedForTheLock,
+  result,
+  mainLateness: Math.round(mainLateness),
+  controlLateness: Atomics.load(shared, 1),
+}) + '\\n');
+`;
+
 describe('A Pool host while another connection holds the write lock of the store', () => {
-  test("keeps the host's timers on time while a run's send waits for the lock, and the run ends with its output once the lock frees", async (t) => {
-    // Arrange: an owner of one worker, and a Pool that has run once, so its
-    // store is open and started before the lock is taken.
+  test("runs the host's timers on time while a run's send waits for the lock, so a timer of the host frees the lock and the run ends with its output", async (t) => {
+    // Arrange: an owner of one worker in the test, so the host's runs end.
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     await using owner = lending(store, {
@@ -4831,44 +4899,36 @@ describe('A Pool host while another connection holds the write lock of the store
       },
     });
     await owner.ready();
-    await using pool = new Pool({ kind: echo(), store, clock: globalThis });
-    assert.equal(await untilAborted(pool.run('warm'), t.signal), 'warm');
-    const holder = open(store);
-    let latest = performance.now();
-    let worstDrift = 0;
-    const interval = setInterval(() => {
-      const now = performance.now();
-      worstDrift = Math.max(worstDrift, now - latest - 50);
-      latest = now;
-    }, 50);
-    try {
-      holder.exec('BEGIN IMMEDIATE');
 
-      // Act: the run's send waits for the lock, which frees after 2 s, within
-      // the 5 s busy_timeout of open.ts.
-      const outcome = pool.run('held').then(
-        (output) => ({ output }),
-        (error: unknown) => ({ error: String(error) }),
-      );
-      const ended = settledFlag(outcome);
-      await setTimeout(2000);
-      const waitedForTheLock = !ended.settled;
-      holder.exec('COMMIT');
-      const result = await untilAborted(outcome, t.signal);
+    // Act: the host's send waits for the lock, which a 2 s timer of the host
+    // frees within the 5 s busy_timeout of open.ts.
+    await using host = await new Command(
+      process.execPath,
+      ['--no-warnings', '--eval', lockWaitHost, store],
+      { name: 'lock wait host', env: process.env, clock: globalThis },
+    ).start({ stderr: 'inherit' });
+    const [line] = await untilAborted(Array.fromAsync(host.lines()), t.signal);
+    const report: {
+      waitedForTheLock: boolean;
+      result: { output: string } | { error: string };
+      mainLateness: number;
+      controlLateness: number;
+    } = JSON.parse(line ?? 'null');
+    t.diagnostic(
+      `timer lateness while the lock was held: main ${report.mainLateness} ms, control ${report.controlLateness} ms`,
+    );
 
-      // Assert: a blocked host is late by the whole wait (seconds); 500 ms
-      // leaves room for a starved runner's scheduler.
-      assert.ok(
-        worstDrift < 500,
-        `A 50 ms timer of the host ran ${Math.round(worstDrift)} ms late`,
-      );
-      assert.ok(waitedForTheLock, 'the run ended before the lock freed');
-      assert.deepEqual(result, { output: 'held' });
-    } finally {
-      clearInterval(interval);
-      if (holder.isTransaction) holder.exec('ROLLBACK');
-      holder.close();
-    }
+    // Assert: a block of the main thread makes its timers late by the block,
+    // which a 1 s synchronous wait for the lock makes about 1000 ms. With no
+    // block, the main thread ran at most 2 ms later than the control thread
+    // in 12 runs on 4 CPUs, idle and with 32 busy loops (#7895), so a gap of
+    // 500 ms leaves the scheduler 250 times that.
+    assert.ok(report.waitedForTheLock, 'the run ended before the lock freed');
+    assert.deepEqual(report.result, { output: 'held' });
+    assert.ok(
+      report.mainLateness - report.controlLateness < 500,
+      `The host's main thread ran a 50 ms timer ${report.mainLateness} ms late, its control thread ${report.controlLateness} ms`,
+    );
   });
 });
 
