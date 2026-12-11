@@ -240,11 +240,11 @@ The answer of one query: the ids of documents in the order of their rank, or sco
 _Avoid_: run (the ranked lists of all queries), results
 
 **Qrels**:
-Query relevance judgments: for each query, the grade of each judged document, by its id. The word is trec_eval's (`get_qrels.c`). A grade is a whole number. `Qrels` holds the judgments of every query, read from or written to TREC qrels lines, BEIR's qrels TSV or ranx's qrels JSON, the on-disk qrels of an eval (ranking ADR 0010). `QrelsCase` holds the judgments of one query, and `QrelsVarsCase` reads them from `vars.expected` of a test.
+Query relevance judgments: for each query, the grade of each judged document, by its id. The word is trec_eval's (`get_qrels.c`). A grade is a whole number. `Qrels` holds the judgments of every query; a format reads and writes them as TREC qrels lines, BEIR's qrels TSV or ranx's qrels JSON, the on-disk qrels of an eval (ranking ADR 0010). `QrelsCase` holds the judgments of one query, and `QrelsVarsCase` reads them from `vars.expected` of a test.
 _Avoid_: ground truth, labels (a label is a class of `./classification`)
 
 **Run**:
-One system's scored documents for each query, and the run's name: trec_eval's run file and its `run_id`, ranx's `Run` and `Run.name`. `Run` reads and writes TREC run lines and gives each query's ranked list in trec_eval's order (ranking ADRs 0007 and 0009). The core's class of the scorecards of one model is `Experiment`.
+One system's scored documents for each query, and the run's name: trec_eval's run file and its `run_id`, ranx's `Run` and `Run.name`. `Run` gives each query's ranked list in trec_eval's order, and the format `TrecRun` reads and writes it as TREC run lines (ranking ADRs 0007 and 0009). The core's class of the scorecards of one model is `Experiment`.
 _Avoid_: rankings, results, submission
 
 **Scored document**:
@@ -257,8 +257,16 @@ The order of the documents of one query: the score as a double from the highest,
 The queries that a score of a run counts. trec_eval's default, `'intersection'`, is the queries of the qrels that the run holds; its `-c`, `'complete'`, is every query of the qrels, and a query that the run lacks scores 0. A query of the run that the qrels lack counts in neither. `RunSamples` takes it, with no default (ranking ADR 0011).
 
 **Test collection**:
-The corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC). `TestCollection` reads and writes a BEIR folder: `corpus.jsonl`, `queries.jsonl`, and `qrels/<split>.tsv` or `qrels.json` (ranking ADR 0008). Since 2026-12-10 (#7838), `TestCollection.fromBeir` also parses the texts of a corpus and its queries that the host read from paths of its own, with qrels that are parsed already (ranking ADR 0012).
+The corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC). `TestCollection` holds them; a layout reads and writes them (ranking ADR 0008).
 _Avoid_: dataset (it names any data), benchmark (a test collection with its measures)
+
+**Layout**:
+The files of a test collection and the Data Mapper that reads them through a `FileSystem` of `@zukhruf/fs` and writes them to a folder: `BeirLayout` (`corpus.jsonl`, `queries.jsonl`, `qrels/<split>.tsv`) and `JsonQrelsLayout` (`qrels.json` in place of the TSV). Its `toJSON()` describes it, `{ format: 'beir', split }` or `{ format: 'json' }` (ranking ADR 0013).
+_Avoid_: loader, dataset reader
+
+**Format**:
+How one file of qrels or of a run is written: a Strategy with `parse(text)` and `stringify(value)`. `TrecQrels`, `BeirQrels` and `JsonQrels` implement `QrelsFormat`; `TrecRun` implements `RunFormat` (ranking ADR 0013).
+_Avoid_: parser, serializer (each names one direction)
 
 **Ranking**:
 One ranked list compared with the qrels of its query: the grade at each rank (undefined for a document that the qrels do not hold), the relevant and the judged nonrelevant documents of the qrels, and the ideal grades. `RankingComparer` gives it, and each measure of `./ranking` reads it.

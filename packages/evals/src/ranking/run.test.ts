@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { Run, type ScoredDocument } from './index.ts';
+import { Run, type ScoredDocument, TrecRun } from './index.ts';
 
 const scored = (
   entries: Readonly<Record<string, Readonly<Record<string, number>>>>,
@@ -25,14 +25,14 @@ test('run.ranked gives the documents of the query in trec_eval order: the score 
   assert.deepEqual(ids(run.ranked('q1')), ['d2', 'd10', 'd1', 'b', 'a']);
 });
 
-test('run.toTrec writes Q0 and the place from 1 in trec_eval order, and Run.fromTrec reads it back to the same run', () => {
+test('trecRun.stringify writes Q0 and the place from 1 in trec_eval order, and trecRun.parse reads it back to the same run', () => {
   const run = new Run(
     scored({ q2: { b: 0.5, a: 0.5, c: 1e-7 }, q1: { d1: -2, d2: 3 } }),
     { name: 'bm25' },
   );
 
-  const text = run.toTrec();
-  const read = Run.fromTrec(text);
+  const text = new TrecRun().stringify(run);
+  const read = new TrecRun().parse(text);
 
   assert.equal(
     text,
@@ -44,8 +44,8 @@ test('run.toTrec writes Q0 and the place from 1 in trec_eval order, and Run.from
     assert.deepEqual(read.ranked(query), run.ranked(query));
 });
 
-test('Run.fromTrec drops the iteration and the rank, ignores the fields after the name, and keeps the name of the last line', () => {
-  const run = Run.fromTrec(
+test('trecRun.parse drops the iteration and the rank, ignores the fields after the name, and keeps the name of the last line', () => {
+  const run = new TrecRun().parse(
     'q1 7 a 1 0.25 first\nq1 Q0 b 1 0.75 first trailing fields\nq2 x c 99 1 second\n',
   );
 
@@ -97,9 +97,9 @@ void test.each(
     },
   ],
   ({ refusal, text, message }) =>
-    test(`Run.fromTrec refuses ${refusal} with a RangeError`, () => {
+    test(`trecRun.parse refuses ${refusal} with a RangeError`, () => {
       assert.throws(
-        () => Run.fromTrec(text),
+        () => new TrecRun().parse(text),
         (error) => error instanceof RangeError && message.test(error.message),
       );
     }),
@@ -177,11 +177,11 @@ void test.each(
     { part: 'a document id', documents: scored({ q1: { 'a\tb': 1 } }) },
   ],
   ({ part, documents }) =>
-    test(`run.toTrec refuses ${part} with white space with a RangeError`, () => {
+    test(`trecRun.stringify refuses ${part} with white space with a RangeError`, () => {
       const run = new Run(documents, { name: 'r' });
 
       assert.throws(
-        () => run.toTrec(),
+        () => new TrecRun().stringify(run),
         (error) =>
           error instanceof RangeError &&
           /A TREC file cannot hold the id/.test(error.message),

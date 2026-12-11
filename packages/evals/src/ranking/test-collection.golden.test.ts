@@ -3,10 +3,15 @@ import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { TemporaryFiles } from '@zukhruf/fs';
+import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
-import { Qrels, TestCollection } from './index.ts';
+import {
+  BeirLayout,
+  JsonQrels,
+  JsonQrelsLayout,
+  type TestCollection,
+} from './index.ts';
 
 // ../fixtures/test-collections/expected.json holds what BEIR 2.2.0's
 // GenericDataLoader read from the BEIR folders of the fixture folder, and,
@@ -51,14 +56,13 @@ const asBeirGives = (loaded: Loaded) => ({
 const asRead = (collection: TestCollection) => ({
   corpus: collection.corpus,
   queries: collection.queries,
-  qrels: JSON.parse(collection.qrels.toJson()),
+  qrels: JSON.parse(new JsonQrels().stringify(collection.qrels)),
 });
 
-test("TestCollection.read gives the corpus, the queries and the qrels that BEIR's GenericDataLoader loads from a BEIR folder, with a number _id as its string", async () => {
-  const collection = await TestCollection.read(join(folder, 'inputs/beir'), {
-    format: 'beir',
-    split: 'test',
-  });
+test("beirLayout.read gives the corpus, the queries and the qrels that BEIR's GenericDataLoader loads from a BEIR folder, with a number _id as its string", async () => {
+  const collection = await new BeirLayout({ split: 'test' }).read(
+    new DirFileSystem(join(folder, 'inputs/beir')),
+  );
 
   const loaded = expected['inputs/beir'];
   assert.deepEqual(asRead(collection), asBeirGives(loaded));
@@ -73,49 +77,29 @@ test("TestCollection.read gives the corpus, the queries and the qrels that BEIR'
   );
 });
 
-test("TestCollection.fromBeir gives the corpus, the queries and the qrels that BEIR's GenericDataLoader loads from the texts of a BEIR folder", async () => {
-  const [corpus, queries, qrels] = await Promise.all([
-    readFile(join(folder, 'inputs/beir/corpus.jsonl'), 'utf8'),
-    readFile(join(folder, 'inputs/beir/queries.jsonl'), 'utf8'),
-    readFile(join(folder, 'inputs/beir/qrels/test.tsv'), 'utf8'),
-  ]);
-
-  const collection = TestCollection.fromBeir({
-    corpus,
-    queries,
-    qrels: Qrels.fromBeir(qrels),
-  });
-
-  const loaded = expected['inputs/beir'];
-  assert.deepEqual(asRead(collection), asBeirGives(loaded));
-  assert.deepEqual(
-    [...collection.queries.keys()],
-    loaded.queries.map(([id]) => id),
-  );
-});
-
 void test.each(
   [
     {
-      layout: { format: 'beir', split: 'test' } as const,
+      name: 'beirLayout',
+      layout: new BeirLayout({ split: 'test' }),
       path: 'written/beir',
       files: ['corpus.jsonl', 'queries.jsonl', 'qrels/test.tsv'],
     },
     {
-      layout: { format: 'json' } as const,
+      name: 'jsonQrelsLayout',
+      layout: new JsonQrelsLayout(),
       path: 'written/json',
       files: ['corpus.jsonl', 'queries.jsonl', 'qrels.json'],
     },
   ] as const,
-  ({ layout, path, files }) =>
-    test(`testCollection.write with the ${layout.format} layout writes files that the leaders load back to the same collection`, async () => {
+  ({ name, layout, path, files }) =>
+    test(`${name}.write writes files that the leaders load back to the same collection`, async () => {
       await using written = await new TemporaryFiles().directory('golden-');
-      const collection = await TestCollection.read(
-        join(folder, 'inputs/beir'),
-        { format: 'beir', split: 'test' },
+      const collection = await new BeirLayout({ split: 'test' }).read(
+        new DirFileSystem(join(folder, 'inputs/beir')),
       );
 
-      await collection.write(written.path, layout);
+      await layout.write(collection, written.path);
 
       for (const name of files)
         assert.equal(

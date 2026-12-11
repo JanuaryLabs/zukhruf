@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { Qrels } from './index.ts';
+import { BeirQrels, JsonQrels, Qrels, TrecQrels } from './index.ts';
 
 const judged = (
   entries: Readonly<Record<string, Readonly<Record<string, number>>>>,
@@ -14,7 +14,7 @@ const judged = (
     ]),
   );
 
-test('Qrels.fromTrec splits on any white space and CRLF, skips blank and # lines, drops the iteration and keeps a negative grade', () => {
+test('trecQrels.parse splits on any white space and CRLF, skips blank and # lines, drops the iteration and keeps a negative grade', () => {
   const text = [
     String.fromCodePoint(0xfeff) + '# judged by hand',
     'q1 0 d1 2',
@@ -26,31 +26,33 @@ test('Qrels.fromTrec splits on any white space and CRLF, skips blank and # lines
     'q2 7 d1 +3',
   ].join('\n');
 
-  const qrels = Qrels.fromTrec(text);
+  const qrels = new TrecQrels().parse(text);
 
-  assert.deepEqual(JSON.parse(qrels.toJson()), {
+  assert.deepEqual(JSON.parse(new JsonQrels().stringify(qrels)), {
     q1: { d1: 2, d2: 0, d3: -1 },
     q2: { d1: 3 },
   });
   assert.deepEqual([...qrels.queries], ['q1', 'q2']);
 });
 
-test('Qrels.fromBeir skips the first line whatever it holds, strips a CR and ignores the fields after the third', () => {
+test('beirQrels.parse skips the first line whatever it holds, strips a CR and ignores the fields after the third', () => {
   const tsv =
     'any header at all\r\nq1\td1\t2\textra\r\nq1\td 2\t-1\r\nq2\td1\t0\r\n';
 
-  const qrels = Qrels.fromBeir(tsv);
+  const qrels = new BeirQrels().parse(tsv);
 
-  assert.deepEqual(JSON.parse(qrels.toJson()), {
+  assert.deepEqual(JSON.parse(new JsonQrels().stringify(qrels)), {
     q1: { d1: 2, 'd 2': -1 },
     q2: { d1: 0 },
   });
 });
 
-test('Qrels.fromJson reads ranx qrels JSON', () => {
-  const qrels = Qrels.fromJson('{"q1": {"d1": 2, "d2": 0}, "q2": {"d1": -1}}');
+test('jsonQrels.parse reads ranx qrels JSON', () => {
+  const qrels = new JsonQrels().parse(
+    '{"q1": {"d1": 2, "d2": 0}, "q2": {"d1": -1}}',
+  );
 
-  assert.deepEqual(JSON.parse(qrels.toJson()), {
+  assert.deepEqual(JSON.parse(new JsonQrels().stringify(qrels)), {
     q1: { d1: 2, d2: 0 },
     q2: { d1: -1 },
   });
@@ -65,25 +67,40 @@ test('qrels.case gives the grades of the query with the weight 1', () => {
   assert.equal(testCase.weight, 1);
 });
 
-test('qrels.toTrec, toBeir and toJson write each grade in the order of the qrels, and each ends with a newline', () => {
+test('trecQrels.stringify, beirQrels.stringify and jsonQrels.stringify write each grade in the order of the qrels, and each ends with a newline', () => {
   const qrels = new Qrels(judged({ q1: { d1: 2, d2: -1 }, q2: { d3: 0 } }));
 
-  assert.equal(qrels.toTrec(), 'q1 0 d1 2\nq1 0 d2 -1\nq2 0 d3 0\n');
   assert.equal(
-    qrels.toBeir(),
+    new TrecQrels().stringify(qrels),
+    'q1 0 d1 2\nq1 0 d2 -1\nq2 0 d3 0\n',
+  );
+  assert.equal(
+    new BeirQrels().stringify(qrels),
     'query-id\tcorpus-id\tscore\nq1\td1\t2\nq1\td2\t-1\nq2\td3\t0\n',
   );
   assert.equal(
-    qrels.toJson(),
+    new JsonQrels().stringify(qrels),
     '{\n  "q1": {\n    "d1": 2,\n    "d2": -1\n  },\n  "q2": {\n    "d3": 0\n  }\n}\n',
   );
 });
 
 void test.each(
   [
-    { format: 'TREC', read: (qrels: Qrels) => Qrels.fromTrec(qrels.toTrec()) },
-    { format: 'BEIR', read: (qrels: Qrels) => Qrels.fromBeir(qrels.toBeir()) },
-    { format: 'JSON', read: (qrels: Qrels) => Qrels.fromJson(qrels.toJson()) },
+    {
+      format: 'TREC',
+      read: (qrels: Qrels) =>
+        new TrecQrels().parse(new TrecQrels().stringify(qrels)),
+    },
+    {
+      format: 'BEIR',
+      read: (qrels: Qrels) =>
+        new BeirQrels().parse(new BeirQrels().stringify(qrels)),
+    },
+    {
+      format: 'JSON',
+      read: (qrels: Qrels) =>
+        new JsonQrels().parse(new JsonQrels().stringify(qrels)),
+    },
   ],
   ({ format, read }) =>
     test(`Qrels written as ${format} read back to the same grades`, () => {
@@ -91,26 +108,47 @@ void test.each(
 
       const qrels = read(new Qrels(judged(written)));
 
-      assert.deepEqual(JSON.parse(qrels.toJson()), written);
+      assert.deepEqual(JSON.parse(new JsonQrels().stringify(qrels)), written);
     }),
 );
 
 void test.each(
   [
-    { reader: 'fromTrec', read: () => Qrels.fromTrec('q1 0 d1 1.5\n') },
-    { reader: 'fromTrec', read: () => Qrels.fromTrec('q1 0 d1 1e2\n') },
-    { reader: 'fromTrec', read: () => Qrels.fromTrec('q1 0 d1 two\n') },
-    { reader: 'fromBeir', read: () => Qrels.fromBeir('h\nq1\td1\t1.5\n') },
-    { reader: 'fromBeir', read: () => Qrels.fromBeir('h\nq1\td1\t\n') },
-    { reader: 'fromJson', read: () => Qrels.fromJson('{"q1": {"d1": 1.5}}') },
-    { reader: 'fromJson', read: () => Qrels.fromJson('{"q1": {"d1": "1"}}') },
     {
-      reader: 'the constructor',
+      reader: 'trecQrels.parse',
+      read: () => new TrecQrels().parse('q1 0 d1 1.5\n'),
+    },
+    {
+      reader: 'trecQrels.parse',
+      read: () => new TrecQrels().parse('q1 0 d1 1e2\n'),
+    },
+    {
+      reader: 'trecQrels.parse',
+      read: () => new TrecQrels().parse('q1 0 d1 two\n'),
+    },
+    {
+      reader: 'beirQrels.parse',
+      read: () => new BeirQrels().parse('h\nq1\td1\t1.5\n'),
+    },
+    {
+      reader: 'beirQrels.parse',
+      read: () => new BeirQrels().parse('h\nq1\td1\t\n'),
+    },
+    {
+      reader: 'jsonQrels.parse',
+      read: () => new JsonQrels().parse('{"q1": {"d1": 1.5}}'),
+    },
+    {
+      reader: 'jsonQrels.parse',
+      read: () => new JsonQrels().parse('{"q1": {"d1": "1"}}'),
+    },
+    {
+      reader: 'new Qrels',
       read: () => new Qrels(judged({ q1: { d1: 1.5 } })),
     },
   ],
   ({ reader, read }, index) =>
-    test(`Qrels ${reader} refuses a grade that is not a whole number with a TypeError (${index})`, () => {
+    test(`${reader} refuses a grade that is not a whole number with a TypeError (${index})`, () => {
       assert.throws(
         read,
         (error: unknown) =>
@@ -129,13 +167,13 @@ void test.each(
     { name: 'a query whose value is null', text: '{"q1": null}' },
   ],
   ({ name, text }) =>
-    test(`Qrels.fromJson refuses ${name} with a TypeError`, () => {
-      assert.throws(() => Qrels.fromJson(text), TypeError);
+    test(`jsonQrels.parse refuses ${name} with a TypeError`, () => {
+      assert.throws(() => new JsonQrels().parse(text), TypeError);
     }),
 );
 
-test('Qrels.fromJson refuses text that is not JSON with the SyntaxError of JSON.parse', () => {
-  assert.throws(() => Qrels.fromJson('{"q1": {"d1": 1}'), SyntaxError);
+test('jsonQrels.parse refuses text that is not JSON with the SyntaxError of JSON.parse', () => {
+  assert.throws(() => new JsonQrels().parse('{"q1": {"d1": 1}'), SyntaxError);
 });
 
 void test.each(
@@ -144,9 +182,9 @@ void test.each(
     { name: '5 fields', text: 'q1 0 d1 2 # a note\n', line: 1 },
   ],
   ({ name, text, line }) =>
-    test(`Qrels.fromTrec refuses a line of ${name} with a RangeError that names it`, () => {
+    test(`trecQrels.parse refuses a line of ${name} with a RangeError that names it`, () => {
       assert.throws(
-        () => Qrels.fromTrec(text),
+        () => new TrecQrels().parse(text),
         (error: unknown) =>
           error instanceof RangeError &&
           error.message.startsWith(
@@ -162,9 +200,9 @@ void test.each(
     { name: 'a row of 2 fields', tsv: 'h\nq1\td1\n', line: 2 },
   ],
   ({ name, tsv, line }) =>
-    test(`Qrels.fromBeir refuses ${name} with a RangeError that names it, as BEIR's row[2] fails`, () => {
+    test(`beirQrels.parse refuses ${name} with a RangeError that names it, as BEIR's row[2] fails`, () => {
       assert.throws(
-        () => Qrels.fromBeir(tsv),
+        () => new BeirQrels().parse(tsv),
         (error: unknown) =>
           error instanceof RangeError &&
           error.message.startsWith(
@@ -174,25 +212,25 @@ void test.each(
     }),
 );
 
-test("Qrels.fromBeir refuses a field that starts with a double quote, which BEIR's csv.reader unquotes, with a RangeError", () => {
-  assert.throws(() => Qrels.fromBeir('h\nq1\t"d 1"\t1\n'), RangeError);
+test("beirQrels.parse refuses a field that starts with a double quote, which BEIR's csv.reader unquotes, with a RangeError", () => {
+  assert.throws(() => new BeirQrels().parse('h\nq1\t"d 1"\t1\n'), RangeError);
 });
 
 void test.each(
   [
     {
-      reader: 'fromTrec',
-      read: () => Qrels.fromTrec('q1 0 d1 1\nq1 0 d1 2\n'),
+      reader: 'trecQrels.parse',
+      read: () => new TrecQrels().parse('q1 0 d1 1\nq1 0 d1 2\n'),
       line: 2,
     },
     {
-      reader: 'fromBeir',
-      read: () => Qrels.fromBeir('h\nq1\td1\t1\nq1\td1\t1\n'),
+      reader: 'beirQrels.parse',
+      read: () => new BeirQrels().parse('h\nq1\td1\t1\nq1\td1\t1\n'),
       line: 3,
     },
   ],
   ({ reader, read, line }) =>
-    test(`Qrels.${reader} refuses a pair listed twice with a RangeError that names its line`, () => {
+    test(`${reader} refuses a pair listed twice with a RangeError that names its line`, () => {
       assert.throws(
         read,
         (error: unknown) =>
@@ -207,21 +245,30 @@ void test.each(
 
 void test.each(
   [
-    { name: 'fromTrec of an empty file', read: () => Qrels.fromTrec('') },
     {
-      name: 'fromTrec of blank and # lines only',
-      read: () => Qrels.fromTrec('# none\n\n  \n'),
+      name: 'trecQrels.parse of an empty file',
+      read: () => new TrecQrels().parse(''),
     },
-    { name: 'fromBeir of an empty file', read: () => Qrels.fromBeir('') },
     {
-      name: 'fromBeir of a header only',
-      read: () => Qrels.fromBeir('query-id\tcorpus-id\tscore\n'),
+      name: 'trecQrels.parse of blank and # lines only',
+      read: () => new TrecQrels().parse('# none\n\n  \n'),
     },
-    { name: 'fromJson of an empty object', read: () => Qrels.fromJson('{}') },
-    { name: 'the constructor of no query', read: () => new Qrels(new Map()) },
+    {
+      name: 'beirQrels.parse of an empty file',
+      read: () => new BeirQrels().parse(''),
+    },
+    {
+      name: 'beirQrels.parse of a header only',
+      read: () => new BeirQrels().parse('query-id\tcorpus-id\tscore\n'),
+    },
+    {
+      name: 'jsonQrels.parse of an empty object',
+      read: () => new JsonQrels().parse('{}'),
+    },
+    { name: 'new Qrels of no query', read: () => new Qrels(new Map()) },
   ],
   ({ name, read }) =>
-    test(`Qrels ${name} refuses qrels with no query with a RangeError`, () => {
+    test(`${name} refuses qrels with no query with a RangeError`, () => {
       assert.throws(read, RangeError);
     }),
 );
@@ -229,16 +276,16 @@ void test.each(
 void test.each(
   [
     {
-      name: 'fromJson',
-      read: () => Qrels.fromJson('{"q1": {"d1": 1}, "q2": {}}'),
+      name: 'jsonQrels.parse',
+      read: () => new JsonQrels().parse('{"q1": {"d1": 1}, "q2": {}}'),
     },
     {
-      name: 'the constructor',
+      name: 'new Qrels',
       read: () => new Qrels(judged({ q1: { d1: 1 }, q2: {} })),
     },
   ],
   ({ name, read }) =>
-    test(`Qrels ${name} refuses a query with no documents with a RangeError that names it`, () => {
+    test(`${name} refuses a query with no documents with a RangeError that names it`, () => {
       assert.throws(
         read,
         (error: unknown) =>
@@ -272,12 +319,12 @@ void test.each(
     { name: 'no character', id: '' },
   ],
   ({ name, id }) =>
-    test(`qrels.toTrec refuses an id with ${name} with a RangeError`, () => {
+    test(`trecQrels.stringify refuses an id with ${name} with a RangeError`, () => {
       const asDocument = new Qrels(judged({ q1: { [id]: 1 } }));
       const asQuery = new Qrels(judged({ [id]: { d1: 1 } }));
 
-      assert.throws(() => asDocument.toTrec(), RangeError);
-      assert.throws(() => asQuery.toTrec(), RangeError);
+      assert.throws(() => new TrecQrels().stringify(asDocument), RangeError);
+      assert.throws(() => new TrecQrels().stringify(asQuery), RangeError);
     }),
 );
 
@@ -289,19 +336,26 @@ void test.each(
     { name: 'a double quote at its start', id: '"d1' },
   ],
   ({ name, id }) =>
-    test(`qrels.toBeir refuses an id with ${name} with a RangeError`, () => {
+    test(`beirQrels.stringify refuses an id with ${name} with a RangeError`, () => {
       const asDocument = new Qrels(judged({ q1: { [id]: 1 } }));
       const asQuery = new Qrels(judged({ [id]: { d1: 1 } }));
 
-      assert.throws(() => asDocument.toBeir(), RangeError);
-      assert.throws(() => asQuery.toBeir(), RangeError);
+      assert.throws(() => new BeirQrels().stringify(asDocument), RangeError);
+      assert.throws(() => new BeirQrels().stringify(asQuery), RangeError);
     }),
 );
 
-test('qrels.toBeir keeps an id with a space or a double quote inside, which BEIR reads as text', () => {
+test('beirQrels.stringify keeps an id with a space or a double quote inside, which BEIR reads as text', () => {
   const qrels = new Qrels(judged({ q1: { 'd 1': 1, 'd"2': 0 } }));
 
-  assert.deepEqual(JSON.parse(Qrels.fromBeir(qrels.toBeir()).toJson()), {
-    q1: { 'd 1': 1, 'd"2': 0 },
-  });
+  assert.deepEqual(
+    JSON.parse(
+      new JsonQrels().stringify(
+        new BeirQrels().parse(new BeirQrels().stringify(qrels)),
+      ),
+    ),
+    {
+      q1: { 'd 1': 1, 'd"2': 0 },
+    },
+  );
 });

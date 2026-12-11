@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { Qrels } from './index.ts';
+import { JsonQrels, type Qrels, TrecQrels } from './index.ts';
 
 // ../fixtures/test-collections/expected.json holds what pytrec_eval 0.5.11's
 // parse_qrel and ranx 0.3.21's Qrels.from_file read from the files of the
@@ -43,8 +43,8 @@ test('the fixture was made with the leaders that the golden tests name', () => {
   });
 });
 
-test('Qrels.fromTrec reads TREC qrels with tabs, runs of spaces, CRLF, a sign and a negative grade as pytrec_eval and ranx read them', () => {
-  const qrels = Qrels.fromTrec(file('inputs/qrels.txt'));
+test('trecQrels.parse reads TREC qrels with tabs, runs of spaces, CRLF, a sign and a negative grade as pytrec_eval and ranx read them', () => {
+  const qrels = new TrecQrels().parse(file('inputs/qrels.txt'));
 
   const { pytrec_eval, ranx } = expected['inputs/qrels.txt'];
   assert.deepEqual(
@@ -53,14 +53,14 @@ test('Qrels.fromTrec reads TREC qrels with tabs, runs of spaces, CRLF, a sign an
   );
   for (const [query, documents] of pytrec_eval)
     assert.deepEqual([...qrels.case(query).expected], documents);
-  assert.deepEqual(JSON.parse(qrels.toJson()), asJson(ranx));
+  assert.deepEqual(JSON.parse(new JsonQrels().stringify(qrels)), asJson(ranx));
 });
 
-test('Qrels.fromJson reads the qrels JSON that ranx Qrels.save wrote as ranx reads it', () => {
-  const qrels = Qrels.fromJson(file('ranx/qrels.json'));
+test('jsonQrels.parse reads the qrels JSON that ranx Qrels.save wrote as ranx reads it', () => {
+  const qrels = new JsonQrels().parse(file('ranx/qrels.json'));
 
   assert.deepEqual(
-    JSON.parse(qrels.toJson()),
+    JSON.parse(new JsonQrels().stringify(qrels)),
     asJson(expected['ranx/qrels.json']),
   );
 });
@@ -68,29 +68,32 @@ test('Qrels.fromJson reads the qrels JSON that ranx Qrels.save wrote as ranx rea
 void test.each(
   [
     {
-      writer: 'toTrec',
+      writer: 'trecQrels.stringify',
       path: 'written/qrels.txt',
-      write: (qrels: Qrels) => qrels.toTrec(),
+      write: (qrels: Qrels) => new TrecQrels().stringify(qrels),
       leaders: [
         expected['written/qrels.txt'].pytrec_eval,
         expected['written/qrels.txt'].ranx,
       ],
     },
     {
-      writer: 'toJson',
+      writer: 'jsonQrels.stringify',
       path: 'written/qrels.json',
-      write: (qrels: Qrels) => qrels.toJson(),
+      write: (qrels: Qrels) => new JsonQrels().stringify(qrels),
       leaders: [expected['written/qrels.json']],
     },
   ],
   ({ writer, path, write, leaders }) =>
-    test(`qrels.${writer} writes text that the leaders read back to the same grades`, () => {
-      const qrels = Qrels.fromTrec(file('inputs/qrels.txt'));
+    test(`${writer} writes text that the leaders read back to the same grades`, () => {
+      const qrels = new TrecQrels().parse(file('inputs/qrels.txt'));
 
       const text = write(qrels);
 
       assert.equal(text, file(path));
       for (const read of leaders)
-        assert.deepEqual(asJson(read), JSON.parse(qrels.toJson()));
+        assert.deepEqual(
+          asJson(read),
+          JSON.parse(new JsonQrels().stringify(qrels)),
+        );
     }),
 );

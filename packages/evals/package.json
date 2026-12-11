@@ -81,6 +81,7 @@
     "access": "public"
   },
   "dependencies": {
+    "@zukhruf/fs": "^0.8.70",
     "@zukhruf/python": "^0.8.70",
     "@zukhruf/statistics": "^0.8.70"
   },
@@ -102,7 +103,6 @@
   "devDependencies": {
     "@cfworker/json-schema": "4.1.6",
     "@types/mdast": "^4.0.4",
-    "@zukhruf/fs": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
     "@zukhruf/random": "^0.8.70",

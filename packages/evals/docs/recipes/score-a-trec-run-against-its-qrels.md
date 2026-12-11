@@ -6,9 +6,9 @@
 
 ## The steps
 
-1. Build the `Qrels` (or read the qrels JSON that a judge wrote, `Qrels.fromJson`) and the `Run` of the system, with the score of each document.
-2. Write them with `qrels.toTrec()` and `run.toTrec()`. The run is written in trec_eval's order, with the rank from 1.
-3. Read them back with `Qrels.fromTrec` and `Run.fromTrec`, as trec_eval reads them.
+1. Build the `Qrels` (or read the qrels JSON that a judge wrote, `new JsonQrels().parse(text)`) and the `Run` of the system, with the score of each document.
+2. Write them with `new TrecQrels().stringify(qrels)` and `new TrecRun().stringify(run)`. The run is written in trec_eval's order, with the rank from 1.
+3. Read them back with `new TrecQrels().parse(text)` and `new TrecRun().parse(text)`, as trec_eval reads them.
 4. Score the run with `new RunSamples(run, { qrels, scorer, queries })` and give the samples to `RunLog`. Name the query set: `'intersection'` is trec_eval's default, `'complete'` is its `-c`.
 
 ## The program
@@ -37,6 +37,8 @@ import {
   ReciprocalRank,
   Run,
   RunSamples,
+  TrecQrels,
+  TrecRun,
 } from '@zukhruf/evals/ranking';
 
 // The judge's grades: 0 judged nonrelevant, 1 relevant, 2 highly relevant.
@@ -85,14 +87,16 @@ const run = new Run(
 );
 
 const folder = await mkdtemp(join(tmpdir(), 'trec-'));
-await writeFile(join(folder, 'qrels.txt'), qrels.toTrec());
-await writeFile(join(folder, 'bm25.run'), run.toTrec());
+await writeFile(join(folder, 'qrels.txt'), new TrecQrels().stringify(qrels));
+await writeFile(join(folder, 'bm25.run'), new TrecRun().stringify(run));
 console.log(await readFile(join(folder, 'bm25.run'), 'utf8'));
 
-const judged = Qrels.fromTrec(
+const judged = new TrecQrels().parse(
   await readFile(join(folder, 'qrels.txt'), 'utf8'),
 );
-const ranked = Run.fromTrec(await readFile(join(folder, 'bm25.run'), 'utf8'));
+const ranked = new TrecRun().parse(
+  await readFile(join(folder, 'bm25.run'), 'utf8'),
+);
 
 const mean = (scorer: Scorer<Ranking>) =>
   new SampleAveraged(scorer, { whenEmpty: 0 });
@@ -151,4 +155,4 @@ trec_eval at 5a3423cf gives the same means for the two files the program wrote: 
 - **Name the query set.** `queries` has no default, because trec_eval's default and its `-c` both look right and give other numbers ([ranking ADR 0011](../adr/ranking/0011-the-samples-of-a-run-take-a-scorer-and-name-trec-evals-query-set.md)). A query of the run that the qrels lack counts in neither set.
 - **A run holds scores, not only an order.** trec_eval reads the score of each line and orders by it. A system that gives only an order gives each document a score that falls with its place, such as `-place`, before it builds the `Run`.
 - **A run file holds no latency.** A sample of `RunSamples` has no call part. A host that measured a latency for each query adds `{ call: { replayed: false, latencyMs } }` to each sample before it renders `Latency`.
-- **Qrels on disk are ranx's qrels JSON.** An eval keeps the qrels that its judge wrote as `qrels.json` (`qrels.toJson()`, `Qrels.fromJson`) and writes TREC qrels when trec_eval needs them ([ranking ADR 0010](../adr/ranking/0010-qrels-on-disk-are-ranxs-qrels-json.md)).
+- **Qrels on disk are ranx's qrels JSON.** An eval keeps the qrels that its judge wrote as `qrels.json` (`new JsonQrels().stringify(qrels)` and `parse`) and writes TREC qrels when trec_eval needs them ([ranking ADR 0010](../adr/ranking/0010-qrels-on-disk-are-ranxs-qrels-json.md)).

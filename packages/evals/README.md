@@ -585,6 +585,8 @@ A **test collection** is what a retrieval eval needs on disk: the **corpus** (th
 - **ranx's qrels JSON** ([ranking ADR 0010](docs/adr/ranking/0010-qrels-on-disk-are-ranxs-qrels-json.md)): `{ query: { document: grade } }`. It is the on-disk qrels of an eval.
 - **BEIR folders**, as BEIR's `GenericDataLoader` reads them ([ranking ADR 0008](docs/adr/ranking/0008-a-beir-folder-is-read-as-beirs-generic-data-loader-reads-it.md)): `corpus.jsonl`, `queries.jsonl` and `qrels/<split>.tsv`, or `qrels.json` in place of the TSV.
 
+A **format** parses the text of one file and stringifies a value back to it: `TrecQrels`, `BeirQrels` and `JsonQrels` for `Qrels`, `TrecRun` for `Run`. A **layout** reads a whole test collection through a `FileSystem` of `@zukhruf/fs` and writes it to a folder: `new BeirLayout({ split })` and `new JsonQrelsLayout()` ([ranking ADR 0013](docs/adr/ranking/0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md)). The values keep only their constructors.
+
 A TREC run is `Run`, after ranx's `Run` and trec_eval's `run_id`; the core's class of scorecards is `Experiment` ([ranking ADR 0009](docs/adr/ranking/0009-a-trec-run-is-a-run-and-the-cores-scorecard-run-takes-another-name.md)). A run against its qrels gives the samples of a `RunLog` ([ranking ADR 0011](docs/adr/ranking/0011-the-samples-of-a-run-take-a-scorer-and-name-trec-evals-query-set.md)). The caller names the **query set**: `'intersection'`, trec_eval's default, the queries of the qrels that the run holds, or `'complete'`, trec_eval's `-c`, every query of the qrels, where a query that the run lacks scores 0.
 
 ```ts
@@ -592,19 +594,21 @@ import { readFile, writeFile } from 'node:fs/promises';
 
 import { RunLog, ScorerSet } from '@zukhruf/evals';
 import {
+  BeirLayout,
+  JsonQrels,
   NormalizedDcg,
-  Qrels,
   RankingComparer,
-  Run,
   RunSamples,
-  TestCollection,
+  TrecQrels,
+  TrecRun,
 } from '@zukhruf/evals/ranking';
+import { DirFileSystem } from '@zukhruf/fs';
 
-const qrels = Qrels.fromJson(await readFile('qrels.json', 'utf8'));
-const run = Run.fromTrec(await readFile('bm25.run', 'utf8'));
+const qrels = new JsonQrels().parse(await readFile('qrels.json', 'utf8'));
+const run = new TrecRun().parse(await readFile('bm25.run', 'utf8'));
 
-await writeFile('qrels.txt', qrels.toTrec());
-await writeFile('bm25.run', run.toTrec());
+await writeFile('qrels.txt', new TrecQrels().stringify(qrels));
+await writeFile('bm25.run', new TrecRun().stringify(run));
 
 const log = new RunLog(
   { id: 'bm25-2026-12-10', label: run.name, createdAt: new Date() },
@@ -618,108 +622,92 @@ const log = new RunLog(
   }),
 );
 
-const scifact = await TestCollection.read('scifact', {
-  format: 'beir',
-  split: 'test',
-});
+const scifact = await new BeirLayout({ split: 'test' }).read(
+  new DirFileSystem('scifact'),
+);
 // scifact.corpus: Map<id, { title, text }>, scifact.queries: Map<id, text>, scifact.qrels: Qrels
 ```
 
-| Call                                                  | What happens                                                                                                                                                                                                                                                                                                                                                                                 |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Qrels.fromTrec(text)`                                | skips a byte order mark, blank lines and `#` lines; splits each other line on any white space (CRLF too) into exactly 4 fields; drops the iteration; a grade that is not a whole number is a `TypeError`; a negative grade stays (unjudged); a pair listed twice is a `RangeError` (pytrec_eval); a file with no line is a `RangeError` (trec_eval)                                          |
-| `Qrels.fromBeir(tsv)`                                 | skips the first line, whatever it holds, as BEIR's `next(reader)` does; splits each other line on a tab; the first three fields are the query, the document and the grade; the grade and pair rules of `fromTrec`                                                                                                                                                                            |
-| `Qrels.fromJson(text)`                                | `JSON.parse`, then an object of objects of whole-number grades; another JSON type is a `TypeError`; no query, or a query with no documents, is a `RangeError`                                                                                                                                                                                                                                |
-| `qrels.case(query)`                                   | the `QrelsCase` of the query, with the weight 1; a query that the qrels lack is a `RangeError`                                                                                                                                                                                                                                                                                               |
-| `Run.fromTrec(text)`                                  | the line rules of `Qrels.fromTrec`, with 6 fields or more and the fields after the sixth ignored (trec_eval); drops the iteration and the rank; the score is a finite decimal number, such as `1e-7`, which trec_eval's `strtod` and Python's `float()` both read whole; the name is the one of the last line; a document listed twice for a query is a `RangeError` (trec_eval)             |
-| `new Run(documents, { name })`                        | refuses with a `RangeError` a run with no query, a query with no documents, a document listed twice, a score that is not finite, and a name that is empty or holds white space                                                                                                                                                                                                               |
-| `run.ranked(query)` / `run.toTrec()`                  | trec_eval's order: the score from the highest, then the greater id by code points, the rule that `RankingComparer` also applies (ranking ADR 0002); `toTrec` writes `query Q0 document rank score name`, the rank from 1; `ranked` of a query that the run lacks is a `RangeError`                                                                                                           |
-| `qrels.toTrec()` / `toBeir()` / `toJson()`            | `query 0 document grade` lines / the header `query-id\tcorpus-id\tscore`, then tab rows / ranx's JSON with a 2-space indent; each ends with a newline                                                                                                                                                                                                                                        |
-| any TREC or TSV writer                                | an id that holds white space (a tab, a line break or a leading double quote for TSV) is a `RangeError`: no reader could read it back                                                                                                                                                                                                                                                         |
-| `new RunSamples(run, { qrels, scorer, queries })`     | one answered sample for each query of the query set, in the order of the qrels: its `test` is the query, its `epoch` 0, its `case` `qrels.case(query)`, its `answer` `run.ranked(query)` (`[]` for a query that the run lacks, in `'complete'`), its `scorecard` `scorer.score(answer, case)`, its `metadata` `{}`; no call part, as a run file holds no latency (core ADR 0012)             |
-| `TestCollection.read(directory, layout)`              | reads `corpus.jsonl` (`_id`, `title` optional, `text`), `queries.jsonl` (`_id`, `text`), and `qrels/<split>.tsv` or `qrels.json`; ignores other fields, such as `metadata`; keeps only the queries that the qrels hold, as BEIR does; a number `_id` is read as its string; an `_id` of another JSON type is a `TypeError`; an `_id` listed twice is a `RangeError`; an error names the file |
-| `TestCollection.fromBeir({ corpus, queries, qrels })` | parses the JSON Lines text of the corpus and of the queries with the rules of `read`, and takes the qrels parsed (`Qrels.fromBeir`, `fromJson` or `fromTrec`); an error names the part, such as "Line 2 of the corpus" (ranking ADR 0012)                                                                                                                                                    |
-| `testCollection.write(directory, layout)`             | writes the same files; a document without a title is written without `title`                                                                                                                                                                                                                                                                                                                 |
+| Call                                                          | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new TrecQrels().parse(text)`                                 | skips a byte order mark, blank lines and `#` lines; splits each other line on any white space (CRLF too) into exactly 4 fields; drops the iteration; a grade that is not a whole number is a `TypeError`; a negative grade stays (unjudged); a pair listed twice is a `RangeError` (pytrec_eval); a file with no line is a `RangeError` (trec_eval)                                                                                                                                                        |
+| `new BeirQrels().parse(tsv)`                                  | skips the first line, whatever it holds, as BEIR's `next(reader)` does; splits each other line on a tab; the first three fields are the query, the document and the grade; the grade and pair rules of `TrecQrels`                                                                                                                                                                                                                                                                                         |
+| `new JsonQrels().parse(text)`                                 | `JSON.parse`, then an object of objects of whole-number grades; another JSON type is a `TypeError`; no query, or a query with no documents, is a `RangeError`                                                                                                                                                                                                                                                                                                                                              |
+| `qrels.case(query)`                                           | the `QrelsCase` of the query, with the weight 1; a query that the qrels lack is a `RangeError`                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `new TrecRun().parse(text)`                                   | the line rules of `TrecQrels`, with 6 fields or more and the fields after the sixth ignored (trec_eval); drops the iteration and the rank; the score is a finite decimal number, such as `1e-7`, which trec_eval's `strtod` and Python's `float()` both read whole; the name is the one of the last line; a document listed twice for a query is a `RangeError` (trec_eval)                                                                                                                                |
+| `new Run(documents, { name })`                                | refuses with a `RangeError` a run with no query, a query with no documents, a document listed twice, a score that is not finite, and a name that is empty or holds white space                                                                                                                                                                                                                                                                                                                             |
+| `run.ranked(query)` / `new TrecRun().stringify(run)`          | trec_eval's order: the score from the highest, then the greater id by code points, the rule that `RankingComparer` also applies (ranking ADR 0002); `stringify` writes `query Q0 document rank score name`, the rank from 1; `ranked` of a query that the run lacks is a `RangeError`                                                                                                                                                                                                                      |
+| `stringify(qrels)` of `TrecQrels` / `BeirQrels` / `JsonQrels` | `query 0 document grade` lines / the header `query-id\tcorpus-id\tscore`, then tab rows / ranx's JSON with a 2-space indent; each ends with a newline                                                                                                                                                                                                                                                                                                                                                      |
+| any TREC or TSV writer                                        | an id that holds white space (a tab, a line break or a leading double quote for TSV) is a `RangeError`: no reader could read it back                                                                                                                                                                                                                                                                                                                                                                       |
+| `new RunSamples(run, { qrels, scorer, queries })`             | one answered sample for each query of the query set, in the order of the qrels: its `test` is the query, its `epoch` 0, its `case` `qrels.case(query)`, its `answer` `run.ranked(query)` (`[]` for a query that the run lacks, in `'complete'`), its `scorecard` `scorer.score(answer, case)`, its `metadata` `{}`; no call part, as a run file holds no latency (core ADR 0012)                                                                                                                           |
+| `layout.read(fileSystem)`                                     | opens `corpus.jsonl` (`_id`, `title` optional, `text`), `queries.jsonl` (`_id`, `text`), and `qrels/<split>.tsv` (`BeirLayout`) or `qrels.json` (`JsonQrelsLayout`) together, reads each as UTF-8 and closes it; ignores other fields, such as `metadata`; keeps only the queries that the qrels hold, as BEIR does; a number `_id` is read as its string; an `_id` of another JSON type is a `TypeError`; an `_id` listed twice is a `RangeError`; an error names the file by its name in the file system |
+| `layout.read` of a missing file                               | the `FileNotFoundError` of the file system, unchanged; the handles that the other opens gave are closed first                                                                                                                                                                                                                                                                                                                                                                                              |
+| `layout.write(collection, directory)`                         | writes the same files; a document without a title is written without `title`                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `JSON.stringify(layout)`                                      | `{"format":"beir","split":"test"}` or `{"format":"json"}`: with a snapshot of the file system, the key of a result                                                                                                                                                                                                                                                                                                                                                                                         |
 
 The golden tests read and write each format against its owner: trec_eval at 5a3423cf, built by `src/fixtures/test-collections/generate.py`, for the order, the count and the name of a run and for both query sets; pytrec_eval 0.5.11 and ranx 0.3.21 for TREC qrels, runs and qrels JSON; BEIR 2.2.0 for BEIR folders. The recipe [Score a TREC run against its qrels](docs/recipes/score-a-trec-run-against-its-qrels.md) writes both files, reads them back and scores them in both query sets.
 
-#### Parse the files that you read yourself
+#### Key a result by the files that it read
 
-`read` reads the files of a folder with fixed names. Since 2026-12-10 (#7838), when the files of a collection have other names or other places, the host reads them itself and gives the texts to `TestCollection.fromBeir` ([ranking ADR 0012](docs/adr/ranking/0012-a-test-collection-is-also-parsed-from-the-texts-of-its-corpus-and-its-queries-and-its-parsed-qrels.md)). The qrels come parsed, so the factory of `Qrels` for their format reads them. The host then also has the bytes that the parse reads, and can hash them: a snapshot of the collection is the hash of those bytes, with no second read of the files.
+A layout reads through a `FileSystem` of `@zukhruf/fs`: `DirFileSystem` for a folder on the disk, `HfFileSystem` of `@zukhruf/fs/hugging-face` for a Hugging Face repository at a commit. The file system names its bytes in `snapshot()`, and the layout describes itself in `toJSON()`, so `JSON.stringify({ snapshot, layout })` is the key of a result: the same bytes read with the same layout give the same key (fs ADR 0015).
 
-```ts title="snapshot.ts"
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+```ts title="key.ts"
+import { mkdir, writeFile } from 'node:fs/promises';
 
-import { Qrels, TestCollection } from '@zukhruf/evals/ranking';
+import { BeirLayout, JsonQrelsLayout } from '@zukhruf/evals/ranking';
+import { DirFileSystem } from '@zukhruf/fs';
 
-// The host's own files, at paths and with names of its own.
-const files = {
-  corpus: 'pets/documents.jsonl',
-  queries: 'pets/questions.jsonl',
-  qrels: 'pets/judgments/test.tsv',
-};
-await mkdir('pets/judgments', { recursive: true });
+await mkdir('pets/qrels', { recursive: true });
 await writeFile(
-  files.corpus,
+  'pets/corpus.jsonl',
   '{"_id": "d1", "title": "Cats", "text": "A cat purrs."}\n' +
     '{"_id": "d2", "text": "A dog barks."}\n',
 );
 await writeFile(
-  files.queries,
+  'pets/queries.jsonl',
   '{"_id": "q1", "text": "Which pet purrs?"}\n' +
     '{"_id": "q2", "text": "Which pet swims?"}\n',
 );
-await writeFile(files.qrels, 'query-id\tcorpus-id\tscore\nq1\td1\t1\n');
+await writeFile(
+  'pets/qrels/test.tsv',
+  'query-id\tcorpus-id\tscore\nq1\td1\t1\n',
+);
 
-// Read each file once: the hash covers the bytes that the parse reads.
-const [corpus, queries, qrels] = await Promise.all([
-  readFile(files.corpus),
-  readFile(files.queries),
-  readFile(files.qrels),
-]);
-const sha256 = (bytes: Buffer) =>
-  createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+const pets = new DirFileSystem('pets');
+const layout = new BeirLayout({ split: 'test' });
+const collection = await layout.read(pets);
 
-const collection = TestCollection.fromBeir({
-  corpus: corpus.toString('utf8'),
-  queries: queries.toString('utf8'),
-  qrels: Qrels.fromBeir(qrels.toString('utf8')),
-});
-
-console.log('sha256', {
-  corpus: sha256(corpus),
-  queries: sha256(queries),
-  qrels: sha256(qrels),
-});
+console.log(JSON.stringify({ snapshot: await pets.snapshot(), layout }));
 console.log('corpus', [...collection.corpus.keys()]);
 console.log('queries', [...collection.queries]);
 
+await writeFile(
+  'pets/corpus.jsonl',
+  '{"_id": "d1", "text": "A cat purrs."}\n{"_id": "d2"}\n',
+);
 try {
-  TestCollection.fromBeir({
-    corpus: '{"_id": "d1", "text": "A cat purrs."}\n{"_id": "d2"}\n',
-    queries: queries.toString('utf8'),
-    qrels: Qrels.fromBeir(qrels.toString('utf8')),
-  });
+  await layout.read(pets);
+} catch (error) {
+  console.log(String(error));
+}
+try {
+  await new JsonQrelsLayout().read(pets);
 } catch (error) {
   console.log(String(error));
 }
 ```
 
-Output (`node --conditions=@zukhruf/source snapshot.ts`, Node 26.14.0):
+Output (`node --conditions=@zukhruf/source key.ts`, Node 26.14.0):
 
 ```
-sha256 {
-  corpus: 'a3f405e78f38',
-  queries: '8c3000570471',
-  qrels: 'a7fbf136954a'
-}
+{"snapshot":"h1:kmk+yUcFcLYftppnYC1oe7tzykt+57atjqdbWFGi/aA=","layout":{"format":"beir","split":"test"}}
 corpus [ 'd1', 'd2' ]
 queries [ [ 'q1', 'Which pet purrs?' ] ]
-TypeError: Line 2 of the corpus: text is a string, not undefined
+TypeError: Line 2 of corpus.jsonl: text is a string, not undefined
+FileNotFoundError: pets has no file "qrels.json"
 ```
 
-The collection keeps `q1` only: the qrels judge no other query, as with `read`. An error of `fromBeir` names the part, because the factory gets no file name. The host adds the path when it shows the error.
+The collection keeps `q1` only: the qrels judge no other query. An error of a file names the file by its name in the file system; a missing file is the `FileNotFoundError` of the file system, which names its root.
 
 ## Use it with promptfoo
 
@@ -849,9 +837,10 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `TypeError`           | `LabelComparer` gets an actual answer that is not a label, a list of labels or text, such as a `Map` or a `Set`.                                                                                                                                                                                                                                                                                                           |
 | `TypeError`           | `ProbabilityComparer` gets an actual answer that is not a `Map`, a plain object or the JSON text of an object.                                                                                                                                                                                                                                                                                                             |
 | `TypeError`           | `RankingComparer` gets an actual answer that is not a list of ids, a list of `{ id, score }` with a finite score, or the JSON text of one.                                                                                                                                                                                                                                                                                 |
+| `FileNotFoundError`   | A layout reads a file system that has no file of the test collection: the error of `open` of `@zukhruf/fs`, unchanged.                                                                                                                                                                                                                                                                                                     |
 | `TypeError`           | `QrelsVarsCase` reads a `vars.expected` that is missing or not an object, or a `vars.weight` that is not a number. `QrelsCase` gets a grade that is not a whole number; the message names the document.                                                                                                                                                                                                                    |
 | `TypeError`           | A JSON value of another type in a test collection, such as a `true` `_id` or a qrels value that is not an object. A grade that is not a whole number in a qrels file.                                                                                                                                                                                                                                                      |
-| `SyntaxError`         | A line of `corpus.jsonl` or `queries.jsonl` (or of the corpus or the queries text of `TestCollection.fromBeir`), or a `qrels.json`, that is not JSON. A missing file of a test collection is the `fs` error (`ENOENT`), unwrapped.                                                                                                                                                                                         |
+| `SyntaxError`         | A line of `corpus.jsonl` or `queries.jsonl`, or a `qrels.json`, that is not JSON.                                                                                                                                                                                                                                                                                                                                          |
 
 ## What the package does not do
 
@@ -1458,19 +1447,21 @@ export class RankingComparer implements Comparer<QrelsCase, Ranking> {}
 /** Query relevance judgments (trec_eval get_qrels.c, ranx Qrels). */
 export class Qrels {
   constructor(grades: ReadonlyMap<string, ReadonlyMap<string, number>>);
-  /** query 0 document grade */
-  static fromTrec(text: string): Qrels;
-  /** a header, then query<TAB>document<TAB>grade */
-  static fromBeir(tsv: string): Qrels;
-  /** ranx: { query: { document: grade } } */
-  static fromJson(text: string): Qrels;
   readonly queries: ReadonlySet<string>;
   /** The case that RankingComparer scores, with the weight 1. */
   case(query: string): QrelsCase;
-  toTrec(): string;
-  toBeir(): string;
-  toJson(): string;
 }
+/** A file format of qrels: stringify writes the text that parse reads back to the same qrels. */
+export interface QrelsFormat {
+  parse(text: string): Qrels;
+  stringify(qrels: Qrels): string;
+}
+/** query 0 document grade */
+export class TrecQrels implements QrelsFormat {}
+/** a header, then query<TAB>document<TAB>grade */
+export class BeirQrels implements QrelsFormat {}
+/** ranx: { query: { document: grade } } */
+export class JsonQrels implements QrelsFormat {}
 /** One document of a run and its score (ir_measures' ScoredDoc). */
 export type ScoredDocument = { readonly id: string; readonly score: number };
 /** One system's scored documents for each query, and the run's name (ranx Run, trec_eval run_id). */
@@ -1479,15 +1470,18 @@ export class Run {
     documents: ReadonlyMap<string, readonly ScoredDocument[]>,
     options: { readonly name: string },
   );
-  /** query Q0 document rank score name; the name of the last line. */
-  static fromTrec(text: string): Run;
   readonly name: string;
   readonly queries: ReadonlySet<string>;
   /** trec_eval's order: the score from the highest, then the greater id. */
   ranked(query: string): readonly ScoredDocument[];
-  /** trec_eval's order, the rank from 1. */
-  toTrec(): string;
 }
+/** A file format of runs: stringify writes the text that parse reads back to the same run. */
+export interface RunFormat {
+  parse(text: string): Run;
+  stringify(run: Run): string;
+}
+/** query Q0 document rank score name; parse keeps the name of the last line, stringify writes trec_eval's order, the rank from 1. */
+export class TrecRun implements RunFormat {}
 /** The samples of a run against its qrels, for new RunLog(info, samples). */
 export class RunSamples implements Iterable<
   Sample<readonly ScoredDocument[], QrelsCase>
@@ -1502,10 +1496,21 @@ export class RunSamples implements Iterable<
     },
   );
 }
-/** qrels/<split>.tsv (BEIR) or qrels.json (ranx), beside corpus.jsonl and queries.jsonl. */
-export type Layout =
-  | { readonly format: 'beir'; readonly split: string }
-  | { readonly format: 'json' };
+/** The files of a test collection: read opens them together through a FileSystem of @zukhruf/fs; an error names the file. */
+export interface Layout {
+  read(fileSystem: FileSystem): Promise<TestCollection>;
+  write(collection: TestCollection, directory: string): Promise<void>;
+  toJSON(): { readonly format: string };
+}
+/** corpus.jsonl, queries.jsonl and qrels/<split>.tsv (BEIR GenericDataLoader). */
+export class BeirLayout implements Layout {
+  constructor(options: { readonly split: string });
+  toJSON(): { readonly format: 'beir'; readonly split: string };
+}
+/** corpus.jsonl, queries.jsonl and qrels.json (ranx). */
+export class JsonQrelsLayout implements Layout {
+  toJSON(): { readonly format: 'json' };
+}
 /** The corpus, the queries and the qrels of a retrieval eval (BEIR GenericDataLoader). */
 export class TestCollection {
   constructor(parts: {
@@ -1516,21 +1521,12 @@ export class TestCollection {
     readonly queries: ReadonlyMap<string, string>;
     readonly qrels: Qrels;
   });
-  /** corpus and queries: BEIR JSON Lines text; an error names the part. */
-  static fromBeir(texts: {
-    readonly corpus: string;
-    readonly queries: string;
-    readonly qrels: Qrels;
-  }): TestCollection;
-  /** An error names the file. */
-  static read(directory: string, layout: Layout): Promise<TestCollection>;
   readonly corpus: ReadonlyMap<
     string,
     { readonly title: string | undefined; readonly text: string }
   >;
   readonly queries: ReadonlyMap<string, string>;
   readonly qrels: Qrels;
-  write(directory: string, layout: Layout): Promise<void>;
 }
 
 /** hits: relevant in the first k; actual: k; expected: relevant in the qrels. */
@@ -1607,17 +1603,17 @@ The package was built in two items: mutex #3888 (the core, `./promptfoo` and the
 
 The test-collection files replace these copies, each in its own repo after the release (#7501):
 
-| Consumer                                                      | Uses                                                                                                      | Replaces                                                                                                                                                                                 |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| retrieval-eval `packages/collection` (moved in 61cf66c)       | `TestCollection.fromBeir` on the texts its sources read (149fb2a); `Qrels.fromBeir`, `fromJson`, `toJson` | `CorpusFile`, `QueriesFile`, `QrelsJsonFile`, `QrelsTsvFile`, `BeirLayout`, `QrelsJsonLayout`; it keeps its checks across the files, the `FolderSource` snapshot and `HuggingFaceSource` |
-| retrieval-eval `packages/run` (moved in 61cf66c)              | `Run`, `Run.fromTrec`, `run.toTrec()`                                                                     | `RunFile` (`run-file.ts:15-59`) with its copy of trec_eval's order, and its `Run` type                                                                                                   |
-| retrieval-eval `packages/score` (moved in 61cf66c)            | `RunSamples` with `queries: 'complete'`                                                                   | the loop of `run-scorer.ts:44-60`; it keeps `ScoresFile` (trec_eval `-q`)                                                                                                                |
-| agent-plugin memory-curator `eval/data.ts`                    | `TestCollection.read` with `{ format: 'beir', split }`; `Run.fromTrec`                                    | `readCorpus`, `readQueries`, `readQrels`, `readRun` (`data.ts:71-161`) and the single-space split of `readRun`                                                                           |
-| agent-plugin memory-curator `eval/run.ts`                     | `new Run(...)`, `run.toTrec()`                                                                            | the run writer of `run.ts:209-214`; it adds the call part with its own latencies to each sample                                                                                          |
-| agent-plugin memory-curator `eval/freeze.ts`, `eval/judge.ts` | `testCollection.write`, `qrels.toBeir()`                                                                  | the BEIR writers of `freeze.ts:55-67`, `:138-141` and `judge.ts:191-205`                                                                                                                 |
-| agent-plugin memory-curator `eval/score.ts`                   | `RunSamples` with `queries: 'complete'`; binary measures with `relevanceLevel: 2`                         | its samples of the old shape (`score.ts:151-156`) and its second, 0/1 `QrelsCase` (`score.ts:137-147`)                                                                                   |
-| mteb `recipes/beir-keyword/beir.ts`                           | `TestCollection.read` with `{ format: 'beir', split }`                                                    | `corpus()`, `queries()`, `qrels()` (`beir.ts:89-127`) and the id cast of `:35`; it keeps `download()`                                                                                    |
-| agent-backlog `apps/eval`                                     | `new Qrels(...)`, `toJson()`, `toTrec()`; `new Run(...)`, `run.toTrec()`                                  | — (new); its providers answer ids in order, so it gives each id a score that falls with its place                                                                                        |
+| Consumer                                                      | Uses                                                                                                    | Replaces                                                                                                                                                                                 |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| retrieval-eval `packages/collection` (moved in 61cf66c)       | `BeirLayout` and `JsonQrelsLayout` through `HfFileSystem` and `DirFileSystem`; `BeirQrels`, `JsonQrels` | `CorpusFile`, `QueriesFile`, `QrelsJsonFile`, `QrelsTsvFile`, `BeirLayout`, `QrelsJsonLayout`; it keeps its checks across the files, the `FolderSource` snapshot and `HuggingFaceSource` |
+| retrieval-eval `packages/run` (moved in 61cf66c)              | `Run`, `TrecRun`                                                                                        | `RunFile` (`run-file.ts:15-59`) with its copy of trec_eval's order, and its `Run` type                                                                                                   |
+| retrieval-eval `packages/score` (moved in 61cf66c)            | `RunSamples` with `queries: 'complete'`                                                                 | the loop of `run-scorer.ts:44-60`; it keeps `ScoresFile` (trec_eval `-q`)                                                                                                                |
+| agent-plugin memory-curator `eval/data.ts`                    | `BeirLayout` through `DirFileSystem`; `TrecRun`                                                         | `readCorpus`, `readQueries`, `readQrels`, `readRun` (`data.ts:71-161`) and the single-space split of `readRun`                                                                           |
+| agent-plugin memory-curator `eval/run.ts`                     | `new Run(...)`, `TrecRun`                                                                               | the run writer of `run.ts:209-214`; it adds the call part with its own latencies to each sample                                                                                          |
+| agent-plugin memory-curator `eval/freeze.ts`, `eval/judge.ts` | `layout.write`, `BeirQrels`                                                                             | the BEIR writers of `freeze.ts:55-67`, `:138-141` and `judge.ts:191-205`                                                                                                                 |
+| agent-plugin memory-curator `eval/score.ts`                   | `RunSamples` with `queries: 'complete'`; binary measures with `relevanceLevel: 2`                       | its samples of the old shape (`score.ts:151-156`) and its second, 0/1 `QrelsCase` (`score.ts:137-147`)                                                                                   |
+| mteb `recipes/beir-keyword/beir.ts`                           | `BeirLayout` through `DirFileSystem`                                                                    | `corpus()`, `queries()`, `qrels()` (`beir.ts:89-127`) and the id cast of `:35`; it keeps `download()`                                                                                    |
+| agent-backlog `apps/eval`                                     | `new Qrels(...)`, `JsonQrels`, `TrecQrels`; `new Run(...)`, `TrecRun`                                   | — (new); its providers answer ids in order, so it gives each id a score that falls with its place                                                                                        |
 
 ## Documentation
 

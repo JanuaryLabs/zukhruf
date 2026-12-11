@@ -2,15 +2,22 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { TemporaryFiles } from '@zukhruf/fs';
+import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
-import { Qrels, TestCollection } from './index.ts';
+import {
+  BeirLayout,
+  BeirQrels,
+  JsonQrels,
+  JsonQrelsLayout,
+  Qrels,
+  TestCollection,
+} from './index.ts';
 
 const lines = (...rows: readonly unknown[]) =>
   rows.map((row) => `${JSON.stringify(row)}\n`).join('');
 
-test('TestCollection.read reads a BEIR folder as BEIR does: an optional title, other fields ignored, a number _id as its string, CRLF lines, and only the queries of the qrels, in their order', async () => {
+test('beirLayout.read reads a BEIR folder as BEIR does: an optional title, other fields ignored, a number _id as its string, CRLF lines, and only the queries of the qrels, in their order', async () => {
   await using folder = await new TemporaryFiles().directory('beir-', {
     files: {
       'corpus.jsonl':
@@ -25,10 +32,9 @@ test('TestCollection.read reads a BEIR folder as BEIR does: an optional title, o
     },
   });
 
-  const collection = await TestCollection.read(folder.path, {
-    format: 'beir',
-    split: 'test',
-  });
+  const collection = await new BeirLayout({ split: 'test' }).read(
+    new DirFileSystem(folder.path),
+  );
 
   assert.deepEqual(
     collection.corpus,
@@ -44,13 +50,13 @@ test('TestCollection.read reads a BEIR folder as BEIR does: an optional title, o
       ['q1', 'one'],
     ],
   );
-  assert.deepEqual(JSON.parse(collection.qrels.toJson()), {
+  assert.deepEqual(JSON.parse(new JsonQrels().stringify(collection.qrels)), {
     q2: { '7': 1 },
     q1: { d1: 2 },
   });
 });
 
-test('TestCollection.read with the json layout reads qrels.json in place of the TSV', async () => {
+test('jsonQrelsLayout.read reads qrels.json in place of the TSV', async () => {
   await using folder = await new TemporaryFiles().directory('json-', {
     files: {
       'corpus.jsonl': lines({ _id: 'd1', text: 'first' }),
@@ -59,11 +65,11 @@ test('TestCollection.read with the json layout reads qrels.json in place of the 
     },
   });
 
-  const collection = await TestCollection.read(folder.path, {
-    format: 'json',
-  });
+  const collection = await new JsonQrelsLayout().read(
+    new DirFileSystem(folder.path),
+  );
 
-  assert.deepEqual(JSON.parse(collection.qrels.toJson()), {
+  assert.deepEqual(JSON.parse(new JsonQrels().stringify(collection.qrels)), {
     q1: { d1: 1 },
   });
 });
@@ -71,13 +77,20 @@ test('TestCollection.read with the json layout reads qrels.json in place of the 
 void test.each(
   [
     {
-      layout: { format: 'beir', split: 'dev' } as const,
+      name: 'beirLayout',
+      layout: new BeirLayout({ split: 'dev' }),
       qrels: 'qrels/dev.tsv',
+      format: new BeirQrels(),
     },
-    { layout: { format: 'json' } as const, qrels: 'qrels.json' },
+    {
+      name: 'jsonQrelsLayout',
+      layout: new JsonQrelsLayout(),
+      qrels: 'qrels.json',
+      format: new JsonQrels(),
+    },
   ],
-  ({ layout, qrels }) =>
-    test(`testCollection.write with the ${layout.format} layout writes the files that read reads back to the same collection, and a document without a title without title`, async () => {
+  ({ name, layout, qrels, format }) =>
+    test(`${name}.write writes the files that read reads back to the same collection, and a document without a title without title`, async () => {
       await using folder = await new TemporaryFiles().directory('write-');
       const collection = new TestCollection({
         corpus: new Map([
@@ -102,8 +115,8 @@ void test.each(
         ),
       });
 
-      await collection.write(folder.path, layout);
-      const read = await TestCollection.read(folder.path, layout);
+      await layout.write(collection, folder.path);
+      const read = await layout.read(new DirFileSystem(folder.path));
 
       assert.equal(
         await readFile(join(folder.path, 'corpus.jsonl'), 'utf8'),
@@ -115,15 +128,13 @@ void test.each(
       );
       assert.equal(
         await readFile(join(folder.path, qrels), 'utf8'),
-        layout.format === 'beir'
-          ? collection.qrels.toBeir()
-          : collection.qrels.toJson(),
+        format.stringify(collection.qrels),
       );
       assert.deepEqual(read.corpus, collection.corpus);
       assert.deepEqual(read.queries, collection.queries);
       assert.deepEqual(
-        JSON.parse(read.qrels.toJson()),
-        JSON.parse(collection.qrels.toJson()),
+        JSON.parse(new JsonQrels().stringify(read.qrels)),
+        JSON.parse(new JsonQrels().stringify(collection.qrels)),
       );
     }),
 );
@@ -154,7 +165,7 @@ void test.each(
     },
   ],
   ({ name, corpus, message }) =>
-    test(`TestCollection.read refuses ${name} with a TypeError that names the line`, async () => {
+    test(`beirLayout.read refuses ${name} with a TypeError that names the line`, async () => {
       await using folder = await new TemporaryFiles().directory('type-', {
         files: {
           'corpus.jsonl': corpus,
@@ -164,27 +175,45 @@ void test.each(
       });
 
       await assert.rejects(
-        TestCollection.read(folder.path, { format: 'beir', split: 'test' }),
+        new BeirLayout({ split: 'test' }).read(new DirFileSystem(folder.path)),
         (error: unknown) =>
           error instanceof TypeError && message.test(error.message),
       );
     }),
 );
 
-test('TestCollection.read refuses a query _id that is true with a TypeError', async () => {
-  await using folder = await new TemporaryFiles().directory('type-', {
-    files: {
-      'corpus.jsonl': lines({ _id: 'd1', text: 'x' }),
-      'queries.jsonl': lines({ _id: true, text: 'one' }),
-      'qrels/test.tsv': 'h\nq1\td1\t1\n',
+void test.each(
+  [
+    {
+      name: 'a query _id that is true',
+      queries: lines({ _id: true, text: 'one' }),
+      message:
+        /^Line 1 of .*queries\.jsonl: _id is a string or a number, not true$/,
     },
-  });
+    {
+      name: 'a query line that is a list',
+      queries: lines(['q1', 'one']),
+      message:
+        /^Line 1 of .*queries\.jsonl is a JSON object, not \["q1","one"\]$/,
+    },
+  ],
+  ({ name, queries, message }) =>
+    test(`beirLayout.read refuses ${name} with a TypeError that names the line`, async () => {
+      await using folder = await new TemporaryFiles().directory('type-', {
+        files: {
+          'corpus.jsonl': lines({ _id: 'd1', text: 'x' }),
+          'queries.jsonl': queries,
+          'qrels/test.tsv': 'h\nq1\td1\t1\n',
+        },
+      });
 
-  await assert.rejects(
-    TestCollection.read(folder.path, { format: 'beir', split: 'test' }),
-    TypeError,
-  );
-});
+      await assert.rejects(
+        new BeirLayout({ split: 'test' }).read(new DirFileSystem(folder.path)),
+        (error: unknown) =>
+          error instanceof TypeError && message.test(error.message),
+      );
+    }),
+);
 
 void test.each(
   [
@@ -222,7 +251,7 @@ void test.each(
     },
   ],
   ({ name, corpus, queries, message }) =>
-    test(`TestCollection.read refuses ${name} with a RangeError`, async () => {
+    test(`beirLayout.read refuses ${name} with a RangeError`, async () => {
       await using folder = await new TemporaryFiles().directory('range-', {
         files: {
           'corpus.jsonl': corpus,
@@ -232,7 +261,7 @@ void test.each(
       });
 
       await assert.rejects(
-        TestCollection.read(folder.path, { format: 'beir', split: 'test' }),
+        new BeirLayout({ split: 'test' }).read(new DirFileSystem(folder.path)),
         (error: unknown) =>
           error instanceof RangeError && message.test(error.message),
       );
@@ -255,7 +284,7 @@ void test.each(
     },
   ],
   ({ name, corpus, queries, message }) =>
-    test(`TestCollection.read refuses ${name} that is not JSON with a SyntaxError that names it`, async () => {
+    test(`beirLayout.read refuses ${name} that is not JSON with a SyntaxError that names it`, async () => {
       await using folder = await new TemporaryFiles().directory('syntax-', {
         files: {
           'corpus.jsonl': corpus,
@@ -265,14 +294,14 @@ void test.each(
       });
 
       await assert.rejects(
-        TestCollection.read(folder.path, { format: 'beir', split: 'test' }),
+        new BeirLayout({ split: 'test' }).read(new DirFileSystem(folder.path)),
         (error: unknown) =>
           error instanceof SyntaxError && message.test(error.message),
       );
     }),
 );
 
-test('TestCollection.read refuses a qrels.json that is not JSON with a SyntaxError', async () => {
+test('jsonQrelsLayout.read refuses a qrels.json that is not JSON with a SyntaxError', async () => {
   await using folder = await new TemporaryFiles().directory('syntax-', {
     files: {
       'corpus.jsonl': lines({ _id: 'd1', text: 'x' }),
@@ -282,125 +311,10 @@ test('TestCollection.read refuses a qrels.json that is not JSON with a SyntaxErr
   });
 
   await assert.rejects(
-    TestCollection.read(folder.path, { format: 'json' }),
+    new JsonQrelsLayout().read(new DirFileSystem(folder.path)),
     SyntaxError,
   );
 });
-
-test('TestCollection.read gives the fs error of a missing file, unwrapped', async () => {
-  await using folder = await new TemporaryFiles().directory('missing-', {
-    files: {
-      'corpus.jsonl': lines({ _id: 'd1', text: 'x' }),
-      'queries.jsonl': lines({ _id: 'q1', text: 'one' }),
-      'qrels/test.tsv': 'h\nq1\td1\t1\n',
-    },
-  });
-
-  await assert.rejects(
-    TestCollection.read(folder.path, { format: 'beir', split: 'dev' }),
-    (error: unknown) =>
-      Error.isError(error) &&
-      'code' in error &&
-      error.code === 'ENOENT' &&
-      'path' in error &&
-      error.path === join(folder.path, 'qrels', 'dev.tsv'),
-  );
-});
-
-void test.each(
-  [
-    {
-      layout: { format: 'beir', split: 'test' } as const,
-      file: 'qrels/test.tsv',
-      text: 'query-id\tcorpus-id\tscore\r\nq2\t7\t1\r\nq1\td1\t2\r\n',
-      qrels: Qrels.fromBeir,
-    },
-    {
-      layout: { format: 'json' } as const,
-      file: 'qrels.json',
-      text: '{"q2": {"7": 1}, "q1": {"d1": 2}}',
-      qrels: Qrels.fromJson,
-    },
-  ],
-  ({ layout, file, text, qrels }) =>
-    test(`TestCollection.fromBeir gives the collection that read gives from the same texts in a folder with the ${layout.format} layout`, async () => {
-      const corpus =
-        '{"_id": "d1", "title": "One", "text": "first", "metadata": {"a": 1}}\r\n' +
-        '{"_id": 7, "text": "untitled"}\r\n';
-      const queries = lines(
-        { _id: 'q1', text: 'one', metadata: {} },
-        { _id: 'q2', text: 'two' },
-        { _id: 'q3', text: 'not judged' },
-      );
-      await using folder = await new TemporaryFiles().directory('texts-', {
-        files: {
-          'corpus.jsonl': corpus,
-          'queries.jsonl': queries,
-          [file]: text,
-        },
-      });
-
-      const parsed = TestCollection.fromBeir({
-        corpus,
-        queries,
-        qrels: qrels(text),
-      });
-      const read = await TestCollection.read(folder.path, layout);
-
-      assert.deepEqual(parsed.corpus, read.corpus);
-      assert.deepEqual([...parsed.queries], [...read.queries]);
-      assert.equal(parsed.qrels.toJson(), read.qrels.toJson());
-    }),
-);
-
-void test.each(
-  [
-    {
-      name: 'a corpus line that is not JSON',
-      corpus: '{"_id": "d1", "text": "x"}\n{"_id": "d2",\n',
-      queries: lines({ _id: 'q1', text: 'one' }),
-      error: SyntaxError,
-      message: 'Line 2 of the corpus is not JSON: "{\\"_id\\": \\"d2\\","',
-    },
-    {
-      name: 'a title that is null',
-      corpus: lines({ _id: 'd1', title: null, text: 'x' }),
-      queries: lines({ _id: 'q1', text: 'one' }),
-      error: TypeError,
-      message: 'Line 1 of the corpus: title is a string or missing, not null',
-    },
-    {
-      name: 'a query line that is a list',
-      corpus: lines({ _id: 'd1', text: 'x' }),
-      queries: lines(['q1', 'one']),
-      error: TypeError,
-      message: 'Line 1 of the queries is a JSON object, not ["q1","one"]',
-    },
-    {
-      name: 'a query _id listed twice',
-      corpus: lines({ _id: 'd1', text: 'x' }),
-      queries: lines({ _id: 'q1', text: 'one' }, { _id: 'q1', text: 'two' }),
-      error: RangeError,
-      message: 'Line 2 of the queries holds the _id "q1" a second time',
-    },
-    {
-      name: 'a query of the qrels that the queries lack, on which BEIR fails',
-      corpus: lines({ _id: 'd1', text: 'x' }),
-      queries: lines({ _id: 'q2', text: 'two' }),
-      error: RangeError,
-      message: 'The qrels judge the query "q1", which the queries lack',
-    },
-  ],
-  ({ name, corpus, queries, error, message }) =>
-    test(`TestCollection.fromBeir refuses ${name} with an error that names the part`, () => {
-      const qrels = Qrels.fromBeir('h\nq1\td1\t1\n');
-
-      assert.throws(() => TestCollection.fromBeir({ corpus, queries, qrels }), {
-        name: error.name,
-        message,
-      });
-    }),
-);
 
 void test.each(
   [

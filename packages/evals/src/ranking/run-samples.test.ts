@@ -4,16 +4,17 @@ import { test } from '@zukhruf/parameterized-test';
 
 import { Recall, RunLog, ScorerSet } from '../index.ts';
 import {
-  Qrels,
   RankedMatches,
   RankingComparer,
-  Run,
   RunSamples,
+  TrecQrels,
+  TrecRun,
 } from './index.ts';
 
-const qrels = () => Qrels.fromTrec('q2 0 a 1\nq1 0 b 1\nq1 0 c 0\nq3 0 d 1\n');
+const qrels = () =>
+  new TrecQrels().parse('q2 0 a 1\nq1 0 b 1\nq1 0 c 0\nq3 0 d 1\n');
 const run = () =>
-  Run.fromTrec(
+  new TrecRun().parse(
     'q1 Q0 c 1 2 bm25\nq1 Q0 b 2 1 bm25\nq3 Q0 d 1 1 bm25\nq9 Q0 a 1 1 bm25\n',
   );
 const scorer = () =>

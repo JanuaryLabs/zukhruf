@@ -15,13 +15,13 @@ import {
 import {
   AveragePrecision,
   NormalizedDcg,
-  Qrels,
   RankedMatches,
   type Ranking,
   RankingComparer,
   ReciprocalRank,
-  Run,
   RunSamples,
+  TrecQrels,
+  TrecRun,
 } from './index.ts';
 
 // ../fixtures/test-collections/expected.json holds what trec_eval at the
@@ -73,8 +73,8 @@ void test.each(
     { path: 'written/run.txt', reads: expected['written/run.txt'].trec_eval },
   ],
   ({ path, reads }) =>
-    test(`Run.fromTrec reads ${path} to the documents, the order and the name that trec_eval reads`, () => {
-      const run = Run.fromTrec(file(path));
+    test(`trecRun.parse reads ${path} to the documents, the order and the name that trec_eval reads`, () => {
+      const run = new TrecRun().parse(file(path));
 
       assert.deepEqual(
         Object.fromEntries(
@@ -95,10 +95,10 @@ void test.each(
     }),
 );
 
-test('run.toTrec writes a run that pytrec_eval and ranx read back to the same scores and name', () => {
-  const run = Run.fromTrec(file('inputs/run.txt'));
+test('trecRun.stringify writes a run that pytrec_eval and ranx read back to the same scores and name', () => {
+  const run = new TrecRun().parse(file('inputs/run.txt'));
 
-  const text = run.toTrec();
+  const text = new TrecRun().stringify(run);
 
   assert.equal(text, file('written/run.txt'));
   const scores = Object.fromEntries(
@@ -149,8 +149,8 @@ void test.each(
   ] as const,
   ({ queries, trecEval, printed }) =>
     test(`RunSamples with the query set '${queries}' scores each query and the mean of each measure as ${trecEval} does`, () => {
-      const qrels = Qrels.fromTrec(file('inputs/sets/qrels.txt'));
-      const run = Run.fromTrec(file('inputs/sets/run.txt'));
+      const qrels = new TrecQrels().parse(file('inputs/sets/qrels.txt'));
+      const run = new TrecRun().parse(file('inputs/sets/run.txt'));
 
       const log = new RunLog(
         { id: 'sets', label: run.name, createdAt: new Date(0) },
