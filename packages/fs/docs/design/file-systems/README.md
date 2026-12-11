@@ -1,6 +1,6 @@
 # File systems in `@zukhruf/fs` — design for review
 
-> **Design (backlog #7891), accepted and built.** The file systems of ADRs 0011 to 0015 shipped in 75331964. The layouts and formats of [ranking ADR 0013](../../../../evals/docs/adr/ranking/0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md) of `@zukhruf/evals` are #7920; three draft recipes wait for them, and the parquet recipe runs.
+> **Design (backlog #7891), accepted and built.** The file systems of ADRs 0011 to 0015 shipped in 75331964. The layouts and formats of [ranking ADR 0013](../../../../evals/docs/adr/ranking/0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md) of `@zukhruf/evals` are #7920; they shipped in 4453dd75, and the four recipes run.
 
 An eval reads its data from files: the corpus, the queries and the qrels of a test collection, or the rows of a dataset. The files are in a folder on the disk, or in a Hugging Face Hub repository. Today four repositories read these files with code of their own. This page gives one way to read them: a **file system** opens a file by its name and names the bytes that it holds.
 
@@ -220,10 +220,10 @@ _Avoid_: Checksum, fingerprint, version, stamp (a file stamp is the stat data of
 
 ## Recipes
 
-1. [Read a test collection at a Hub commit](../../recipes/draft-read-a-test-collection-at-a-hub-commit.md)
-2. [Know when a result is stale](../../recipes/draft-know-when-a-result-is-stale.md)
+1. [Read a test collection at a Hub commit](../../recipes/read-a-test-collection-at-a-hub-commit.md)
+2. [Know when a result is stale](../../recipes/know-when-a-result-is-stale.md)
 3. [Read parquet rows at a Hub commit](../../recipes/read-parquet-rows-at-a-hub-commit.md)
-4. [Tell a missing file apart](../../recipes/draft-tell-a-missing-file-apart.md)
+4. [Tell a missing file apart](../../recipes/tell-a-missing-file-apart.md)
 
 ## Decisions
 

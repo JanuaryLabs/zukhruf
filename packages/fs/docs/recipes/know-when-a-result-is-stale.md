@@ -1,6 +1,4 @@
-# Draft recipe: Know when a result is stale
-
-> **Draft for zukhruf #7891.** The file systems shipped in 75331964; this recipe reads through the layouts of #7920, and drops "draft" when its program runs with real output. The program shows the API ([design](../design/file-systems/README.md)). Its snapshots come from `dirhash.HashDir(dir, "", dirhash.Hash1)` of Go (golang.org/x/mod) on the same files, before and after the same change (session e4889382, 2026-12-11).
+# Recipe: Know when a result is stale
 
 **Use case.** An evaluation keeps its results: runs, judgments, scores. It must run a stage again when the data under the stage changes, and only then. retrieval-eval found two ways to miss a change (#7866 finding 7): the bytes of a file change, or the host reads another part of the same data, such as another split. A key that misses either keeps a stale result as up to date.
 
@@ -58,7 +56,7 @@ console.log(
 );
 ```
 
-Output (snapshots from Go's `dirhash`, see the note at the top):
+Output (a run of 2026-12-11 on @zukhruf/fs and @zukhruf/evals as of 4453dd75):
 
 ```
 test    {"snapshot":"h1:uH8hCHhwtO4T1ykrFQKoiLoHcXrraO4DUpYy99hzSB0=","layout":{"format":"beir","split":"test"}}

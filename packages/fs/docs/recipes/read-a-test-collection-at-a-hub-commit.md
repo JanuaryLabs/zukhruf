@@ -1,6 +1,4 @@
-# Draft recipe: Read a test collection at a Hub commit
-
-> **Draft for zukhruf #7891.** The file systems shipped in 75331964; this recipe reads through the layouts of #7920, and drops "draft" when its program runs with real output. The program shows the API ([design](../design/file-systems/README.md)). Its output comes from a run of today's building blocks on the same bytes (session e4889382, 2026-12-11): `downloadFileToCacheDir` of `@huggingface/hub` 2.18.1 and `TestCollection.read` of `@zukhruf/evals/ranking` on the folder of the cache. The import path `@zukhruf/fs/hugging-face` is the one that [ADR 0011](../adr/0011-read-only-file-systems-are-part-of-zukhruf-fs-and-the-hugging-face-one-is-a-subpath-with-an-optional-peer.md) decides.
+# Recipe: Read a test collection at a Hub commit
 
 **Use case.** SciFact is a BEIR test collection on the Hugging Face Hub, in the repository `mteb/scifact`. retrieval-eval scores its systems against it, and mteb's `beir-keyword` recipe reads it too. Today each of them downloads and caches the files with code of its own, in two layouts, and names the BEIR files again. When the repository changes on `main`, the qrels grade text that is no longer there, and the scores move with no change to the system.
 
@@ -39,7 +37,7 @@ console.log(
 console.log(await scifact.snapshot());
 ```
 
-Output (from today's building blocks, see the note at the top):
+Output (a run of 2026-12-11 on @zukhruf/fs and @zukhruf/evals as of 4453dd75):
 
 ```
 5183 documents, 300 queries, 339 judged pairs

@@ -1,6 +1,4 @@
-# Draft recipe: Tell a missing file apart
-
-> **Draft for zukhruf #7891.** The file systems shipped in 75331964; this recipe reads through the layouts of #7920, and drops "draft" when its program runs with real output. The program shows the API ([design](../design/file-systems/README.md)). Its output comes from a run of today's building blocks on the same commit (session e4889382, 2026-12-11): `TestCollection.read` of `@zukhruf/evals/ranking` for the test split, and `downloadFileToCacheDir` of `@huggingface/hub` 2.18.1 for `qrels/dev.tsv`, which threw the message of the last line. The fields `path` and `root` are the design of [ADR 0013](../adr/0013-a-missing-file-is-a-filenotfounderror-that-open-rejects-with.md).
+# Recipe: Tell a missing file apart
 
 **Use case.** A test collection has the splits that its qrels files give. SciFact at its pinned commit has `qrels/test.tsv` and `qrels/train.tsv`, and no `qrels/dev.tsv`. A host that asks for a split that is not there must say which file is missing, and must not take a refused token or a down server for a missing split.
 
@@ -40,7 +38,7 @@ for (const split of ['test', 'dev'] as const) {
 }
 ```
 
-Output (from today's building blocks, see the note at the top):
+Output (a run of 2026-12-11 on @zukhruf/fs and @zukhruf/evals as of 4453dd75):
 
 ```
 test: 300 queries

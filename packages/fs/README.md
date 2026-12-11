@@ -551,11 +551,14 @@ class HfFileSystem implements FileSystem {
 
 - [Keep a state file that a crash never corrupts](./docs/recipes/keep-a-state-file-that-a-crash-never-corrupts.md)
 - [Give each test its own temporary directory](./docs/recipes/give-each-test-its-own-temporary-directory.md)
+- [Read a test collection at a Hub commit](./docs/recipes/read-a-test-collection-at-a-hub-commit.md)
+- [Know when a result is stale](./docs/recipes/know-when-a-result-is-stale.md)
 - [Read parquet rows at a Hub commit](./docs/recipes/read-parquet-rows-at-a-hub-commit.md)
+- [Tell a missing file apart](./docs/recipes/tell-a-missing-file-apart.md)
 
 **Design for review**
 
-- [Read-only file systems](./docs/design/file-systems/README.md): the API on paper of `FileSystem`, `DirFileSystem` and `HfFileSystem`, built in 75331964 (#7891); its recipes run once the layouts of `@zukhruf/evals/ranking` exist (#7920).
+- [Read-only file systems](./docs/design/file-systems/README.md): the API on paper of `FileSystem`, `DirFileSystem` and `HfFileSystem`, built in 75331964 (#7891); its recipes run on the layouts of `@zukhruf/evals/ranking` (#7920).
 
 **Decisions**
 
