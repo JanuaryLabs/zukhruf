@@ -134,29 +134,29 @@ _Avoid_: Scratch directory, tmpdir
 A set of the test's handlers on the one msw network of the test process. The network answers each request with the handlers of the open interceptions of the request's async context, the newest first, and fails each request that no handler answers; a context made before any interception gets every open interception, and a context whose own interceptions are all closed reaches the network (#6881). An interception records a clone of each request of its scope, also one that a newer interception of the same test answered, and refuses each connection to an address that is not a loopback address. A request to the origin `http://localhost` (port 80), which is what an HTTP request over a Unix socket becomes, passes through, and the interception does not record it. So does a request to a loopback host (`localhost` on any port, `127.0.0.0/8`, `::1`), or to a host:port that a testbed of the process published (#7333), from a context that opened no interception, such as a test that requests its own local server (#7116).
 _Avoid_: Mock server
 
-**Idle clock**:
-The fake clock of one test, `IdleClock` of the `clock` area. It moves on its own, only while its test is idle, and only to its earliest armed timer. Its scope is the async context of the test that created it (ADR 0055). The idea is Go's `testing/synctest`, where time moves only when every goroutine of the bubble is durably blocked.
-_Avoid_: Auto-advancing clock, bubble (Go's word for the scope), fake timers (they replace globals)
+**Test clock**:
+The fake clock of one test, `TestClock` of the `clock` area. It moves only when its test steps it, and it settles before each move (ADR 0056). The model is pg-boss's `TestClock`.
+_Avoid_: Idle clock, auto-advancing clock, fake timers (they replace globals)
 
-**Idle**:
-The state of a test in which no pending work of its scope is in flight, and one full real event-loop turn passed with no change in the scope. Only then does its idle clock fire its next timer.
-_Avoid_: Quiet, settled (one quiet turn, which sinon calls idle, is not enough)
+**Step**:
+A call that moves a test clock: `tick(ms)`, `next()`, `until(promise)` or `setSystemTime(now)`. Only a step fires timers, and one step runs at a time.
+_Avoid_: Advance, run (sinon's `runAll` fires every timer)
 
-**Pending work**:
-Work of an idle clock's scope that is in flight, so the clock does not move: an HTTP request, a `fetch` or an HTTP/2 stream until its end; a client socket that wrote and has read nothing since; an async operation whose type is not on the wait list. `PendingWorkError` lists it when the clock is disposed with work in flight. The name follows Angular's `PendingTasks`.
-_Avoid_: Busy resource, hold (a hold is the reaper's exec)
-
-**Wait list**:
-The async_hooks types that exist whether or not work is pending, such as a socket, a server, a file handle, a real `Timeout` or a promise. An idle clock counts each of them as a wait, and each other type as pending work (ADR 0055).
-_Avoid_: Allow-list (of busy types: it misses types that Node.js adds)
+**Settle**:
+What a step does before each move and after each timer it fires: one real `setImmediate`, then `idle()` of each attached target, again and again until no target had to wait in one pass. It is pg-boss's `#settle`.
+_Avoid_: Idle check, flush
 
 **Attach**:
-`attach({ idle })` of an idle clock: a worker thread, which the scope cannot see, gives the clock its `idle()`. Before each move, the clock repeats a turn and each attached `idle()` until none had to wait. It is pg-boss's `AttachableClock`, which `@zukhruf/sqlite-notify/thread` declares.
+`attach({ idle })` of a test clock: the code that does the work counts its own work and gives the clock its `idle()`, which resolves `true` when it had to wait. Each settle waits for each attached target, and the returned handle removes it. It is pg-boss's `AttachableClock`, which `@zukhruf/async` declares.
 _Avoid_: Register, subscribe
 
-**Handoff**:
-A rule that lets an idle clock move while a request is in flight, because the test's own in-process code answers the request and waits on the same clock. The Msw handoff comes after the first release of the clock: it waits for `@mswjs/interceptors` to scope its patched `connect` (#7148).
-_Avoid_: Bypass, passthrough (msw's word for a request that it sends to the real network)
+**Deadlock**:
+The state in which `until(promise)` finds its promise still pending after a settle, with no timer armed: no step can settle the promise. `until` rejects with `DeadlockError`, as Go's `testing/synctest` fails a test whose goroutines are all durably blocked.
+_Avoid_: Hang, stall (a hang waits for the test's timeout)
+
+**Pending work**:
+Work that held a test clock when the test ended: an attached target whose `idle()` had not resolved within 100 ms of the disposal, or a step that the test did not await. `PendingWorkError` lists it. The name follows Angular's `PendingTasks`.
+_Avoid_: Busy resource, hold (a hold is the reaper's exec)
 
 **Preload**:
 A module that Node.js runs in a child process before the entry point of the child, from the `--import` flag. A preload of this package is a file of the package. Its URL gives it its settings.

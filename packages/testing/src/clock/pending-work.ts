@@ -1,38 +1,37 @@
-/** One piece of the test's work that was in flight, so the clock could not move. */
+/** Work that held a TestClock when the test ended. */
 export type PendingWork =
-  /** An HTTP request (node:http, node:https, fetch or HTTP/2), from its start until its client closed it. */
+  /** An attached target whose idle() had not resolved. Its index is its place in the order of attach calls, from 0. */
   | {
-      readonly kind: 'request';
-      readonly method: string;
-      readonly url: string;
+      readonly kind: 'target';
+      readonly index: number;
       readonly pendingMs: number;
     }
-  /** An async operation whose type is not a known wait, such as a file write or a DNS lookup. */
+  /** A step that the test started and did not await. */
   | {
-      readonly kind: 'operation';
-      readonly type: string;
+      readonly kind: 'step';
+      readonly step: 'tick' | 'next' | 'until' | 'setSystemTime';
       readonly pendingMs: number;
     };
 
-/** One line of a report: what the work is, and how long it has been in flight. */
-export function describe(work: PendingWork): string {
+/** One line of a report: what the work is, and how long it has been pending. */
+function describe(work: PendingWork): string {
   const what =
-    work.kind === 'request'
-      ? `${work.method} ${work.url}`
-      : `an operation of type ${work.type}`;
+    work.kind === 'target'
+      ? `attached target ${work.index}`
+      : `the step ${work.step}()`;
   return `${what}, pending ${Math.round(work.pendingMs)} ms`;
 }
 
-/** The test ended while work of its IdleClock's scope was still in flight. */
+/** The test ended while work held its TestClock. */
 export class PendingWorkError extends Error {
   override readonly name = 'PendingWorkError';
-  /** Each piece of work in flight at the disposal, in the order it started. */
+  /** Each attached target that was not idle, in the order of attach calls, then the step in progress. */
   readonly pending: readonly PendingWork[];
 
   constructor(pending: readonly PendingWork[]) {
     super(
       [
-        `The test ended with ${pending.length} ${pending.length === 1 ? 'piece' : 'pieces'} of work in flight, so its IdleClock could not move:`,
+        `The test ended with ${pending.length} ${pending.length === 1 ? 'piece' : 'pieces'} of work that held its TestClock:`,
         ...pending.map((work) => `  ${describe(work)}`),
       ].join('\n'),
     );

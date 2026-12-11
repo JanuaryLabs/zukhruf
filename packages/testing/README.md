@@ -11,7 +11,7 @@ Each area has its own import path, so a test loads only the drivers it uses. The
 | Import                        | Gives                                                                 | Needs                      |
 | ----------------------------- | --------------------------------------------------------------------- | -------------------------- |
 | `@zukhruf/testing/async`      | `waitFor`, `retryUntilReady`                                          |                            |
-| `@zukhruf/testing/clock`      | `IdleClock`, `PendingWorkError`                                       |                            |
+| `@zukhruf/testing/clock`      | `TestClock`, `PendingWorkError`, `DeadlockError`                      |                            |
 | `@zukhruf/testing/docker`     | `DockerTestbed`, `DedicatedServer`, `SharedServer`, `DockerDirectory` | a Docker engine            |
 | `@zukhruf/testing/postgres`   | `Postgres`, `postgresPool`                                            | a Docker engine, `pg`      |
 | `@zukhruf/testing/mysql`      | `Mysql`, `mysqlPool`                                                  | a Docker engine, `mysql2`  |
@@ -483,63 +483,66 @@ A wait for an event in a test is `untilAborted(promise, t.signal)` of `@zukhruf/
 
 `retryUntilReady(fn, options)` retries `fn` until it stops throwing, every 250 ms for at most 30 seconds by default. It takes every p-retry option. It is for readiness where no test context exists, such as the wait strategy of a server that writes no ready line. A test that polls an assertion uses `waitFor(check, { signal: t.signal })`, and `zukhruf/no-assert-in-retry-until-ready` of `@zukhruf/eslint` reports a `retryUntilReady` call that polls one.
 
-## Move a test's clock only while the test is idle
+## Step a test's clock
 
-`new IdleClock(t, now)` gives a test a fake clock that moves on its own. It moves only while the test is idle, and only to its earliest armed timer. Give it to the code under test through that code's clock port, as root [ADR 0004](../../docs/adr/0004-a-library-that-waits-takes-the-clock-as-an-input.md) says. A watch that checks each second then runs as fast as its work allows, and work in flight holds the clock, so fake time never runs ahead of the work ([ADR 0055](./docs/adr/0055-a-test-clock-moves-on-its-own-only-while-its-test-is-idle-and-only-to-its-next-timer.md)).
+`new TestClock(t, now)` gives a test a fake clock that moves only when the test steps it. Before each move, and after each timer that a move fires, the clock settles: it waits until each attached target is idle. Give the clock to the code under test through that code's clock port, as root [ADR 0004](../../docs/adr/0004-a-library-that-waits-takes-the-clock-as-an-input.md) says. The model is pg-boss's `TestClock` ([ADR 0056](./docs/adr/0056-a-test-clock-moves-only-when-its-test-steps-it-and-settles-its-attached-targets-before-each-move.md), [the API on paper](./docs/design/test-clock.md)).
 
 ```ts
-import { readdir } from 'node:fs/promises';
+import { TestClock } from '@zukhruf/testing/clock';
 
-import { delay } from '@zukhruf/async';
-import { TemporaryFiles } from '@zukhruf/fs';
-import { IdleClock } from '@zukhruf/testing/clock';
+test('a watch reads the feed again once its failed read is due', async (t) => {
+  await using clock = new TestClock(t, Date.now());
+  const feedAsked: number[] = [];
+  // … the feed's handler records feedAsked.push(clock.Date.now()) …
+  // The crawler attaches its visits in flight: each step waits for them.
+  const watch = ingestion.watch({ clock, signal: t.signal });
 
-test('a watch writes a snapshot each second', async (t) => {
-  await using clock = new IdleClock(t, Date.now());
-  await using folder = await new TemporaryFiles().directory('watch-');
-  // The watch writes a snapshot file each second on the clock.
-  await using _watch = watchToFolder(folder.path, { clock, signal: t.signal });
-
-  await delay(10_000, { clock, signal: t.signal });
-  assert.equal((await readdir(folder.path)).length, 10);
+  await clock.until(watch.next());
+  const failedAt = clock.Date.now();
+  const next = watch.next();
+  await clock.tick(1_999);
+  assert.deepEqual(
+    feedAsked.filter((at) => at > failedAt),
+    [],
+  );
+  await clock.until(next);
 });
 ```
 
-Create the clock first in the test, so it is disposed last. The clock tracks the work that the test's async context starts after the constructor: a server, pool or client made before it, or at module level, is outside its scope. A second `IdleClock` in a scope that has an open one throws, and subtests inside a clock test are not supported, as in Go.
+| Step               | Settles first | Moves                                                   | Fires                                      |
+| ------------------ | ------------- | ------------------------------------------------------- | ------------------------------------------ |
+| `tick(ms)`         | yes           | the wall time and the monotonic time by `ms`            | each timer due on the way, at its own time |
+| `next()`           | yes           | to the earliest armed timer; resolves `false` with none | that one timer                             |
+| `until(promise)`   | yes           | from timer to timer until the promise settles           | one timer at a time                        |
+| `setSystemTime(t)` | yes           | the wall time only                                      | nothing                                    |
 
-| The test is…                                                                                                | The clock                                                                                   |
-| ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| waiting on an HTTP request, a `fetch` or an HTTP/2 stream, until its client closed it                       | does not move                                                                               |
-| waiting on an async operation that is not a known wait, such as a file write or a DNS lookup                | does not move                                                                               |
-| waiting on a timer of the clock, an awaited promise, an open socket with nothing in flight, or a real timer | fires its earliest timer after one real event-loop turn with no change, then waits for idle |
-| idle, with no timer armed                                                                                   | waits for the next change                                                                   |
-
-- **Time moves to one timer at a time.** `performance.now()` and `Date.now()` move to that timer's time. Two timers due at the same instant fire in the order they were armed, with an idle check between them.
+- **Settle** is one real `setImmediate`, then `idle()` of each attached target, again and again until no target had to wait in one pass. A step settles again after each timer it fires, so a timer that a callback arms before the end of a `tick` fires in the same step.
+- **`attach({ idle })`** adds a target: the code that does the work counts its own work and gives the clock its `idle()`, which resolves `true` when it had to wait and `false` when it was quiet. The returned handle removes it. `TestClock` is an `AttachableClock` of `@zukhruf/async`, so a library checks `isAttachable(clock)` and attaches. A test attaches a target for the work of its own fakes, such as a child process it started.
+- **Work that no target counts is not waited for.** A step can fire the next timer while such work is in flight. Attach it, or await it before the step.
+- **`until(promise)` rejects with `DeadlockError`** when the promise is still pending after a settle and no timer is armed: no step can settle it.
+- **Two timers due at the same instant** fire in the order they were armed, with a settle between them. A wait shorter than 1 ms lasts 1 ms, and a fraction rounds up.
 - **A timer's callback runs in the async context that armed it.** Thus `Msw` answers its requests with the interceptions of the same test.
-- **`setSystemTime(now)` jumps the wall time and fires nothing.** The monotonic time and the armed timers stay.
-- **A wait for time in a clock test is a wait on the clock**: `delay(ms, { clock, signal: t.signal })`. A real timer is a wait, not work: while a real wait such as `waitFor` lasts, the clock races through its timers.
-- **The disposal drops the armed timers** and rejects with `PendingWorkError` when work of the test is still in flight. When the test's signal aborts, as at a timeout, the clock stops and writes a diagnostic that names what held it, because a timed-out test never runs its disposers.
+- **A callback that throws rejects the step.** The clock stays at that timer's time, and the other timers stay armed.
+- **One step at a time.** A step that starts while another one runs rejects.
+- **Create the clock first in the test**, so `await using` disposes it last, after each host that attached a target. The disposal drops the armed timers and settles once more, for at most 100 ms of real time. It rejects with `PendingWorkError` when a target did not become idle, or when a step was still in progress.
+- **When the test's signal aborts**, as at a timeout, the clock stops, a step in progress rejects with the signal's reason, and the clock writes a diagnostic, because a timed-out test never runs its disposers:
 
 ```
-PendingWorkError: The test ended with 2 pieces of work in flight, so its IdleClock could not move:
-  GET http://127.0.0.1:52011/b/feed.xml, pending 9870 ms
-  an operation of type FSREQCALLBACK, pending 9700 ms
+TestClock stopped at 61000 ms during tick(60000): attached target 1 had not settled for 4812 ms; 3 timers armed, the next at 62000 ms
 ```
 
-What the clock does not do:
+```
+PendingWorkError: The test ended with 1 piece of work that held its TestClock:
+  attached target 1, pending 100 ms
+```
 
-- **It replaces no global.** Code that reads `Date.now()` or `setTimeout` from `globalThis` stays on real time.
-- **It has no stepping API** (`tick`, `next`, `runAll`). A test that moves time by hand gives `createClock()` of `@sinonjs/fake-timers` (root ADR 0004).
-- **It does not hold for a database reply yet.** A socket waits, so once a query is written, the clock can move before its answer comes. Client sockets that wait for a reply come in the next releases (#7148), and so does `attach({ idle })` for a worker thread.
-- **It does not let an Msw handler wait on the clock.** This handoff comes later: it waits for `@mswjs/interceptors` to scope its patched `connect` to an async context ([mswjs/interceptors#853](https://github.com/mswjs/interceptors/issues/853), #7148).
-- **It does not see worker threads, child processes or `MessagePort` messages.** Go's `testing/synctest` also excludes other processes.
-- **It does not detect a deadlock.** An event outside the scope can still end a wait in Node.js. The test's signal and the diagnostic cover a hang.
+The clock replaces no global: code that reads `Date.now()` or `setTimeout` from `globalThis` stays on real time.
 
-| Concept                       | Other systems                                                                                                                                                              |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Time moves only when idle     | Go [`testing/synctest`](https://pkg.go.dev/testing/synctest) ("durably blocked"), Tokio paused time (auto-advance)                                                         |
-| Pending work per scope        | Angular `PendingTasks` and `whenStable()`                                                                                                                                  |
-| One quiet turn counts as idle | sinon `setTickMode({ mode: 'nextAsync' })`, Jest `setTimerTickMode`, Vitest `'nextTimerAsync'`: time moves during I/O, so none fits (989.7 s per 300 ms `fetch`, ADR 0055) |
+| Concept                               | Other systems                                                                             |
+| ------------------------------------- | ----------------------------------------------------------------------------------------- |
+| The test steps time; targets settle   | pg-boss `TestClock` (`tick`, `attach({ idle })`)                                          |
+| Move to the next timer                | sinon `nextAsync`, `runAllAsync`                                                          |
+| A pending promise with no timer armed | Go [`testing/synctest`](https://pkg.go.dev/testing/synctest) fails the test as a deadlock |
 
 ## Temporary directories
 
@@ -739,31 +742,39 @@ function retryUntilReady<T>(
 ): Promise<T>;
 
 // @zukhruf/testing/clock
-// WallClock is of @zukhruf/async; TestContext of node:test, as a type only.
-class IdleClock implements WallClock, AsyncDisposable {
+// WallClock and AttachableClock are of @zukhruf/async; TestContext of node:test, as a type only.
+class TestClock implements WallClock, AttachableClock, AsyncDisposable {
   constructor(test: Pick<TestContext, 'signal' | 'diagnostic'>, now: number);
   readonly Date: { now(): number };
   readonly performance: { now(): number };
   setTimeout(callback: () => void, ms: number): object; // under 1 ms lasts 1 ms; a fraction rounds up
   clearTimeout(timer: unknown): void;
-  setSystemTime(now: number): void;
+  countTimers(): number;
+  attach(target: { idle?: () => Promise<boolean> }): Promise<AsyncDisposable>;
+  tick(ms: number): Promise<void>;
+  next(): Promise<boolean>;
+  setSystemTime(now: number): Promise<void>;
+  until<T>(promise: Promise<T>): Promise<T>;
   [Symbol.asyncDispose](): Promise<void>;
 }
 type PendingWork =
   | {
-      readonly kind: 'request';
-      readonly method: string;
-      readonly url: string;
+      readonly kind: 'target';
+      readonly index: number;
       readonly pendingMs: number;
     }
   | {
-      readonly kind: 'operation';
-      readonly type: string;
+      readonly kind: 'step';
+      readonly step: 'tick' | 'next' | 'until' | 'setSystemTime';
       readonly pendingMs: number;
     };
 class PendingWorkError extends Error {
   override readonly name = 'PendingWorkError';
   readonly pending: readonly PendingWork[];
+}
+class DeadlockError extends Error {
+  override readonly name = 'DeadlockError';
+  readonly fired: number;
 }
 
 // @zukhruf/testing/docker
@@ -1117,7 +1128,8 @@ function notInstalled(...packages: [string, ...string[]]): string;
 - [ADR 0052](./docs/adr/0052-a-sql-server-keeps-a-stock-of-databases-made-ahead-and-database-takes-one-by-a-rename.md): a SQL Server keeps a stock of databases made ahead, and `database()` takes one by a rename.
 - [ADR 0053](./docs/adr/0053-a-shared-server-can-take-more-than-one-start-attempt.md): a shared server can take more than one start attempt.
 - [ADR 0054](./docs/adr/0054-a-sql-server-database-creates-a-login-with-no-permission-and-the-logins-disposal-ends-its-sessions-before-it-drops-it.md): a SQL Server database creates a login with no permission, and the login's disposal ends its sessions before it drops it.
-- [ADR 0055](./docs/adr/0055-a-test-clock-moves-on-its-own-only-while-its-test-is-idle-and-only-to-its-next-timer.md): a test clock moves on its own only while its test is idle, and only to its next timer.
+- [ADR 0055](./docs/adr/0055-a-test-clock-moves-on-its-own-only-while-its-test-is-idle-and-only-to-its-next-timer.md): a test clock moves on its own only while its test is idle, and only to its next timer (superseded by ADR 0056).
+- [ADR 0056](./docs/adr/0056-a-test-clock-moves-only-when-its-test-steps-it-and-settles-its-attached-targets-before-each-move.md): a test clock moves only when its test steps it, and settles its attached targets before each move.
 
 **Copied code**: [Code copied into this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 
