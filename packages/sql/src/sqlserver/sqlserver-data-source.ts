@@ -4,6 +4,7 @@ import { untilAborted } from '@zukhruf/async';
 
 import { connectFailure, keepLoginRefusal } from './sqlserver-error.ts';
 import type {
+  SqlServerConnectionStringOptions,
   SqlServerDataSourceOptions,
   SqlServerIsolationLevel,
   SqlServerParameters,
@@ -16,6 +17,15 @@ import {
   SqlServerTransaction,
 } from './sqlserver-transaction.ts';
 
+/** mssql's config of a connection string, with the pool settings over those of the string. */
+function fromConnectionString({
+  connectionString,
+  pool,
+}: SqlServerConnectionStringOptions): mssql.config {
+  const config = mssql.ConnectionPool.parseConnectionString(connectionString);
+  return { ...config, pool: { ...config.pool, ...pool } };
+}
+
 /** One mssql ConnectionPool with the settings that the stores need (ADR 0013). */
 export class SqlServerDataSource
   implements SqlServerQueryable, AsyncDisposable
@@ -23,16 +33,19 @@ export class SqlServerDataSource
   readonly #pool: mssql.ConnectionPool;
 
   /**
-   * Takes mssql's config, or an ADO.NET connection string, which mssql's own
-   * parser reads as its `ConnectionPool` reads one
-   * (mssql/lib/base/connection-pool.js:59-61, :138-402). The settings that the
-   * package forces win over the string (ADR 0015). Does not log in: the first
-   * call connects.
+   * Takes mssql's config, or an ADO.NET connection string with the settings of
+   * the pool. mssql's own parser reads the string as its `ConnectionPool`
+   * reads one (mssql/lib/base/connection-pool.js:59-61, :138-402); the pool
+   * settings win over its `Max Pool Size` and `Min Pool Size`, and the
+   * settings that the package forces win over both (ADR 0015). Does not log
+   * in: the first call connects.
    */
-  constructor(connection: SqlServerDataSourceOptions | string) {
+  constructor(
+    connection: SqlServerDataSourceOptions | SqlServerConnectionStringOptions,
+  ) {
     const config =
-      typeof connection === 'string'
-        ? mssql.ConnectionPool.parseConnectionString(connection)
+      'connectionString' in connection
+        ? fromConnectionString(connection)
         : connection;
     this.#pool = new mssql.ConnectionPool({
       ...config,

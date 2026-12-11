@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { type Socket, createServer } from 'node:net';
-import { setImmediate } from 'node:timers/promises';
+import { setImmediate, setTimeout } from 'node:timers/promises';
 
 import mssql from 'mssql';
 import { Connection, Request, RequestError } from 'tedious';
@@ -32,6 +32,7 @@ import {
   SqlServerUniqueConstraintViolationError,
   SqlServerValueOutOfRangeError,
   mapDriverError,
+  quoteIdentifier,
 } from './index.ts';
 
 // SQL Server 2025 crashes at start about once in 41 starts when an arm64
@@ -411,6 +412,19 @@ void test.each<{
       number: 18456,
       act: statement("RAISERROR(18456, 14, 1, 6, N'nobody', 0, N'', 0, N'')"),
     },
+    // A test cannot lock a login out or let its password expire: both follow
+    // the password policy of the host (a count of failed logins, a maximum
+    // age), which a test does not set. The server raises their messages.
+    {
+      Kind: SqlServerAuthenticationFailedError,
+      number: 18486,
+      act: statement("RAISERROR(18486, 14, 1, 6, N'nobody', 0, N'')"),
+    },
+    {
+      Kind: SqlServerAuthenticationFailedError,
+      number: 18487,
+      act: statement("RAISERROR(18487, 14, 1, 6, N'nobody', 0, N'')"),
+    },
     {
       Kind: SqlServerDatabaseAlreadyExistsError,
       number: 1801,
@@ -473,6 +487,16 @@ void test.each<{
       act: statement(
         "CREATE USER reader WITHOUT LOGIN; EXECUTE AS USER = 'reader'; CREATE TABLE dbo.refused (id int)",
       ),
+    },
+    {
+      // SQL Server 2022 and later send 300 and then 297.
+      Kind: SqlServerPermissionDeniedError,
+      number: 300,
+      act: async (_source, database) => {
+        await using login = await database.login();
+        await using reader = new SqlServerDataSource(login.config);
+        await reader.query('SELECT cpu_count FROM sys.dm_os_sys_info', {});
+      },
     },
     {
       Kind: SqlServerError,
@@ -782,6 +806,51 @@ void test.each(
     ),
 );
 
+void test.each(
+  [
+    {
+      refusal: 'is disabled',
+      change: () => 'DISABLE',
+      number: 18470,
+    },
+    {
+      refusal: 'must change its password',
+      change: (password: string) =>
+        `WITH PASSWORD = N'${password}' MUST_CHANGE, CHECK_POLICY = ON, CHECK_EXPIRATION = ON`,
+      number: 18488,
+    },
+  ],
+  ({ refusal, change, number }) =>
+    test(
+      `a login that the server refuses because it ${refusal} rejects with SqlServerAuthenticationFailedError ${number}`,
+      { skip: emulation },
+      async () => {
+        // Arrange
+        await using database = await new SqlServer({
+          environment: process.env,
+        }).database();
+        await using login = await database.login();
+        await using admin = new SqlServerDataSource(database.config);
+        await admin.query(
+          `ALTER LOGIN ${quoteIdentifier(login.user)} ${change(login.password)}`,
+          {},
+        );
+        await using source = new SqlServerDataSource(login.config);
+
+        // Act
+        const outcome = source.query('SELECT 1 AS one', {});
+
+        // Assert
+        await assert.rejects(
+          outcome,
+          (error) =>
+            error instanceof SqlServerAuthenticationFailedError &&
+            error.number === number,
+        );
+      },
+    ),
+);
+
 test(
   'a connect that reaches no server rejects with SqlServerDatabaseNotReachableError',
   { skip: emulation },
@@ -812,9 +881,9 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource(
-      `Server=${database.host},${database.port};Database=${database.database};User Id=${database.user};Password=${database.password};Encrypt=false;TrustServerCertificate=true;Request Timeout=1000`,
-    );
+    await using source = new SqlServerDataSource({
+      connectionString: `Server=${database.host},${database.port};Database=${database.database};User Id=${database.user};Password=${database.password};Encrypt=false;TrustServerCertificate=true;Request Timeout=1000`,
+    });
 
     // Act
     const rows = await source.query(
@@ -824,6 +893,34 @@ test(
 
     // Assert
     assert.deepEqual(rows, [{ name: database.database, xactAbort: 16384 }]);
+  },
+);
+
+test(
+  'a data source of a connection string keeps an idle connection for the idleTimeoutMillis of its pool',
+  { skip: emulation },
+  async (t) => {
+    // Arrange: mssql's pool closes a connection that waited 30 s, and its
+    // parser reads no idle time from a string.
+    await using database = await new SqlServer({
+      environment: process.env,
+    }).database();
+    await using source = new SqlServerDataSource({
+      connectionString: database.connectionString,
+      pool: { idleTimeoutMillis: 40_000 },
+    });
+    // A new session can take the session_id of one that ended; the
+    // connection_id of a connection is its own.
+    const session =
+      'SELECT session_id AS spid, connection_id AS connection FROM sys.dm_exec_connections WHERE session_id = @@SPID';
+    const [first] = await source.query(session, {});
+
+    // Act
+    await setTimeout(35_000, undefined, { signal: t.signal });
+    const [next] = await source.query(session, {});
+
+    // Assert
+    assert.deepEqual(next, first);
   },
 );
 
@@ -855,6 +952,11 @@ test('the options take none of the settings that the data source forces', async 
     }),
     new SqlServerDataSource({
       ...base,
+      // @ts-expect-error the caller's signal ends a wait for a connection
+      pool: { acquireTimeoutMillis: 30_000 },
+    }),
+    new SqlServerDataSource({
+      connectionString: 'Server=localhost',
       // @ts-expect-error the caller's signal ends a wait for a connection
       pool: { acquireTimeoutMillis: 30_000 },
     }),

@@ -30,12 +30,13 @@ const store = await SqlServerCheckpointStore.open({ queryable: dataSource });
 
 The constructor does not log in. The first call connects. A store takes the port as its `queryable` option.
 
-The constructor also takes an ADO.NET connection string. mssql's own parser reads it, and the settings that the package forces win over it ([ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md)):
+The constructor also takes an ADO.NET connection string, as `connectionString`, with the settings of the pool beside it: mssql's parser reads `Max Pool Size` and `Min Pool Size` from a string, but no idle time. mssql's own parser reads the string. The `pool` settings win over those of the string, and the settings that the package forces win over both ([ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md)):
 
 ```ts
-await using dataSource = new SqlServerDataSource(
-  `Server=localhost,1433;Database=app;User Id=app;Password=${password}`,
-);
+await using dataSource = new SqlServerDataSource({
+  connectionString: `Server=localhost,1433;Database=app;User Id=app;Password=${password}`,
+  pool: { max: 4, idleTimeoutMillis: 300_000 },
+});
 ```
 
 ## Run a query
@@ -131,6 +132,7 @@ for await (const row of dataSource.stream(
 - A loop that ends early (`break`, `return`, a throw) cancels the statement, and the server stops it. An abort does the same, and the loop throws `signal.reason`.
 - In a transaction, `transaction.stream` runs on the session of the transaction, and sees its rows that are not committed yet. Until the loop ends, another call of the same transaction is a TypeError: the session runs one statement at a time.
 - A loop in a transaction that ends early ends the transaction: under `XACT_ABORT ON` the cancel rolls it back, so the next call of the transaction and `transaction()` reject.
+- When the server or the network ends the session while the loop reads, the loop throws `SqlServerConnectionClosedError`, also when the server had already sent every row.
 - `stream` is not on the port `SqlServerQueryable`. Code that streams takes `Pick<SqlServerDataSource, 'stream'>`, which a data source and a transaction both meet.
 
 ## Cancel with a signal
@@ -266,7 +268,7 @@ An error that Postgres sent is a `PostgresError`, or one of its kinds, with `sql
 | `SqlServerColumnNotFoundError`                                              | The column is not there: 207.                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `SqlServerTransactionWriteConflictError`                                    | The server chose this transaction as the deadlock victim: 1205.                                                                                                                                                                                                                                                                                                                                                                                      |
 | `SqlServerTransactionAlreadyClosedError`                                    | A commit or a rollback with no open transaction: 3902, 3903, 3971.                                                                                                                                                                                                                                                                                                                                                                                   |
-| `SqlServerAuthenticationFailedError`                                        | The login failed: 18456.                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `SqlServerAuthenticationFailedError`                                        | The server refused the login: 18456, or the reason of 18470 (the login is disabled), 18486 (locked out), 18487 (its password expired) or 18488 (its password must change).                                                                                                                                                                                                                                                                           |
 | `SqlServerDatabaseDoesNotExistError`                                        | The database cannot be opened: 4060.                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `SqlServerDatabaseAlreadyExistsError`                                       | `CREATE DATABASE` of a name that exists: 1801.                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `SqlServerTooManyConnectionsError`                                          | The server has no free connection: 5828.                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -274,7 +276,7 @@ An error that Postgres sent is a `PostgresError`, or one of its kinds, with `sql
 | `SqlServerInconsistentColumnDataError`                                      | A value cannot convert to `uniqueidentifier`: 8169.                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `SqlServerValueOutOfRangeError`                                             | A value is out of range for its type, such as an arithmetic overflow: Prisma's 57 numbers, from 108 to 9839 ([ADR 0010](./docs/adr/0010-a-sql-server-error-is-a-class-per-kind-under-one-base-class-that-carries-the-server-number.md)).                                                                                                                                                                                                             |
 | `SqlServerLockTimeoutError`                                                 | The lock timeout of the session passed: 1222.                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `SqlServerPermissionDeniedError`                                            | The login has no permission: 229, 230, 262.                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `SqlServerPermissionDeniedError`                                            | The login has no permission: 229, 230, 262, or 300, which SQL Server 2022 and later send before 297 for a server permission such as `VIEW SERVER PERFORMANCE STATE`.                                                                                                                                                                                                                                                                                 |
 | `SqlServerError`                                                            | Any other number that SQL Server sent. The base class of the kinds above. When the server sends several errors for one statement, the first gives the class and the number, as SqlClient's `SqlException.Number` does; `cause` is mssql's error of the last one, and its `precedingErrors` holds the earlier ones. A host's own adapter over tedious or mssql gets the same classes from `mapDriverError(error)`.                                    |
 | `SqlServerConnectionClosedError`                                            | The server or the network ended the session: mssql's or tedious's `ESOCKET`, `ECONNCLOSED`, `ECONNRESET` or `EINVALIDSTATE`, or the server's 596, "the session is in the kill state". Which one comes depends on when a KILL lands. The package does not borrow again.                                                                                                                                                                               |
 | `SqlServerDatabaseNotReachableError`                                        | A connect reached no server: mssql's `ETIMEOUT`, `EINSTLOOKUP`, `ESOCKET` before the login, or `ELOGIN` with no server number (Prisma kind `DatabaseNotReachable`).                                                                                                                                                                                                                                                                                  |
@@ -283,7 +285,7 @@ An error that Postgres sent is a `PostgresError`, or one of its kinds, with `sql
 | `PostgresError` and its kinds (`PostgresUniqueConstraintViolationError`, …) | An error that Postgres sent, by SQLSTATE ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)). A SQLSTATE with no kind gives `PostgresError`. A COMMIT that Postgres answers with ROLLBACK, in a transaction over a reserved connection, gives `PostgresError` 25P02. A host's own adapter over pg or postgres.js gets the same classes from `mapDriverError(error)`. |
 | `PostgresConnectionClosedError`                                             | The network ended the connection under a call: pg's `ECONNRESET` (Prisma kind `ConnectionClosed`), or postgres.js's `CONNECTION_CLOSED`. Or the host ended postgres.js: `CONNECTION_ENDED`, or `CONNECTION_DESTROYED` when the timeout of `sql.end` ran out. Or the host ended pg's pool: pg-pool's "Cannot use a pool after calling end on the pool", which carries no code, so `NodePostgresQueryable` maps it by its pool's state.                |
 
-A login that the server refuses carries its number, 18456, and gives `SqlServerAuthenticationFailedError`. A connect that reaches no server (`ETIMEOUT`, `EINSTLOOKUP`, `ESOCKET` before the login, `ELOGIN` with no server number) gives `SqlServerDatabaseNotReachableError` (Prisma kind `DatabaseNotReachable`), a class of its own that extends `Error`, as `SqlServerConnectionClosedError` does: the server sent no number.
+A login that the server refuses carries its number, 18456, or 18470, 18486, 18487 or 18488 when the server names the reason, and gives `SqlServerAuthenticationFailedError`. A connect that reaches no server (`ETIMEOUT`, `EINSTLOOKUP`, `ESOCKET` before the login, `ELOGIN` with no server number) gives `SqlServerDatabaseNotReachableError` (Prisma kind `DatabaseNotReachable`), a class of its own that extends `Error`, as `SqlServerConnectionClosedError` does: the server sent no number.
 
 ## What the package does not do
 
@@ -379,11 +381,18 @@ export type SqlServerDataSourceOptions = Omit<
     mssql.IOptions,
     'requestTimeout' | 'abortTransactionOnError'
   >;
-  readonly pool?: Omit<
-    mssql.PoolOpts<mssql.Connection>,
-    'acquireTimeoutMillis'
-  >;
+  readonly pool?: SqlServerPoolOptions;
 }; // mssql's config without the keys that the package forces, and beforeConnect, which reads a refused login's number
+
+export interface SqlServerConnectionStringOptions {
+  readonly connectionString: string; // ADO.NET, read by mssql's parser
+  readonly pool?: SqlServerPoolOptions; // wins over Max Pool Size and Min Pool Size of the string
+}
+
+type SqlServerPoolOptions = Omit<
+  mssql.PoolOpts<mssql.Connection>,
+  'acquireTimeoutMillis'
+>; // the caller's signal ends a wait for a connection
 
 export type SqlServerParameter =
   string | number | bigint | boolean | Date | Buffer | null; // a bigint outside the int range binds as BIGINT
@@ -415,7 +424,9 @@ export interface SqlServerQueryable {
 export class SqlServerDataSource
   implements SqlServerQueryable, AsyncDisposable
 {
-  constructor(connection: SqlServerDataSourceOptions | string); // a string is an ADO.NET connection string; does not log in
+  constructor(
+    connection: SqlServerDataSourceOptions | SqlServerConnectionStringOptions,
+  ); // does not log in
   query: SqlServerQueryable['query'];
   transaction: SqlServerQueryable['transaction'];
   stream(
@@ -448,7 +459,7 @@ export class SqlServerTableDoesNotExistError extends SqlServerError {} // 208
 export class SqlServerColumnNotFoundError extends SqlServerError {} // 207
 export class SqlServerTransactionWriteConflictError extends SqlServerError {} // 1205
 export class SqlServerTransactionAlreadyClosedError extends SqlServerError {} // 3902, 3903, 3971
-export class SqlServerAuthenticationFailedError extends SqlServerError {} // 18456
+export class SqlServerAuthenticationFailedError extends SqlServerError {} // 18456, 18470, 18486, 18487, 18488
 export class SqlServerDatabaseDoesNotExistError extends SqlServerError {} // 4060
 export class SqlServerDatabaseAlreadyExistsError extends SqlServerError {} // 1801
 export class SqlServerTooManyConnectionsError extends SqlServerError {} // 5828
@@ -456,7 +467,7 @@ export class SqlServerLengthMismatchError extends SqlServerError {} // 2628
 export class SqlServerInconsistentColumnDataError extends SqlServerError {} // 8169
 export class SqlServerValueOutOfRangeError extends SqlServerError {} // Prisma's 57 numbers, 108 to 9839
 export class SqlServerLockTimeoutError extends SqlServerError {} // 1222
-export class SqlServerPermissionDeniedError extends SqlServerError {} // 229, 230, 262
+export class SqlServerPermissionDeniedError extends SqlServerError {} // 229, 230, 262, 300
 
 export class SqlServerConnectionClosedError extends Error {
   readonly cause: unknown; // mssql's or tedious's ESOCKET, ECONNCLOSED, ECONNRESET or EINVALIDSTATE, or the server's 596
