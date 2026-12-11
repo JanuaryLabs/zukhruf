@@ -509,6 +509,7 @@ Create the clock first in the test, so it is disposed last. The clock tracks the
 
 | The test is…                                                                                                | The clock                                                                                   |
 | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| waiting on an HTTP request, a `fetch` or an HTTP/2 stream, until its client closed it                       | does not move                                                                               |
 | waiting on an async operation that is not a known wait, such as a file write or a DNS lookup                | does not move                                                                               |
 | waiting on a timer of the clock, an awaited promise, an open socket with nothing in flight, or a real timer | fires its earliest timer after one real event-loop turn with no change, then waits for idle |
 | idle, with no timer armed                                                                                   | waits for the next change                                                                   |
@@ -521,15 +522,15 @@ Create the clock first in the test, so it is disposed last. The clock tracks the
 
 ```
 PendingWorkError: The test ended with 2 pieces of work in flight, so its IdleClock could not move:
-  an operation of type FSREQCALLBACK, pending 9870 ms
-  an operation of type GETADDRINFOREQWRAP, pending 9700 ms
+  GET http://127.0.0.1:52011/b/feed.xml, pending 9870 ms
+  an operation of type FSREQCALLBACK, pending 9700 ms
 ```
 
 What the clock does not do:
 
 - **It replaces no global.** Code that reads `Date.now()` or `setTimeout` from `globalThis` stays on real time.
 - **It has no stepping API** (`tick`, `next`, `runAll`). A test that moves time by hand gives `createClock()` of `@sinonjs/fake-timers` (root ADR 0004).
-- **It does not hold for a request or a database reply yet.** A socket waits, so once a request or a query is written, the clock can move before its answer comes. HTTP requests, `fetch`, HTTP/2 streams and client sockets that wait for a reply come in the next releases (#7148), and so does `attach({ idle })` for a worker thread.
+- **It does not hold for a database reply yet.** A socket waits, so once a query is written, the clock can move before its answer comes. Client sockets that wait for a reply come in the next releases (#7148), and so does `attach({ idle })` for a worker thread.
 - **It does not let an Msw handler wait on the clock.** This handoff comes later: it waits for `@mswjs/interceptors` to scope its patched `connect` to an async context ([mswjs/interceptors#853](https://github.com/mswjs/interceptors/issues/853), #7148).
 - **It does not see worker threads, child processes or `MessagePort` messages.** Go's `testing/synctest` also excludes other processes.
 - **It does not detect a deadlock.** An event outside the scope can still end a wait in Node.js. The test's signal and the diagnostic cover a hang.
@@ -748,11 +749,18 @@ class IdleClock implements WallClock, AsyncDisposable {
   setSystemTime(now: number): void;
   [Symbol.asyncDispose](): Promise<void>;
 }
-type PendingWork = {
-  readonly kind: 'operation';
-  readonly type: string;
-  readonly pendingMs: number;
-};
+type PendingWork =
+  | {
+      readonly kind: 'request';
+      readonly method: string;
+      readonly url: string;
+      readonly pendingMs: number;
+    }
+  | {
+      readonly kind: 'operation';
+      readonly type: string;
+      readonly pendingMs: number;
+    };
 class PendingWorkError extends Error {
   override readonly name = 'PendingWorkError';
   readonly pending: readonly PendingWork[];

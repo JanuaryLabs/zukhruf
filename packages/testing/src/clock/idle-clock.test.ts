@@ -2,12 +2,19 @@ import assert from 'node:assert/strict';
 import { AsyncResource } from 'node:async_hooks';
 import { closeSync, constants, open as openFile, openSync } from 'node:fs';
 import { open, writeFile } from 'node:fs/promises';
+import { get } from 'node:http';
+import { type ServerHttp2Stream, connect, createServer } from 'node:http2';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { text } from 'node:stream/consumers';
 import { setImmediate } from 'node:timers/promises';
+
+import { request } from 'undici';
 
 import { delay } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
+import { TcpEndpoint } from '@zukhruf/net';
+import { HttpServer } from '@zukhruf/net/http';
+import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
 import { waitFor } from '../async/index.ts';
@@ -295,7 +302,7 @@ test('a disposal with work in flight rejects with PendingWorkError, which lists 
     await assert.rejects(disposed, (error: unknown) => {
       assert.ok(error instanceof PendingWorkError);
       assert.deepEqual(
-        error.pending.map(({ kind, type }) => ({ kind, type })),
+        error.pending.map(({ pendingMs: _, ...work }) => work),
         [
           { kind: 'operation', type: 'Upload' },
           { kind: 'operation', type: 'Download' },
@@ -310,6 +317,193 @@ test('a disposal with work in flight rejects with PendingWorkError, which lists 
   } finally {
     upload.emitDestroy();
     download.emitDestroy();
+  }
+});
+
+void test.each(
+  [
+    {
+      client: 'a node:http request',
+      send: (url: string) =>
+        new Promise<string>((resolve, reject) => {
+          get(url, (response) => {
+            text(response).then(resolve, reject);
+          }).on('error', reject);
+        }),
+    },
+    {
+      client: 'a fetch',
+      send: async (url: string) => (await fetch(url)).text(),
+    },
+  ],
+  ({ client, send }) =>
+    test(`${client} holds the clock until its client closed it: a 100 ms ticker does not move while the body of a slow response is in flight after its headers`, async (t) => {
+      // Arrange
+      await using server = await new HttpServer((_request, response) => {
+        response.flushHeaders();
+        globalThis.setTimeout(() => {
+          response.end('slow');
+        }, 200);
+      }).serve(new TcpEndpoint());
+      await using clock = new IdleClock(t, 0);
+      const stop = new AbortController();
+      ticker(clock, 100, stop.signal);
+
+      // Act
+      const before = clock.performance.now();
+      const body = await send(`${server.origin}/feed.xml`);
+      const moved = clock.performance.now() - before;
+      // The ticker moves the clock again once the request has ended.
+      await delay(1_000, { clock, signal: t.signal });
+      stop.abort();
+
+      // Assert
+      assert.deepEqual({ body, moved }, { body: 'slow', moved: 0 });
+    }),
+);
+
+test("a request of undici's own API holds the clock until its body ends, and then lets it move: its handler, an async resource that lives until garbage collection, is a wait", async (t) => {
+  // Arrange
+  await using server = await new HttpServer((_request, response) => {
+    response.flushHeaders();
+    globalThis.setTimeout(() => {
+      response.end('slow');
+    }, 200);
+  }).serve(new TcpEndpoint());
+  await using clock = new IdleClock(t, 0);
+  const stop = new AbortController();
+  ticker(clock, 100, stop.signal);
+
+  // Act
+  const before = clock.performance.now();
+  const response = await request(`${server.origin}/feed.xml`);
+  const body = await response.body.text();
+  const moved = clock.performance.now() - before;
+  await delay(1_000, { clock, signal: t.signal });
+  stop.abort();
+
+  // Assert
+  assert.deepEqual({ body, moved }, { body: 'slow', moved: 0 });
+});
+
+test('an HTTP/2 stream holds the clock until it closes: a 100 ms ticker does not move while a slow h2c response is in flight', async (t) => {
+  // Arrange
+  const server = createServer().on('stream', (stream: ServerHttp2Stream) => {
+    stream.respond({ ':status': 200 });
+    globalThis.setTimeout(() => {
+      stream.end('slow');
+    }, 200);
+  });
+  await using listener = await new TcpEndpoint().listen((socket) => {
+    server.emit('connection', socket);
+  });
+  await using clock = new IdleClock(t, 0);
+  const session = connect(`http://127.0.0.1:${listener.address.port}`);
+  const stop = new AbortController();
+  ticker(clock, 100, stop.signal);
+  try {
+    // Act
+    const before = clock.performance.now();
+    const body = await text(session.request({ ':path': '/feed.xml' }));
+    const moved = clock.performance.now() - before;
+    // The ticker moves the clock again once the stream has closed.
+    await delay(1_000, { clock, signal: t.signal });
+    stop.abort();
+
+    // Assert
+    assert.deepEqual({ body, moved }, { body: 'slow', moved: 0 });
+  } finally {
+    session.close();
+  }
+});
+
+test(
+  'a request holds only the clock of the test that sent it: over one pooled socket of fetch, a slow request of one test does not hold the clock of a concurrent test that opened the socket',
+  { concurrency: true },
+  async (t) => {
+    // Arrange
+    const answer = Promise.withResolvers<void>();
+    const ports: number[] = [];
+    await using server = await new HttpServer((request, response) => {
+      ports.push(request.socket.remotePort ?? 0);
+      if (request.url === '/fast') response.end('fast');
+      else void answer.promise.then(() => response.end('slow'));
+    }).serve(new TcpEndpoint());
+    const opened = Promise.withResolvers<void>();
+    try {
+      // Act and Assert
+      await Promise.all([
+        t.test(
+          'the test that opened the socket moves its clock while the other request is in flight',
+          async (t) => {
+            await using clock = new IdleClock(t, 0);
+            // The socket connects in this test's context, and stays in fetch's pool.
+            await (await fetch(`${server.origin}/fast`)).text();
+            // The pool frees the socket a turn after the body ended.
+            await setImmediate();
+            opened.resolve();
+            const stop = new AbortController();
+            ticker(clock, 100, stop.signal);
+            await delay(1_000, { clock, signal: t.signal });
+            stop.abort();
+            // The server answers the other test's request only now.
+            answer.resolve();
+            assert.equal(clock.performance.now(), 1_000);
+          },
+        ),
+        t.test(
+          'the test that sent the request does not move its clock until the request ends',
+          async (t) => {
+            await opened.promise;
+            await using clock = new IdleClock(t, 0);
+            const stop = new AbortController();
+            ticker(clock, 100, stop.signal);
+            const body = await (await fetch(`${server.origin}/slow`)).text();
+            const moved = clock.performance.now();
+            stop.abort();
+            // Both requests went over the one socket that the other test opened.
+            assert.deepEqual(
+              { body, moved, sockets: new Set(ports).size },
+              { body: 'slow', moved: 0, sockets: 1 },
+            );
+          },
+        ),
+      ]);
+    } finally {
+      answer.resolve();
+    }
+  },
+);
+
+test('a disposal with a request in flight rejects with PendingWorkError, which names the request', async (t) => {
+  // Arrange
+  const arrived = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<void>();
+  await using server = await new HttpServer((_request, response) => {
+    arrived.resolve();
+    void answer.promise.then(() => response.end('late'));
+  }).serve(new TcpEndpoint());
+  const clock = new IdleClock(t, 0);
+  const response = fetch(`${server.origin}/feed.xml`);
+  await arrived.promise;
+  try {
+    // Act
+    const disposed = clock[Symbol.asyncDispose]();
+
+    // Assert
+    await assert.rejects(disposed, (error: unknown) => {
+      assert.ok(error instanceof PendingWorkError);
+      assert.match(
+        error.message,
+        new RegExp(
+          `^The test ended with 1 piece of work in flight, so its IdleClock could not move:\\n {2}GET ${server.origin}/feed\\.xml, pending \\d+ ms$`,
+        ),
+      );
+      return true;
+    });
+  } finally {
+    answer.resolve();
+    await (await response).text();
   }
 });
 
