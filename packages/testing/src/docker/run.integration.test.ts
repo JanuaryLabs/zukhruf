@@ -481,9 +481,13 @@ async function sweepLeaseOf(fingerprint: string): Promise<EngineLease> {
 
 /**
  * A reaper of a new run whose engine requests go through `proxy`, as
- * moby-ryuk's tests give its reaper a client that fails chosen calls. Its
- * `docker` CLI reads `DOCKER_HOST`, so the test points it at a TCP port of
- * this process that forwards to the proxy. Its expiry pass removes a shared
+ * moby-ryuk's tests give its reaper a client that fails chosen calls. A native
+ * Linux engine runs on this machine, so the reaper mounts the proxy's socket
+ * as its socket: a relay on the gateway of the engine's bridge meets the
+ * firewall of this machine, which may refuse connections from the bridge, as
+ * NixOS's does (#7875). Docker Desktop's engine cannot mount a socket of this
+ * machine, so its reaper's `docker` CLI reads `DOCKER_HOST`, a TCP port of
+ * this process that forwards to the proxy, at host.docker.internal. Its expiry pass removes a shared
  * server older than 1 ms, or than the `serverTtl` of `settings`, only if it
  * is a server of `fingerprints`: the proxy refuses the sweep lease of each
  * other shared server, so the test keeps the servers of other runs on the
@@ -496,11 +500,6 @@ async function proxiedReaper(
   settings: Partial<ReaperSettings>,
 ): Promise<{ finished: Promise<'removed' | 'kept'> }> {
   proxy.sweepOnly(fingerprints);
-  // Docker Desktop resolves host.docker.internal to this machine for each
-  // container. On a native Linux engine the reaper reaches this machine at
-  // the gateway of the default bridge, through the host-gateway entry: the
-  // relay listens there, never on every address, because an engine proxy
-  // that the LAN reaches is root on the machine.
   await present('alpine:latest');
   const resolves = await docker.containers.run({
     Image: 'alpine:latest',
@@ -508,26 +507,7 @@ async function proxiedReaper(
     HostConfig: { AutoRemove: true },
   });
   const desktop = resolves.exitCode === 0;
-  const bridge = desktop
-    ? undefined
-    : await (await docker.networks.find('bridge'))?.inspect();
-  const gateway = bridge?.IPAM?.Config?.[0]?.Gateway;
-  assert.ok(desktop || gateway !== undefined, 'the bridge has a gateway');
   const socket = proxy.host.slice('unix://'.length);
-  const relay = createServer((client) => {
-    const upstream = connect(socket);
-    client.pipe(upstream).pipe(client);
-    client.on('error', () => upstream.destroy());
-    upstream.on('error', () => client.destroy());
-  });
-  relay.listen(0, gateway ?? '127.0.0.1');
-  await once(relay, 'listening');
-  stack.defer(
-    () => new Promise<void>((resolve) => relay.close(() => resolve())),
-  );
-  const address = relay.address();
-  assert.ok(address !== null && typeof address === 'object');
-  const { port } = address;
   // The test creates the reaper itself, so it pulls its image as a hold does.
   await present(REAPER_IMAGE);
   const run = randomUUID();
@@ -541,27 +521,33 @@ async function proxiedReaper(
       serverTtl: 1,
       ...settings,
     },
-    '/var/run/docker.sock',
+    desktop ? '/var/run/docker.sock' : socket,
     directoryParent(docker.host),
     GONE_CREATOR,
   );
+  if (desktop) {
+    const relay = createServer((client) => {
+      const upstream = connect(socket);
+      client.pipe(upstream).pipe(client);
+      client.on('error', () => upstream.destroy());
+      upstream.on('error', () => client.destroy());
+    });
+    relay.listen(0, '127.0.0.1');
+    await once(relay, 'listening');
+    stack.defer(
+      () => new Promise<void>((resolve) => relay.close(() => resolve())),
+    );
+    const address = relay.address();
+    assert.ok(address !== null && typeof address === 'object');
+    body.Env = [
+      ...(body.Env ?? []),
+      `DOCKER_HOST=tcp://host.docker.internal:${address.port}`,
+    ];
+  }
   const since = Math.floor(Date.now() / 1000) - 1;
-  const reaper = await docker.containers.create(
-    {
-      ...body,
-      Env: [
-        ...(body.Env ?? []),
-        `DOCKER_HOST=tcp://host.docker.internal:${port}`,
-      ],
-      HostConfig: {
-        ...body.HostConfig,
-        ...(desktop
-          ? {}
-          : { ExtraHosts: ['host.docker.internal:host-gateway'] }),
-      },
-    },
-    { name: reaperName(run) },
-  );
+  const reaper = await docker.containers.create(body, {
+    name: reaperName(run),
+  });
   stack.defer(async () => {
     await (await docker.containers.find(reaper.id))?.remove({ force: true });
   });
