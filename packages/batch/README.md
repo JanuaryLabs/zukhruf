@@ -94,7 +94,7 @@ const batch = new LocalBatch({
 
 ### Estimate a send before you pay
 
-`estimate` takes the options of `send` and gives what that send would pay, before anything is paid ([ADR 0010](./docs/adr/0010-a-batch-estimates-a-send-from-the-providers-own-token-count-and-its-price.md)). The count comes only from the provider's own count endpoint, through the token counter that the batch was given. `AnthropicTokenCounter` comes from the subpath `@zukhruf/batch/anthropic`, which needs `@ai-sdk/anthropic`.
+`estimate` takes the options of `send` and gives what that send would pay, before anything is paid ([ADR 0010](./docs/adr/0010-a-batch-estimates-a-send-from-the-providers-own-token-count-and-its-price.md)). The count comes only from the provider's own count endpoint, through the token counter that the batch was given. `AnthropicTokenCounter` comes from the subpath `@zukhruf/batch/anthropic`, which needs `@ai-sdk/anthropic`. Like `createAnthropic`, it reads `ANTHROPIC_API_KEY` when it is given no `apiKey`.
 
 ```ts
 import { anthropic } from '@ai-sdk/anthropic';
@@ -105,7 +105,7 @@ import { AnthropicTokenCounter } from '@zukhruf/batch/anthropic';
 
 const batch = new ProviderBatch({
   provider: anthropic.experimental_batch(),
-  counter: new AnthropicTokenCounter({ apiKey: anthropicApiKey }),
+  counter: new AnthropicTokenCounter(),
   model: 'claude-haiku-5-5',
   reference: 'reviews.batch.json',
   interval: 30_000,
@@ -179,6 +179,7 @@ A `send` with no requests gives no result and ends, from either batch ([ADR 0008
 | The `signal`'s reason                                          | The signal aborted. A provider batch keeps running at the provider, and its file stays, so the next `send` resumes it. A local batch starts no new call, and the calls in flight get the abort. | Nothing, or send again.                                  |
 | Any error that is not an AI SDK error in `LocalBatch`          | A defect, such as a `TypeError`. It stops the batch.                                                                                                                                            | Fix the defect.                                          |
 | `APICallError` from `AnthropicTokenCounter`                    | Anthropic's `count_tokens` refused a count, such as a 429 above the rate limit. The estimate rejects, and nothing is paid.                                                                      | Estimate again later.                                    |
+| `LoadAPIKeyError` from `AnthropicTokenCounter`                 | The counter has no `apiKey` and the environment has no `ANTHROPIC_API_KEY`. The estimate rejects before any call.                                                                               | Pass `apiKey`, or set `ANTHROPIC_API_KEY`.               |
 | Errors of `startBatch`, `getBatchStatus` and `getBatchResults` | The provider cannot start or read the batch.                                                                                                                                                    | As the AI SDK documents them.                            |
 
 ## What the package does not do
@@ -295,9 +296,13 @@ class LocalBatch implements Batch {
   });
 }
 
-// From @zukhruf/batch/anthropic. baseURL is Anthropic's API by default.
+// From @zukhruf/batch/anthropic. With no apiKey, createAnthropic reads
+// ANTHROPIC_API_KEY; baseURL is Anthropic's API by default.
 class AnthropicTokenCounter implements TokenCounter {
-  constructor(options: { readonly apiKey: string; readonly baseURL?: string });
+  constructor(options?: {
+    readonly apiKey?: string;
+    readonly baseURL?: string;
+  });
 }
 
 class BatchMismatchError extends Error {

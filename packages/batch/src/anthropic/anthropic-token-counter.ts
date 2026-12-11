@@ -11,19 +11,20 @@ import type { TokenCount, TokenCounter } from '../batch.ts';
 // for it (ADR 0010). The AI SDK has no count API (vercel/ai#19376), so the
 // counter runs the same startBatch that ProviderBatch runs, through a batch
 // API of its own whose fetch keeps the batch body and stops the call before
-// anything is sent. baseURL is Anthropic's API by default, as in
-// createAnthropic.
+// anything is sent. apiKey and baseURL are createAnthropic's: with no
+// apiKey, the provider reads ANTHROPIC_API_KEY, and baseURL is Anthropic's
+// API by default.
 export class AnthropicTokenCounter implements TokenCounter {
-  readonly #apiKey: string;
+  readonly #apiKey: string | undefined;
   readonly #baseURL: string | undefined;
 
   constructor({
     apiKey,
     baseURL,
   }: {
-    readonly apiKey: string;
+    readonly apiKey?: string;
     readonly baseURL?: string;
-  }) {
+  } = {}) {
     this.#apiKey = apiKey;
     this.#baseURL = baseURL;
   }
@@ -83,8 +84,13 @@ export class AnthropicTokenCounter implements TokenCounter {
     output,
     signal,
   }: Parameters<TokenCounter['count']>[0]): Promise<BatchRequest> {
+    // With no apiKey, @ai-sdk/anthropic 4.0.119's getHeaders
+    // (src/anthropic-provider.ts) calls provider-utils' loadApiKey, which
+    // reads process.env.ANTHROPIC_API_KEY when startBatch builds the batch
+    // request's headers, and throws LoadAPIKeyError when it is missing. The
+    // count calls reuse those headers.
     const provider = createAnthropic({
-      apiKey: this.#apiKey,
+      ...(this.#apiKey === undefined ? {} : { apiKey: this.#apiKey }),
       ...(this.#baseURL === undefined ? {} : { baseURL: this.#baseURL }),
       async fetch(input, init) {
         const request = new Request(input, init);

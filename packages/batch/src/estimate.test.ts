@@ -8,6 +8,7 @@ import {
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { describe, test } from 'node:test';
+import { Worker } from 'node:worker_threads';
 
 import { createAnthropic } from '@ai-sdk/anthropic';
 import type { Experimental_BatchV4 } from '@ai-sdk/provider';
@@ -41,13 +42,23 @@ const countBody = z.object({
 // Anthropic's API on a local port. It answers a count_tokens call with the
 // input tokens that inputTokens gives for the request's one prompt, and
 // every other call with 404. received holds each call that reached it, with
-// its JSON body. A body it cannot read gets 500, so the count fails.
+// its JSON body and its x-api-key. A body it cannot read gets 500, so the
+// count fails.
 async function anthropicApi(inputTokens: (prompt: string) => Promise<number>) {
-  const received: { readonly route: string; readonly body: unknown }[] = [];
+  const received: {
+    readonly route: string;
+    readonly body: unknown;
+    readonly apiKey: string | undefined;
+  }[] = [];
   async function answer(request: IncomingMessage, response: ServerResponse) {
     const route = `${request.method} ${request.url}`;
     const body: unknown = JSON.parse((await text(request)) || 'null');
-    received.push({ route, body });
+    const apiKey = request.headers['x-api-key'];
+    received.push({
+      route,
+      body,
+      apiKey: Array.isArray(apiKey) ? apiKey.join(', ') : apiKey,
+    });
     if (route !== 'POST /v1/messages/count_tokens') {
       response.writeHead(404).end();
       return;
@@ -106,6 +117,37 @@ const requests: readonly BatchRequest[] = [
     maxOutputTokens: 60,
   },
 ];
+
+// Counts the one request of q1 with new AnthropicTokenCounter({ baseURL }) in
+// a worker thread with env, its own copy of process.env, so the counter reads
+// ANTHROPIC_API_KEY from an environment that this thread never writes. The
+// worker posts the counts, or the error's name and whether it is the AI SDK's
+// LoadAPIKeyError.
+async function countInWorker(baseURL: string, env: NodeJS.ProcessEnv) {
+  const source = `(async () => {
+    const { parentPort } = await import('node:worker_threads');
+    const { AnthropicTokenCounter } = await import(${JSON.stringify(import.meta.resolve('./anthropic/index.ts'))});
+    const { Output } = await import(${JSON.stringify(import.meta.resolve('ai'))});
+    const { LoadAPIKeyError } = await import(${JSON.stringify(import.meta.resolve('@ai-sdk/provider'))});
+    try {
+      const counts = await new AnthropicTokenCounter({ baseURL: ${JSON.stringify(baseURL)} }).count({
+        requests: [{ id: 'q1', type: 'text', model: 'claude-haiku-5-5', prompt: 'grade q1', maxOutputTokens: 40 }],
+        output: Output.text(),
+        signal: undefined,
+      });
+      parentPort.postMessage({ counts: [...counts] });
+    } catch (error) {
+      parentPort.postMessage({ error: error.name, loadApiKeyError: LoadAPIKeyError.isInstance(error) });
+    }
+  })();`;
+  const worker = new Worker(source, { eval: true, env });
+  try {
+    const [result]: unknown[] = await once(worker, 'message');
+    return result;
+  } finally {
+    await worker.terminate();
+  }
+}
 
 // genai-prices' price of Claude Haiku 5.5 for each [input, output] usage,
 // summed in that order.
@@ -254,6 +296,48 @@ describe('estimate', () => {
         },
       });
     }
+  });
+
+  test('an Anthropic counter with no apiKey sends the ANTHROPIC_API_KEY of its environment as x-api-key on each count call', async () => {
+    // Arrange
+    await using api = await anthropicApi(promptTokens);
+
+    // Act
+    const result = await countInWorker(api.baseURL, {
+      ...process.env,
+      ANTHROPIC_API_KEY: 'key-from-env',
+    });
+
+    // Assert
+    assert.deepEqual(result, {
+      counts: [['q1', { inputTokens: 100, maxOutputTokens: 40 }]],
+    });
+    assert.deepEqual(
+      api.received.map(({ route, apiKey }) => ({ route, apiKey })),
+      [{ route: 'POST /v1/messages/count_tokens', apiKey: 'key-from-env' }],
+    );
+  });
+
+  test("an Anthropic counter with no apiKey and no ANTHROPIC_API_KEY rejects with the AI SDK's LoadAPIKeyError, and calls nothing", async () => {
+    // Arrange
+    await using api = await anthropicApi(promptTokens);
+
+    // Act
+    const result = await countInWorker(
+      api.baseURL,
+      Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([name]) => name !== 'ANTHROPIC_API_KEY',
+        ),
+      ),
+    );
+
+    // Assert
+    assert.deepEqual(result, {
+      error: 'AI_LoadAPIKeyError',
+      loadApiKeyError: true,
+    });
+    assert.deepEqual(api.received, []);
   });
 
   test('a provider batch with no counter gives uncounted', async () => {
