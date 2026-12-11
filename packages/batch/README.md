@@ -92,7 +92,9 @@ const batch = new ProviderBatch({
 
 One OpenRouter batch holds one model, so every request of a send goes to the same model.
 
-### Send through a provider with no batch API
+### Send to a model with no batch API
+
+OpenRouter's `z-ai/glm-5.4` has no `:batch` variant (catalog, 2026-12-12), so its requests go one call each:
 
 ```ts
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
@@ -101,7 +103,7 @@ import { LocalBatch } from '@zukhruf/batch';
 
 const batch = new LocalBatch({
   provider: createOpenRouter({}),
-  model: 'deepseek/deepseek-v4.1-flash',
+  model: 'z-ai/glm-5.4',
   concurrency: 4,
 });
 // batch.send({ requests, output, signal }) is unchanged: the same requests give results of the same shape.
