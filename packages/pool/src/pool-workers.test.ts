@@ -2128,12 +2128,11 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     await owner.ready();
 
     // The early exits in a row.
-    let exits = 0;
     for (const wait of [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000]) {
+      const known = created.length;
       const worker = created.at(-1)!;
       worker.kill();
       await worker.exited();
-      exits++;
       await clock.tick(wait - 1);
       assert.deepEqual(
         owner.stats,
@@ -2143,7 +2142,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
       // The step settles the warm-up of the worker that it starts.
       await clock.tick(1);
       assert.equal(holds(owner), 1, `the owner starts at ${wait} ms`);
-      assert.equal(created.length, exits + 1);
+      assert.equal(created.length, known + 1);
       assert.equal(await pool.run('up'), 'up');
     }
     assert.equal(created.length, 8);
@@ -2172,14 +2171,14 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     });
     await assert.rejects(owner.ready(), /Echo worker exited/);
 
-    // The workers started so far: one more after each failure in a row.
-    let started = created.length;
+    // One more worker after each failure in a row.
     for (const wait of waits) {
       await created.at(-1)!.exited();
       await waitFor(() => assert.equal(owner.stats.starting, 0), {
         signal: t.signal,
         interval: 5,
       });
+      const started = created.length;
       await clock.tick(wait - 1);
       assert.deepEqual(
         owner.stats,
@@ -2189,8 +2188,11 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
       // The step settles the warm-up of the new worker, which may fail: the
       // test counts the workers the owner created.
       await clock.tick(1);
-      started++;
-      assert.equal(created.length, started, `the owner starts at ${wait} ms`);
+      assert.equal(
+        created.length,
+        started + 1,
+        `the owner starts at ${wait} ms`,
+      );
     }
 
     await waitFor(() => assert.equal(owner.stats.idle, 1), {
@@ -2749,9 +2751,9 @@ describe(
       const job = await pool.start({ id: 'a' });
       await untilCreated(t, workers, 1);
 
-      // The workers the job started: one more after each wait.
-      let created = workers.created.length;
+      // One more worker after each wait.
       for (const wait of [1_000, 2_000]) {
+        const created = workers.created.length;
         await clock.tick(wait - 1);
         assert.equal(
           workers.created.length,
@@ -2759,8 +2761,7 @@ describe(
           `the job still waits at ${wait - 1} ms`,
         );
         await clock.tick(1);
-        created++;
-        await untilCreated(t, workers, created);
+        await untilCreated(t, workers, created + 1);
       }
 
       assert.deepEqual(await job.result(), { id: 'a' });
