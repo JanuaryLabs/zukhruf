@@ -1,18 +1,18 @@
 import { type FileHandle, open } from 'node:fs/promises';
 
-import {
-  REGEX_COMMIT_HASH,
-  type RepoDesignation,
-  type RepoType,
-  downloadFileToCacheDir,
-} from '@huggingface/hub';
+import { REGEX_COMMIT_HASH, downloadFileToCacheDir } from '@huggingface/hub';
 
 import { FileNotFoundError } from '../file-not-found-error.ts';
 import type { FileSystem } from '../file-system.ts';
 import { assertValidName } from '../valid-name.ts';
 
 export interface HfFileSystemOptions {
-  readonly repo: RepoDesignation;
+  /** A repository type that has commits: a bucket has none. */
+  readonly repo: {
+    readonly type: 'dataset' | 'model' | 'space';
+    /** `<owner>/<name>`, or a bare `<name>` for a model or a dataset. */
+    readonly name: string;
+  };
   /** A 40-character commit. */
   readonly revision: string;
   /** The cache folder, for example `getHFHubCachePath()` of `@huggingface/hub`. */
@@ -25,13 +25,22 @@ export interface HfFileSystemOptions {
 
 // The prefix of a repository in the paths of HfFileSystem of huggingface_hub
 // (REPO_TYPES_URL_PREFIXES of its constants.py): a model has none.
-const prefixes: Readonly<Record<RepoType, string>> = {
-  model: '',
-  dataset: 'datasets/',
-  space: 'spaces/',
-  kernel: 'kernels/',
-  bucket: 'buckets/',
-};
+const prefixes: Readonly<Record<HfFileSystemOptions['repo']['type'], string>> =
+  {
+    model: '',
+    dataset: 'datasets/',
+    space: 'spaces/',
+  };
+
+// The rule that toRepoId of @huggingface/hub 2.18.1 applies to the string
+// form, as it checks no object: a space is <owner>/<name>, a model or a
+// dataset is also a bare <name>. validate_repo_id of huggingface_hub refuses an
+// empty part.
+function isRepoName({ type, name }: HfFileSystemOptions['repo']): boolean {
+  const parts = name.split('/');
+  if (parts.some((part) => part === '')) return false;
+  return parts.length === 2 || (parts.length === 1 && type !== 'space');
+}
 
 /**
  * A Hugging Face Hub repository at a commit as a file system. A file comes
@@ -45,8 +54,11 @@ export class HfFileSystem implements FileSystem {
 
   constructor(options: HfFileSystemOptions) {
     const { repo, revision } = options;
-    const repository =
-      typeof repo === 'string' ? repo : `${prefixes[repo.type]}${repo.name}`;
+    const repository = `${prefixes[repo.type]}${repo.name}`;
+    if (!isRepoName(repo))
+      throw new RangeError(
+        `The name ${JSON.stringify(repo.name)} of ${repository} is not ${repo.type === 'space' ? '<owner>/<name>' : '<owner>/<name> or <name>'}`,
+      );
     if (!REGEX_COMMIT_HASH.test(revision))
       throw new RangeError(
         `The revision ${JSON.stringify(revision)} of ${repository} is not a 40-character commit: pin the commit`,

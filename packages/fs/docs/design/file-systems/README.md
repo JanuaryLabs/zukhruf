@@ -81,7 +81,6 @@ for await (const line of rows.readLines()) console.log(JSON.parse(line)._id);
 import type { FileHandle } from 'node:fs/promises';
 
 // @zukhruf/fs/hugging-face, with @huggingface/hub ^2.18.1 as an optional peer
-import type { RepoDesignation } from '@huggingface/hub';
 
 export interface FileSystem {
   // Opens the file for reading. The name is relative, with "/" between its
@@ -108,7 +107,10 @@ export class FileNotFoundError extends Error {
 
 export class HfFileSystem implements FileSystem {
   constructor(options: {
-    readonly repo: RepoDesignation;
+    readonly repo: {
+      readonly type: 'dataset' | 'model' | 'space';
+      readonly name: string;
+    }; // ADR 0014, #7930
     readonly revision: string; // a 40-character commit
     readonly cacheDir: string;
     readonly accessToken?: string; // only for a gated or private repository

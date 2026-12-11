@@ -5,12 +5,12 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 
-import { HubApiError, type RepoDesignation } from '@huggingface/hub';
+import { HubApiError } from '@huggingface/hub';
 
 import { test } from '@zukhruf/parameterized-test';
 
 import { FileNotFoundError, TemporaryFiles } from '../index.ts';
-import { HfFileSystem } from './index.ts';
+import { HfFileSystem, type HfFileSystemOptions } from './index.ts';
 
 const commit = 'd56462d0e63a25450459c4f213e49ffdb866f7f9';
 
@@ -338,18 +338,20 @@ void test.each(
       { type: 'dataset', name: 'mteb/scifact' },
       `hf://datasets/mteb/scifact@${commit}`,
     ],
-    ['datasets/mteb/scifact', `hf://datasets/mteb/scifact@${commit}`],
+    [{ type: 'dataset', name: 'squad' }, `hf://datasets/squad@${commit}`],
     [
       { type: 'model', name: 'BAAI/bge-small-en-v1.5' },
       `hf://BAAI/bge-small-en-v1.5@${commit}`,
     ],
-    ['BAAI/bge-small-en-v1.5', `hf://BAAI/bge-small-en-v1.5@${commit}`],
+    [{ type: 'model', name: 'gpt2' }, `hf://gpt2@${commit}`],
     [
       { type: 'space', name: 'mteb/leaderboard' },
       `hf://spaces/mteb/leaderboard@${commit}`,
     ],
-    ['spaces/mteb/leaderboard', `hf://spaces/mteb/leaderboard@${commit}`],
-  ] as const satisfies readonly (readonly [RepoDesignation, string])[],
+  ] as const satisfies readonly (readonly [
+    HfFileSystemOptions['repo'],
+    string,
+  ])[],
   ([repo, root]) =>
     test(`the root and the snapshot of ${JSON.stringify(repo)} are ${root}, as HfFileSystem of huggingface_hub writes it`, async () => {
       // Arrange
@@ -367,3 +369,49 @@ void test.each(
       assert.equal(await repository.snapshot(), root);
     }),
 );
+
+void test.each(
+  [
+    [{ type: 'dataset', name: 'mteb/scifact/test' }],
+    [{ type: 'model', name: 'BAAI/bge-small-en-v1.5/onnx' }],
+    [{ type: 'space', name: 'leaderboard' }],
+    [{ type: 'dataset', name: '' }],
+    [{ type: 'dataset', name: 'mteb/' }],
+    [{ type: 'model', name: '/bge-small-en-v1.5' }],
+  ] as const satisfies readonly (readonly [HfFileSystemOptions['repo']])[],
+  ([repo]) =>
+    test(`new HfFileSystem throws a RangeError for the ${repo.type} name ${JSON.stringify(repo.name)}`, async () => {
+      // Arrange
+      await using cache = await new TemporaryFiles().directory('fs-hf-cache-');
+
+      // Act
+      const make = () =>
+        new HfFileSystem({ repo, revision: commit, cacheDir: cache.path });
+
+      // Assert
+      assert.throws(make, (error: unknown) => {
+        assert.ok(error instanceof RangeError);
+        assert.ok(error.message.includes(JSON.stringify(repo.name)));
+        return true;
+      });
+    }),
+);
+
+test('(types) the repo of HfFileSystem is a dataset, a model or a space in the object form: no bucket and no string', () => {
+  // Never called: only the type checker reads these.
+  const refused = (cacheDir: string) => [
+    new HfFileSystem({
+      // @ts-expect-error a bucket has no commits
+      repo: { type: 'bucket', name: 'mteb/scratch' },
+      revision: commit,
+      cacheDir,
+    }),
+    new HfFileSystem({
+      // @ts-expect-error a repository is an object of its type and its name
+      repo: 'datasets/mteb/scifact',
+      revision: commit,
+      cacheDir,
+    }),
+  ];
+  void refused;
+});
