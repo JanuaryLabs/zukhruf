@@ -61,6 +61,20 @@ IF @locked < 0 THROW 50000, 'sp_getapplock did not grant the lock of CREATE DATA
 ${body}
 EXEC sys.sp_releaseapplock @Resource = N'${CREATE_DATABASE_LOCK}', @LockOwner = 'Session';`;
 
+/** Runs `text` on `pool`; the abort of `signal` cancels it on the server (ADR 0045). */
+async function cancellableQuery<Row>(
+  pool: sql.ConnectionPool,
+  text: string,
+  signal: AbortSignal | undefined,
+): Promise<sql.IResult<Row>> {
+  const request = pool.request();
+  using _cancelling =
+    signal === undefined
+      ? undefined
+      : addAbortListener(signal, () => request.cancel());
+  return await request.query<Row>(text);
+}
+
 /** The prefix of the name of a database of the stock: made ahead, empty, and taken by a rename (ADR 0052). */
 const STOCK_PREFIX = 'zukhruf_stock_';
 
@@ -456,13 +470,27 @@ export class SqlServer {
   }
 
   /**
-   * A connected pool of master with no request time limit: a CREATE DATABASE
-   * waits for the lock of the creates as long as it takes. A connect that
-   * fails rejects with the state and the output of the container (ADR 0046).
-   * mssql emits `error` where it also rejects the call that failed with the
-   * same error (mssql/lib/base/connection-pool.js:418-421,
+   * A pool of sa on master with no request time limit: a statement on it
+   * waits as long as its caller does, such as a CREATE DATABASE for the lock
+   * of the creates, and a caller with a signal cancels it at the abort with
+   * `cancellableQuery` (ADR 0045). mssql emits `error` where it also rejects
+   * the call that failed with the same error
+   * (mssql/lib/base/connection-pool.js:418-421,
    * lib/tedious/connection-pool.js:108-114); with no listener the process
    * ends, also for the refill that no call awaits.
+   */
+  #masterPool(container: ServiceContainer): sql.ConnectionPool {
+    const pool = new sql.ConnectionPool({
+      ...this.#config(container, 'master'),
+      requestTimeout: 0,
+    });
+    pool.on('error', () => {});
+    return pool;
+  }
+
+  /**
+   * A connected pool of master. A connect that fails rejects with the state
+   * and the output of the container (ADR 0046).
    */
   async #master(
     container: ServiceContainer,
@@ -470,11 +498,7 @@ export class SqlServer {
   ): Promise<sql.ConnectionPool> {
     const { signal } = cancel;
     signal?.throwIfAborted();
-    const pool = new sql.ConnectionPool({
-      ...this.#config(container, 'master'),
-      requestTimeout: 0,
-    });
-    pool.on('error', () => {});
+    const pool = this.#masterPool(container);
     try {
       return await pool.connect();
     } catch (error) {
@@ -514,39 +538,46 @@ export class SqlServer {
    * a CREATE of another process locks model, and an ALTER that meets it
    * fails with 5069. A readiness takes the lock only while model lacks an
    * option, and checks again under it: once model has both, a readiness
-   * never waits behind a CREATE that waits for model (ADR 0052).
+   * never waits behind a CREATE that waits for model (ADR 0052). Each
+   * statement waits until the readiness's own limit, which aborts `signal`
+   * and cancels it: mssql's default of 15 s failed a readiness on a loaded
+   * server with its `ETIMEOUT` (#7826).
    */
   async #query(
     container: ServiceContainer,
     image: string,
     signal: AbortSignal,
   ): Promise<void> {
-    const pool = new sql.ConnectionPool(
-      this.#connectionString(container, 'master'),
-    );
+    const pool = this.#masterPool(container);
     try {
       await pool.connect();
       signal.throwIfAborted();
-      await pool.request().query('SELECT 1');
-      const { recordset } = await pool
-        .request()
-        .query<{ installed: number | null }>(
-          "SELECT FULLTEXTSERVICEPROPERTY('IsFullTextInstalled') AS installed",
-        );
+      await cancellableQuery(pool, 'SELECT 1', signal);
+      const { recordset } = await cancellableQuery<{
+        installed: number | null;
+      }>(
+        pool,
+        "SELECT FULLTEXTSERVICEPROPERTY('IsFullTextInstalled') AS installed",
+        signal,
+      );
       if (recordset[0]?.installed !== 1)
         throw new Error(
           `The server of the image ${image} has no Full-Text Search: FULLTEXTSERVICEPROPERTY('IsFullTextInstalled') is ${String(recordset[0]?.installed)}`,
         );
       const modelLacksSnapshots =
         "EXISTS (SELECT 1 FROM sys.databases WHERE name = N'model' AND (is_read_committed_snapshot_on = 0 OR snapshot_isolation_state = 0))";
-      await pool.request().query(`IF ${modelLacksSnapshots}
+      await cancellableQuery(
+        pool,
+        `IF ${modelLacksSnapshots}
 BEGIN
 ${createLockedBatch(`IF ${modelLacksSnapshots}
 BEGIN
   ALTER DATABASE model SET READ_COMMITTED_SNAPSHOT ON;
   ALTER DATABASE model SET ALLOW_SNAPSHOT_ISOLATION ON;
 END`)}
-END`);
+END`,
+        signal,
+      );
     } finally {
       await pool.close();
     }
@@ -608,15 +639,12 @@ END`);
     signal: AbortSignal | undefined,
   ): Promise<void> {
     signal?.throwIfAborted();
-    const request = master.request();
-    using _cancelling =
-      signal === undefined
-        ? undefined
-        : addAbortListener(signal, () => request.cancel());
     try {
-      await request.query(
+      await cancellableQuery(
+        master,
         createLockedBatch(`IF DB_ID(N'${database}') IS NULL CREATE DATABASE [${database}];
 ALTER DATABASE [${database}] SET AUTO_CLOSE OFF;`),
+        signal,
       );
     } catch (error) {
       signal?.throwIfAborted();
@@ -718,11 +746,7 @@ SELECT @made AS made;`,
     container: ServiceContainer,
     statements: string,
   ): Promise<void> {
-    const pool = new sql.ConnectionPool({
-      ...this.#config(container, 'master'),
-      requestTimeout: 0,
-    });
-    pool.on('error', () => {});
+    const pool = this.#masterPool(container);
     try {
       await pool.connect();
       await pool.request().query(statements);
@@ -841,16 +865,15 @@ SELECT @made AS made;`,
     const { signal } = cancel;
     const master = await this.#master(container, cancel);
     try {
-      const request = master.request();
-      using _cancelling =
-        signal === undefined
-          ? undefined
-          : addAbortListener(signal, () => request.cancel());
-      await request.query(`SET XACT_ABORT ON;
+      await cancellableQuery(
+        master,
+        `SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 CREATE LOGIN [${user}] WITH PASSWORD = N'${password}', CHECK_POLICY = OFF;
 EXEC (N'USE [${database}]; CREATE USER [${user}] FOR LOGIN [${user}];');
-COMMIT TRANSACTION;`);
+COMMIT TRANSACTION;`,
+        signal,
+      );
     } catch (error) {
       signal?.throwIfAborted();
       throw error;
