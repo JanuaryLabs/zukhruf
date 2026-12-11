@@ -15,6 +15,7 @@ import { type Clock, poll } from '@zukhruf/async';
 
 import { BatchDefaults } from './batch-defaults.ts';
 import { BatchMismatchError } from './batch-mismatch-error.ts';
+import { BatchPrices, noUsage } from './batch-prices.ts';
 import type {
   Batch,
   BatchOptions,
@@ -29,10 +30,13 @@ import type {
 // the SHA-256 of its requests (the batch's model and provider options filled
 // in) and output, so a rerun after a crash reattaches to it and pays nothing
 // twice; the file is deleted once every result was read. provider is always
-// given: startBatch with no provider sends to the Vercel AI Gateway.
+// given: startBatch with no provider sends to the Vercel AI Gateway. It is
+// the batch API (anthropic.experimental_batch()), whose provider id names
+// the provider that a result is priced for.
 export class ProviderBatch implements Batch {
-  readonly #provider: Experimental_BatchProvider;
+  readonly #provider: BatchApi;
   readonly #defaults: BatchDefaults;
+  readonly #prices = new BatchPrices({ processing: 'batch' });
   readonly #reference: string;
   readonly #interval: number;
   readonly #clock: Clock;
@@ -44,7 +48,7 @@ export class ProviderBatch implements Batch {
     clock,
     ...defaults
   }: {
-    readonly provider: Experimental_BatchProvider;
+    readonly provider: BatchApi;
     readonly model: string;
     readonly providerOptions?: ProviderOptions;
     readonly reference: string;
@@ -67,13 +71,16 @@ export class ProviderBatch implements Batch {
     // for or to resume, so it touches neither the provider nor the file.
     if (requests.length === 0) return;
     const provider = this.#provider;
+    const filled = requests.map((request) => this.#defaults.request(request));
+    // The lookup of each model's price at zero usage is the real lookup and
+    // costs nothing; the batch is what costs. So a model with no price stops
+    // the send before a batch starts or a file is written.
+    for (const model of new Set(filled.map(({ model }) => model)))
+      this.#prices.cost({ provider: provider.provider, model, usage: noUsage });
+    const models = new Map(filled.map(({ id, model }) => [id, model]));
     // The AI SDK names the signal `abortSignal`.
     const abort = signal === undefined ? {} : { abortSignal: signal };
-    const batch = await this.#start({
-      requests: requests.map((request) => this.#defaults.request(request)),
-      output,
-      signal,
-    });
+    const batch = await this.#start({ requests: filled, output, signal });
     await poll(
       async () => {
         const { status } = await getBatchStatus({ provider, batch, ...abort });
@@ -92,7 +99,25 @@ export class ProviderBatch implements Batch {
         throw new TypeError(
           `Batch ${batch.id} gave a ${result.type} result for request ${result.id}`,
         );
-      yield result;
+      if (result.status !== 'succeeded') {
+        yield result;
+        continue;
+      }
+      const model = models.get(result.id);
+      // The saved batch's sha256 is the one of these requests, so each result
+      // answers one of them.
+      if (model === undefined)
+        throw new TypeError(
+          `Batch ${batch.id} gave a result for ${result.id}, which it was not sent`,
+        );
+      yield {
+        ...result,
+        cost: this.#prices.cost({
+          provider: provider.provider,
+          model,
+          usage: result.usage,
+        }),
+      };
     }
     await rm(this.#reference);
   }
@@ -146,6 +171,10 @@ export class ProviderBatch implements Batch {
     }
   }
 }
+
+// The batch API of a provider, as anthropic.experimental_batch() gives it,
+// and not the provider whose batch API startBatch would look up.
+type BatchApi = Extract<Experimental_BatchProvider, { doStartBatch: unknown }>;
 
 const saved = z.object({
   batch: z.object({

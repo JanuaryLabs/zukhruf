@@ -9,15 +9,19 @@ import type {
   Experimental_BatchV4ItemResult,
   Experimental_BatchV4StartOptions,
 } from '@ai-sdk/provider';
+import { calcPrice } from '@pydantic/genai-prices';
 import { createClock } from '@sinonjs/fake-timers';
 import { APICallError, Output } from 'ai';
+import { MockLanguageModelV4, MockProviderV4 } from 'ai/test';
 import { z } from 'zod';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { BatchMismatchError } from './batch-mismatch-error.ts';
 import type { BatchRequest, BatchResult } from './batch.ts';
+import { LocalBatch } from './local-batch.ts';
 import { ProviderBatch } from './provider-batch.ts';
+import { UnknownPriceError } from './unknown-price-error.ts';
 
 const score = z.object({ score: z.literal([0, 1, 2, 3]) });
 
@@ -61,7 +65,7 @@ function scriptedProvider({
   let reads = 0;
   const provider: Experimental_BatchV4 = {
     specificationVersion: 'v4',
-    provider: 'scripted',
+    provider: 'anthropic.batch',
     supportedUrls: {},
     async doStartBatch(options) {
       started.push(options);
@@ -147,7 +151,9 @@ describe('ProviderBatch', () => {
     // Act
     const second = Array.fromAsync(
       batch.send({
-        requests: [{ id: 'other', type: 'text', model: 'm', prompt: 'p' }],
+        requests: [
+          { id: 'other', type: 'text', model: 'claude-sonnet-5', prompt: 'p' },
+        ],
         output: Output.object({ schema: score }),
         signal: undefined,
       }),
@@ -417,7 +423,7 @@ describe('ProviderBatch', () => {
         requests: Object.keys(items).map((id) => ({
           id,
           type: 'text' as const,
-          model: 'm',
+          model: 'claude-haiku-5-5',
           prompt: 'p',
         })),
         output: Output.object({ schema: score }),
@@ -907,7 +913,10 @@ describe('ProviderBatch', () => {
     }
     const clock = createClock();
     const batch = new ProviderBatch({
-      provider: createAnthropic({ apiKey: 'test', fetch: messageBatches }),
+      provider: createAnthropic({
+        apiKey: 'test',
+        fetch: messageBatches,
+      }).experimental_batch(),
       model: 'claude-haiku-4-5',
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
@@ -988,5 +997,212 @@ describe('ProviderBatch', () => {
       'result q2',
       'result q1',
     ]);
+  });
+
+  test('a send with a model that genai-prices has no price for rejects with UnknownPriceError, starts no batch and writes no file', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    const fake = scriptedProvider({
+      pendingChecks: 0,
+      ending: 'completed',
+      answer: succeeded,
+    });
+    const batch = new ProviderBatch({
+      provider: fake.provider,
+      model: 'claude-haiku-5-5',
+      reference,
+      interval: 1_000,
+      clock: createClock(),
+    });
+
+    // Act
+    const sent = Array.fromAsync(
+      batch.send({
+        requests: [
+          { id: 'q1', type: 'text', prompt: 'grade q1' },
+          { id: 'q2', type: 'text', model: 'unpriced-model', prompt: 'p' },
+        ],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    await assert.rejects(sent, (error) => {
+      assert.ok(error instanceof UnknownPriceError);
+      assert.equal(error.provider, 'anthropic');
+      assert.equal(error.model, 'unpriced-model');
+      return true;
+    });
+    assert.equal(fake.started.length, 0);
+    await assert.rejects(access(reference), { code: 'ENOENT' });
+  });
+
+  test("a succeeded result carries the batch price of its own model and usage, also for a request that replaces the batch's model", async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const fake = scriptedProvider({
+      pendingChecks: 0,
+      ending: 'completed',
+      answer: succeeded,
+    });
+    const batch = new ProviderBatch({
+      provider: fake.provider,
+      model: 'claude-haiku-5-5',
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+    // genai-prices' batch price of 10 input and 3 output tokens, the usage of
+    // each reply.
+    function batchCost(model: string) {
+      const price = calcPrice({ input_tokens: 10, output_tokens: 3 }, model, {
+        providerId: 'anthropic',
+        priceContext: { processing: 'batch' },
+      });
+      assert.ok(price);
+      const { input_price, output_price, total_price } = price;
+      return { input_price, output_price, total_price };
+    }
+
+    // Act
+    const results = await Array.fromAsync(
+      batch.send({
+        requests: [
+          { id: 'q1', type: 'text', prompt: 'grade q1' },
+          { id: 'q2', type: 'text', model: 'claude-sonnet-5', prompt: 'p' },
+        ],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.deepEqual(
+      results.map((result) =>
+        result.status === 'succeeded'
+          ? [result.id, result.cost]
+          : [result.id, result.status],
+      ),
+      [
+        ['q1', batchCost('claude-haiku-5-5')],
+        ['q2', batchCost('claude-sonnet-5')],
+      ],
+    );
+    assert.notDeepEqual(
+      batchCost('claude-haiku-5-5'),
+      batchCost('claude-sonnet-5'),
+    );
+  });
+
+  test('a reply whose input tokens were read from the cache costs less than the same tokens with no cache', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    // Both replies have 1,000 input tokens and 3 output tokens; 800 input
+    // tokens of the cached reply were read from the cache.
+    const inputs: Record<
+      string,
+      { readonly noCache: number; readonly cacheRead: number | undefined }
+    > = {
+      cached: { noCache: 200, cacheRead: 800 },
+      uncached: { noCache: 1_000, cacheRead: undefined },
+    };
+    const fake = scriptedProvider({
+      pendingChecks: 0,
+      ending: 'completed',
+      answer: (id) => {
+        const input = inputs[id];
+        if (input === undefined) throw new TypeError(`No usage for ${id}`);
+        return {
+          type: 'text',
+          id,
+          status: 'succeeded',
+          result: {
+            content: [{ type: 'text', text: '{"score":3}' }],
+            finishReason: { unified: 'stop', raw: 'end_turn' },
+            usage: {
+              inputTokens: { total: 1_000, ...input, cacheWrite: undefined },
+              outputTokens: { total: 3, text: 3, reasoning: undefined },
+            },
+            warnings: [],
+          },
+        };
+      },
+    });
+    const batch = new ProviderBatch({
+      provider: fake.provider,
+      model: 'claude-haiku-5-5',
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+
+    // Act
+    const results = await Array.fromAsync(
+      batch.send({
+        requests: [
+          { id: 'cached', type: 'text', prompt: 'p' },
+          { id: 'uncached', type: 'text', prompt: 'p' },
+        ],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    const byId = new Map(results.map((result) => [result.id, result]));
+    const cached = byId.get('cached');
+    const uncached = byId.get('uncached');
+    assert.equal(cached?.status, 'succeeded');
+    assert.equal(uncached?.status, 'succeeded');
+    assert.equal(cached.usage.inputTokens, uncached.usage.inputTokens);
+    assert.ok(cached.cost.total_price < uncached.cost.total_price);
+  });
+
+  test('for the same model and usage, a ProviderBatch result costs half a LocalBatch result', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const providerBatch = new ProviderBatch({
+      provider: scriptedProvider({
+        pendingChecks: 0,
+        ending: 'completed',
+        answer: succeeded,
+      }).provider,
+      model: 'claude-haiku-4-5',
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+    const localBatch = new LocalBatch({
+      provider: new MockProviderV4({
+        languageModels: {
+          m: new MockLanguageModelV4({
+            provider: 'anthropic.messages',
+            modelId: 'claude-haiku-4-5',
+            doGenerate: async () => reply('{"score":3}'),
+          }),
+        },
+      }),
+      model: 'm',
+      concurrency: 1,
+    });
+    const options = {
+      requests: [{ id: 'q1', type: 'text' as const, prompt: 'p' }],
+      output: Output.object({ schema: score }),
+      signal: undefined,
+    };
+
+    // Act
+    const [batched] = await Array.fromAsync(providerBatch.send(options));
+    const [local] = await Array.fromAsync(localBatch.send(options));
+
+    // Assert
+    assert.equal(batched?.status, 'succeeded');
+    assert.equal(local?.status, 'succeeded');
+    assert.equal(batched.usage.inputTokens, local.usage.inputTokens);
+    assert.equal(batched.usage.outputTokens, local.usage.outputTokens);
+    assert.ok(batched.cost.total_price > 0);
+    assert.equal(batched.cost.total_price * 2, local.cost.total_price);
   });
 });

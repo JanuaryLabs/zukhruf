@@ -1,3 +1,4 @@
+import type { ModelPriceCalculationResult } from '@pydantic/genai-prices';
 import {
   AISDKError,
   APICallError,
@@ -8,42 +9,62 @@ import {
   generateText,
 } from 'ai';
 
+import { type BatchPrices, noUsage } from './batch-prices.ts';
 import type {
   BatchResult,
   LanguageModelProvider,
   ModelRequest,
 } from './batch.ts';
 
+type LanguageModel = ReturnType<LanguageModelProvider['languageModel']>;
+
 // One request sent as its own generateText call (Command): its result is the
-// batch item that a provider batch gives for the same reply. An AI SDK error
-// of the call is the request's failed result; any other error goes to the
-// caller.
+// batch item that a provider batch gives for the same reply, with its cost
+// at the standard price. An AI SDK error of the call is the request's failed
+// result; any other error, such as an UnknownPriceError, goes to the caller.
 export class LocalCall {
   readonly #provider: LanguageModelProvider;
+  readonly #prices: BatchPrices;
   readonly #request: ModelRequest;
   readonly #output: Output.Output<unknown>;
   readonly #signal: AbortSignal;
 
   constructor({
     provider,
+    prices,
     request,
     output,
     signal,
   }: {
     readonly provider: LanguageModelProvider;
+    readonly prices: BatchPrices;
     readonly request: ModelRequest;
     readonly output: Output.Output<unknown>;
     readonly signal: AbortSignal;
   }) {
     this.#provider = provider;
+    this.#prices = prices;
     this.#request = request;
     this.#output = output;
     this.#signal = signal;
   }
 
   async result(): Promise<BatchResult> {
+    let model: LanguageModel;
     try {
-      return await this.#reply();
+      model = this.#provider.languageModel(this.#request.model);
+    } catch (error) {
+      // NoSuchModelError, of a provider that has no such model, is the
+      // request's failed result (ADR 0003).
+      if (!AISDKError.isInstance(error)) throw error;
+      return this.#failure(error);
+    }
+    // The lookup of the model's price at zero usage is the real lookup and
+    // costs nothing; the call is what costs. So a model with no price stops
+    // the batch before its call.
+    this.#cost(model, noUsage);
+    try {
+      return await this.#reply(model);
     } catch (error) {
       if (NoObjectGeneratedError.isInstance(error)) {
         const { text, usage, finishReason } = error;
@@ -52,18 +73,35 @@ export class LocalCall {
           usage !== undefined &&
           finishReason !== undefined
         )
-          return this.#unfitReply({ text, usage, finishReason, error });
+          return this.#unfitReply({
+            text,
+            usage,
+            finishReason,
+            error,
+            cost: this.#cost(model, usage),
+          });
       }
       if (!AISDKError.isInstance(error)) throw error;
       return this.#failure(error);
     }
   }
 
-  async #reply(): Promise<BatchResult> {
-    const { id, type, model, ...options } = this.#request;
+  #cost(
+    model: LanguageModel,
+    usage: LanguageModelUsage,
+  ): ModelPriceCalculationResult {
+    return this.#prices.cost({
+      provider: model.provider,
+      model: model.modelId,
+      usage,
+    });
+  }
+
+  async #reply(model: LanguageModel): Promise<BatchResult> {
+    const { id, type, model: _, ...options } = this.#request;
     const reply = await generateText({
       ...options,
-      model: this.#provider.languageModel(model),
+      model,
       output: this.#output,
       abortSignal: this.#signal,
     });
@@ -79,6 +117,7 @@ export class LocalCall {
         ? {}
         : { rawFinishReason: reply.rawFinishReason }),
       usage: reply.usage,
+      cost: this.#cost(model, reply.usage),
       response: {
         id: response.id,
         timestamp: response.timestamp.toISOString(),
@@ -96,11 +135,13 @@ export class LocalCall {
     usage,
     finishReason,
     error,
+    cost,
   }: {
     readonly text: string;
     readonly usage: LanguageModelUsage;
     readonly finishReason: FinishReason;
     readonly error: NoObjectGeneratedError;
+    readonly cost: ModelPriceCalculationResult;
   }): BatchResult {
     const { id, type } = this.#request;
     return {
@@ -111,6 +152,7 @@ export class LocalCall {
       text,
       finishReason,
       usage,
+      cost,
       outputError: { message: error.message, type: error.name },
     };
   }

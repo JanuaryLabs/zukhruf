@@ -1,8 +1,9 @@
+import type { ModelPriceCalculationResult } from '@pydantic/genai-prices';
 import type {
   Experimental_TextBatchItemResult,
   Experimental_TextBatchRequest,
+  LanguageModel,
   Output,
-  Provider,
   ToolSet,
 } from 'ai';
 
@@ -39,15 +40,25 @@ export type BatchOptions = {
 // results arrive: the AI SDK's own batch item, succeeded (with its output, or
 // the outputError of a reply that does not fit the output), failed, cancelled
 // or expired. The output is unknown: the caller narrows it with its own
-// schema where it reads it.
-export type BatchResult = Experimental_TextBatchItemResult<
-  ToolSet,
-  Output.Output<unknown>
->;
+// schema where it reads it. A succeeded item also carries its cost in US
+// dollars, from genai-prices (ADR 0009); the other items carry none.
+export type BatchResult =
+  Experimental_TextBatchItemResult<
+    ToolSet,
+    Output.Output<unknown>
+  > extends infer Item
+    ? Item extends { readonly status: 'succeeded' }
+      ? Item & { readonly cost: ModelPriceCalculationResult }
+      : Item
+    : never;
 
-// What a local batch needs of a provider: the language model of an id. Any
-// AI SDK provider has it.
-export type LanguageModelProvider = Pick<Provider, 'languageModel'>;
+// What a local batch needs of a provider: the language model of an id, whose
+// provider and model id name its price. Any AI SDK provider has it. A bare
+// model id, which the AI SDK would send to the Vercel AI Gateway, names no
+// provider to price, so it is not one.
+export type LanguageModelProvider = {
+  languageModel(modelId: string): Exclude<LanguageModel, string>;
+};
 
 // How many requests travel (Strategy): through a provider's batch API, or
 // one call each from here. A batch knows nothing of what the requests ask.
