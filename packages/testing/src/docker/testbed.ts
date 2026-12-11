@@ -617,7 +617,9 @@ export class DockerTestbed {
     const forget = () => {
       if (reapers.get(key) === taking) reapers.delete(key);
     };
-    taking.then((hold) => hold.ended().then(forget), forget);
+    // A failed release of the hold's creator lease rejects ended(): it stays
+    // an unhandled rejection, which fails the test process (#7894).
+    taking.then((hold) => hold.ended().finally(forget), forget);
     await untilAborted(taking, signal);
   }
 

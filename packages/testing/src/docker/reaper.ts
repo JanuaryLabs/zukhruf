@@ -983,7 +983,8 @@ const UNVERIFIED = /^unverified (.*)$/;
  * engine is removed, and the next of `sources` is tried. Rejects with an
  * error that names the engine and each source with its result when no source
  * reaches it. Each call to the engine stops when the signal of `bound`
- * aborts.
+ * aborts. The release of a creator lease goes to `releases` once the reaper
+ * answered, and the answer does not wait for it.
  */
 async function answer(
   docker: Docker,
@@ -994,6 +995,7 @@ async function answer(
   sources: readonly string[],
   bound: ReadinessBound,
   steps: HoldSteps,
+  releases: CreatorLeaseReleases,
 ): Promise<Answer> {
   const { signal } = bound;
   const results = new Map<string, string>();
@@ -1029,7 +1031,7 @@ async function answer(
     try {
       reply = await ask(reaper.container, signal, steps);
     } finally {
-      await reaper.release();
+      releases.add(reaper.release);
     }
     if (reply === undefined) return { kind: 'ended' };
     const { line, holder, output } = reply;
@@ -1237,6 +1239,51 @@ class ReadinessBound implements Disposable {
 }
 
 /**
+ * The releases of the creator leases that a hold took (ADR 0033). A release
+ * runs beside the hold, which is ready once the reaper answered: the reaper
+ * needs the lease only until its first hold came (#7894). A failed release is
+ * kept until the end of the hold, which then rejects with it.
+ */
+class CreatorLeaseReleases {
+  readonly #runId: string;
+  readonly #pending = new Set<Promise<void>>();
+  readonly #failures: Error[] = [];
+
+  constructor(runId: string) {
+    this.#runId = runId;
+  }
+
+  add(release: () => Promise<void>): void {
+    const settled: Promise<void> = release()
+      .catch((error: unknown) => {
+        // The disposal of the client closed the lease's attach, so the engine
+        // removes the lease: the release that it stopped did not fail.
+        if (error instanceof ClientDisposedError) return;
+        this.#failures.push(
+          new Error(
+            `The release of the creator lease of the reaper ${reaperName(this.#runId)} failed: ${Error.isError(error) ? error.message : String(error)}`,
+            { cause: error },
+          ),
+        );
+      })
+      .finally(() => this.#pending.delete(settled));
+    this.#pending.add(settled);
+  }
+
+  /** Resolves when each release ended; rejects with the failure of each one that failed. */
+  async settled(): Promise<void> {
+    await Promise.all(this.#pending);
+    const [first, ...others] = this.#failures;
+    if (first === undefined) return;
+    if (others.length === 0) throw first;
+    throw new AggregateError(
+      this.#failures,
+      `The releases of ${this.#failures.length} creator leases of the reaper ${reaperName(this.#runId)} failed`,
+    );
+  }
+}
+
+/**
  * The steps of a hold, each from its begin on the clock of the hold. The
  * error of a hold past its readiness bound names the step that was still
  * pending and the time of each step before it, so a failure tells an engine
@@ -1300,6 +1347,7 @@ export class ReaperHold {
   #sources: readonly string[];
   /** Opens when the disposal of the client ended the hold: the hold is not taken again. */
   readonly #ended = new Latch();
+  readonly #releases: CreatorLeaseReleases;
 
   private constructor(
     docker: Docker,
@@ -1314,6 +1362,7 @@ export class ReaperHold {
     this.#settings = settings;
     this.#clock = clock;
     this.#sources = socketSources(endpoint);
+    this.#releases = new CreatorLeaseReleases(runId);
   }
 
   /**
@@ -1377,6 +1426,7 @@ export class ReaperHold {
             this.#sources,
             bound,
             steps,
+            this.#releases,
           ),
           bound.signal,
         );
@@ -1412,10 +1462,12 @@ export class ReaperHold {
   /**
    * Resolves when the disposal of the client ended the hold. The hold is then
    * not taken again: a holder that still creates takes a new hold over a
-   * client of its own.
+   * client of its own. It waits for each release of a creator lease that the
+   * hold took, and rejects with the failure of a release that failed.
    */
   async ended(): Promise<void> {
     await this.#ended.wait();
+    await this.#releases.settled();
   }
 
   /**

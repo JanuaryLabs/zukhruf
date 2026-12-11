@@ -2826,9 +2826,9 @@ exec sleep 3600`,
   );
 
   test(
-    'the process that creates its run’s reaper takes one creator lease and leaves none once it holds, and a process that finds the reaper takes none',
+    'the process that creates its run’s reaper takes one creator lease and leaves none once it holds and its release ended, and a process that finds the reaper takes none',
     { skip: proxyless },
-    async () => {
+    async (t) => {
       const run = randomUUID();
       const holders: Process[] = [];
       await using stack = new AsyncDisposableStack();
@@ -2850,14 +2850,148 @@ exec sleep 3600`,
         return Labels[LEASE_KIND_LABEL] === 'creator';
       });
       assert.equal(leases.length, 1);
-      assert.deepEqual(
-        await docker.containers.list({
-          all: true,
-          filters: {
-            label: [`${LEASE_KIND_LABEL}=creator`, `${RUN_LABEL}=${run}`],
-          },
+      // The release of the creator lease runs beside the hold (#7894).
+      await waitFor(
+        async () => {
+          assert.deepEqual(
+            await docker.containers.list({
+              all: true,
+              filters: {
+                label: [`${LEASE_KIND_LABEL}=creator`, `${RUN_LABEL}=${run}`],
+              },
+            }),
+            [],
+          );
+        },
+        { signal: t.signal, interval: 100 },
+      );
+    },
+  );
+
+  test(
+    'a hold whose client is disposed while the engine has not answered the release of its creator lease ends with no error',
+    { skip: proxyless },
+    async (t) => {
+      const run = randomUUID();
+      await using cleanup = new AsyncDisposableStack();
+      cleanup.defer(async () => {
+        await removeRun(run);
+      });
+      await using stack = new AsyncDisposableStack();
+      const proxy = stack.use(await EngineProxy.start(engine));
+      const client = await Docker.connect({
+        clock: globalThis,
+        environment: { DOCKER_HOST: proxy.host },
+      });
+      stack.use(client);
+      // The first removal of a hold that creates the reaper is the release of its creator lease.
+      const removal = proxy.hold('DELETE', /^\/containers\/[^/]+$/, 1);
+      stack.defer(() => removal.release());
+      const hold = await within(
+        ReaperHold.take(client, client.host, run, quick, globalThis),
+        t.signal,
+        'the hold',
+      );
+      await within(
+        removal.reached,
+        t.signal,
+        'the release of the creator lease',
+      );
+
+      // The disposal ends the attach of the lease, so the engine removes it.
+      await client[Symbol.asyncDispose]();
+
+      await within(hold.ended(), t.signal, 'the end of the hold');
+    },
+  );
+
+  test(
+    'a hold that created its run’s reaper is ready while the engine has not answered the release of its creator lease',
+    { skip: proxyless },
+    async (t) => {
+      const run = randomUUID();
+      await using cleanup = new AsyncDisposableStack();
+      cleanup.defer(async () => {
+        await removeRun(run);
+      });
+      await using stack = new AsyncDisposableStack();
+      const proxy = stack.use(await EngineProxy.start(engine));
+      const client = stack.use(
+        await Docker.connect({
+          clock: globalThis,
+          environment: { DOCKER_HOST: proxy.host },
         }),
-        [],
+      );
+      // The first removal of a hold that creates the reaper is the release of its creator lease.
+      const removal = proxy.hold('DELETE', /^\/containers\/[^/]+$/, 1);
+      stack.defer(() => removal.release());
+
+      const taking = ReaperHold.take(
+        client,
+        client.host,
+        run,
+        quick,
+        globalThis,
+      );
+
+      await within(
+        taking,
+        AbortSignal.any([t.signal, AbortSignal.timeout(30_000)]),
+        'the hold',
+      );
+      await within(
+        removal.reached,
+        t.signal,
+        'the release of the creator lease',
+      );
+    },
+  );
+
+  test(
+    'a release of the creator lease that fails ends the hold with an error that names the release, once the client’s disposal ended the hold',
+    { skip: proxyless },
+    async (t) => {
+      const run = randomUUID();
+      await using cleanup = new AsyncDisposableStack();
+      cleanup.defer(async () => {
+        await removeRun(run);
+      });
+      await using stack = new AsyncDisposableStack();
+      const proxy = stack.use(await EngineProxy.start(engine));
+      const client = await Docker.connect({
+        clock: globalThis,
+        environment: { DOCKER_HOST: proxy.host },
+      });
+      stack.use(client);
+      let removals = 0;
+      proxy.intercept('DELETE', /^\/containers\/[^/]+$/, () => {
+        removals += 1;
+        if (removals === 1)
+          throw new Error('the test refuses the removal of the creator lease');
+      });
+      const hold = await within(
+        ReaperHold.take(client, client.host, run, quick, globalThis),
+        t.signal,
+        'the hold',
+      );
+      await waitFor(() => assert.equal(removals, 1), {
+        signal: t.signal,
+        interval: 20,
+      });
+      // The proxy wrote its refusal before this request reached it, so the
+      // client read the refusal first: a disposal before that read would stop
+      // the release, which is no failure.
+      await client.info();
+
+      await client[Symbol.asyncDispose]();
+
+      await assert.rejects(
+        within(hold.ended(), t.signal, 'the end of the hold'),
+        {
+          message: new RegExp(
+            `^The release of the creator lease of the reaper ${reaperName(run)} failed: .*the test refuses the removal of the creator lease`,
+          ),
+        },
       );
     },
   );
