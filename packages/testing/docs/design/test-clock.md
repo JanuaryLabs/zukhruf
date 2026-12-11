@@ -138,7 +138,7 @@ function isAttachable<C extends object>(
 
 ### Why `next()` is in the API
 
-pool and elt need "move to the next timer". pool's `step()` jumps to the next timer with sinon's `nextAsync` when nothing is in flight, and it arms a sentinel timer to bound the jump (`packages/pool/src/pool-workers.test.ts` `step()`). elt's `ran()` calls sinon's `next()` until a run settles (`web-source.test.ts`, `origins.test.ts` and `link-discovery.test.ts` of `@eltjs/source-web-pages`). pg-boss has no `next`, because each of its tests knows the time of each poll. sinon gives it as `next` and `nextAsync`. `next()` resolves `true` or `false`, not the time, because a loop needs to know whether a timer fired. The time is `performance.now()`.
+pool and elt need "move to the next timer". pool's `step()` jumped to the next timer with sinon's `nextAsync` when nothing was in flight, and armed a sentinel timer to bound the jump (`packages/pool/src/pool-workers.test.ts` `step()`, deleted in d477a83b). elt's `ran()` calls sinon's `next()` until a run settles (`web-source.test.ts`, `origins.test.ts` and `link-discovery.test.ts` of `@eltjs/source-web-pages`). pg-boss has no `next`, because each of its tests knows the time of each poll. sinon gives it as `next` and `nextAsync`. `next()` resolves `true` or `false`, not the time, because a loop needs to know whether a timer fired. The time is `performance.now()`.
 
 ### What `until()` does when nothing can settle its promise
 
@@ -256,32 +256,25 @@ await using workers = lendingOn(clock, store, {
     return worker;
   },
 });
-await drive(clock, () => ended === 1500, 60_000);
+await clock.until(conditions.when(() => ended === 1500));
 
 // driveUntil(clock, ownerResigned, 60_000) becomes:
 const owner = await clock.until(ownerResigned);
 
-/** Moves the clock from timer to timer until `done` holds. */
-async function drive(clock: TestClock, done: () => boolean, limit: number) {
-  const end = clock.performance.now() + limit;
-  while (!done()) {
-    if (!(await clock.next()) && !done())
-      throw new Error('Not done, and no timer is armed');
-    if (clock.performance.now() > end)
-      throw new Error(`Not done after ${limit} ms on the clock`);
-  }
+/** Resolves each `when(holds)` once `holds()` is true; `check()` re-checks them. */
+class Conditions {
+  when(holds: () => boolean): Promise<void>;
+  check(): void;
 }
 
-/** Waits for the warm-ups and the lines in flight of `workers`: true when it had to wait. */
-async function quiet(workers: readonly EchoWorker[]): Promise<boolean> {
-  const pending = workers.flatMap((worker) => worker.pending());
-  if (pending.length === 0) return false;
-  await Promise.allSettled(pending);
-  return true;
+/** Waits for each worker's warm-up, lines in flight and exit: true when it had to wait. */
+async function workersIdle(workers: readonly EchoWorker[]): Promise<boolean> {
+  const waited = await Promise.all(workers.map((worker) => worker.idle()));
+  return waited.includes(true);
 }
 ```
 
-`runFor(clock, ms)` becomes `await clock.tick(ms)`, and `driveUntil(clock, promise, limit)` becomes `await clock.until(promise)`. `attachable()`, `step()`, `OPEN`, `runFor()`, `driveUntil()` and the `owners` argument of `drive()` are deleted. `drive(done)` stays in the test file for its conditions that are a predicate, not a promise (`ended === 1500`, `load.drained`): its loop is three lines of `next()`. `EchoWorker` gets `pending()`, which returns the promise of its warm-up until it is warm, and the promise of each line in flight. Its 360,000 steps of "an owner with no eviction keeps its idle workers" become one step for each timer.
+`runFor(clock, ms)` becomes `await clock.tick(ms)`, and `driveUntil(clock, promise, limit)` becomes `await clock.until(promise)`. `attachable()`, `step()`, `OPEN`, `runFor()`, `driveUntil()` and the `owners` argument of `drive()` are deleted. `drive()` goes too, as Ezz's `until()` decision implies (d477a83b): each predicate (`ended === 1500`, `load.drained`) becomes a promise of `Conditions.when(...)`, which the code that changes the value re-checks with `check()`, so every wait is `clock.until(promise)`. `EchoWorker` gets `idle()`, which waits for its warm-up, its lines in flight and its exit, and the test attaches `workersIdle(workers)` as a target. Its 360,000 steps of "an owner with no eviction keeps its idle workers" become one step for each timer.
 
 ## elt's crawler counts its requests
 
