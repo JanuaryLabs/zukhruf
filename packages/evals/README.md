@@ -212,7 +212,7 @@ for (const secondary of verdicts.secondaries)
 // Behind a closed gate a secondary score is 'inconclusive' or 'untested'.
 ```
 
-`AllPairsVerdicts` compares every pair of two or more experiments on one score, with no baseline and no gate: its family is the pairs that have a p, corrected with Holm, as ranx and Sakai make one family for each measure. `AllPairs` of `./report` shows its verdicts as one section ([report ADR 0009](docs/adr/report/0009-an-all-pairs-family-shows-each-run-with-the-runs-it-is-better-than-and-each-pair-with-its-holm-adjusted-p.md), [recipe](docs/recipes/compare-every-pair-of-runs.md)).
+`AllPairsVerdicts` compares every pair of two or more experiments on one score, with no baseline and no gate: its family is the pairs that have a p, one family for each measure as Sakai's randomised Tukey HSD and ranx's `"tukey"` test form it, corrected with Holm (ADR 0013, point 10 and its #7867 note). `AllPairs` of `./report` shows its verdicts as one section ([report ADR 0009](docs/adr/report/0009-an-all-pairs-family-shows-each-run-with-the-runs-it-is-better-than-and-each-pair-with-its-holm-adjusted-p.md), [recipe](docs/recipes/compare-every-pair-of-runs.md)).
 
 ```ts
 // @zukhruf/evals: two experiments side by side

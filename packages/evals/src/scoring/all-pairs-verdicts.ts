@@ -15,8 +15,9 @@ export type PairVerdict = {
 } & (AdjustedVerdict | UntestedScore);
 
 // Does each experiment differ from each other experiment beyond chance on one
-// score? The family is the pairs that have a p, corrected with Holm at 0.05, as
-// ranx and Sakai make one family for each measure (ADR 0013, point 10). It has
+// score? The family is the pairs that have a p, one for each measure as Sakai's
+// randomised Tukey HSD and ranx's "tukey" test form it, corrected with Holm at
+// 0.05 (ADR 0013, point 10 and its #7867 note). It has
 // no baseline, no primary score and no gate: a host that wants a second score
 // makes a second AllPairsVerdicts.
 export class AllPairsVerdicts {
