@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { Socket, createServer } from 'node:net';
+import { Socket, connect, createServer } from 'node:net';
 import { setImmediate } from 'node:timers/promises';
 
 import postgres from 'postgres';
@@ -513,6 +513,34 @@ void suite.each(adapters, (adapter) =>
       // Assert
       await assert.rejects(outcome, PostgresAuthenticationFailedError);
     });
+
+    test('a statement that runs again on a warm connection waits for no Describe', async () => {
+      // Arrange
+      await using database = await new Postgres({
+        environment: process.env,
+      }).database();
+      const wire = new Wire();
+      await using proxy = createServer((client) =>
+        wire.relay(client, database),
+      ).listen(0, '127.0.0.1');
+      await once(proxy, 'listening');
+      const address = proxy.address();
+      assert.ok(address !== null && typeof address === 'object');
+      await using opened = adapter.open(
+        database,
+        { host: '127.0.0.1', port: address.port },
+        1,
+      );
+      const statement = 'SELECT $1::int AS n';
+      await opened.queryable.query(statement, [1]);
+      const cold = wire.waits();
+
+      // Act
+      await opened.queryable.query(statement, [2]);
+
+      // Assert
+      assert.deepEqual(wire.waits(), cold);
+    });
   }),
 );
 
@@ -989,3 +1017,413 @@ test("a statement of NodePostgresQueryable whose client the host's pool destroye
     process.off('unhandledRejection', keep);
   }
 });
+
+/** A postgres.js pool to `database` through `at`, with at most `max` connections. */
+function postgresJs(
+  database: PostgresDatabase,
+  at: Connection,
+  max: number,
+): postgres.Sql {
+  return postgres({
+    host: at.host,
+    port: at.port,
+    user: database.user,
+    password: database.password,
+    database: database.database,
+    max,
+  });
+}
+
+test('PostgresJsQueryable runs a statement again on a warm connection as the statement that it prepared, with no Parse', async () => {
+  // Arrange
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const wire = new Wire();
+  await using proxy = createServer((client) =>
+    wire.relay(client, database),
+  ).listen(0, '127.0.0.1');
+  await once(proxy, 'listening');
+  const address = proxy.address();
+  assert.ok(address !== null && typeof address === 'object');
+  await using sql = postgresJs(
+    database,
+    { host: '127.0.0.1', port: address.port },
+    1,
+  );
+  const queryable = new PostgresJsQueryable(sql);
+  const statement = 'SELECT $1::int AS n';
+  await queryable.query(statement, [1]);
+  const cold = wire.parses();
+
+  // Act
+  await queryable.query(statement, [2]);
+
+  // Assert
+  assert.deepEqual(wire.parses(), cold);
+});
+
+void suite('PostgresJsQueryable over a reserved connection', () => {
+  test('its calls and its transactions, a nested one too, see the TEMP table that the connection made', async () => {
+    // Arrange: a pool of 2, so a call on another connection would not see the table.
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    await using sql = postgresJs(database, database, 2);
+    await using reserved = await sql.reserve();
+    const queryable = new PostgresJsQueryable(reserved);
+    await queryable.query('CREATE TEMP TABLE staged (id int)', []);
+    const insert = 'INSERT INTO staged (id) VALUES ($1)';
+
+    // Act
+    await queryable.transaction(async (transaction) => {
+      await transaction.query(insert, [1]);
+      await transaction.transaction(async (nested) => {
+        await nested.query(insert, [2]);
+      });
+    });
+
+    // Assert
+    const rows = await queryable.query('SELECT id FROM staged ORDER BY id', []);
+    assert.deepEqual(
+      rows.map((row) => row['id']),
+      [1, 2],
+    );
+  });
+
+  test('a transaction sends BEGIN with its first statement, and COMMIT with the statements that its work left unawaited', async () => {
+    // Arrange
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    const wire = new Wire();
+    await using proxy = createServer((client) =>
+      wire.relay(client, database),
+    ).listen(0, '127.0.0.1');
+    await once(proxy, 'listening');
+    const address = proxy.address();
+    assert.ok(address !== null && typeof address === 'object');
+    await using sql = postgresJs(
+      database,
+      { host: '127.0.0.1', port: address.port },
+      1,
+    );
+    await using reserved = await sql.reserve();
+    const queryable = new PostgresJsQueryable(reserved);
+    await queryable.query('CREATE TABLE messages (id int)', []);
+    const insert = 'INSERT INTO messages (id) VALUES ($1)';
+    await queryable.query(insert, [0]);
+
+    // Act
+    await queryable.transaction(async (transaction) => {
+      await transaction.query(insert, [1]);
+      void transaction.query(insert, [2]);
+      void transaction.query(insert, [3]);
+    });
+
+    // Assert: BEGIN and the first INSERT, then the last two and COMMIT.
+    assert.deepEqual(wire.transactions(), [
+      { texts: [insert, insert, insert], flights: 2 },
+    ]);
+    const rows = await queryable.query(
+      'SELECT id FROM messages ORDER BY id',
+      [],
+    );
+    assert.deepEqual(
+      rows.map((row) => row['id']),
+      [0, 1, 2, 3],
+    );
+  });
+
+  test('a transaction runs at the isolation level that it asks for', async () => {
+    // Arrange
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    await using sql = postgresJs(database, database, 1);
+    await using reserved = await sql.reserve();
+    const queryable = new PostgresJsQueryable(reserved);
+    const levels: unknown[] = [];
+
+    // Act
+    await queryable.transaction(
+      async (transaction) => {
+        const [row] = await transaction.query('SHOW transaction_isolation', []);
+        levels.push(row?.['transaction_isolation']);
+      },
+      { isolationLevel: 'serializable' },
+    );
+
+    // Assert
+    assert.deepEqual(levels, ['serializable']);
+  });
+
+  test('a transaction whose work throws rolls back, and rejects with that error', async () => {
+    // Arrange
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    await using sql = postgresJs(database, database, 1);
+    await using reserved = await sql.reserve();
+    const queryable = new PostgresJsQueryable(reserved);
+    await queryable.query('CREATE TABLE messages (id int)', []);
+    const failure = new Error('the work failed');
+
+    // Act
+    const outcome = queryable.transaction(async (transaction) => {
+      await transaction.query('INSERT INTO messages (id) VALUES ($1)', [1]);
+      throw failure;
+    });
+
+    // Assert
+    await assert.rejects(outcome, (error) => error === failure);
+    assert.deepEqual(
+      [...(await queryable.query('SELECT id FROM messages', []))],
+      [],
+    );
+  });
+
+  test('a transaction rejects with the error of its first statement that failed, not with the 25P02 of a later one', async () => {
+    // Arrange
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    await using sql = postgresJs(database, database, 1);
+    await using reserved = await sql.reserve();
+    const queryable = new PostgresJsQueryable(reserved);
+    await queryable.query('CREATE TABLE messages (id int PRIMARY KEY)', []);
+    const insert = 'INSERT INTO messages (id) VALUES ($1)';
+
+    // Act: the second INSERT fails, and the third gets 25P02.
+    const outcome = queryable.transaction(async (transaction) => {
+      void transaction.query(insert, [1]);
+      void transaction.query(insert, [1]);
+      await transaction.query(insert, [2]);
+    });
+
+    // Assert
+    await assert.rejects(outcome, PostgresUniqueConstraintViolationError);
+    assert.deepEqual(
+      [...(await queryable.query('SELECT id FROM messages', []))],
+      [],
+    );
+  });
+
+  test('a transaction whose COMMIT Postgres answers with ROLLBACK rejects with PostgresError 25P02', async () => {
+    // Arrange
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    await using sql = postgresJs(database, database, 1);
+    await using reserved = await sql.reserve();
+    const queryable = new PostgresJsQueryable(reserved);
+    await queryable.query('CREATE TABLE messages (id int)', []);
+
+    // Act: a call of the queryable itself runs on the same connection, in the transaction, and fails it.
+    const outcome = queryable.transaction(async (transaction) => {
+      await transaction.query('INSERT INTO messages (id) VALUES ($1)', [1]);
+      await assert.rejects(queryable.query('SELECT 1 / $1::int AS n', [0]));
+    });
+
+    // Assert
+    await assert.rejects(
+      outcome,
+      (error) => error instanceof PostgresError && error.sqlState === '25P02',
+    );
+    assert.deepEqual(
+      [...(await queryable.query('SELECT id FROM messages', []))],
+      [],
+    );
+  });
+});
+
+/**
+ * What the client of one connection sent, message by message: a Parse, Bind
+ * or Describe of a statement with the statement's text, a simple Query with
+ * its text, a Flush, or another message, each with the flight that sent it.
+ */
+type Sent = { readonly flight: number } & (
+  | { readonly type: 'P' | 'B' | 'D' | 'Q'; readonly text: string }
+  | { readonly type: 'H' | 'other' }
+);
+
+/**
+ * A TCP proxy to Postgres that reads what each client connection sends, in
+ * the frontend protocol of Postgres.
+ *
+ * Copy ledger: copied from elt
+ * packages/destinations/postgresql/src/round-trips.test.ts (`Wire` and
+ * `relay`, elt 686b8a2a). Changed: the test makes the server with node:net,
+ * as the other proxies of this file do (sql has no dependency on
+ * @zukhruf/net), so `Wire` only keeps the record and relays a connection;
+ * `runs()` is left out, as no test here reads it, and `parses()` is added. Mirror each fix of the
+ * protocol reading in both copies until a third consumer extracts it.
+ */
+class Wire {
+  readonly #connections: Sent[][] = [];
+
+  /** Relays one client connection to `server`, and records what the client sends. */
+  relay(client: Socket, server: Connection): void {
+    const sent: Sent[] = [];
+    this.#connections.push(sent);
+    relay(client, connect(server.port, server.host), sent);
+  }
+
+  /**
+   * The texts of the statements whose Describe the client waited for, on
+   * each connection, in order: postgres.js sends Parse, Describe and Flush
+   * for a statement whose parameter types it does not know, and its Bind
+   * only once the server answered; a statement whose types it knows goes
+   * out as Parse, Describe, Bind, Execute and Sync at once, and a statement
+   * that the session prepared before as Bind, Execute and Sync.
+   */
+  waits(): string[][] {
+    return this.#connections.map((sent) =>
+      sent.flatMap((message, index) =>
+        message.type === 'D' && sent[index + 1]?.type === 'H'
+          ? [message.text]
+          : [],
+      ),
+    );
+  }
+
+  /** The texts of the statements that each connection parsed, in order. */
+  parses(): string[][] {
+    return this.#connections.map((sent) =>
+      sent.flatMap((message) => (message.type === 'P' ? [message.text] : [])),
+    );
+  }
+
+  /**
+   * Each transaction of each connection, from its BEGIN to its COMMIT: the
+   * texts it ran, by Bind or by simple Query, and how many flights it took,
+   * each one a wait for the server.
+   */
+  transactions(): { readonly texts: string[]; readonly flights: number }[] {
+    return this.#connections.flatMap((sent) => {
+      const ran = sent.flatMap((message) =>
+        message.type === 'B' || message.type === 'Q' ? [message] : [],
+      );
+      return ran.flatMap((begin, index) => {
+        if (begin.text !== 'BEGIN') return [];
+        const rest = ran.slice(index + 1);
+        const end = rest.findIndex(({ text }) =>
+          ['BEGIN', 'COMMIT', 'ROLLBACK'].includes(text),
+        );
+        const commit = rest[end];
+        if (commit?.text !== 'COMMIT') return [];
+        return [
+          {
+            texts: rest.slice(0, end).map(({ text }) => text),
+            flights: commit.flight - begin.flight + 1,
+          },
+        ];
+      });
+    });
+  }
+}
+
+/**
+ * Sends each byte as it comes, both ways, and reads the client's messages
+ * into sent. The first message of a client has no type byte: a startup, or
+ * a request for TLS that comes before it, which the server answers with one
+ * byte.
+ * A flight is what the client sends from a moment the server has answered
+ * all it was sent until the next such moment: a Sync or a simple Query is
+ * answered by a ReadyForQuery, and a Flush, once each of those before it is
+ * answered, by the reply that ends what it flushed: the RowDescription or
+ * NoData of a Describe, the suspension or end of a cursor's Execute, or an
+ * error. Each flight after the first waited for the server.
+ */
+function relay(client: Socket, upstream: Socket, sent: Sent[]): void {
+  const statements = new Map<string, string>();
+  const parsed = (name: string) =>
+    statements.get(name) ?? assert.fail(`statement ${name} was never parsed`);
+  let started = false;
+  let pending: Buffer = Buffer.alloc(0);
+  let flight = 0;
+  let answered = true;
+  // The startup is answered by a ReadyForQuery too.
+  let syncs = 1;
+  let readies = 0;
+  let describing = false;
+  let tlsAnswer = false;
+  let replies: Buffer = Buffer.alloc(0);
+  const cString = (body: Buffer, from: number) => {
+    const end = body.indexOf(0, from);
+    return { value: body.toString('utf8', from, end), next: end + 1 };
+  };
+  const flown = () => {
+    if (answered) {
+      flight += 1;
+      answered = false;
+    }
+    return flight;
+  };
+  client.on('data', (data: Buffer) => {
+    upstream.write(data);
+    pending = Buffer.concat([pending, data]);
+    for (;;) {
+      if (!started) {
+        if (pending.length < 8) return;
+        const length = pending.readInt32BE(0);
+        if (pending.length < length) return;
+        started = pending.readInt32BE(4) === 196608;
+        tlsAnswer = !started;
+        flown();
+        pending = pending.subarray(length);
+        continue;
+      }
+      if (pending.length < 5) return;
+      const length = pending.readInt32BE(1);
+      if (pending.length < 1 + length) return;
+      const type = pending.toString('latin1', 0, 1);
+      const body = pending.subarray(5, 1 + length);
+      pending = pending.subarray(1 + length);
+      const at = flown();
+      if (type === 'S' || type === 'Q') syncs += 1;
+      if (type === 'H') describing = true;
+      if (type === 'P') {
+        const name = cString(body, 0);
+        const text = cString(body, name.next).value;
+        statements.set(name.value, text);
+        sent.push({ flight: at, type, text });
+      } else if (type === 'B') {
+        const portal = cString(body, 0);
+        const name = cString(body, portal.next).value;
+        sent.push({ flight: at, type, text: parsed(name) });
+      } else if (type === 'Q')
+        sent.push({ flight: at, type, text: cString(body, 0).value });
+      else if (type === 'D' && body.toString('latin1', 0, 1) === 'S')
+        sent.push({ flight: at, type, text: parsed(cString(body, 1).value) });
+      else sent.push({ flight: at, type: type === 'H' ? 'H' : 'other' });
+    }
+  });
+  upstream.on('data', (data: Buffer) => {
+    replies = Buffer.concat([replies, data]);
+    if (tlsAnswer && replies.length > 0) {
+      tlsAnswer = false;
+      replies = replies.subarray(1);
+    }
+    for (;;) {
+      if (replies.length < 5) break;
+      const length = replies.readInt32BE(1);
+      if (replies.length < 1 + length) break;
+      const type = replies.toString('latin1', 0, 1);
+      replies = replies.subarray(1 + length);
+      if (type === 'Z') readies += 1;
+      if (['T', 'n', 's', 'C', 'E'].includes(type) && readies === syncs)
+        describing = false;
+      if (readies === syncs && !describing) answered = true;
+    }
+    client.write(data);
+  });
+  const close = () => {
+    client.destroy();
+    upstream.destroy();
+  };
+  for (const socket of [client, upstream]) {
+    socket.on('close', close);
+    socket.on('error', close);
+  }
+}
