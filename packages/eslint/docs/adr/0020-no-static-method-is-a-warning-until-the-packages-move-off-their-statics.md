@@ -42,7 +42,7 @@ The session decided these cases:
 
 - Each repo that extends `zukhruf/base` shows the warnings when it installs the release. No lint fails.
 - Each package gets one backlog item, from the output of this rule, not from a grep. `@zukhruf/evals/ranking` and the fs paper move first.
-- `base` sets the rule to `error` when the packages have no findings.
+- `base` sets the rule to `error` when the packages have no findings. Ezz ruled on 2026-12-11 that the sweep waits ("no sweep now. keep them filed"): the 29 items #7931-#7959 stay filed, and each message ends "This rule is a warning now, and it becomes an error soon.", so a reader of a warning knows it will fail lint.
 - A static field whose value is a function that the code wraps (`(... ) as Fn`, `satisfies`, or the result of a call such as `memoize(fn)`) is not checked. The rule reads the syntax of the value, as the ruling says (an arrow function or a function expression).
 - The rule cannot prove that a synchronous `from` is pure. A `from` that reads a file with `readFileSync` and returns its own class passes.
 

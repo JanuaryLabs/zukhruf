@@ -72,13 +72,13 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     schema: [],
     messages: {
       asyncStatic:
-        'Do not make an async static method. A static method that gives a Promise opens an object that the constructor cannot give. Export a factory function that gives the opened object, with a name for its act, such as openPostgresStore(options). Node does this with fs.promises.open(path), which gives a FileHandle.',
+        'Do not make an async static method. A static method that gives a Promise opens an object that the constructor cannot give. Export a factory function that gives the opened object, with a name for its act, such as openPostgresStore(options). Node does this with fs.promises.open(path), which gives a FileHandle. This rule is a warning now, and it becomes an error soon.',
       formatByName:
-        'Do not select a format with the name of a static method, such as fromTrec or parseJson. Make an object for each format (a Strategy) that has the instance methods parse and stringify, as JSON has, and give that object to the caller.',
+        'Do not select a format with the name of a static method, such as fromTrec or parseJson. Make an object for each format (a Strategy) that has the instance methods parse and stringify, as JSON has, and give that object to the caller. This rule is a warning now, and it becomes an error soon.',
       staticHelper:
-        'Do not keep a helper on a class as a static method. Move it to the object that owns the data, as an instance method, or make it a module function. Only a static from or parse that converts a value into its own class is permitted.',
+        'Do not keep a helper on a class as a static method. Move it to the object that owns the data, as an instance method, or make it a module function. Only a static from or parse that converts a value into its own class is permitted. This rule is a warning now, and it becomes an error soon.',
       notOwnValue:
-        'A static from or parse is a conversion, and a conversion gives its own class. This one gives a different type. Make it give its own class (or its own class or null or undefined, as URL.parse gives null), or make it a module function or a method of the type that it gives.',
+        'A static from or parse is a conversion, and a conversion gives its own class. This one gives a different type. Make it give its own class (or its own class or null or undefined, as URL.parse gives null), or make it a module function or a method of the type that it gives. This rule is a warning now, and it becomes an error soon.',
     },
   },
   create(context) {

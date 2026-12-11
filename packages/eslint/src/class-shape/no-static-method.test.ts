@@ -11,25 +11,25 @@ const asyncStatic: RuleUnderTest = {
   configs: ['zukhruf/base'],
   lib: ['esnext'],
   message:
-    /^Do not make an async static method\. .* Export a factory function that gives the opened object/,
+    /^Do not make an async static method\. .* Export a factory function that gives the opened object.* This rule is a warning now, and it becomes an error soon\.$/,
 };
 
 const formatByName: RuleUnderTest = {
   ...asyncStatic,
   message:
-    /^Do not select a format with the name of a static method, .*\(a Strategy\) that has the instance methods parse and stringify/,
+    /^Do not select a format with the name of a static method, .*\(a Strategy\) that has the instance methods parse and stringify.* This rule is a warning now, and it becomes an error soon\.$/,
 };
 
 const staticHelper: RuleUnderTest = {
   ...asyncStatic,
   message:
-    /^Do not keep a helper on a class as a static method\. Move it to the object that owns the data, as an instance method, or make it a module function\./,
+    /^Do not keep a helper on a class as a static method\. Move it to the object that owns the data, as an instance method, or make it a module function\..* This rule is a warning now, and it becomes an error soon\.$/,
 };
 
 const notOwnValue: RuleUnderTest = {
   ...asyncStatic,
   message:
-    /^A static from or parse is a conversion, and a conversion gives its own class\. This one gives a different type\./,
+    /^A static from or parse is a conversion, and a conversion gives its own class\. This one gives a different type\..* This rule is a warning now, and it becomes an error soon\.$/,
 };
 
 // Each test lints a workspace of its own in processes of its own, so the
