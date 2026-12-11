@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import type { ResourceLimits } from 'node:worker_threads';
 
 import {
+  type AttachableClock,
   type Clock,
   type CommandResponse,
   type CompleteOptions,
@@ -28,10 +29,9 @@ import {
   systemClock,
 } from 'pg-boss';
 
-import { Future } from '@zukhruf/async';
+import { Future, isAttachable } from '@zukhruf/async';
 import { ConnectionLostError } from '@zukhruf/rpc';
 
-import { Activity } from '../activity.ts';
 import { Attorney } from '../attorney.ts';
 import type { SqliteJobQueueSettings } from '../index.ts';
 import type {
@@ -231,7 +231,7 @@ export class SqliteJobQueueThread
 {
   readonly #options: EngineOptions;
   readonly #resourceLimits: ResourceLimits | undefined;
-  readonly #clock: Clock;
+  readonly #clock: Clock | AttachableClock;
   readonly #remote: boolean;
   /** When the queue was made, on its clock: the engine counts its wip window from then (manager.js:248). */
   readonly #madeAt: number;
@@ -273,7 +273,7 @@ export class SqliteJobQueueThread
     // and awaited only with the start: a stop that comes meanwhile then
     // reaches the thread after this start, as on the main thread.
     const attaching =
-      this.#remote && Activity.isAttachable(clock)
+      this.#remote && isAttachable(clock)
         ? Future.run(() =>
             session.attachOnce(() =>
               clock.attach({

@@ -1,12 +1,11 @@
 import { EventEmitter } from 'node:events';
 
-import { type Clock, Future, delay } from '@zukhruf/async';
+import { type Clock, Future, delay, isAttachable } from '@zukhruf/async';
 import { ConnectionLostError } from '@zukhruf/rpc';
 
 import { DisposedError } from '../disposed-error.ts';
 import { checkChannel, checkPayload } from '../limits.ts';
 import type { FileOptions, Notification } from '../notifications.ts';
-import { isAttachable } from './attachable-clock.ts';
 import { EngineThread, type ThreadHost } from './engine-thread.ts';
 import type { EngineOptions, ThreadMethods } from './protocol.ts';
 

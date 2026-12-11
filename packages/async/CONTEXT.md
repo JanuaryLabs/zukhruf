@@ -88,6 +88,10 @@ _Avoid_: TimeProvider (the name in .NET), scheduler, timer (a timer is one wait 
 A clock that also gives the wall time, from `Date.now()`. The wall time is the time of the calendar. It can jump, for example when a time server sets it, but `performance.now()` does not jump. On macOS, `performance.now()` and the timers of Node.js also count the time of a system sleep ([ADR 0010](./docs/adr/0010-a-timeout-counts-its-time-in-parts.md)). A caller that writes a date, for example the date of a result or the time of a file, takes a wall clock.
 _Avoid_: System clock (`globalThis` is the system clock), real-time clock (a hardware clock), calendar
 
+**Attachable clock**:
+A clock that a test moves by hand and that also has `attach({ idle })`. Work that the clock cannot see, such as a worker thread, hands it an `idle()`, and the clock asks each `idle()` before it moves. It is pg-boss's `AttachableClock` without its Postgres side.
+_Avoid_: Idle clock (inferred idleness, dropped in testing ADR 0056), inhibit count (tokio pushes; this clock pulls)
+
 **Delay**:
 A wait of a fixed number of milliseconds on a clock. A cancel stops its timer. A delay longer than one timer can hold (2^31-1 ms) runs on a chain of timers, so it lasts the full time.
 _Avoid_: Sleep, pause

@@ -276,7 +276,7 @@ An eviction of your own gets the clock of the pool as the third argument of `idl
 
 The store keeps the wall time of each job, so `Pool` and `PoolWorkers` take a `WallClock` of [`@zukhruf/async`](../async/README.md). The backstops of the owner and of each `Pool` run on it too, so a test that never moves its clock still runs each job: the wakes of the store carry the news.
 
-The threads of the store run in real time, so a clock that moves while a thread works gives that real time to the jobs. A `WallClock` that also has pg-boss's `attach` (`AttachableClock` of `@zukhruf/sqlite-notify/thread`) gets the `idle()` of both threads of each store, from its start to its end, as pg-boss's `TestClock` gets the `idle()` of each `PgBoss`. A test moves such a clock only once every `idle()` says quiet, as `TestClock.tick` does, and a sinon clock gets `attach` from the test ([ADR 0013 of sqlite-notify](../sqlite/notify/docs/adr/0013-a-clock-that-has-attach-waits-for-the-thread.md)).
+The threads of the store run in real time, so a clock that moves while a thread works gives that real time to the jobs. A `WallClock` that also has pg-boss's `attach` (`AttachableClock` of `@zukhruf/async`) gets the `idle()` of both threads of each store, from its start to its end, as pg-boss's `TestClock` gets the `idle()` of each `PgBoss`. A test moves such a clock only once every `idle()` says quiet, as `TestClock.tick` does, and a sinon clock gets `attach` from the test ([ADR 0013 of sqlite-notify](../sqlite/notify/docs/adr/0013-a-clock-that-has-attach-waits-for-the-thread.md)).
 
 ## The rules
 

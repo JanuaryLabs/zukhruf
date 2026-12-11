@@ -107,10 +107,12 @@ class DeadlockError extends Error {
 interface AttachableClock extends Clock {
   attach(target: { idle?: () => Promise<boolean> }): Promise<AsyncDisposable>;
 }
-function isAttachable(clock: Clock): clock is AttachableClock;
+function isAttachable<C extends object>(
+  clock: C,
+): clock is C & Pick<AttachableClock, 'attach'>;
 ```
 
-`@zukhruf/sqlite-notify/thread` deletes its own declaration and export, and imports both from `@zukhruf/async`. The `attach` that `@zukhruf/sqlite-queue` calls (`src/activity.ts`) passes pg-boss's `{ db, schema, idle }`. `TestClock` reads only `idle`.
+`@zukhruf/sqlite-notify/thread` deletes its own declaration and export, and imports both from `@zukhruf/async`. The guard is generic over the clock's own type (changed in T2 from `(clock: Clock)`): `@zukhruf/sqlite-queue` passes pg-boss's `Clock`, which has no `performance`, so one guard serves both shapes and the queue keeps no guard of its own. The `attach` that `@zukhruf/sqlite-queue` calls (`src/activity.ts`) passes pg-boss's `{ db, schema, idle }`. `TestClock` reads only `idle`.
 
 ## Errors
 

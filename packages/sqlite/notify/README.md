@@ -118,7 +118,7 @@ jobs email
 - `listen`, `unlisten`, the `notification` event and the `error` event are those of `Notifications`. `unlisten` stops the channel at once, also for a notification that the thread sent before it heard the `unlisten`.
 - `notify` returns a promise, which resolves when the notification has committed in a `BEGIN IMMEDIATE` transaction of the thread's connection. It cannot join a transaction of the caller. This is the one difference from `Notifications`: a sender that writes a row and its notification in one transaction uses `Notifications` on its own connection.
 - With `globalThis` as the clock, the thread uses its own timers. Any other clock is the host's: the thread arms each timer on it and reads its time from the host, so a fake clock moves the backstop as it moves the backstop of `Notifications`.
-- A clock that has `attach`, as pg-boss's `TestClock` has, gets one `idle()` from `create` until the dispose, which lets go of it first ([ADR 0013](./docs/adr/0013-a-clock-that-has-attach-waits-for-the-thread.md)). `idle()` means what pg-boss's means: it resolves once nothing is in flight, `true` if it had to wait. It waits for a thread that opens, at the first start or a restart, for each call that is out, and for a round trip to the thread, so a backstop that a move of the clock woke has given its notifications first. It is `true` too when a notification reached the host since the last `idle()`, so the clock asks every target again. A clock that moves time by hand asks it before each move, as `TestClock.tick` does. `AttachableClock` and `isAttachable` are exported, for a host that forwards the clock.
+- A clock that has `attach`, as pg-boss's `TestClock` has, gets one `idle()` from `create` until the dispose, which lets go of it first ([ADR 0013](./docs/adr/0013-a-clock-that-has-attach-waits-for-the-thread.md)). `idle()` means what pg-boss's means: it resolves once nothing is in flight, `true` if it had to wait. It waits for a thread that opens, at the first start or a restart, for each call that is out, and for a round trip to the thread, so a backstop that a move of the clock woke has given its notifications first. It is `true` too when a notification reached the host since the last `idle()`, so the clock asks every target again. A clock that moves time by hand asks it before each move, as `TestClock.tick` does. `AttachableClock` and `isAttachable` are of `@zukhruf/async`.
 - The errors keep their class and their fields. An error of `node:sqlite` keeps `code`, `errcode` and `errstr`. An `error` that nobody hears on the host ends the host, as an `error` that nobody hears ends a program with `Notifications`.
 - A thread that ends outside a dispose is started again after 1 s, then 2 s, doubling up to 30 s, on the clock, as pg-boss reconnects its `LISTEN` (`db.js:159-178`). Each attempt that fails emits `error`. The new thread listens again on each channel. A notification that commits while no thread listens does not come, as with a lost `LISTEN` of Postgres. A call that was in flight rejects with `ConnectionLostError` of `@zukhruf/rpc` and is not sent again: a `notify` may have committed, as a lost Postgres commit may. A call made during the restart waits for it, and gets the error of the attempt when that fails.
 - The thread keeps the host alive from `create` to the dispose. The dispose disposes the notifications in the thread, as `Notifications` disposes, and waits for the thread's exit.
@@ -188,10 +188,6 @@ export {
 export { UnsafeFolderError } from '@zukhruf/pipes';
 
 // @zukhruf/sqlite-notify/thread
-export interface AttachableClock extends Clock {
-  attach(target: { idle?: () => Promise<boolean> }): Promise<AsyncDisposable>;
-}
-export function isAttachable(clock: Clock): clock is AttachableClock;
 export class NotificationsThread
   extends EventEmitter<{ notification: [Notification]; error: [unknown] }>
   implements AsyncDisposable

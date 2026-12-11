@@ -1,6 +1,6 @@
 import { setImmediate } from 'node:timers/promises';
 
-import type { AttachableClock, Clock, Db } from 'pg-boss';
+import type { AttachableClock, Db } from 'pg-boss';
 
 // pg-boss counts the statements it has in flight so an attached TestClock
 // lets them finish before it moves time on (node_modules/pg-boss/dist/
@@ -21,11 +21,6 @@ export class Activity {
   #inFlight = 0;
   #started = 0;
   #waiters: Array<() => void> = [];
-
-  // clock.js:10-12; pg-boss's root exports only TestClock and systemClock.
-  static isAttachable(clock: Clock): clock is AttachableClock {
-    return 'attach' in clock && typeof clock.attach === 'function';
-  }
 
   // index.js:218-220
   attach(clock: AttachableClock): Promise<AsyncDisposable> {

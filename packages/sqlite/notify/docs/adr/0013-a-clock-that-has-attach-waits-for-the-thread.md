@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-29 (backlog #6432). It replaces the option "A TestClock attached across the thread" that [ADR 0012](./0012-the-notifications-run-in-a-thread-of-their-own.md) turned down.
 
+Superseded in part on 2026-12-11 (#7148, step T2) for the home of `AttachableClock` and `isAttachable`: they moved to `@zukhruf/async` ([async ADR 0024](../../../../async/docs/adr/0024-a-clock-that-has-attach-waits-for-the-work-it-cannot-see.md)), because `TestClock` of `@zukhruf/testing` is an attachable clock too. `@zukhruf/sqlite-notify/thread` no longer exports them, and the queue's `Activity.isAttachable` is deleted. The rest of the decision below stays true.
+
 Decision-makers: Ezz, on the change that a caller sees ("Go as proposed", the proposal `~/.claude/plans/6432/proposal.md`); the zukhruf session that built #6432, from the leaders' fake clocks, for the rest.
 
 A test on a fake clock must not move time while a thread of the store works in real time. If it does, the real time of a commit or of a thread's start counts as time on the clock, and a job that the test times on the clock looks late. No fake clock can see that work by itself. Before this decision only the queue's thread reported it, and only to pg-boss's `TestClock`. `NotificationsThread` reported nothing, and `@zukhruf/pool` dropped `attach` from its clock, so pool's tests wrapped both thread classes' methods to count the calls that were out (`storeCalls`).

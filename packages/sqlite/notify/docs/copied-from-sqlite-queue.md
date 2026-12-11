@@ -66,7 +66,7 @@ Both prove that a bundle of the package loads in a folder with no `package.json`
 **`thread/host-clock.ts` → `thread/host-clock.ts`.**
 
 - Same: the thread's clock over the host's. A timer is armed with `arm(timer, ms)` and cleared with `disarm(timer)` to the host, fires when the host sends `fire(timer)`, and the time is the host's last stamp.
-- Differs: it implements `Clock` of `@zukhruf/async` (`setTimeout`, `clearTimeout`, `performance.now()`), not pg-boss's `AttachableClock`. Why: `Notifications` takes that clock. So it has no `setInterval`, no `repeat` flag, and no `attach` or `idle`: `@zukhruf/async` has no clock that a statement waits for.
+- Differs: it implements `Clock` of `@zukhruf/async` (`setTimeout`, `clearTimeout`, `performance.now()`), not pg-boss's `AttachableClock`. Why: `Notifications` takes that clock. So it has no `setInterval`, no `repeat` flag, and no `attach` or `idle`: nothing in the notifications' thread attaches to its clock.
 
 **`thread/engine-thread.ts` → `thread/engine-thread.ts`.**
 
@@ -76,9 +76,6 @@ Both prove that a bundle of the package loads in a folder with no `package.json`
 
 **The backoff of `thread/sqlite-job-queue-thread.ts` → `thread/notifications-thread.ts`.**
 `backoff(failures)`: 1 s doubling up to 30 s, pg-boss's reconnect. The restart around it differs: there is no session, no `start()` options and no `work()` to replay; the new thread listens again on each wanted channel. Since #6432 both split the attempt into a `backoff` phase, a timer of the clock, and an `opening` phase, real time, which an attached clock's `idle()` waits for; the queue's `opening` also says whether it is a restart, which its `stop()` reads.
-
-**`Activity.isAttachable` of `activity.ts` → `isAttachable` of `thread/attachable-clock.ts`.**
-Both are pg-boss's `isAttachable` (clock.js:10-12), which pg-boss's root does not export. Differs: the queue's narrows to pg-boss's `AttachableClock`, and notify's to its own `AttachableClock`, the same contract without `db` and `schema`, over `Clock` of `@zukhruf/async`. Strike 2: backlog #6545 waits for a third consumer. Mirror every fix in both copies and name both files in the commit.
 
 **The test helpers of `thread/sqlite-job-queue-thread.test.ts` → `thread/notifications-thread.test.ts`.**
 

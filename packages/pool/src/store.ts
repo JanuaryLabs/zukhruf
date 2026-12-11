@@ -1,13 +1,13 @@
 import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-import type { WallClock } from '@zukhruf/async';
-import { assertLocalDirectory } from '@zukhruf/fs';
 import {
   type AttachableClock,
-  NotificationsThread,
+  type WallClock,
   isAttachable,
-} from '@zukhruf/sqlite-notify/thread';
+} from '@zukhruf/async';
+import { assertLocalDirectory } from '@zukhruf/fs';
+import { NotificationsThread } from '@zukhruf/sqlite-notify/thread';
 import { open } from '@zukhruf/sqlite-open';
 import {
   SqliteJobQueue,

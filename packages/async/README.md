@@ -517,6 +517,20 @@ The wall time can jump, for example when a time server sets it. `performance.now
 
 See [ADR 0005](./docs/adr/0005-a-wait-runs-on-the-clock-that-the-caller-gives.md).
 
+### Let a clock wait for work it cannot see
+
+A clock that a test moves by hand cannot see work in real time, for example in a worker thread. An `AttachableClock` is a `Clock` that also has `attach({ idle })`: the work hands the clock an `idle()`, and the clock asks it before each move, as pg-boss's `TestClock` does. `idle()` resolves once nothing is in flight, `true` if it had to wait. Disposing the handle that `attach` gives removes the target. `isAttachable(clock)` says whether a clock has `attach`; `globalThis` and `createClock()` do not.
+
+```ts
+import { type Clock, isAttachable } from '@zukhruf/async';
+
+async function watch(clock: Clock, idle: () => Promise<boolean>) {
+  if (isAttachable(clock)) return await clock.attach({ idle });
+}
+```
+
+The type is pg-boss's `AttachableClock` (types.d.ts:516-527) without the `db` and `schema` of its clock table. The narrowed type keeps the clock's own type, so pg-boss's `Clock | AttachableClock` narrows to pg-boss's `AttachableClock`. See [ADR 0024](./docs/adr/0024-a-clock-that-has-attach-waits-for-the-work-it-cannot-see.md).
+
 ## Own work that runs until you stop it, with a background service
 
 A caller starts work that runs until the caller stops it, for example a loop that watches a store. `BackgroundService.start(execute)` runs `execute(signal)` at once. A dispose aborts the signal, and waits for the end of the work. Put the service in the `AsyncDisposableStack` of the program, not in a module variable.
@@ -724,6 +738,14 @@ interface WallClock extends Clock {
   Date: { now(): number };
 }
 
+interface AttachableClock extends Clock {
+  attach(target: { idle?: () => Promise<boolean> }): Promise<AsyncDisposable>;
+}
+
+function isAttachable<C extends object>(
+  clock: C,
+): clock is C & Pick<AttachableClock, 'attach'>;
+
 interface DelayOptions {
   clock: Clock;
   signal: AbortSignal | undefined;
@@ -890,3 +912,4 @@ class ErrGroup {
 - [ADR 0021](./docs/adr/0021-the-first-failure-of-an-error-group-aborts-one-shared-signal-and-the-run-rejects-with-that-failure-as-it-is.md): the first failure of an error group aborts one shared signal, and the run rejects with that failure as it is.
 - [ADR 0022](./docs/adr/0022-the-error-group-takes-the-name-of-gos-errgroup-and-ships-map-and-trygo-in-its-first-release.md): the error group takes the name of Go's errgroup, and ships map and tryGo in its first release.
 - [ADR 0023](./docs/adr/0023-a-go-of-an-error-group-starts-its-work-before-it-returns-when-a-place-is-free-and-no-work-starts-under-an-aborted-signal.md): a go of an error group starts its work before it returns when a place is free, and no work starts under an aborted signal.
+- [ADR 0024](./docs/adr/0024-a-clock-that-has-attach-waits-for-the-work-it-cannot-see.md): a clock that has attach waits for the work it cannot see.

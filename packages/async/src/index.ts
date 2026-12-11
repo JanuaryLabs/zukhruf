@@ -1,6 +1,11 @@
 export { Backoff, type BackoffOptions, type Jitter } from './backoff.ts';
 export { BackgroundService } from './background-service.ts';
-export { type Clock, type WallClock } from './clock.ts';
+export {
+  type AttachableClock,
+  type Clock,
+  isAttachable,
+  type WallClock,
+} from './clock.ts';
 export { Cond } from './cond.ts';
 export { delay, type DelayOptions } from './delay.ts';
 export { ErrGroup, type ErrGroupOptions } from './err-group.ts';

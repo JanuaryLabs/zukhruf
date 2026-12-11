@@ -5,6 +5,7 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { setImmediate } from 'node:timers/promises';
 
 import {
+  type AttachableClock,
   type Clock,
   type ClockTimer,
   type CompleteOptions,
@@ -35,7 +36,7 @@ import {
   systemClock,
 } from 'pg-boss';
 
-import { WaitGroup } from '@zukhruf/async';
+import { WaitGroup, isAttachable } from '@zukhruf/async';
 import type { Rows } from '@zukhruf/schema-drift';
 import { Notifications } from '@zukhruf/sqlite-notify';
 import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
@@ -208,7 +209,7 @@ export class SqliteJobQueue
   // the first start() is allowed (node_modules/pg-boss/dist/
   // manager.js:1178-1180).
   #manager: ManagerPhase = { kind: 'unstarted' };
-  readonly #clock: Clock;
+  readonly #clock: Clock | AttachableClock;
   readonly #useListenNotify: boolean;
   // manager.js:228, 262: this instance's id, which a handler_overrun warning
   // names (12.38.0).
@@ -439,7 +440,7 @@ export class SqliteJobQueue
     }
     Contractor.check(this.db);
     this.#notifyRoute = this.#openNotifyRoute();
-    if (Activity.isAttachable(this.#clock)) {
+    if (isAttachable(this.#clock)) {
       this.#attachment = {
         kind: 'attached',
         handle: await this.#activity.attach(this.#clock),
