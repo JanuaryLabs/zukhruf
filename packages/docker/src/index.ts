@@ -1,4 +1,4 @@
-export type { ContainerProcess } from './container-process.ts';
+export type { ContainerProcess, ExecProcess } from './container-process.ts';
 export {
   Container,
   type ContainerFile,

@@ -68,6 +68,9 @@ _Avoid_: Docker exec (the CLI command), job
 An exec or an attached container, as the client sees it: one stream of output chunks, a writable standard input when it has one, and the exit code when it ends.
 _Avoid_: Subprocess, child process (both run on this machine)
 
+**Exec process**:
+The container process of an exec, as `spawn()` gives it: a container process with the ID of the exec and an inspect of its state. An attached container has no exec, so it is a container process and not an exec process.
+
 **Output chunk**:
 One piece of output of a container process: its stream (`stdout` or `stderr`) and its bytes. The chunks come in the order of the engine, and each chunk comes once.
 _Avoid_: Event (an event is a message of `GET /events`), frame (the unit of the multiplexed stream on the connection)

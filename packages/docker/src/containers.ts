@@ -10,7 +10,7 @@ import {
 
 import { type WallClock, delay, poll } from '@zukhruf/async';
 
-import { ContainerProcess } from './container-process.ts';
+import { ContainerProcess, ExecProcess } from './container-process.ts';
 import type * as EngineApi from './engine-api.ts';
 import {
   type EngineClient,
@@ -523,7 +523,7 @@ export class Container {
   async spawn(
     body: EngineApi.ExecConfig,
     options: CancelOptions & { stdin?: boolean; ref?: boolean } = {},
-  ): Promise<ContainerProcess> {
+  ): Promise<ExecProcess> {
     const { signal, ref } = options;
     const stdin = options.stdin === true;
     const method = 'POST';
@@ -546,6 +546,7 @@ export class Container {
     this.#throwUnless(created, method, path);
     const { Id } = parseBody<{ Id: string }>(created);
     const exec = `/exec/${encodeURIComponent(Id)}`;
+    const execState = `${exec}/json`;
     const tty = body.Tty ?? false;
     // The container can stop between the create and the start of the exec:
     // the start then gets 409, or 404 once the engine dropped the exec with
@@ -566,17 +567,29 @@ export class Container {
         }
         throw error;
       });
-    return new ContainerProcess(connection, {
+    return new ExecProcess(connection, {
       stdin,
       tty,
       signal,
+      id: Id,
+      inspect: async (cancel) => {
+        const response = await this.#client.exchange('GET', execState, cancel);
+        if (isSuccess(response)) {
+          return parseBody<EngineApi.ExecInspectResponse>(response);
+        }
+        const error = this.#client.error(response, 'GET', execState);
+        // The engine drops an exec with its container: an inspect of the
+        // container rejects with ContainerNotFoundError when it is gone.
+        if (response.status === 404) await this.inspect(cancel);
+        throw error;
+      },
       exitCode: async (outputEnded) => {
         await outputEnded;
         for (;;) {
           const inspect =
             await this.#client.json<EngineApi.ExecInspectResponse>(
               'GET',
-              `${exec}/json`,
+              execState,
               { signal },
             );
           if (!inspect.Running && inspect.ExitCode !== null) {

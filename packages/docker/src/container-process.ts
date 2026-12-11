@@ -1,9 +1,11 @@
 import { EventEmitter, once } from 'node:events';
 import { type Duplex, getDefaultHighWaterMark } from 'node:stream';
 
+import type * as EngineApi from './engine-api.ts';
 import type { HijackedConnection } from './engine-client.ts';
 import { DockerError, IncompleteOutputError } from './errors.ts';
 import { type OutputChunk, outputChunks } from './multiplexed-stream.ts';
+import type { CancelOptions } from './options.ts';
 import { type ExecResult, readOutput } from './output.ts';
 
 export interface ContainerProcessOptions {
@@ -234,5 +236,41 @@ export class ContainerProcess implements AsyncIterable<OutputChunk> {
   async collect(): Promise<ExecResult> {
     const output = await readOutput(this);
     return { exitCode: await this.exitCode, ...output };
+  }
+}
+
+/** The options of an exec process: the options of a container process, the ID of the exec and its inspect. */
+export interface ExecProcessOptions extends ContainerProcessOptions {
+  id: string;
+  inspect: (options: CancelOptions) => Promise<EngineApi.ExecInspectResponse>;
+}
+
+/**
+ * The container process of an exec, as `spawn()` gives it: the ID of the exec,
+ * and an inspect of its state. An attached container has no exec, so
+ * `attach()` gives a ContainerProcess.
+ */
+export class ExecProcess extends ContainerProcess {
+  /** The ID of the exec. */
+  readonly id: string;
+  readonly #inspect: ExecProcessOptions['inspect'];
+
+  constructor(connection: HijackedConnection, options: ExecProcessOptions) {
+    super(connection, options);
+    this.id = options.id;
+    this.#inspect = options.inspect;
+  }
+
+  /**
+   * The state of the exec: `GET /exec/{id}/json`. `Pid` is 0 until the
+   * engine starts the process, also when the answer of the start already came
+   * and `Running` is true (measured on Moby 29.9.3); `ExitCode` is null until
+   * the process ends. The engine drops an exec with its container, so a removed
+   * container rejects with ContainerNotFoundError.
+   */
+  async inspect(
+    options: CancelOptions = {},
+  ): Promise<EngineApi.ExecInspectResponse> {
+    return this.#inspect(options);
   }
 }

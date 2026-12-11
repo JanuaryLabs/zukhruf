@@ -328,6 +328,13 @@ A command keeps the process running until it ends, as each request in flight doe
 await reaper.spawn({ Cmd: ['cat'] }, { stdin: true, ref: false });
 ```
 
+`spawn()` gives an exec process: a container process with the `id` of the exec and `inspect()`, which reads the state of the exec (`GET /exec/{id}/json`). `Pid` is 0 until the engine starts the process, also when the answer of the start already came and `Running` is true. `ExitCode` is `null` until the process ends. The engine drops an exec with its container, so for a removed container `inspect()` rejects with `ContainerNotFoundError`. `attach()` gives a container process with no `id`: an attached container has no exec.
+
+```ts
+const shell = await container.spawn({ Cmd: ['sh', '-c', 'sleep 300'] });
+const { Running, Pid, ExitCode } = await shell.inspect();
+```
+
 The end of the input depends on the host. On a Unix socket, the package shuts down the write side of the socket. Over SSH, it ends the channel with `SSH_MSG_CHANNEL_EOF`, and the SSH server shuts down the write side of the engine socket. On a Windows named pipe, it writes a message of zero bytes, because a pipe has no shutdown of one side: the engine listens on its pipe in message mode and reads that message as the end. `CloseWrite` of go-winio, which the Docker CLI uses, sends the same message.
 
 A signal cancels the wait. It does not stop the command: the Engine API has no request that stops an exec. To stop a command, kill the container, or run the command under `timeout` in the container. A signal also cancels an iteration of a container process: the iteration rejects with the reason of the signal, as each cancel does ([the async glossary](../async/CONTEXT.md)).
@@ -914,7 +921,7 @@ export class Container {
   spawn(
     body: EngineApi.ExecConfig,
     options?: CancelOptions & { stdin?: boolean; ref?: boolean },
-  ): Promise<ContainerProcess>;
+  ): Promise<ExecProcess>;
   /** Attach before start() to get all output. `ref: false`: the attach does not keep the process running. */
   attach(
     options?: CancelOptions & { stdin?: boolean; ref?: boolean },
@@ -1015,6 +1022,14 @@ export interface ContainerProcess extends AsyncIterable<OutputChunk> {
   readonly exitCode: Promise<number>;
   /** Reads each chunk and gives the result. */
   collect(): Promise<ExecResult>;
+}
+
+/** The container process of an exec, from spawn(). */
+export interface ExecProcess extends ContainerProcess {
+  /** The ID of the exec. */
+  readonly id: string;
+  /** GET /exec/{id}/json. Pid is 0 until the engine starts the process. A removed container rejects with ContainerNotFoundError. */
+  inspect(options?: CancelOptions): Promise<EngineApi.ExecInspectResponse>;
 }
 
 export interface Volumes {

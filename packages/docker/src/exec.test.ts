@@ -798,3 +798,91 @@ describe('container.spawn()', () => {
     }
   });
 });
+
+describe('execProcess.inspect()', () => {
+  test('a command that runs is running, with its process ID and no exit code', async (t) => {
+    // Arrange: the first output proves that the process started; the answer of the start does not.
+    await using docker = await connect(IMAGE, t.signal);
+    const run = randomUUID();
+    try {
+      const container = await startSleeper(docker, run);
+      const shell = await container.spawn({
+        Cmd: ['sh', '-c', 'echo started; sleep 300'],
+      });
+      await shell[Symbol.asyncIterator]().next();
+
+      // Act
+      const inspect = await shell.inspect();
+
+      // Assert
+      assert.equal(inspect.ID, shell.id);
+      assert.equal(inspect.Running, true);
+      assert.ok(inspect.Pid > 0, `pid ${inspect.Pid}`);
+      assert.equal(inspect.ExitCode, null);
+    } finally {
+      await removeLabeled(docker, run);
+    }
+  });
+
+  test('a command that ended is not running, and has its exit code', async (t) => {
+    // Arrange
+    await using docker = await connect(IMAGE, t.signal);
+    const run = randomUUID();
+    try {
+      const container = await startSleeper(docker, run);
+      const shell = await container.spawn({ Cmd: ['sh', '-c', 'exit 3'] });
+      await shell.collect();
+
+      // Act
+      const inspect = await shell.inspect();
+
+      // Assert
+      assert.equal(inspect.Running, false);
+      assert.equal(inspect.ExitCode, 3);
+    } finally {
+      await removeLabeled(docker, run);
+    }
+  });
+
+  test('an aborted signal rejects with its reason', async (t) => {
+    // Arrange
+    await using docker = await connect(IMAGE, t.signal);
+    const run = randomUUID();
+    try {
+      const container = await startSleeper(docker, run);
+      const sleep = await container.spawn({ Cmd: ['sleep', '300'] });
+      const reason = new Error('the caller stopped waiting');
+
+      // Act
+      const inspecting = sleep.inspect({ signal: AbortSignal.abort(reason) });
+
+      // Assert
+      await assert.rejects(inspecting, (error: unknown) => error === reason);
+    } finally {
+      await removeLabeled(docker, run);
+    }
+  });
+
+  test('the exec of a removed container is a ContainerNotFoundError with its ID', async (t) => {
+    // Arrange
+    await using docker = await connect(IMAGE, t.signal);
+    const run = randomUUID();
+    try {
+      const container = await startSleeper(docker, run);
+      const sleep = await container.spawn({ Cmd: ['sleep', '300'] });
+      await container.remove({ force: true });
+
+      // Act
+      const inspecting = sleep.inspect();
+
+      // Assert
+      await assert.rejects(inspecting, (error: unknown) => {
+        assert.ok(error instanceof ContainerNotFoundError);
+        assert.equal(error.container, container.id);
+        return true;
+      });
+    } finally {
+      await removeLabeled(docker, run);
+    }
+  });
+});

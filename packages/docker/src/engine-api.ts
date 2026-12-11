@@ -323,7 +323,8 @@ export interface ExecInspectResponse {
   Running: boolean;
   /** null while the command runs. */
   ExitCode: number | null;
-  Pid?: number;
+  /** 0 until the engine starts the process. */
+  Pid: number;
   OpenStdin?: boolean;
   OpenStdout?: boolean;
   OpenStderr?: boolean;
