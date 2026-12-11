@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { chmod, readFile, writeFile } from 'node:fs/promises';
-import type { IncomingMessage } from 'node:http';
+import { type IncomingMessage, get as getHttp } from 'node:http';
 import { get } from 'node:https';
 import { type Socket, connect, createServer } from 'node:net';
 import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
 import { type TestContext, describe } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { connect as connectTls } from 'node:tls';
@@ -338,6 +339,20 @@ async function removeRun(run: string, others: string[] = []): Promise<void> {
 
 const gone = (t: TestContext, check: () => Promise<void>) =>
   waitFor(check, { signal: t.signal, interval: 100 });
+
+/**
+ * The state of the exec `id` on the engine of this process, from its
+ * GET /exec/{id}/json: `Pid` is 0 until the engine starts its process.
+ */
+async function execState(id: string): Promise<{ Pid: number }> {
+  const { promise, resolve, reject } = Promise.withResolvers<IncomingMessage>();
+  getHttp(
+    { socketPath: new URL(engine).pathname, path: `/exec/${id}/json` },
+    resolve,
+  ).once('error', reject);
+  const state: { Pid: number } = JSON.parse(await text(await promise));
+  return state;
+}
 
 /**
  * Waits until `check` passes and the engine of `client` has no reaper of
@@ -1555,6 +1570,117 @@ exec sleep 3600`,
       await within(wait.left, t.signal, 'the client leaving that wait');
       await assert.rejects(taking, {
         message: `The hold of the reaper ${reaperName(run)} was not ready within its readiness bound of ${readiness} ms: the end of the closing reaper was still pending after ${readiness} ms (before it: the wait for the hold 0 ms, the find of the reaper 0 ms, the inspect of the reaper 0 ms, the exec of HOLD in the reaper 0 ms, the answer of the reaper 0 ms)`,
+      });
+    },
+  );
+
+  test(
+    'a hold past its readiness bound while HOLD waits for the reaper’s check of its socket names that wait',
+    { skip: proxyless },
+    async (t) => {
+      const run = randomUUID();
+      const readiness = 2_000;
+      const clock = createClock();
+      await using cleanup = new AsyncDisposableStack();
+      cleanup.defer(async () => {
+        await removeRun(run);
+      });
+      await using stack = new AsyncDisposableStack();
+      const proxy = stack.use(await EngineProxy.start(engine));
+      const client = stack.use(
+        await Docker.connect({
+          clock: globalThis,
+          environment: { DOCKER_HOST: proxy.host },
+        }),
+      );
+      await ReaperHold.take(client, client.host, run, quick, globalThis);
+      const [id] = await reapers(run);
+      assert.ok(id);
+      // The reaper writes the file of its check once, at its start: with no
+      // file, the next HOLD waits.
+      await (await docker.containers.find(id))!.exec({
+        Cmd: ['rm', '/tmp/bind'],
+      });
+      const asked = proxy.requests.length;
+      const taking = ReaperHold.take(
+        client,
+        client.host,
+        run,
+        { ...quick, readiness },
+        clock,
+      );
+      taking.catch(() => {});
+      // Moby answers the start of an exec before it starts its process, so a
+      // HOLD with a process is past the exec step of the hold.
+      await gone(t, async () => {
+        const start = proxy.requests
+          .slice(asked)
+          .find(({ path }) => /^\/exec\/[^/]+\/start$/.test(path));
+        assert.ok(start, 'the start of the exec of HOLD');
+        const { Pid } = await execState(start.path.split('/')[2]!);
+        assert.ok(Pid > 0, 'the process of HOLD');
+      });
+
+      clock.tick(readiness);
+
+      await assert.rejects(within(taking, t.signal, 'the end of the hold'), {
+        message: `The hold of the reaper ${reaperName(run)} was not ready within its readiness bound of ${readiness} ms: the answer of the reaper was still pending after ${readiness} ms, and HOLD waits for the reaper’s check of its socket (before it: the wait for the hold 0 ms, the find of the reaper 0 ms, the inspect of the reaper 0 ms, the exec of HOLD in the reaper 0 ms)`,
+      });
+    },
+  );
+
+  test(
+    'a hold past its readiness bound in the answer of the reaper says that the reads of its state failed, and stays the error of the bound',
+    { skip: proxyless },
+    async (t) => {
+      const run = randomUUID();
+      const readiness = 2_000;
+      const clock = createClock();
+      await using cleanup = new AsyncDisposableStack();
+      cleanup.defer(async () => {
+        await removeRun(run);
+      });
+      await using stack = new AsyncDisposableStack();
+      const proxy = stack.use(await EngineProxy.start(engine));
+      const client = stack.use(
+        await Docker.connect({
+          clock: globalThis,
+          environment: { DOCKER_HOST: proxy.host },
+        }),
+      );
+      await ReaperHold.take(client, client.host, run, quick, globalThis);
+      const [id] = await reapers(run);
+      assert.ok(id);
+      await (await docker.containers.find(id))!.exec({
+        Cmd: ['rm', '/tmp/bind'],
+      });
+      proxy.intercept('GET', /^\/exec\/[^/]+\/json$/, () => {
+        throw new Error('the test refuses the inspect of the exec');
+      });
+      const asked = proxy.requests.length;
+      const taking = ReaperHold.take(
+        client,
+        client.host,
+        run,
+        { ...quick, readiness },
+        clock,
+      );
+      taking.catch(() => {});
+      await gone(t, async () => {
+        const start = proxy.requests
+          .slice(asked)
+          .find(({ path }) => /^\/exec\/[^/]+\/start$/.test(path));
+        assert.ok(start, 'the start of the exec of HOLD');
+        const { Pid } = await execState(start.path.split('/')[2]!);
+        assert.ok(Pid > 0, 'the process of HOLD');
+      });
+
+      clock.tick(readiness);
+
+      await assert.rejects(within(taking, t.signal, 'the end of the hold'), {
+        message: new RegExp(
+          `^The hold of the reaper ${reaperName(run)} was not ready within its readiness bound of ${readiness} ms: the answer of the reaper was still pending after ${readiness} ms, and the reads of the state of HOLD failed: .*the test refuses the inspect of the exec.* \\(before it: `,
+        ),
       });
     },
   );

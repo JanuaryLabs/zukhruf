@@ -12,6 +12,7 @@ import {
   type ContainerProcess,
   type Docker,
   type EngineApi,
+  type ExecProcess,
   ImageNotFoundError,
   IncompleteOutputError,
   type OutputChunk,
@@ -1121,9 +1122,41 @@ async function ask(
     throw error;
   }
   const output = holder[Symbol.asyncIterator]();
-  steps.begin('the answer of the reaper');
+  steps.begin('the answer of the reaper', (signal) =>
+    holdState(reaper, holder, signal),
+  );
   const line = await firstLine(output);
   return line === undefined ? undefined : { line, holder, output };
+}
+
+/**
+ * The slow part of the answer of `reaper` to the exec `holder` of HOLD, from
+ * one read of each of their states (ADR 0020, item 15): the engine has not
+ * started the process (`Pid` 0, also while `Running` is true right after the
+ * start), HOLD waits for the reaper's check of its socket (no BIND), or HOLD
+ * is past that wait and its answer did not arrive.
+ */
+async function holdState(
+  reaper: Container,
+  holder: ExecProcess,
+  signal: AbortSignal,
+): Promise<string> {
+  try {
+    const [exec, bind] = await Promise.all([
+      holder.inspect({ signal }),
+      reaper.stat(BIND, { signal }),
+    ]);
+    if (exec.Pid === 0) return 'the engine has not started the HOLD process';
+    if (exec.Running && bind === undefined)
+      return 'HOLD waits for the reaper’s check of its socket';
+    return 'HOLD answered, and the output did not arrive';
+  } catch (error) {
+    // The state only names the slow part: each failure of its reads is told,
+    // and the error of the bound stays the error of the hold.
+    if (signal.aborted && error === signal.reason)
+      return 'the reads of the state of HOLD did not answer within the request time limit';
+    return `the reads of the state of HOLD failed: ${Error.isError(error) ? error.message : String(error)}`;
+  }
 }
 
 /**
@@ -1133,8 +1166,9 @@ async function ask(
  * the find, the creator lease, the create and the start of the reaper and
  * the pulls of their images wait for their answer. Past the bound, `signal`
  * aborts with an error that names the reaper, the bound and the step of the
- * hold that was still pending (`HoldSteps`). The timer of the bound keeps
- * the process running, unless `ref` is false.
+ * hold that was still pending (`HoldSteps`), with the slow part of a step
+ * that reads its state, read within `requestTimeout` (#7894). The timer of
+ * the bound keeps the process running, unless `ref` is false.
  */
 class ReadinessBound implements Disposable {
   readonly #runId: string;
@@ -1174,14 +1208,26 @@ class ReadinessBound implements Disposable {
     );
     limit.signal.addEventListener(
       'abort',
-      () =>
-        this.#controller.abort(
-          new Error(
-            `The hold of the reaper ${reaperName(this.#runId)} was not ready within its readiness bound of ${readiness} ms: ${this.#steps.describe()}`,
-            { cause: limit.signal.reason },
-          ),
-        ),
+      () => void this.#expire(readiness, limit.signal.reason),
       { once: true },
+    );
+  }
+
+  /** Aborts with the steps of the hold, unless the try ended while the state of its step was read. */
+  async #expire(readiness: number, cause: unknown): Promise<void> {
+    const reads = this.#timers.use(
+      timeout(this.#settings.requestTimeout, {
+        clock: this.#clock,
+        ref: this.#ref,
+      }),
+    );
+    const steps = await this.#steps.describe(reads.signal);
+    if (this.#timers.disposed) return;
+    this.#controller.abort(
+      new Error(
+        `The hold of the reaper ${reaperName(this.#runId)} was not ready within its readiness bound of ${readiness} ms: ${steps}`,
+        { cause },
+      ),
     );
   }
 
@@ -1200,30 +1246,38 @@ class ReadinessBound implements Disposable {
 class HoldSteps {
   readonly #clock: Clock;
   readonly #done: string[] = [];
-  #current: { name: string; began: number };
+  #current: {
+    name: string;
+    began: number;
+    state: ((signal: AbortSignal) => Promise<string>) | undefined;
+  };
 
   constructor(clock: Clock) {
     this.#clock = clock;
     this.#current = {
       name: 'the wait for the hold',
       began: clock.performance.now(),
+      state: undefined,
     };
   }
 
-  /** Ends the step that runs, and begins `name`. */
-  begin(name: string): void {
+  /** Ends the step that runs, and begins `name`. `state` reads the slow part of the step when it is still pending at the bound. */
+  begin(name: string, state?: (signal: AbortSignal) => Promise<string>): void {
     const now = this.#clock.performance.now();
     this.#done.push(
       `${this.#current.name} ${Math.round(now - this.#current.began)} ms`,
     );
-    this.#current = { name, began: now };
+    this.#current = { name, began: now, state };
   }
 
-  describe(): string {
-    const pending = `${this.#current.name} was still pending after ${Math.round(this.#clock.performance.now() - this.#current.began)} ms`;
-    return this.#done.length === 0
-      ? pending
-      : `${pending} (before it: ${this.#done.join(', ')})`;
+  /** The step that runs and its time now, with its slow part, read within `signal`. */
+  async describe(signal: AbortSignal): Promise<string> {
+    const { name, began, state } = this.#current;
+    const done = this.#done.join(', ');
+    const pending = `${name} was still pending after ${Math.round(this.#clock.performance.now() - began)} ms`;
+    const named =
+      state === undefined ? pending : `${pending}, and ${await state(signal)}`;
+    return done === '' ? named : `${named} (before it: ${done})`;
   }
 }
 
