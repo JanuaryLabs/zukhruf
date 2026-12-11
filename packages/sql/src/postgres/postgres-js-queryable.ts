@@ -6,7 +6,7 @@ import {
   joinedSignal,
   refuseInnerIsolationLevel,
 } from './inner-transaction.ts';
-import { mapDriverError } from './postgres-error.ts';
+import { PostgresError, mapDriverError } from './postgres-error.ts';
 import type {
   PostgresIsolationLevel,
   PostgresParameter,
@@ -15,13 +15,17 @@ import type {
 } from './postgres-queryable.ts';
 
 /**
- * The port over a postgres.js `Sql` of the host (ADR 0012). A query runs on
- * the pool of `sql`, and a transaction runs in `sql.begin`, on one connection.
+ * The port over a postgres.js `Sql` of the host (ADR 0012), or over one
+ * connection that the host reserved with `sql.reserve()` (ADR 0014). Over the
+ * pool, a query runs on any connection of the pool, and a transaction runs in
+ * `sql.begin`, on one connection. Over a reserved connection, every call and
+ * every transaction runs on that connection, so each sees its session: its
+ * TEMP tables, its settings and its session locks.
  */
 export class PostgresJsQueryable implements PostgresQueryable {
-  readonly #sql: postgres.Sql;
+  readonly #sql: postgres.Sql | postgres.ReservedSql;
 
-  constructor(sql: postgres.Sql) {
+  constructor(sql: postgres.Sql | postgres.ReservedSql) {
     this.#sql = sql;
   }
 
@@ -30,39 +34,55 @@ export class PostgresJsQueryable implements PostgresQueryable {
     parameters: readonly PostgresParameter[],
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly PostgresRow[]> {
-    return send(this.#sql, sql, parameters, options?.signal);
+    const signal = options?.signal;
+    return untilAborted(run(this.#sql, sql, parameters, signal), signal);
   }
 
   /**
    * Commits when the work resolves, and rolls back when it throws. An abort
-   * rejects at once with the reason: postgres.js withdraws a wait for a
-   * connection (`Leasing.signal`), and a transaction that began rolls back.
+   * rejects with the reason: over the pool at once, since postgres.js
+   * withdraws a wait for a connection (`Leasing.signal`) and rolls back a
+   * transaction that began; over a reserved connection once its ROLLBACK
+   * ended, so that the next call on the connection runs outside the
+   * transaction.
    */
-  async transaction(
+  transaction(
     work: (transaction: PostgresQueryable) => Promise<void>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: PostgresIsolationLevel;
     },
   ): Promise<void> {
+    const sql = this.#sql;
     const signal = options?.signal;
-    const body = async (transaction: postgres.TransactionSql) => {
-      signal?.throwIfAborted();
-      await untilAborted(
-        work(new PostgresJsTransaction(transaction, signal)),
-        signal,
-      );
-    };
     const level = options?.isolationLevel;
-    const begun =
-      level === undefined
-        ? this.#sql.begin(body)
-        : this.#sql.begin(`isolation level ${level}`, body);
-    try {
-      await untilAborted(begun.signal(signal), signal);
-    } catch (error) {
-      throw mapDriverError(error);
-    }
+    if ('reserve' in sql) return inPool(sql, work, signal, level);
+    return onReserved(sql, work, signal, level);
+  }
+}
+
+/** A transaction in `sql.begin`, on a connection that postgres.js leases from the pool for it. */
+async function inPool(
+  sql: postgres.Sql,
+  work: (transaction: PostgresQueryable) => Promise<void>,
+  signal: AbortSignal | undefined,
+  level: PostgresIsolationLevel | undefined,
+): Promise<void> {
+  const body = async (transaction: postgres.TransactionSql) => {
+    signal?.throwIfAborted();
+    await untilAborted(
+      work(new PostgresJsTransaction(transaction, signal)),
+      signal,
+    );
+  };
+  const begun =
+    level === undefined
+      ? sql.begin(body)
+      : sql.begin(`isolation level ${level}`, body);
+  try {
+    await untilAborted(begun.signal(signal), signal);
+  } catch (error) {
+    throw mapDriverError(error);
   }
 }
 
@@ -84,11 +104,10 @@ class PostgresJsTransaction implements PostgresQueryable {
     parameters: readonly PostgresParameter[],
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly PostgresRow[]> {
-    return send(
-      this.#transaction,
-      sql,
-      parameters,
-      joinedSignal(this.#signal, options?.signal),
+    const signal = joinedSignal(this.#signal, options?.signal);
+    return untilAborted(
+      run(this.#transaction, sql, parameters, signal),
+      signal,
     );
   }
 
@@ -110,23 +129,163 @@ class PostgresJsTransaction implements PostgresQueryable {
 }
 
 /**
- * Sends one statement with its positional parameters. postgres.js's
- * `.signal()` cancels it on the server when the signal aborts (a cancel
- * request on a connection of its own, postgres/src/query.js:131-143), and the
- * call rejects at once with the reason.
+ * One transaction on a reserved connection, with the round trips of elt's
+ * PostgresLoad (ADR 0014). BEGIN goes out with the first statement of the
+ * work, as Npgsql prepends it to the next command (`NpgsqlTransaction.Init`).
+ * postgres.js sends each statement without waiting for the one before it, so
+ * COMMIT goes out right after the statements that the work left unawaited.
+ * Postgres runs them in the order sent; once one failed, each later one fails
+ * with 25P02 and COMMIT ends in ROLLBACK, so the transaction rejects with the
+ * first failure in that order.
  */
-async function send(
+async function onReserved(
+  sql: postgres.ReservedSql,
+  work: (transaction: PostgresQueryable) => Promise<void>,
+  signal: AbortSignal | undefined,
+  level: PostgresIsolationLevel | undefined,
+): Promise<void> {
+  signal?.throwIfAborted();
+  // The outcome of each statement of this transaction, BEGIN first, in the
+  // order sent.
+  const sent: Promise<unknown>[] = [];
+  const begin = () => {
+    if (sent.length === 0)
+      keep(
+        sent,
+        run(
+          sql,
+          level === undefined ? 'BEGIN' : `BEGIN ISOLATION LEVEL ${level}`,
+          [],
+          undefined,
+        ),
+      );
+  };
+  const send: Send = (text, parameters, statementSignal) => {
+    begin();
+    const outcome = run(sql, text, parameters, statementSignal);
+    keep(sent, outcome);
+    return outcome;
+  };
+  try {
+    await untilAborted(work(new ReservedTransactionView(send, signal)), signal);
+  } catch (error) {
+    if (sent.length > 0) await run(sql, 'ROLLBACK', [], undefined);
+    const outcomes = await Promise.allSettled(sent);
+    const first = outcomes.find(rejected);
+    if (
+      first !== undefined &&
+      outcomes.some((o) => rejected(o) && o.reason === error)
+    )
+      throw first.reason;
+    throw error;
+  }
+  begin();
+  const ending = sql.unsafe('COMMIT').then(
+    ({ command }) => command,
+    (error: unknown) => {
+      throw mapDriverError(error);
+    },
+  );
+  const [outcomes, command] = await Promise.all([
+    Promise.allSettled(sent),
+    ending,
+  ]);
+  const first = outcomes.find(rejected);
+  if (first !== undefined) throw first.reason;
+  if (command !== 'COMMIT')
+    throw new PostgresError(
+      '25P02',
+      `Postgres ended the transaction in ${command}, not COMMIT: a statement on its connection failed.`,
+      undefined,
+    );
+}
+
+/** Sends a statement of a transaction on a reserved connection, after its BEGIN. */
+type Send = (
+  sql: string,
+  parameters: readonly PostgresParameter[],
+  signal: AbortSignal | undefined,
+) => Promise<readonly PostgresRow[]>;
+
+/**
+ * Keeps a statement's outcome for the end of its transaction, which rejects
+ * with its failure: a statement whose call the work left unawaited rejects
+ * nobody else.
+ */
+function keep(sent: Promise<unknown>[], outcome: Promise<unknown>): void {
+  sent.push(outcome);
+  outcome.catch(reported);
+}
+
+function rejected(
+  outcome: PromiseSettledResult<unknown>,
+): outcome is PromiseRejectedResult {
+  return outcome.status === 'rejected';
+}
+
+/** The work's view of a transaction on a reserved connection: an inner transaction joins it. */
+class ReservedTransactionView implements PostgresQueryable {
+  readonly #send: Send;
+  readonly #signal: AbortSignal | undefined;
+
+  constructor(send: Send, signal: AbortSignal | undefined) {
+    this.#send = send;
+    this.#signal = signal;
+  }
+
+  query(
+    sql: string,
+    parameters: readonly PostgresParameter[],
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<readonly PostgresRow[]> {
+    const signal = joinedSignal(this.#signal, options?.signal);
+    const call = untilAborted(this.#send(sql, parameters, signal), signal);
+    call.catch(reported);
+    return call;
+  }
+
+  /** Joins this transaction: no savepoint, as on SQL Server (ADR 0013). */
+  async transaction(
+    work: (transaction: PostgresQueryable) => Promise<void>,
+    options?: {
+      readonly signal?: AbortSignal;
+      readonly isolationLevel?: PostgresIsolationLevel;
+    },
+  ): Promise<void> {
+    refuseInnerIsolationLevel(options?.isolationLevel);
+    const signal = joinedSignal(this.#signal, options?.signal);
+    await untilAborted(
+      work(new ReservedTransactionView(this.#send, signal)),
+      signal,
+    );
+  }
+}
+
+/** A failure of a statement of a transaction on a reserved connection: the transaction rejects with it. */
+function reported(): void {}
+
+/**
+ * Sends one statement with its positional parameters, and gives the driver's
+ * outcome with its error mapped. A statement with parameters runs as a named
+ * prepared statement (`prepare: true`), so a later run of the same text on
+ * the connection sends no Parse. postgres.js closes the oldest of more than
+ * 1000 on a connection (`postgres/src/connection.js:14`, `register`), and a
+ * host's `prepare: false` keeps every statement unnamed (`pool.js:105`). A
+ * statement without parameters goes in the simple protocol, which prepares
+ * nothing. postgres.js's `.signal()` cancels the statement on the server when
+ * the signal aborts (a cancel request on a connection of its own,
+ * `postgres/src/query.js:131-143`).
+ */
+function run(
   sql: postgres.ISql,
   text: string,
   parameters: readonly PostgresParameter[],
   signal: AbortSignal | undefined,
 ): Promise<readonly PostgresRow[]> {
-  try {
-    return await untilAborted(
-      sql.unsafe(text, [...parameters]).signal(signal),
-      signal,
-    );
-  } catch (error) {
-    throw mapDriverError(error);
-  }
+  return sql
+    .unsafe(text, [...parameters], { prepare: true })
+    .signal(signal)
+    .catch((error: unknown) => {
+      throw mapDriverError(error);
+    });
 }

@@ -11,16 +11,20 @@ The object that keeps open connections to one database and lends them out: `SqlS
 _Avoid_: Pool (the mechanism, not the role), client, database, driver
 
 **Transaction**:
-The work that runs between `BEGIN TRANSACTION` and `COMMIT` or `ROLLBACK` on one connection: `SqlServerTransaction`, over an mssql `Transaction`. It commits when the work resolves, and rolls back when the work throws. A `transaction()` call inside a transaction joins it. It is the one way to run several calls on one session. Go's `sql.Tx`; .NET's `DbTransaction`.
-_Avoid_: Unit of work, trx, tx, nested transaction (SQL Server has no real nested transaction: an inner `COMMIT` only counts down `@@TRANCOUNT`), savepoint (the package makes none), pinned connection (the package has none)
+The work that runs between `BEGIN TRANSACTION` and `COMMIT` or `ROLLBACK` on one connection: `SqlServerTransaction`, over an mssql `Transaction`. It commits when the work resolves, and rolls back when the work throws. A `transaction()` call inside a transaction joins it. On SQL Server it is the one way to run several calls on one session. Go's `sql.Tx`; .NET's `DbTransaction`.
+_Avoid_: Unit of work, trx, tx, nested transaction (SQL Server has no real nested transaction: an inner `COMMIT` only counts down `@@TRANCOUNT`), savepoint (the package makes none), pinned connection (the package pins none; on Postgres the host can give a reserved connection)
 
 **Queryable**:
 The port that a store calls: `query` and `transaction`. A data source and a transaction each implement it. Prisma's `SqlQueryable`; sqlc's `DBTX` in Go. `SqlServerQueryable` and `PostgresQueryable`.
 _Avoid_: Session (zukhruf's own word, which Go uses only for the state on the server), executor, runner, handle
 
 **Adapter**:
-The class that implements `PostgresQueryable` over the host's own Postgres driver: `PostgresJsQueryable` over a postgres.js `Sql`, `NodePostgresQueryable` over a pg `Pool`. The host owns the driver and its pool; the adapter imports only the driver's types ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)). Drizzle's `drizzle-orm/node-postgres` and `drizzle-orm/postgres-js`.
+The class that implements `PostgresQueryable` over the host's own Postgres driver: `PostgresJsQueryable` over a postgres.js `Sql` or a reserved connection, `NodePostgresQueryable` over a pg `Pool`. The host owns the driver and its pool; the adapter imports only the driver's types ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)). Drizzle's `drizzle-orm/node-postgres` and `drizzle-orm/postgres-js`.
 _Avoid_: Driver (postgres.js and pg are the drivers), client, wrapper, data source (the package makes no Postgres pool)
+
+**Reserved connection**:
+One connection of a postgres.js pool that the host holds for itself with `sql.reserve()`: a `ReservedSql`. Over it, every call and every transaction of `PostgresJsQueryable` runs on that one connection, so each sees the session's TEMP tables, settings and session locks. The host reserves it and releases it. Its transaction sends BEGIN with its first statement and COMMIT with its last ones ([ADR 0014](./docs/adr/0014-postgres-js-queryable-takes-a-reserved-connection-and-runs-each-statement-with-parameters-prepared.md)). JDBC's `java.sql.Connection`; Npgsql's `NpgsqlConnection`. The general term is session affinity.
+_Avoid_: Pinned connection (the SQL Server documents use it for what the package does not do), session, lease
 
 **mssql**:
 The npm package (node-mssql) that the SQL Server client is built on. It owns the pool, the borrow check, the transaction and the parameter types, and it runs over tedious, the TDS driver. The package forces four of its settings: `validateConnection: 'socket'`, `requestTimeout: 0`, `pool.acquireTimeoutMillis` and `options.abortTransactionOnError: true` ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)). No host imports it.
@@ -39,6 +43,14 @@ _Avoid_: Kill (`KILL` ends the whole session), abort (the caller's signal), canc
 **XACT_ABORT**:
 A session setting of SQL Server. When it is `ON`, a run-time error rolls back the whole transaction on the server, not only the failed statement. Every connection of this package runs with it `ON`: the package forces mssql's `options.abortTransactionOnError: true`, and tedious sets it at login.
 _Avoid_: Abort on error, auto rollback
+
+**Prepared statement**:
+A statement text that the server parsed once on a connection, under a name, so that a later run of it sends only Bind and Execute. `PostgresJsQueryable` runs each statement with parameters as one (postgres.js `prepare: true`); postgres.js keeps at most 1000 on a connection and closes the oldest. `NodePostgresQueryable` runs unnamed statements: pg keeps a named one with no bound ([ADR 0014](./docs/adr/0014-postgres-js-queryable-takes-a-reserved-connection-and-runs-each-statement-with-parameters-prepared.md)). On SQL Server the package prepares nothing. .NET's `DbCommand.Prepare`; JDBC's `PreparedStatement`.
+_Avoid_: Cached query, plan cache (the server's own cache of plans)
+
+**Flight**:
+What a client sends from a moment when the server has answered all that it got until the next such moment. Each flight after the first waits for the server, so the flights of a transaction count its round trips. A Describe that the client waits for before its Bind costs one flight.
+_Avoid_: Batch (a SQL Server word for a statement text), pipeline (the protocol's own mode), request
 
 **Connection closed**:
 The state of a connection whose session the server or the network ended (`KILL`, a dropped socket). The call on it rejects with `SqlServerConnectionClosedError`, from mssql's `ESOCKET`, `ECONNCLOSED`, `ECONNRESET` or `EINVALIDSTATE`, or from the server's 596, "the session is in the kill state". The package does not borrow again. On Postgres it is `PostgresConnectionClosedError`, from pg's `ECONNRESET` or postgres.js's `CONNECTION_CLOSED`. The same class is the error of a call after the host ended its client: postgres.js's `CONNECTION_ENDED` or `CONNECTION_DESTROYED`, and pg-pool's "Cannot use a pool after calling end on the pool". Prisma's `ConnectionClosed` kind; Go's `driver.ErrBadConn`; SqlClient's `ConnectionState.Broken`.
