@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
-import type { Clock } from '@zukhruf/async';
+import { type Clock, delay } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { quoteIdentifier } from '@zukhruf/sql/sqlserver';
@@ -536,77 +535,85 @@ void test.each(isolations, ({ snapshot, isolation }) =>
 );
 
 test('a holder whose first session comes later than two heartbeat intervals keeps its lease, as the server starts the lease when the grant runs', async (t) => {
-  // Arrange: one warm session that close() gives back, as a pool's, and only
-  // the first connect waits three intervals, as a cold pool over a slow link
-  // (#5973).
+  // Arrange: the heartbeat runs on a clock that the test moves, so a slow
+  // answer of a loaded server spends none of the lease (#6799). The session
+  // of the grant comes three intervals late, as a cold pool's over a slow link
+  // (#5973), and each renewal fails as a connect to a server that is down, so
+  // only the start of the count keeps the lease.
   await using fixture = await sqlServerFixture(process.env);
-  const session = await sqlServerSession(serverAt(fixture.location));
-  try {
-    const pooled: SqlServerSession = {
-      query: (text, parameters) => session.query(text, parameters),
-      on: () => undefined,
-      close: () => {},
-    };
-    const interval = 500;
-    let connects = 0;
-    const store = await sqlServerStoreOn(
-      async () => {
-        if (connects++ === 1) await delay(3 * interval);
-        return pooled;
-      },
-      {
-        heartbeatInterval: interval,
-        leaseDuration: 4 * interval,
-        clock: globalThis,
-      },
-    );
+  const server = serverAt(fixture.location);
+  const refused = await refusedConnect(server);
+  const clock = createClock();
+  let connects = 0;
+  const store = await sqlServerStoreOn(
+    async () => {
+      connects += 1;
+      if (connects > 2) throw refused;
+      if (connects === 2) clock.tick(3 * heartbeatInterval);
+      return sqlServerSession(server);
+    },
+    { heartbeatInterval, leaseDuration, clock },
+  );
+  await using held = await store.acquire(uniqueKey(), { signal: t.signal });
 
-    // Act: the holder renews three times.
-    await using held = await store.acquire(uniqueKey(), { signal: t.signal });
-    await delay(3 * interval);
+  // Act: a lease counted from before the session would have ended three
+  // intervals ago; the one counted from the grant ends in a millisecond.
+  await clock.tickAsync(leaseDuration - 1);
 
-    // Assert
-    assert.equal(held.signal.aborted, false, String(held.signal.reason));
-  } finally {
-    session.close();
-  }
+  // Assert
+  assert.equal(held.signal.aborted, false, String(held.signal.reason));
 });
 
 test('a holder whose renewals take longer than one heartbeat interval keeps its lease, as a renewal may take until the lease ends (#5973)', async (t) => {
-  // Arrange: one warm session that close() gives back, as a pool's; each
-  // connect after the grant's waits one and a half intervals, as a renewal
+  // Arrange: the heartbeat runs on a clock that the test moves, so a slow
+  // answer of a loaded server spends none of the lease (#6799). Each connect
+  // of a renewal waits one and a half intervals on that clock, as a renewal
   // over a slow link.
   await using fixture = await sqlServerFixture(process.env);
-  const session = await sqlServerSession(serverAt(fixture.location));
-  try {
-    const pooled: SqlServerSession = {
-      query: (text, parameters) => session.query(text, parameters),
-      on: () => undefined,
-      close: () => {},
-    };
-    const interval = 500;
-    let connects = 0;
-    const store = await sqlServerStoreOn(
-      async () => {
-        if (connects++ > 1) await delay(1.5 * interval);
-        return pooled;
-      },
-      {
-        heartbeatInterval: interval,
-        leaseDuration: 4 * interval,
-        clock: globalThis,
-      },
+  const server = serverAt(fixture.location);
+  const clock = createClock();
+  let slow = false;
+  let answered = 0;
+  const store = await sqlServerStoreOn(
+    async () => {
+      if (slow) {
+        await delay(1.5 * heartbeatInterval, { clock, signal: t.signal });
+      }
+      const session = await sqlServerSession(server);
+      return {
+        query: async (text, parameters) => {
+          const rows = await session.query(text, parameters);
+          answered += 1;
+          return rows;
+        },
+        on: (event, listener) => session.on(event, listener),
+        close: () => session.close(),
+      };
+    },
+    { heartbeatInterval, leaseDuration, clock },
+  );
+  await using held = await store.acquire(uniqueKey(), { signal: t.signal });
+  const grantedAnswers = answered;
+  slow = true;
+
+  // Act: two renewals, each answered one and a half intervals after it
+  // started; a holder that gave a renewal one interval, or stopped two
+  // intervals after its last renewal, lost its lease in the first one.
+  const renewedSlowly = async (answers: number) => {
+    await clock.tickAsync(heartbeatInterval);
+    await clock.tickAsync(1.5 * heartbeatInterval);
+    await waitFor(
+      () => assert.ok(held.signal.aborted || answered === answers),
+      { signal: t.signal },
     );
+  };
+  await renewedSlowly(grantedAnswers + 1);
+  await renewedSlowly(grantedAnswers + 2);
+  slow = false;
 
-    // Act: the holder renews twice.
-    await using held = await store.acquire(uniqueKey(), { signal: t.signal });
-    await delay(5 * interval);
-
-    // Assert
-    assert.equal(held.signal.aborted, false, String(held.signal.reason));
-  } finally {
-    session.close();
-  }
+  // Assert
+  assert.equal(held.signal.aborted, false, String(held.signal.reason));
+  assert.equal(answered, grantedAnswers + 2, 'Both renewals must be answered');
 });
 
 /**
