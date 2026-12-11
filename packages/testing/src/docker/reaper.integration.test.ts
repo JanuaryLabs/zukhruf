@@ -455,7 +455,7 @@ async function proxiedReaper(
     const address = relay.address();
     assert.ok(address !== null && typeof address === 'object');
     body.Env = [
-      ...(body.Env ?? []),
+      ...body.Env,
       `DOCKER_HOST=tcp://host.docker.internal:${address.port}`,
     ];
   }
@@ -2230,8 +2230,8 @@ exec sleep 3600`,
       all: true,
       filters: { label: [`${REAPER_LABEL}=${run}`] },
     });
-    assert.ok(entry);
-    assert.doesNotMatch(entry.Command ?? '', /\n/);
+    assert.ok(entry?.Command !== undefined, 'the engine lists a command');
+    assert.doesNotMatch(entry.Command, /\n/);
     assert.ok(
       Buffer.byteLength(JSON.stringify(entry)) < 4_096,
       `the entry has ${Buffer.byteLength(JSON.stringify(entry))} bytes`,

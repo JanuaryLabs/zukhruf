@@ -4914,12 +4914,13 @@ describe('A Pool host while another connection holds the write lock of the store
       { name: 'lock wait host', env: process.env, clock: globalThis },
     ).start({ stderr: 'inherit' });
     const [line] = await untilAborted(Array.fromAsync(host.lines()), t.signal);
+    assert.ok(line, 'the lock wait host printed its report');
     const report: {
       waitedForTheLock: boolean;
       result: { output: string } | { error: string };
       mainLateness: number;
       controlLateness: number;
-    } = JSON.parse(line ?? 'null');
+    } = JSON.parse(line);
     t.diagnostic(
       `timer lateness while the lock was held: main ${report.mainLateness} ms, control ${report.controlLateness} ms`,
     );
