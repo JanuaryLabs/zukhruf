@@ -547,10 +547,11 @@ class HfFileSystem implements FileSystem {
 
 - [Keep a state file that a crash never corrupts](./docs/recipes/keep-a-state-file-that-a-crash-never-corrupts.md)
 - [Give each test its own temporary directory](./docs/recipes/give-each-test-its-own-temporary-directory.md)
+- [Read parquet rows at a Hub commit](./docs/recipes/read-parquet-rows-at-a-hub-commit.md)
 
 **Design for review**
 
-- [Read-only file systems](./docs/design/file-systems/README.md): the API on paper of `FileSystem`, `DirFileSystem` and `HfFileSystem`, with four draft recipes (#7891). No code exists yet.
+- [Read-only file systems](./docs/design/file-systems/README.md): the API on paper of `FileSystem`, `DirFileSystem` and `HfFileSystem`, built in 75331964 (#7891); its recipes run once the layouts of `@zukhruf/evals/ranking` exist (#7920).
 
 **Decisions**
 
@@ -564,8 +565,8 @@ class HfFileSystem implements FileSystem {
 - [ADR 0008](./docs/adr/0008-a-file-lock-refuses-a-file-that-its-process-cannot-write.md): a file lock refuses a file that its process cannot write.
 - [ADR 0009](./docs/adr/0009-a-temporary-directory-writes-the-files-of-a-record-and-a-path-is-valid-as-go-fs-validpath-says.md): a temporary directory writes the files of a record, and a path is valid as Go's `fs.ValidPath` says.
 - [ADR 0010](./docs/adr/0010-a-presence-opens-through-a-moment-that-another-handle-holds-its-lock.md): a presence opens through a moment that another handle holds its lock.
-- [ADR 0011](./docs/adr/0011-read-only-file-systems-are-part-of-zukhruf-fs-and-the-hugging-face-one-is-a-subpath-with-an-optional-peer.md): read-only file systems are part of `@zukhruf/fs`, and the Hugging Face one is a subpath with an optional peer (accepted, no code yet).
-- [ADR 0012](./docs/adr/0012-a-file-system-opens-a-file-by-its-name-and-gives-nodes-filehandle-as-gos-fs-fs-opens-an-fs-file.md): a file system opens a file by its name and gives Node's `FileHandle`, as Go's `fs.FS` opens an `fs.File` (accepted, no code yet).
-- [ADR 0013](./docs/adr/0013-a-missing-file-is-a-filenotfounderror-that-open-rejects-with.md): a missing file is a `FileNotFoundError` that `open` rejects with (accepted, no code yet).
-- [ADR 0014](./docs/adr/0014-a-hugging-face-file-system-reads-only-at-a-commit-through-the-cache-folder-that-the-caller-gives.md): a Hugging Face file system reads only at a commit, through the cache folder that the caller gives (accepted, no code yet).
-- [ADR 0015](./docs/adr/0015-a-snapshot-names-the-bytes-of-a-whole-file-system.md): a snapshot names the bytes of a whole file system (accepted, no code yet).
+- [ADR 0011](./docs/adr/0011-read-only-file-systems-are-part-of-zukhruf-fs-and-the-hugging-face-one-is-a-subpath-with-an-optional-peer.md): read-only file systems are part of `@zukhruf/fs`, and the Hugging Face one is a subpath with an optional peer (accepted).
+- [ADR 0012](./docs/adr/0012-a-file-system-opens-a-file-by-its-name-and-gives-nodes-filehandle-as-gos-fs-fs-opens-an-fs-file.md): a file system opens a file by its name and gives Node's `FileHandle`, as Go's `fs.FS` opens an `fs.File` (accepted).
+- [ADR 0013](./docs/adr/0013-a-missing-file-is-a-filenotfounderror-that-open-rejects-with.md): a missing file is a `FileNotFoundError` that `open` rejects with (accepted).
+- [ADR 0014](./docs/adr/0014-a-hugging-face-file-system-reads-only-at-a-commit-through-the-cache-folder-that-the-caller-gives.md): a Hugging Face file system reads only at a commit, through the cache folder that the caller gives (accepted).
+- [ADR 0015](./docs/adr/0015-a-snapshot-names-the-bytes-of-a-whole-file-system.md): a snapshot names the bytes of a whole file system (accepted).

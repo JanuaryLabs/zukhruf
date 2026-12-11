@@ -1,6 +1,6 @@
 # File systems in `@zukhruf/fs` — design for review
 
-> **Design for review (backlog #7891).** This page, ADRs 0011 to 0015, [ranking ADR 0013](../../../../evals/docs/adr/ranking/0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md) of `@zukhruf/evals` and four draft recipes hold the API on paper. On 2026-12-11 Ezz accepted ADRs 0011 to 0015, a read of a test collection through a file system, and the move of `./ranking` off its static methods ("Mapper + formats"), and gave the go to build the file systems; the recipes drop "draft" when their programs run with real output.
+> **Design (backlog #7891), accepted and built.** The file systems of ADRs 0011 to 0015 shipped in 75331964. The layouts and formats of [ranking ADR 0013](../../../../evals/docs/adr/ranking/0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md) of `@zukhruf/evals` are #7920; three draft recipes wait for them, and the parquet recipe runs.
 
 An eval reads its data from files: the corpus, the queries and the qrels of a test collection, or the rows of a dataset. The files are in a folder on the disk, or in a Hugging Face Hub repository. Today four repositories read these files with code of their own. This page gives one way to read them: a **file system** opens a file by its name and names the bytes that it holds.
 
@@ -31,7 +31,7 @@ The owner ruled two splits on 2026-12-11:
 | A layout of `@zukhruf/evals/ranking` reads through it: `new BeirLayout({ split }).read(fileSystem)` (ranking ADR 0013) | An expected snapshot that `DirFileSystem` refuses to differ from, as `go.sum` and npm's `integrity` do: when a host keeps a lock of frozen data.                                           | Writing: a file system here only reads, as Go's `fs.FS` does. The write helpers of `@zukhruf/fs` write.                    |
 |                                                                                                                        |                                                                                                                                                                                            | Reading the environment (`HF_HOME`, `HF_TOKEN`): the package keeps its `layer:island` tag, so the host gives these values. |
 
-## Read the files of a pinned tree (README section, draft)
+## Read the files of a pinned tree (now a section of the README)
 
 Make the file system once. Then give it to each format that reads a file of it, and record its snapshot beside the result.
 
