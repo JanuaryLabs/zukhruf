@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-11 (backlog #7148).
 
+Amended on 2026-12-11 (1316e99d, T2): `@zukhruf/sqlite-queue`'s `Activity.isAttachable` did not stay on pg-boss's types, as Consequences below says. One generic guard in `@zukhruf/async`, `isAttachable<C extends object>(clock: C): clock is C & Pick<AttachableClock, 'attach'>`, narrows both `WallClock` and pg-boss's `Clock` (which has no `performance`), so the queue's own guard was deleted.
+
 Decision-makers: Ezz ruled on 2026-12-11 at about 18:45Z, after he asked to "zoom out and question things". The question was "IdleClock: drop the async_hooks idle inference and follow pg-boss's TestClock (test steps time; attached targets settle first)?". His answer was "pg-boss model". At about 19:05Z he approved the API on paper ([test-clock.md](../design/test-clock.md)) and decided its two open splits: the crawler of elt counts its own requests and attaches its `idle()`, as pg-boss does, with `AttachableClock` moved into `@zukhruf/async`; and `until(promise)` is in the first release, because four places step a clock until a promise settles (Rule of Three). The zukhruf session 25395156 wrote this record and the paper from those rulings, from the evidence of steps S2 to S4 of #7148, and from the sources of pg-boss 12.39.0 and `@sinonjs/fake-timers` 15.5.0. It chose what `until` does when nothing can settle its promise (rule 12).
 
 [ADR 0055](./0055-a-test-clock-moves-on-its-own-only-while-its-test-is-idle-and-only-to-its-next-timer.md) gave a test `IdleClock`, a fake clock that moves on its own. It infers from `async_hooks` and diagnostics channels that the work of the test is idle, and then fires the next timer. Steps S2 (0bfef72a) and S3 (cfa3ade3) shipped it in `@zukhruf/testing` 0.8.465 and 0.8.468. No consumer uses it yet. Steps S3 and S4 found that the inference cannot be made correct on Node.js:
@@ -56,7 +58,7 @@ The consumers still need a clock that does not run ahead of their work (ADR 0055
 
 ## Confirmation
 
-Nothing is built yet. The build of `@zukhruf/async`'s `AttachableClock` comes first, with the move of its two consumers. Then the build replaces the area in one step, with its tests written red first, in `src/clock/test-clock.test.ts`:
+`@zukhruf/async`'s `AttachableClock` and `isAttachable` are built, with the move of their two consumers (1316e99d: async's `clock.test.ts`, 3 mutants CAUGHT). Next, the build replaces the area in one step, with its tests written red first, in `src/clock/test-clock.test.ts`:
 
 - `tick(10_000)` over a 10 s wait ends the wait at 10 s of monotonic time and of wall time.
 - `tick(ms)` fires each due timer at its own time, in the order of the due times, and a timer that a callback arms before the target fires in the same step.
