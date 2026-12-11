@@ -1,6 +1,6 @@
 # Draft recipe: Know when a result is stale
 
-> **Draft for zukhruf #7891, waiting for Ezz's go; no code yet.** The program shows the API on paper ([design](../design/file-systems/README.md)), so it cannot run before the code exists. Its snapshots come from `dirhash.HashDir(dir, "", dirhash.Hash1)` of Go (golang.org/x/mod) on the same files, before and after the same change (session e4889382, 2026-12-11).
+> **Draft for zukhruf #7891.** Ezz gave the go on 2026-12-11, and the code is being built; the recipe drops "draft" when its program runs with real output. The program shows the API ([design](../design/file-systems/README.md)). Its snapshots come from `dirhash.HashDir(dir, "", dirhash.Hash1)` of Go (golang.org/x/mod) on the same files, before and after the same change (session e4889382, 2026-12-11).
 
 **Use case.** An evaluation keeps its results: runs, judgments, scores. It must run a stage again when the data under the stage changes, and only then. retrieval-eval found two ways to miss a change (#7866 finding 7): the bytes of a file change, or the host reads another part of the same data, such as another split. A key that misses either keeps a stale result as up to date.
 
