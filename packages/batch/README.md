@@ -2,8 +2,8 @@
 
 `@zukhruf/batch` sends many AI SDK text requests and gives one result for each request. Each request carries its own prompt and settings, as in the AI SDK. The batch holds how the requests travel, and the model and provider options that a request without its own goes to ([ADR 0007](./docs/adr/0007-a-batch-holds-the-default-model-and-provider-options-and-a-request-may-replace-them.md)):
 
-- **`ProviderBatch`** sends them through the provider's batch API, such as Anthropic's Message Batches or OpenAI's Batch API. The provider runs them at its batch price, which is usually half the normal price, within 24 hours.
-- **`LocalBatch`** sends each request as its own `generateText` call, at most `concurrency` at once, for a provider with no batch API, such as OpenRouter. It costs the full price and has no wait.
+- **`ProviderBatch`** sends them through the provider's batch API, such as Anthropic's Message Batches, OpenAI's Batch API or OpenRouter's Batch API. The provider runs them at its batch price, which is usually half the normal price, within 24 hours.
+- **`LocalBatch`** sends each request as its own `generateText` call, at most `concurrency` at once, for a provider or a model with no batch API, such as an OpenRouter model with no `:batch` variant. It costs the full price and has no wait.
 
 Both give the AI SDK's own batch item for each request, so one batch replaces the other and the code that reads the results does not change. The item's output is `unknown`: the caller narrows it with its own schema where it reads it ([ADR 0006](./docs/adr/0006-a-result-carries-its-output-as-unknown-and-the-caller-narrows-it.md)). A succeeded item also carries its `cost` in US dollars, from [genai-prices](https://github.com/pydantic/genai-prices) ([ADR 0009](./docs/adr/0009-a-batch-prices-each-succeeded-result-with-genai-prices.md)).
 
@@ -73,7 +73,28 @@ batch.send({
 });
 ```
 
-### Send through a provider with no batch API
+### Send through OpenRouter's Batch API
+
+`OpenRouterBatch` comes from the subpath `@zukhruf/batch/openrouter`, which needs `@openrouter/ai-sdk-provider`. It is the batch API of [OpenRouter's Batch API](https://openrouter.ai/docs/guides/features/batch-api), as `anthropic.experimental_batch()` is Anthropic's ([ADR 0011](./docs/adr/0011-openrouters-batch-api-is-a-batch-api-of-this-package.md)). The model is a `:batch` model id, which genai-prices prices under its provider `openrouter`. `provider` is OpenRouter's batch routing: the providers that may run the batch (`only`), and whether it may move to another (`allow_fallbacks`). Like `createOpenRouter`, it reads `OPENROUTER_API_KEY` when it is given no `apiKey`.
+
+```ts
+import { ProviderBatch } from '@zukhruf/batch';
+import { OpenRouterBatch } from '@zukhruf/batch/openrouter';
+
+const batch = new ProviderBatch({
+  provider: new OpenRouterBatch({ provider: { only: ['morph'] } }),
+  model: 'deepseek/deepseek-v4.1-flash-1017:batch',
+  reference: 'reviews.batch.json',
+  interval: 30_000,
+  clock: globalThis,
+});
+```
+
+One OpenRouter batch holds one model, so every request of a send goes to the same model.
+
+### Send to a model with no batch API
+
+OpenRouter's `z-ai/glm-5.4` has no `:batch` variant (catalog, 2026-12-12), so its requests go one call each:
 
 ```ts
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
@@ -82,7 +103,7 @@ import { LocalBatch } from '@zukhruf/batch';
 
 const batch = new LocalBatch({
   provider: createOpenRouter({}),
-  model: 'deepseek/deepseek-v4.1-flash',
+  model: 'z-ai/glm-5.4',
   concurrency: 4,
 });
 // batch.send({ requests, output, signal }) is unchanged: the same requests give results of the same shape.
@@ -149,6 +170,10 @@ A request with no `maxOutputTokens` gets the model's maximum output (for example
 | `ProviderBatch.estimate(...)`                                                                  | No requests: `counted` at zero, and nothing is called. Else the same filled requests and price lookup as `send`, then: a file at `reference` with the same `sha256` gives `resumed`, and one with another `sha256` throws `BatchMismatchError`; no `counter` gives `uncounted`; else the counter counts each request, and each is priced at its counted input with no output (`low`) and with its most output (`high`).                                                                                                                                                                                                                 |
 | `LocalBatch.estimate(...)`                                                                     | No requests: `counted` at zero. Else the same filled requests and standard price lookup as each call, then `uncounted` with no `counter`, or the count and price as in `ProviderBatch`. A request whose model the provider does not have is not counted: its send is a failed result, which costs nothing.                                                                                                                                                                                                                                                                                                                              |
 | `AnthropicTokenCounter.count(...)`                                                             | `startBatch` with a batch API of its own (`createAnthropic({ apiKey, baseURL, fetch })`), whose `fetch` keeps the `POST …/messages/batches` body and sends nothing. Then for each request, at most 10 at once, `POST …/messages/count_tokens` with only the fields that the endpoint takes (`model`, `messages`, `system`, `output_config`, `tools` and the other fields of `MessageCountTokensParams`). The most output is the request's `max_tokens`.                                                                                                                                                                                 |
+| `new OpenRouterBatch({ apiKey, baseURL, provider })`                                           | Keeps the inputs. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `OpenRouterBatch`, start                                                                       | For each request, the `doGenerate` of `createOpenRouter({ apiKey, baseURL, fetch }).chat(model)`, whose `fetch` keeps the `POST …/chat/completions` request and sends nothing. Then `POST …/batches` with `endpoint`, `model`, `provider` and `callback_url` before `requests` (OpenRouter answers 400 when `requests` comes first), each request as `{ custom_id, body }` with the kept body, and the kept headers.                                                                                                                                                                                                                    |
+| `OpenRouterBatch`, status                                                                      | `GET …/batches/{id}`: `validating`, `in_progress` and `finalizing` are `pending`; `completed` is `completed`; `failed`, `expired` and `cancelled` are `failed`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `OpenRouterBatch`, results                                                                     | `GET …/batches/{id}/results`, then each next page by its `next_cursor`. A row's `response.body` goes through the chat model's `doGenerate`, whose `fetch` answers with that body and its `status_code`; a row with an `error`, or a body the chat model refuses, is a `failed` item. An empty first page reads `GET …/batches/{id}`, and rejects with the batch's `error.message`.                                                                                                                                                                                                                                                      |
 | `ProviderBatch.send(...)`, a file at `reference`                                               | After the same price lookup: when its `sha256` is the sha256 of these requests (with the batch's model and provider options filled in) and the output's JSON schema, the same steps from the wait on. Else `BatchMismatchError`, and nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                   |
 | `new LocalBatch({ provider, counter, model, providerOptions, concurrency })`                   | Keeps the inputs. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `LocalBatch.send(...)`                                                                         | Each request without its own `model` or `providerOptions` takes the batch's, then `ErrGroup.map` of `@zukhruf/async` runs `generateText` for each request through `provider.languageModel(model)`, at most `concurrency` at once, each as a `LocalCall`. The call looks up the standard price of the language model's `provider` and `modelId` at zero usage before `generateText` (`UnknownPriceError` for a model genai-prices has no price for), and turns its reply or its error into a result, a succeeded one with the `cost` of its `usage`. Each result is given as soon as its call ends. No requests: no result, and no call. |
@@ -180,6 +205,9 @@ A `send` with no requests gives no result and ends, from either batch ([ADR 0008
 | Any error that is not an AI SDK error in `LocalBatch`          | A defect, such as a `TypeError`. It stops the batch.                                                                                                                                            | Fix the defect.                                          |
 | `APICallError` from `AnthropicTokenCounter`                    | Anthropic's `count_tokens` refused a count, such as a 429 above the rate limit. The estimate rejects, and nothing is paid.                                                                      | Estimate again later.                                    |
 | `LoadAPIKeyError` from `AnthropicTokenCounter`                 | The counter has no `apiKey` and the environment has no `ANTHROPIC_API_KEY`. The estimate rejects before any call.                                                                               | Pass `apiKey`, or set `ANTHROPIC_API_KEY`.               |
+| `InvalidArgumentError` from `OpenRouterBatch`                  | The requests of a send go to more than one model. One OpenRouter batch holds one model. The send rejects, and no batch is created.                                                              | Send each model in its own batch.                        |
+| `Error` from `OpenRouterBatch`, "ended as failed"              | OpenRouter ended the batch as `failed`, `expired` or `cancelled` with no results, such as "Failed to submit batch to provider." The file at `reference` stays.                                  | Read the reason, delete the file, and send again.        |
+| `LoadAPIKeyError` from `OpenRouterBatch`                       | The batch has no `apiKey` and the environment has no `OPENROUTER_API_KEY`. The send rejects before any call.                                                                                    | Pass `apiKey`, or set `OPENROUTER_API_KEY`.              |
 | Errors of `startBatch`, `getBatchStatus` and `getBatchResults` | The provider cannot start or read the batch.                                                                                                                                                    | As the AI SDK documents them.                            |
 
 ## What the package does not do
@@ -189,7 +217,8 @@ A `send` with no requests gives no result and ends, from either batch ([ADR 0008
 - **The `cost` is the price at the time the result is read.** genai-prices gives the price of today, not of the day the provider ran the request.
 - It has no default provider. The AI SDK's batch functions send to the Vercel AI Gateway when no provider is given, so `provider` is required.
 - It runs no tools: a provider batch never runs a tool, so `BatchRequest` has no `tools`.
-- It does not split a job that is bigger than the provider's limit (Anthropic: 100,000 requests or 256 MB in one batch).
+- It does not split a job that is bigger than the provider's limit (Anthropic: 100,000 requests or 256 MB in one batch; OpenRouter: 200 MB).
+- **`OpenRouterBatch` sends only to `/v1/chat/completions`.** OpenRouter's batch also takes `/v1/responses`, `/v1/messages` and others; the package's requests are text requests of the chat model.
 - It does not cancel a provider batch when the signal aborts.
 - **It never counts tokens itself.** No tokenizer and no characters ÷ 4: a batch with no token counter gives `uncounted` ([ADR 0010](./docs/adr/0010-a-batch-estimates-a-send-from-the-providers-own-token-count-and-its-price.md)). Only `AnthropicTokenCounter` calls an API itself, Anthropic's `count_tokens`, because the AI SDK has no count API (vercel/ai#19376).
 - **It has no token counter for OpenAI, Gemini, the AI Gateway or OpenRouter.** The AI Gateway and OpenRouter have no count endpoint.
@@ -305,6 +334,24 @@ class AnthropicTokenCounter implements TokenCounter {
   });
 }
 
+// From @zukhruf/batch/openrouter. With no apiKey, createOpenRouter reads
+// OPENROUTER_API_KEY; baseURL is OpenRouter's API by default. provider is
+// OpenRouter's batch routing.
+class OpenRouterBatch implements Extract<
+  Experimental_BatchProvider,
+  { doStartBatch: unknown }
+> {
+  readonly provider: 'openrouter.batch';
+  constructor(options?: {
+    readonly apiKey?: string;
+    readonly baseURL?: string;
+    readonly provider?: {
+      readonly only: readonly string[];
+      readonly allow_fallbacks?: boolean;
+    };
+  });
+}
+
 class BatchMismatchError extends Error {
   readonly path: string;
 }
@@ -319,11 +366,13 @@ class UnknownPriceError extends Error {
 
 ## Why not an npm package
 
-| Candidate                 | Last release | Downloads a week | Why not                                                                                                                                                                                                                                                                              |
-| ------------------------- | ------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ai` 7.1.3 alone          | 2026-12-09   | —                | Has the provider batch functions, but no local batch, no wait and no resume file: each caller writes them.                                                                                                                                                                           |
-| `@agentproto/batch` 0.2.5 | 2026-12-03   | 2,649            | One contract over Anthropic, OpenRouter and a local queue, with a store and a poll helper. Its requests are raw Anthropic Messages bodies, not AI SDK requests: structured output is a hand-written `output_config` and a hand-parsed reply. It takes no `AbortSignal` and no clock. |
-| `llm-batchkit` 0.3.1      | 2026-11-27   | 121              | Lints, splits and submits JSONL files from a CLI, for OpenAI and Azure.                                                                                                                                                                                                              |
+| Candidate                                       | Last release | Downloads a week | Why not                                                                                                                                                                                                                                                                              |
+| ----------------------------------------------- | ------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ai` 7.1.3 alone                                | 2026-12-09   | —                | Has the provider batch functions, but no local batch, no wait and no resume file: each caller writes them.                                                                                                                                                                           |
+| `@agentproto/batch` 0.2.5                       | 2026-12-03   | 2,649            | One contract over Anthropic, OpenRouter and a local queue, with a store and a poll helper. Its requests are raw Anthropic Messages bodies, not AI SDK requests: structured output is a hand-written `output_config` and a hand-parsed reply. It takes no `AbortSignal` and no clock. |
+| `@openrouter/ai-sdk-provider` 3.1.0             | —            | —                | OpenRouter's own AI SDK provider. It has no batch API ([ADR 0011](./docs/adr/0011-openrouters-batch-api-is-a-batch-api-of-this-package.md)).                                                                                                                                         |
+| `@ai-sdk/openai` 4.0.133 `experimental_batch()` | —            | —                | Uploads a JSONL file and creates the batch with its `input_file_id` and no model; OpenRouter's batch takes its requests inline with one top-level model.                                                                                                                             |
+| `llm-batchkit` 0.3.1                            | 2026-11-27   | 121              | Lints, splits and submits JSONL files from a CLI, for OpenAI and Azure.                                                                                                                                                                                                              |
 
 ## Who uses it
 

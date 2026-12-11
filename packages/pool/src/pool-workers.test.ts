@@ -1328,12 +1328,15 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
 // Real worker processes on a fake clock: each job waits on the clock, so a
 // window of two seconds takes no real time, and the time of each job is
 // exact. Each sizing reads a plain computer, not the process, so the tests
-// run at the same time.
+// run at the same time. The claims of a sizing over many steps run on the
+// sizing alone, fed by a model of the work, in climbing.test.ts; this test
+// proves that the store, the owner and its workers follow the sizing. It runs
+// Gradient, which reads both the start and the end of each job from the pool.
 describe(
   'PoolWorkers sizes its workers on a fake clock',
   { concurrency: true },
   () => {
-    test('a hill-climbing owner grows past its first two workers while a backlog of slow jobs waits', async (t) => {
+    test('a Gradient owner grows past its first two workers while a backlog of slow jobs waits', async (t) => {
       await using folder = await new TemporaryFiles().directory('pool-');
       const store = join(folder.path, 'store.sqlite');
       await using clock = new TestClock(t, Date.now());
@@ -1346,7 +1349,7 @@ describe(
       });
       await using workers = lendingOn(clock, store, {
         // Room for four workers: four CPUs, and memory for many more.
-        size: new HillClimbing({
+        size: new Gradient({
           memoryPerWorker: 1,
           computer: {
             availableParallelism: () => 4,
@@ -1356,8 +1359,8 @@ describe(
         startup: new Parallel(),
         eviction: new NoEviction(),
         create: () => {
-          // Each job takes 20 ms on the clock, so every worker added adds as
-          // much.
+          // Each job takes 20 ms on the clock with any number of workers, so
+          // every worker added pays.
           const worker = new Working(async () => {
             await delay(20, { clock, signal: undefined });
             ended++;
@@ -1403,200 +1406,6 @@ describe(
 // own, where a job takes 60 ms with two workers, 75 ms (1.25 times) with
 // three, and 100 ms (1.67 times) with four.
 void describe('an owner whose sizing keeps learning', () => {
-  void test.each(
-    [
-      { Learning: HillClimbing, units: 3, own: 0 },
-      { Learning: Gradient, units: 2, own: 10 },
-    ],
-    ({ Learning, units, own }) =>
-      test(
-        `a ${Learning.name} owner that settled grows again when the work changes so that one more worker pays`,
-        {
-          skip: '#7115: each step settles the store threads in real time, so on a 4-CPU CI runner the test needs more than 300 s',
-        },
-        async (t) => {
-          await using clock = new TestClock(t, Date.now());
-          const changes = new Conditions();
-          await using folder = await new TemporaryFiles().directory('pool-');
-          const store = join(folder.path, 'store.sqlite');
-          await using pool = new Pool({ kind: echo(), store, clock });
-          const engine = new PQueue({ concurrency: units });
-          const created: EchoWorker[] = [];
-          // The worker processes are the test's: their work holds the clock.
-          await using _children = await clock.attach({
-            idle: () => workersIdle(created),
-          });
-          const load = closedLoad(pool, 16, changes);
-          const job = async () => {
-            await delay(own, { clock, signal: undefined });
-            await engine.add(() => delay(50, { clock, signal: undefined }));
-          };
-          await using owner = lendingOn(clock, store, {
-            // Four CPUs, and memory for many more workers.
-            size: new Learning({
-              memoryPerWorker: 1,
-              computer: {
-                availableParallelism: () => 4,
-                availableMemory: () => 2 ** 40,
-              },
-            }),
-            startup: new Parallel(),
-            eviction: new NoEviction(),
-            create: () => {
-              const worker = new Working(load.work(job), changes);
-              worker.release();
-              created.push(worker);
-              changes.check();
-              return worker;
-            },
-          });
-          await owner.ready();
-          await load.start();
-          try {
-            // The pool closes the worker of a step that did not pay: it settled.
-            await untilDropped(t, clock, changes, owner, created);
-            const known = created.length;
-
-            // Four units: a fourth worker pays for both sizings.
-            engine.concurrency = 4;
-
-            // A step with one more worker starts it. The pool keeps the
-            // worker when it pays, and closes it after the step when it does
-            // not.
-            await clock.until(changes.when(() => created.length > known));
-            const added = created[known]!;
-            await clock.tick(15_000);
-            await untilExited(t, owner, created);
-            assert.equal(
-              added.dead,
-              false,
-              'the pool kept the worker that paid',
-            );
-          } finally {
-            load.stop();
-            await clock.until(changes.when(load.drained));
-          }
-        },
-      ),
-  );
-
-  void test.each(
-    [
-      { Learning: HillClimbing, units: 3, own: 0 },
-      { Learning: Gradient, units: 2, own: 10 },
-    ],
-    ({ Learning, units, own }) =>
-      test(
-        `a ${Learning.name} owner shrinks only after fewer workers did as well in two steps in a row`,
-        {
-          skip: '#7115: each step settles the store threads in real time, so on a 4-CPU CI runner the test needs more than 300 s',
-        },
-        async (t) => {
-          await using clock = new TestClock(t, Date.now());
-          const changes = new Conditions();
-          await using folder = await new TemporaryFiles().directory('pool-');
-          const store = join(folder.path, 'store.sqlite');
-          await using pool = new Pool({ kind: echo(), store, clock });
-          const engine = new PQueue({ concurrency: units });
-          let thrashing = false;
-          const created: EchoWorker[] = [];
-          // The worker processes are the test's: their work holds the clock.
-          await using _children = await clock.attach({
-            idle: () => workersIdle(created),
-          });
-          const load = closedLoad(pool, 16, changes);
-          const job = async () => {
-            await delay(own, { clock, signal: undefined });
-            await engine.add(() =>
-              delay(thrashing ? 30 * engine.pending ** 2 : 50, {
-                clock,
-                signal: undefined,
-              }),
-            );
-          };
-          await using owner = lendingOn(clock, store, {
-            // Four CPUs, and memory for many more workers.
-            size: new Learning({
-              memoryPerWorker: 1,
-              computer: {
-                availableParallelism: () => 4,
-                availableMemory: () => 2 ** 40,
-              },
-            }),
-            startup: new Parallel(),
-            eviction: new NoEviction(),
-            create: () => {
-              const worker = new Working(load.work(job), changes);
-              worker.release();
-              created.push(worker);
-              changes.check();
-              return worker;
-            },
-          });
-          await owner.ready();
-          await load.start();
-          const timeline: { at: number; lent: number; idle: number }[] = [];
-          let sampler = clock.setTimeout(function sample() {
-            const { lent, idle } = owner.stats;
-            timeline.push({ at: clock.Date.now(), lent, idle });
-            sampler = clock.setTimeout(sample, 20);
-          }, 20);
-          try {
-            // The pool closes the worker of a step that did not pay: it settled.
-            await untilDropped(t, clock, changes, owner, created);
-            const settled = created.filter((worker) => !worker.dead);
-
-            // The engine thrashes: a job takes longer the more jobs share it,
-            // so fewer workers do as well for both sizings.
-            thrashing = true;
-            engine.concurrency = Infinity;
-
-            await untilDropped(t, clock, changes, owner, settled);
-            const shrank = timeline.length;
-            // A step with fewer workers runs fewer for a whole window and
-            // keeps the others alive and idle. A step with one more lends one
-            // more, so the steps with fewer after it were in a row.
-            let steps = 0;
-            let since: number | undefined;
-            for (const { at, lent, idle } of timeline.slice(0, shrank)) {
-              if (lent > settled.length) {
-                steps = 0;
-                since = undefined;
-              } else if (
-                lent < settled.length &&
-                lent + idle === settled.length
-              )
-                since ??= at;
-              else {
-                if (since !== undefined && at - since >= 1_000) steps++;
-                since = undefined;
-              }
-            }
-            assert.equal(steps, 2, `the pool shrank after ${steps} such steps`);
-
-            // The work gets light again: the size the pool left pays again.
-            thrashing = false;
-            engine.concurrency = units;
-            const known = created.length;
-
-            await clock.until(changes.when(() => created.length > known));
-            const added = created[known]!;
-            await clock.tick(15_000);
-            await untilExited(t, owner, created);
-            assert.equal(
-              added.dead,
-              false,
-              'the pool kept the worker that paid',
-            );
-          } finally {
-            clock.clearTimeout(sampler);
-            load.stop();
-            await clock.until(changes.when(load.drained));
-          }
-        },
-      ),
-  );
-
   void test.each(
     [
       { Learning: HillClimbing, units: 3, own: 0 },
@@ -2014,116 +1823,6 @@ void describe('an owner whose sizing keeps learning', () => {
       await clock.until(changes.when(load.drained));
     }
   });
-});
-
-// Six owners on one clock, as six processes read one time.
-describe('PoolWorkers of six owners on one clock', () => {
-  void test.each(
-    [
-      { Learning: HillClimbing, units: 3, own: 0 },
-      { Learning: Gradient, units: 2, own: 10 },
-    ],
-    ({ Learning, units, own }) =>
-      test(
-        `${Learning.name} owners under the same work do not try one more worker at the same moments`,
-        {
-          skip: '#7115: each step settles the store threads in real time, so on a 4-CPU CI runner the test needs more than 300 s',
-        },
-        async (t) => {
-          await using clock = new TestClock(t, Date.now());
-          const changes = new Conditions();
-          const workers: EchoWorker[] = [];
-          await using _children = await clock.attach({
-            idle: () => workersIdle(workers),
-          });
-          // Each owner has its own store and its own engine.
-          await using stack = new AsyncDisposableStack();
-          const runs = await Array.fromAsync({ length: 6 }, async () => {
-            const folder = stack.use(
-              await new TemporaryFiles().directory('pool-'),
-            );
-            const store = join(folder.path, 'store.sqlite');
-            const pool = stack.use(new Pool({ kind: echo(), store, clock }));
-            const engine = new PQueue({ concurrency: units });
-            const created: { worker: EchoWorker; at: number }[] = [];
-            const load = closedLoad(pool, 16, changes);
-            const job = async () => {
-              await delay(own, { clock, signal: undefined });
-              await engine.add(() => delay(50, { clock, signal: undefined }));
-            };
-            const owner = stack.use(
-              lendingOn(clock, store, {
-                // Four CPUs, and memory for many more workers.
-                size: new Learning({
-                  memoryPerWorker: 1,
-                  computer: {
-                    availableParallelism: () => 4,
-                    availableMemory: () => 2 ** 40,
-                  },
-                }),
-                startup: new Parallel(),
-                eviction: new NoEviction(),
-                create: () => {
-                  const worker = new Working(load.work(job), changes);
-                  worker.release();
-                  created.push({ worker, at: clock.Date.now() });
-                  workers.push(worker);
-                  changes.check();
-                  return worker;
-                },
-              }),
-            );
-            return { created, load, owner };
-          });
-          const all = runs.map(({ owner }) => owner);
-          await Promise.all(all.map((owner) => owner.ready()));
-          for (const { load } of runs) await load.start();
-          try {
-            // Each owner lets the worker of a step that did not pay go: it
-            // settled, and holds one worker fewer at once, before that worker
-            // exits. Then it tries one more worker.
-            const settled = new Map<number, { at: number; known: number }>();
-            const last = all.map((owner) => holds(owner));
-            await clock.until(
-              changes.when(() => {
-                for (const [index, { created, owner }] of runs.entries()) {
-                  const now = holds(owner);
-                  if (!settled.has(index) && now < last[index]!)
-                    settled.set(index, {
-                      at: clock.Date.now(),
-                      known: created.length,
-                    });
-                  last[index] = now;
-                }
-                return runs.every(({ created }, index) => {
-                  const known = settled.get(index)?.known;
-                  return known !== undefined && created.length > known;
-                });
-              }),
-            );
-            const delays = runs.map(({ created }, index) => {
-              const { at, known } = settled.get(index)!;
-              return created[known]!.at - at;
-            });
-
-            // Owners that probe in step measure each other's probes, as .NET
-            // randomizes its hill climbing for other processes that run it. On
-            // one clock, owners with no jitter try one more worker the same
-            // time after they settle.
-            const spread = Math.max(...delays) - Math.min(...delays);
-            assert.ok(
-              spread >= 100,
-              `the owners tried one more worker ${delays.join(', ')} ms after they settled`,
-            );
-          } finally {
-            for (const { load } of runs) load.stop();
-            await clock.until(
-              changes.when(() => runs.every(({ load }) => load.drained())),
-            );
-          }
-        },
-      ),
-  );
 });
 
 // The owner on a fake clock replaces the workers that exit, and backs off

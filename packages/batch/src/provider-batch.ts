@@ -235,7 +235,10 @@ async function sha256({
 
 // The batch API of a provider, as anthropic.experimental_batch() gives it,
 // and not the provider whose batch API startBatch would look up.
-type BatchApi = Extract<Experimental_BatchProvider, { doStartBatch: unknown }>;
+export type BatchApi = Extract<
+  Experimental_BatchProvider,
+  { doStartBatch: unknown }
+>;
 
 const saved = z.object({
   batch: z.object({
