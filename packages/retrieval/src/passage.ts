@@ -2,13 +2,19 @@
 export type Metadata = Readonly<Record<string, unknown>>;
 
 /**
- * One part of a source that a search gives back, from any retriever
+ * One part of a document that a search gives back, from any retriever
  * (CONTEXT.md, "Passage"). A live source, such as a web search, gives this
- * type: it has no row to point back to (ADR 0015).
+ * type, with its own id of the document as `source` (ADR 0031).
  */
 export type Passage<M extends Metadata = Metadata> = {
   readonly id: string;
   readonly text: string;
+  /**
+   * The key of the document that the passage comes from, as LlamaIndex's
+   * `BaseNode.ref_doc_id`: the row or file of a stored passage, or the page
+   * id or URL of a live source's document (ADR 0031).
+   */
+  readonly source: string;
   readonly metadata: M;
 };
 
@@ -19,8 +25,6 @@ export type Passage<M extends Metadata = Metadata> = {
  * not on `BaseNode` (ADR 0015).
  */
 export type StoredPassage<M extends Metadata = Metadata> = Passage<M> & {
-  /** The key of the row or file that the passage comes from. */
-  readonly source: string;
   /** The position of the passage in its source. */
   readonly seq: number;
   readonly start: number;

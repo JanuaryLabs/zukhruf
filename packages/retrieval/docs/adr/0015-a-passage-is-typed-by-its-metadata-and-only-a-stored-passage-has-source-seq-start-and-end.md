@@ -1,5 +1,7 @@
 # A passage is typed by its metadata, and only a stored passage has source, seq, start and end
 
+Superseded in part on 2026-12-11 (#7924) for `source`. Every passage carries the document it comes from as `source`, so `Passage<M> = { id, text, source, metadata: M }` and `StoredPassage<M> = Passage<M> & { seq, start, end }`; a live source gives its document's id, and `Collapse` collapses by source for every passage type ([ADR 0031](./0031-every-passage-carries-the-document-it-comes-from-as-its-source.md)). The rest of the decision below stays true.
+
 Superseded in part on 2026-11-26 (#5400) for `Fusion<in out P>`, its `NoInfer` slot and `Postprocessor<in out P>`. A fusion fuses ids, `Fusion<in D extends RankedDoc>`, with no passage type, and the composites infer the fields of its docs, `F`, from the fusion ([ADR 0020](./0020-a-fusion-is-a-rank-fusion-or-a-score-fusion-over-ids-with-a-normalizer-for-each-list-and-a-combination.md)). A postprocessor is `Postprocessor<in out P, in out I>`, and `Rerank` is `RerankRetriever` ([ADR 0021](./0021-a-retriever-says-whether-it-gives-scores-a-ranked-passage-has-none-and-a-scored-passage-always-has-one.md)). The rest of the decision below stays true.
 
 Status: Accepted 2026-11-25 (backlog #5584; paper #5638).

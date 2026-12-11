@@ -304,7 +304,9 @@ test('the reranking model gets the text of each passage, not its id', async () =
   const rerank = new RerankRetriever({
     retriever: {
       retrieve: async () => ({
-        passages: [{ passage: { id: 'p1', text: 'beta', metadata: {} } }],
+        passages: [
+          { passage: { id: 'p1', source: 'p1', text: 'beta', metadata: {} } },
+        ],
         failures: new Map<string, RetrieverUnavailableError>(),
       }),
     },
@@ -559,13 +561,18 @@ void test.each(
       // Arrange
       const items: readonly Collapsed[] = [
         {
-          passage: { id: 'alpha', text: 'alpha', metadata: {} },
+          passage: {
+            id: 'alpha',
+            source: 'alpha',
+            text: 'alpha',
+            metadata: {},
+          },
           score: 0.9,
           vector: [1, 0],
           innerHits: { total: 11 },
         },
         {
-          passage: { id: 'beta', text: 'beta', metadata: {} },
+          passage: { id: 'beta', source: 'beta', text: 'beta', metadata: {} },
           score: 0.5,
           vector: [0, 1],
           innerHits: { total: 0 },
@@ -592,13 +599,18 @@ void test.each(
         passages.toSorted((a, b) => a.passage.id.localeCompare(b.passage.id)),
         [
           {
-            passage: { id: 'alpha', text: 'alpha', metadata: {} },
+            passage: {
+              id: 'alpha',
+              source: 'alpha',
+              text: 'alpha',
+              metadata: {},
+            },
             score: 0.2,
             vector: [1, 0],
             innerHits: { total: 11 },
           },
           {
-            passage: { id: 'beta', text: 'beta', metadata: {} },
+            passage: { id: 'beta', source: 'beta', text: 'beta', metadata: {} },
             score: 0.8,
             vector: [0, 1],
             innerHits: { total: 0 },

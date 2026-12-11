@@ -12,8 +12,9 @@ import type {
  * a web search or PubMed's Best Match (ADR 0016), and that names the
  * failures it is given, as a host's own fusion does (ADR 0014). It cannot run
  * in CI, so it gives its passages in their order, without a score and
- * without source, seq, start and end (ADR 0015). The text of each passage is
- * its id. It records each query it gets.
+ * without seq, start and end (ADR 0015). Each passage is a whole document, as
+ * a web result is, so its source and its text are its id. It records each
+ * query it gets.
  */
 export class LiveRetriever<
   in out Q extends QueryType = QueryType,
@@ -38,7 +39,7 @@ export class LiveRetriever<
     return {
       passages: this.#ids
         .slice(0, options.topK ?? 10)
-        .map((id) => ({ passage: { id, text: id, metadata: {} } })),
+        .map((id) => ({ passage: { id, text: id, source: id, metadata: {} } })),
       failures: this.#failures,
     };
   }

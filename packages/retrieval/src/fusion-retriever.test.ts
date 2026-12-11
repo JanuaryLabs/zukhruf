@@ -874,6 +874,7 @@ const giving = (
 const passageOf = (id: string, text = `text of ${id}`): Passage => ({
   id,
   text,
+  source: id,
   metadata: {},
 });
 
@@ -983,12 +984,14 @@ test('a host Fusion<RankedDoc> gets one input for each retriever, named by it, w
     {
       name: 'web',
       weight: 1,
-      docs: [{ id: 'c', passage: { id: 'c', text: 'c', metadata: {} } }],
+      docs: [
+        { id: 'c', passage: { id: 'c', source: 'c', text: 'c', metadata: {} } },
+      ],
     },
     { name: 'pubmed', weight: 1, docs: [] },
   ]);
   assert.deepEqual(result.passages, [
-    { passage: { id: 'c', text: 'c', metadata: {} }, score: 10 },
+    { passage: { id: 'c', source: 'c', text: 'c', metadata: {} }, score: 10 },
     { passage: passageOf('b'), score: 9 },
     { passage: passageOf('a'), score: 8 },
   ]);

@@ -6,8 +6,12 @@ import type { RankedPassage } from './ranked-passage.ts';
 type FieldOf<P extends Passage> = keyof FilterFields<P> & string;
 
 type Options<F extends string> = {
-  /** A passage field or `metadata.<key>` of the passage type, as in a filter. */
-  readonly field: F;
+  /**
+   * A passage field or `metadata.<key>` of the passage type, as in a filter:
+   * `'source'` when absent, the passages of one document, which every
+   * passage names (ADR 0031).
+   */
+  readonly field?: F;
   /** How many passages each value keeps: 1 when absent. */
   readonly size?: number;
   /**
@@ -18,17 +22,6 @@ type Options<F extends string> = {
    */
   readonly nullPolicy?: 'collapse' | 'expand';
 };
-
-/**
- * The options of a Collapse of `P`. A stored passage has a source, so the
- * field is `'source'` when absent: the passages of one document. A live
- * passage has none, so its field is required (ADR 0015).
- */
-type Arguments<P extends Passage, F extends string> = [P] extends [
-  StoredPassage,
-]
-  ? [options?: Partial<Options<F>>]
-  : [options: Options<F>];
 
 /**
  * Keeps the first `size` passages of each value of a field, in the order of
@@ -73,10 +66,10 @@ export class Collapse<
   readonly #size: number;
   readonly #expandNulls: boolean;
 
-  // `NoInfer`: TypeScript cannot read `P` back from a field name, so `P` is
-  // the type argument, or `StoredPassage` when there is none; `F` is the
-  // field as written.
-  constructor(...[options]: Arguments<NoInfer<P>, F>) {
+  // TypeScript cannot read `P` back from a field name, so `P` is the type
+  // argument, or `StoredPassage` when there is none; `F` is the field as
+  // written.
+  constructor(options?: Options<F>) {
     this.#field = options?.field ?? 'source';
     this.#size = options?.size ?? 1;
     this.#expandNulls = options?.nullPolicy === 'expand';

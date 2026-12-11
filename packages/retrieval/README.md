@@ -1009,8 +1009,14 @@ A list fused from several sources can repeat one document: a paper and its abstr
 import { Collapse, type Passage } from '@zukhruf/retrieval';
 
 type Evidence = Passage<{ doi?: string | null }>;
+// The source of a passage is its document: the id before its `#`.
 const hit = (id: string, doi?: string) => ({
-  passage: { id, text: id, metadata: doi ? { doi } : {} },
+  passage: {
+    id,
+    text: id,
+    source: id.replace(/#.*$/, ''),
+    metadata: doi ? { doi } : {},
+  },
 });
 
 const collapse = new Collapse<Evidence>({
@@ -1067,7 +1073,12 @@ const pages = [
 const web: Retriever<string, Passage> = {
   retrieve: async () => ({
     passages: pages.map((text, index) => ({
-      passage: { id: `web-${index + 1}`, text, metadata: {} },
+      passage: {
+        id: `web-${index + 1}`,
+        text,
+        source: `web-${index + 1}`, // a page is one passage
+        metadata: {},
+      },
     })),
     failures: new Map(),
   }),
@@ -1200,6 +1211,7 @@ const handbook: Retriever<string, Passage, CollapsedHit> = {
         passage: {
           id: 'handbook-1',
           text: 'Rotate the old key every 90 days.',
+          source: 'handbook-1',
           metadata: {},
         },
         innerHits: { ids: ['handbook-7', 'handbook-9'], total: 2 },
@@ -1288,9 +1300,10 @@ console.log(
 
 // A host adapter for a source with its own syntax declares its field in its
 // own bundle type. Then it takes no string. Its passage is not a row of the
-// passage contract, so it has no source, seq, start or end. Its source gives
-// an order only, so its passages have no score. Its metadata has the type of
-// the store's, so it fuses with the keyword retriever.
+// passage contract, so it has no seq, start or end; its source is the key of
+// its issue. The issue search gives an order only, so its passages have no
+// score. Its metadata has the type of the store's, so it fuses with the
+// keyword retriever.
 type IssueQueryBundle = QueryBundle & { readonly jql: string };
 type Issue = Passage<z.infer<typeof Doc>>;
 class IssueRetriever implements Retriever<IssueQueryBundle, Issue> {
@@ -1302,6 +1315,7 @@ class IssueRetriever implements Retriever<IssueQueryBundle, Issue> {
     const passage = {
       id: 'VAULT-12',
       text: 'Rotate the signing key of the vault after a leak.',
+      source: 'VAULT-12',
       metadata: { product: 'vault', year: 2025 },
     };
     return {
@@ -1506,10 +1520,10 @@ type Metadata = Readonly<Record<string, unknown>>; // the host's own fields
 type Passage<M extends Metadata = Metadata> = {
   readonly id: string;
   readonly text: string;
+  readonly source: string; // the key of the document that the passage comes from: a row, a file, a page id or a URL (ADR 0031)
   readonly metadata: M;
 };
 type StoredPassage<M extends Metadata = Metadata> = Passage<M> & {
-  readonly source: string; // the key of the row or file that the passage comes from
   readonly seq: number; // the position of the passage in its source
   readonly start: number; // offsets in code points, end exclusive (ADR 0001)
   readonly end: number;
@@ -1858,12 +1872,10 @@ class Collapse<
   P extends Passage = StoredPassage,
   F extends keyof FilterFields<P> = keyof FilterFields<P>, // the field as written
 > {
-  // A stored passage type: options?, field 'source' when absent. A live one:
-  // options with the field, since its passages have no source. Keeps the
-  // first size passages of each value, in the order of the list; reads no
-  // score.
+  // Keeps the first size passages of each value, in the order of the list;
+  // reads no score.
   constructor(options?: {
-    readonly field?: F; // a field of P, as in a filter
+    readonly field?: F; // a field of P, as in a filter; 'source' when absent, for every passage type (ADR 0031)
     readonly size?: number; // 1
     readonly nullPolicy?: 'collapse' | 'expand'; // 'collapse': the passages without a value are one group; 'expand': each is its own
   });
@@ -2194,7 +2206,7 @@ class SqlServerKeywordRetriever<
 - [ADR 0012](./docs/adr/0012-the-package-is-zukhruf-retrieval-and-its-port-is-retriever-with-retrieve-after-go.md): the package is @zukhruf/retrieval, and its port is Retriever with retrieve, after Go.
 - [ADR 0013](./docs/adr/0013-a-query-is-a-string-or-a-query-bundle-with-a-text-for-each-kind-of-search.md): a query is a string or a query bundle, with a text for each kind of search (superseded in part by ADR 0015, ADR 0018, ADR 0020 and ADR 0021).
 - [ADR 0014](./docs/adr/0014-a-retrieve-call-answers-with-the-retrievers-that-answered-and-names-those-that-were-unavailable.md): a retrieve call answers with the retrievers that answered and names those that were unavailable (superseded in part by ADR 0020 and ADR 0029).
-- [ADR 0015](./docs/adr/0015-a-passage-is-typed-by-its-metadata-and-only-a-stored-passage-has-source-seq-start-and-end.md): a passage is typed by its metadata, and only a stored passage has source, seq, start and end (superseded in part by ADR 0020 and ADR 0021).
+- [ADR 0015](./docs/adr/0015-a-passage-is-typed-by-its-metadata-and-only-a-stored-passage-has-source-seq-start-and-end.md): a passage is typed by its metadata, and only a stored passage has source, seq, start and end (superseded in part by ADR 0020, ADR 0021 and ADR 0031).
 - [ADR 0016](./docs/adr/0016-a-scored-passage-may-have-no-score-and-a-list-is-in-the-retrievers-order.md): a scored passage may have no score, and a list is in the retriever's order (superseded by ADR 0021).
 - [ADR 0017](./docs/adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md): every async port takes an optional abort signal, and a composite rejects at once when it aborts (superseded in part by ADR 0021, ADR 0029 and ADR 0030).
 - [ADR 0018](./docs/adr/0018-each-keyword-retriever-matches-in-the-strongest-form-of-its-engine.md): each keyword retriever matches in the strongest form of its engine (superseded in part by ADR 0027).
@@ -2210,6 +2222,7 @@ class SqlServerKeywordRetriever<
 - [ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md): field collapsing runs in the SQL of the engine, and topK counts groups.
 - [ADR 0029](./docs/adr/0029-a-fan-out-rejects-only-when-every-search-has-settled.md): a fan-out rejects only when every search has settled (superseded in part by ADR 0030).
 - [ADR 0030](./docs/adr/0030-a-call-settles-only-after-the-work-it-started-has-settled.md): a call settles only after the work it started has settled.
+- [ADR 0031](./docs/adr/0031-every-passage-carries-the-document-it-comes-from-as-its-source.md): every passage carries the document it comes from, as its source.
 
 ## Development
 
