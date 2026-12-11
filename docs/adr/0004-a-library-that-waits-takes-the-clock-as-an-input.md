@@ -1,5 +1,7 @@
 # A library that waits takes the clock as an input
 
+Amended on 2026-12-11 (#7148) for the clock that a test gives: a test may also give `IdleClock` of `@zukhruf/testing/clock`. That clock moves on its own, only while its test is idle, and only to its next timer ([testing ADR 0055](../../packages/testing/docs/adr/0055-a-test-clock-moves-on-its-own-only-while-its-test-is-idle-and-only-to-its-next-timer.md)). The rest of this decision stands: a library takes the clock as a required input, and a test that moves time by hand gives `createClock()` and moves it with `tickAsync`.
+
 Many tests depend on time. On 2026-11-02 a census read the tests of 19 repositories and found 2,278 tests that depend on time. The code under test reads the time, measures a duration, or waits on a timer. The tests used real time: they slept, they asserted elapsed times, and some waited 61 or 65 seconds. Some failed at random under load (#3057, #3433, #3515).
 
 Real time can not reach these behaviors in a test:
