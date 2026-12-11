@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/git-hooks",
   "version": "0.8.70",
-  "description": "Git hooks in TypeScript, a class per step. Pre-commit formats, syncs and checks staged files. Commit-msg checks a scope, a breaking change and trailers. Pre-push merges the remote branch as git pull does and builds pushed commits in snapshots.",
+  "description": "Git hooks in TypeScript, a class per step. Pre-commit formats, syncs, checks staged files and can run affected tests. Commit-msg checks a scope, a breaking change and trailers. Pre-push merges the remote branch and builds pushed commits in snapshots.",
   "license": "MIT",
   "repository": {
     "type": "git",
