@@ -1397,7 +1397,9 @@ void describe('an owner whose sizing keeps learning', () => {
     ({ Learning, units, own }) =>
       test(
         `a ${Learning.name} owner that settled grows again when the work changes so that one more worker pays`,
-        { todo: '#7115' },
+        {
+          skip: '#7115: hangs to the test limit and starves its machine until IdleClock (#7148)',
+        },
         async (t) => {
           const clock = attachable(createClock(Date.now()));
           await using folder = await new TemporaryFiles().directory('pool-');
@@ -1466,7 +1468,9 @@ void describe('an owner whose sizing keeps learning', () => {
     ({ Learning, units, own }) =>
       test(
         `a ${Learning.name} owner shrinks only after fewer workers did as well in two steps in a row`,
-        { todo: '#7115' },
+        {
+          skip: '#7115: hangs to the test limit and starves its machine until IdleClock (#7148)',
+        },
         async (t) => {
           const clock = attachable(createClock(Date.now()));
           await using folder = await new TemporaryFiles().directory('pool-');
@@ -1965,7 +1969,9 @@ describe('PoolWorkers of six owners on one clock', () => {
     ({ Learning, units, own }) =>
       test(
         `${Learning.name} owners under the same work do not try one more worker at the same moments`,
-        { todo: '#7115' },
+        {
+          skip: '#7115: hangs to the test limit and starves its machine until IdleClock (#7148)',
+        },
         async () => {
           const clock = attachable(createClock(Date.now()));
           // Each owner has its own store and its own engine.
