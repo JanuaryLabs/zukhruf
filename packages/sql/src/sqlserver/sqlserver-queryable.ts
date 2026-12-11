@@ -5,7 +5,7 @@ import type mssql from 'mssql';
  * nested keys go too: mssql reads `options.requestTimeout` before the
  * top-level `requestTimeout` (mssql/lib/tedious/connection-pool.js:43).
  * `beforeConnect` is the package's: it reads the server's number of a refused
- * login.
+ * login, and keeps a connection that got a fatal error out of the pool.
  */
 export type SqlServerDataSourceOptions = Omit<
   mssql.config,

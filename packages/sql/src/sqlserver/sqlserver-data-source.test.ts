@@ -872,6 +872,86 @@ test(
   },
 );
 
+void test.each(calls, ({ call, start }) =>
+  test(
+    `a login that the server disables after the first connection rejects ${call} that needs a new connection with SqlServerAuthenticationFailedError 18470`,
+    { skip: emulation },
+    async (t) => {
+      // Arrange: the transaction holds the one connection that the data
+      // source made before the login was disabled.
+      await using database = await new SqlServer({
+        environment: process.env,
+      }).database();
+      await using login = await database.login();
+      await using admin = new SqlServerDataSource(database.config);
+      await using source = new SqlServerDataSource(login.config);
+      await source.query('SELECT 1 AS one', {});
+      await admin.query(
+        `ALTER LOGIN ${quoteIdentifier(login.user)} DISABLE`,
+        {},
+      );
+
+      // Act
+      const outcome = source.transaction(async () => {
+        await start(source, t.signal);
+      });
+
+      // Assert
+      await assert.rejects(
+        outcome,
+        (error) =>
+          error instanceof SqlServerAuthenticationFailedError &&
+          error.number === 18470,
+      );
+    },
+  ),
+);
+
+test(
+  'a connection that the server kills under a running query never goes back to the data source: the 20 queries that wait for it succeed, after each of 5 KILLs',
+  { skip: emulation },
+  async () => {
+    // Arrange: with one connection, the queries wait for the killed one, and
+    // the pool checks it the moment the killed query lets it go.
+    await using database = await new SqlServer({
+      environment: process.env,
+    }).database();
+    await using source = new SqlServerDataSource({
+      ...database.config,
+      pool: { max: 1 },
+    });
+    await using killer = new SqlServerDataSource(database.config);
+    const failures: unknown[] = [];
+
+    // Act
+    for (let round = 0; round < 5; round += 1) {
+      const [row] = await source.query('SELECT @@SPID AS spid', {});
+      const spid = Number(row?.['spid']);
+      const running = source.query("WAITFOR DELAY '00:00:30'", {});
+      // It rejects while the loop below still polls; the assert takes that
+      // rejection.
+      running.catch(() => {});
+      for (;;) {
+        const waiting = await killer.query(
+          "SELECT 1 AS waiting FROM sys.dm_exec_requests WHERE session_id = @spid AND wait_type = 'WAITFOR'",
+          { spid },
+        );
+        if (waiting.length > 0) break;
+      }
+      const next = Promise.allSettled(
+        Array.from({ length: 20 }, () => source.query('SELECT 1 AS one', {})),
+      );
+      await killer.query(`KILL ${spid}`, {});
+      await assert.rejects(running, SqlServerConnectionClosedError);
+      for (const outcome of await next)
+        if (outcome.status === 'rejected') failures.push(outcome.reason);
+    }
+
+    // Assert
+    assert.deepEqual(failures, []);
+  },
+);
+
 test(
   'a data source takes an ADO.NET connection string, and the settings that it forces win over the string',
   { skip: emulation },

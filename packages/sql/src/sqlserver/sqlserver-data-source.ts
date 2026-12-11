@@ -2,7 +2,11 @@ import mssql from 'mssql';
 
 import { untilAborted } from '@zukhruf/async';
 
-import { connectFailure, keepLoginRefusal } from './sqlserver-error.ts';
+import {
+  connectFailure,
+  doomOnFatalError,
+  keepLoginRefusal,
+} from './sqlserver-error.ts';
 import type {
   SqlServerConnectionStringOptions,
   SqlServerDataSourceOptions,
@@ -56,7 +60,10 @@ export class SqlServerDataSource
       // (tarn/dist/Pool.js:72); the largest delay of setTimeout lets the
       // caller's signal end a wait first.
       pool: { ...config.pool, acquireTimeoutMillis: 2_147_483_647 },
-      beforeConnect: keepLoginRefusal,
+      beforeConnect: (connection) => {
+        keepLoginRefusal(connection);
+        doomOnFatalError(connection);
+      },
     });
     // mssql emits 'error' where it also rejects the call that failed with the
     // same error (mssql/lib/base/connection-pool.js:418-421,

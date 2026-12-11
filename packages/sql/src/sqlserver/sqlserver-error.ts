@@ -236,21 +236,60 @@ export function keepLoginRefusal(connection: TediousConnection): void {
   });
 }
 
-/** The error of a connect: the server's number when it refused the login, else no server was reached (ADR 0013). */
+/**
+ * The lowest severity of a fatal error: SqlClient's `FATAL_ERROR_CLASS`
+ * (Microsoft.Data.SqlClient, Parser/TdsEnums.cs:105). The server ends the
+ * session after it sends one, as 596 (severity 21) after a KILL.
+ */
+const FATAL_SEVERITY = 20;
+
+/**
+ * mssql's beforeConnect hook (mssql/lib/tedious/connection-pool.js:125-127):
+ * a connection that the server sent a fatal error never goes back to the
+ * pool. The server ends its socket after the error, but tedious may read that
+ * end after the request ended, and mssql's socket check then lends the dead
+ * connection to the next call (ADR 0013). tedious emits each message of a
+ * request on its connection before the request ends
+ * (tedious/lib/token/handler.js:315). mssql's check refuses a connection that
+ * has `hasError` in every mode (mssql/lib/tedious/connection-pool.js:132),
+ * the mark that mssql itself sets on a socket error (:113-115), so tarn
+ * destroys it at the next borrow. SqlClient dooms a connection in the same
+ * case: an error of class 20 or more breaks it
+ * (Parser/TdsParserStateObject.cs:2827, Parser/TdsParser.cs:1853-1871), and
+ * its pool destroys a doomed connection when it comes back
+ * (ConnectionPool/WaitHandleDbConnectionPool.cs:655-658).
+ */
+export function doomOnFatalError(connection: TediousConnection): void {
+  connection.on('errorMessage', (message: SqlServerMessage) => {
+    if (message.class >= FATAL_SEVERITY)
+      Object.assign(connection, { hasError: true });
+  });
+}
+
+/** The error of the pool's first connect: the server's number when it refused the login, else no server was reached (ADR 0013). */
 export function connectFailure(error: unknown): unknown {
   if (!(error instanceof mssql.ConnectionError)) return error;
-  const refusal = LOGIN_REFUSALS.get(Object(error.originalError));
-  if (refusal) {
-    const Kind = KINDS.get(refusal.number) ?? SqlServerError;
-    return new Kind(refusal, error);
-  }
-  return new SqlServerDatabaseNotReachableError(error);
+  const [refusal] = serverMessages(error);
+  return refusal
+    ? kindOf(refusal, error)
+    : new SqlServerDatabaseNotReachableError(error);
+}
+
+/** The class of the server's number, or SqlServerError for a number that has none. */
+function kindOf(message: SqlServerMessage, cause: unknown): SqlServerError {
+  const Kind = KINDS.get(message.number) ?? SqlServerError;
+  return new Kind(message, cause);
 }
 
 /**
- * The errors that the server sent for one request, in the server's order, or
- * none when the error did not come from the server.
+ * The errors that the server sent for one request or one login, in the
+ * server's order, or none when the error did not come from the server.
  *
+ * - mssql's ConnectionError of a login that the server refused carries the
+ *   server's message that `keepLoginRefusal` kept. mssql makes it for the
+ *   pool's first connection and for each connection that the pool makes later
+ *   (mssql/lib/tedious/connection-pool.js:84-92), which a call meets when it
+ *   borrows (ADR 0010).
  * - mssql's RequestError is the last of them, with the earlier ones in
  *   `precedingErrors` (mssql/lib/tedious/request.js:403-406, :625-627,
  *   :1043-1046). mssql sets the field only when the server sent errors and
@@ -261,6 +300,10 @@ export function connectFailure(error: unknown): unknown {
  *   request more than one (tedious/lib/token/handler.js:326-327).
  */
 function serverMessages(error: unknown): readonly SqlServerMessage[] {
+  if (error instanceof mssql.ConnectionError) {
+    const refusal = LOGIN_REFUSALS.get(Object(error.originalError));
+    return refusal ? [refusal] : [];
+  }
   if (error instanceof AggregateError)
     return error.errors.filter(serverMessage);
   if (!serverMessage(error)) return [];
@@ -275,7 +318,9 @@ function serverMessages(error: unknown): readonly SqlServerMessage[] {
  * adapter over tedious read errors through it. The first error of a request
  * gives the class and the number, as SqlClient's `SqlException.Number` is the
  * number of `Errors[0]`: the server sends the cause first, as 1505 before
- * 1750 "could not create constraint or index". A 596 among them, or a code of
+ * 1750 "could not create constraint or index". A login that the server refused
+ * when a call borrowed a new connection gives the class of its number, as the
+ * pool's first connect does. A 596 among them, or a code of
  * a session that ended, gives `SqlServerConnectionClosedError`. Any other
  * value comes back as it is. The cause is the driver's error.
  */
@@ -286,10 +331,7 @@ export function mapDriverError(error: unknown): unknown {
   const kill = messages.find(({ number }) => number === KILL_STATE);
   if (kill) return new SqlServerConnectionClosedError(kill.message, error);
   const [first] = messages;
-  if (first) {
-    const Kind = KINDS.get(first.number) ?? SqlServerError;
-    return new Kind(first, error);
-  }
+  if (first) return kindOf(first, error);
   if (
     Error.isError(error) &&
     'code' in error &&
