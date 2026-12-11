@@ -567,31 +567,29 @@ export class Container {
         }
         throw error;
       });
+    const inspectExec = async (
+      cancel: CancelOptions,
+    ): Promise<EngineApi.ExecInspectResponse> => {
+      const response = await this.#client.exchange('GET', execState, cancel);
+      if (isSuccess(response)) {
+        return parseBody<EngineApi.ExecInspectResponse>(response);
+      }
+      const error = this.#client.error(response, 'GET', execState);
+      // The engine drops an exec with its container: an inspect of the
+      // container rejects with ContainerNotFoundError when it is gone.
+      if (response.status === 404) await this.inspect(cancel);
+      throw error;
+    };
     return new ExecProcess(connection, {
       stdin,
       tty,
       signal,
       id: Id,
-      inspect: async (cancel) => {
-        const response = await this.#client.exchange('GET', execState, cancel);
-        if (isSuccess(response)) {
-          return parseBody<EngineApi.ExecInspectResponse>(response);
-        }
-        const error = this.#client.error(response, 'GET', execState);
-        // The engine drops an exec with its container: an inspect of the
-        // container rejects with ContainerNotFoundError when it is gone.
-        if (response.status === 404) await this.inspect(cancel);
-        throw error;
-      },
+      inspect: inspectExec,
       exitCode: async (outputEnded) => {
         await outputEnded;
         for (;;) {
-          const inspect =
-            await this.#client.json<EngineApi.ExecInspectResponse>(
-              'GET',
-              execState,
-              { signal },
-            );
+          const inspect = await inspectExec(options);
           if (!inspect.Running && inspect.ExitCode !== null) {
             const refusedInOutput =
               inspect.ExitCode === UNKNOWN_EXEC_START_ERROR &&

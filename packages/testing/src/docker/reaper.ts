@@ -639,7 +639,7 @@ export function reaperRequest(
   socket: string,
   directories: string,
   creator: string,
-): EngineApi.ContainerCreateRequest {
+): EngineApi.ContainerCreateRequest & { Env: string[] } {
   const self = randomUUID();
   return {
     Image: REAPER_IMAGE,

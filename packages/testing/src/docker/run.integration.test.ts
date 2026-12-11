@@ -540,7 +540,7 @@ async function proxiedReaper(
     const address = relay.address();
     assert.ok(address !== null && typeof address === 'object');
     body.Env = [
-      ...(body.Env ?? []),
+      ...body.Env,
       `DOCKER_HOST=tcp://host.docker.internal:${address.port}`,
     ];
   }

@@ -11,7 +11,6 @@ import { Command, type Completed } from '@zukhruf/process';
 
 import { waitFor } from '../async/wait-for.ts';
 import { childEnvironment } from '../testing/child-process.ts';
-import { engine } from '../testing/current-engine.ts';
 import { docker } from '../testing/engine-client.ts';
 import { VERIFICATION, removeScope } from '../testing/verification-scope.ts';
 import type { Database } from './database.ts';
@@ -51,7 +50,9 @@ async function loginsOn(handle: Database, like: string): Promise<number> {
     const { recordset } = await pool.request().input('like', like).query<{
       logins: number;
     }>('SELECT COUNT(*) AS logins FROM sys.server_principals WHERE name LIKE @like');
-    return recordset[0]?.logins ?? 0;
+    const [row] = recordset;
+    assert.ok(row, 'COUNT(*) answers one row');
+    return row.logins;
   } finally {
     await pool.close();
   }
