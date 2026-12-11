@@ -53,7 +53,7 @@ export class SqlServerColumnNotFoundError extends SqlServerError {}
 export class SqlServerTransactionWriteConflictError extends SqlServerError {}
 /** A commit or a rollback with no open transaction: 3902, 3903, 3971. */
 export class SqlServerTransactionAlreadyClosedError extends SqlServerError {}
-/** The login failed: 18456. */
+/** The server refused the login: 18456; 18470 the login is disabled, 18486 locked out, 18487 its password expired, 18488 its password must change. */
 export class SqlServerAuthenticationFailedError extends SqlServerError {}
 /** The database cannot be opened: 4060. */
 export class SqlServerDatabaseDoesNotExistError extends SqlServerError {}
@@ -69,7 +69,7 @@ export class SqlServerInconsistentColumnDataError extends SqlServerError {}
 export class SqlServerValueOutOfRangeError extends SqlServerError {}
 /** The lock timeout of the session passed: 1222. */
 export class SqlServerLockTimeoutError extends SqlServerError {}
-/** The login has no permission: 229, 230, 262. */
+/** The login has no permission: 229, 230, 262, 300. */
 export class SqlServerPermissionDeniedError extends SqlServerError {}
 
 /** The server or the network ended the session: SQL Server's 596, or the driver's ECONNRESET, EINVALIDSTATE, ECONNCLOSED or ESOCKET. The package does not borrow again. */
@@ -104,7 +104,10 @@ const VALUE_OUT_OF_RANGE = [
   9835, 9838, 9839,
 ];
 
-/** Each number of a kind of Prisma's mapDriverError, and our two own kinds. */
+/**
+ * Each number of a kind of Prisma's mapDriverError, the other numbers of a
+ * refused login, and our two own kinds.
+ */
 const KINDS = new Map<number, typeof SqlServerError>([
   [2601, SqlServerUniqueConstraintViolationError],
   [2627, SqlServerUniqueConstraintViolationError],
@@ -118,6 +121,10 @@ const KINDS = new Map<number, typeof SqlServerError>([
   [3903, SqlServerTransactionAlreadyClosedError],
   [3971, SqlServerTransactionAlreadyClosedError],
   [18456, SqlServerAuthenticationFailedError],
+  [18470, SqlServerAuthenticationFailedError],
+  [18486, SqlServerAuthenticationFailedError],
+  [18487, SqlServerAuthenticationFailedError],
+  [18488, SqlServerAuthenticationFailedError],
   [4060, SqlServerDatabaseDoesNotExistError],
   [1801, SqlServerDatabaseAlreadyExistsError],
   [5828, SqlServerTooManyConnectionsError],
@@ -130,6 +137,9 @@ const KINDS = new Map<number, typeof SqlServerError>([
   [229, SqlServerPermissionDeniedError],
   [230, SqlServerPermissionDeniedError],
   [262, SqlServerPermissionDeniedError],
+  // SQL Server 2022 and later send 300 before 297 for a server permission,
+  // such as VIEW SERVER PERFORMANCE STATE.
+  [300, SqlServerPermissionDeniedError],
 ]);
 
 // The case list of EF Core's SqlServerTransientExceptionDetector.ShouldRetryOn,

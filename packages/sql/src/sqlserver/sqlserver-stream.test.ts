@@ -5,9 +5,11 @@ import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 
 import { test } from '@zukhruf/parameterized-test';
+import { waitFor } from '@zukhruf/testing/async';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import {
+  SqlServerConnectionClosedError,
   SqlServerDataSource,
   SqlServerTableDoesNotExistError,
 } from './index.ts';
@@ -278,5 +280,51 @@ test(
       assert.equal(call.status, 'rejected');
       assert.ok(call.reason instanceof TypeError);
     }
+  },
+);
+
+test(
+  'a session that the server kills while a reader still reads its stream rejects the stream with SqlServerConnectionClosedError',
+  { skip: emulation },
+  async (t) => {
+    // Arrange: the server sends the 200 rows at once and ends the statement,
+    // while the stream holds all but the first behind the reader.
+    await using database = await new SqlServer({
+      environment: process.env,
+    }).database();
+    await using source = new SqlServerDataSource(database.config);
+    await using killer = new SqlServerDataSource(database.config);
+    let killed = false;
+    const gone = (spid: number, view: string) =>
+      waitFor(
+        async () =>
+          assert.deepEqual(
+            await killer.query(
+              `SELECT session_id FROM sys.${view} WHERE session_id = @spid`,
+              { spid },
+            ),
+            [],
+          ),
+        { signal: t.signal },
+      );
+
+    // Act: the reader takes the next row only after the server closed the
+    // connection of the session.
+    const read = async () => {
+      for await (const row of source.stream(
+        "SELECT TOP (200) @@SPID AS spid, REPLICATE(N'x', 100) AS filler FROM sys.all_columns",
+        {},
+      )) {
+        if (killed) continue;
+        killed = true;
+        const spid = Number(row['spid']);
+        await gone(spid, 'dm_exec_requests');
+        await killer.query(`KILL ${spid}`, {});
+        await gone(spid, 'dm_exec_connections');
+      }
+    };
+
+    // Assert: an exception that escapes the driver fails the test too.
+    await assert.rejects(read(), SqlServerConnectionClosedError);
   },
 );

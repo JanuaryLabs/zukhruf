@@ -23,6 +23,7 @@ export {
   mapDriverError,
 } from './sqlserver-error.ts';
 export type {
+  SqlServerConnectionStringOptions,
   SqlServerDataSourceOptions,
   SqlServerIsolationLevel,
   SqlServerParameter,

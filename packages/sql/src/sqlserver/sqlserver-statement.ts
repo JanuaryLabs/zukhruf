@@ -4,7 +4,10 @@ import mssql from 'mssql';
 
 import { untilAborted } from '@zukhruf/async';
 
-import { mapDriverError } from './sqlserver-error.ts';
+import {
+  SqlServerConnectionClosedError,
+  mapDriverError,
+} from './sqlserver-error.ts';
 import type {
   SqlServerParameters,
   SqlServerRow,
@@ -72,7 +75,19 @@ export function stream(
   const { promise: ended, resolve } =
     Promise.withResolvers<readonly unknown[]>();
   const failures: unknown[] = [];
-  request.on('error', (error: unknown) => failures.push(error));
+  request.on('error', (error: unknown) => {
+    failures.push(error);
+    // tedious fails the request when the session ends, but does not stop the
+    // parser of the last message that the server sent: when the parser
+    // reaches its end, it calls back a request that is gone and throws out
+    // of the process (tedious/lib/connection.js:2840-2858, :2868-2874). The
+    // back pressure of the stream holds that parser behind the reader, and
+    // mssql resumes a paused request when its stream ends
+    // (mssql/lib/base/request.js:455-461). A pause after that keeps the
+    // parser where it is; the connection is not used again.
+    if (mapDriverError(error) instanceof SqlServerConnectionClosedError)
+      request.pause();
+  });
   let finished = false;
   request.once('done', () => {
     finished = true;

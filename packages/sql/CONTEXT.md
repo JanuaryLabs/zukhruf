@@ -19,11 +19,11 @@ The port that a store calls: `query` and `transaction`. A data source and a tran
 _Avoid_: Session (zukhruf's own word, which Go uses only for the state on the server), executor, runner, handle
 
 **Stream**:
-The rows of one statement as the server sends them: `stream(sql, parameters, { signal })` of `SqlServerDataSource` and of `SqlServerTransaction`, an async generator of the rows of the first result set. The server sends rows only as fast as the reader takes them (back pressure), so a read holds a few rows in memory. A reader that leaves the loop early, or an abort, cancels the statement with an attention; in a transaction the cancel rolls the transaction back. It is not on the port ([ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md)). Go's `sql.Rows`; .NET's `DbDataReader`; postgres.js's `cursor()`; mssql's `request.toReadableStream()`.
+The rows of one statement as the server sends them: `stream(sql, parameters, { signal })` of `SqlServerDataSource` and of `SqlServerTransaction`, an async generator of the rows of the first result set. The server sends rows only as fast as the reader takes them (back pressure), so a read holds a few rows in memory. A reader that leaves the loop early, or an abort, cancels the statement with an attention; in a transaction the cancel rolls the transaction back. A session that ends while the reader reads rejects the stream with `SqlServerConnectionClosedError`. It is not on the port ([ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md)). Go's `sql.Rows`; .NET's `DbDataReader`; postgres.js's `cursor()`; mssql's `request.toReadableStream()`.
 _Avoid_: Cursor (a T-SQL cursor is an object on the server, which the package does not open), reader, iterator, batch
 
 **Connection string**:
-The ADO.NET text of `key=value` pairs that names a server and a login, such as `Server=host,1433;Database=app;User Id=app;Password=…`. `SqlServerDataSource` takes one in place of its options; mssql's `ConnectionPool.parseConnectionString` reads it, and the settings that the package forces win over it ([ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md)). .NET's `SqlConnectionStringBuilder`.
+The ADO.NET text of `key=value` pairs that names a server and a login, such as `Server=host,1433;Database=app;User Id=app;Password=…`. `SqlServerDataSource` takes one as `{ connectionString, pool }` in place of its options, as node-postgres takes `connectionString` inside its config; mssql's `ConnectionPool.parseConnectionString` reads it. A string holds no idle time, so the pool settings go beside it and win over its `Max Pool Size` and `Min Pool Size`, and the settings that the package forces win over both ([ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md)). .NET's `SqlConnectionStringBuilder`.
 _Avoid_: DSN, URL, connection URI
 
 **Adapter**:
@@ -79,7 +79,7 @@ An error that Postgres sent: `PostgresError`, with its five-character `sqlState`
 _Avoid_: Code (the drivers' field name; Postgres says SQLSTATE), database error
 
 **Error kind**:
-A subclass of `SqlServerError` or `PostgresError` for the numbers that need the same next step, such as `SqlServerUniqueConstraintViolationError` for 2601, 2627 and 1505. The kind names are Prisma's `MappedError` kinds. `SqlServerLockTimeoutError` and `SqlServerPermissionDeniedError` are our own words: Prisma has no kind for them. A number with no kind gives the base class.
+A subclass of `SqlServerError` or `PostgresError` for the numbers that need the same next step, such as `SqlServerUniqueConstraintViolationError` for 2601, 2627 and 1505. The kind names are Prisma's `MappedError` kinds. `SqlServerLockTimeoutError` and `SqlServerPermissionDeniedError` are our own words: Prisma has no kind for them. `SqlServerAuthenticationFailedError` takes Prisma's 18456 and the numbers of a refused login that name the reason: 18470, 18486, 18487 and 18488. A number with no kind gives the base class.
 _Avoid_: Error code, error type, category
 
 **Transient**:

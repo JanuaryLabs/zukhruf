@@ -15,11 +15,26 @@ export type SqlServerDataSourceOptions = Omit<
     mssql.IOptions,
     'requestTimeout' | 'abortTransactionOnError'
   >;
-  readonly pool?: Omit<
-    mssql.PoolOpts<mssql.Connection>,
-    'acquireTimeoutMillis'
-  >;
+  readonly pool?: SqlServerPoolOptions;
 };
+
+/**
+ * An ADO.NET connection string, and the settings of the pool, which a string
+ * cannot hold in full: mssql's parser reads no idle time (ADR 0015).
+ */
+export interface SqlServerConnectionStringOptions {
+  readonly connectionString: string;
+  readonly pool?: SqlServerPoolOptions;
+}
+
+/**
+ * The settings of mssql's pool without the one that the package forces: the
+ * caller's signal ends a wait for a connection (ADR 0008).
+ */
+type SqlServerPoolOptions = Omit<
+  mssql.PoolOpts<mssql.Connection>,
+  'acquireTimeoutMillis'
+>;
 
 /**
  * A named value of a query, written `@name` in the SQL text. Each takes the
