@@ -92,16 +92,66 @@ const batch = new LocalBatch({
 
 `ProviderBatch` writes the running batch to `reference` before it starts to wait. When the process ends during the wait, run the same `send` again: it finds the file, attaches to the same batch, and starts no new one, so nothing is paid twice. The file is deleted after the last result was read. The file's sha256 is taken of the requests with the batch's model and provider options filled in, so a `send` from a batch with another `model` or `providerOptions` is a `BatchMismatchError`, not an attach to the old batch.
 
+### Estimate a send before you pay
+
+`estimate` takes the options of `send` and gives what that send would pay, before anything is paid ([ADR 0010](./docs/adr/0010-a-batch-estimates-a-send-from-the-providers-own-token-count-and-its-price.md)). The count comes only from the provider's own count endpoint, through the token counter that the batch was given. `AnthropicTokenCounter` comes from the subpath `@zukhruf/batch/anthropic`, which needs `@ai-sdk/anthropic`.
+
+```ts
+import { anthropic } from '@ai-sdk/anthropic';
+import { Output } from 'ai';
+
+import { ProviderBatch } from '@zukhruf/batch';
+import { AnthropicTokenCounter } from '@zukhruf/batch/anthropic';
+
+const batch = new ProviderBatch({
+  provider: anthropic.experimental_batch(),
+  counter: new AnthropicTokenCounter({ apiKey: anthropicApiKey }),
+  model: 'claude-haiku-5-5',
+  reference: 'reviews.batch.json',
+  interval: 30_000,
+  clock: globalThis,
+});
+
+const options = {
+  requests: reviews.map((review) => ({
+    id: review.id,
+    type: 'text' as const,
+    prompt: `Classify the sentiment of this review: ${review.text}`,
+    maxOutputTokens: 20,
+  })),
+  output: Output.object({ schema: sentiment }),
+  signal: undefined,
+};
+
+const estimate = await batch.estimate(options);
+if (estimate.status === 'counted' && estimate.cost.high.total_price > budget)
+  throw new Error(
+    `The batch can cost up to ${estimate.cost.high.total_price} USD`,
+  );
+for await (const result of batch.send(options)) console.log(result.id);
+```
+
+| `status`    | When                                                                                           | What it carries                                                                                                                                                 |
+| ----------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `counted`   | The batch has a token counter, or the send has no requests.                                    | `requests`, `inputTokens`, `maxOutputTokens`, and `cost.low` (the counted input, no output) and `cost.high` (the counted input and each request's most output). |
+| `resumed`   | A `ProviderBatch` whose `reference` holds a batch of the same requests. A send attaches to it. | `requests`. Nothing new is paid, and nothing is counted.                                                                                                        |
+| `uncounted` | The batch has no token counter.                                                                | `requests`. The cost is not known.                                                                                                                              |
+
+A request with no `maxOutputTokens` gets the model's maximum output (for example 64,000 tokens), so set it to get a tight `cost.high`. The budget is the host's: the package gives the range, and the host compares it.
+
 ## What a call does underneath
 
-| Call                                                                                  | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new ProviderBatch({ provider, model, providerOptions, reference, interval, clock })` | Keeps the inputs. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `ProviderBatch.send(...)`, no requests                                                | Gives no result and ends. No AI SDK function is called (`startBatch` refuses an empty list), and the file at `reference` is neither read nor written ([ADR 0008](./docs/adr/0008-an-empty-send-gives-no-result.md)).                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `ProviderBatch.send(...)`, no file at `reference`                                     | Each request without its own `model` or `providerOptions` takes the batch's, then genai-prices' `calcPrice` looks up the batch price of each model at zero usage (`UnknownPriceError` for a model it has no price for), then `startBatch` of the AI SDK with the given provider, then the file `{ batch, sha256 }`, then `poll` of `@zukhruf/async` calls `getBatchStatus` every `interval` on `clock` until the status is not `pending`, then each item of `getBatchResults`, a succeeded one with the `cost` of its request's model and its `usage`, then the file is deleted.                                                        |
-| `ProviderBatch.send(...)`, a file at `reference`                                      | After the same price lookup: when its `sha256` is the sha256 of these requests (with the batch's model and provider options filled in) and the output's JSON schema, the same steps from the wait on. Else `BatchMismatchError`, and nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                   |
-| `new LocalBatch({ provider, model, providerOptions, concurrency })`                   | Keeps the inputs. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `LocalBatch.send(...)`                                                                | Each request without its own `model` or `providerOptions` takes the batch's, then `ErrGroup.map` of `@zukhruf/async` runs `generateText` for each request through `provider.languageModel(model)`, at most `concurrency` at once, each as a `LocalCall`. The call looks up the standard price of the language model's `provider` and `modelId` at zero usage before `generateText` (`UnknownPriceError` for a model genai-prices has no price for), and turns its reply or its error into a result, a succeeded one with the `cost` of its `usage`. Each result is given as soon as its call ends. No requests: no result, and no call. |
+| Call                                                                                           | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new ProviderBatch({ provider, counter, model, providerOptions, reference, interval, clock })` | Keeps the inputs. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `ProviderBatch.send(...)`, no requests                                                         | Gives no result and ends. No AI SDK function is called (`startBatch` refuses an empty list), and the file at `reference` is neither read nor written ([ADR 0008](./docs/adr/0008-an-empty-send-gives-no-result.md)).                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `ProviderBatch.send(...)`, no file at `reference`                                              | Each request without its own `model` or `providerOptions` takes the batch's, then genai-prices' `calcPrice` looks up the batch price of each model at zero usage (`UnknownPriceError` for a model it has no price for), then `startBatch` of the AI SDK with the given provider, then the file `{ batch, sha256 }`, then `poll` of `@zukhruf/async` calls `getBatchStatus` every `interval` on `clock` until the status is not `pending`, then each item of `getBatchResults`, a succeeded one with the `cost` of its request's model and its `usage`, then the file is deleted.                                                        |
+| `ProviderBatch.estimate(...)`                                                                  | No requests: `counted` at zero, and nothing is called. Else the same filled requests and price lookup as `send`, then: a file at `reference` with the same `sha256` gives `resumed`, and one with another `sha256` throws `BatchMismatchError`; no `counter` gives `uncounted`; else the counter counts each request, and each is priced at its counted input with no output (`low`) and with its most output (`high`).                                                                                                                                                                                                                 |
+| `LocalBatch.estimate(...)`                                                                     | No requests: `counted` at zero. Else the same filled requests and standard price lookup as each call, then `uncounted` with no `counter`, or the count and price as in `ProviderBatch`. A request whose model the provider does not have is not counted: its send is a failed result, which costs nothing.                                                                                                                                                                                                                                                                                                                              |
+| `AnthropicTokenCounter.count(...)`                                                             | `startBatch` with a batch API of its own (`createAnthropic({ apiKey, baseURL, fetch })`), whose `fetch` keeps the `POST …/messages/batches` body and sends nothing. Then for each request, at most 10 at once, `POST …/messages/count_tokens` with only the fields that the endpoint takes (`model`, `messages`, `system`, `output_config`, `tools` and the other fields of `MessageCountTokensParams`). The most output is the request's `max_tokens`.                                                                                                                                                                                 |
+| `ProviderBatch.send(...)`, a file at `reference`                                               | After the same price lookup: when its `sha256` is the sha256 of these requests (with the batch's model and provider options filled in) and the output's JSON schema, the same steps from the wait on. Else `BatchMismatchError`, and nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                   |
+| `new LocalBatch({ provider, counter, model, providerOptions, concurrency })`                   | Keeps the inputs. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `LocalBatch.send(...)`                                                                         | Each request without its own `model` or `providerOptions` takes the batch's, then `ErrGroup.map` of `@zukhruf/async` runs `generateText` for each request through `provider.languageModel(model)`, at most `concurrency` at once, each as a `LocalCall`. The call looks up the standard price of the language model's `provider` and `modelId` at zero usage before `generateText` (`UnknownPriceError` for a model genai-prices has no price for), and turns its reply or its error into a result, a succeeded one with the `cost` of its `usage`. Each result is given as soon as its call ends. No requests: no result, and no call. |
 
 ## Results
 
@@ -128,6 +178,7 @@ A `send` with no requests gives no result and ends, from either batch ([ADR 0008
 | `UnknownPriceError`                                            | genai-prices has no price for a request's provider and model. `ProviderBatch` throws it before it starts the batch, and `LocalBatch` before the call of that request.                           | Send to a priced model, or move to a newer genai-prices. |
 | The `signal`'s reason                                          | The signal aborted. A provider batch keeps running at the provider, and its file stays, so the next `send` resumes it. A local batch starts no new call, and the calls in flight get the abort. | Nothing, or send again.                                  |
 | Any error that is not an AI SDK error in `LocalBatch`          | A defect, such as a `TypeError`. It stops the batch.                                                                                                                                            | Fix the defect.                                          |
+| `APICallError` from `AnthropicTokenCounter`                    | Anthropic's `count_tokens` refused a count, such as a 429 above the rate limit. The estimate rejects, and nothing is paid.                                                                      | Estimate again later.                                    |
 | Errors of `startBatch`, `getBatchStatus` and `getBatchResults` | The provider cannot start or read the batch.                                                                                                                                                    | As the AI SDK documents them.                            |
 
 ## What the package does not do
@@ -139,7 +190,9 @@ A `send` with no requests gives no result and ends, from either batch ([ADR 0008
 - It runs no tools: a provider batch never runs a tool, so `BatchRequest` has no `tools`.
 - It does not split a job that is bigger than the provider's limit (Anthropic: 100,000 requests or 256 MB in one batch).
 - It does not cancel a provider batch when the signal aborts.
-- It has no HTTP client of its own: the AI SDK providers talk to the APIs.
+- **It never counts tokens itself.** No tokenizer and no characters ÷ 4: a batch with no token counter gives `uncounted` ([ADR 0010](./docs/adr/0010-a-batch-estimates-a-send-from-the-providers-own-token-count-and-its-price.md)). Only `AnthropicTokenCounter` calls an API itself, Anthropic's `count_tokens`, because the AI SDK has no count API (vercel/ai#19376).
+- **It has no token counter for OpenAI, Gemini, the AI Gateway or OpenRouter.** The AI Gateway and OpenRouter have no count endpoint.
+- **It does not enforce a budget.** The host compares the estimate with its own limit.
 
 ## The same concepts in other systems
 
@@ -183,8 +236,37 @@ type BatchResult =
       : Item
     : never;
 
+type BatchEstimate =
+  | {
+      readonly status: 'counted';
+      readonly requests: number;
+      readonly inputTokens: number;
+      readonly maxOutputTokens: number;
+      readonly cost: {
+        readonly low: ModelPriceCalculationResult; // the counted input, no output
+        readonly high: ModelPriceCalculationResult; // the counted input, each request's most output
+      };
+    }
+  | { readonly status: 'resumed'; readonly requests: number }
+  | { readonly status: 'uncounted'; readonly requests: number };
+
 interface Batch {
   send(options: BatchOptions): AsyncIterable<BatchResult>;
+  estimate(options: BatchOptions): Promise<BatchEstimate>;
+}
+
+type TokenCount = {
+  readonly inputTokens: number;
+  readonly maxOutputTokens: number;
+};
+
+// ModelRequest is a BatchRequest with its model filled in.
+interface TokenCounter {
+  count(options: {
+    readonly requests: readonly ModelRequest[];
+    readonly output: Output.Output<unknown>;
+    readonly signal: AbortSignal | undefined;
+  }): Promise<ReadonlyMap<string, TokenCount>>; // keyed by the request's id
 }
 
 class ProviderBatch implements Batch {
@@ -194,6 +276,7 @@ class ProviderBatch implements Batch {
       Experimental_BatchProvider,
       { doStartBatch: unknown }
     >;
+    readonly counter?: TokenCounter;
     readonly model: string;
     readonly providerOptions?: ProviderOptions;
     readonly reference: string;
@@ -205,10 +288,16 @@ class ProviderBatch implements Batch {
 class LocalBatch implements Batch {
   constructor(options: {
     readonly provider: LanguageModelProvider; // { languageModel(modelId: string): Exclude<LanguageModel, string> }
+    readonly counter?: TokenCounter;
     readonly model: string;
     readonly providerOptions?: ProviderOptions;
     readonly concurrency: number;
   });
+}
+
+// From @zukhruf/batch/anthropic. baseURL is Anthropic's API by default.
+class AnthropicTokenCounter implements TokenCounter {
+  constructor(options: { readonly apiKey: string; readonly baseURL?: string });
 }
 
 class BatchMismatchError extends Error {

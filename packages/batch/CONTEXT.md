@@ -39,3 +39,23 @@ _Avoid_: Parse error, invalid result
 **Cost**:
 What one succeeded result cost, in US dollars: genai-prices' `input_price`, `output_price` and `total_price` of its model and usage, at the batch price for a provider batch and the standard price for a local batch.
 _Avoid_: Price (the rate per token, not the amount)
+
+**Estimate**:
+What a send of the same requests would pay, known before the send: counted, resumed or uncounted ([ADR 0010](./docs/adr/0010-a-batch-estimates-a-send-from-the-providers-own-token-count-and-its-price.md)).
+_Avoid_: Quote, forecast, budget (the host's limit, not the package's)
+
+**Token counter**:
+The provider's own count of a request's input tokens, through its count endpoint (Anthropic's `POST /v1/messages/count_tokens`), and the most output tokens the request lets the model give. The host gives one to a batch. The package never counts tokens itself.
+_Avoid_: Tokenizer, token estimator
+
+**Counted**:
+An estimate with the summed input tokens, the summed most output tokens, and the cost from no output (low) up to the most output (high) of each request.
+_Avoid_: Priced, exact
+
+**Resumed**:
+An estimate of a provider batch whose reference holds a batch of the same requests. A send attaches to that batch, so nothing new is paid.
+_Avoid_: Cached, paid
+
+**Uncounted**:
+An estimate of a batch with no token counter: the cost is not known.
+_Avoid_: Unknown, free
