@@ -23,12 +23,16 @@ import {
 } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
 import { ENDED, KIND_LABEL } from './collector.ts';
-import { createSharedDatabase } from './database-record.ts';
+import {
+  createRecordedLogin,
+  createSharedDatabase,
+} from './database-record.ts';
 import type { Database, DatabaseOptions } from './database.ts';
 import { dataMebibytes, engineShare } from './engine-share.ts';
 import {
   type SqlServerServer,
   connectionString,
+  dropLogin,
   sqlserver,
 } from './sqlserver-collector.ts';
 
@@ -224,37 +228,23 @@ export interface SqlServerLogin extends AsyncDisposable {
 const LOGIN_PREFIX = 'zukhruf_login_';
 
 /**
- * The statements that drop the login `user` and its user in `database`. It
- * disables the login first, so no new session of it starts, kills each of
- * its sessions once and waits until the server removed them, since DROP
- * LOGIN fails with 15434 while a session of the login lives. A session that
- * ended before its KILL fails the KILL with 6106. A database that was
- * dropped first took the user with it. A login that is gone needs no drop,
- * so a second disposal does nothing (ADR 0054).
+ * Creates the login `user` with `create`, and gives its disposal, which
+ * drops it with `drop`: a login of a shared server records itself first,
+ * so the reaper of the run drops it when the process dies before the
+ * disposal (ADR 0032); a login of a dedicated server goes with its server.
  */
-const dropLogin = (user: string, database: string) =>
-  `IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'${user}') RETURN;
-ALTER LOGIN [${user}] DISABLE;
-DECLARE @killed TABLE (session_id int PRIMARY KEY);
-DECLARE @session int, @kill nvarchar(30);
-WHILE 1 = 1
-BEGIN
-  SET @session = NULL;
-  SELECT TOP (1) @session = session_id FROM sys.dm_exec_sessions
-  WHERE login_name = N'${user}' AND session_id NOT IN (SELECT session_id FROM @killed);
-  IF @session IS NOT NULL
-  BEGIN
-    INSERT INTO @killed VALUES (@session);
-    SET @kill = N'KILL ' + CAST(@session AS nvarchar(10));
-    BEGIN TRY EXEC (@kill); END TRY
-    BEGIN CATCH IF ERROR_NUMBER() <> 6106 THROW; END CATCH;
-  END
-  ELSE IF EXISTS (SELECT 1 FROM sys.dm_exec_sessions WHERE login_name = N'${user}')
-    WAITFOR DELAY '00:00:00.010';
-  ELSE BREAK;
-END;
-IF DB_ID(N'${database}') IS NOT NULL EXEC (N'USE [${database}]; DROP USER IF EXISTS [${user}];');
-DROP LOGIN [${user}];`;
+type LoginOwner = (
+  user: string,
+  drop: () => Promise<void>,
+  create: () => Promise<void>,
+  cancel: CancelOptions,
+) => Promise<AsyncDisposable>;
+
+/** The owner of a login of a dedicated server: the reaper of the run removes the server, and the login with it. */
+const dedicatedLogin: LoginOwner = async (_user, drop, create) => {
+  await create();
+  return { [Symbol.asyncDispose]: drop };
+};
 
 /**
  * The lines of output that the error of a failed connection carries: the
@@ -398,10 +388,25 @@ export class SqlServer {
     }
     const restocking = this.#restock(master, stockSize(diskMib));
     const { name } = database;
-    return this.#handle(container, image, name, async () => {
-      await restocking.stop();
-      await database.drop();
-    });
+    return this.#handle(
+      container,
+      image,
+      name,
+      async () => {
+        await restocking.stop();
+        await database.drop();
+      },
+      (user, drop, create, loginCancel) =>
+        createRecordedLogin(
+          this.#docker,
+          container.container,
+          name,
+          user,
+          drop,
+          create,
+          loginCancel,
+        ),
+    );
   }
 
   /** Start a dedicated server; the returned handle owns its container. The signal ends each wait of the call. */
@@ -418,8 +423,12 @@ export class SqlServer {
       } finally {
         await master.close();
       }
-      return this.#handle(container, image, database, () =>
-        container.cleanup(),
+      return this.#handle(
+        container,
+        image,
+        database,
+        () => container.cleanup(),
+        dedicatedLogin,
       );
     } catch (error) {
       await container.cleanup();
@@ -773,6 +782,7 @@ SELECT @made AS made;`,
     image: string,
     database: string,
     release: () => Promise<void>,
+    owner: LoginOwner,
   ): SqlServerDatabase {
     const config = this.#config(container, database);
     return {
@@ -785,7 +795,7 @@ SELECT @made AS made;`,
       containerId: container.container.id,
       host: config.server,
       port: config.port,
-      login: (cancel = {}) => this.#login(container, database, cancel),
+      login: (cancel = {}) => this.#login(container, database, owner, cancel),
       cleanup: release,
       [Symbol.asyncDispose]: release,
     };
@@ -795,15 +805,39 @@ SELECT @made AS made;`,
    * Creates a login with a new name and password, and its user in
    * `database`, in one transaction, so a create that fails leaves neither.
    * The login takes CHECK_POLICY = OFF: the policy of the server is not the
-   * test's, and a test needs no password rule (ADR 0054).
+   * test's, and a test needs no password rule (ADR 0054). `owner` runs the
+   * create and gives the disposal.
    */
   async #login(
     container: ServiceContainer,
     database: string,
+    owner: LoginOwner,
     cancel: CancelOptions,
   ): Promise<SqlServerLogin> {
     const user = `${LOGIN_PREFIX}${randomUUID().replaceAll('-', '')}`;
     const password = randomUUID();
+    const owned = await owner(
+      user,
+      () => this.#dispose(container, dropLogin(user, database)),
+      () => this.#createLogin(container, database, user, password, cancel),
+      cancel,
+    );
+    return {
+      user,
+      password,
+      config: { ...this.#config(container, database), user, password },
+      [Symbol.asyncDispose]: () => owned[Symbol.asyncDispose](),
+    };
+  }
+
+  /** Runs CREATE LOGIN and CREATE USER in one transaction on master. The signal cancels the batch (ADR 0045). */
+  async #createLogin(
+    container: ServiceContainer,
+    database: string,
+    user: string,
+    password: string,
+    cancel: CancelOptions,
+  ): Promise<void> {
     const { signal } = cancel;
     const master = await this.#master(container, cancel);
     try {
@@ -823,12 +857,5 @@ COMMIT TRANSACTION;`);
     } finally {
       await master.close();
     }
-    return {
-      user,
-      password,
-      config: { ...this.#config(container, database), user, password },
-      [Symbol.asyncDispose]: () =>
-        this.#dispose(container, dropLogin(user, database)),
-    };
   }
 }

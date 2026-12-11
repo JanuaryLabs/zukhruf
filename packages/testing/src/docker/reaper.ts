@@ -21,10 +21,13 @@ import { type Collector, ENDED, KIND_LABEL } from '../databases/collector.ts';
 import {
   DATABASE_LABEL,
   DATABASE_SERVER_LABEL,
+  LOGIN_DATABASE_LABEL,
+  LOGIN_LABEL,
+  LOGIN_SERVER_LABEL,
 } from '../databases/database-record.ts';
 import { mariadb, mysql } from '../databases/mysql-family-collector.ts';
 import { postgres } from '../databases/postgres-collector.ts';
-import { sqlserver } from '../databases/sqlserver-collector.ts';
+import { dropLogin, sqlserver } from '../databases/sqlserver-collector.ts';
 import {
   EngineLease,
   LEASED_SERVER_LABEL,
@@ -205,14 +208,26 @@ function dropBranch(collector: Collector): string {
       bounded "docker exec $1 drop $database" "$1" docker exec "$1" ${drop} >/dev/null ;;`;
 }
 
+/** The command in a SQL Server that drops the login `$login` and its user in `$database` as sa, with `$credential` (ADR 0054). */
+function dropLoginCommand(): string {
+  return sqlserver
+    .command(
+      variable('credential'),
+      dropLogin(variable('login'), variable('database')),
+    )
+    .map((part) => word(part))
+    .join(' ');
+}
+
 /**
  * The command of the reaper. Each holder is one `cat` exec that holds the
  * door shared. After the last holder ended, it waits the grace, and a holder
  * that comes back stops the countdown. Then it closes the door, removes the
- * run's containers, drops the databases that the run recorded (ADR 0032),
- * removes the run's other volumes and its host directories, does the
- * re-check passes and removes the expired shared servers, the database
- * records of any run whose server is gone (ADR 0032) and the expired stopped
+ * run's containers, drops the logins and then the databases that the run
+ * recorded (ADR 0032, ADR 0054), removes the run's other volumes and its host
+ * directories, does the re-check passes and removes the expired shared
+ * servers, the database and login records of any run whose server is gone
+ * (ADR 0032) and the expired stopped
  * reapers, with the door closed. It removes itself, or keeps its
  * container when a call hit its request time limit (ADR 0031).
  */
@@ -298,13 +313,18 @@ quiet() {
   done
   [ "$(holders)" -eq 0 ]
 }
+# Reads the environment of the container $1 into env, for value() to read; a
+# server $2 goes into the line of a request time limit.
+environment() {
+  env=$(bounded "docker inspect $1" "\${2-}" docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1")
+}
 value() { echo "$env" | sed -n "s/^$1=//p" | head -n 1; }
 
 # Drops the database $3 in the server $1 of the kind $2, with the server's own
 # client and the credential of its environment.
 drop_in() {
   database=$3
-  env=$(bounded "docker inspect $1" "$1" docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1") || return 1
+  environment "$1" "$1" || return 1
   case $2 in${COLLECTORS.map((collector) => dropBranch(collector)).join('')}
   esac
 }
@@ -331,13 +351,37 @@ records() {
   done
 }
 
+# Drops the login $2 and its user in the database $3 in the SQL Server $1,
+# with its sqlcmd and the sa credential of its environment (ADR 0054).
+drop_login() {
+  login=$2 database=$3
+  environment "$1" "$1" || return 1
+  credential=$(value ${sqlserver.credential.variable})
+  bounded "docker exec $1 drop login $login" "$1" docker exec "$1" ${dropLoginCommand()} >/dev/null
+}
+
+# Drops each login that the run recorded, in its server, and removes the
+# record once the drop succeeded or the server ended, as records() does for
+# a database. A login belongs to its server, so the drop of the run's
+# databases leaves it (#7869). It runs before records(), so the drop also
+# takes the login's user in its database.
+logins() {
+  listed=$(call docker volume ls --filter "$filter" --filter "label=${LOGIN_LABEL}" --format '{{.Name}} {{.Label "${LOGIN_LABEL}"}} {{.Label "${LOGIN_SERVER_LABEL}"}} {{.Label "${LOGIN_DATABASE_LABEL}"}}') || return 1
+  echo "$listed" | while read -r record login server database; do
+    [ -n "$record" ] || continue
+    drop_login "$server" "$login" "$database" || ended "$server" || continue
+    call docker volume rm "$record" >/dev/null
+  done
+}
+
 pass() {
   listed=$(call docker ps -a --no-trunc --filter "$filter" --format '{{.ID}} {{.Label "${SERVER_LABEL}"}}') || return 1
   ids=$(echo "$listed" | awk 'NF == 1 { print $1 }')
   [ -z "$ids" ] || call docker rm -f -v $ids >/dev/null || return 1
+  logins || return 1
   records || return 1
-  # The run's other volumes: a record has the name of its database as a label.
-  listed=$(call docker volume ls --filter "$filter" --format '{{.Name}} {{.Label "${DATABASE_LABEL}"}}') || return 1
+  # The run's other volumes: a record has the name of its database or of its login as a label.
+  listed=$(call docker volume ls --filter "$filter" --format '{{.Name}} {{.Label "${DATABASE_LABEL}"}}{{.Label "${LOGIN_LABEL}"}}') || return 1
   volumes=$(echo "$listed" | awk 'NF == 1 { print $1 }')
   [ -z "$volumes" ] || call docker volume rm -f $volumes >/dev/null || return 1
   return 0
@@ -425,15 +469,16 @@ expired() {
   [ $((($(date -u +%s) - born) * 1000)) -gt "$2" ]
 }
 
-# Removes each database record, of any run, whose server is gone: the server
-# took the database with it, and the reaper of the record's run may never come
-# back (#7801). A record names a server that existed when it was written, and
+# Removes each record of the label $1, of any run, whose server in its label
+# $2 is gone: the server took the database or the login with it, and the
+# reaper of the record's run may never come back (#7801). A record names a
+# server that existed when it was written, and
 # the list comes before each look, so a server that a look misses is gone for
 # good. Each look asks for the server by its id, as the garbage collector of
 # Kubernetes asks for the owner of a dependent: one inspect, and no exec in a
 # server. A look that fails for any other reason keeps the record.
 orphans() {
-  listed=$(once docker volume ls --filter "label=${DATABASE_LABEL}" --format '{{.Name}} {{.Label "${DATABASE_SERVER_LABEL}"}}') || return 0
+  listed=$(once docker volume ls --filter "label=$1" --format "{{.Name}} {{.Label \\"$2\\"}}") || return 0
   echo "$listed" | while read -r record server; do
     [ -n "$server" ] || continue
     look=$(once docker inspect --type container -f . "$server" 2>&1) && continue
@@ -450,7 +495,8 @@ expire() {
       sweep "$id" "$fingerprint"
     done
   fi
-  orphans
+  orphans ${DATABASE_LABEL} ${DATABASE_SERVER_LABEL}
+  orphans ${LOGIN_LABEL} ${LOGIN_SERVER_LABEL}
 }
 
 # Removes each stopped reaper that is older than REAPER_KEPT_TTL, such as a
@@ -471,7 +517,7 @@ forget() {
 revive() {
   stale=$(once docker ps -aq --no-trunc --filter "label=${REAPER_LABEL}" --filter status=created) || return 0
   for id in $stale; do
-    env=$(once docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$id") || continue
+    environment "$id" || continue
     [ "$(value REAPER_RUN)" != "$REAPER_RUN" ] || continue
     window=$(value REAPER_REQUEST_TIMEOUT)
     [ -n "$window" ] || continue

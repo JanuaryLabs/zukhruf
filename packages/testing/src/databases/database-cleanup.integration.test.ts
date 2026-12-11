@@ -22,6 +22,10 @@ import { SqlServer } from './sqlserver.ts';
 
 const DATABASE_LABEL = 'dev.zukhruf.testing.database';
 
+const LOGIN_LABEL = 'dev.zukhruf.testing.login';
+
+const LOGIN_DATABASE_LABEL = 'dev.zukhruf.testing.login.database';
+
 /** The records of the database `database` on the engine. */
 const recordsOf = async (database: string): Promise<string[]> =>
   (
@@ -29,6 +33,29 @@ const recordsOf = async (database: string): Promise<string[]> =>
       filters: { label: [`${DATABASE_LABEL}=${database}`] },
     })
   ).map(({ Name }) => Name);
+
+/** The records of the login `user` on the engine. */
+const loginRecordsOf = async (user: string): Promise<string[]> =>
+  (
+    await docker.volumes.list({
+      filters: { label: [`${LOGIN_LABEL}=${user}`] },
+    })
+  ).map(({ Name }) => Name);
+
+/** The logins on the server of `handle` whose name is LIKE `like`. */
+async function loginsOn(handle: Database, like: string): Promise<number> {
+  const { default: sql } = await import('mssql');
+  const pool = new sql.ConnectionPool(handle.connectionString);
+  try {
+    await pool.connect();
+    const { recordset } = await pool.request().input('like', like).query<{
+      logins: number;
+    }>('SELECT COUNT(*) AS logins FROM sys.server_principals WHERE name LIKE @like');
+    return recordset[0]?.logins ?? 0;
+  } finally {
+    await pool.close();
+  }
+}
 
 /** A database fixture, and how the test sees a database on its server. */
 interface Kind {
@@ -122,10 +149,12 @@ const kinds: Kind[] = [
 ];
 
 const postgres = kinds[0]!;
+const sqlserver = kinds[3]!;
 
 /**
  * A test file of a run that takes a database of `kind` on the server of
- * `scope`, writes its name to `statePath`, then runs `ending`.
+ * `scope`, writes its name to `statePath`, then runs `ending`, which
+ * reads the database's handle as `handle`.
  */
 const workerSource = (
   kind: Kind,
@@ -137,7 +166,8 @@ const workerSource = (
   import { writeFile } from 'node:fs/promises';
   import { ${kind.fixture} } from ${JSON.stringify(new URL(kind.module, import.meta.url).href)};
   test('a database', { timeout: 400000 }, async () => {
-    const { database } = await new ${kind.fixture}({ environment: process.env, labels: ${JSON.stringify(labels(scope))} }).database();
+    const handle = await new ${kind.fixture}({ environment: process.env, labels: ${JSON.stringify(labels(scope))} }).database();
+    const { database } = handle;
     await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ database }));
     ${ending}
   });
@@ -226,6 +256,105 @@ describe('the databases of a run', () => {
         }
       },
     ),
+  );
+
+  test(
+    'a login of a SQL Server database whose test process was killed is dropped by the reaper of its run',
+    { timeout: 600_000 },
+    async (t) => {
+      await using directory = await new TemporaryFiles().directory(
+        'zukhruf-testing-database-cleanup-',
+      );
+      const scope = randomUUID();
+      try {
+        await using own = await sqlserver.create(process.env, scope);
+        const statePath = join(directory.path, 'state.json');
+        const loginPath = join(directory.path, 'login');
+        const file = join(directory.path, 'worker.test.ts');
+        await writeFile(
+          file,
+          workerSource(
+            sqlserver,
+            scope,
+            statePath,
+            `const login = await handle.login();
+    await writeFile(${JSON.stringify(loginPath)}, login.user);
+    process.kill(process.pid, 'SIGKILL');`,
+          ),
+        );
+
+        const run = await runFile(file);
+
+        assert.notEqual(run.exitCode, 0, run.output);
+        const { database } = await readState(t, statePath);
+        const user = await readFile(loginPath, 'utf8');
+        // The reaper drops the run's logins before its databases, so a dropped database says that its pass is over.
+        await waitFor(
+          async () =>
+            assert.equal(
+              await sqlserver.exists(own, database),
+              false,
+              run.output,
+            ),
+          { signal: t.signal, interval: 200 },
+        );
+        assert.equal(await loginsOn(own, user), 0, run.output);
+        assert.deepEqual(await loginRecordsOf(user), [], run.output);
+      } finally {
+        await removeScope(scope);
+      }
+    },
+  );
+
+  test(
+    'a disposal of a SQL Server login drops it and removes its record',
+    { timeout: 300_000 },
+    async () => {
+      const scope = randomUUID();
+      try {
+        await using own = await sqlserver.create(process.env, scope);
+        await using handle = await new SqlServer({
+          environment: process.env,
+          labels: labels(scope),
+        }).database();
+        const login = await handle.login();
+        assert.equal((await loginRecordsOf(login.user)).length, 1);
+
+        await login[Symbol.asyncDispose]();
+
+        assert.deepEqual(await loginRecordsOf(login.user), []);
+        assert.equal(await loginsOn(own, login.user), 0);
+      } finally {
+        await removeScope(scope);
+      }
+    },
+  );
+
+  test(
+    'a login of a SQL Server database whose create fails leaves no login and no record',
+    { timeout: 300_000 },
+    async () => {
+      const scope = randomUUID();
+      try {
+        await using own = await sqlserver.create(process.env, scope);
+        const handle = await new SqlServer({
+          environment: process.env,
+          labels: labels(scope),
+        }).database();
+        // CREATE USER fails in a database that is gone, and rolls back its CREATE LOGIN.
+        await handle[Symbol.asyncDispose]();
+
+        await assert.rejects(handle.login(), /Database .* does not exist/);
+
+        const records = await docker.volumes.list({
+          filters: { label: [`${LOGIN_DATABASE_LABEL}=${handle.database}`] },
+        });
+        assert.deepEqual(records, []);
+        assert.equal(await loginsOn(own, 'zukhruf[_]login[_]%'), 0);
+      } finally {
+        await removeScope(scope);
+      }
+    },
   );
 
   test(

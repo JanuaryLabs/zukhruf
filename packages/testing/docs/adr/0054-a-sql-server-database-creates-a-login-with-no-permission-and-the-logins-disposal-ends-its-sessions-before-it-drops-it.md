@@ -1,5 +1,7 @@
 # A SQL Server database creates a login with no permission, and the login's disposal ends its sessions before it drops it
 
+Amended on 2026-12-11 (#7869): a test process that dies before the disposal no longer leaves its login on the shared server. `login()` of a database of `database()` writes a login record before `CREATE LOGIN`, and the reaper of the run drops each login that its run recorded, with the statements of the disposal, before it drops the run's databases (ADR 0032, amended on the same day). The disposal removes the record after it drops the login. The consequence "a test process that dies before the disposal leaves its login on the shared server" no longer holds. A login of a dedicated server of `start()` writes no record: the reaper removes the server, and the login with it. Logins keep parity with database records: a login whose drop by the reaper of its run failed keeps its record for the next reaper of that run, else it stays until the TTL of its server, as a database does. Both record kinds share that gap, backlog #7876; no lease-based expiry is built for logins alone.
+
 Status: Accepted 2026-12-10 (backlog #7836, plan step 5d).
 
 Decision-makers: Ezz decided the API on 2026-12-10 ("login(), test grants"): `await using login = await database.login()` gives `{ user, password, config }`, the login has no permission, and the test runs its own GRANTs. The order of the statements of the disposal was chosen by the session of plan step 5d from the tests below.

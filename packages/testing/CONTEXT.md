@@ -59,7 +59,7 @@ The empty databases that a shared SQL Server makes ahead, one after another unde
 _Avoid_: Pool (a pool here is a client's connections), cache
 
 **Database record**:
-A volume of a run, `zukhruf-testing-database-<name>`, that names one database of a shared server: its name, the id of its server and its kind, in labels. `database()` writes it before it creates the database (on SQL Server, at the take of a stock database, under its final name), and the disposal removes it after the drop. The reaper of the run drops each recorded database that a test process left, and visits no other shared server; any reaper's expiry pass removes a record, of any run, whose server the engine no longer has (ADR 0032, #7801).
+A volume of a run, `zukhruf-testing-database-<name>`, that names one database of a shared server: its name, the id of its server and its kind, in labels. `database()` writes it before it creates the database (on SQL Server, at the take of a stock database, under its final name), and the disposal removes it after the drop. The reaper of the run drops each recorded database that a test process left, and visits no other shared server; any reaper's expiry pass removes a record, of any run, whose server the engine no longer has (ADR 0032, #7801). A login of a database of `database()` has a record of its own, `zukhruf-testing-login-<name>`, with its own labels: the name of the login, the id of its server and the database of its user; the reaper of the run drops the login before the run's databases (ADR 0054, #7869).
 _Avoid_: Database lease, marker
 
 **Template database**:
@@ -71,7 +71,7 @@ A database that `database()` of a template creates as a copy of the template dat
 _Avoid_: Copy, instance (the word of pgtestdb)
 
 **Login**:
-A SQL Server login that `login()` of a database handle creates for one test, with a user of the same name in that database that has no permission: the test grants what it needs. Its handle, `SqlServerLogin`, gives `user`, `password` and `config`. A login belongs to the server, not to the database, so its own disposal ends its sessions, then drops its user and the login (ADR 0054).
+A SQL Server login that `login()` of a database handle creates for one test, with a user of the same name in that database that has no permission: the test grants what it needs. Its handle, `SqlServerLogin`, gives `user`, `password` and `config`. A login belongs to the server, not to the database, so its own disposal ends its sessions, then drops its user and the login, then removes its record, when `database()` made its database; the reaper of the run drops a recorded login that a killed test process left (ADR 0054, #7869).
 _Avoid_: Account, read-only user (what it may do is the test's grants)
 
 **Lease**:
@@ -99,7 +99,7 @@ The owner of what a test process creates on an engine: it carries the run's labe
 _Avoid_: Session, scope
 
 **Reaper**:
-A container of one run on one engine (ADR 0020). It mounts a socket of the engine's host, and lets a holder in only after it finds itself through that socket. Each test process of the run holds it with one `cat` exec, and takes the hold again at once when it ends while the process lives. About 2 s after the last holder ended, it closes, so a later holder holds the next reaper of the run, and it removes the run's containers, drops the databases that the run recorded (database records), removes the run's other volumes and its host directories, checks again a few times, removes the expired shared servers, then each database record, of any run, whose server the engine no longer has, then the expired stopped reapers, and exits.
+A container of one run on one engine (ADR 0020). It mounts a socket of the engine's host, and lets a holder in only after it finds itself through that socket. Each test process of the run holds it with one `cat` exec, and takes the hold again at once when it ends while the process lives. About 2 s after the last holder ended, it closes, so a later holder holds the next reaper of the run, and it removes the run's containers, drops the logins and then the databases that the run recorded (database records), removes the run's other volumes and its host directories, checks again a few times, removes the expired shared servers, then each database or login record, of any run, whose server the engine no longer has, then the expired stopped reapers, and exits.
 _Avoid_: Ryuk, janitor
 
 **Kept reaper**:
