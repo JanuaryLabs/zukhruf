@@ -4,7 +4,7 @@ import { subscribe } from 'node:diagnostics_channel';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe } from 'node:test';
-import { setImmediate } from 'node:timers/promises';
+import { setTimeout as delay, setImmediate } from 'node:timers/promises';
 import { Worker } from 'node:worker_threads';
 
 import { createClock } from '@sinonjs/fake-timers';
@@ -14,8 +14,9 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { it } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 import { ConnectionLostError, ServerWarning } from '@zukhruf/rpc';
-import { open, sqliteResultCode } from '@zukhruf/sqlite-open';
+import { SQLITE_BUSY, open, sqliteResultCode } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
+import { Sqlite } from '@zukhruf/testing/sqlite';
 
 import {
   DisposedError,
@@ -237,65 +238,59 @@ async function startHost(dir: string, scenario: string) {
 }
 
 describe('NotificationsThread', () => {
-  // #4984: node:sqlite is synchronous, so on the main thread a notify that
-  // waits for the write lock (open.ts busy_timeout) stops every timer of the
-  // host until the lock frees.
-  it("keeps the host's timers on time while a notify waits for another connection's write lock", async (t) => {
-    // Arrange: the host measures the drift of its own timers in a process of
-    // its own, since the tests of this file run at the same time (@zukhruf/nx
-    // ADR 0026) and their synchronous node:sqlite work would hold up this
-    // process's timers too. The host's own connection holds the write lock.
+  // #4984: node:sqlite is synchronous, so a notify that waited for the write
+  // lock on the host's thread would stop every timer of the host until the
+  // lock frees. The other process lets the lock go only after a timer of the
+  // host has fired, so a host that waits for the lock sees the lock gone (at
+  // the holder's own end) or its notify settled, by the time its timer runs.
+  // An order, not a duration: the tests that run beside this one (@zukhruf/nx
+  // ADR 0026) and the load of the machine only delay the timer (#7980).
+  it("runs the host's timers while a notify waits for another process's write lock", async (t) => {
+    // Arrange: another process holds the write lock, for 60 s at most.
     await using folder = await new TemporaryFiles().directory('notify-');
+    const path = join(folder.path, 'app.sqlite');
+    {
+      using installing = open(path);
+      Notifications.install(installing, { rows: 'keep' });
+    }
+    await using notifications = await NotificationsThread.create({
+      path,
+      clock: globalThis,
+    });
+    const heard = hear(notifications);
+    await notifications.listen('jobs');
+    using writer = open(path, { timeout: 0 });
+    const lockHeld = () => {
+      try {
+        writer.exec('BEGIN IMMEDIATE');
+      } catch (error) {
+        if (sqliteResultCode(error)?.code === SQLITE_BUSY) return true;
+        throw error;
+      }
+      writer.exec('ROLLBACK');
+      return false;
+    };
+    await using lock = await new Sqlite().writeLock(path, 60_000);
 
-    // Act: the notify waits for the lock, which frees after 2 s.
-    await using host = await startHost(
-      folder.path,
-      `
-        const { open } = await import(${JSON.stringify(import.meta.resolve('@zukhruf/sqlite-open'))});
-        const path = join(dir, 'app.sqlite');
-        install(path);
-        const notifications = await NotificationsThread.create({ path, clock: globalThis });
-        const heard = [];
-        const first = Promise.withResolvers();
-        notifications.on('notification', (notification) => {
-          heard.push(notification);
-          first.resolve();
-        });
-        await notifications.listen('jobs');
-        const holder = open(path);
-        let latest = performance.now();
-        let worstDrift = 0;
-        const interval = setInterval(() => {
-          const now = performance.now();
-          worstDrift = Math.max(worstDrift, now - latest - 50);
-          latest = now;
-        }, 50);
-        holder.exec('BEGIN IMMEDIATE');
-        const sent = notifications.notify('jobs', 'email');
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-        holder.exec('COMMIT');
-        await sent;
-        clearInterval(interval);
-        await first.promise;
-        holder.close();
-        await notifications[Symbol.asyncDispose]();
-        report({ worstDrift, heard, pid: process.pid });
-      `,
-    );
-    const report = Object(await host.report(t.signal));
-    const worstDrift = Number(Reflect.get(report, 'worstDrift'));
+    // Act: a timer of the host is due while the notify waits for the lock.
+    let notifySettled = false;
+    const fired = delay(200).then(() => ({
+      lockHeld: lockHeld(),
+      notifySettled,
+    }));
+    const sent = notifications.notify('jobs', 'email');
+    const settled = () => {
+      notifySettled = true;
+    };
+    sent.then(settled, settled);
+    const atTimer = await untilAborted(fired, t.signal);
+    await lock[Symbol.asyncDispose]();
+    await untilAborted(sent, t.signal);
 
     // Assert
-    assert.ok(
-      worstDrift < 100,
-      `A 50 ms timer of the host ran ${Math.round(worstDrift)} ms late`,
-    );
-    assert.deepEqual(Reflect.get(report, 'heard'), [
-      {
-        processId: Reflect.get(report, 'pid'),
-        channel: 'jobs',
-        payload: 'email',
-      },
+    assert.deepEqual(atTimer, { lockHeld: true, notifySettled: false });
+    assert.deepEqual(await heard.count(1, { signal: t.signal }), [
+      { processId: process.pid, channel: 'jobs', payload: 'email' },
     ]);
   });
 
