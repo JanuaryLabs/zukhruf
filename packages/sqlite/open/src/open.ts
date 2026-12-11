@@ -61,7 +61,10 @@ function inMemory(path: Path): boolean {
 
 function connect(path: Path, options: DatabaseSyncOptions): DatabaseSync {
   try {
-    return new DatabaseSync(path, { timeout: busyTimeout, ...options });
+    return new DatabaseSync(path, {
+      ...options,
+      timeout: options.timeout ?? busyTimeout,
+    });
   } catch (error) {
     throw UnavailableError.from(String(path), error) ?? error;
   }

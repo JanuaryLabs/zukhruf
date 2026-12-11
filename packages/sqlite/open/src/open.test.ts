@@ -610,6 +610,27 @@ test('with no timeout, an owner waits out the write lock of another program', as
   assert.ok(notes);
 });
 
+// A caller without exactOptionalPropertyTypes, or in JavaScript, can give
+// timeout: undefined; the child program is such a caller.
+void test.each(
+  [
+    ['an owner', '{ timeout: undefined }'],
+    ['a reader', '{ readOnly: true, timeout: undefined }'],
+  ] as const,
+  ([connection, options]) =>
+    test(`${connection} that gives timeout: undefined waits 5 seconds, as with no timeout`, async () => {
+      await using dir = await scratchDirectory();
+      const path = join(dir.path, 'notes.sqlite');
+      open(path).close();
+
+      const { value } = await startOwner(`
+        using database = open(${JSON.stringify(path)}, ${options});
+        report(0, database.prepare('PRAGMA busy_timeout').get()?.timeout);`).report();
+
+      assert.equal(value, 5000);
+    }),
+);
+
 test('with timeout 0, an owner fails at once on the write lock of another program', async () => {
   await using dir = await scratchDirectory();
   const path = join(dir.path, 'notes.sqlite');
