@@ -7,6 +7,7 @@ export { RepeatSpread } from './repeat-spread.ts';
 export { ValidityGap } from './validity-gap.ts';
 export { Latency } from './latency.ts';
 export { Cost } from './cost.ts';
+export { Build } from './build.ts';
 export { Verdicts } from './verdicts.ts';
 export { AllPairs } from './all-pairs.ts';
 export { TestsMoved } from './tests-moved.ts';
