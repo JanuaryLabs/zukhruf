@@ -2,6 +2,8 @@
 
 Status: accepted by Ezz on 2026-12-09 (#7713).
 
+The package also imports `@pydantic/genai-prices` since it prices each succeeded result ([ADR 0009](./0009-a-batch-prices-each-succeeded-result-with-genai-prices.md)).
+
 retrieval-eval's judge grades about 3,700 query and document pairs with an LLM. Claude grades them through Anthropic's Message Batches at half price, and DeepSeek grades the pairs that Claude refuses through OpenRouter, which has no batch for it at a lower price. Both need the same thing: send many requests, get one result for each.
 
 No other place in Ezz's repositories sends a provider batch (search of zukhruf, deepagents, sdk-it, elt, agent-plugin, offers-evals, sob-bench and memory-retrieval-eval for `startBatch`, `messages.batches` and `/v1/batches`, 2026-12-09). zukhruf `retrieval`'s `multi-query-retriever.ts` sends many `generateText` calls with `ErrGroup.map`, which is the local batch's job in one call.
