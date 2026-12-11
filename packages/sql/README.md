@@ -30,6 +30,14 @@ const store = await SqlServerCheckpointStore.open({ queryable: dataSource });
 
 The constructor does not log in. The first call connects. A store takes the port as its `queryable` option.
 
+The constructor also takes an ADO.NET connection string. mssql's own parser reads it, and the settings that the package forces win over it ([ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md)):
+
+```ts
+await using dataSource = new SqlServerDataSource(
+  `Server=localhost,1433;Database=app;User Id=app;Password=${password}`,
+);
+```
+
 ## Run a query
 
 `query` sends one statement with named parameters, and gives the rows. On the data source, mssql borrows a connection for the statement.
@@ -104,6 +112,26 @@ await dataSource.transaction(
 A `#temp` table does not stay between two calls, in a transaction too: each call is its own `sp_executesql`.
 
 Decided: the package exposes no `batch`. A `#temp` table lives inside one `query` call, in a transaction too: each call is its own `sp_executesql` (probed 2026-12-10 on SQL Server 2025 CU11: a `#temp` table made by `query` is gone at the next call of the same transaction; one made by `batch` outlives the commit and reaches the next borrower, since mssql resets nothing). One statement text can create, fill and read a `#temp` table. Work that stages rows across calls stages them in a real table of its own schema, which also survives a KILL; elt #7707 moves its stage there (elt migration item).
+
+## Stream rows
+
+`stream` sends one statement, as `query` does, and gives its rows as the server sends them. The server sends rows only as fast as the loop takes them, so a read of a whole table holds a few rows in memory, not the table ([ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md)):
+
+```ts
+for await (const row of dataSource.stream(
+  'SELECT id, body FROM dbo.messages WHERE sent > @since',
+  { since },
+  { signal },
+)) {
+  await write(row);
+}
+```
+
+- The rows are those of the first result set, in the shape that `query` gives.
+- A loop that ends early (`break`, `return`, a throw) cancels the statement, and the server stops it. An abort does the same, and the loop throws `signal.reason`.
+- In a transaction, `transaction.stream` runs on the session of the transaction, and sees its rows that are not committed yet. Until the loop ends, another call of the same transaction is a TypeError: the session runs one statement at a time.
+- A loop in a transaction that ends early ends the transaction: under `XACT_ABORT ON` the cancel rolls it back, so the next call of the transaction and `transaction()` reject.
+- `stream` is not on the port `SqlServerQueryable`. Code that streams takes `Pick<SqlServerDataSource, 'stream'>`, which a data source and a transaction both meet.
 
 ## Cancel with a signal
 
@@ -267,23 +295,23 @@ A login that the server refuses carries its number, 18456, and gives `SqlServerA
 - **It does not do Always Encrypted.** tedious, the driver under mssql, does not support it.
 - **It does not read CDC.** CDC is plain T-SQL over `cdc.fn_cdc_get_*`, which `query` runs.
 - **It does not build queries and is not an ORM.** A store writes its SQL.
-- **It does not bulk copy, take table-valued parameters, stream rows or give more than one result set yet.** Each waits for a consumer that asks first.
+- **It does not bulk copy, take table-valued parameters or give more than one result set yet.** Each waits for a consumer that asks first. `stream` gives the first result set, as `query` does ([ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md)).
 - **It does not set a request time limit.** The caller's signal bounds the work ([ADR 0008](./docs/adr/0008-every-call-and-every-borrow-takes-a-signal-and-no-request-has-a-time-limit.md)).
 
 ## Who uses it
 
-| Consumer                   | How                                                                                                                                                                                                                                                                                        | Record                                                                                                                                                                 |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@zukhruf/checkpoint`      | Takes `SqlServerQueryable` and `PostgresQueryable` in place of its own `SqlServerSession` and `PostgresSession`; quotes names with `quoteIdentifier`.                                                                                                                                      | #6882; [checkpoint ADR 0011](../checkpoint/docs/adr/0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md) |
-| `@zukhruf/schema-drift`    | Takes the ports in place of its own session types; reads with `Pick<SqlServerQueryable, 'query'>`; knows a missing ledger by `SqlServerTableDoesNotExistError` and `PostgresTableDoesNotExistError`; quotes names with `quoteIdentifier`.                                                  | #6882; [schema-drift ADR 0015](../schema-drift/docs/adr/0015-the-postgres-and-sql-server-paths-take-a-driver-free-session-a-fourth-copy-of-the-session-ports.md)       |
-| `@zukhruf/retrieval`       | Takes `Pick<SqlServerQueryable, 'query'>` and `Pick<PostgresQueryable, 'query'>`; quotes names with `quoteIdentifier`.                                                                                                                                                                     | #6882                                                                                                                                                                  |
-| `@zukhruf/embedding-cache` | Takes `Pick<SqlServerQueryable, 'query'>`.                                                                                                                                                                                                                                                 | #6882                                                                                                                                                                  |
-| `@zukhruf/vectors`         | Its tests use `SqlServerDataSource` in place of mssql; it takes no port.                                                                                                                                                                                                                   | #6882                                                                                                                                                                  |
-| `@zukhruf/mutex`           | Quotes names with `quoteIdentifier`; its Postgres store reads through `PostgresQueryable`. Its lease port stays its own, and its check over it throws `mapDriverError(error)` of each engine.                                                                                              | mutex ADR 0035                                                                                                                                                         |
-| elt                        | `new SqlServerDataSource(…)` in place of the SDK's mssql pools, and `transaction()` in place of its pinned session; `PostgresJsQueryable` for its destination, over the load's reserved connection for its checkpoints. Its `#temp` stage (#7707) moves to a real table of its own schema. | elt #7707, #7665, #5434, #7827                                                                                                                                         |
-| deepagents                 | `new SqlServerDataSource(…)` in place of `sqlServerSession(pool)`; `NodePostgresQueryable` for its pg store.                                                                                                                                                                               | deepagents #7061, #5074                                                                                                                                                |
-| datahub                    | `new SqlServerDataSource(…)` in place of its 3 mssql pool sites.                                                                                                                                                                                                                           | datahub #2320                                                                                                                                                          |
-| text2sql                   | `new SqlServerDataSource(…)` in place of its pool manager.                                                                                                                                                                                                                                 | text2sql #134, #552                                                                                                                                                    |
+| Consumer                   | How                                                                                                                                                                                                                                                                                                                                                     | Record                                                                                                                                                                 |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@zukhruf/checkpoint`      | Takes `SqlServerQueryable` and `PostgresQueryable` in place of its own `SqlServerSession` and `PostgresSession`; quotes names with `quoteIdentifier`.                                                                                                                                                                                                   | #6882; [checkpoint ADR 0011](../checkpoint/docs/adr/0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md) |
+| `@zukhruf/schema-drift`    | Takes the ports in place of its own session types; reads with `Pick<SqlServerQueryable, 'query'>`; knows a missing ledger by `SqlServerTableDoesNotExistError` and `PostgresTableDoesNotExistError`; quotes names with `quoteIdentifier`.                                                                                                               | #6882; [schema-drift ADR 0015](../schema-drift/docs/adr/0015-the-postgres-and-sql-server-paths-take-a-driver-free-session-a-fourth-copy-of-the-session-ports.md)       |
+| `@zukhruf/retrieval`       | Takes `Pick<SqlServerQueryable, 'query'>` and `Pick<PostgresQueryable, 'query'>`; quotes names with `quoteIdentifier`.                                                                                                                                                                                                                                  | #6882                                                                                                                                                                  |
+| `@zukhruf/embedding-cache` | Takes `Pick<SqlServerQueryable, 'query'>`.                                                                                                                                                                                                                                                                                                              | #6882                                                                                                                                                                  |
+| `@zukhruf/vectors`         | Its tests use `SqlServerDataSource` in place of mssql; it takes no port.                                                                                                                                                                                                                                                                                | #6882                                                                                                                                                                  |
+| `@zukhruf/mutex`           | Quotes names with `quoteIdentifier`; its Postgres store reads through `PostgresQueryable`. Its lease port stays its own, and its check over it throws `mapDriverError(error)` of each engine.                                                                                                                                                           | mutex ADR 0035                                                                                                                                                         |
+| elt                        | `new SqlServerDataSource(…)` in place of the SDK's mssql pools, and `transaction()` in place of its pinned session; `stream` for its reads of whole tables and of `CHANGETABLE`; `PostgresJsQueryable` for its destination, over the load's reserved connection for its checkpoints. Its `#temp` stage (#7707) moves to a real table of its own schema. | elt #7707, #7665, #5434, #7827                                                                                                                                         |
+| deepagents                 | `new SqlServerDataSource(…)` in place of `sqlServerSession(pool)`; `NodePostgresQueryable` for its pg store.                                                                                                                                                                                                                                            | deepagents #7061, #5074                                                                                                                                                |
+| datahub                    | `new SqlServerDataSource(…)` in place of its 3 mssql pool sites.                                                                                                                                                                                                                                                                                        | datahub #2320                                                                                                                                                          |
+| text2sql                   | `new SqlServerDataSource(…)` in place of its pool manager.                                                                                                                                                                                                                                                                                              | text2sql #134, #552                                                                                                                                                    |
 
 The changes that callers see:
 
@@ -313,6 +341,7 @@ The changes that callers see:
 | Parameter               | Go `sql.Named`; .NET `SqlParameter`; mssql `getTypeByValue` (`mssql/lib/shared.js:46-98`); Kysely and Knex infer from the JavaScript type.                                                                                                                                     |
 | SQL Server error, kinds | Prisma `MappedError` kinds (`@prisma/adapter-mssql` 7.10.1 `dist/index.mjs:468-585`); Go `mssql.Error{Number}`; .NET `SqlException.Number`; Npgsql `PostgresException.SqlState`; mssql `RequestError.number`.                                                                  |
 | Transient               | .NET `DbException.IsTransient`; EF Core `SqlServerTransientExceptionDetector` (175 numbers: its case list without 203); SqlClient `BaselineTransientErrors` (20, retry off by default); Npgsql `PostgresException.IsTransient`.                                                |
+| Stream                  | Go `Rows` (`DB.QueryContext`, `Tx.QueryContext`); .NET `DbDataReader`; postgres.js `cursor()` (`src/query.js:169-213`); mssql `request.toReadableStream()`.                                                                                                                    |
 | Quote identifier        | T-SQL `QUOTENAME`; SqlClient `SqlCommandBuilder.QuoteIdentifier`; Npgsql `NpgsqlCommandBuilder.QuoteIdentifier`; pg and postgres.js `escapeIdentifier`.                                                                                                                        |
 
 ## Built on mssql
@@ -330,6 +359,7 @@ mssql owns the pool, the borrow check, the transaction and the parameter types. 
 | It takes no `AbortSignal` ("signal" has 0 hits in `lib`).                                                                                                      | The package adds `{ signal }`: on an abort it calls `request.cancel()` and rejects at once with `signal.reason`.                                                                                                              |
 | It gives one `RequestError` for every server error, with `number`.                                                                                             | The package adds a class per error kind, and maps `ESOCKET`, `ECONNCLOSED`, `ECONNRESET` and `EINVALIDSTATE` to `SqlServerConnectionClosedError`. `EABORT` never reaches the caller. mssql's classes never leave the package. |
 | Its pool emits `'error'` (`lib/base/connection-pool.js:418-421`, `lib/tedious/connection-pool.js:108-114`), and with no listener the process ends (elt #3282). | The package listens, and drops the event: the call that failed rejects with the same error.                                                                                                                                   |
+| Its stream reads the rest of the rows when the reader stops (12.8.4 `lib/base/request.js:455-461`), and gives the rows of every result set in one stream.      | The package adds `stream`: a reader that stops early, or an abort, cancels the statement; the rows of a later result set are dropped.                                                                                         |
 | It has no `QUOTENAME`.                                                                                                                                         | The package adds `quoteIdentifier`.                                                                                                                                                                                           |
 | A login limit of 15 s, 10 connections, `encrypt` on, `trustServerCertificate` off, `read committed` when no level is given.                                    | Defaults that the package adopts and does not restate.                                                                                                                                                                        |
 
@@ -385,15 +415,21 @@ export interface SqlServerQueryable {
 export class SqlServerDataSource
   implements SqlServerQueryable, AsyncDisposable
 {
-  constructor(options: SqlServerDataSourceOptions); // does not log in
+  constructor(connection: SqlServerDataSourceOptions | string); // a string is an ADO.NET connection string; does not log in
   query: SqlServerQueryable['query'];
   transaction: SqlServerQueryable['transaction'];
+  stream(
+    sql: string,
+    parameters: SqlServerParameters,
+    options?: { readonly signal?: AbortSignal },
+  ): AsyncGenerator<SqlServerRow, void, undefined>; // the first result set; an early leave or an abort cancels
   [Symbol.asyncDispose](): Promise<void>; // pool.close()
 }
 
 export class SqlServerTransaction implements SqlServerQueryable {
   query: SqlServerQueryable['query'];
   transaction: SqlServerQueryable['transaction']; // joins this transaction
+  stream: SqlServerDataSource['stream']; // on the session of the transaction; an early leave rolls the transaction back
 }
 
 export class SqlServerError extends Error {
@@ -531,6 +567,7 @@ export function quoteIdentifier(name: string): string; // RangeError over 63 byt
 - [ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md): the Postgres subpath gives the Postgres port, its error classes, and adapters for postgres.js and pg.
 - [ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md): the SQL Server client is built on mssql, and the package owns only what mssql lacks.
 - [ADR 0014](./docs/adr/0014-postgres-js-queryable-takes-a-reserved-connection-and-runs-each-statement-with-parameters-prepared.md): PostgresJsQueryable takes a reserved connection, and runs each statement with parameters prepared.
+- [ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md): a stream gives the rows of the first result set as the server sends them, and a data source takes a connection string.
 
 ## Layers
 

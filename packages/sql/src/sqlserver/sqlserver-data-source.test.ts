@@ -133,7 +133,7 @@ test(
   },
 );
 
-/** The two calls that wait for a connection before they send. */
+/** The three calls that wait for a connection before they send. */
 const calls: readonly {
   readonly call: string;
   readonly start: (
@@ -148,6 +148,11 @@ const calls: readonly {
   {
     call: 'transaction()',
     start: (source, signal) => source.transaction(async () => {}, { signal }),
+  },
+  {
+    call: 'stream()',
+    start: (source, signal) =>
+      Array.fromAsync(source.stream('SELECT 1 AS one', {}, { signal })),
   },
 ];
 
@@ -795,6 +800,30 @@ test(
 
     // Assert
     await assert.rejects(outcome, SqlServerDatabaseNotReachableError);
+  },
+);
+
+test(
+  'a data source takes an ADO.NET connection string, and the settings that it forces win over the string',
+  { skip: emulation },
+  async () => {
+    // Arrange: the string asks for a request time limit of 1 s, which mssql
+    // reads in milliseconds.
+    await using database = await new SqlServer({
+      environment: process.env,
+    }).database();
+    await using source = new SqlServerDataSource(
+      `Server=${database.host},${database.port};Database=${database.database};User Id=${database.user};Password=${database.password};Encrypt=false;TrustServerCertificate=true;Request Timeout=1000`,
+    );
+
+    // Act
+    const rows = await source.query(
+      "WAITFOR DELAY '00:00:02'; SELECT DB_NAME() AS name, @@OPTIONS & 16384 AS xactAbort",
+      {},
+    );
+
+    // Assert
+    assert.deepEqual(rows, [{ name: database.database, xactAbort: 16384 }]);
   },
 );
 

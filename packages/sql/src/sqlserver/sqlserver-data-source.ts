@@ -10,7 +10,7 @@ import type {
   SqlServerQueryable,
   SqlServerRow,
 } from './sqlserver-queryable.ts';
-import { send } from './sqlserver-statement.ts';
+import { send, stream } from './sqlserver-statement.ts';
 import {
   OpenTransaction,
   SqlServerTransaction,
@@ -22,17 +22,27 @@ export class SqlServerDataSource
 {
   readonly #pool: mssql.ConnectionPool;
 
-  /** Does not log in: the first call connects. */
-  constructor(options: SqlServerDataSourceOptions) {
+  /**
+   * Takes mssql's config, or an ADO.NET connection string, which mssql's own
+   * parser reads as its `ConnectionPool` reads one
+   * (mssql/lib/base/connection-pool.js:59-61, :138-402). The settings that the
+   * package forces win over the string (ADR 0015). Does not log in: the first
+   * call connects.
+   */
+  constructor(connection: SqlServerDataSourceOptions | string) {
+    const config =
+      typeof connection === 'string'
+        ? mssql.ConnectionPool.parseConnectionString(connection)
+        : connection;
     this.#pool = new mssql.ConnectionPool({
-      ...options,
+      ...config,
       requestTimeout: 0,
       validateConnection: 'socket',
-      options: { ...options.options, abortTransactionOnError: true },
+      options: { ...config.options, abortTransactionOnError: true },
       // tarn turns a missing acquireTimeoutMillis into 30000
       // (tarn/dist/Pool.js:72); the largest delay of setTimeout lets the
       // caller's signal end a wait first.
-      pool: { ...options.pool, acquireTimeoutMillis: 2_147_483_647 },
+      pool: { ...config.pool, acquireTimeoutMillis: 2_147_483_647 },
       beforeConnect: keepLoginRefusal,
     });
     // mssql emits 'error' where it also rejects the call that failed with the
@@ -49,6 +59,21 @@ export class SqlServerDataSource
     const signal = options?.signal;
     const pool = await untilAborted(this.#connect(), signal);
     return untilAborted(send(pool.request(), sql, parameters, signal), signal);
+  }
+
+  /**
+   * Gives the rows of the first result set of one statement as the server
+   * sends them, on a connection that it borrows until the statement ends
+   * (ADR 0015).
+   */
+  async *stream(
+    sql: string,
+    parameters: SqlServerParameters,
+    options?: { readonly signal?: AbortSignal },
+  ): AsyncGenerator<SqlServerRow, void, undefined> {
+    const signal = options?.signal;
+    const pool = await untilAborted(this.#connect(), signal);
+    yield* stream(pool.request(), sql, parameters, signal).rows;
   }
 
   async transaction(
