@@ -254,6 +254,25 @@ test('the answer of each epoch counts', () => {
   );
 });
 
+test('the rows and the claim write their counts with a thousands separator', () => {
+  const section = fieldErrors([
+    ...Array.from({ length: 1000 }, (_, index) =>
+      answered(`right${index}`, { name: 'Acme' }, { name: 'Acme' }),
+    ),
+    ...Array.from({ length: 1000 }, (_, index) =>
+      answered(`wrong${index}`, { name: 'Acme' }, { name: 'Bolt' }),
+    ),
+  ]);
+
+  assert.deepEqual(
+    { rows: rows(section), claim: section.claim },
+    {
+      rows: [['$.name', '1,000', '0', '1,000', '0', '0']],
+      claim: '$.name is wrong most often: 1,000 of 2,000 (1,000 incorrect)',
+    },
+  );
+});
+
 void test.each(
   [
     {

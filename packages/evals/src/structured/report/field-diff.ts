@@ -10,6 +10,7 @@ import {
   type Section,
   ValuePairs,
   type Weighted,
+  count,
 } from '../../index.ts';
 import type { Comparison } from '../comparison/comparison.ts';
 import type {
@@ -177,7 +178,7 @@ export class FieldDiff<C extends Case> implements Section {
     const epochs = new Map<string, number>();
     for (const { test } of samples)
       epochs.set(test, (epochs.get(test) ?? 0) + 1);
-    const manyEpochs = epochs.values().some((count) => count > 1);
+    const manyEpochs = epochs.values().some((times) => times > 1);
     return (
       { test, epoch }: Pick<Sample<unknown, Weighted>, 'test' | 'epoch'>,
       label?: string,
@@ -249,7 +250,7 @@ export class FieldDiff<C extends Case> implements Section {
   ): string {
     const [most] = shown;
     if (most === undefined) return 'Every answer has every field right';
-    return `${wrong} of ${answers} ${answers === 1 ? 'answer' : 'answers'} ${wrong === 1 ? 'has' : 'have'} a field wrong; ${most.title} has the most, ${most.errors} of ${most.leaves} ${most.leaves === 1 ? 'leaf' : 'leaves'}`;
+    return `${count(wrong)} of ${count(answers)} ${answers === 1 ? 'answer' : 'answers'} ${wrong === 1 ? 'has' : 'have'} a field wrong; ${most.title} has the most, ${count(most.errors)} of ${count(most.leaves)} ${most.leaves === 1 ? 'leaf' : 'leaves'}`;
   }
 
   static #pairClaim(
@@ -262,9 +263,9 @@ export class FieldDiff<C extends Case> implements Section {
       return 'Every answer has the same fields right and wrong in both runs';
     const more = changed.filter(({ gained }) => gained > 0).length;
     const fewer = changed.filter(({ gained }) => gained < 0).length;
-    const head = `${changed.length} of ${answers} ${answers === 1 ? 'answer' : 'answers'} changed between the runs, ${more} with more wrong fields and ${fewer} with fewer`;
+    const head = `${count(changed.length)} of ${count(answers)} ${answers === 1 ? 'answer' : 'answers'} changed between the runs, ${count(more)} with more wrong fields and ${count(fewer)} with fewer`;
     return most.gained > 0
-      ? `${head}; ${most.title} gained the most, ${most.gained} more wrong ${most.gained === 1 ? 'field' : 'fields'}`
+      ? `${head}; ${most.title} gained the most, ${count(most.gained)} more wrong ${most.gained === 1 ? 'field' : 'fields'}`
       : `${head}; none gained a wrong field`;
   }
 }

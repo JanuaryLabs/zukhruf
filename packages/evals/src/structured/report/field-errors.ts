@@ -5,6 +5,7 @@ import {
   type RunLog,
   type Section,
   Table,
+  count,
 } from '../../index.ts';
 import type { Comparison } from '../comparison/comparison.ts';
 import { Field } from '../comparison/field.ts';
@@ -57,7 +58,7 @@ export class FieldErrors<C extends Case> implements Section {
     if (log.samples.length === 0)
       throw new RangeError('A FieldErrors section needs a sample to compare');
     const rows = new Map<string, Row>();
-    const count = (label: string, errorClass: ScoringCategory, times = 1) => {
+    const tally = (label: string, errorClass: ScoringCategory, times = 1) => {
       let row = rows.get(label);
       if (row === undefined) {
         row = {
@@ -86,16 +87,16 @@ export class FieldErrors<C extends Case> implements Section {
         counted.add(field.id);
         const label = `${field.toString()} items`;
         for (const pair of items.pairs)
-          count(label, FieldErrors.#itemClass(pair, leaves));
-        count(label, 'missed', items.unpairedExpected.length);
-        count(label, 'spurious', items.unpairedActual.length);
+          tally(label, FieldErrors.#itemClass(pair, leaves));
+        tally(label, 'missed', items.unpairedExpected.length);
+        tally(label, 'spurious', items.unpairedActual.length);
       };
       for (const pair of leaves) {
         const { field } = (pair.expected ?? pair.actual).path;
         for (const [index, step] of field.steps.entries())
           if (step === Field.item)
             countArray(new Field(field.steps.slice(0, index)));
-        count(field.toString(), pair.category);
+        tally(field.toString(), pair.category);
       }
       for (const { field } of allItems) countArray(field);
     }
@@ -107,7 +108,7 @@ export class FieldErrors<C extends Case> implements Section {
         table.map(({ label, counts }) => [
           FieldErrors.#cell(label),
           ...classes.map((errorClass) =>
-            FieldErrors.#cell(String(counts[errorClass])),
+            FieldErrors.#cell(count(counts[errorClass])),
           ),
         ]),
       ),
@@ -150,8 +151,8 @@ export class FieldErrors<C extends Case> implements Section {
     );
     const parts = errorClasses
       .filter((errorClass) => worst.counts[errorClass] > 0)
-      .map((errorClass) => `${worst.counts[errorClass]} ${errorClass}`);
-    return `${worst.label} is wrong most often: ${errors(worst)} of ${total} (${parts.join(', ')})`;
+      .map((errorClass) => `${count(worst.counts[errorClass])} ${errorClass}`);
+    return `${worst.label} is wrong most often: ${count(errors(worst))} of ${count(total)} (${parts.join(', ')})`;
   }
 
   static #cell(text: string): Cell {

@@ -6,12 +6,13 @@ import {
   type Section,
   Table,
   type Weighted,
+  count,
 } from '../index.ts';
 import { percent, plain, withKept } from './data-tables.ts';
 import { measure } from './part.ts';
 import type { Score } from './summary.ts';
 
-const answers = (count: number) => (count === 1 ? 'answer' : 'answers');
+const answers = (size: number) => (size === 1 ? 'answer' : 'answers');
 
 // Does a valid answer hide wrong values (SOB Figure 2, the JSON pass rate
 // beside value accuracy; ExtractBench Table 5)? The validity is the ratio of
@@ -81,7 +82,7 @@ export class ValidityGap<Answer, C extends Weighted> implements Section {
             plain(row.name),
             plain(withKept(row.all)),
             plain(withKept(row.valid)),
-            plain(`${row.wrong} of ${row.scored}`),
+            plain(`${count(row.wrong)} of ${count(row.scored)}`),
           ]),
         ],
       ),
@@ -107,7 +108,7 @@ export class ValidityGap<Answer, C extends Weighted> implements Section {
     if (wrong === 0)
       return scored === 1
         ? `The one valid answer has every ${name} value right`
-        : `Every one of the ${scored} valid answers has every ${name} value right`;
-    return `${percent(share)} of answers are valid by ${validity}, and ${wrong} of the ${scored} valid ${answers(scored)} ${wrong === 1 ? 'has' : 'have'} a wrong ${name} value`;
+        : `Every one of the ${count(scored)} valid answers has every ${name} value right`;
+    return `${percent(share)} of answers are valid by ${validity}, and ${count(wrong)} of the ${count(scored)} valid ${answers(scored)} ${wrong === 1 ? 'has' : 'have'} a wrong ${name} value`;
   }
 }

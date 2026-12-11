@@ -165,6 +165,34 @@ void test.each(
         'deepseek scores higher than haiku on ndcg_at_10 on 0 of 1 test, lower on 0 and the same on 1; 2 tests have no value in both runs',
     },
     {
+      name: 'thousands of tests are counted with a thousands separator',
+      baseline: {
+        ...eighths(
+          Object.fromEntries([
+            ...Array.from({ length: 1100 }, (_, at) => [`up${at}`, 1]),
+            ...Array.from({ length: 1050 }, (_, at) => [`down${at}`, 2]),
+            ...Array.from({ length: 1010 }, (_, at) => [`same${at}`, 3]),
+          ]),
+        ),
+        ...Object.fromEntries(
+          Array.from({ length: 1001 }, (_, at) => [
+            `none${at}`,
+            [new Ratio(0, 0)],
+          ]),
+        ),
+      },
+      change: eighths(
+        Object.fromEntries([
+          ...Array.from({ length: 1100 }, (_, at) => [`up${at}`, 2]),
+          ...Array.from({ length: 1050 }, (_, at) => [`down${at}`, 1]),
+          ...Array.from({ length: 1010 }, (_, at) => [`same${at}`, 3]),
+          ...Array.from({ length: 1001 }, (_, at) => [`none${at}`, 1]),
+        ]),
+      ),
+      claim:
+        'deepseek scores higher than haiku on ndcg_at_10 on 1,100 of 3,160 tests, lower on 1,050 and the same on 1,010; 1,001 tests have no value in both runs',
+    },
+    {
       name: 'no test with a value in both runs',
       baseline: { a: [new Ratio(0, 0)] },
       change: eighths({ a: 1 }),

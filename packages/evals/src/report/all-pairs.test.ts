@@ -223,6 +223,28 @@ void test.each(
       claim:
         'ndcg is untested: no resample gave it a whole in both runs of any pair',
     },
+    {
+      name: '46 runs of the same scores, a family of thousands of pairs',
+      logs: Array.from(
+        { length: 46 },
+        (_, at) => [`run-${at}`, 'high'] as const,
+      ),
+      higherIsBetter: true,
+      claim: 'No difference beyond chance on ndcg, corrected for 1,035 pairs',
+    },
+    {
+      name: 'two runs of the same scores and 45 empty runs, thousands of untested pairs',
+      logs: [
+        ['bm25', 'high'],
+        ['porter', 'high'],
+        ...Array.from(
+          { length: 45 },
+          (_, at) => [`empty-${at}`, 'empty'] as const,
+        ),
+      ],
+      higherIsBetter: true,
+      claim: 'No difference beyond chance on ndcg; 1,080 untested pairs',
+    },
   ] as const,
   ({ name, logs, higherIsBetter, claim }) =>
     test(`the claim names each run that is better than another: ${name}`, () => {

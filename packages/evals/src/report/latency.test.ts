@@ -136,6 +136,24 @@ void test.each(
       samples: [sample('a', 'replayed')],
       claim: 'The one answer was replayed, so the latency cannot be read',
     },
+    {
+      name: 'thousands of answers, most of them new calls',
+      samples: [
+        ...Array.from({ length: 1200 }, (_, at) => sample(`new-${at}`, 1000)),
+        ...Array.from({ length: 34 }, (_, at) =>
+          sample(`replayed-${at}`, 'replayed'),
+        ),
+      ],
+      claim:
+        '1,200 of 1,234 answers were new calls; an answer took 1.00 s at the median and 1.00 s at the 90th percentile',
+    },
+    {
+      name: 'thousands of answers were replayed',
+      samples: Array.from({ length: 1200 }, (_, at) =>
+        sample(`replayed-${at}`, 'replayed'),
+      ),
+      claim: 'All 1,200 answers were replayed, so the latency cannot be read',
+    },
   ] satisfies {
     name: string;
     samples: Called[];

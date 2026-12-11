@@ -5,10 +5,10 @@ import {
   type Section,
   Table,
   type Weighted,
+  count,
 } from '../index.ts';
 import { plain } from './data-tables.ts';
 
-const { format: count } = new Intl.NumberFormat('en');
 const { format: dollars } = new Intl.NumberFormat('en', {
   style: 'currency',
   currency: 'USD',
@@ -95,8 +95,8 @@ export class Cost<Answer, C extends Weighted> implements Section {
     if (calls === 0)
       return answers === 1
         ? 'The one answer was replayed, so the run spent nothing'
-        : `All ${answers} answers were replayed, so the run spent nothing`;
-    const counted = `${calls} of ${answers} ${answers === 1 ? 'answer' : 'answers'} ${calls === 1 ? 'was a new call' : 'were new calls'}`;
+        : `All ${count(answers)} answers were replayed, so the run spent nothing`;
+    const counted = `${count(calls)} of ${count(answers)} ${answers === 1 ? 'answer' : 'answers'} ${calls === 1 ? 'was a new call' : 'were new calls'}`;
     // Usage#cost is undefined when the runner does not know the price of a
     // call (run-log.ts); the claim names the sum only over the calls whose
     // price it knows, and says how many those are.
@@ -105,6 +105,6 @@ export class Cost<Answer, C extends Weighted> implements Section {
     const spent = `${counted}, which spent ${dollars(sum(priced))}`;
     return priced.length === calls
       ? spent
-      : `${spent} on the ${priced.length} of ${calls} new calls with a known price`;
+      : `${spent} on the ${count(priced.length)} of ${count(calls)} new calls with a known price`;
   }
 }

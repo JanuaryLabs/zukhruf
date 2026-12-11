@@ -1,10 +1,11 @@
-import type {
-  Cell,
-  Ends,
-  Experiment,
-  Mark,
-  TestedVerdict,
-  Tone,
+import {
+  type Cell,
+  type Ends,
+  type Experiment,
+  type Mark,
+  type TestedVerdict,
+  type Tone,
+  count,
 } from '../index.ts';
 import type { Numbers } from './part.ts';
 
@@ -49,7 +50,7 @@ export const { format: signed } = new Intl.NumberFormat('en', {
 });
 
 // The resamples that an interval comes from, when some had no value (#6267),
-// such as " from 1271 of 2000 resamples"; an interval of all of them, or no
+// such as " from 1,271 of 2,000 resamples"; an interval of all of them, or no
 // interval, adds nothing.
 export const kept = (
   interval:
@@ -57,7 +58,7 @@ export const kept = (
 ) =>
   interval === undefined || interval.resamples === interval.nResamples
     ? ''
-    : ` from ${interval.resamples} of ${interval.nResamples} resamples`;
+    : ` from ${count(interval.resamples)} of ${count(interval.nResamples)} resamples`;
 
 // A value with its interval, such as 0.868 [0.800, 0.930]. An interval with
 // no known end, as a missing value has, is left out.

@@ -9,6 +9,7 @@ import {
   type TestedVerdict,
   type UntestedScore,
   type Weighted,
+  count,
 } from '../index.ts';
 import {
   difference,
@@ -28,10 +29,10 @@ type Labels = { readonly baseline: string; readonly change: string };
 
 // ", corrected for 3 changes" when the family holds more than one change.
 const corrected = (family: number) =>
-  family > 1 ? `, corrected for ${family} changes` : '';
+  family > 1 ? `, corrected for ${count(family)} changes` : '';
 
-const scores = (count: number) =>
-  count === 1 ? 'the other score is' : `the other ${count} scores are`;
+const scores = (size: number) =>
+  size === 1 ? 'the other score is' : `the other ${count(size)} scores are`;
 
 const ledOf = (
   { primary, family }: ChangeVerdicts,
@@ -49,22 +50,22 @@ const claimOf = (verdicts: ChangeVerdicts, labels: Labels): string => {
   const led = ledOf(verdicts, labels);
   const { secondaries } = verdicts;
   if (secondaries.length === 0) return led;
-  const count = (counted: Result | 'untested') =>
-    verdicts.secondaries.filter(({ result }) => result === counted).length;
-  const untested = count('untested');
+  const having = (result: Result | 'untested') =>
+    verdicts.secondaries.filter((entry) => entry.result === result).length;
+  const untested = having('untested');
   if (untested === secondaries.length)
     return `${led}; ${scores(secondaries.length)} untested`;
   if (verdicts.gate === 'closed') {
     const why = `the primary score ${verdicts.primary.result === 'worse' ? 'is worse' : 'did not pass'}`;
     if (untested === 0)
       return `${led}; ${scores(secondaries.length)} not beyond chance: ${why}`;
-    return `${led}; of the other ${secondaries.length} scores, ${secondaries.length - untested} not beyond chance and ${untested} untested: ${why}`;
+    return `${led}; of the other ${count(secondaries.length)} scores, ${count(secondaries.length - untested)} not beyond chance and ${count(untested)} untested: ${why}`;
   }
   const tally =
     untested === 0
-      ? `${count('better')} better and ${count('worse')} worse`
-      : `${count('better')} better, ${count('worse')} worse and ${untested} untested`;
-  const others = `${secondaries.length} ${secondaries.length === 1 ? 'score' : 'scores'}`;
+      ? `${count(having('better'))} better and ${count(having('worse'))} worse`
+      : `${count(having('better'))} better, ${count(having('worse'))} worse and ${count(untested)} untested`;
+  const others = `${count(secondaries.length)} ${secondaries.length === 1 ? 'score' : 'scores'}`;
   return `${led}; of the other ${others}, ${tally}`;
 };
 

@@ -150,6 +150,30 @@ void test.each(
         'deepseek has a higher recall than haiku at 2 of 4 cut-offs and a lower one at 1; at @10, 1.000 [1.000, 1.000] against 0.500 [0.500, 0.500]',
     },
     {
+      name: 'a pair over thousands of cut-offs counts them with a thousands separator',
+      input: new RunPair(
+        log('haiku', {
+          a: Object.fromEntries(
+            Array.from({ length: 2100 }, (_, at) => [
+              `recall_at_${at + 1}`,
+              new Ratio(2, 4),
+            ]),
+          ),
+        }),
+        log('deepseek', {
+          a: Object.fromEntries(
+            Array.from({ length: 2100 }, (_, at) => [
+              `recall_at_${at + 1}`,
+              new Ratio(at < 1050 ? 3 : 1, 4),
+            ]),
+          ),
+        }),
+      ),
+      cutoffs: Array.from({ length: 2100 }, (_, at) => at + 1),
+      claim:
+        'deepseek has a higher recall than haiku at 1,050 of 2,100 cut-offs and a lower one at 1,050; at @2100, 0.250 [0.250, 0.250] against 0.500 [0.500, 0.500]',
+    },
+    {
       name: 'a pair leaves out a cut-off where a run has no value',
       input: new RunPair(
         log('haiku', {

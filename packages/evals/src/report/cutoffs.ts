@@ -7,6 +7,7 @@ import {
   type Section,
   Table,
   type Weighted,
+  count,
 } from '../index.ts';
 import { plain, withEnds, withKept } from './data-tables.ts';
 import { type Numbers, measure } from './part.ts';
@@ -140,6 +141,6 @@ export class Cutoffs<Answer, C extends Weighted> implements Section {
     const lower = both.filter(
       ({ before, after }) => after.value < before.value,
     ).length;
-    return `${change.label} has a higher ${score} than ${baseline.label} at ${higher} of ${both.length} cut-offs and a lower one at ${lower}; at ${last.step}, ${shown(last.after)} against ${shown(last.before)}`;
+    return `${change.label} has a higher ${score} than ${baseline.label} at ${count(higher)} of ${count(both.length)} cut-offs and a lower one at ${count(lower)}; at ${last.step}, ${shown(last.after)} against ${shown(last.before)}`;
   }
 }

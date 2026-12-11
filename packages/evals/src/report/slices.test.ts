@@ -157,7 +157,7 @@ test('the keys of a slice sort as numbers, so 2 comes before 10', () => {
   );
 });
 
-test('the tests cell counts each test once, whatever its epochs', () => {
+test('the tests cell counts each test once, whatever its epochs, with a thousands separator', () => {
   const log = new RunLog(info, [
     sample(
       'a',
@@ -169,10 +169,12 @@ test('the tests cell counts each test once, whatever its epochs', () => {
       { recall: new Ratio(7, 10) },
       { epoch: 1, metadata: { page: 'offers', length: '1' } },
     ),
-    sample(
-      'b',
-      { recall: new Ratio(8, 10) },
-      { metadata: { page: 'offers', length: '1' } },
+    ...Array.from({ length: 1200 }, (_, at) =>
+      sample(
+        `b${at}`,
+        { recall: new Ratio(8, 10) },
+        { metadata: { page: 'offers', length: '1' } },
+      ),
     ),
   ]);
 
@@ -184,7 +186,7 @@ test('the tests cell counts each test once, whatever its epochs', () => {
 
   assert.deepEqual(
     tables(slices).map(({ rows }) => rows.map((row) => row.slice(0, 2))),
-    [[['offers', '2']]],
+    [[['offers', '1,201']]],
   );
 });
 
@@ -348,6 +350,26 @@ void test.each(
       ],
       claim:
         'recall is lowest on page = offers: 0.800 [0.900, 0.900] over 2 tests, against 0.800 over the run',
+    },
+    {
+      name: 'the worst key holds thousands of tests',
+      score: { name: 'recall', higherIsBetter: true },
+      samples: [
+        sample(
+          'a',
+          { recall: new Ratio(9, 10) },
+          { metadata: { page: 'offers', length: '2' } },
+        ),
+        ...Array.from({ length: 1200 }, (_, at) =>
+          sample(
+            `b${at}`,
+            { recall: new Ratio(1, 10) },
+            { metadata: { page: 'empty', length: '1' } },
+          ),
+        ),
+      ],
+      claim:
+        'recall is lowest on page = empty: 0.100 [0.100, 0.100] over 1,200 tests, against 0.101 over the run',
     },
     {
       name: 'a run with no samples has no value on any key',

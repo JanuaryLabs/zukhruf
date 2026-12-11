@@ -12,13 +12,6 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 
 ## Copies in source files
 
-**The count format of a report section (source code).**
-
-- Places: `src/report/cost.ts` and `src/report/latency.ts` (split from `CostAndLatency`, core ADR 0012, #7630).
-- Same: `const { format: count } = new Intl.NumberFormat('en')`, which writes a count with a thousands separator.
-- Changed: nothing; `cost.ts` also counts the calls that a partial sum covers.
-- A fix to one copy is made in both. A third place moves it into `src/report/data-tables.ts` (#7663).
-
 **The check that each experiment of a comparison has its own id (source code).**
 
 - Places: `src/scoring/many-to-one-verdicts.ts` and `src/scoring/all-pairs-verdicts.ts` (#7746).

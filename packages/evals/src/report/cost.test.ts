@@ -335,6 +335,27 @@ void test.each(
       samples: [sample('a', { replayed: true })],
       claim: 'The one answer was replayed, so the run spent nothing',
     },
+    {
+      name: 'thousands of new calls, only some with a known price',
+      samples: [
+        ...Array.from({ length: 1001 }, (_, at) =>
+          sample(`priced-${at}`, {
+            usage: { input: 1, output: 1, cachedInput: 0, cost: 0.25 },
+          }),
+        ),
+        ...Array.from({ length: 199 }, (_, at) => sample(`unpriced-${at}`)),
+        sample('replayed', { replayed: true }),
+      ],
+      claim:
+        '1,200 of 1,201 answers were new calls, which spent $250.25 on the 1,001 of 1,200 new calls with a known price',
+    },
+    {
+      name: 'thousands of answers were replayed',
+      samples: Array.from({ length: 1200 }, (_, at) =>
+        sample(`replayed-${at}`, { replayed: true }),
+      ),
+      claim: 'All 1,200 answers were replayed, so the run spent nothing',
+    },
   ] satisfies {
     name: string;
     samples: Called[];

@@ -310,6 +310,26 @@ void test.each(
         '1 of 2 answers has a field wrong; a · epoch 1 has the most, 1 of 1 leaf',
     },
     {
+      name: 'writes its counts with a thousands separator',
+      samples: [
+        answered(
+          'big',
+          Object.fromEntries(
+            Array.from({ length: 1000 }, (_, index) => [`f${index}`, 'x']),
+          ),
+          Object.fromEntries(
+            Array.from({ length: 1000 }, (_, index) => [`f${index}`, 'y']),
+          ),
+        ),
+        ...Array.from({ length: 1000 }, (_, index) =>
+          answered(`t${index}`, { a: 'x' }, { a: 'y' }),
+        ),
+        answered('ok', { a: 'x' }, { a: 'x' }),
+      ],
+      claim:
+        '1,001 of 1,002 answers have a field wrong; big has the most, 1,000 of 1,000 leaves',
+    },
+    {
       name: 'says so when no answer has an error',
       samples: [answered('a', { a: 'x' }, { a: 'x' })],
       claim: 'Every answer has every field right',
@@ -588,6 +608,46 @@ void test.each(
       worst: 20,
       claim:
         '1 of 2 answers changed between the runs, 1 with more wrong fields and 0 with fewer; a · epoch 1 gained the most, 1 more wrong field',
+    },
+    {
+      name: 'writes its counts with a thousands separator',
+      baseline: [
+        answered(
+          'big',
+          Object.fromEntries(
+            Array.from({ length: 1000 }, (_, index) => [`f${index}`, 'x']),
+          ),
+          Object.fromEntries(
+            Array.from({ length: 1000 }, (_, index) => [`f${index}`, 'x']),
+          ),
+        ),
+        ...Array.from({ length: 1000 }, (_, index) =>
+          answered(`more${index}`, { a: 'x' }, { a: 'x' }),
+        ),
+        ...Array.from({ length: 1000 }, (_, index) =>
+          answered(`fewer${index}`, { a: 'x' }, { a: 'y' }),
+        ),
+      ],
+      change: [
+        answered(
+          'big',
+          Object.fromEntries(
+            Array.from({ length: 1000 }, (_, index) => [`f${index}`, 'x']),
+          ),
+          Object.fromEntries(
+            Array.from({ length: 1000 }, (_, index) => [`f${index}`, 'y']),
+          ),
+        ),
+        ...Array.from({ length: 1000 }, (_, index) =>
+          answered(`more${index}`, { a: 'x' }, { a: 'y' }),
+        ),
+        ...Array.from({ length: 1000 }, (_, index) =>
+          answered(`fewer${index}`, { a: 'x' }, { a: 'x' }),
+        ),
+      ],
+      worst: 20,
+      claim:
+        '2,001 of 2,001 answers changed between the runs, 1,001 with more wrong fields and 1,000 with fewer; big gained the most, 1,000 more wrong fields',
     },
     {
       name: 'says none gained when no changed answer has more wrong fields',

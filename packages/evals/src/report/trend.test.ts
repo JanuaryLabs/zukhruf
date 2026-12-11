@@ -127,7 +127,9 @@ test('the tests of a run are its distinct tests, and a test that only some runs 
     log('eval-2', '2026-11-02', [
       sample('a', { f1: new Ratio(1, 1) }),
       sample('b', { f1: new Ratio(1, 1) }),
-      sample('c', { f1: new Ratio(1, 1) }),
+      ...Array.from({ length: 1198 }, (_, at) =>
+        sample(`c${at}`, { f1: new Ratio(1, 1) }),
+      ),
     ]),
   ] as const;
 
@@ -137,7 +139,7 @@ test('the tests of a run are its distinct tests, and a test that only some runs 
 
   assert.deepEqual(
     { column: columns[2], tests: rows.map(([, , tests]) => tests) },
-    { column: 'tests', tests: ['2', '3'] },
+    { column: 'tests', tests: ['2', '1,200'] },
   );
 });
 
@@ -275,6 +277,30 @@ void test.each(
       ],
       claim:
         'f1 went from 0.750 [0.750, 0.750] on eval-2 to 0.250 [0.250, 0.250] on eval-1 over 4 runs',
+    },
+    {
+      name: 'no run of thousands has a value of the first score',
+      runs: [
+        single('eval-a', '2026-11-01', { f1: new Ratio(0, 0) }),
+        single('eval-b', '2026-11-02', { f1: new Ratio(0, 0) }),
+        ...Array.from({ length: 1198 }, (_, at) =>
+          single(`eval-${at}`, '2026-11-03', { f1: new Ratio(0, 0) }),
+        ),
+      ],
+      claim: 'f1 has no value on any of the 1,200 runs',
+    },
+    {
+      name: 'the first score has a value on the first and the last of thousands of runs',
+      runs: [
+        single('eval-a', '2026-11-01', { f1: new Ratio(3, 4) }),
+        single('eval-b', '2026-11-02', { f1: new Ratio(0, 0) }),
+        ...Array.from({ length: 1197 }, (_, at) =>
+          single(`eval-${at}`, '2026-11-03', { f1: new Ratio(0, 0) }),
+        ),
+        single('eval-z', '2026-11-04', { f1: new Ratio(1, 4) }),
+      ],
+      claim:
+        'f1 went from 0.750 [0.750, 0.750] on eval-a to 0.250 [0.250, 0.250] on eval-z over 1,200 runs',
     },
   ] satisfies {
     name: string;
