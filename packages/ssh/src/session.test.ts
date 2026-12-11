@@ -137,9 +137,13 @@ test(
     await using sshd = await startSshd();
     await using client = await dial(sshd);
     const session = client.newSession();
+    // sshd answers the exec only after it forked the command, so a command
+    // that killed sshd at once could drop the connection before the answer,
+    // and start() would reject (#7854). The command waits for a line.
+    await session.start('read line; kill -KILL $PPID; exec sleep 1');
 
     // Act: the parent of the command is the sshd process of the session.
-    await session.start('kill -KILL $PPID; exec sleep 1');
+    session.stdin.write('\n');
 
     // Assert
     await assert.rejects(session.wait(), ExitMissingError);
@@ -158,9 +162,13 @@ test(
       () => assert.fail('the connection ended with no error'),
       (error: unknown) => error,
     );
+    // sshd answers the exec only after it forked the command, so a command
+    // that killed sshd at once could drop the connection before the answer,
+    // and start() would reject (#7854). The command waits for a line.
+    await session.start('read line; kill -KILL $PPID; exec sleep 1');
 
     // Act: the sshd process of the session dies, and its socket closes.
-    await session.start('kill -KILL $PPID; exec sleep 1');
+    session.stdin.write('\n');
 
     // Assert
     const missing = await session.wait().then(
