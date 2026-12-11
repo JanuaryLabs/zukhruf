@@ -29,6 +29,7 @@ import {
 import { ServerAliveCheck } from './server-alive-check.ts';
 import {
   type Exit,
+  ExitMissingError,
   type Pty,
   Session,
   type SessionChannel,
@@ -780,8 +781,21 @@ function openSession(
 ): Promise<SessionChannel> {
   const opened = Promise.withResolvers<SessionChannel>();
   const callback = (error: Error | undefined, channel: ClientChannel): void => {
-    if (error) opened.reject(openFailure(error));
-    else opened.resolve(adaptChannel(channel, endedBy));
+    if (!error) {
+      opened.resolve(adaptChannel(channel, endedBy));
+      return;
+    }
+    // At the close of the connection, ssh2 fails the open and the exec or
+    // shell request in flight (ChannelManager.cleanup, client.js:829) after
+    // the client recorded what ended it. The server may have run the command
+    // before it could answer, so the session ends as a lost connection ends
+    // it after the start: ExitMissingError with that cause (#7880).
+    const cause = endedBy();
+    opened.reject(
+      cause === undefined
+        ? openFailure(error)
+        : new ExitMissingError({ cause }),
+    );
   };
   const env = { ...start.env };
   const pty = ptyOptions(start.pty);

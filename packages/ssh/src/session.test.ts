@@ -8,6 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import { test } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
+import ssh2 from 'ssh2';
 
 import {
   Client,
@@ -17,6 +18,7 @@ import {
   PrivateKey,
 } from './index.ts';
 import { dial } from './testing/dial.ts';
+import { hostKey } from './testing/host-key.ts';
 import { type Sshd, startSshd } from './testing/sshd.ts';
 
 const noSshd = process.platform === 'win32' ? 'Windows has no sshd' : false;
@@ -535,3 +537,76 @@ test(
     await assert.rejects(session.wait(), (error) => error === refusal);
   },
 );
+
+/** An ssh2 server on 127.0.0.1 that accepts every user and each session channel, and gives each exec request to `exec`, with its connection and the refusal of the request, and never answers it otherwise. */
+async function startExecServer(
+  exec: (connection: ssh2.Connection, reject: () => void) => void,
+) {
+  const server = new ssh2.Server({ hostKeys: [hostKey()] }, (connection) => {
+    connection.on('error', () => {});
+    connection.on('authentication', (context) => context.accept());
+    connection.on('session', (accept) => {
+      accept().on('exec', (_accept, reject) => exec(connection, reject));
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address !== null && typeof address === 'object');
+  return {
+    address: `127.0.0.1:${address.port}`,
+    [Symbol.dispose]: () => void server.close(),
+  };
+}
+
+test('when the connection is lost after the channel opened and before the server answered the exec, start rejects with ExitMissingError whose cause is the error that ended the connection, as wait does after the start (#7880)', async () => {
+  // Arrange: the server ends the connection when the exec request comes,
+  // before it answers it, as a command that kills sshd at once can (#7854).
+  using server = await startExecServer((connection) => connection.end());
+  await using client = await Client.dial(server.address, {
+    user: 'test',
+    auth: [{ type: 'password', password: 'test' }],
+    hostKey: () => undefined,
+    clock: createClock(),
+  });
+  const ended = client.wait().then(
+    () => assert.fail('the connection ended with no error'),
+    (error: unknown) => error,
+  );
+
+  // Act
+  const started = client.newSession().start('true');
+
+  // Assert
+  const missing = await started.then(
+    () => assert.fail('the session started'),
+    (error: unknown) => error,
+  );
+  assert.ok(missing instanceof ExitMissingError);
+  assert.ok(Error.isError(missing.cause));
+  assert.equal(missing.cause, await ended);
+});
+
+test('when the server refuses the exec and the connection stays up, start rejects with the refusal of ssh2, which has no cause', async () => {
+  // Arrange
+  using server = await startExecServer((_connection, reject) => reject());
+  await using client = await Client.dial(server.address, {
+    user: 'test',
+    auth: [{ type: 'password', password: 'test' }],
+    hostKey: () => undefined,
+    clock: createClock(),
+  });
+
+  // Act
+  const started = client.newSession().start('true');
+
+  // Assert
+  const refusal = await started.then(
+    () => assert.fail('the session started'),
+    (error: unknown) => error,
+  );
+  assert.ok(Error.isError(refusal));
+  assert.ok(!(refusal instanceof ExitMissingError));
+  assert.equal(refusal.message, 'Unable to exec');
+  assert.equal(refusal.cause, undefined);
+});
