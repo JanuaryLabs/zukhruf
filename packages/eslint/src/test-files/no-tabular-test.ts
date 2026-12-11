@@ -555,7 +555,13 @@ class CaseLoop {
             (call.callee.type === 'Identifier' &&
               this.#rows.has(call.callee.name))),
       );
-    if (rowCalls.length === 0 || this.#accumulates()) return false;
+    if (
+      rowCalls.length === 0 ||
+      this.#accumulates() ||
+      this.#stepsOneSubject(rowCalls)
+    ) {
+      return false;
+    }
     if (!this.#table.elements.every((row) => this.#writtenOut(row, true))) {
       return false;
     }
@@ -586,6 +592,33 @@ class CaseLoop {
         !this.#rows.has(root)
       );
     });
+  }
+
+  /**
+   * Each row gives its value to a method of one value that the test declared
+   * before the loop, as a statement whose result the row drops, such as
+   * `await clock.tick(wait)`: the row is a step on that subject, and the row
+   * after it starts from the state the step left, so the rows are a sequence,
+   * not independent cases. A call whose result an assertion checks, or one in
+   * a callback inside the loop, tests the row as a case.
+   */
+  #stepsOneSubject(rowCalls: readonly Call[]): boolean {
+    const subjects = new Set<string>();
+    for (const call of rowCalls) {
+      const root = rootOf(call.callee);
+      if (
+        call.type !== 'CallExpression' ||
+        call.callee.type !== 'MemberExpression' ||
+        root === undefined ||
+        !this.#before.has(root) ||
+        !isStatement(call) ||
+        enclosingFunction(call) !== this.#test
+      ) {
+        return false;
+      }
+      subjects.add(root);
+    }
+    return subjects.size === 1;
   }
 
   /** A row written out: no `await`, no `this`, no call of a value of the test, no result of the act. */
@@ -848,6 +881,16 @@ function enclosingTestCase(node: Node): FunctionNode | undefined {
   return undefined;
 }
 
+/** A call whose result is dropped: an expression statement, awaited or not. */
+function isStatement(call: Call): boolean {
+  const { parent } = call;
+  return (
+    parent.type === 'ExpressionStatement' ||
+    (parent.type === 'AwaitExpression' &&
+      parent.parent.type === 'ExpressionStatement')
+  );
+}
+
 /** A loop inside a callback of the test, such as one that `waitFor` retries, cannot become `test.each`. */
 function enclosingFunction(node: Node): Node | undefined {
   for (let current = node.parent; current; current = current.parent) {
@@ -866,8 +909,10 @@ function enclosingFunction(node: Node): Node | undefined {
  * Test, a variation of the Parameterized Test.
  *
  * A loop is reported when its rows are written out and a row reaches a fresh
- * subject, not when it checks several parts of one result of the test's act.
- * With type information the rule also counts a fixture of test support as
+ * subject, not when it checks several parts of one result of the test's act,
+ * and not when its rows are a sequence: steps on one subject, or additions to
+ * a value outside the loop, where each row starts from what the row before
+ * left. With type information the rule also counts a fixture of test support as
  * arranged and a method call on a class instance as an act; without it, it
  * reads only the syntax. Of nested loops, only the outermost one is reported.
  */

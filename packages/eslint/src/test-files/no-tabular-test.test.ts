@@ -114,6 +114,65 @@ void test.each(
         `});`,
       ],
     },
+    {
+      // A row that a callback in the assertion gives to the subject is the case's input, not a step.
+      name: 'each statement into one fixture, inside a block of the assertion’s callback',
+      line: 4,
+      code: [
+        `test('a statement on an unknown database is refused', () => {`,
+        `  using federation = new Federation({ main: ':memory:' });`,
+        `  const sql = ['SELECT * FROM nope.t', 'DETACH nope'];`,
+        `  for (const statement of sql) {`,
+        `    assert.throws(() => { federation.query(statement); }, UnknownDatabaseError);`,
+        `  }`,
+        `});`,
+      ],
+    },
+    {
+      // A row that builds its own subject and loads it is a case, though the load is a statement.
+      name: 'each input loaded into a subject that the row builds',
+      line: 2,
+      code: [
+        `test('each input parses', () => {`,
+        `  for (const input of ['a', 'b + c']) {`,
+        `    const parser = new Parser();`,
+        `    parser.load(input);`,
+        `    assert.ok(parser.tree());`,
+        `  }`,
+        `});`,
+      ],
+    },
+    {
+      // Steps on two subjects are no sequence of one subject: each row loads both, a case of their agreement.
+      name: 'each input loaded into two subjects the test made before the loop, then compared',
+      line: 4,
+      code: [
+        `test('the parsers agree on each input', () => {`,
+        `  const parser = new Parser();`,
+        `  const reference = new ReferenceParser();`,
+        `  for (const input of ['a', 'b + c']) {`,
+        `    parser.load(input);`,
+        `    reference.load(input);`,
+        `    assert.deepEqual(parser.tree(), reference.tree());`,
+        `  }`,
+        `});`,
+      ],
+    },
+    {
+      // A step on one clock does not make a sequence of a loop that also gives each row to a fresh subject.
+      name: 'each row into a new subject, beside a step of one clock',
+      line: 4,
+      code: [
+        `import { parse } from './parse.ts';`,
+        `test('each input parses at its time', async (t) => {`,
+        `  await using clock = new TestClock(t, Date.now());`,
+        `  for (const input of ['a', 'b']) {`,
+        `    await clock.tick(input.length);`,
+        `    assert.ok(parse(input));`,
+        `  }`,
+        `});`,
+      ],
+    },
   ],
   ({ name, line, code }) =>
     test(`no-tabular-test reports ${name}`, () => {
@@ -183,6 +242,24 @@ void test.each(
         `    source.ids = ids;`,
         `    source.dial.turns += 1;`,
         `    await waitFor(async () => assert.equal(await counts(), ids.length));`,
+        `  }`,
+        `});`,
+      ],
+    },
+    {
+      // packages/pool pool-workers.test.ts: each row steps the one clock on from where the row before left it (#7987).
+      name: 'a sequence of back-off waits that step one clock the test made before the loop',
+      code: [
+        `import { lendingOn } from './testing/owner.ts';`,
+        `test('the owner waits 1 s, then 2 s, before it replaces a worker', async (t) => {`,
+        `  await using clock = new TestClock(t, Date.now());`,
+        `  await using owner = lendingOn(clock, store);`,
+        `  for (const wait of [1_000, 2_000]) {`,
+        `    owner.workers.at(-1).kill();`,
+        `    await clock.tick(wait - 1);`,
+        `    assert.equal(owner.stats.starting, 0, \`the owner still waits at \${wait - 1} ms\`);`,
+        `    await clock.tick(1);`,
+        `    assert.equal(owner.stats.starting, 1, \`the owner starts at \${wait} ms\`);`,
         `  }`,
         `});`,
       ],
@@ -304,6 +381,9 @@ async function typedWorkspace() {
     'src/testing/held-workers.ts': [
       `export class HeldWorkers { running(id: string): boolean { return id.length > 0; } }`,
     ].join('\n'),
+    'src/testing/clock.ts': [
+      `export class TestClock { now = 0; async tick(ms: number): Promise<void> { this.now += ms; } }`,
+    ].join('\n'),
     'src/docker.ts': [
       `export class Container { readFile(path: string): Promise<Uint8Array> { return Promise.resolve(new Uint8Array(path.length)); } }`,
       `export declare function connect(): Promise<{ containers: { create(image: string): Promise<Container> } }>;`,
@@ -390,6 +470,23 @@ void test.each(
         `  await waitFor(() => {`,
         `    for (const id of ['c', 'd']) assert.ok(workers.running(id));`,
         `  }, { signal: t.signal });`,
+        `});`,
+      ],
+    },
+    {
+      // packages/pool pool-workers.test.ts: a clock of test support that each row steps on (#7987).
+      name: 'a sequence of waits that step one clock of test support',
+      code: [
+        `import { TestClock } from './testing/clock.ts';`,
+        `import { Counter } from './counter.ts';`,
+        `test('the counter counts each wait', async () => {`,
+        `  const clock = new TestClock();`,
+        `  const counter = new Counter();`,
+        `  for (const wait of [1_000, 2_000]) {`,
+        `    counter.add('waits');`,
+        `    await clock.tick(wait);`,
+        `    assert.ok(clock.now >= wait, \`the clock is at \${wait} ms\`);`,
+        `  }`,
         `});`,
       ],
     },
