@@ -1,0 +1,31 @@
+# A CI run started by hand tests every project with no cached result
+
+Status: Accepted 2026-12-11.
+
+Decision-makers: Ezz, who ruled on 2026-12-11 that the production go of `@zukhruf/sql` needs five full CI runs in a row that pass, each of which tests every project and not only what changed, with the open CI flakes fixed.
+
+A CI run on a push tests only what changed. `.github/workflows/ci.yml` runs `nx affected` from the last green run of `main` ([ADR 0007](./0007-release-does-not-wait-for-ci.md)), and Nx replays the result of a task whose inputs it has seen before from the shared cache ([ADR 0014](./0014-ci-reads-and-writes-the-shared-self-hosted-nx-cache-and-only-main-writes.md)). So a push run says that the change is green. It cannot say that the whole suite passes again and again: a flaky test of a project that no push changes never runs, and a test that passed once comes back from the cache. A run of every project, with no result from the cache, is the evidence that Ezz's gate asks for, five times in a row.
+
+## Decision
+
+1. **A run started by hand (`workflow_dispatch`) is a full run.** Every nx call of the workflow uses `nx run-many` where a push run uses `nx affected`, and the jobs skip the `affected-range` step. The darwin job runs when a `platform:darwin` project exists, not only when one changed. The run takes no input: a run by hand that tests only what changed would repeat the last push run.
+2. **A full run reads no result from the Nx cache** (`NX_SKIP_NX_CACHE=true`), so each test runs. It keeps the read-only token of the cache, as every run that is not a push does.
+3. **A full run has a concurrency group of its own** (its run id). It never replaces or waits for the pending run of a push, and two full runs never replace each other. It changes nothing for the push runs, and the release does not wait for it, as it waits for no run of CI.
+4. **The plan job deals a full run's tests with the same `tools/test-split`**: `nx run-many -t test --graph=stdout` gives the task graph in the shape that `nx affected` gives.
+
+Start one with:
+
+```sh
+gh workflow run ci.yml -R JanuaryLabs/zukhruf --ref main
+```
+
+## Considered Options
+
+- **An input `all: boolean`.** A run by hand with `all: false` would be a copy of the last push run, so the input would only allow a run with no use.
+- **A scheduled full run.** The gate needs runs when a release is about to go, and a schedule runs whether a gate is open or not.
+- **A full run that reads the cache.** The tests whose inputs did not change would come back from the cache, so the run would prove what the last push run proved.
+
+## Consequences
+
+- A full run builds each project's dependencies again too, as `NX_SKIP_NX_CACHE` skips every cached task, so it takes longer than a push run.
+- The plan job reads the task profiles of push runs only (`gh run list --event push`), so a full run's profile never moves the plan of a push run.

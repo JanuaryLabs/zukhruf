@@ -5,6 +5,9 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # A run started by hand is a full run (docs/adr/0015): every project, not
+  # what changed, and no result from the Nx cache, so each test runs.
+  workflow_dispatch:
 
 # CI reports on main and gates nothing: release.yml releases each push without
 # waiting for it (docs/adr/0007). On main a push never cancels the run in
@@ -16,9 +19,11 @@ on:
 # checks every commit it skipped. A release tag can be on a commit that CI has
 # not checked yet, so no tag moves that base (tested-tags: ''). On a pull
 # request a new push cancels the run in progress. A run again of an older
-# commit of main replaces the pending run of the newest.
+# commit of main replaces the pending run of the newest. A full run has a
+# group of its own, so it never replaces or waits for a run of a push, nor
+# another full run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -36,8 +41,13 @@ permissions:
 # in the nx-cache environment, which only main may use, gets the read-write
 # token under the same name, so a pull request never writes a result that main
 # reads. Nx ignores a write that gets 403 or 409 (nx 24.0.6 http_remote_cache.rs).
+#
+# A full run gives each nx call run-many in place of affected, and Nx reads
+# NX_SKIP_NX_CACHE only when it is 'true' (nx 24.0.6 command-line-utils.js).
 env:
   NX_PARALLEL: 100%
+  SELECTION: ${{ github.event_name == 'workflow_dispatch' && 'run-many' || 'affected' }}
+  NX_SKIP_NX_CACHE: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
   ci:
@@ -69,6 +79,7 @@ jobs:
           nx-cache-token: ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN }}
 
       - name: Find what changed
+        if: env.SELECTION == 'affected'
         uses: $/.github/actions/affected-range
         with:
           tested-tags: ''
@@ -115,7 +126,7 @@ jobs:
       # The projects tagged platform:darwin run in the darwin job. The profile
       # goes to .nx, which git ignores, so the formatting check never reads it.
       - name: Lint, type check and build what changed, and run its network tests
-        run: npx nx affected -t lint typecheck test-network build --exclude='tag:platform:darwin'
+        run: npx nx "$SELECTION" -t lint typecheck test-network build --exclude='tag:platform:darwin'
         env:
           NX_PROFILE: .nx/nx-profile.json
 
@@ -180,15 +191,19 @@ jobs:
         uses: $/.github/actions/setup-workspace
 
       - name: Find what changed
+        if: env.SELECTION == 'affected'
         uses: $/.github/actions/affected-range
         with:
           tested-tags: ''
 
+      # A full run takes every platform:darwin project.
       - name: Find whether a platform:darwin project changed
         id: darwin
         run: |
           # --json=false prints one name per line, and nothing when none is affected.
-          projects="$(npx nx show projects --affected --projects='tag:platform:darwin' --json=false)"
+          affected=()
+          if [ "$SELECTION" = affected ]; then affected=(--affected); fi
+          projects="$(npx nx show projects "${affected[@]}" --projects='tag:platform:darwin' --json=false)"
           if [ -n "$projects" ]; then echo 'affected=true'; else echo 'affected=false'; fi >> "$GITHUB_OUTPUT"
 
       - name: Wait for the task profiles
@@ -200,7 +215,7 @@ jobs:
         env:
           PROFILES: ${{ runner.temp }}/profiles
         run: |
-          npx nx affected -t test --exclude='tag:platform:darwin' --graph=stdout |
+          npx nx "$SELECTION" -t test --exclude='tag:platform:darwin' --graph=stdout |
             node tools/test-split/src/main.ts --profiles "$PROFILES" --minutes 5 --machines 8 --parallel "$NX_PARALLEL" >> "$GITHUB_OUTPUT"
 
   # One machine for each entry of the plan. A failed machine leaves the others
@@ -255,6 +270,19 @@ jobs:
           tofu_version: latest
           tofu_wrapper: false
 
+      # The tofu tests of @zukhruf/nx share OpenTofu's plugin cache in
+      # os.tmpdir(), which is /tmp on the runner. On a fresh runner it is empty,
+      # and a 504 of GitHub's release assets while tofu init downloaded the
+      # providers failed run 48580478428 (#7877). The key is the providers that
+      # the tests lock; a miss downloads them once, as before.
+      - name: Restore the OpenTofu providers
+        id: tofu-providers
+        uses: actions/cache/restore@v6
+        with:
+          path: /tmp/zukhruf-nx-tofu-plugins
+          key: &tofu-providers-key tofu-providers-${{ runner.os }}-${{ hashFiles('packages/nx/src/generators/dokploy/providers.ts', 'packages/nx/opentofu/dokploy-stack/versions.tf') }}
+          restore-keys: tofu-providers-${{ runner.os }}-
+
       # The SQL Server image below needs the disk first (#6825).
       - name: Wait for the disk
         wait: disk
@@ -277,8 +305,17 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v4
 
+      # A healthy build takes under 2 minutes. One runner read the 506 MB base
+      # layer from the GitHub Actions cache at 0.2 MB/s, while two other
+      # machines of the same run read it in 19 and 42 s, and the unbounded
+      # build held the job to its 30 minutes with no test run (run
+      # 48636426617, #7873). So the build has its own limit, and its failure
+      # leads to the second attempt below instead of failing the job.
       - name: Build the SQL Server image with Full-Text Search
+        id: sqlserver-build
         background: true
+        timeout-minutes: 5
+        continue-on-error: true
         uses: docker/build-push-action@v7
         env:
           DOCKER_BUILD_RECORD_UPLOAD: 'false'
@@ -295,7 +332,27 @@ jobs:
         uses: $/.github/actions/setup-workspace
         with: *nx-cache-inputs
 
-      - name: Wait for Zig, OpenTofu and the SQL Server image
+      - name: Wait for the SQL Server image
+        wait: sqlserver-build
+
+      # The stall was this runner's read of the GitHub Actions cache, so the
+      # second attempt reads nothing from it: it pulls the base from
+      # mcr.microsoft.com and the package from packages.microsoft.com, as the
+      # fixture's own build does.
+      - name: Build the SQL Server image with Full-Text Search, second attempt without the cache
+        if: steps.sqlserver-build.outcome != 'success'
+        timeout-minutes: 10
+        uses: docker/build-push-action@v7
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
+        with:
+          context: packages/testing/src/databases
+          file: packages/testing/src/databases/sqlserver-full-text-search.Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: ${{ steps.sqlserver-image.outputs.tag }}
+
+      - name: Wait for Zig and OpenTofu
         wait-all:
 
       # A test run leaves the tree as git had it: a file that a test writes and
@@ -309,11 +366,27 @@ jobs:
       # The plan job reads this profile in the next runs: keep the artifact
       # name test-<machine>.
       - name: Test this machine's projects
+        id: tests
         run: npx nx run-many -t test --projects="$PROJECTS" ${SHARD:+"--test-shard=$SHARD"}
         env:
           PROJECTS: ${{ matrix.projects }}
           SHARD: ${{ matrix.shard }}
           NX_PROFILE: .nx/nx-profile.json
+
+      # Only a machine whose tests passed ran each tofu init to its end, and
+      # only one that ran the tofu tests has the folder.
+      - name: Find whether the tests downloaded OpenTofu providers
+        id: tofu-downloaded
+        if: steps.tests.outcome == 'success' && steps.tofu-providers.outputs.cache-hit != 'true'
+        run: |
+          if [ -n "$(ls -A /tmp/zukhruf-nx-tofu-plugins 2>/dev/null)" ]; then echo 'yes=true'; else echo 'yes=false'; fi >> "$GITHUB_OUTPUT"
+
+      - name: Keep the OpenTofu providers
+        if: steps.tofu-downloaded.outputs.yes == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: /tmp/zukhruf-nx-tofu-plugins
+          key: *tofu-providers-key
 
       # Also after a red test run: a failing test can leave a file too.
       - name: Check that the tests left the tree as git had it
@@ -342,9 +415,9 @@ jobs:
   # and then takes the platform:darwin ones back out of the exclusion.
   #
   # GitHub has few hosted Macs: darwin starts only when a project tagged
-  # platform:darwin is affected, which the plan job asks Nx, so a push that
-  # changes none of them never waits for one (#5009; run 44769332904 failed
-  # when no Mac came in 15 min). When one is affected, darwin runs, and a Mac
+  # platform:darwin is affected, or on a full run when one exists, which the
+  # plan job asks Nx, so a push that changes none of them never waits for one
+  # (#5009; run 44769332904 failed when no Mac came in 15 min). When one is affected, darwin runs, and a Mac
   # it cannot get still fails the run, as ADR 0005 asks of a test that needs a
   # capability.
   darwin:
@@ -370,6 +443,7 @@ jobs:
         with: *nx-cache-inputs
 
       - name: Find what changed
+        if: env.SELECTION == 'affected'
         uses: $/.github/actions/affected-range
         with:
           tested-tags: ''
@@ -383,7 +457,7 @@ jobs:
         run: git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-before"
 
       - name: Lint, type check, test and build what changed
-        run: npx nx affected -t lint typecheck test test-network build --exclude='*,!tag:platform:darwin'
+        run: npx nx "$SELECTION" -t lint typecheck test test-network build --exclude='*,!tag:platform:darwin'
         env:
           NX_PROFILE: .nx/nx-profile.json
 
