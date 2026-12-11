@@ -107,15 +107,15 @@ test('a sample whose gate gives no whole is not valid', () => {
   ]);
 });
 
-test('each score has its own row, in the order of the scores', () => {
+test('each score has its own row, in the order of the scores, and counts the wrong among the valid with a thousands separator', () => {
   const section = gap(
-    [
-      sample('a', {
+    Array.from({ length: 1200 }, (_, at) =>
+      sample(`t${at}`, {
         compliance: held,
         accuracy: new Ratio(1, 2),
         recall: new Ratio(1, 1),
       }),
-    ],
+    ),
     [accuracy, { name: 'recall', higherIsBetter: true }],
   );
 
@@ -123,8 +123,8 @@ test('each score has its own row, in the order of the scores', () => {
     texts(section).rows.map(([name, , , wrong]) => [name, wrong]),
     [
       ['valid', '—'],
-      ['accuracy', '1 of 1'],
-      ['recall', '0 of 1'],
+      ['accuracy', '1,200 of 1,200'],
+      ['recall', '0 of 1,200'],
     ],
   );
 });
@@ -189,6 +189,33 @@ void test.each(
       ],
       claim:
         '100% of answers are valid by compliance, and 2 of the 3 valid answers have a wrong accuracy value',
+    },
+    {
+      name: 'thousands of valid answers are right',
+      samples: Array.from({ length: 1200 }, (_, at) =>
+        sample(`t${at}`, { compliance: held, accuracy: new Ratio(2, 2) }),
+      ),
+      claim:
+        'Every one of the 1,200 valid answers has every accuracy value right',
+    },
+    {
+      name: 'thousands of valid answers have a wrong value',
+      samples: [
+        ...Array.from({ length: 1100 }, (_, at) =>
+          sample(`wrong-${at}`, {
+            compliance: held,
+            accuracy: new Ratio(1, 2),
+          }),
+        ),
+        ...Array.from({ length: 100 }, (_, at) =>
+          sample(`right-${at}`, {
+            compliance: held,
+            accuracy: new Ratio(2, 2),
+          }),
+        ),
+      ],
+      claim:
+        '100% of answers are valid by compliance, and 1,100 of the 1,200 valid answers have a wrong accuracy value',
     },
   ] satisfies {
     name: string;

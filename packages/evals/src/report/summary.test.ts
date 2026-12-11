@@ -155,14 +155,23 @@ test('an interval from fewer resamples than the bootstrap drew says how many it 
     new Summary(log, {
       scores: [{ name: 'recall', higherIsBetter: true }],
       slices: [],
-      // [a, a], [b, b] and [a, b]: [b, b] has no whole and no value.
-      bootstrap: scripted(3, [0, 0, 1, 1, 0, 1]),
+      // [a, a], [b, b] and [a, b] in turn: each [b, b] has no whole and no
+      // value.
+      bootstrap: scripted(3000, [0, 0, 1, 1, 0, 1]),
     }),
   );
 
   assert.deepEqual(
     table.rows.map((cells) => cells.map(({ text }) => text)),
-    [['recall', '0.750', '[0.750, 0.750] from 2 of 3 resamples', '', '']],
+    [
+      [
+        'recall',
+        '0.750',
+        '[0.750, 0.750] from 2,000 of 3,000 resamples',
+        '',
+        '',
+      ],
+    ],
   );
 });
 
@@ -481,7 +490,7 @@ test('the bars have one mark for each bar value, which the scores with that bar 
   );
 });
 
-test('a summary with no bars counts each test once in its claim, whatever the epochs of the test', () => {
+test('a summary with no bars counts each test once in its claim, whatever the epochs of the test, with a thousands separator', () => {
   const log = new RunLog(info, [
     sample(
       'a',
@@ -493,10 +502,12 @@ test('a summary with no bars counts each test once in its claim, whatever the ep
       { values_recall: new Ratio(7, 10) },
       { epoch: 1, metadata: { page: 'offers' } },
     ),
-    sample(
-      'b',
-      { values_recall: new Ratio(8, 10) },
-      { metadata: { page: 'offers' } },
+    ...Array.from({ length: 1200 }, (_, at) =>
+      sample(
+        `b${at}`,
+        { values_recall: new Ratio(8, 10) },
+        { metadata: { page: 'offers' } },
+      ),
     ),
   ]);
 
@@ -506,7 +517,7 @@ test('a summary with no bars counts each test once in its claim, whatever the ep
     bootstrap: scripted(1, [0]),
   });
 
-  assert.match(summary.claim, / over 2 tests$/);
+  assert.match(summary.claim, / over 1,201 tests$/);
 });
 
 test('a score past 1, such as a mean count, widens the scale of the bars to hold its value and its interval', () => {

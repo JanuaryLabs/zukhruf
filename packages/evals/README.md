@@ -1156,6 +1156,8 @@ export class Heatmap {
     table: Table;
   });
 }
+/** A count of things with a thousands separator, such as 1,271, which every section of every family writes its counts with. */
+export const count: Intl.NumberFormat['format'];
 
 // @zukhruf/evals/promptfoo
 

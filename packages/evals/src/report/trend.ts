@@ -6,6 +6,7 @@ import {
   type Section,
   Table,
   type Weighted,
+  count,
 } from '../index.ts';
 import { plain, withEnds, withKept } from './data-tables.ts';
 import { type Numbers, barSlice, measure } from './part.ts';
@@ -101,7 +102,7 @@ export class Trend<Answer, C extends Weighted> implements Section {
           runs.map(({ id, createdAt, tests, numbers }) => [
             plain(id),
             plain(createdAt.toISOString().slice(0, 10)),
-            plain(String(tests)),
+            plain(count(tests)),
             ...numbers.map((entry) => plain(withKept(entry))),
           ]),
         ),
@@ -118,10 +119,10 @@ export class Trend<Answer, C extends Weighted> implements Section {
     const first = valued.at(0);
     const last = valued.at(-1);
     if (first === undefined || last === undefined)
-      return `${score} has no value on any of the ${runs} runs`;
+      return `${score} has no value on any of the ${count(runs)} runs`;
     const shown = ({ value, ends }: Numbers) => withEnds(value, ends);
     if (valued.length === 1)
       return `${score} has a value on one run only, ${first.id}: ${shown(first.numbers)}`;
-    return `${score} went from ${shown(first.numbers)} on ${first.id} to ${shown(last.numbers)} on ${last.id} over ${runs} runs`;
+    return `${score} went from ${shown(first.numbers)} on ${first.id} to ${shown(last.numbers)} on ${last.id} over ${count(runs)} runs`;
   }
 }

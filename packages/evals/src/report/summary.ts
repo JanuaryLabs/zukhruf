@@ -14,6 +14,7 @@ import {
   Table,
   type Tone,
   type Weighted,
+  count,
 } from '../index.ts';
 import { fixed, kept, percent, plain, withEnds } from './data-tables.ts';
 import { type Numbers, barSlice, measure } from './part.ts';
@@ -191,7 +192,7 @@ export class Summary<Answer, C extends Weighted> implements Section {
   static #claim(rows: readonly Row[], tests: number): string {
     const barred = rows.flatMap((row) => (row.kind === 'barred' ? [row] : []));
     if (barred.length === 0)
-      return `${rows.map((row) => `${row.label} ${withEnds(row.value, row.ends)}`).join('; ')} over ${tests} ${tests === 1 ? 'test' : 'tests'}`;
+      return `${rows.map((row) => `${row.label} ${withEnds(row.value, row.ends)}`).join('; ')} over ${count(tests)} ${tests === 1 ? 'test' : 'tests'}`;
     const having = (verdict: Verdict) =>
       barred.filter((row) => row.bar.verdict === verdict);
     const missed = having('missed');

@@ -268,6 +268,46 @@ void test.each(
       claim:
         '2 of 3 tests moved on recall, 1 better and 1 worse; c moved most, from 1.000 to 0.250',
     },
+    {
+      name: 'thousands of tests that did not move',
+      baseline: eighths(
+        'recall',
+        Object.fromEntries(
+          Array.from({ length: 1200 }, (_, at) => [`t${at}`, 4]),
+        ),
+      ),
+      change: eighths(
+        'recall',
+        Object.fromEntries(
+          Array.from({ length: 1200 }, (_, at) => [`t${at}`, 4]),
+        ),
+      ),
+      claim:
+        'No test moved on recall; the 1,200 tests give the same value in both runs',
+    },
+    {
+      name: 'thousands of tests moved',
+      baseline: eighths(
+        'recall',
+        Object.fromEntries([
+          ...Array.from({ length: 1100 }, (_, at) => [`up${at}`, 2]),
+          ...Array.from({ length: 1050 }, (_, at) => [`down${at}`, 4]),
+          ...Array.from({ length: 1010 }, (_, at) => [`same${at}`, 3]),
+          ['z', 8],
+        ]),
+      ),
+      change: eighths(
+        'recall',
+        Object.fromEntries([
+          ...Array.from({ length: 1100 }, (_, at) => [`up${at}`, 3]),
+          ...Array.from({ length: 1050 }, (_, at) => [`down${at}`, 2]),
+          ...Array.from({ length: 1010 }, (_, at) => [`same${at}`, 3]),
+          ['z', 0],
+        ]),
+      ),
+      claim:
+        '2,151 of 3,161 tests moved on recall, 1,100 better and 1,051 worse; z moved most, from 1.000 to 0.000',
+    },
   ],
   ({ name, baseline, change, claim }) =>
     test(`the claim reads the first score: ${name}`, () => {

@@ -6,6 +6,7 @@ import {
   type Section,
   Table,
   type Weighted,
+  count,
 } from '../index.ts';
 import { pairTests } from '../scoring/experiment.ts';
 import type { TestEpochs } from '../scoring/test-epochs.ts';
@@ -22,7 +23,8 @@ type Pointed = {
   readonly move: number;
 };
 
-const tests = (count: number) => `${count} ${count === 1 ? 'test' : 'tests'}`;
+const tests = (size: number) =>
+  `${count(size)} ${size === 1 ? 'test' : 'tests'}`;
 
 // The value of a test on a score is the mean of its epochs. A test that no
 // epoch gives the score, or whose mean has no whole, has no value:
@@ -152,8 +154,8 @@ export class TestsMoved<Answer, C extends Weighted> implements Section {
     if (most === undefined)
       return pointed.length === 1
         ? `No test moved on ${score}; the one test gives the same value in both runs`
-        : `No test moved on ${score}; the ${pointed.length} tests give the same value in both runs`;
+        : `No test moved on ${score}; the ${count(pointed.length)} tests give the same value in both runs`;
     const up = moved.filter(better).length;
-    return `${moved.length} of ${tests(pointed.length)} moved on ${score}, ${up} better and ${moved.length - up} worse; ${most.test} moved most, from ${fixed(most.baseline)} to ${fixed(most.change)}`;
+    return `${count(moved.length)} of ${tests(pointed.length)} moved on ${score}, ${count(up)} better and ${count(moved.length - up)} worse; ${most.test} moved most, from ${fixed(most.baseline)} to ${fixed(most.change)}`;
   }
 }

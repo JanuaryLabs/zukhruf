@@ -6,6 +6,7 @@ import {
   type Section,
   Table,
   type Weighted,
+  count,
 } from '../index.ts';
 import { fixed, plain, withEnds, withKept } from './data-tables.ts';
 import { measure } from './part.ts';
@@ -88,7 +89,7 @@ export class Slices<Answer, C extends Weighted> implements Section {
           [slice.name, 'tests', ...scores.map(({ name }) => name)],
           rows.map((row) => [
             plain(row.key),
-            plain(String(row.tests)),
+            plain(count(row.tests)),
             ...row.scores.map((numbers) => plain(withKept(numbers))),
           ]),
         ),
@@ -114,7 +115,7 @@ export class Slices<Answer, C extends Weighted> implements Section {
     );
     if (worst === undefined)
       return `${score.name} has no value on any key of ${list.format(slices.map(({ name }) => name))}`;
-    const tests = `${worst.tests} ${worst.tests === 1 ? 'test' : 'tests'}`;
+    const tests = `${count(worst.tests)} ${worst.tests === 1 ? 'test' : 'tests'}`;
     // One key with a value is no drop: it is the only place the score has.
     if (known.length === 1)
       return `${score.name} has a value only on ${worst.slice} = ${worst.key}: ${withEnds(worst.value, worst.ends)} over ${tests}`;

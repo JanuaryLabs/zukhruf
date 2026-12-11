@@ -5,6 +5,7 @@ import {
   type Section,
   Table,
   type Weighted,
+  count,
 } from '../index.ts';
 import { pairTests } from '../scoring/experiment.ts';
 import type { TestEpochs } from '../scoring/test-epochs.ts';
@@ -29,7 +30,8 @@ const value = (epochs: TestEpochs, name: string) => {
   return mean.whole === 0 ? Number.NaN : mean.value;
 };
 
-const tests = (count: number) => `${count} ${count === 1 ? 'test' : 'tests'}`;
+const tests = (size: number) =>
+  `${count(size)} ${size === 1 ? 'test' : 'tests'}`;
 
 // How does each test score in each run? A heatmap of one row for each test and
 // one column for each run, the baseline first, whose cell is the test's value
@@ -124,6 +126,6 @@ export class TestScores<Answer, C extends Weighted> implements Section {
       return `No test has a value of ${score} in both runs`;
     const up = valued.filter(({ gain }) => gain > 0).length;
     const down = valued.filter(({ gain }) => gain < 0).length;
-    return `${change} scores higher than ${baseline} on ${score} on ${up} of ${tests(valued.length)}, lower on ${down} and the same on ${valued.length - up - down}${without}`;
+    return `${change} scores higher than ${baseline} on ${score} on ${count(up)} of ${tests(valued.length)}, lower on ${count(down)} and the same on ${count(valued.length - up - down)}${without}`;
   }
 }

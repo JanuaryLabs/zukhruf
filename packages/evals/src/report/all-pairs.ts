@@ -6,6 +6,7 @@ import {
   type Section,
   Table,
   type Weighted,
+  count,
 } from '../index.ts';
 import {
   difference,
@@ -21,7 +22,7 @@ const conjunction = new Intl.ListFormat('en', { type: 'conjunction' });
 // "bm25 and porter", "bm25, porter, and e5".
 const list = (items: readonly string[]) => conjunction.format(items);
 
-const pairs = (count: number) => (count === 1 ? 'pair' : 'pairs');
+const pairs = (size: number) => (size === 1 ? 'pair' : 'pairs');
 
 // Does each run differ from each other run beyond chance on one score? The
 // verdicts are those of AllPairsVerdicts over the runs of the logs, in their
@@ -82,7 +83,8 @@ export class AllPairs<Answer, C extends Weighted> implements Section {
     const ties = verdicts.filter(
       ({ result }) => result === 'inconclusive',
     ).length;
-    const corrected = tested > 1 ? `, corrected for ${tested} pairs` : '';
+    const corrected =
+      tested > 1 ? `, corrected for ${count(tested)} pairs` : '';
     const statements = logs.flatMap((log) => {
       const losers = beaten(log);
       return losers.length === 0
@@ -90,7 +92,7 @@ export class AllPairs<Answer, C extends Weighted> implements Section {
         : [`${log.info.label} is better than ${list(losers)}`];
     });
     const untestedPart =
-      untested === 0 ? [] : [`${untested} untested ${pairs(untested)}`];
+      untested === 0 ? [] : [`${count(untested)} untested ${pairs(untested)}`];
     if (tested === 0)
       this.claim = `${name} is untested: no resample gave it a whole in both runs of any pair`;
     else if (statements.length === 0)
@@ -101,7 +103,9 @@ export class AllPairs<Answer, C extends Weighted> implements Section {
     else
       this.claim = [
         `Beyond chance on ${name}${corrected}: ${statements.join('; ')}`,
-        ...(ties === 0 ? [] : [`${ties} ${pairs(ties)} with no difference`]),
+        ...(ties === 0
+          ? []
+          : [`${count(ties)} ${pairs(ties)} with no difference`]),
         ...untestedPart,
       ].join('; ');
     const runRow = (log: RunLog<Answer, C>): Cell[] => {

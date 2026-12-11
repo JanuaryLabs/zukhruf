@@ -7,10 +7,10 @@ import {
   type Section,
   Table,
   type Weighted,
+  count,
 } from '../index.ts';
 import { plain } from './data-tables.ts';
 
-const { format: count } = new Intl.NumberFormat('en');
 const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
 
 const linear = new Linear();
@@ -63,7 +63,7 @@ export class Latency<Answer, C extends Weighted> implements Section {
     if (latency === undefined)
       return answers === 1
         ? 'The one answer was replayed, so the latency cannot be read'
-        : `All ${answers} answers were replayed, so the latency cannot be read`;
-    return `${calls} of ${answers} ${answers === 1 ? 'answer' : 'answers'} ${calls === 1 ? 'was a new call' : 'were new calls'}; an answer took ${latency.p50} at the median and ${latency.p90} at the 90th percentile`;
+        : `All ${count(answers)} answers were replayed, so the latency cannot be read`;
+    return `${count(calls)} of ${count(answers)} ${answers === 1 ? 'answer' : 'answers'} ${calls === 1 ? 'was a new call' : 'were new calls'}; an answer took ${latency.p50} at the median and ${latency.p90} at the 90th percentile`;
   }
 }

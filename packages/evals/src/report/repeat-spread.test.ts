@@ -219,12 +219,15 @@ test('the unstable tests are listed widest first, and ties keep the order of the
   );
 });
 
-test('widest caps the rows of the spread table, and the stability table still counts every test', () => {
+test('widest caps the rows of the spread table, and the stability table still counts every test, with a thousands separator', () => {
   const section = new RepeatSpread(
     new RunLog(info, [
       ...epochs('a', 'f1', [0, 0.25]),
       ...epochs('b', 'f1', [0, 1]),
       ...epochs('c', 'f1', [0, 0.5]),
+      ...Array.from({ length: 1197 }, (_, at) =>
+        epochs(`d${at}`, 'f1', [0, 0.25]),
+      ).flat(),
     ]),
     { scores: f1, widest: 2 },
   );
@@ -232,7 +235,7 @@ test('widest caps the rows of the spread table, and the stability table still co
   assert.deepEqual(
     { stability: cells(parts(section).stability), spread: spreadRows(section) },
     {
-      stability: [['f1', '3', '3', '100%']],
+      stability: [['f1', '1,200', '1,200', '100%']],
       spread: [
         ['b', 'f1', '1.000', '0.000, 1.000'],
         ['c', 'f1', '0.500', '0.000, 0.500'],
@@ -303,6 +306,14 @@ void test.each(
       claim: 'Every one of the 2 tests gives the same f1 in each epoch',
     },
     {
+      name: 'thousands of tests give the same value in each epoch',
+      samples: Array.from({ length: 1200 }, (_, at) =>
+        epochs(`t${at}`, 'f1', [1, 1]),
+      ).flat(),
+      scores: f1,
+      claim: 'Every one of the 1,200 tests gives the same f1 in each epoch',
+    },
+    {
       name: 'one of one test spreads',
       samples: epochs('a', 'f1', [0.4, 1]),
       scores: f1,
@@ -319,6 +330,20 @@ void test.each(
       scores: f1,
       claim:
         '2 of 3 tests give another f1 in another epoch; b spreads widest, from 0.000 to 1.000',
+    },
+    {
+      name: 'thousands of tests, most of them spread',
+      samples: [
+        ...Array.from({ length: 1100 }, (_, at) =>
+          epochs(`a${at}`, 'f1', [0, 1]),
+        ).flat(),
+        ...Array.from({ length: 100 }, (_, at) =>
+          epochs(`b${at}`, 'f1', [1, 1]),
+        ).flat(),
+      ],
+      scores: f1,
+      claim:
+        '1,100 of 1,200 tests give another f1 in another epoch; a0 spreads widest, from 0.000 to 1.000',
     },
     {
       name: 'only a later score spreads',

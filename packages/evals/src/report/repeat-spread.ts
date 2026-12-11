@@ -6,6 +6,7 @@ import {
   type Section,
   Table,
   type Weighted,
+  count,
 } from '../index.ts';
 import { fixed, percent, plain } from './data-tables.ts';
 import type { Score } from './summary.ts';
@@ -20,7 +21,8 @@ type Spread = {
   readonly high: number;
 };
 
-const tests = (count: number) => `${count} ${count === 1 ? 'test' : 'tests'}`;
+const tests = (size: number) =>
+  `${count(size)} ${size === 1 ? 'test' : 'tests'}`;
 
 // An epoch whose sample does not give the score, or gives it a ratio of no
 // whole, has no value: Ratio.value gives 0 there, as SOB's ratio() does, and
@@ -107,8 +109,8 @@ export class RepeatSpread<Answer, C extends Weighted> implements Section {
         ['score', 'tests with epochs', 'unstable', 'share'],
         rows.map(({ name, tested, unstable }) => [
           plain(name),
-          plain(String(tested.length)),
-          plain(String(unstable.length)),
+          plain(count(tested.length)),
+          plain(count(unstable.length)),
           plain(
             tested.length === 0
               ? '—'
@@ -144,7 +146,7 @@ export class RepeatSpread<Answer, C extends Weighted> implements Section {
     if (widest === undefined)
       return tested.length === 1
         ? `The one test gives the same ${score} in each epoch`
-        : `Every one of the ${tested.length} tests gives the same ${score} in each epoch`;
-    return `${unstable.length} of ${tests(tested.length)} ${unstable.length === 1 ? 'gives' : 'give'} another ${score} in another epoch; ${widest.test} spreads widest, from ${fixed(widest.low)} to ${fixed(widest.high)}`;
+        : `Every one of the ${count(tested.length)} tests gives the same ${score} in each epoch`;
+    return `${count(unstable.length)} of ${tests(tested.length)} ${unstable.length === 1 ? 'gives' : 'give'} another ${score} in another epoch; ${widest.test} spreads widest, from ${fixed(widest.low)} to ${fixed(widest.high)}`;
   }
 }
