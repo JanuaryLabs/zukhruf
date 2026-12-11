@@ -1,8 +1,8 @@
 # A missing file is a FileNotFoundError that open rejects with
 
-Status: Proposed 2026-12-11 (backlog #7891).
+Status: Accepted 2026-12-11 (backlog #7891).
 
-Decision-makers: the zukhruf session e4889382, from the leaders below.
+Decision-makers: the zukhruf session e4889382, from the leaders below. Ezz, on 2026-12-11: asked what `open` gives and what a missing file does, he chose "FileHandle + error" over "Text or undefined".
 
 A reader of a test collection must tell a missing file apart from other failures: a folder with no `qrels/dev.tsv` has no dev split, and the reader names the file that is missing. The prototype in retrieval-eval gives `undefined` for a missing file. On the Hub, `@huggingface/hub` 2.18.1 throws a plain `Error` with the message `cannot get path info for <path>`, with no class and no code (`download-file-to-cache-dir.ts:98`; a probe of the survey, 2026-12-11).
 

@@ -1,6 +1,6 @@
 # File systems in `@zukhruf/fs` — design for review
 
-> **Design for review (backlog #7891).** This page and ADRs 0011 to 0015 hold the API on paper. No code exists yet. The code comes only after the owner rules on this paper.
+> **Design for review (backlog #7891).** This page, ADRs 0011 to 0015 and four draft recipes hold the API on paper. No code exists yet, and none is written before Ezz's go. On 2026-12-11 Ezz accepted ADRs 0012 to 0015 and the change of `TestCollection.read`. ADR 0011, the home in `@zukhruf/fs` and its `./hugging-face` subpath, waits for his ruling.
 
 An eval reads its data from files: the corpus, the queries and the qrels of a test collection, or the rows of a dataset. The files are in a folder on the disk, or in a Hugging Face Hub repository. Today four repositories read these files with code of their own. This page gives one way to read them: a **file system** opens a file by its name and names the bytes that it holds.
 
@@ -131,7 +131,7 @@ export class HfFileSystem implements FileSystem {
 | `new HfFileSystem(options)`               | Refuses a revision that is not 40 hexadecimal characters with a `RangeError`. No request.                                                                                                                                                                                                                                                                                                     |
 | `hf.open(name)`                           | Checks the name, then `downloadFileToCacheDir({ repo, path: name, revision, cacheDir, accessToken })`. A file that the cache has at this commit returns with no request (`download-file-to-cache-dir.ts:83-87` of `@huggingface/hub` 2.18.1). Else the Hub gives the file into `<cacheDir>/datasets--<owner>--<name>/blobs/`, with a link in `snapshots/<revision>/`. Then `open(path, 'r')`. |
 | `hf.snapshot()`                           | Gives `root`. Git already names the bytes of a commit.                                                                                                                                                                                                                                                                                                                                        |
-| `TestCollection.read(fileSystem, layout)` | Opens the files of the layout through `fileSystem.open`, reads each as UTF-8, and parses them as today. The file names stay private to `@zukhruf/evals/ranking`.                                                                                                                                                                                                                              |
+| `TestCollection.read(fileSystem, layout)` | Opens the files of the layout together through `fileSystem.open`, reads each as UTF-8, closes each handle, and parses them as today. When one open rejects, it closes the handles that the other opens gave, then rejects with that error. The file names stay private to `@zukhruf/evals/ranking`.                                                                                           |
 
 ### Errors
 
@@ -145,7 +145,7 @@ Every other error reaches the caller as it is: a folder that the process may not
 
 ### What `@zukhruf/evals/ranking` changes
 
-`TestCollection.read` takes a file system in place of a folder. Its 12 calls are all in two test files of the package (`src/ranking/test-collection.test.ts`, `src/ranking/test-collection.golden.test.ts`); no other repository calls it (search of 2026-12-11).
+Ezz chose "Takes a FileSystem" over "Keep the folder path" on 2026-12-11. `TestCollection.read` takes a file system in place of a folder. Its 12 calls are all in two test files of the package (`src/ranking/test-collection.test.ts`, `src/ranking/test-collection.golden.test.ts`); no other repository calls it (search of 2026-12-11).
 
 ```ts
 // Before
@@ -211,6 +211,13 @@ The name of the bytes of a whole file system: Go's `h1:` directory hash of every
 _Avoid_: Checksum, fingerprint, version, stamp (a file stamp is the stat data of one file)
 
 **Missing file** (grows): also a name that a Hub repository does not have at the revision.
+
+## Recipes
+
+1. [Read a test collection at a Hub commit](../../recipes/draft-read-a-test-collection-at-a-hub-commit.md)
+2. [Know when a result is stale](../../recipes/draft-know-when-a-result-is-stale.md)
+3. [Read parquet rows at a Hub commit](../../recipes/draft-read-parquet-rows-at-a-hub-commit.md)
+4. [Tell a missing file apart](../../recipes/draft-tell-a-missing-file-apart.md)
 
 ## Decisions
 

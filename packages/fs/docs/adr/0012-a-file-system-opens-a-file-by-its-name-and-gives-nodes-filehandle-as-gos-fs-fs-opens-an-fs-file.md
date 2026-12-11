@@ -1,8 +1,8 @@
 # A file system opens a file by its name and gives Node's FileHandle, as Go's fs.FS opens an fs.File
 
-Status: Proposed 2026-12-11 (backlog #7891).
+Status: Accepted 2026-12-11 (backlog #7891).
 
-Decision-makers: the zukhruf session e4889382, from the leaders below.
+Decision-makers: the zukhruf session e4889382, from the leaders below. Ezz, on 2026-12-11: asked what `open` gives and what a missing file does, he chose "FileHandle + error" over "Text or undefined".
 
 The readers of eval data need three kinds of read. A format reads a whole small file as text (the queries, the qrels). A loader reads a large corpus line by line, because a corpus can be larger than one string of V8. A parquet reader reads ranges of bytes (hyparquet's `AsyncBuffer.slice`). The prototype in retrieval-eval reads a whole file as a string (`CollectionSource.read(path): Promise<string | undefined>`), so only the first kind can go through it.
 

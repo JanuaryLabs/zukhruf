@@ -1,8 +1,8 @@
 # A snapshot names the bytes of a whole file system
 
-Status: Proposed 2026-12-11 (backlog #7891).
+Status: Accepted 2026-12-11 (backlog #7891).
 
-Decision-makers: the zukhruf session e4889382, from the leaders below.
+Decision-makers: the zukhruf session e4889382, from the leaders below. Ezz, on 2026-12-11: asked what a snapshot names and how a host sees a change of layout, he chose "Whole tree + layout key" over "Files the load read" (the form of retrieval-eval 9e20480).
 
 An evaluation records which bytes it read, so that it knows when a result is stale: the qrels belong to one snapshot of a corpus. The prototype in retrieval-eval names a folder by `sha256:` and the hex of a hash of the files that one load read, and a Hub repository by `<repository>@<revision>` and the JSON array of the sorted paths that the load read (`folder-source.ts:26`, `hugging-face-source.ts:54`, since 9e20480). The summary that it hashes is the one of Go's `dirhash.Hash1`: a line `<sha256 hex>  <name>\n` for each file, in the byte order of the names. Only the prefix and the encoding differ. A hash of "the files that one load read" needs the names of those files, and only the format knows them, so each host that hashes names the BEIR files again (#7851).
 

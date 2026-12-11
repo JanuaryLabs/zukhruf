@@ -1,10 +1,10 @@
 # A Hugging Face file system reads only at a commit, through the cache folder that the caller gives
 
-Status: Proposed 2026-12-11 (backlog #7891).
+Status: Accepted 2026-12-11 (backlog #7891).
 
 Decision-makers: Ezz, on 2026-12-11, for the pin: asked which revisions a remote source may read, he chose "Pin everything" ("every remote read names a commit; reverses the offers-evals no-pin ruling") over "Pin collections only" and "Main allowed, hash recorded". The zukhruf session e4889382 decided the rest from the evidence below.
 
-A branch of a Hub repository moves. When the files of a test collection change on `main`, its qrels grade text that is no longer there, and the scores move with no change to the system under test. retrieval-eval refuses a revision that is not a commit (`hugging-face-source.ts:19`, #7686). On a commit, `downloadFileToCacheDir` of `@huggingface/hub` 2.18.1 gives a file that the cache holds with no request (`download-file-to-cache-dir.ts:83-87`). On a branch it asks the Hub first (`pathsInfo`, line 92), so it cannot read offline, and mteb rejected it for that reason (mteb `packages/mteb/docs/copied-code.md:13`).
+A branch of a Hub repository moves. When the files of a test collection change on `main`, its qrels grade text that is no longer there, and the scores move with no change to the system under test. retrieval-eval refuses a revision that is not a commit (`hugging-face-source.ts:19`, #7686). On a commit, `downloadFileToCacheDir` of `@huggingface/hub` 2.18.1 gives a file that the cache holds with no request (`download-file-to-cache-dir.ts:83-87`). On a branch it asks the Hub first (`pathsInfo`, line 91), so it cannot read offline, and mteb rejected it for that reason (mteb `packages/mteb/docs/copied-code.md:13`).
 
 ## Decision
 
@@ -29,6 +29,6 @@ The datasets-server `/rows` API is never a backend: it takes no revision. offers
 
 ## Confirmation
 
-- `@huggingface/hub` 2.18.1, `src/lib/download-file-to-cache-dir.ts:83-87` (a cached commit returns its path) and `:92` (a request to `pathsInfo` otherwise), read 2026-12-11; `npm view @huggingface/hub version` gives 2.18.1.
+- `@huggingface/hub` 2.18.1, `src/lib/download-file-to-cache-dir.ts:83-87` (a cached commit returns its path) and `:91` (a request to `pathsInfo` otherwise), read 2026-12-11; `npm view @huggingface/hub version` gives 2.18.1.
 - retrieval-eval `packages/collection/src/sources/hugging-face-source.ts:19`, and mteb `packages/mteb/docs/copied-code.md:13`.
 - huggingface_hub `src/huggingface_hub/hf_file_system.py:386`: `hf://datasets/<repo-id>[@<revision>]/<path/in/repo>`.
