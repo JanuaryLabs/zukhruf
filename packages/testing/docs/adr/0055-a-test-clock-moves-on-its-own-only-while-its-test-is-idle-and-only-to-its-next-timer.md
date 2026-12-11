@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-11 (backlog #7148).
 
+Amended on 2026-12-11 by step S2 (#7148): rule 13's drain gives the work of the scope at least two real turns, and then waits at most 100 ms. A `destroy` comes a turn after the code that ended its work, and under load one slow turn used up the whole 100 ms, so a disposal rejected work that had already ended (S2's test 'a disposal waits for work that ends a turn after the code that ended it').
+
 Decision-makers: Ezz gave the go on 2026-12-03 to design the clock in zukhruf and to move elt's three hand-rolled clocks onto it. On 2026-12-04 he approved the API on paper: `IdleClock` at `@zukhruf/testing/clock`, and `new IdleClock(t, now)` with the test's signal and diagnostic. He ruled that the clock may move on its own, but only while the test is idle, and that root ADR 0004 keeps its text and gets a status note. He ruled that #7148 overrides the 2026-12-02 ruling of [copied-code.md](../copied-code.md) (no runtime-hook API in this package) for this clock only. He ruled that real network I/O stays busy, as in Go's `testing/synctest` ("why don't you want to follow the leaders?"). On 2026-12-11 he split the work: the clock ships now, and the Msw handoff waits for mswjs. On the same day he added `attach({ idle })` to the first release, so that `@zukhruf/pool` (#7166) can move onto the clock. The elt session 77ff7d3a chose that a real timer is a wait, not work (a design fork), and found the rules of the scope in three builds on 2026-12-04. The zukhruf session of #7148 wrote this record on 2026-12-11 from those builds.
 
 Since `@zukhruf/nx` runs the tests of a file at the same time (its ADR 0026), elt's watch tests that waited real time or stepped a fake clock blindly timed out under load:

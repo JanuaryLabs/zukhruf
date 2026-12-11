@@ -11,6 +11,7 @@ Each area has its own import path, so a test loads only the drivers it uses. The
 | Import                        | Gives                                                                 | Needs                      |
 | ----------------------------- | --------------------------------------------------------------------- | -------------------------- |
 | `@zukhruf/testing/async`      | `waitFor`, `retryUntilReady`                                          |                            |
+| `@zukhruf/testing/clock`      | `IdleClock`, `PendingWorkError`                                       |                            |
 | `@zukhruf/testing/docker`     | `DockerTestbed`, `DedicatedServer`, `SharedServer`, `DockerDirectory` | a Docker engine            |
 | `@zukhruf/testing/postgres`   | `Postgres`, `postgresPool`                                            | a Docker engine, `pg`      |
 | `@zukhruf/testing/mysql`      | `Mysql`, `mysqlPool`                                                  | a Docker engine, `mysql2`  |
@@ -482,6 +483,63 @@ A wait for an event in a test is `untilAborted(promise, t.signal)` of `@zukhruf/
 
 `retryUntilReady(fn, options)` retries `fn` until it stops throwing, every 250 ms for at most 30 seconds by default. It takes every p-retry option. It is for readiness where no test context exists, such as the wait strategy of a server that writes no ready line. A test that polls an assertion uses `waitFor(check, { signal: t.signal })`, and `zukhruf/no-assert-in-retry-until-ready` of `@zukhruf/eslint` reports a `retryUntilReady` call that polls one.
 
+## Move a test's clock only while the test is idle
+
+`new IdleClock(t, now)` gives a test a fake clock that moves on its own. It moves only while the test is idle, and only to its earliest armed timer. Give it to the code under test through that code's clock port, as root [ADR 0004](../../docs/adr/0004-a-library-that-waits-takes-the-clock-as-an-input.md) says. A watch that checks each second then runs as fast as its work allows, and work in flight holds the clock, so fake time never runs ahead of the work ([ADR 0055](./docs/adr/0055-a-test-clock-moves-on-its-own-only-while-its-test-is-idle-and-only-to-its-next-timer.md)).
+
+```ts
+import { readdir } from 'node:fs/promises';
+
+import { delay } from '@zukhruf/async';
+import { TemporaryFiles } from '@zukhruf/fs';
+import { IdleClock } from '@zukhruf/testing/clock';
+
+test('a watch writes a snapshot each second', async (t) => {
+  await using clock = new IdleClock(t, Date.now());
+  await using folder = await new TemporaryFiles().directory('watch-');
+  // The watch writes a snapshot file each second on the clock.
+  await using _watch = watchToFolder(folder.path, { clock, signal: t.signal });
+
+  await delay(10_000, { clock, signal: t.signal });
+  assert.equal((await readdir(folder.path)).length, 10);
+});
+```
+
+Create the clock first in the test, so it is disposed last. The clock tracks the work that the test's async context starts after the constructor: a server, pool or client made before it, or at module level, is outside its scope. A second `IdleClock` in a scope that has an open one throws, and subtests inside a clock test are not supported, as in Go.
+
+| The test is…                                                                                                | The clock                                                                                   |
+| ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| waiting on an async operation that is not a known wait, such as a file write or a DNS lookup                | does not move                                                                               |
+| waiting on a timer of the clock, an awaited promise, an open socket with nothing in flight, or a real timer | fires its earliest timer after one real event-loop turn with no change, then waits for idle |
+| idle, with no timer armed                                                                                   | waits for the next change                                                                   |
+
+- **Time moves to one timer at a time.** `performance.now()` and `Date.now()` move to that timer's time. Two timers due at the same instant fire in the order they were armed, with an idle check between them.
+- **A timer's callback runs in the async context that armed it.** Thus `Msw` answers its requests with the interceptions of the same test.
+- **`setSystemTime(now)` jumps the wall time and fires nothing.** The monotonic time and the armed timers stay.
+- **A wait for time in a clock test is a wait on the clock**: `delay(ms, { clock, signal: t.signal })`. A real timer is a wait, not work: while a real wait such as `waitFor` lasts, the clock races through its timers.
+- **The disposal drops the armed timers** and rejects with `PendingWorkError` when work of the test is still in flight. When the test's signal aborts, as at a timeout, the clock stops and writes a diagnostic that names what held it, because a timed-out test never runs its disposers.
+
+```
+PendingWorkError: The test ended with 2 pieces of work in flight, so its IdleClock could not move:
+  an operation of type FSREQCALLBACK, pending 9870 ms
+  an operation of type GETADDRINFOREQWRAP, pending 9700 ms
+```
+
+What the clock does not do:
+
+- **It replaces no global.** Code that reads `Date.now()` or `setTimeout` from `globalThis` stays on real time.
+- **It has no stepping API** (`tick`, `next`, `runAll`). A test that moves time by hand gives `createClock()` of `@sinonjs/fake-timers` (root ADR 0004).
+- **It does not hold for a request or a database reply yet.** A socket waits, so once a request or a query is written, the clock can move before its answer comes. HTTP requests, `fetch`, HTTP/2 streams and client sockets that wait for a reply come in the next releases (#7148), and so does `attach({ idle })` for a worker thread.
+- **It does not let an Msw handler wait on the clock.** This handoff comes later: it waits for `@mswjs/interceptors` to scope its patched `connect` to an async context ([mswjs/interceptors#853](https://github.com/mswjs/interceptors/issues/853), #7148).
+- **It does not see worker threads, child processes or `MessagePort` messages.** Go's `testing/synctest` also excludes other processes.
+- **It does not detect a deadlock.** An event outside the scope can still end a wait in Node.js. The test's signal and the diagnostic cover a hang.
+
+| Concept                       | Other systems                                                                                                                                                              |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Time moves only when idle     | Go [`testing/synctest`](https://pkg.go.dev/testing/synctest) ("durably blocked"), Tokio paused time (auto-advance)                                                         |
+| Pending work per scope        | Angular `PendingTasks` and `whenStable()`                                                                                                                                  |
+| One quiet turn counts as idle | sinon `setTickMode({ mode: 'nextAsync' })`, Jest `setTimerTickMode`, Vitest `'nextTimerAsync'`: time moves during I/O, so none fits (989.7 s per 300 ms `fetch`, ADR 0055) |
+
 ## Temporary directories
 
 A test makes its temporary directory with `TemporaryFiles` of [`@zukhruf/fs`](../fs/README.md#make-a-temporary-directory), the same class that production code uses.
@@ -678,6 +736,27 @@ function retryUntilReady<T>(
   fn: (attemptNumber: number) => PromiseLike<T> | T,
   options?: RetryUntilReadyOptions,
 ): Promise<T>;
+
+// @zukhruf/testing/clock
+// WallClock is of @zukhruf/async; TestContext of node:test, as a type only.
+class IdleClock implements WallClock, AsyncDisposable {
+  constructor(test: Pick<TestContext, 'signal' | 'diagnostic'>, now: number);
+  readonly Date: { now(): number };
+  readonly performance: { now(): number };
+  setTimeout(callback: () => void, ms: number): object; // under 1 ms lasts 1 ms; a fraction rounds up
+  clearTimeout(timer: unknown): void;
+  setSystemTime(now: number): void;
+  [Symbol.asyncDispose](): Promise<void>;
+}
+type PendingWork = {
+  readonly kind: 'operation';
+  readonly type: string;
+  readonly pendingMs: number;
+};
+class PendingWorkError extends Error {
+  override readonly name = 'PendingWorkError';
+  readonly pending: readonly PendingWork[];
+}
 
 // @zukhruf/testing/docker
 // CancelOptions ({ signal?: AbortSignal }), Container, OwnedContainer,
@@ -1030,6 +1109,7 @@ function notInstalled(...packages: [string, ...string[]]): string;
 - [ADR 0052](./docs/adr/0052-a-sql-server-keeps-a-stock-of-databases-made-ahead-and-database-takes-one-by-a-rename.md): a SQL Server keeps a stock of databases made ahead, and `database()` takes one by a rename.
 - [ADR 0053](./docs/adr/0053-a-shared-server-can-take-more-than-one-start-attempt.md): a shared server can take more than one start attempt.
 - [ADR 0054](./docs/adr/0054-a-sql-server-database-creates-a-login-with-no-permission-and-the-logins-disposal-ends-its-sessions-before-it-drops-it.md): a SQL Server database creates a login with no permission, and the login's disposal ends its sessions before it drops it.
+- [ADR 0055](./docs/adr/0055-a-test-clock-moves-on-its-own-only-while-its-test-is-idle-and-only-to-its-next-timer.md): a test clock moves on its own only while its test is idle, and only to its next timer.
 
 **Copied code**: [Code copied into this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 

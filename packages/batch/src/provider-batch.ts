@@ -14,17 +14,14 @@ import { z } from 'zod';
 import { type Clock, poll } from '@zukhruf/async';
 
 import { BatchDefaults } from './batch-defaults.ts';
-import { countedEstimate, freeEstimate } from './batch-estimates.ts';
 import { BatchMismatchError } from './batch-mismatch-error.ts';
 import { BatchPrices, noUsage } from './batch-prices.ts';
 import type {
   Batch,
-  BatchEstimate,
   BatchOptions,
   BatchResult,
   ModelRequest,
   ProviderOptions,
-  TokenCounter,
 } from './batch.ts';
 
 // Sends the requests through the provider's batch API (Anthropic's Message
@@ -35,11 +32,9 @@ import type {
 // twice; the file is deleted once every result was read. provider is always
 // given: startBatch with no provider sends to the Vercel AI Gateway. It is
 // the batch API (anthropic.experimental_batch()), whose provider id names
-// the provider that a result is priced for. counter, when given, counts the
-// requests for an estimate before a send (ADR 0010).
+// the provider that a result is priced for.
 export class ProviderBatch implements Batch {
   readonly #provider: BatchApi;
-  readonly #counter: TokenCounter | undefined;
   readonly #defaults: BatchDefaults;
   readonly #prices = new BatchPrices({ processing: 'batch' });
   readonly #reference: string;
@@ -48,14 +43,12 @@ export class ProviderBatch implements Batch {
 
   constructor({
     provider,
-    counter,
     reference,
     interval,
     clock,
     ...defaults
   }: {
     readonly provider: BatchApi;
-    readonly counter?: TokenCounter;
     readonly model: string;
     readonly providerOptions?: ProviderOptions;
     readonly reference: string;
@@ -63,7 +56,6 @@ export class ProviderBatch implements Batch {
     readonly clock: Clock;
   }) {
     this.#provider = provider;
-    this.#counter = counter;
     this.#defaults = new BatchDefaults(defaults);
     this.#reference = reference;
     this.#interval = interval;
@@ -79,7 +71,12 @@ export class ProviderBatch implements Batch {
     // for or to resume, so it touches neither the provider nor the file.
     if (requests.length === 0) return;
     const provider = this.#provider;
-    const filled = this.#filled(requests);
+    const filled = requests.map((request) => this.#defaults.request(request));
+    // The lookup of each model's price at zero usage is the real lookup and
+    // costs nothing; the batch is what costs. So a model with no price stops
+    // the send before a batch starts or a file is written.
+    for (const model of new Set(filled.map(({ model }) => model)))
+      this.#prices.cost({ provider: provider.provider, model, usage: noUsage });
     const models = new Map(filled.map(({ id, model }) => [id, model]));
     // The AI SDK names the signal `abortSignal`.
     const abort = signal === undefined ? {} : { abortSignal: signal };
@@ -125,55 +122,6 @@ export class ProviderBatch implements Batch {
     await rm(this.#reference);
   }
 
-  // What send would pay for the same options, before it pays (ADR 0010): the
-  // same filled requests and price lookup, then nothing new for a saved batch
-  // of these requests, or else their count.
-  async estimate({
-    requests,
-    output,
-    signal,
-  }: BatchOptions): Promise<BatchEstimate> {
-    // An empty send pays nothing and reads no file (ADR 0008).
-    if (requests.length === 0) return freeEstimate(0);
-    const filled = this.#filled(requests);
-    const saved = await this.#saved();
-    if (saved !== undefined) {
-      if (saved.sha256 !== (await sha256({ requests: filled, output })))
-        throw new BatchMismatchError(this.#reference);
-      return { status: 'resumed', requests: filled.length };
-    }
-    if (this.#counter === undefined)
-      return { status: 'uncounted', requests: filled.length };
-    const provider = this.#provider.provider;
-    return countedEstimate({
-      counter: this.#counter,
-      prices: this.#prices,
-      requests: filled.length,
-      priced: filled.map((request) => ({
-        request,
-        provider,
-        model: request.model,
-      })),
-      output,
-      signal,
-    });
-  }
-
-  // The requests with the batch's model and provider options filled in. The
-  // lookup of each model's price at zero usage is the real lookup and costs
-  // nothing; the batch is what costs. So a model with no price stops a send
-  // before a batch starts or a file is written.
-  #filled(requests: BatchOptions['requests']): readonly ModelRequest[] {
-    const filled = requests.map((request) => this.#defaults.request(request));
-    for (const model of new Set(filled.map(({ model }) => model)))
-      this.#prices.cost({
-        provider: this.#provider.provider,
-        model,
-        usage: noUsage,
-      });
-    return filled;
-  }
-
   // The saved batch of these requests, or a new batch, saved before its first
   // wait.
   async #start({
@@ -185,10 +133,16 @@ export class ProviderBatch implements Batch {
     readonly output: BatchOptions['output'];
     readonly signal: AbortSignal | undefined;
   }): Promise<Experimental_BatchReference> {
-    const digest = await sha256({ requests, output });
+    const sha256 = hash(
+      'sha256',
+      JSON.stringify({
+        requests,
+        format: await output.responseFormat,
+      }),
+    );
     const saved = await this.#saved();
     if (saved !== undefined) {
-      if (saved.sha256 !== digest)
+      if (saved.sha256 !== sha256)
         throw new BatchMismatchError(this.#reference);
       return saved.batch;
     }
@@ -202,7 +156,7 @@ export class ProviderBatch implements Batch {
     await mkdir(dirname(this.#reference), { recursive: true });
     await writeFile(
       this.#reference,
-      `${JSON.stringify({ batch, sha256: digest }, undefined, 2)}\n`,
+      `${JSON.stringify({ batch, sha256 }, undefined, 2)}\n`,
     );
     return batch;
   }
@@ -216,21 +170,6 @@ export class ProviderBatch implements Batch {
       throw error;
     }
   }
-}
-
-// The SHA-256 that a saved batch carries (ADR 0004): of the filled requests
-// and the output's response format.
-async function sha256({
-  requests,
-  output,
-}: {
-  readonly requests: readonly ModelRequest[];
-  readonly output: BatchOptions['output'];
-}): Promise<string> {
-  return hash(
-    'sha256',
-    JSON.stringify({ requests, format: await output.responseFormat }),
-  );
 }
 
 // The batch API of a provider, as anthropic.experimental_batch() gives it,

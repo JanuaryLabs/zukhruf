@@ -30,12 +30,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
-    },
-    "./anthropic": {
-      "@zukhruf/source": "./src/anthropic/index.ts",
-      "types": "./dist/anthropic/index.d.ts",
-      "import": "./dist/anthropic/index.js",
-      "default": "./dist/anthropic/index.js"
     }
   },
   "files": [
@@ -52,14 +46,6 @@
     "@zukhruf/async": "^0.8.70",
     "ai": "^7.1.3",
     "zod": "^4.6.7"
-  },
-  "peerDependencies": {
-    "@ai-sdk/anthropic": "^4.0.119"
-  },
-  "peerDependenciesMeta": {
-    "@ai-sdk/anthropic": {
-      "optional": true
-    }
   },
   "devDependencies": {
     "@ai-sdk/anthropic": "4.0.119",
