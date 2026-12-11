@@ -1438,7 +1438,7 @@ exec sleep 3600`,
   });
 
   test(
-    'a held() that joins the hold a cut hold takes again rejects with the hold’s named error when the bound of that hold ends, before its own bound',
+    'a held() that joins the hold a cut hold takes again rejects with the hold’s named error when the bound of that hold ends',
     { skip: proxyless },
     async (t) => {
       const run = randomUUID();
@@ -1478,12 +1478,13 @@ exec sleep 3600`,
       await (await docker.containers.find(reaper))!.exec({
         Cmd: ['kill', cat],
       });
-      // The bound of the hold taken again starts before its exec create.
+      // The bound of the hold taken again starts when it finds the reaper
+      // running, before its exec create.
       await within(again.reached, t.signal, 'the hold taken again');
       clock.tick(readiness / 2);
       const joined = hold.held();
-      // The bound of the hold taken again ends here. The bound of held()
-      // started half a bound later, so it does not end.
+      // The bound of the hold taken again ends here. held() has no bound of
+      // its own: it joins the hold.
       clock.tick(readiness / 2);
 
       await assert.rejects(within(joined, t.signal, 'the end of held()'), {
@@ -1558,48 +1559,57 @@ exec sleep 3600`,
     },
   );
 
-  test(
-    'a hold whose create of the creator lease of the reaper gets no answer ends that create at the readiness bound: its client leaves the request in flight',
-    { skip: proxyless },
-    async (t) => {
-      const run = randomUUID();
-      const readiness = 3_000;
-      const clock = createClock();
-      await using cleanup = new AsyncDisposableStack();
-      cleanup.defer(async () => {
-        await removeRun(run);
-      });
+  void test.each(
+    [
+      { what: 'the creator lease of the reaper', create: 1 },
+      { what: 'the reaper', create: 2 },
+    ],
+    ({ what, create }) =>
+      test(
+        `a hold whose create of ${what} takes longer than the readiness bound holds once the engine answers`,
+        { skip: proxyless },
+        async (t) => {
+          const run = randomUUID();
+          const readiness = 3_000;
+          const clock = createClock();
+          // The first create is the creator lease, the second the reaper:
+          // with both images present, no create fails for a missing image.
+          await present(LEASE_IMAGE);
+          await present(REAPER_IMAGE);
+          await using cleanup = new AsyncDisposableStack();
+          cleanup.defer(async () => {
+            await removeRun(run);
+          });
 
-      // The proxy forwards the create once its client left, and its disposal
-      // waits for the engine's answer, so the cleanup sees that reaper.
-      await using stack = new AsyncDisposableStack();
-      const proxy = stack.use(await EngineProxy.start(engine));
-      const client = stack.use(
-        await Docker.connect({
-          clock: globalThis,
-          environment: { DOCKER_HOST: proxy.host },
-        }),
-      );
-      const create = proxy.hold('POST', '/containers/create', 1);
-      stack.defer(() => create.release());
-      void create.left.then(() => create.release());
-      const taking = ReaperHold.take(
-        client,
-        client.host,
-        run,
-        { ...quick, readiness },
-        clock,
-      );
-      taking.catch(() => {});
-      await within(create.reached, t.signal, 'the create of the reaper');
+          await using stack = new AsyncDisposableStack();
+          const proxy = stack.use(await EngineProxy.start(engine));
+          const client = stack.use(
+            await Docker.connect({
+              clock: globalThis,
+              environment: { DOCKER_HOST: proxy.host },
+            }),
+          );
+          const held = proxy.hold('POST', '/containers/create', create);
+          stack.defer(() => held.release());
+          const taking = ReaperHold.take(
+            client,
+            client.host,
+            run,
+            { ...quick, readiness },
+            clock,
+          );
+          taking.catch(() => {});
+          await within(held.reached, t.signal, `the create of ${what}`);
 
-      clock.tick(readiness);
+          clock.tick(readiness);
+          held.release();
 
-      await within(create.left, t.signal, 'the client leaving the create');
-      await assert.rejects(taking, {
-        message: `The hold of the reaper ${reaperName(run)} was not ready within its readiness bound of ${readiness} ms: the creator lease of the reaper was still pending after ${readiness} ms (before it: the wait for the hold 0 ms, the find of the reaper 0 ms)`,
-      });
-    },
+          await within(taking, t.signal, 'the hold');
+          const [reaper] = await reapers(run);
+          assert.ok(reaper);
+          assert.equal((await holdersOf(reaper)).length, 1);
+        },
+      ),
   );
 
   test(
