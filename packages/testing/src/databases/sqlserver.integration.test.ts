@@ -508,19 +508,27 @@ END`);
     // Assert
     assert.ok(Error.isError(error));
     const newline = error.message.indexOf('\n');
+    const { cause } = error;
     assert.deepEqual(
       {
         facts: error.message.slice(0, newline),
-        refused: error.message
-          .slice(newline + 1)
-          .includes("Logon failed for login 'sa' due to trigger execution."),
+        cause:
+          cause instanceof sql.ConnectionError
+            ? { code: cause.code, message: cause.message }
+            : cause,
       },
       {
         facts: `A connection to container ${containerId} failed. The container is running. The last lines of its output:`,
-        refused: true,
+        cause: {
+          code: 'ELOGIN',
+          message: "Logon failed for login 'sa' due to trigger execution.",
+        },
       },
     );
-    assert.ok(error.cause instanceof sql.ConnectionError);
+    assert.match(
+      error.message.slice(newline + 1),
+      /Logon failed for login 'sa' due to trigger execution\./,
+    );
   } finally {
     await removeScope(scope);
   }
