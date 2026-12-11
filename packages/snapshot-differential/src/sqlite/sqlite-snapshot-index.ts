@@ -34,9 +34,10 @@ const schema = `
 
 // A SnapshotIndex in SQLite, for a snapshot larger than memory (Labio and
 // Garcia-Molina's disk-based snapshot differential). Fill it with what a
-// store saved before its first diff. A diff writes its edits in one
-// transaction, so the heap holds one key at a time, and a diff that fails or
-// stops before its end leaves the snapshot as it was.
+// store saved before its first diff. A diff writes its edits in a
+// transaction, so the heap holds one key at a time, and commits it at each
+// state. A diff that fails or stops before a state leaves the snapshot as the
+// state before it left it.
 export class SqliteSnapshotIndex implements SnapshotIndex {
   readonly #database: DatabaseSync;
   readonly #statements: Statements;
