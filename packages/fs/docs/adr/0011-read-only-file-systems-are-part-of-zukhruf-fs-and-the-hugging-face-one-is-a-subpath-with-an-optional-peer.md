@@ -26,7 +26,7 @@ The README of `@zukhruf/fs` grows from "helpers that write files" to "and file s
 
 ## Confirmation
 
-- The survey reports of session e4889382 (2026-12-11), with the places of each piece of knowledge by file and line.
+- The survey of session e4889382 (2026-12-11): the places of each piece of knowledge, by file and line, are in the "Why" table of the [design](../design/file-systems/README.md) and in backlog #7891.
 - `packages/evals/package.json`: `peerDependenciesMeta` marks `munkres` and `@cfworker/json-schema` optional.
 - `npx nx show project fs --json`: the build is `tsc --build tsconfig.lib.json`, and the tags hold `layer:island` and `std:base`.
 - [root ADR 0001](../../../../docs/adr/0001-zukhruf-is-a-layered-standard-library.md), line 35: a `layer:island` package "does not read the environment".

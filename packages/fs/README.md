@@ -459,6 +459,10 @@ class TemporaryFiles {
 - [Keep a state file that a crash never corrupts](./docs/recipes/keep-a-state-file-that-a-crash-never-corrupts.md)
 - [Give each test its own temporary directory](./docs/recipes/give-each-test-its-own-temporary-directory.md)
 
+**Design for review**
+
+- [Read-only file systems](./docs/design/file-systems/README.md): the API on paper of `FileSystem`, `DirFileSystem` and `HfFileSystem`, with four draft recipes (#7891). No code exists yet.
+
 **Decisions**
 
 - [ADR 0001](./docs/adr/0001-the-writes-through-a-draft-are-one-package.md): the writes through a draft are one package.
@@ -469,4 +473,10 @@ class TemporaryFiles {
 - [ADR 0006](./docs/adr/0006-a-temporary-directory-retries-its-removal-and-gives-its-real-path.md): a temporary directory retries its removal and gives its real path (superseded in part by [root ADR 0006](../../docs/adr/0006-production-code-and-tests-make-a-temporary-directory-with-temporaryfiles-of-zukhruf-fs.md)).
 - [ADR 0007](./docs/adr/0007-a-presence-is-a-file-lock-that-its-owner-holds-while-it-lives.md): a presence is a file lock that its owner holds while it lives.
 - [ADR 0008](./docs/adr/0008-a-file-lock-refuses-a-file-that-its-process-cannot-write.md): a file lock refuses a file that its process cannot write.
+- [ADR 0009](./docs/adr/0009-a-temporary-directory-writes-the-files-of-a-record-and-a-path-is-valid-as-go-fs-validpath-says.md): a temporary directory writes the files of a record, and a path is valid as Go's `fs.ValidPath` says.
 - [ADR 0010](./docs/adr/0010-a-presence-opens-through-a-moment-that-another-handle-holds-its-lock.md): a presence opens through a moment that another handle holds its lock.
+- [ADR 0011](./docs/adr/0011-read-only-file-systems-are-part-of-zukhruf-fs-and-the-hugging-face-one-is-a-subpath-with-an-optional-peer.md): read-only file systems are part of `@zukhruf/fs`, and the Hugging Face one is a subpath with an optional peer (proposed).
+- [ADR 0012](./docs/adr/0012-a-file-system-opens-a-file-by-its-name-and-gives-nodes-filehandle-as-gos-fs-fs-opens-an-fs-file.md): a file system opens a file by its name and gives Node's `FileHandle`, as Go's `fs.FS` opens an `fs.File` (accepted, no code yet).
+- [ADR 0013](./docs/adr/0013-a-missing-file-is-a-filenotfounderror-that-open-rejects-with.md): a missing file is a `FileNotFoundError` that `open` rejects with (accepted, no code yet).
+- [ADR 0014](./docs/adr/0014-a-hugging-face-file-system-reads-only-at-a-commit-through-the-cache-folder-that-the-caller-gives.md): a Hugging Face file system reads only at a commit, through the cache folder that the caller gives (accepted, no code yet).
+- [ADR 0015](./docs/adr/0015-a-snapshot-names-the-bytes-of-a-whole-file-system.md): a snapshot names the bytes of a whole file system (accepted, no code yet).
