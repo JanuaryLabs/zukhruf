@@ -1,6 +1,6 @@
 # File systems in `@zukhruf/fs` — design for review
 
-> **Design for review (backlog #7891).** This page, ADRs 0011 to 0015 and four draft recipes hold the API on paper. No code exists yet, and none is written before Ezz's go. On 2026-12-11 Ezz accepted ADRs 0012 to 0015 and the change of `TestCollection.read`. ADR 0011, the home in `@zukhruf/fs` and its `./hugging-face` subpath, waits for his ruling.
+> **Design for review (backlog #7891).** This page, ADRs 0011 to 0015, [ranking ADR 0013](../../../../evals/docs/adr/ranking/0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md) of `@zukhruf/evals` and four draft recipes hold the API on paper. No code exists yet, and none is written before Ezz's go. On 2026-12-11 Ezz accepted ADRs 0012 to 0015, a read of a test collection through a file system, and the move of `./ranking` off its static methods ("Mapper + formats"). ADR 0011, the home in `@zukhruf/fs` and its `./hugging-face` subpath, waits for his ruling.
 
 An eval reads its data from files: the corpus, the queries and the qrels of a test collection, or the rows of a dataset. The files are in a folder on the disk, or in a Hugging Face Hub repository. Today four repositories read these files with code of their own. This page gives one way to read them: a **file system** opens a file by its name and names the bytes that it holds.
 
@@ -22,14 +22,14 @@ The owner ruled two splits on 2026-12-11:
 
 ## Now, later, never
 
-| Now                                                                                                  | Later, and the event that brings it                                                                                                                                                        | Never                                                                                                                      |
-| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `FileSystem`: `open(name)` gives Node's `FileHandle`, `snapshot()` names the bytes (ADRs 0012, 0015) | `readDir(name)`, as Go's `fs.ReadDirFS`: when mteb's `HubRepository` moves onto `HfFileSystem`, because it lists the data files of a repository. The Hub listing must be cached by commit. | The datasets-server `/rows` API: it takes no revision.                                                                     |
-| `DirFileSystem`: a folder on the disk                                                                | `GitFileSystem`: a local repository at a commit, as retrieval-eval reads a past run from `<rev>:<path>` (`packages/retrieval-eval/src/stages.ts:372`).                                     | A live store (SQL Server, SQLite, Apple Mail): the host freezes it into files first.                                       |
-| `HfFileSystem` in `./hugging-face`: a Hub repository at a 40-character commit (ADR 0014)             | An archive at a URL, pinned by its sha256: BEIR's zips, as `ir_datasets` pins a download by `expected_md5`.                                                                                | Parsing a format (BEIR, TREC, parquet, JSONL): `@zukhruf/evals/ranking`, hyparquet and the host do it.                     |
-| `FileNotFoundError` (ADR 0013)                                                                       | A check of each Hub file against the sha256 that the Hub gives for an LFS file: the third objection of mteb's `docs/copied-code.md:13`.                                                    | A registry of named datasets, as `ir_datasets` and pyserini keep: the host names its repository and commit.                |
-| `TestCollection.read(fileSystem, layout)` of `@zukhruf/evals/ranking` reads through it               | An expected snapshot that `DirFileSystem` refuses to differ from, as `go.sum` and npm's `integrity` do: when a host keeps a lock of frozen data.                                           | Writing: a file system here only reads, as Go's `fs.FS` does. The write helpers of `@zukhruf/fs` write.                    |
-|                                                                                                      |                                                                                                                                                                                            | Reading the environment (`HF_HOME`, `HF_TOKEN`): the package keeps its `layer:island` tag, so the host gives these values. |
+| Now                                                                                                                    | Later, and the event that brings it                                                                                                                                                        | Never                                                                                                                      |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `FileSystem`: `open(name)` gives Node's `FileHandle`, `snapshot()` names the bytes (ADRs 0012, 0015)                   | `readDir(name)`, as Go's `fs.ReadDirFS`: when mteb's `HubRepository` moves onto `HfFileSystem`, because it lists the data files of a repository. The Hub listing must be cached by commit. | The datasets-server `/rows` API: it takes no revision.                                                                     |
+| `DirFileSystem`: a folder on the disk                                                                                  | `GitFileSystem`: a local repository at a commit, as retrieval-eval reads a past run from `<rev>:<path>` (`packages/retrieval-eval/src/stages.ts:372`).                                     | A live store (SQL Server, SQLite, Apple Mail): the host freezes it into files first.                                       |
+| `HfFileSystem` in `./hugging-face`: a Hub repository at a 40-character commit (ADR 0014)                               | An archive at a URL, pinned by its sha256: BEIR's zips, as `ir_datasets` pins a download by `expected_md5`.                                                                                | Parsing a format (BEIR, TREC, parquet, JSONL): `@zukhruf/evals/ranking`, hyparquet and the host do it.                     |
+| `FileNotFoundError` (ADR 0013)                                                                                         | A check of each Hub file against the sha256 that the Hub gives for an LFS file: the third objection of mteb's `docs/copied-code.md:13`.                                                    | A registry of named datasets, as `ir_datasets` and pyserini keep: the host names its repository and commit.                |
+| A layout of `@zukhruf/evals/ranking` reads through it: `new BeirLayout({ split }).read(fileSystem)` (ranking ADR 0013) | An expected snapshot that `DirFileSystem` refuses to differ from, as `go.sum` and npm's `integrity` do: when a host keeps a lock of frozen data.                                           | Writing: a file system here only reads, as Go's `fs.FS` does. The write helpers of `@zukhruf/fs` write.                    |
+|                                                                                                                        |                                                                                                                                                                                            | Reading the environment (`HF_HOME`, `HF_TOKEN`): the package keeps its `layer:island` tag, so the host gives these values. |
 
 ## Read the files of a pinned tree (README section, draft)
 
@@ -38,7 +38,7 @@ Make the file system once. Then give it to each format that reads a file of it, 
 ```ts
 import { getHFHubCachePath } from '@huggingface/hub';
 
-import { TestCollection } from '@zukhruf/evals/ranking';
+import { BeirLayout, JsonQrelsLayout } from '@zukhruf/evals/ranking';
 import { DirFileSystem } from '@zukhruf/fs';
 import { HfFileSystem } from '@zukhruf/fs/hugging-face';
 
@@ -48,16 +48,13 @@ const scifact = new HfFileSystem({
   revision: 'd56462d0e63a25450459c4f213e49ffdb866f7f9',
   cacheDir: getHFHubCachePath(),
 });
-const collection = await TestCollection.read(scifact, {
-  format: 'beir',
-  split: 'test',
-});
+const collection = await new BeirLayout({ split: 'test' }).read(scifact);
 console.log(await scifact.snapshot());
 // hf://datasets/mteb/scifact@d56462d0e63a25450459c4f213e49ffdb866f7f9
 
 // A folder on the disk.
 const duplicate = new DirFileSystem('apps/agent-backlog/data/duplicate');
-const judged = await TestCollection.read(duplicate, { format: 'json' });
+const judged = await new JsonQrelsLayout().read(duplicate);
 console.log(await duplicate.snapshot());
 // h1:<base64 of Go's directory hash of corpus.jsonl, qrels.json and queries.jsonl>
 ```
@@ -65,7 +62,8 @@ console.log(await duplicate.snapshot());
 A host that keeps results keys them by the snapshot and by the part of the tree that it declares, such as the layout. Another split of the same commit is then another key (ADR 0015):
 
 ```ts
-const layout = { format: 'beir', split: 'test' } as const;
+const layout = new BeirLayout({ split: 'test' });
+// The layout names itself in toJSON(): {"format":"beir","split":"test"}.
 const key = JSON.stringify({ snapshot: await scifact.snapshot(), layout });
 ```
 
@@ -123,15 +121,15 @@ export class HfFileSystem implements FileSystem {
 
 ### What each call does underneath
 
-| Call                                      | Underneath                                                                                                                                                                                                                                                                                                                                                                                    |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new DirFileSystem(root)`                 | Nothing on the disk.                                                                                                                                                                                                                                                                                                                                                                          |
-| `dir.open(name)`                          | Checks the name as `fs.ValidPath` of Go does (fs ADR 0009), then `open(join(root, name), 'r')` of `node:fs/promises`. `ENOENT` and `ENOTDIR` become `FileNotFoundError`.                                                                                                                                                                                                                      |
-| `dir.snapshot()`                          | Lists every file under `root` (`readdir` with `recursive: true`), sorts the names by their bytes, streams each file through sha256, and hashes the summary of lines `<hex>  <name>\n`, as `dirhash.Hash1` of Go does. Gives `h1:` and the base64 of that hash.                                                                                                                                |
-| `new HfFileSystem(options)`               | Refuses a revision that is not 40 hexadecimal characters with a `RangeError`. No request.                                                                                                                                                                                                                                                                                                     |
-| `hf.open(name)`                           | Checks the name, then `downloadFileToCacheDir({ repo, path: name, revision, cacheDir, accessToken })`. A file that the cache has at this commit returns with no request (`download-file-to-cache-dir.ts:83-87` of `@huggingface/hub` 2.18.1). Else the Hub gives the file into `<cacheDir>/datasets--<owner>--<name>/blobs/`, with a link in `snapshots/<revision>/`. Then `open(path, 'r')`. |
-| `hf.snapshot()`                           | Gives `root`. Git already names the bytes of a commit.                                                                                                                                                                                                                                                                                                                                        |
-| `TestCollection.read(fileSystem, layout)` | Opens the files of the layout together through `fileSystem.open`, reads each as UTF-8, closes each handle, and parses them as today. When one open rejects, it closes the handles that the other opens gave, then rejects with that error. The file names stay private to `@zukhruf/evals/ranking`.                                                                                           |
+| Call                        | Underneath                                                                                                                                                                                                                                                                                                                                                                                    |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new DirFileSystem(root)`   | Nothing on the disk.                                                                                                                                                                                                                                                                                                                                                                          |
+| `dir.open(name)`            | Checks the name as `fs.ValidPath` of Go does (fs ADR 0009), then `open(join(root, name), 'r')` of `node:fs/promises`. `ENOENT` and `ENOTDIR` become `FileNotFoundError`.                                                                                                                                                                                                                      |
+| `dir.snapshot()`            | Lists every file under `root` (`readdir` with `recursive: true`), sorts the names by their bytes, streams each file through sha256, and hashes the summary of lines `<hex>  <name>\n`, as `dirhash.Hash1` of Go does. Gives `h1:` and the base64 of that hash.                                                                                                                                |
+| `new HfFileSystem(options)` | Refuses a revision that is not 40 hexadecimal characters with a `RangeError`. No request.                                                                                                                                                                                                                                                                                                     |
+| `hf.open(name)`             | Checks the name, then `downloadFileToCacheDir({ repo, path: name, revision, cacheDir, accessToken })`. A file that the cache has at this commit returns with no request (`download-file-to-cache-dir.ts:83-87` of `@huggingface/hub` 2.18.1). Else the Hub gives the file into `<cacheDir>/datasets--<owner>--<name>/blobs/`, with a link in `snapshots/<revision>/`. Then `open(path, 'r')`. |
+| `hf.snapshot()`             | Gives `root`. Git already names the bytes of a commit.                                                                                                                                                                                                                                                                                                                                        |
+| `layout.read(fileSystem)`   | Opens the files of the layout together through `fileSystem.open`, reads each as UTF-8, closes each handle, and parses them with the layout's formats (ranking ADR 0013). When one open rejects, it closes the handles that the other opens gave, then rejects with that error. The file names stay private to `@zukhruf/evals/ranking`.                                                       |
 
 ### Errors
 
@@ -145,16 +143,21 @@ Every other error reaches the caller as it is: a folder that the process may not
 
 ### What `@zukhruf/evals/ranking` changes
 
-Ezz chose "Takes a FileSystem" over "Keep the folder path" on 2026-12-11. `TestCollection.read` takes a file system in place of a folder. Its 12 calls are all in two test files of the package (`src/ranking/test-collection.test.ts`, `src/ranking/test-collection.golden.test.ts`); no other repository calls it (search of 2026-12-11).
+Ezz chose "Takes a FileSystem" over "Keep the folder path", then "Mapper + formats" over "Loader object only", on 2026-12-11. The static methods of `./ranking` go ([ranking ADR 0013](../../../../evals/docs/adr/ranking/0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md)): a layout reads a test collection through a file system and writes it to a folder, and a format parses and stringifies one file. The values keep their constructors.
 
 ```ts
 // Before
 const collection = await TestCollection.read(folder.path, { format: 'beir', split: 'test' });
+const qrels = Qrels.fromTrec(text);
+await writeFile(path, run.toTrec());
+
 // After
-const collection = await TestCollection.read(new DirFileSystem(folder.path), { format: 'beir', split: 'test' });
+const collection = await new BeirLayout({ split: 'test' }).read(new DirFileSystem(folder.path));
+const qrels = new TrecQrels().parse(text);
+await writeFile(path, new TrecRun().stringify(run));
 ```
 
-`@zukhruf/evals` gets `@zukhruf/fs` as a dependency. Both are in the base layer (root ADR 0001). The ranking ADR of this change comes with its code. #7851, an export of the BEIR file names for hosts that read the texts themselves, is no longer needed: no host reads them itself.
+The calls move once, after the file systems ship: 56 calls of the static methods and 14 of the printers in the tests of `./ranking`, and six sites in retrieval-eval (#7893). `@zukhruf/evals` gets `@zukhruf/fs` as a dependency; both are in the base layer (root ADR 0001). #7851, an export of the BEIR file names for hosts that read the texts themselves, is no longer needed: no host reads them itself.
 
 ### The same concepts in other systems
 
@@ -182,13 +185,13 @@ Node 26.14 has no file system type and no `node:vfs` (probe of `builtinModules`,
 
 ### Who would use each part
 
-| Consumer                                          | Today                                                                                                                          | After                                                                                                     | Record |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- | ------ |
-| retrieval-eval `packages/collection`              | `CollectionSource`, `FolderSource`, `HuggingFaceSource`, `folderFiles` (`collection-loader.ts:132`), `TestCollection.fromBeir` | `DirFileSystem`, `HfFileSystem`, `TestCollection.read(fileSystem, layout)`, `snapshot()`; `sources/` goes | #7893  |
-| mteb `recipes/beir-keyword/beir.ts`               | its own fetch into `$BEIR_DATA` (`:66-83`), `FILES` (`:32`), its own reader (`:89-127`)                                        | `HfFileSystem` and `TestCollection.read`                                                                  | #7824  |
-| offers-evals `apps/sob`                           | the datasets-server pager `rowsOf` (`src/huggingface.ts:9`), at no commit                                                      | `HfFileSystem` at a commit, and its own row parser                                                        | #7889  |
-| agent-plugin `skills/memory-curator/eval`         | its own BEIR and TREC reader (`data.ts:28-160`)                                                                                | `DirFileSystem` and `TestCollection.read`                                                                 | #7823  |
-| mteb `packages/mteb/src/dependencies/datasets.ts` | its own Hub fetch and cache (`HubRepository`)                                                                                  | later, with `readDir`                                                                                     | later  |
+| Consumer                                          | Today                                                                                                                          | After                                                                                              | Record |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | ------ |
+| retrieval-eval `packages/collection`              | `CollectionSource`, `FolderSource`, `HuggingFaceSource`, `folderFiles` (`collection-loader.ts:132`), `TestCollection.fromBeir` | `DirFileSystem`, `HfFileSystem`, `BeirLayout` and `JsonQrelsLayout`, `snapshot()`; `sources/` goes | #7893  |
+| mteb `recipes/beir-keyword/beir.ts`               | its own fetch into `$BEIR_DATA` (`:66-83`), `FILES` (`:32`), its own reader (`:89-127`)                                        | `HfFileSystem` and `BeirLayout`                                                                    | #7824  |
+| offers-evals `apps/sob`                           | the datasets-server pager `rowsOf` (`src/huggingface.ts:9`), at no commit                                                      | `HfFileSystem` at a commit, and its own row parser                                                 | #7889  |
+| agent-plugin `skills/memory-curator/eval`         | its own BEIR and TREC reader (`data.ts:28-160`)                                                                                | `DirFileSystem`, `BeirLayout`, `TrecQrels` and `TrecRun`                                           | #7823  |
+| mteb `packages/mteb/src/dependencies/datasets.ts` | its own Hub fetch and cache (`HubRepository`)                                                                                  | later, with `readDir`                                                                              | later  |
 
 Not users: the sha256 that context-compiler and offers-evals keep in each label names the one page or email that the label grades, a fact of the host. datahub is a company repository and never moves. deepagents `packages/evals/src/dataset/hf.ts` retires with deepagents #3881.
 

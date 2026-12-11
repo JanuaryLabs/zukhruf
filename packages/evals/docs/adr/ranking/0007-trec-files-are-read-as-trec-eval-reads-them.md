@@ -1,5 +1,7 @@
 # TREC files are read as trec_eval reads them
 
+Superseded in part on 2026-12-11 (#7891) for the API shape: `Qrels.fromTrec` and `Run.fromTrec` become the format objects `new TrecQrels().parse(text)` and `new TrecRun().parse(text)`, and `toTrec` becomes their `stringify`. How a TREC file is read stays as this record says ([ranking ADR 0013](./0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md)).
+
 Status: Accepted 2026-12-10 by Ezz ("Build it", backlog #7501).
 
 Decision-makers: the zukhruf session 0271221c, from the sources of the leaders below. No split is left for Ezz.

@@ -1,5 +1,7 @@
 # A TREC run is a Run, and the core's scorecard Run takes another name
 
+Superseded in part on 2026-12-11 (#7891) for the API shape: `Run.fromTrec` and `toTrec` become `new TrecRun().parse(text)` and `stringify(run)`. A TREC run is still a `Run` ([ranking ADR 0013](./0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md)).
+
 Status: Accepted 2026-12-10 by Ezz ("Build it", backlog #7501).
 
 Decision-makers: Ezz, on the rename ("rename @zukhruf/evals' Run (scorecards); 'run' means the TREC run (a system's ranked results), the standard term", #7501, 2026-12-07); the zukhruf session 0271221c, on the shape of the class, from the leaders below. Ezz named the scorecard class `Experiment` on 2026-12-10 (#7501).

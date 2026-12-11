@@ -1,5 +1,7 @@
 # A BEIR folder is read as BEIR's GenericDataLoader reads it
 
+Superseded in part on 2026-12-11 (#7891) for the API shape: `TestCollection.read(directory, layout)` and `write` become the layout object `new BeirLayout({ split })`, with `read(fileSystem)` and `write(collection, directory)`. How a BEIR folder is read stays as this record says ([ranking ADR 0013](./0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md)).
+
 Amended on 2026-12-10 (#7838): `read` is no longer the one way to load a collection. `TestCollection.fromBeir({ corpus, queries, qrels })` parses the texts of the corpus and the queries with rules 1, 2, 4, 5 and 6, and takes the qrels parsed. `read` builds its paths, reads the files and then parses them as `fromBeir` does, and its errors still name the files ([ranking ADR 0012](./0012-a-test-collection-is-also-parsed-from-the-texts-of-its-corpus-and-its-queries-and-its-parsed-qrels.md)).
 
 Status: Accepted 2026-12-10 by Ezz ("Build it", backlog #7501).
