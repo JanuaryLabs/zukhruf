@@ -346,7 +346,7 @@ async function unlinkPackages(clone: Clone): Promise<void> {
 
 // Takes the lock on the file at `path`, and waits while another process
 // holds it.
-async function acquire(
+export async function acquire(
   path: string,
   waiting: () => void,
   clock: WallClock,

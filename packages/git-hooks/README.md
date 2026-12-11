@@ -1,6 +1,6 @@
 # @zukhruf/git-hooks
 
-Git hooks written in TypeScript. A pre-commit hook runs steps in order against the staged commit. `Format` checks the staged copy of each file with Prettier and changes nothing. `Sync` runs `nx sync` on the staged commit and stages only the files that sync wrote. `Codegen` builds generated files when nx says that their projects are affected. Other steps stop the commit: `NoNumericPins` when a file writes a Node or npm version as a number, `NpmrcPolicy` when `.npmrc` does not decide how npm installs, `LockfileSync` when `package-lock.json` does not record each `package.json`, `OneRuntimeCopy` when the lockfile installs a runtime package in more than one folder, `NoOutsideLinks` when the repo uses a package from another checkout, `InstallScriptsReviewed` when a package has an install script that `allowScripts` does not decide, and `DockerfileInstallsFromLockfile` when a Dockerfile installs packages without the lockfile. `DependencyChecks` lints the `package.json` of each touched project, and `WorkflowChecks` lints the staged workflows, with the ESLint of the commit. A step reads a tree of the commit, and runs its tools in a snapshot of the commit, never in the working tree. A pre-push hook runs steps in order against the push. Its build step builds each pushed commit in a snapshot, never the working tree. `MergeUpstream` merges the remote branch of HEAD's branch when the branch lacks its commits, as git pull does, and stops the push one time, so no agent runs git pull. `NewestRelease` moves the packages of a scope to their newest release in a commit of its own, and stops the push one time. A commit-msg hook runs steps in order against the message of the commit. Its scope step stops a subject that nx release reads with the wrong scope. Its breaking step stops a message that nx release reads as a breaking change. Its trailer step stops a message that ends with an attribution trailer, Co-authored-by or Claude-Session. A repo adds a step of its own as a class.
+Git hooks written in TypeScript. A pre-commit hook runs steps in order against the staged commit. `Format` checks the staged copy of each file with Prettier and changes nothing. `Sync` runs `nx sync` on the staged commit and stages only the files that sync wrote. `Codegen` builds generated files when nx says that their projects are affected. `AffectedTests` runs the tests of the projects that the staged changes affect. Other steps stop the commit: `NoNumericPins` when a file writes a Node or npm version as a number, `NpmrcPolicy` when `.npmrc` does not decide how npm installs, `LockfileSync` when `package-lock.json` does not record each `package.json`, `OneRuntimeCopy` when the lockfile installs a runtime package in more than one folder, `NoOutsideLinks` when the repo uses a package from another checkout, `InstallScriptsReviewed` when a package has an install script that `allowScripts` does not decide, and `DockerfileInstallsFromLockfile` when a Dockerfile installs packages without the lockfile. `DependencyChecks` lints the `package.json` of each touched project, and `WorkflowChecks` lints the staged workflows, with the ESLint of the commit. A step reads a tree of the commit, and runs its tools in a snapshot of the commit, never in the working tree. A pre-push hook runs steps in order against the push. Its build step builds each pushed commit in a snapshot, never the working tree. `MergeUpstream` merges the remote branch of HEAD's branch when the branch lacks its commits, as git pull does, and stops the push one time, so no agent runs git pull. `NewestRelease` moves the packages of a scope to their newest release in a commit of its own, and stops the push one time. A commit-msg hook runs steps in order against the message of the commit. Its scope step stops a subject that nx release reads with the wrong scope. Its breaking step stops a message that nx release reads as a breaking change. Its trailer step stops a message that ends with an attribution trailer, Co-authored-by or Claude-Session. A repo adds a step of its own as a class.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -228,6 +228,43 @@ await preCommit([
 ```
 
 The targets run in the order that `run` gives. They build from the staged commit, so an edit that is not staged is not in the generated files. When a target fails, the commit stops, and the hook shows the reason that the target gave. The working tree and a partial commit follow the same rules as for `Sync`. Put `Format` after `Codegen`, so that the generated files are checked too. nx and its tasks get the tool environment (see [Where a step runs its tools](#where-a-step-runs-its-tools)), so a target that runs git in a folder of its own does not change the repo.
+
+## Run the tests of the affected projects
+
+A repo with no CI has no gate that keeps a commit with a failing test out of its history. `AffectedTests` is that gate: it runs `nx affected` for the staged paths in the snapshot of the staged commit, so nx runs the tests of each project that the staged changes affect, and of each project that depends on one of them. The step is opt-in. A repo with CI runs its tests there, and the commit does not wait for them ([ADR 0010](./docs/adr/0010-an-opt-in-pre-commit-step-runs-the-tests-of-the-affected-projects.md)).
+
+```ts
+import { AffectedTests, Format, preCommit } from '@zukhruf/git-hooks';
+
+await preCommit([new Format(), new AffectedTests()]);
+```
+
+- `targets` are the nx targets to run on each affected project. The default is `['test']`.
+
+The tests run on the staged commit, not on the working tree. An edit that is not staged is not in the commit, so it cannot stop a good commit, and it cannot hide a broken one. nx gets the tool environment and the nx cache of the state folder (see [Where a step runs its tools](#where-a-step-runs-its-tools)), so a second commit of the same tree gets its tasks from the cache. The step gives one line:
+
+```text
+test      ran test on 3 projects, 1 of 3 tasks from cache
+```
+
+When a task fails, the commit stops. The hook names the failed tasks and shows the lines that explain each fail, as [Build](#build-the-pushed-commits) does: for a node:test task, the lines from `✖ failing tests:` on.
+
+```text
+test      1 of 2 tasks failed: retrieval:test
+            ✖ failing tests:
+            test at src/score.test.ts:12:1
+            ✖ scores an exact match 1 (1.2ms)
+              AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+✖ commit stopped by the pre-commit hook
+```
+
+A commit that changes no file, or whose changes affect no project with one of the targets, has nothing to test, and the commit goes on:
+
+```text
+test      skipped: no affected project has the target test
+```
+
+nx writes the summary of each run to one file in the nx cache of the state folder, so one run of the step at a time uses that cache. A second commit in the same repo waits for the first to end its tests. The commit needs `package-lock.json`, as `Build` does.
 
 ## Write a step
 
@@ -743,7 +780,7 @@ dependencies  the staged commit: the installed packages differ from tools/script
 
 A workspace of the root has no install of its own, even with a lockfile of its own: npm installs it from the root lockfile.
 
-The hook keeps the installs and the nx cache in its state folder: `git-hooks` in the common git folder of the repo (`git rev-parse --git-common-dir`). Linked worktrees use the same state folder. The nx cache of the working tree (`.nx`) is not used, and the hook does not write to it. The pre-push hook holds the file lock `build.lock` in the state folder from its first snapshot to its end, so one pre-push build runs at a time. A hook holds `installs.lock` only while it installs or prunes, so a commit does not wait for a pre-push build. The hook deletes each snapshot after the last step.
+The hook keeps the installs and the nx cache in its state folder: `git-hooks` in the common git folder of the repo (`git rev-parse --git-common-dir`). Linked worktrees use the same state folder. The nx cache of the working tree (`.nx`) is not used, and the hook does not write to it. The pre-push hook holds the file lock `build.lock` in the state folder from its first snapshot to its end, so one pre-push build runs at a time. A hook holds `installs.lock` only while it installs or prunes, so a commit does not wait for a pre-push build. `Build` and `AffectedTests` read the summary of their nx run, so each holds the lock of its nx cache while nx runs: `nx.lock` in the pre-push hook and `nx-pre-commit.lock` in the pre-commit hook. The hook deletes each snapshot after the last step.
 
 On Windows, the snapshot links to folders with junctions, which need no administrator rights.
 
@@ -925,6 +962,11 @@ class Codegen extends Step<Commit> {
     readonly stage: readonly string[]; // globs of the generated files
   });
 } // name: 'codegen'
+class AffectedTests extends Step<Commit> {
+  constructor(options?: {
+    readonly targets?: readonly string[]; // default: ['test']
+  });
+} // name: 'test'
 class NoNumericPins extends Step<Commit> {} // name: 'pins'
 class NpmrcPolicy extends Step<Commit> {} // name: 'npmrc'
 class LockfileSync extends Step<Commit> {} // name: 'lockfile'
@@ -1171,5 +1213,6 @@ function commitMsg(
 - [ADR 0007](./docs/adr/0007-a-pre-push-step-brings-the-repo-to-the-newest-release-of-a-scope.md): a pre-push step brings the repo to the newest release of a scope.
 - [ADR 0008](./docs/adr/0008-a-pre-push-step-merges-the-upstream-branch.md): a pre-push step merges the remote branch into the branch that HEAD is on.
 - [ADR 0009](./docs/adr/0009-the-lockfile-step-runs-npm-ci-with-npm-latest.md): the lockfile step runs `npm ci --dry-run` with npm@latest, not with the npm on PATH, and so do the install of a snapshot with packages and the working-tree install of `MergeUpstream` and `NewestRelease`.
+- [ADR 0010](./docs/adr/0010-an-opt-in-pre-commit-step-runs-the-tests-of-the-affected-projects.md): an opt-in pre-commit step runs the tests of the projects that the staged changes affect, in the snapshot of the staged commit.
 
 **Copied code**: [Code copied in this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks. [Code copied from @zukhruf/nx](./docs/copied-from-nx.md) records the pin rule that `NewestRelease` copies.

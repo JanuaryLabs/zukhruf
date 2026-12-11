@@ -1,3 +1,4 @@
+export { AffectedTests } from './affected-tests.ts';
 export { Build } from './build.ts';
 export { Codegen } from './codegen.ts';
 export type { Commit, Generated } from './commit.ts';
