@@ -501,11 +501,14 @@ expire() {
 
 # Removes each stopped reaper that is older than REAPER_KEPT_TTL, such as a
 # reaper that kept its container (ADR 0031). With no -f: the engine refuses
-# the removal of a reaper that runs.
+# the removal of a reaper that runs. The list gives the time of each create,
+# in the time zone of the reaper, UTC, so the reaper inspects none of them.
 forget() {
-  stopped=$(once docker ps -aq --no-trunc --filter "label=${REAPER_LABEL}" --filter status=exited --filter status=dead) || return 0
-  for id in $stopped; do
-    expired "$id" "$REAPER_KEPT_TTL" || continue
+  stopped=$(once docker ps -a --no-trunc --filter "label=${REAPER_LABEL}" --filter status=exited --filter status=dead --format '{{.ID}} {{.CreatedAt}}') || return 0
+  echo "$stopped" | while read -r id day time rest; do
+    [ -n "$id" ] || continue
+    born=$(date -u -D '%Y-%m-%d %H:%M:%S' -d "$day $time" +%s) || continue
+    [ $((($(date -u +%s) - born) * 1000)) -gt "$REAPER_KEPT_TTL" ] || continue
     once docker rm -v "$id" >/dev/null 2>&1
   done
 }
@@ -622,6 +625,12 @@ done
  * `sh` is PID 1 with no trap for SIGTERM, so SIGTERM does not end it, and the
  * engine sent SIGKILL after the 10 s of the stop timeout. A start after a kill
  * is safe at each point (ADR 0022, ADR 0034).
+ *
+ * The script is the last variable of its environment, and `sh` runs it with
+ * `eval`: the engine's list of containers carries each command and no
+ * environment, and each reaper lists every stopped reaper at its end
+ * (`forget`), so a script in the command made that list grow by its size with
+ * each kept reaper (ADR 0034).
  */
 export function reaperRequest(
   runId: string,
@@ -633,7 +642,7 @@ export function reaperRequest(
   const self = randomUUID();
   return {
     Image: REAPER_IMAGE,
-    Entrypoint: ['sh', '-c', script()],
+    Entrypoint: ['sh', '-c', 'eval "$REAPER_SCRIPT"'],
     Cmd: [],
     StopSignal: 'SIGKILL',
     Env: [
@@ -651,6 +660,7 @@ export function reaperRequest(
       `REAPER_SWEEP_WAIT=${settings.sweepWait}`,
       `REAPER_SWEEP_TRIES=${settings.sweepTries}`,
       `REAPER_LEASE_PATIENCE=${settings.leasePatience}`,
+      `REAPER_SCRIPT=${script()}`,
     ],
     Labels: {
       [REAPER_LABEL]: runId,
@@ -695,7 +705,7 @@ function socketSources(endpoint: string): string[] {
  * server, inspects it, waits `sweepWait` at most for its sweep lease, lists
  * its process leases and removes it; then it lists the database records, and
  * for one record inspects its server and removes the record. The removal of
- * an expired stopped reaper lists them, inspects one and removes it. The
+ * an expired stopped reaper lists them with their ages and removes one. The
  * start of a reaper left `created` lists them, inspects one twice and starts
  * it. Each database to drop, each other expired server, database record or
  * stopped reaper and each other reaper to start adds to this, so a hold that
@@ -706,7 +716,7 @@ export function closingTime(settings: ReaperSettings): number {
   const removal = (retries + 1) * requestTimeout + retries * interval;
   const pass = 4 * removal + requestTimeout;
   const expiry = 7 * requestTimeout + sweepWait;
-  const forgetting = 3 * requestTimeout;
+  const forgetting = 2 * requestTimeout;
   const revival = 4 * requestTimeout;
   const directories = 2 * requestTimeout;
   return (

@@ -2080,6 +2080,28 @@ exec sleep 3600`,
     assert.equal((await holdersOf(next)).length, 1);
   });
 
+  test('the entry of a reaper in the engine’s list of containers carries none of its script', async () => {
+    const run = randomUUID();
+    await using cleanup = new AsyncDisposableStack();
+    cleanup.defer(() => removeRun(run));
+
+    const child = await holder(run, quick);
+    cleanup.defer(() => killed(child));
+
+    // Each reaper lists every stopped reaper of the engine at its end, so
+    // the size of an entry is paid once for each kept reaper (#7525).
+    const [entry] = await docker.containers.list({
+      all: true,
+      filters: { label: [`${REAPER_LABEL}=${run}`] },
+    });
+    assert.ok(entry);
+    assert.doesNotMatch(entry.Command ?? '', /\n/);
+    assert.ok(
+      Buffer.byteLength(JSON.stringify(entry)) < 4_096,
+      `the entry has ${Buffer.byteLength(JSON.stringify(entry))} bytes`,
+    );
+  });
+
   test('defaults() in a run holds the run’s reaper and gives the run’s labels', async (t) => {
     const launched = await launcher({});
     const { run } = launched;
