@@ -6,6 +6,7 @@ import { test } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
 
+import { poll } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 import { Command, ExitError } from '@zukhruf/process';
@@ -139,6 +140,17 @@ function stop(pid: number): void {
     process.kill(pid);
   } catch (error) {
     if (!isErrno(error, 'ESRCH')) throw error;
+  }
+}
+
+/** Whether the pid is gone: a child of the test is gone only after Node reaped it. */
+function reaped(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    if (isErrno(error, 'ESRCH')) return true;
+    throw error;
   }
 }
 
@@ -420,6 +432,67 @@ test(
 
     // Assert
     await assert.rejects(client.wait());
+  },
+);
+
+test(
+  'a ProxyCommand that exits while a child of it holds its stdout ends the connection at the end of that stdout, and close() resolves',
+  { skip: noSsh },
+  async (t) => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('ssh-', {
+      parent: '/tmp',
+    });
+    await using sshd = await startSshd();
+    await using reports = await startReports();
+    await using holderReports = await startReports();
+    const holder = join(directory.path, 'holder.mjs');
+    await writeFile(
+      holder,
+      `import { connect } from 'node:net';\nconnect(Number(process.argv[2]), '127.0.0.1').write(process.pid + '\\n');\n`,
+    );
+    const script = join(directory.path, 'proxy.mjs');
+    await writeFile(script, proxyScript);
+    await writeFile(
+      join(directory.path, 'known_hosts'),
+      `[proxied.invalid]:${sshd.port} ${withoutComment(sshd.hostPublicKey)}\n`,
+    );
+    const config = await OpenSshConfig.resolve('box', {
+      flags: [
+        '-F',
+        await writeConfig(directory.path, [
+          'Host box',
+          '  HostName proxied.invalid',
+          `  Port ${sshd.port}`,
+          `  IdentityFile ${sshd.userKey}`,
+          // The shell runs the holder in the background with the stdout of
+          // the command, and the command replaces the shell.
+          `  ProxyCommand ${process.execPath} ${holder} ${holderReports.port} & exec ${process.execPath} ${script} %p ${reports.port}`,
+        ]),
+      ],
+      environment: { PATH, HOME: directory.path },
+    });
+    await using client = await config.dial({
+      clock: createClock(),
+      signal: t.signal,
+    });
+    const command = await reports.pid(t.signal);
+    process.kill(command, 'SIGKILL');
+    // The pid is gone once Node reaped the command, and Node destroys its
+    // stdin in the same turn ('exit'); the holder keeps the stdout open, so
+    // it ends only after that, in the Act.
+    await poll(async () => (reaped(command) ? true : undefined), {
+      interval: 10,
+      signal: t.signal,
+      clock: globalThis,
+    });
+
+    // Act
+    process.kill(await holderReports.pid(t.signal), 'SIGKILL');
+
+    // Assert
+    await assert.rejects(client.wait());
+    await client.close();
   },
 );
 

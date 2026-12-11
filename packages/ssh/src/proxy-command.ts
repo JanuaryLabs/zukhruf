@@ -1,6 +1,6 @@
 import { type ChildProcessByStdio, spawn } from 'node:child_process';
 import { Socket } from 'node:net';
-import { Duplex, type Readable, type Writable } from 'node:stream';
+import { Duplex, type Readable, type Writable, finished } from 'node:stream';
 
 import type { JumpHost } from './config.ts';
 import { parseProxyJump } from './proxy-jump.ts';
@@ -114,7 +114,12 @@ export class ProxyCommandTransport extends Duplex {
   }
 
   override _final(callback: (error?: Error | null) => void): void {
-    this.#child.stdin.end(() => {
+    // Node destroys the stdin of a child at its exit, and end() of a stream
+    // that was destroyed without an error never calls its callback (Node
+    // 26.14, writable.js end()); finished() calls back for a stdin that
+    // already closed too, and its premature close is the exit of the command.
+    this.#child.stdin.end();
+    finished(this.#child.stdin, () => {
       this.#hangUp();
       callback();
     });
