@@ -9,6 +9,8 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
+import { assertValidName } from './valid-name.ts';
+
 export interface TemporaryDirectory extends AsyncDisposable {
   /** The real path: symbolic links are resolved. */
   path: string;
@@ -92,26 +94,12 @@ export class TemporaryFiles {
 
 /**
  * The entries of `files`, each checked before anything is made, so a refused
- * path leaves no folder, also not in the parent. A path is valid as
- * `fs.ValidPath` of Go: relative, with no empty, `.` or `..` element. On
- * Windows a `\\` or a `:` is refused too, as `filepath.Localize` of Go does.
+ * path leaves no folder, also not in the parent.
  */
 function validFiles(
   files: Readonly<Record<string, string | Uint8Array>>,
 ): [string, string | Uint8Array][] {
   const entries = Object.entries(files);
-  for (const [file] of entries) {
-    const elements = file.split('/');
-    const valid =
-      elements.every((part) => part !== '' && part !== '.' && part !== '..') &&
-      !(process.platform === 'win32' && /[\\:]/.test(file));
-    if (!valid)
-      throw Object.assign(
-        new TypeError(
-          `The path ${JSON.stringify(file)} of files is not a valid path inside the folder`,
-        ),
-        { code: 'ERR_INVALID_ARG_VALUE' },
-      );
-  }
+  for (const [file] of entries) assertValidName(file);
   return entries;
 }

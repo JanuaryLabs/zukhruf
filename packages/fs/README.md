@@ -1,6 +1,6 @@
 # @zukhruf/fs
 
-Helpers that write files, a lock on a file that the kernel frees when its holder dies, a presence that tells other processes that its owner still runs, and a stamp that tells that a file changed. A reader never sees a part of a write. `@zukhruf/mutex` uses them for its lock files, `@zukhruf/fencing` for its fencing counters, and `@zukhruf/election` for the claim and the epoch of each election. `@zukhruf/single-flight` claims a `FileLock` through `@zukhruf/election` for its election. It also holds a `FileLock` of its own for each key, in the file `execution-locks/<SHA-256 of the key>.lock`, and it never deletes these files ([key-locks.ts](../single-flight/src/key-lock/key-locks.ts)).
+Helpers that write files, a lock on a file that the kernel frees when its holder dies, a presence that tells other processes that its owner still runs, a stamp that tells that a file changed, and file systems that read: a folder on the disk, or a Hugging Face Hub repository at a commit. A reader never sees a part of a write. `@zukhruf/mutex` uses them for its lock files, `@zukhruf/fencing` for its fencing counters, and `@zukhruf/election` for the claim and the epoch of each election. `@zukhruf/single-flight` claims a `FileLock` through `@zukhruf/election` for its election. It also holds a `FileLock` of its own for each key, in the file `execution-locks/<SHA-256 of the key>.lock`, and it never deletes these files ([key-locks.ts](../single-flight/src/key-lock/key-locks.ts)).
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -316,6 +316,59 @@ await using workspace = await new TemporaryFiles().directory('lint-', {
 
 [ADR 0006](./docs/adr/0006-a-temporary-directory-retries-its-removal-and-gives-its-real-path.md) records why the directory retries its removal and gives its real path. [Root ADR 0006](../../docs/adr/0006-production-code-and-tests-make-a-temporary-directory-with-temporaryfiles-of-zukhruf-fs.md) records why production code uses it too, and why it has a synchronous form.
 
+## Read the files of a pinned tree
+
+An evaluation reads its data from files: a test collection, or the rows of a dataset. The files are in a folder on the disk, or in a Hugging Face Hub repository. A **file system** opens a file by its name and names the bytes that it holds with a **snapshot**. Make the file system once. Then give it to each reader of a file of it, and record its snapshot beside the result.
+
+```ts
+import { getHFHubCachePath } from '@huggingface/hub';
+
+import { DirFileSystem } from '@zukhruf/fs';
+import { HfFileSystem } from '@zukhruf/fs/hugging-face';
+
+// A Hub dataset at a commit, read through the cache of Python's huggingface_hub.
+const scifact = new HfFileSystem({
+  repo: { type: 'dataset', name: 'mteb/scifact' },
+  revision: 'd56462d0e63a25450459c4f213e49ffdb866f7f9',
+  cacheDir: getHFHubCachePath(),
+});
+await using queries = await scifact.open('queries.jsonl');
+for await (const line of queries.readLines()) console.log(JSON.parse(line)._id);
+console.log(await scifact.snapshot());
+// hf://datasets/mteb/scifact@d56462d0e63a25450459c4f213e49ffdb866f7f9
+
+// A folder on the disk.
+const duplicate = new DirFileSystem('apps/agent-backlog/data/duplicate');
+await using qrels = await duplicate.open('qrels.json');
+const judged = JSON.parse(await qrels.readFile('utf8'));
+console.log(await duplicate.snapshot());
+// h1:<base64 of Go's directory hash of every file of the folder>
+```
+
+- `open(name)` gives Node's `FileHandle`, opened for reading. It reads a whole file (`readFile('utf8')`), its lines (`readLines()`), a stream (`readableWebStream()`), or bytes at a position (`read`), as a parquet reader needs. Close it with `await using` ([ADR 0012](./docs/adr/0012-a-file-system-opens-a-file-by-its-name-and-gives-nodes-filehandle-as-gos-fs-fs-opens-an-fs-file.md)).
+- A name is relative, with `/` between its folders, and valid as `fs.ValidPath` of Go says, as a path of `TemporaryFiles` is. Thus no name leaves the root.
+- A name with no file rejects with `FileNotFoundError`. Catch the class; no method asks first whether a file exists ([ADR 0013](./docs/adr/0013-a-missing-file-is-a-filenotfounderror-that-open-rejects-with.md)).
+- The snapshot of a `DirFileSystem` is `dirhash.HashDir(root, "", dirhash.Hash1)` of Go, the `h1:` of `go.sum`: the base64 of the sha256 of the lines `<sha256 hex>  <name>\n`, one for each file under the root, in the byte order of the names. A file that no reader opens, such as a README, changes it too. The snapshot reads every file again, so a write between a read and the snapshot goes unseen ([ADR 0015](./docs/adr/0015-a-snapshot-names-the-bytes-of-a-whole-file-system.md)).
+- The snapshot of an `HfFileSystem` is its root, `hf://datasets/<name>@<revision>` for a dataset, as `HfFileSystem` of Python's huggingface_hub writes it: git already names the bytes of a commit.
+- A host that keeps results keys them by the snapshot and by the part of the tree that it declares, such as the split of a test collection. Another split of the same tree is then another key.
+
+`HfFileSystem` is in `@zukhruf/fs/hugging-face`, with `@huggingface/hub` as an optional peer: install `@huggingface/hub` beside `@zukhruf/fs` to use it ([ADR 0011](./docs/adr/0011-read-only-file-systems-are-part-of-zukhruf-fs-and-the-hugging-face-one-is-a-subpath-with-an-optional-peer.md)).
+
+- `revision` is a 40-character commit, in lowercase as the Hub writes it. A branch or a tag throws a `RangeError` when the file system is made, before any request ([ADR 0014](./docs/adr/0014-a-hugging-face-file-system-reads-only-at-a-commit-through-the-cache-folder-that-the-caller-gives.md)).
+- A file that `cacheDir` holds at the commit opens with no request, so a later run reads offline. Else `@huggingface/hub` downloads it into `<cacheDir>/datasets--<owner>--<name>/blobs/`, with a link in `snapshots/<revision>/`. `getHFHubCachePath()` gives the cache of Python's huggingface_hub, so both share the files.
+- The file system reads no environment: give `accessToken` for a gated or private repository, and `hubUrl` for a mirror or a self-hosted Hub.
+- `@huggingface/hub` writes `Downloading <path> to <cache>/blobs/<sha256>.incomplete` to the console on a download. A cached commit prints nothing.
+
+### The same concepts in other systems
+
+| Concept                           | Other systems                                                                                                                                                                                                                                         |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A file system that opens a file   | Go [`io/fs.FS`](https://pkg.go.dev/io/fs#FS) `Open(name) (fs.File, error)`; .NET `IFileProvider` with `IFileInfo.CreateReadStream()` (`IFileInfo.cs:49` of dotnet/runtime); Python fsspec `AbstractFileSystem.open`; ML.NET `IMultiStreamSource.Open` |
+| A folder as a file system         | Go [`os.DirFS`](https://pkg.go.dev/os#DirFS); fsspec `DirFileSystem`; .NET `PhysicalFileProvider`                                                                                                                                                     |
+| A Hub repository as a file system | `HfFileSystem` of huggingface_hub, with paths `hf://datasets/<repo-id>[@<revision>]/<path>` (`hf_file_system.py:371,386`); `hf_hub_download` gives a path in the cache                                                                                |
+| A hash of a tree of files         | Go [`dirhash.Hash1`](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash#Hash1), the `h1:` of `go.sum`; npm's `integrity`; `ir_datasets` `expected_md5`; the commit of a git repository                                                                 |
+| A missing file                    | Go `fs.ErrNotExist`; Node `ENOENT`; huggingface_hub `EntryNotFoundError`; .NET `IFileInfo.Exists` false                                                                                                                                               |
+
 ## Check the error code
 
 `isErrno(error, code)` tells if `error` is a Node.js system error with that error code.
@@ -332,13 +385,15 @@ try {
 
 ## Errors
 
-| Error                               | When                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DeniedError`                       | The `DeniedError` of `@zukhruf/sqlite-open`. `tryLock()` throws it when the process can read the file but not write it, and `Presence.tryOpen` and `Presence.removeIfEnded` throw it at once for such a file. `FileLock.check` and `Presence.check` throw it when the process cannot read the file. Its `path` is the path of the lock, and its `cause` is the error of SQLite. Give the process access to the file. |
-| `TypeError` `ERR_INVALID_ARG_VALUE` | `directory` rejects with it, and `directorySync` throws it, when a path of `files` is not valid as `fs.ValidPath` of Go says, before anything is made (`src/temporary-files.files.test.ts`). Fix the path.                                                                                                                                                                                                           |
-| `NetworkDirectoryError`             | `assertLocalDirectory` rejects with it when the directory is on a network file system. Its `directory` is the directory that you gave, and its `fileSystem` names the file system, for example `'NFS'`.                                                                                                                                                                                                              |
-| `SuppressedError`                   | `createExclusive` rejects with it when the create fails and the removal of its draft fails too. Its `suppressed` is the failure of the create, and its `error` is the failure of the removal (`src/create-exclusive.test.ts`).                                                                                                                                                                                       |
-| `ENAMETOOLONG`                      | A write rejects with this error code when the name of its draft is too long for the file system (see "Keep room for the name of the draft", `src/draft.test.ts`). The removal of a draft that fails with `ENAMETOOLONG`, or with `ENOTDIR` for a parent that is a file, means that no draft is there. Thus `createExclusive` rejects with the error of its write, not with a `SuppressedError` (4494d9be).           |
+| Error                               | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DeniedError`                       | The `DeniedError` of `@zukhruf/sqlite-open`. `tryLock()` throws it when the process can read the file but not write it, and `Presence.tryOpen` and `Presence.removeIfEnded` throw it at once for such a file. `FileLock.check` and `Presence.check` throw it when the process cannot read the file. Its `path` is the path of the lock, and its `cause` is the error of SQLite. Give the process access to the file.                                                                                                  |
+| `FileNotFoundError`                 | `open` of a file system rejects with it when the file system has no file at the name: `ENOENT` or `ENOTDIR` on the disk, or no such path at the commit on the Hub. Its `path` is the name, its `root` the root, and its `cause` the error underneath (`src/dir-file-system.test.ts`, `src/hugging-face/hf-file-system.test.ts`). Every other error reaches the caller as it is: `EACCES` for a file that the process may not read, and the `HubApiError` of `@huggingface/hub` for a refused token or a server error. |
+| `TypeError` `ERR_INVALID_ARG_VALUE` | `directory` rejects with it, and `directorySync` throws it, when a path of `files` is not valid as `fs.ValidPath` of Go says, before anything is made (`src/temporary-files.files.test.ts`). `open` of a file system rejects with it for such a name, before any read or request. `DirFileSystem.snapshot` rejects with it for a file name with a newline, as `dirhash.Hash1` of Go refuses one. Fix the path or the name.                                                                                            |
+| `RangeError`                        | `new HfFileSystem` throws it when `revision` is not a 40-character commit. Pin the commit.                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `NetworkDirectoryError`             | `assertLocalDirectory` rejects with it when the directory is on a network file system. Its `directory` is the directory that you gave, and its `fileSystem` names the file system, for example `'NFS'`.                                                                                                                                                                                                                                                                                                               |
+| `SuppressedError`                   | `createExclusive` rejects with it when the create fails and the removal of its draft fails too. Its `suppressed` is the failure of the create, and its `error` is the failure of the removal (`src/create-exclusive.test.ts`).                                                                                                                                                                                                                                                                                        |
+| `ENAMETOOLONG`                      | A write rejects with this error code when the name of its draft is too long for the file system (see "Keep room for the name of the draft", `src/draft.test.ts`). The removal of a draft that fails with `ENAMETOOLONG`, or with `ENOTDIR` for a parent that is a file, means that no draft is there. Thus `createExclusive` rejects with the error of its write, not with a `SuppressedError` (4494d9be).                                                                                                            |
 
 A failure that no caller waits for is a process warning, in the shape of [root ADR 0010](../../docs/adr/0010-a-package-warning-names-its-type-code-and-subject-and-keeps-the-failure-as-its-cause.md). A `'warning'` listener reads its type as `name`, its `code`, and its subject in `detail`, one `<term>: <value>` line each. Its `cause` is the failure, and its message ends with the failure's message. `--disable-warning=<code or type>` stops the print. `CreateExclusiveWarning` is a class that the package exports, so a listener can test `warning instanceof` the class ([root ADR 0011](../../docs/adr/0011-a-package-warning-is-an-instance-of-its-own-class-which-the-package-exports.md)). With two installed copies of the package, `instanceof` fails across the copies, so compare `code`.
 
@@ -449,6 +504,40 @@ class TemporaryFiles {
     prefix: string,
     options?: TemporaryDirectoryOptions,
   ): TemporaryDirectorySync;
+}
+
+interface FileSystem {
+  open(name: string): Promise<import('node:fs/promises').FileHandle>;
+  snapshot(): Promise<string>;
+}
+class DirFileSystem implements FileSystem {
+  constructor(root: string);
+  readonly root: string;
+  open(name: string): Promise<import('node:fs/promises').FileHandle>;
+  snapshot(): Promise<string>; // h1:<base64 of Go's dirhash.Hash1 over every file under root>
+}
+class FileNotFoundError extends Error {
+  readonly path: string; // the name that open was given
+  readonly root: string; // the root of the file system
+  constructor(path: string, root: string, options: { cause: unknown });
+}
+```
+
+`@zukhruf/fs/hugging-face`, with `@huggingface/hub` ^2.18.1 as an optional peer:
+
+```ts
+interface HfFileSystemOptions {
+  readonly repo: import('@huggingface/hub').RepoDesignation;
+  readonly revision: string; // a 40-character commit
+  readonly cacheDir: string;
+  readonly accessToken?: string; // only for a gated or private repository
+  readonly hubUrl?: string; // a mirror or a self-hosted Hub
+}
+class HfFileSystem implements FileSystem {
+  constructor(options: HfFileSystemOptions);
+  readonly root: string; // hf://datasets/<name>@<revision> for a dataset
+  open(name: string): Promise<import('node:fs/promises').FileHandle>;
+  snapshot(): Promise<string>; // the root
 }
 ```
 
