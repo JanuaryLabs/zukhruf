@@ -32,14 +32,22 @@ const prefixes: Readonly<Record<HfFileSystemOptions['repo']['type'], string>> =
     space: 'spaces/',
   };
 
+// REPO_ID_REGEX of huggingface_hub v2.7.0 (src/huggingface_hub/utils/_validators.py:28-39): \w and \b of a JavaScript regex without the v or i flag are ASCII, as re.ASCII makes them.
+const repoId = /^(?:\b[\w\-.]{1,96}\b\/)?\b[\w\-.]{1,96}\b$/;
+
 // The rule that toRepoId of @huggingface/hub 2.18.1 applies to the string
 // form, as it checks no object: a space is <owner>/<name>, a model or a
-// dataset is also a bare <name>. validate_repo_id of huggingface_hub refuses an
-// empty part.
+// dataset is also a bare <name>.
 function isRepoName({ type, name }: HfFileSystemOptions['repo']): boolean {
-  const parts = name.split('/');
-  if (parts.some((part) => part === '')) return false;
-  return parts.length === 2 || (parts.length === 1 && type !== 'space');
+  // validate_repo_id of huggingface_hub v2.7.0 (src/huggingface_hub/utils/_validators.py:132-149).
+  if (
+    !repoId.test(name) ||
+    name.includes('--') ||
+    name.includes('..') ||
+    name.endsWith('.git')
+  )
+    return false;
+  return type !== 'space' || name.includes('/');
 }
 
 /**
@@ -57,7 +65,7 @@ export class HfFileSystem implements FileSystem {
     const repository = `${prefixes[repo.type]}${repo.name}`;
     if (!isRepoName(repo))
       throw new RangeError(
-        `The name ${JSON.stringify(repo.name)} of ${repository} is not ${repo.type === 'space' ? '<owner>/<name>' : '<owner>/<name> or <name>'}`,
+        `The name ${JSON.stringify(repo.name)} of ${repository} is not ${repo.type === 'space' ? '<owner>/<name>' : '<owner>/<name> or <name>'} whose parts are 1 to 96 of [A-Za-z0-9_.-], start and end with [A-Za-z0-9_], hold no '--' or '..', and that does not end with '.git'`,
       );
     if (!REGEX_COMMIT_HASH.test(revision))
       throw new RangeError(

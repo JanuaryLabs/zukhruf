@@ -345,6 +345,19 @@ void test.each(
     ],
     [{ type: 'model', name: 'gpt2' }, `hf://gpt2@${commit}`],
     [
+      { type: 'model', name: 'Foo-BAR_foo.bar123' },
+      `hf://Foo-BAR_foo.bar123@${commit}`,
+    ],
+    [{ type: 'dataset', name: '_' }, `hf://datasets/_@${commit}`],
+    [
+      { type: 'dataset', name: `${'a'.repeat(96)}/${'b'.repeat(96)}` },
+      `hf://datasets/${'a'.repeat(96)}/${'b'.repeat(96)}@${commit}`,
+    ],
+    [
+      { type: 'dataset', name: 'owner.git/name' },
+      `hf://datasets/owner.git/name@${commit}`,
+    ],
+    [
       { type: 'space', name: 'mteb/leaderboard' },
       `hf://spaces/mteb/leaderboard@${commit}`,
     ],
@@ -378,15 +391,38 @@ void test.each(
     [{ type: 'dataset', name: '' }],
     [{ type: 'dataset', name: 'mteb/' }],
     [{ type: 'model', name: '/bge-small-en-v1.5' }],
+    [{ type: 'dataset', name: 'mteb/sci fact' }],
+    [{ type: 'dataset', name: 'mteb/café' }],
+    [{ type: 'dataset', name: 'mteb/-scifact' }],
+    [{ type: 'dataset', name: '.scifact' }],
+    [{ type: 'dataset', name: 'scifact-' }],
+    [{ type: 'dataset', name: 'mteb./scifact' }],
+    [{ type: 'dataset', name: 'mteb/sci--fact' }],
+    [{ type: 'dataset', name: 'mteb/sci..fact' }],
+    [{ type: 'dataset', name: 'owner/..' }],
+    [{ type: 'dataset', name: 'a'.repeat(97) }],
+    [{ type: 'dataset', name: `${'a'.repeat(97)}/scifact` }],
+    [{ type: 'dataset', name: 'mteb/scifact.git' }],
+    [{ type: 'dataset', name: 'mteb/scifact\n' }],
   ] as const satisfies readonly (readonly [HfFileSystemOptions['repo']])[],
   ([repo]) =>
     test(`new HfFileSystem throws a RangeError for the ${repo.type} name ${JSON.stringify(repo.name)}`, async () => {
       // Arrange
+      await using hub = await fakeHub({
+        name: repo.name,
+        commit,
+        files: { 'queries.jsonl': '{}\n' },
+      });
       await using cache = await new TemporaryFiles().directory('fs-hf-cache-');
 
       // Act
       const make = () =>
-        new HfFileSystem({ repo, revision: commit, cacheDir: cache.path });
+        new HfFileSystem({
+          repo,
+          revision: commit,
+          cacheDir: cache.path,
+          hubUrl: hub.url,
+        });
 
       // Assert
       assert.throws(make, (error: unknown) => {
@@ -394,6 +430,7 @@ void test.each(
         assert.ok(error.message.includes(JSON.stringify(repo.name)));
         return true;
       });
+      assert.deepEqual(hub.requests, []);
     }),
 );
 
