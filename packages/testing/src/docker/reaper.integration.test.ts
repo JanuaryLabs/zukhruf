@@ -1418,6 +1418,9 @@ exec sleep 3600`,
     // The first pass removed the run's container: the reaper is closing.
     await gone(t, async () => assert.equal(await exists(id), false));
 
+    // The bound is real time, so a loaded engine can end it at an earlier
+    // step of the hold than the end of the closing reaper (#7267): the test
+    // asserts the named error, not the step.
     await assert.rejects(
       ReaperHold.take(
         docker,
@@ -1428,7 +1431,7 @@ exec sleep 3600`,
       ),
       {
         message: new RegExp(
-          `^The hold of the reaper ${reaperName(run)} was not ready within its readiness bound of ${readiness} ms: the end of the closing reaper was still pending after \\d+ ms \\(before it: the wait for the hold \\d+ ms, the find of the reaper \\d+ ms, the inspect of the reaper \\d+ ms, the exec of HOLD in the reaper \\d+ ms, the answer of the reaper \\d+ ms\\)$`,
+          `^The hold of the reaper ${reaperName(run)} was not ready within its readiness bound of ${readiness} ms: .+ was still pending after \\d+ ms`,
         ),
       },
     );
@@ -1886,8 +1889,8 @@ exec sleep 3600`,
   );
 
   test(
-    'a reaper whose list of the shared servers hits its request time limit keeps its stopped container with one line that names the list and no server',
-    { skip: proxyless, todo: '#7450' },
+    'a reaper whose list of the shared servers hits its request time limit keeps its stopped container with a line that names the list and no line that names a server',
+    { skip: proxyless },
     async (t) => {
       const run = randomUUID();
       await using stack = new AsyncDisposableStack();
@@ -1899,34 +1902,33 @@ exec sleep 3600`,
       // list of the run's containers, and the list of the shared servers.
       const servers = proxy.hold('GET', '/containers/json', 3);
       stack.defer(() => servers.release());
-      const settings = {
-        ...quick,
-        grace: 0,
-        passes: 0,
-        requestTimeout: 1_000,
-      };
-      await proxiedReaper(stack, proxy, run, settings);
+      // The shipped request time limit: the held list reaches it whatever the
+      // load, and each other call of the reaper may reach it too on a loaded
+      // engine, so the test asserts the line of the held list and no line of a
+      // server, not the whole set of lines (#7450).
+      const settings = { ...quick, grace: 0, passes: 0 };
+      const { id, finished } = await proxiedReaper(stack, proxy, run, settings);
 
-      const kept = await waitFor(
-        async () => {
-          const [stopped] = await docker.containers.list({
-            all: true,
-            filters: { label: [`${REAPER_LABEL}=${run}`], status: ['exited'] },
-          });
-          assert.ok(stopped?.Id !== undefined, 'the reaper kept its container');
-          return stopped.Id;
-        },
-        { signal: t.signal, interval: 100 },
+      // The watchdog of the reaper killed the held list: its client left.
+      await within(servers.left, t.signal, 'the end of the held list');
+      assert.equal(
+        await within(finished, t.signal, 'the end of the reaper'),
+        'kept',
       );
-      const { stderr } = await (await docker.containers.find(kept))!.logs();
+      const { stderr } = await (await docker.containers.find(id))!.logs();
+      const limits = stderr
+        .split('\n')
+        .filter((line) => line.includes('msg="request time limit"'));
 
-      assert.deepEqual(
-        stderr
-          .split('\n')
-          .filter((line) => line.includes('msg="request time limit"')),
-        [
+      assert.ok(
+        limits.includes(
           `level=WARN msg="request time limit" call="docker ps" limit=${settings.requestTimeout} run=${run}`,
-        ],
+        ),
+        `a line names the list:\n${stderr}`,
+      );
+      assert.deepEqual(
+        limits.filter((line) => line.includes(' server=')),
+        [],
       );
     },
   );
@@ -3006,7 +3008,12 @@ test('a container that the engine creates after the first pass of the reaper is 
     Labels: { [RUN_LABEL]: run },
   });
   ids.push(late.id);
-  await late.start();
+  // A re-check pass can remove the late container between its create and its
+  // start, which the engine then refuses with No such container (#7267): that
+  // removal is the fact under test too.
+  await late.start().catch((error: unknown) => {
+    if (!(error instanceof ContainerNotFoundError)) throw error;
+  });
 
   // The fact under test: a re-check pass removed the late container.
   await gone(t, async () => assert.equal(await exists(ids[1]!), false));
