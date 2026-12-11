@@ -49,6 +49,7 @@ The thread form of `@zukhruf/sqlite-notify` copies parts of this package's threa
 - `src/thread/engine-thread.ts` → sqlite-notify `src/thread/engine-thread.ts`: the host side of the clock and the thread's lifecycle.
 - `backoff` of `src/thread/sqlite-job-queue-thread.ts` → sqlite-notify `src/thread/notifications-thread.ts`.
 - `seen` and `startHost` of `src/thread/sqlite-job-queue-thread.test.ts` → sqlite-notify `src/thread/notifications-thread.test.ts`.
+- The lock-wait test "runs the host's timers while a send waits for another process's write lock" of `src/thread/sqlite-job-queue-thread.test.ts` → sqlite-notify `src/thread/notifications-thread.test.ts` (#7980): the same order claim with `writeLock` and `lockHeld`, a notify and its hear in place of a send and findJobs.
 
 ## Copied from `@zukhruf/election`
 

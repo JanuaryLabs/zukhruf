@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-28 (backlog #4984, step 3).
 
+Amended on 2026-12-11 (#7980): the first test of the Confirmation checks an order, not a duration ("runs the host's timers while a notify waits for another process's write lock"), as its sqlite-queue twin does since #7034. Another process holds the write lock, and when a 200 ms timer of the host fires, the lock is still held and the notify has not settled. The 50 ms timer under 100 ms late failed on a loaded CI runner with no fault in the code (120 ms late, CI 48854195341).
+
 Decision-makers: Ezz, on the placement ("sqlite-queue + notify": each engine package owns its off-thread form) and on the name ("...Thread"); the zukhruf session mutex-91 from the evidence for the rest (paper v2, `~/.claude/plans/4984/paper-v2.md`, which still says `NotificationsWorker` at `/worker`).
 
 `node:sqlite` is synchronous. A `notify` and a `listen` run their transactions on the thread that calls them. A commit with `synchronous` FULL waits for the disk, and a `BEGIN IMMEDIATE` waits up to the busy timeout of 5000 ms for the lock of another connection (`@zukhruf/sqlite-open`, `open.ts`). On the main thread each such wait stops every timer of the host: with the test's own connection holding the lock for 2 s, a 50 ms timer of the host ran 5127 ms late, and the `notify` failed with `database is locked`, because the host could not commit the other connection while it waited. Postgres never blocks the program that sends `NOTIFY`, because it writes in its own process. `@zukhruf/sqlite-queue` made the same move for its engine (its [ADR 0008](../../../queue/docs/adr/0008-the-engine-runs-in-a-thread-of-its-own-and-the-handlers-stay-on-the-host.md)), and `@zukhruf/pool` composes the two.
