@@ -1,6 +1,6 @@
 # File systems in `@zukhruf/fs` — design for review
 
-> **Design for review (backlog #7891).** This page, ADRs 0011 to 0015, [ranking ADR 0013](../../../../evals/docs/adr/ranking/0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md) of `@zukhruf/evals` and four draft recipes hold the API on paper. No code exists yet, and none is written before Ezz's go. On 2026-12-11 Ezz accepted ADRs 0012 to 0015, a read of a test collection through a file system, and the move of `./ranking` off its static methods ("Mapper + formats"). ADR 0011, the home in `@zukhruf/fs` and its `./hugging-face` subpath, waits for his ruling.
+> **Design for review (backlog #7891).** This page, ADRs 0011 to 0015, [ranking ADR 0013](../../../../evals/docs/adr/ranking/0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md) of `@zukhruf/evals` and four draft recipes hold the API on paper. On 2026-12-11 Ezz accepted ADRs 0011 to 0015, a read of a test collection through a file system, and the move of `./ranking` off its static methods ("Mapper + formats"), and gave the go to build the file systems; the recipes drop "draft" when their programs run with real output.
 
 An eval reads its data from files: the corpus, the queries and the qrels of a test collection, or the rows of a dataset. The files are in a folder on the disk, or in a Hugging Face Hub repository. Today four repositories read these files with code of their own. This page gives one way to read them: a **file system** opens a file by its name and names the bytes that it holds.
 
@@ -112,6 +112,7 @@ export class HfFileSystem implements FileSystem {
     readonly revision: string; // a 40-character commit
     readonly cacheDir: string;
     readonly accessToken?: string; // only for a gated or private repository
+    readonly hubUrl?: string; // a mirror or a self-hosted Hub (ADR 0014)
   });
   readonly root: string; // hf://datasets/<name>@<revision>, as HfFileSystem of huggingface_hub writes it
   open(name: string): Promise<FileHandle>;
