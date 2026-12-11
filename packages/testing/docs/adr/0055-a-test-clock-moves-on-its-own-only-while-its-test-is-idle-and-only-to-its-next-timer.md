@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-11 (backlog #7148).
 
+Superseded on 2026-12-11 by [ADR 0056](./0056-a-test-clock-moves-only-when-its-test-steps-it-and-settles-its-attached-targets-before-each-move.md) (backlog #7148): Ezz ruled to drop the clock's own moves. The inference of idleness from async_hooks found three Node-internal holes in two steps (an Immediate's destroy at the next wake, UNDICI_* and sync crypto resources destroyed only at GC, WebCrypto jobs that cannot be told apart without patching Node), and Node has no runtime fact of idleness that Go's synctest and Tokio have. The test now steps the clock, and attached targets settle first, as pg-boss's TestClock does. The text below is kept as the record of the decision.
+
 Amended on 2026-12-11 by step S2 (#7148): rule 13's drain gives the work of the scope at least two real turns, and then waits at most 100 ms. A `destroy` comes a turn after the code that ended its work, and under load one slow turn used up the whole 100 ms, so a disposal rejected work that had already ended (S2's test 'a disposal waits for work that ends a turn after the code that ended it').
 
 Amended on 2026-12-11 by step S3 (#7148): an `Immediate` or a `TickObject` ends at the `after` of its callback, not at its `destroy` (rule 3, last item). Its callback runs once, and Node.js delivers `destroy` hooks only at the next wake of the event loop: an `Immediate` that HTTP/2 armed and that ran in the same turn as the clock's check held the clock until a real timer or a socket woke the loop. S3's h2c test took 870 ms instead of 210 ms, and one run in six hung until its timeout.
