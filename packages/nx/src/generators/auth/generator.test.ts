@@ -2,6 +2,7 @@ import '../../testing/temporary-workspace-root.ts';
 
 import assert from 'node:assert/strict';
 import { cp, mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -698,6 +699,12 @@ test(
     const tree = await deliveredWorkspace();
     await authGenerator(tree, options);
     await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+    // OpenTofu's own plugin cache, the one the dokploy tests share: a tofu
+    // init locks it while it adds a provider, so another init waits and then
+    // reuses it, and the providers download once per machine, not once per
+    // run of this test (#6062, #7877).
+    const pluginCache = join(tmpdir(), 'zukhruf-nx-tofu-plugins');
+    await mkdir(pluginCache, { recursive: true });
     await cp(
       fileURLToPath(
         new URL('../../../opentofu/dokploy-stack', import.meta.url),
@@ -724,7 +731,7 @@ test(
     // test and the first failure stops them.
     const tofu = async (...args: string[]) => {
       const run = await new Command('tofu', args, {
-        env: process.env,
+        env: { ...process.env, TF_PLUGIN_CACHE_DIR: pluginCache },
         clock: globalThis,
         cwd: join(folder.path, production),
       }).run();

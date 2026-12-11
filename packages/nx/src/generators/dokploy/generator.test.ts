@@ -713,9 +713,10 @@ void describe(
               await using folder = await new TemporaryFiles().directory(
                 'zukhruf-nx-',
               );
-              // OpenTofu's own plugin cache, shared by every case and run: a tofu
-              // init locks it while it adds a provider, so another init waits and
-              // then reuses it, and the providers download once (#6062).
+              // OpenTofu's own plugin cache, shared by every case and run and by
+              // the auth generator's copy of this test: a tofu init locks it
+              // while it adds a provider, so another init waits and then reuses
+              // it, and the providers download once (#6062, #7877).
               const pluginCache = join(tmpdir(), 'zukhruf-nx-tofu-plugins');
               await mkdir(pluginCache, { recursive: true });
               const tree = await workspace(

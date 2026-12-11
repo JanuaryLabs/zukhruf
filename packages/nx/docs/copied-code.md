@@ -35,3 +35,8 @@ copy-check's near-copy check finds these pairs alike (#6122). Each builds the wo
 
 **`src/test/plugin.test.ts`, the test 'in a workspace that holds the runner as its own source, an edit of the runner runs the tests again instead of replaying them' → the `test.each` 'in a workspace that holds the runner as its own source, around the workspace packages of the runner's package' of the same file.**
 Both copy the plugin, its runner files and `project-roots.ts` under `tools/nx/src/test` of a probe workspace, and count the runs of `a:test` in `runs`. The second also writes workspace packages and the links that npm makes to them. A third test that needs the runner as source moves the copy into one helper of the test file.
+
+## The tofu check of generated infra against the dokploy-stack module of the checkout (test)
+
+**`src/generators/dokploy/generator.test.ts` 'the generated infra validates against the dokploy-stack module of the checkout' → `src/generators/auth/generator.test.ts` 'the infra with the auth lines is formatted and validates against the dokploy-stack module of the checkout'.**
+Both copy the generated `infra/` to a temp root beside the checkout's `dokploy-stack` module, point the module call at it, and run `tofu init -backend=false -input=false -lockfile=readonly` and `tofu validate` with OpenTofu's plugin cache `join(tmpdir(), 'zukhruf-nx-tofu-plugins')`, so the providers download once per machine (#6062, #7877). The auth copy checks one generator combination and runs `tofu fmt -check` first. A third test that needs it extracts a test helper (#4753).
