@@ -1,5 +1,4 @@
 import { hash, randomUUID } from 'node:crypto';
-import { aborted } from 'node:util';
 
 import pMemoize from 'p-memoize';
 
@@ -742,10 +741,10 @@ async function waitUntilReady<Target>(
   const waiting = AbortSignal.any([signal, limit.signal]);
   try {
     // The abort ends the wait also for a strategy that ignores its signal.
-    await Promise.race([
-      until(target, waiting),
-      aborted(waiting, target).then(() => waiting.throwIfAborted()),
-    ]);
+    // untilAborted listens strongly. util.aborted listens weakly: a garbage
+    // collection during the wait dropped the wait with its listener, and
+    // `limit` then kept the process alive to its end (#7852).
+    await untilAborted(until(target, waiting), waiting);
   } catch (error) {
     if (!(await running(container))) return await exited;
     if (limit.signal.aborted)

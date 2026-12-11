@@ -155,6 +155,72 @@ void test.each(
     }),
 );
 
+// A strategy that ignores its signal leaves nothing that holds the wait: the
+// garbage collection that runs while it waits must not keep the startup time
+// limit running after the exit of the container rejected the acquisition.
+const ignoring = `
+  import { runInNewContext } from 'node:vm';
+  import { inspect } from 'node:util';
+  import { setFlagsFromString } from 'node:v8';
+  import { DockerTestbed } from ${JSON.stringify(new URL('../docker/index.ts', import.meta.url).href)};
+  setFlagsFromString('--expose-gc');
+  const gc = runInNewContext('gc');
+  const { body, timeout } = JSON.parse(process.argv[1]);
+  const docker = new DockerTestbed({ environment: process.env });
+  // Only the wait holds the server, as a strategy that awaits util.aborted.
+  const until = ({ container }) => {
+    setImmediate(async () => {
+      gc();
+      await container.exec({ Cmd: ['sh', '-c', 'echo > /tmp/exit'] });
+    });
+    return new Promise(() => {});
+  };
+  await docker.serve(body, { internalPort: 1433, wait: { until, timeout } }).then(
+    () => { throw new Error('the server was ready'); },
+    (error) => console.log(inspect(error)),
+  );
+`;
+
+// The startup time limit outlasts the test target's limit, so a process that
+// the limit keeps alive fails the test.
+test('a process whose server exits while a strategy that ignores its signal waits ends before the startup time limit', async (t) => {
+  // Arrange
+  const scope = randomUUID();
+  try {
+    // Act
+    const ended = await new Command(
+      process.execPath,
+      [
+        '--input-type=module',
+        '--eval',
+        ignoring,
+        JSON.stringify({
+          body: {
+            Image: 'alpine:latest',
+            Entrypoint: [
+              'sh',
+              '-c',
+              'mkfifo /tmp/exit; read -r _ < /tmp/exit; exit 134',
+            ],
+            Labels: { [VERIFICATION]: scope },
+          },
+          timeout: 600_000,
+        }),
+      ],
+      {
+        name: 'ignoring',
+        env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+        clock: globalThis,
+      },
+    ).run({ signal: t.signal });
+    // Assert
+    if (ended.exitCode !== 0) throw new ExitError('ignoring', ended);
+    assert.match(ended.stdout, /exited with code 134/);
+  } finally {
+    await removeScope(scope);
+  }
+});
+
 interface DatabaseHandle {
   containerId: string;
   database: string;
