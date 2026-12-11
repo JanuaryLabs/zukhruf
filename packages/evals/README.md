@@ -44,7 +44,25 @@ new Recall(new ClassMatches('program')).score(comparison); // Ratio { part: 0, w
 new Precision(new ClassMatches('home')).score(comparison); // Ratio { part: 0, whole: 1 }
 ```
 
-A `Ratio` is a part and a whole. Its value is the part divided by the whole, and 0 when the whole is 0. `Precision`, `Recall`, `F1` and `FBeta` read the counts of a `Matches`: the hits, the actual and the expected. Each family gives its own matches, and these scorers take any of them.
+A `Ratio` is a part and a whole. Its value is the part divided by the whole, and 0 when the whole is 0.
+
+Each scorer declares its direction in `higherIsBetter`, as scikit-learn's `make_scorer(greater_is_better=…)` and MLflow's `make_metric(greater_is_better=…)` do ([ADR 0015](docs/adr/0015-each-scorer-declares-whether-a-higher-value-is-better.md)). It is `true` for each scorer of the package except `Unjudged` and `BrierScore`, where a lower value is better. A scorer of your own declares it too, so build the `Score` of a comparison from the scorer, not from its class:
+
+```ts
+import { Ratio, type Score, type Scorer } from '@zukhruf/evals';
+
+const missed: Scorer<{ hits: number; expected: number }> = {
+  higherIsBetter: false,
+  score: ({ hits, expected }) => new Ratio(expected - hits, expected),
+};
+
+const score: Score = {
+  name: 'missed',
+  higherIsBetter: missed.higherIsBetter,
+};
+```
+
+`Precision`, `Recall`, `F1` and `FBeta` read the counts of a `Matches`: the hits, the actual and the expected. Each family gives its own matches, and these scorers take any of them.
 
 The ratio of `new FBeta(matches, { beta, form })` has the part (1 + β²) × hits and the whole β² × expected + actual, so many of them add up to the micro F-measure. `F1` is `FBeta` with β = 1. The form gives the value (ADR 0003):
 
@@ -59,7 +77,9 @@ A penalty is a factor in [0, 1] for one input, as BLEU's brevity penalty is. The
 - `new AtLeast(scorer, threshold)` is a gate that holds when the value of the scorer reaches the threshold.
 - `new ShortfallPenalty(scorer, { target, power })` gives `min(1, (value / target) ** power)`: 1 at the target, and less below it.
 - `new SampleAveraged(scorer, { whenEmpty })` gives the value of the scorer over 1. `whenEmpty` is the value of an answer whose ratio has the whole 0.
-- `new MeanOf(scorer, ...scorers)` gives the mean of the values of some scorers for one answer.
+- `new MeanOf(scorer, ...scorers)` gives the mean of the values of some scorers for one answer. The scorers share one direction; scorers of both directions are a `RangeError`.
+
+`Penalized`, `SampleAveraged` and `MeanOf` declare the direction of their scorers. A penalty and a gate declare `true`: the factor 1 is no penalty.
 
 ## Score with many scorers at once
 
@@ -812,6 +832,7 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `RangeError`          | `paired.verdict` gets a test id that is in one run only, or a test whose weight differs between the two runs.                                                                                                                                                                                                                                                                                                              |
 | `RangeError`          | `verdicts` of `ManyToOneVerdicts` or `AllPairsVerdicts` gets two runs with one id; `new Verdicts(pair, { verdicts })` gets a pair whose ids are not the verdicts' ids; `new AllPairs(logs, { verdicts })` gets logs whose pairs are not the verdicts' pairs.                                                                                                                                                               |
 | `RangeError`          | A penalty of `Penalized` gives a factor outside [0, 1].                                                                                                                                                                                                                                                                                                                                                                    |
+| `RangeError`          | `MeanOf` gets scorers of both directions (`higherIsBetter`).                                                                                                                                                                                                                                                                                                                                                               |
 | `RangeError`          | `ShortfallPenalty` gets a target or a power that is not more than 0.                                                                                                                                                                                                                                                                                                                                                       |
 | `RangeError`          | `BinaryAverage` reads multilabel counts, a class set of more than two classes, or a positive label outside the class set.                                                                                                                                                                                                                                                                                                  |
 | `RangeError`          | `ProbabilityComparer` gets a case that does not have exactly one expected label, or a probability outside [0, 1].                                                                                                                                                                                                                                                                                                          |
@@ -883,6 +904,8 @@ export class Ratio {
 
 /** Gives one ratio for one input. It keeps no result. */
 export interface Scorer<Input> {
+  /** true when a higher value is a better answer; false for Unjudged and BrierScore (ADR 0015). */
+  readonly higherIsBetter: boolean;
   score(input: Input): Ratio;
 }
 
@@ -932,7 +955,7 @@ export abstract class Gate<Input> extends Penalty<Input> {
   abstract holds(input: Input): boolean;
   abstract explain(input: Input): string;
 }
-/** Multiplies the part of the ratio of its scorer by each factor; the whole stays (Decorator). */
+/** Multiplies the part of the ratio of its scorer by each factor; the whole stays (Decorator). Its direction is its scorer's. */
 export class Penalized<Input> implements Scorer<Input> {
   constructor(scorer: Scorer<Input>, ...penalties: Penalty<Input>[]);
 }
@@ -946,9 +969,11 @@ export class ShortfallPenalty<Input> extends Penalty<Input> {
     options: { target: number; power: number },
   );
 }
+/** The value of its scorer over 1. Its direction is its scorer's. */
 export class SampleAveraged<Input> implements Scorer<Input> {
   constructor(scorer: Scorer<Input>, options: { whenEmpty: number });
 }
+/** The mean of the values of its scorers, over 1. Its scorers share one direction, which is its direction. */
 export class MeanOf<Input> implements Scorer<Input> {
   constructor(scorer: Scorer<Input>, ...scorers: Scorer<Input>[]);
 }
@@ -1369,7 +1394,9 @@ export interface BrierForm {
 }
 export class TwoColumnForm implements BrierForm {}
 export class SquaredErrorForm implements BrierForm {}
+/** A loss: a lower score is better. */
 export class BrierScore implements Scorer<ProbabilityComparison> {
+  readonly higherIsBetter: false;
   constructor(
     options?:
       | { positiveLabel?: undefined; form?: undefined }
@@ -1526,8 +1553,9 @@ export class HitRate implements Scorer<Ranking> {
     relevanceLevel?: number;
   });
 }
-/** Unjudged documents in the first k, of k; trec_eval's unj_k. */
+/** Unjudged documents in the first k, of k; trec_eval's unj_k. Fewer is better. */
 export class Unjudged implements Scorer<Ranking> {
+  readonly higherIsBetter: false;
   constructor(options: { k: number });
 }
 /** trec_eval's bpref: N is the judged documents below the level. */
@@ -1602,6 +1630,7 @@ The test-collection files replace these copies, each in its own repo after the r
 - [ADR 0012: a sample is a core and the parts that its runner knows](docs/adr/0012-a-sample-is-a-core-and-the-parts-that-its-runner-knows.md)
 - [ADR 0013: many changes are compared with one baseline as one family, whose secondary scores wait for their primary](docs/adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md) (superseded in part by ADR 0014)
 - [ADR 0014: a verdict's p comes from the paired permutation test](docs/adr/0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)
+- [ADR 0015: each scorer declares whether a higher value is better](docs/adr/0015-each-scorer-declares-whether-a-higher-value-is-better.md)
 
 **Decisions of `./ranking`**
 

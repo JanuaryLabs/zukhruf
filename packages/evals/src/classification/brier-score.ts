@@ -13,8 +13,11 @@ import type { ProbabilityComparison } from './probability-comparison.ts';
 // answer gives the probability p of that label only, and the two classes are
 // 1 - p and p, as scikit-learn reads a one-dimensional y_proba; the form
 // (TwoColumnForm by default) gives the score of p. Its ratio is the score
-// over 1, and mean gives the score of a whole run.
+// over 1, and mean gives the score of a whole run. It is a loss: a lower
+// score is better, as scikit-learn's neg_brier_score says with
+// greater_is_better=False.
 export class BrierScore implements Scorer<ProbabilityComparison> {
+  readonly higherIsBetter = false;
   readonly #positiveLabel: Label | undefined;
   readonly #form: BrierForm;
 

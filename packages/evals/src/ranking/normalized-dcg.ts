@@ -12,6 +12,7 @@ import { type Ranking, cutoff, scoredRanking } from './ranking.ts';
 // With judgedOnly, it scores the condensed list (Ranking.judgedOnly), as
 // ir_measures' judged_only and trec_eval's -J do.
 export class NormalizedDcg implements Scorer<Ranking> {
+  readonly higherIsBetter = true;
   readonly #k: number;
   readonly #judgedOnly: boolean;
 

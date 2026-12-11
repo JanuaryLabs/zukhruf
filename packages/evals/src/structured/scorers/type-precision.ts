@@ -9,6 +9,8 @@ import type { Comparison } from '../comparison/comparison.ts';
 // schema (evaluate.py:291-295, 302-309), which makes it equal to
 // SchemaCompliance, and its caller composes that with Penalized (ADR 0008).
 export class TypePrecision implements Scorer<Comparison> {
+  readonly higherIsBetter = true;
+
   score(comparison: Comparison): Ratio {
     const { schema } = comparison;
     let allowed = 0;

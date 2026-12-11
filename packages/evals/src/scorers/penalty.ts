@@ -6,6 +6,8 @@ import type { Scorer } from './scorer.ts';
 // A subclass gives the factor (Template Method). As a scorer, it gives the
 // factor over 1.
 export abstract class Penalty<Input> implements Scorer<Input> {
+  readonly higherIsBetter = true;
+
   abstract factor(input: Input): number;
 
   score(input: Input): Ratio {

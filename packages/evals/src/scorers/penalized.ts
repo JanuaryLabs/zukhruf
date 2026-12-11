@@ -8,12 +8,14 @@ import type { Scorer } from './scorer.ts';
 // recall. A penalty on the means would give mean(a) × mean(b), so the
 // penalty is per record (ADR 0004). When every factor is 1, the ratio of the
 // scorer stays as it is, so an F-measure keeps the value of its form (ADR
-// 0012).
+// 0012). Its direction is the direction of its scorer.
 export class Penalized<Input> implements Scorer<Input> {
+  readonly higherIsBetter: boolean;
   readonly #scorer: Scorer<Input>;
   readonly #penalties: readonly Penalty<Input>[];
 
   constructor(scorer: Scorer<Input>, ...penalties: readonly Penalty<Input>[]) {
+    this.higherIsBetter = scorer.higherIsBetter;
     this.#scorer = scorer;
     this.#penalties = penalties;
   }

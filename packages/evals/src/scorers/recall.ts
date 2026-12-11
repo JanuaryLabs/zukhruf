@@ -4,6 +4,7 @@ import type { Scorer } from './scorer.ts';
 
 // The hits of the expected values: Ratio(hits, expected).
 export class Recall<Input> implements Scorer<Input> {
+  readonly higherIsBetter = true;
   readonly #matches: Matches<Input>;
 
   constructor(matches: Matches<Input>) {

@@ -612,3 +612,58 @@ void test.each(levelClasses, ({ name, make }) =>
     assert.doesNotThrow(() => make(1));
   }),
 );
+
+void test.each(
+  [
+    {
+      name: 'Unjudged',
+      scorer: new Unjudged({ k: 10 }),
+      higherIsBetter: false,
+    },
+    {
+      name: 'Unjudged in SampleAveraged',
+      scorer: new SampleAveraged(new Unjudged({ k: 10 }), { whenEmpty: 0 }),
+      higherIsBetter: false,
+    },
+    {
+      name: 'NormalizedDcg',
+      scorer: new NormalizedDcg({ k: 10 }),
+      higherIsBetter: true,
+    },
+    {
+      name: 'AveragePrecision',
+      scorer: new AveragePrecision(),
+      higherIsBetter: true,
+    },
+    {
+      name: 'ReciprocalRank',
+      scorer: new ReciprocalRank(),
+      higherIsBetter: true,
+    },
+    { name: 'HitRate', scorer: new HitRate({ k: 10 }), higherIsBetter: true },
+    {
+      name: 'BinaryPreference',
+      scorer: new BinaryPreference(),
+      higherIsBetter: true,
+    },
+    {
+      name: 'InferredAveragePrecision',
+      scorer: new InferredAveragePrecision(),
+      higherIsBetter: true,
+    },
+    {
+      name: 'Precision of RankedMatches',
+      scorer: new Precision(new RankedMatches({ k: 10 })),
+      higherIsBetter: true,
+    },
+    {
+      name: 'Recall of RankedMatches',
+      scorer: new Recall(new RankedMatches({ k: 10 })),
+      higherIsBetter: true,
+    },
+  ],
+  ({ name, scorer, higherIsBetter }) =>
+    test(`${name} declares higherIsBetter ${higherIsBetter}`, () => {
+      assert.equal(scorer.higherIsBetter, higherIsBetter);
+    }),
+);

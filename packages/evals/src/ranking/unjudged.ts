@@ -5,8 +5,9 @@ import { type Ranking, cutoff, isJudged } from './ranking.ts';
 // The unjudged documents of the first k ranks (not in the qrels, or with a
 // negative grade), of k: trec_eval's unj_k (m_unjudged.c), a red flag that a
 // run finds documents that the qrels do not cover. Judged documents fill a
-// shorter list, so its whole stays k.
+// shorter list, so its whole stays k. Fewer unjudged documents is better.
 export class Unjudged implements Scorer<Ranking> {
+  readonly higherIsBetter = false;
   readonly #k: number;
 
   constructor({ k }: { readonly k: number }) {

@@ -17,6 +17,7 @@ import {
 // document below it is nonrelevant, so N is the grades 0 to level - 1
 // (m_bpref.c).
 export class BinaryPreference implements Scorer<Ranking> {
+  readonly higherIsBetter = true;
   readonly #level: number;
 
   constructor({
