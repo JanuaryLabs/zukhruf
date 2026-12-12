@@ -11,7 +11,6 @@ import type { Reason } from './status.ts';
 /** What a stage uses now, to compare with its lock entry. */
 export type Current = {
   readonly definition: string;
-  readonly runtime: string;
   readonly code: CodeIdentity;
   readonly inputs: ReadonlyMap<string, string>;
   readonly outputs: ReadonlyMap<string, string>;
@@ -41,12 +40,6 @@ export async function reasonsAgainst(
   const reasons: Reason[] = [];
   if (entry.definition !== current.definition)
     reasons.push({ kind: 'definition' });
-  if (entry.runtime !== current.runtime)
-    reasons.push({
-      kind: 'runtime',
-      before: entry.runtime,
-      after: current.runtime,
-    });
   for (const { key, change } of await differences(
     'modules',
     entry.modules,
@@ -111,7 +104,6 @@ export async function entryOf(
     (await diffOf(name, entries ?? {}, scan)).snapshot;
   return {
     definition: current.definition,
-    runtime: current.runtime,
     modules: await snapshot('modules', saved?.modules, current.code.modules),
     packages: await snapshot(
       'packages',

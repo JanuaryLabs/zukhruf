@@ -14,10 +14,6 @@ export function definitionFingerprint(definition: JsonValue): string {
   return `sha256:${hash('sha256', canonicalize(definition)!)}`;
 }
 
-export function runtime(): string {
-  return `node ${process.version} ${process.platform} ${process.arch}`;
-}
-
 export async function fileFingerprint(path: string): Promise<string> {
   const sha256 = createHash('sha256');
   await pipeline(createReadStream(path), sha256);

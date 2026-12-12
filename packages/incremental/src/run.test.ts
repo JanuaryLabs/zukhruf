@@ -106,8 +106,6 @@ async function lockText(root: string): Promise<string> {
   return readFile(join(root, lockName), 'utf8');
 }
 
-const thisRuntime = `node ${process.version} ${process.platform} ${process.arch}`;
-
 test('a first run runs each stage in order and writes the lock in its documented form', async () => {
   // Arrange
   await using root = await new TemporaryFiles().directory('incremental-', {
@@ -136,7 +134,6 @@ test('a first run runs each stage in order and writes the lock in its documented
         stages: {
           rank: {
             definition: digest('{"depth":1}'),
-            runtime: thisRuntime,
             modules: { 'code/rank.ts': digest(files['code/rank.ts']!) },
             packages: {},
             inputs: { 'corpus/a.txt': digest('a') },
@@ -144,7 +141,6 @@ test('a first run runs each stage in order and writes the lock in its documented
           },
           score: {
             definition: digest('null'),
-            runtime: thisRuntime,
             modules: { 'code/score.ts': digest(files['code/score.ts']!) },
             packages: {},
             inputs: { 'runs/rank.txt': digest('ranked') },

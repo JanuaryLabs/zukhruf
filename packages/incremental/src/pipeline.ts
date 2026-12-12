@@ -11,7 +11,6 @@ import {
   definitionFingerprint,
   inputFingerprints,
   outputFingerprints,
-  runtime,
 } from './fingerprint.ts';
 import { hasCode } from './guards.ts';
 import { InvalidPipelineError } from './invalid-pipeline-error.ts';
@@ -274,7 +273,6 @@ export class Pipeline {
   ): Promise<Current> {
     return {
       definition: definitionFingerprint(stage.definition),
-      runtime: runtime(),
       code: await codeIdentity(this.#root, resolver, stage.code),
       inputs: await inputFingerprints(this.#root, inputs),
       outputs: await outputFingerprints(this.#root, outputs),

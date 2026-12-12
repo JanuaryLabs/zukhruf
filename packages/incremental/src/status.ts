@@ -8,11 +8,6 @@ export type Reason =
   | { readonly kind: 'lock-format'; readonly found: number }
   | { readonly kind: 'definition' }
   | {
-      readonly kind: 'runtime';
-      readonly before: string;
-      readonly after: string;
-    }
-  | {
       readonly kind: 'module';
       readonly path: RelativePath;
       readonly change: Change;

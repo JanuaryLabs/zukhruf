@@ -27,7 +27,7 @@ The JSON value of the settings that change a stage's result beyond its files, su
 _Avoid_: Config, params (DVC's params file is a kind of input), options
 
 **Code identity**:
-What the code of a stage is: the content of each own module of the static import closure of its entry modules, the name and version of each package that the closure reaches and of each package under it in the installed tree, and the runtime. Gradle hashes the classpath of a task's actions; Nx and Turborepo hash files and lockfile entries.
+What the code of a stage is: the content of each own module of the static import closure of its entry modules, the name and version of each package that the closure reaches and of each package under it in the installed tree. Not the runtime: a stage that depends on it puts it in its definition. Gradle hashes the classpath of a task's actions; Nx and Turborepo hash files and lockfile entries.
 _Avoid_: Code hash, version, commit (an uncommitted edit does not change a commit)
 
 **Root**:
@@ -37,7 +37,7 @@ _Avoid_: Workspace, cwd
 ### The record
 
 **Lock**:
-The JSON file that records, for each stage, what its last successful run used and made: the hash of its definition, its runtime, its modules, its packages, its inputs and its outputs. Its path is an input of the pipeline. The host commits it to git. DVC's `dvc.lock`; go-task keeps `.task/`, doit `.doit.db`.
+The JSON file that records, for each stage, what its last successful run used and made: the hash of its definition, its modules, its packages, its inputs and its outputs. Its path is an input of the pipeline. The host commits it to git. DVC's `dvc.lock`; go-task keeps `.task/`, doit `.doit.db`.
 _Avoid_: Cache (it restores nothing), state, manifest, database
 
 **File lock**:
@@ -51,7 +51,7 @@ _Avoid_: Checksum, digest, hash (when the role is meant), mtime
 ### The status
 
 **Up to date**:
-A stage whose lock entry matches what it uses now: the same definition, runtime, code identity, inputs and outputs. Gradle's and MSBuild's word.
+A stage whose lock entry matches what it uses now: the same definition, code identity, inputs and outputs. Gradle's and MSBuild's word.
 _Avoid_: Fresh, cached, clean, unchanged
 
 **Stale**:

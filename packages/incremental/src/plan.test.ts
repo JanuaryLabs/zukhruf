@@ -54,13 +54,10 @@ function sha256(content: string): string {
   return `sha256:${hash('sha256', content)}`;
 }
 
-const thisRuntime = `node ${process.version} ${process.platform} ${process.arch}`;
-
 // The lock entry that a run of the stage over the files above records, in
 // the documented form of the lock (README, "Commit the lock file").
 const entry = {
   definition: sha256('{"depth":1,"model":"bm25"}'),
-  runtime: thisRuntime,
   modules: {
     'code/deep.ts': sha256(files['code/deep.ts']!),
     'code/helper.ts': sha256(files['code/helper.ts']!),
@@ -206,20 +203,6 @@ void test.each(
       reason: 'definition: the definition has another canonical JSON',
       definition: { depth: 2, model: 'bm25' },
       expected: [{ kind: 'definition' }],
-    },
-    {
-      reason: 'runtime: the lock was written by another Node',
-      lock: {
-        version: 1,
-        stages: { rank: { ...entry, runtime: 'node v20.0.0 aix ppc64' } },
-      },
-      expected: [
-        {
-          kind: 'runtime',
-          before: 'node v20.0.0 aix ppc64',
-          after: thisRuntime,
-        },
-      ],
     },
     {
       reason: 'module: an import two levels deep is modified',
@@ -426,6 +409,90 @@ void test.each(
       // Assert
       assert.deepEqual(plan.steps, [
         { action: 'skip', stage: 'rank', trigger: 'automatic' },
+      ]);
+    }),
+);
+
+// Reports another value for a property of the runtime until disposed. No
+// operation of the package sets the runtime, so the test sets it in-process.
+function reported(holder: object, property: string, value: string): Disposable {
+  const original = Object.getOwnPropertyDescriptor(holder, property)!;
+  Object.defineProperty(holder, property, { ...original, value });
+  return {
+    [Symbol.dispose]: () => Object.defineProperty(holder, property, original),
+  };
+}
+
+void test.each(
+  [
+    { runtime: "Node's version", property: 'version', value: 'v20.0.0' },
+    { runtime: 'the platform', property: 'platform', value: 'aix' },
+    { runtime: 'the architecture', property: 'arch', value: 'ppc64' },
+  ],
+  ({ runtime, property, value }) =>
+    test(`a stage stays up to date when ${runtime} differs from the run that wrote the lock`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files,
+      });
+      await runOnce(root.path);
+      using _runtime = reported(process, property, value);
+
+      // Act
+      const plan = await pipeline(root.path, [stage(root.path, 'rank')]).plan();
+
+      // Assert
+      assert.deepEqual(plan.steps, [
+        { action: 'skip', stage: 'rank', trigger: 'automatic' },
+      ]);
+    }),
+);
+
+void test.each(
+  [
+    {
+      runtime: "Node's major version",
+      holder: process.versions,
+      property: 'node',
+      value: '20.0.0',
+    },
+    {
+      runtime: 'the platform',
+      holder: process,
+      property: 'platform',
+      value: 'aix',
+    },
+  ],
+  ({ runtime, holder, property, value }) =>
+    test(`a stage that puts ${runtime} in its definition is stale when it changes`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files,
+      });
+      const ranker = () =>
+        stage(root.path, 'rank', {
+          definition: {
+            model: 'bm25',
+            node: process.versions.node.split('.')[0]!,
+            platform: process.platform,
+          },
+        });
+      await pipeline(root.path, [{ ...ranker(), run: async () => {} }])
+        .run()
+        .toArray();
+      using _runtime = reported(holder, property, value);
+
+      // Act
+      const plan = await pipeline(root.path, [ranker()]).plan();
+
+      // Assert
+      assert.deepEqual(plan.steps, [
+        {
+          action: 'run',
+          stage: 'rank',
+          trigger: 'automatic',
+          reasons: [{ kind: 'definition' }],
+        },
       ]);
     }),
 );
