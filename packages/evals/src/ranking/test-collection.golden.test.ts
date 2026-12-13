@@ -10,7 +10,8 @@ import {
   BeirLayout,
   JsonQrels,
   JsonQrelsLayout,
-  type TestCollection,
+  type SplitData,
+  TestCollection,
 } from './index.ts';
 
 // ../fixtures/test-collections/expected.json holds what BEIR 2.2.0's
@@ -53,10 +54,10 @@ const asBeirGives = (loaded: Loaded) => ({
   ),
 });
 
-const asRead = (collection: TestCollection) => ({
-  corpus: collection.corpus,
-  queries: collection.queries,
-  qrels: JSON.parse(new JsonQrels().stringify(collection.qrels)),
+const asRead = (parts: SplitData) => ({
+  corpus: parts.corpus,
+  queries: parts.queries,
+  qrels: JSON.parse(new JsonQrels().stringify(parts.qrels)),
 });
 
 test("beirLayout.read gives the corpus, the queries and the qrels that BEIR's GenericDataLoader loads from a BEIR folder, with a number _id as its string", async () => {
@@ -95,9 +96,12 @@ void test.each(
   ({ name, layout, path, files }) =>
     test(`${name}.write writes files that the leaders load back to the same collection`, async () => {
       await using written = await new TemporaryFiles().directory('golden-');
-      const collection = await new BeirLayout({ split: 'test' }).read(
-        new DirFileSystem(join(folder, 'inputs/beir')),
-      );
+      const collection = new TestCollection({
+        ...(await new BeirLayout({ split: 'test' }).read(
+          new DirFileSystem(join(folder, 'inputs/beir')),
+        )),
+        ignoreIdenticalIds: false,
+      });
 
       await layout.write(collection, written.path);
 

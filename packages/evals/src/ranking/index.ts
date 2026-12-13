@@ -21,6 +21,7 @@ export { Run } from './run.ts';
 export type { RunFormat } from './run-format.ts';
 export { RunSamples } from './run-samples.ts';
 export type { ScoredDocument } from './scored-document.ts';
+export type { SplitData } from './test-collection.ts';
 export { TestCollection } from './test-collection.ts';
 export { TrecQrels } from './trec-qrels.ts';
 export { TrecRun } from './trec-run.ts';

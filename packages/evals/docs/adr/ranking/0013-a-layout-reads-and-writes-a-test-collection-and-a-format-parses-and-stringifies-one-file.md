@@ -1,5 +1,7 @@
 # A layout reads and writes a test collection, and a format parses and stringifies one file
 
+Superseded in part on 2026-12-13 (#8018) for `read`. `layout.read(fileSystem)` gives the corpus, the queries and the qrels as a `SplitData`, and `new TestCollection({ ...parts, ignoreIdenticalIds })` checks that they agree ([ranking ADR 0014](./0014-a-test-collection-holds-ignore-identical-ids-and-refuses-a-judged-document-its-corpus-lacks-and-a-layout-reads-its-parts.md)).
+
 Status: Accepted 2026-12-11 (backlog #7891, #6278).
 
 Decision-makers: Ezz, on 2026-12-11, on the shape: after "I hate static methods man", asked which shape replaces the statics of `./ranking`, he chose "Mapper + formats" over "Loader object only"; he then ruled which statics may stay (#6278: a synchronous `from` or `parse` that returns its own class). The zukhruf session e4889382 chose the names from the leaders below.

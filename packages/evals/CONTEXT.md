@@ -257,11 +257,11 @@ The order of the documents of one query: the score as a double from the highest,
 The queries that a score of a run counts. trec_eval's default, `'intersection'`, is the queries of the qrels that the run holds; its `-c`, `'complete'`, is every query of the qrels, and a query that the run lacks scores 0. A query of the run that the qrels lack counts in neither. `RunSamples` takes it, with no default (ranking ADR 0011).
 
 **Test collection**:
-The corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC). `TestCollection` holds them; a layout reads and writes them (ranking ADR 0008).
+The corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC), with `ignoreIdenticalIds`. `TestCollection` holds them and refuses parts that do not agree: a judged query that the queries lack, a query that the qrels do not judge, and a judged document that the corpus lacks. `ignoreIdenticalIds` says that the queries are documents of the corpus under the same ids, so a ranked document whose id is its query's id is not scored (BEIR's and MTEB's `ignore_identical_ids`). A layout reads the parts and writes a `TestCollection` (ranking ADRs 0008 and 0014).
 _Avoid_: dataset (it names any data), benchmark (a test collection with its measures)
 
 **Layout**:
-The files of a test collection and the Data Mapper that reads them through a `FileSystem` of `@zukhruf/fs` and writes them to a folder: `BeirLayout` (`corpus.jsonl`, `queries.jsonl`, `qrels/<split>.tsv`) and `JsonQrelsLayout` (`qrels.json` in place of the TSV). Its `toJSON()` describes it, `{ format: 'beir', split }` or `{ format: 'json' }` (ranking ADR 0013).
+The files of a test collection and the Data Mapper that reads the corpus, the queries and the qrels from them through a `FileSystem` of `@zukhruf/fs`, as a `SplitData` (MTEB's `RetrievalSplitData`), and writes a `TestCollection` to a folder: `BeirLayout` (`corpus.jsonl`, `queries.jsonl`, `qrels/<split>.tsv`) and `JsonQrelsLayout` (`qrels.json` in place of the TSV). Its `toJSON()` describes it, `{ format: 'beir', split }` or `{ format: 'json' }` (ranking ADR 0013).
 _Avoid_: loader, dataset reader
 
 **Format**:

@@ -4,17 +4,19 @@ import { dirname, join } from 'node:path';
 import type { FileSystem } from '@zukhruf/fs';
 
 import type { QrelsFormat } from './qrels-format.ts';
-import { TestCollection } from './test-collection.ts';
+import type { SplitData, TestCollection } from './test-collection.ts';
 
 type Document = { readonly title: string | undefined; readonly text: string };
 
 /**
- * The files of a test collection, a Data Mapper between a `TestCollection`
- * and a folder: `read` reads them from a file system, and `write` writes the
- * files that `read` reads back to the same collection.
+ * The files of a test collection, a Data Mapper between its parts and a
+ * folder: `read` reads the corpus, the queries and the qrels from a file
+ * system, and `write` writes the files that `read` reads back to the same
+ * parts. Whether the queries are documents of the corpus is not in the
+ * files: the host declares it when it builds the `TestCollection`.
  */
 export interface Layout {
-  read(fileSystem: FileSystem): Promise<TestCollection>;
+  read(fileSystem: FileSystem): Promise<SplitData>;
   write(collection: TestCollection, directory: string): Promise<void>;
   /** The description of the layout, which a host keys a result by. */
   toJSON(): { readonly format: string };
@@ -35,7 +37,7 @@ export class CollectionFiles {
     this.#format = format;
   }
 
-  async read(fileSystem: FileSystem): Promise<TestCollection> {
+  async read(fileSystem: FileSystem): Promise<SplitData> {
     const [corpus, queries, qrels] = await readTogether(fileSystem, [
       CORPUS,
       QUERIES,
@@ -102,10 +104,10 @@ function parse(
   texts: {
     readonly corpus: string;
     readonly queries: string;
-    readonly qrels: TestCollection['qrels'];
+    readonly qrels: SplitData['qrels'];
   },
   lackedQuery: (query: string) => string,
-): TestCollection {
+): SplitData {
   const corpus = new Map<string, Document>();
   for (const row of new JsonLines(CORPUS, texts.corpus)) {
     const title = row.field('title');
@@ -126,7 +128,7 @@ function parse(
     queries.set(query, text);
   }
 
-  return new TestCollection({ corpus, queries, qrels: texts.qrels });
+  return { corpus, queries, qrels: texts.qrels };
 }
 
 // The rows of a JSON Lines text, each a JSON object, as BEIR reads them with
