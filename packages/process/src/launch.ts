@@ -204,9 +204,9 @@ async function graceSleep(
  * Starts the file of the target under the keeper (ADR 0004): with the
  * environment of the target and nothing else (ADR 0003), detached, so the
  * keeper, and the program that it becomes, leads its own process group. The
- * file is found first, and the `sleep` of the keeper's grace on the PATH of
- * this process, or the start rejects with a `StartError` that names the
- * target. An abort of `signal` during that search starts nothing.
+ * file is found first, or the start rejects with a `StartError` that names the
+ * target; then the `sleep` of the keeper's grace (graceSleep), whose absence
+ * only drops the grace. An abort of `signal` during that search starts nothing.
  * `options` give the stdio up to fd 3, the lifeline, and how execa keeps the
  * output. The parent closes its end of the lifeline when the program exits,
  * so the watcher of the keeper sees its end and exits.

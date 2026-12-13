@@ -1,6 +1,6 @@
 /**
  * The keeper of ADR 0004, run as
- * `/bin/sh -c KEEPER keeper <grace in seconds> <path of sleep> /usr/bin/env <fix>... <file> <arg>...`,
+ * `/bin/sh -c KEEPER keeper <grace in seconds> <path of sleep, or ''> /usr/bin/env <fix>... <file> <arg>...`,
  * for a run and for a start.
  *
  * The parent starts it detached, so it leads its own process group, and gives
@@ -31,10 +31,12 @@
  * sends SIGTERM to the group, and SIGKILL after the grace. The watcher closes
  * fd 4, the IPC channel of a Node.js program in a run and in a start.
  *
- * The grace is a `sleep` that the parent found on its own PATH, at an absolute
- * path: the watcher runs in the environment of the program, which can have no
- * PATH, or one without `sleep`, and a `sleep` that is not found made the grace
- * 0, a SIGKILL at once (#8033). A timer of the parent cannot wait it, because
+ * The grace is a `sleep` that the parent found on its own PATH, else on the
+ * program's, at an absolute path; with neither, the path is empty and the
+ * watcher sends SIGKILL right after SIGTERM. The parent finds it because the
+ * watcher runs in the environment of the program, which can have no PATH, or
+ * one without `sleep`, and a `sleep` that is not found made the grace 0, a
+ * SIGKILL at once (#8033). A timer of the parent cannot wait it, because
  * the parent is gone then, and `process.execPath` is no `node` in a
  * single-executable application or in Electron.
  *
