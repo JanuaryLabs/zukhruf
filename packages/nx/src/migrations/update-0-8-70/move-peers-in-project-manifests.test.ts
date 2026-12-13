@@ -63,11 +63,19 @@ async function oldWorkspace(): Promise<Tree> {
   return tree;
 }
 
-/** A workspace whose backend pins the hono of a release before 0.8.60, as Meddit's apps/backend did on @zukhruf/nx 0.8.61. */
+/**
+ * A workspace whose backend pins the hono of a release before 0.8.60, as
+ * Meddit's apps/backend did on @zukhruf/nx 0.8.61, with a root that has no
+ * hono, as node-app wrote it before #7272.
+ */
 async function backendOnOldHono(): Promise<Tree> {
   const tree = await workspace();
   updateJson(tree, backendPath, (manifest: Manifest) => {
     manifest.dependencies['hono'] = '4.13.19';
+    return manifest;
+  });
+  updateJson(tree, rootPath, (manifest: Manifest) => {
+    delete manifest.devDependencies['hono'];
     return manifest;
   });
   return tree;

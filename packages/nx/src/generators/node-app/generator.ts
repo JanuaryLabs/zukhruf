@@ -169,6 +169,11 @@ export default async function nodeAppGenerator(
       '@sdk-it/openapi': versions['@sdk-it/openapi'],
       '@types/node': versions['@types/node'],
       esbuild: versions.esbuild,
+      // @sdk-it/openapi brings @sdk-it/hono, whose hono ^4.7.4 would put the
+      // newest hono at the root for evlog, @hono/node-server and
+      // @zukhruf/authentication beside the backend's exact pin: two copies
+      // whose HonoRequest types never match (#7272).
+      hono: versions.hono,
       tslib: versions.tslib,
     },
     // @nx/js adds the swc toolchain, and nothing here runs it: esbuild

@@ -262,6 +262,33 @@ test('a root package that was there keeps its version', async () => {
   assert.equal(allowScripts.esbuild, false);
 });
 
+test('the root pins the hono of the backend, so npm installs one copy of its types (#7272)', async () => {
+  const tree = generatorTree();
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  const backend = readJson(tree, 'apps/backend/package.json');
+  assert.equal(
+    readJson(tree, 'package.json').devDependencies.hono,
+    backend.dependencies.hono,
+  );
+});
+
+test('a root that pins hono keeps its version', async () => {
+  const tree = generatorTree();
+  tree.write(
+    'package.json',
+    JSON.stringify({
+      name: '@acme/source',
+      devDependencies: { hono: '4.13.0' },
+    }),
+  );
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  assert.equal(readJson(tree, 'package.json').devDependencies.hono, '4.13.0');
+});
+
 test('a repo with only a backend installs no React, Vite, Vitest or Tailwind', async () => {
   const tree = generatorTree();
 

@@ -119,6 +119,11 @@
       "version": "0.8.487",
       "description": "init's .husky/pre-push.ts runs NewestRelease({ scope: '@zukhruf' }) after MergeUpstream and before Build, and its .husky/commit-msg.ts runs NoBreakingChange and NoAttributionTrailer after NxReleaseScope (ADR 0033): in a .husky/pre-push.ts that calls prePush([...]) of @zukhruf/git-hooks, NewestRelease joins that import and new NewestRelease({ scope: '@zukhruf' }) goes right after new MergeUpstream(), or first without it; in a .husky/commit-msg.ts that calls commitMsg([...]), NoBreakingChange and NoAttributionTrailer join the import and go last; a step that the hook names already stays, and a hook with no such call stays and is logged.",
       "implementation": "./dist/migrations/update-0-8-487/add-preset-hook-steps.js"
+    },
+    "pin-root-hono": {
+      "version": "0.8.489",
+      "description": "The root package.json pins the hono of the projects, as node-app writes it now, so npm installs one copy and the backend's types match those of evlog, @hono/node-server and @zukhruf/authentication (#7272): a root with no hono gets the exact version that the projects' package.json files pin in its devDependencies; a root that declares hono stays, a range is no pin, and projects that pin different versions leave the root as it is and are logged.",
+      "implementation": "./dist/migrations/update-0-8-489/pin-root-hono.js"
     }
   },
   "packageJsonUpdates": {
