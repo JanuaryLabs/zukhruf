@@ -24,6 +24,8 @@ export interface PresetOptions {
   license: License;
   /** Who holds the copyright, on the copyright line of the LICENSE. */
   copyrightHolder: string;
+  /** The GitHub URL of the repo, `https://github.com/<owner>/<repo>`; nothing can know it (ADR 0032). */
+  repository: string;
   /** Claude Code may commit and push without asking (ADR 0029). */
   agentsMayPush?: boolean;
 }
@@ -75,6 +77,16 @@ export default async function presetGenerator(
     return packageJson;
   });
 
-  const { license, copyrightHolder, agentsMayPush = false } = options;
-  return initGenerator(tree, { license, copyrightHolder, agentsMayPush });
+  const {
+    license,
+    copyrightHolder,
+    repository,
+    agentsMayPush = false,
+  } = options;
+  return initGenerator(tree, {
+    license,
+    copyrightHolder,
+    repository,
+    agentsMayPush,
+  });
 }

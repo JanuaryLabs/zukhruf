@@ -7,6 +7,7 @@ import { type Tree, readJson, writeJson } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 
 import { gitignore } from '../init/files.ts';
+import libraryGenerator from '../library/generator.ts';
 import { nxVersion } from '../versions.ts';
 import presetGenerator from './generator.ts';
 
@@ -52,6 +53,7 @@ test('the preset turns the files of nx new into the root files of the standard',
     packageManager: 'npm',
     license: 'MIT',
     copyrightHolder: 'Acme Ltd',
+    repository: 'https://github.com/acme/source',
   });
 
   const packageJson = readJson(tree, 'package.json');
@@ -104,7 +106,34 @@ test('the preset stops for a package manager other than npm', async () => {
       packageManager: 'pnpm',
       license: 'MIT',
       copyrightHolder: 'Acme Ltd',
+      repository: 'https://github.com/acme/source',
     }),
     /npm workspaces only, not pnpm/,
   );
+});
+
+test('a public library generates right after the preset, with the repository the preset was given', async () => {
+  const tree = nxNewFiles();
+  await presetGenerator(tree, {
+    name: 'acme',
+    license: 'MIT',
+    copyrightHolder: 'Acme Ltd',
+    repository: 'https://github.com/acme/source',
+  });
+
+  await libraryGenerator(tree, {
+    importPath: '@acme/signals',
+    visibility: 'public',
+    description: 'Signals of a session.',
+  });
+
+  assert.deepEqual(readJson(tree, 'package.json').repository, {
+    type: 'git',
+    url: 'https://github.com/acme/source',
+  });
+  assert.deepEqual(readJson(tree, 'packages/signals/package.json').repository, {
+    type: 'git',
+    url: 'https://github.com/acme/source',
+    directory: 'packages/signals',
+  });
 });

@@ -15,6 +15,7 @@ export interface RootPackageJson {
   type?: string;
   workspaces?: string[];
   packageManager?: string;
+  repository?: string | { type?: string; url?: string; directory?: string };
   scripts?: Record<string, string>;
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;

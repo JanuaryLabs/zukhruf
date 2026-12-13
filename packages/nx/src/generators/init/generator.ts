@@ -34,11 +34,14 @@ import {
 } from './files.ts';
 import { type LicenseOptions, writeLicense } from './license.ts';
 import { mergeNxJson } from './nx-json.ts';
+import { writeRepository } from './repository.ts';
 import { mergeRootPackageJson } from './root-package-json.ts';
 
 export type InitOptions = {
   /** Claude Code may commit and push without asking (ADR 0029). */
   agentsMayPush?: boolean;
+  /** The GitHub URL of the repo, for the root package.json `repository` (ADR 0032). */
+  repository?: string;
 } & (LicenseOptions | { license?: undefined; copyrightHolder?: undefined });
 
 /** Writes a file only when it is missing. Returns whether it wrote. */
@@ -75,6 +78,9 @@ export default async function initGenerator(
       );
     }
     writeLicense(tree, options, globalThis);
+  }
+  if (options.repository !== undefined) {
+    writeRepository(tree, options.repository);
   }
   mergeNxJson(tree);
   create(tree, 'tsconfig.base.json', tsconfigBase);

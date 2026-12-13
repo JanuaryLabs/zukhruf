@@ -104,7 +104,7 @@ export default async function libraryGenerator(
   // manifest/require-repository-directory in @zukhruf/eslint/nx).
   if (options.visibility === 'public' && repositoryUrl === undefined) {
     throw new Error(
-      `A public package needs the repository of the workspace. Add "repository": { "type": "git", "url": "https://github.com/<owner>/<repo>" } to the root package.json, and run the generator again.`,
+      `A public package needs the repository of the workspace. Run nx g @zukhruf/nx:init --repository=https://github.com/<owner>/<repo>, or add "repository": { "type": "git", "url": "https://github.com/<owner>/<repo>" } to the root package.json, and run the generator again.`,
     );
   }
   writeJson(tree, packageJsonPath, {

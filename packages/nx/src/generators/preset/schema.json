@@ -22,11 +22,16 @@
       "type": "string",
       "description": "Who holds the copyright, on the copyright line of the LICENSE."
     },
+    "repository": {
+      "type": "string",
+      "pattern": "^https://github\\.com/[^/]+/[^/]+$",
+      "description": "The GitHub URL of the repo, https://github.com/<owner>/<repo>: the root package.json gets it as its repository, and each public library copies it."
+    },
     "agentsMayPush": {
       "type": "boolean",
       "default": false,
       "description": "Claude Code may commit and push without asking: .claude/settings.json gets SHARED_CHECKOUT=1 and the git commit and git push permissions."
     }
   },
-  "required": ["name", "license", "copyrightHolder"]
+  "required": ["name", "license", "copyrightHolder", "repository"]
 }

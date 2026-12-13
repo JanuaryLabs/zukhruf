@@ -13,6 +13,11 @@
       "type": "string",
       "description": "Who holds the copyright, on the copyright line of the LICENSE. Give it with license."
     },
+    "repository": {
+      "type": "string",
+      "pattern": "^https://github\\.com/[^/]+/[^/]+$",
+      "description": "The GitHub URL of the repo, https://github.com/<owner>/<repo>: a root package.json with no repository gets it, and each public library copies it."
+    },
     "agentsMayPush": {
       "type": "boolean",
       "default": false,

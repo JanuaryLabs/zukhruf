@@ -232,7 +232,7 @@ test('a public library in a workspace with no repository stops the generator', a
 
   await assert.rejects(
     libraryGenerator(tree, options),
-    /A public package needs the repository of the workspace/,
+    /A public package needs the repository of the workspace\. Run nx g @zukhruf\/nx:init --repository=/,
   );
   assert.equal(tree.exists('packages/signals/package.json'), false);
 });
