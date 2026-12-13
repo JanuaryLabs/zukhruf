@@ -37,7 +37,7 @@ A vector divided by its length, so its length is 1, as `UnitVector.normalize` of
 _Avoid_: Normalized vector
 
 **Embedding cache**:
-The cache of `@zukhruf/embedding-cache` that the collection embeds through. It keeps the vector of each text that the model embedded in the table `embedding_cache` of the database of the collection, so an upsert calls the model only for a new or changed text. A delete does not remove a vector from the embedding cache, so an upsert of the same text after a delete calls no model (#3134, commit ba803520, `src/collection.ts`, [ADR 0002](docs/adr/0002-the-hash-includes-the-model.md)).
+The embedding cache of `@zukhruf/model-middleware` that the collection embeds through. It keeps the vector of each text that the model embedded in the table `model_cache` of the database of the collection, so an upsert calls the model only for a new or changed text. A delete does not remove a vector from the embedding cache, so an upsert of the same text after a delete calls no model (#3134, commit ba803520, `src/collection.ts`, [ADR 0002](docs/adr/0002-the-hash-includes-the-model.md)).
 _Avoid_: Collection, vector table (the embedding cache keeps the vectors of texts, not of documents), hash
 
 **Dimension**:
@@ -69,5 +69,5 @@ The k nearest neighbours of each document published in a date range. For each do
 _Avoid_: Batch search, kNN matrix
 
 **Declaration**:
-The CREATE statements of the tables and the index of a collection, as a `SqliteDeclaration` of `@zukhruf/schema-drift`: `Collection.declaration` for the documents, which the host applies with rows `replace`, and `Collection.cacheDeclaration` for the table `embedding_cache` of the embedding cache, which the host applies with rows `keep`. The collection checks both when it opens, and runs no DDL ([ADR 0008](docs/adr/0008-the-collection-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-collection-exports.md)).
+The CREATE statements of the tables and the index of a collection, as a `SqliteDeclaration` of `@zukhruf/schema-drift`: `Collection.declaration` for the documents, which the host applies with rows `replace`, and `Collection.cacheDeclaration` for the table `model_cache` of the embedding cache, which the host applies with rows `keep`. The collection checks both when it opens, and runs no DDL ([ADR 0008](docs/adr/0008-the-collection-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-collection-exports.md)).
 _Avoid_: Migration, schema setup, install

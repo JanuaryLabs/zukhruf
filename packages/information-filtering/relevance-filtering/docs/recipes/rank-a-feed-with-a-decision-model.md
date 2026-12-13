@@ -6,7 +6,7 @@
 
 ## The steps
 
-1. Make the AI SDK decision model once, and wrap it in a `CoalescingDecisionModel`.
+1. Make the AI SDK decision model once, and wrap it in a `CoalescingDecisionModel` of `@zukhruf/model-middleware`.
 2. For each interest, make a `DecisionScorer` with the wrapped model and the description of the interest. The scorer reads nothing else.
 3. Score the articles, a map by article id, for all interests together with `Promise.all`, with one signal. The model gets one call for each article, with the question of each interest. Ctrl-C aborts the signal and stops the questions.
 4. For each day, show `scores.ranked({ from, to }).slice(0, n)`.
@@ -21,17 +21,14 @@ llama serve -hf LiquidAI/d1-2B-GGUF:Q8_0
 ```
 
 ```sh
-npm install @zukhruf/relevance-filtering ai @ai-sdk/typesafe-ai zod
+npm install @zukhruf/relevance-filtering @zukhruf/model-middleware ai @ai-sdk/typesafe-ai zod
 ```
 
 ```ts title="rank-with-a-decision-model.ts"
 import { createTypeSafeAi } from '@ai-sdk/typesafe-ai';
 
-import {
-  CoalescingDecisionModel,
-  DecisionScorer,
-  UtilityThreshold,
-} from '@zukhruf/relevance-filtering';
+import { CoalescingDecisionModel } from '@zukhruf/model-middleware';
+import { DecisionScorer, UtilityThreshold } from '@zukhruf/relevance-filtering';
 
 // One call for each article asks the questions of all the interests.
 const model = new CoalescingDecisionModel(

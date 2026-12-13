@@ -27,7 +27,7 @@
       "path": "../vectors/tsconfig.lib.json"
     },
     {
-      "path": "../embedding-cache/tsconfig.lib.json"
+      "path": "../model-middleware/tsconfig.lib.json"
     }
   ]
 }

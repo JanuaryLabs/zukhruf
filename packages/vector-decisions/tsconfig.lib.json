@@ -18,7 +18,7 @@
       "path": "../fs/tsconfig.lib.json"
     },
     {
-      "path": "../embedding-cache/tsconfig.lib.json"
+      "path": "../model-middleware/tsconfig.lib.json"
     },
     {
       "path": "../async/tsconfig.lib.json"

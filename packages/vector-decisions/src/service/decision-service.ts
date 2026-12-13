@@ -5,8 +5,8 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { wrapEmbeddingModel } from 'ai';
 
-import { embeddingCacheMiddleware } from '@zukhruf/embedding-cache';
-import { SqliteEmbeddingCacheStore } from '@zukhruf/embedding-cache/sqlite';
+import { embeddingCacheMiddleware } from '@zukhruf/model-middleware';
+import { SqliteModelCacheStore } from '@zukhruf/model-middleware/sqlite';
 import type { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 
 import {
@@ -71,7 +71,7 @@ export class DecisionService {
   // The table of the embedding cache in the database of the service. The host
   // applies it before load.
   static readonly declaration: SqliteDeclaration =
-    SqliteEmbeddingCacheStore.declaration('embedding_cache');
+    SqliteModelCacheStore.declaration('model_cache');
 
   readonly #head: CosineAbstention;
   readonly #vectors: Vectors;
@@ -110,9 +110,9 @@ export class DecisionService {
       middleware: [
         embeddingGemmaPrompt('Classification'),
         embeddingCacheMiddleware({
-          store: new SqliteEmbeddingCacheStore({
+          store: new SqliteModelCacheStore({
             database: options.database,
-            table: 'embedding_cache',
+            table: 'model_cache',
           }),
         }),
         vennUnitVectors(),

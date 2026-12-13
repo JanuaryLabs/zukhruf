@@ -11,7 +11,7 @@ Paths on the left were in `deepagents/packages/retrieval/src/lib`, at the commit
 ## Copied with changes
 
 **`stores/sqlite/sqlite.ts` (`SQLiteStore.upsertDoc` and `index`) → `collection.ts` (`Collection.upsert`).**
-deepagents compared the stored hash (`stores/cid.ts`, `cid`) with the new hash in the `WHERE` of its `ON CONFLICT` update. This copy keeps no hash: it embeds every text through a model wrapped with `@zukhruf/embedding-cache`, which calls the model only for the texts it did not embed before, in one `embedMany` call ([ADR 0002](./adr/0002-the-hash-includes-the-model.md), amendment of 2026-11-19).
+deepagents compared the stored hash (`stores/cid.ts`, `cid`) with the new hash in the `WHERE` of its `ON CONFLICT` update. This copy keeps no hash: it embeds every text through a model wrapped with `embeddingCacheMiddleware` of `@zukhruf/model-middleware`, which calls the model only for the texts it did not embed before, in one `embedMany` call ([ADR 0002](./adr/0002-the-hash-includes-the-model.md), amendment of 2026-11-19).
 Other changes:
 
 - One vector for each document, not one vector for each chunk. There is no chunker. The caller chooses the text. One vector for each chunk (MaxP) waits for a consumer that needs it.

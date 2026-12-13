@@ -2,8 +2,8 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { embedMany, wrapEmbeddingModel } from 'ai';
 
-import { embeddingCacheMiddleware } from '@zukhruf/embedding-cache';
-import { SqliteEmbeddingCacheStore } from '@zukhruf/embedding-cache/sqlite';
+import { embeddingCacheMiddleware } from '@zukhruf/model-middleware';
+import { SqliteModelCacheStore } from '@zukhruf/model-middleware/sqlite';
 import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 import { transaction } from '@zukhruf/sqlite-transaction';
 import { DimensionMismatchError, UnitVector, Vector } from '@zukhruf/vectors';
@@ -29,7 +29,7 @@ export type CollectionOptions = {
 };
 
 // The table of the embedding cache that a collection embeds through.
-const CACHE_TABLE = 'embedding_cache';
+const CACHE_TABLE = 'model_cache';
 
 // The embeddings of documents, one vector for each document, in a SQLite
 // database. The collection searches its table through a VectorSearch.
@@ -58,7 +58,7 @@ export class Collection {
   // again, and an upsert calls the model only for a new text (docs/adr/0002,
   // docs/adr/0008).
   static readonly cacheDeclaration =
-    SqliteEmbeddingCacheStore.declaration(CACHE_TABLE);
+    SqliteModelCacheStore.declaration(CACHE_TABLE);
 
   readonly #database: DatabaseSync;
   readonly #model: ReturnType<typeof wrapEmbeddingModel>;
@@ -75,7 +75,7 @@ export class Collection {
     this.#model = wrapEmbeddingModel({
       model: options.model,
       middleware: embeddingCacheMiddleware({
-        store: new SqliteEmbeddingCacheStore({
+        store: new SqliteModelCacheStore({
           database: this.#database,
           table: CACHE_TABLE,
         }),

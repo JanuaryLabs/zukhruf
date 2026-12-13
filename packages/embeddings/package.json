@@ -41,7 +41,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@zukhruf/embedding-cache": "^0.8.70",
+    "@zukhruf/model-middleware": "^0.8.70",
     "@zukhruf/schema-drift": "^0.8.70",
     "@zukhruf/sqlite-transaction": "^0.8.70",
     "@zukhruf/vectors": "^0.8.70",

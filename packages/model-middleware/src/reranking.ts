@@ -1,0 +1,181 @@
+import type {
+  RerankingModelV4,
+  RerankingModelV4CallOptions,
+  RerankingModelV4Result,
+} from '@ai-sdk/provider';
+
+import { decodeFloat64, encodeFloat64 } from './float64.ts';
+import { cacheKey, undecodable } from './key.ts';
+import { type ModelCacheStore, storeOptions } from './store.ts';
+
+/**
+ * A middleware of a reranking model, member for member as
+ * `EmbeddingModelV4Middleware` of `@ai-sdk/provider`. The AI SDK has none for
+ * a reranking model (docs/adr/0009).
+ */
+export type RerankingModelMiddleware = {
+  readonly specificationVersion: 'v4';
+  /** Overrides the provider of the wrapped model. */
+  overrideProvider?: (options: { model: RerankingModelV4 }) => string;
+  /** Overrides the model id of the wrapped model. */
+  overrideModelId?: (options: { model: RerankingModelV4 }) => string;
+  /** Transforms the params before they reach the next middleware or the model. */
+  transformParams?: (options: {
+    params: RerankingModelV4CallOptions;
+    model: RerankingModelV4;
+  }) => PromiseLike<RerankingModelV4CallOptions>;
+  /** Wraps the rerank call. `params` are the transformed params. */
+  wrapRerank?: (options: {
+    doRerank: () => PromiseLike<RerankingModelV4Result>;
+    params: RerankingModelV4CallOptions;
+    model: RerankingModelV4;
+  }) => PromiseLike<RerankingModelV4Result>;
+};
+
+/**
+ * Wraps a reranking model with middleware, as `wrapEmbeddingModel` of the AI
+ * SDK wraps an embedding model: the first middleware transforms the params
+ * first, and the last one sits next to the model.
+ */
+export function wrapRerankingModel({
+  model,
+  middleware,
+  modelId,
+  providerId,
+}: {
+  readonly model: RerankingModelV4;
+  readonly middleware:
+    RerankingModelMiddleware | readonly RerankingModelMiddleware[];
+  readonly modelId?: string;
+  readonly providerId?: string;
+}): RerankingModelV4 {
+  return [middleware]
+    .flat()
+    .toReversed()
+    .reduce<RerankingModelV4>(
+      (
+        inner,
+        { transformParams, wrapRerank, overrideProvider, overrideModelId },
+      ) => ({
+        specificationVersion: 'v4',
+        provider:
+          providerId ?? overrideProvider?.({ model: inner }) ?? inner.provider,
+        modelId:
+          modelId ?? overrideModelId?.({ model: inner }) ?? inner.modelId,
+        async doRerank(params) {
+          const transformed =
+            transformParams === undefined
+              ? params
+              : await transformParams({ params, model: inner });
+          const doRerank = () => inner.doRerank(transformed);
+          return wrapRerank === undefined
+            ? await doRerank()
+            : await wrapRerank({ doRerank, params: transformed, model: inner });
+        },
+      }),
+      model,
+    );
+}
+
+// The value is the score as one float64, little-endian (docs/adr/0004).
+const FORMAT = 1;
+
+/**
+ * Keeps one score for each (query, document). Each call reads the keys of its
+ * documents with one `store.get`, ranks the distinct misses with one call of
+ * the model without `topN`, writes their scores with one `store.set`, and
+ * gives every document sorted by its score, cut to `topN`. For pointwise
+ * rerankers only: a listwise reranker scores a document against the others
+ * (docs/adr/0010).
+ */
+export function rerankingCacheMiddleware({
+  store,
+}: {
+  readonly store: ModelCacheStore;
+}): RerankingModelMiddleware {
+  return {
+    specificationVersion: 'v4',
+    async wrapRerank({ params, model }) {
+      const { documents, topN, ...call } = params;
+      const options = storeOptions(params.abortSignal);
+      const keys = documents.values.map((document) =>
+        cacheKey(
+          'reranking',
+          FORMAT,
+          model,
+          params.providerOptions ?? null,
+          params.query,
+          document,
+        ),
+      );
+      const scores = new Map(
+        [...(await store.get(keys, options))].map(([key, value]) => [
+          key,
+          score(key, value),
+        ]),
+      );
+      // The index of the first document of each key that the store does not hold.
+      const misses = new Map<string, number>();
+      for (const [index, key] of keys.entries())
+        if (!scores.has(key) && !misses.has(key)) misses.set(key, index);
+
+      let result: Omit<RerankingModelV4Result, 'ranking'> = {};
+      if (misses.size > 0) {
+        const missKeys = [...misses.keys()];
+        const indexes = [...misses.values()];
+        const { ranking, ...rest } = await model.doRerank({
+          ...call,
+          documents:
+            documents.type === 'text'
+              ? {
+                  type: 'text',
+                  values: indexes.map((index) => documents.values[index]!),
+                }
+              : {
+                  type: 'object',
+                  values: indexes.map((index) => documents.values[index]!),
+                },
+        });
+        const fresh = new Map<string, number>();
+        for (const { index, relevanceScore } of ranking) {
+          const key = Number.isInteger(index) ? missKeys[index] : undefined;
+          if (key === undefined)
+            throw new Error(
+              `The model ranked the index ${index} of ${missKeys.length} documents.`,
+            );
+          if (fresh.has(key))
+            throw new Error(`The model ranked the document ${index} twice.`);
+          fresh.set(key, relevanceScore);
+        }
+        if (fresh.size !== missKeys.length)
+          throw new Error(
+            `The model ranked ${fresh.size} of ${missKeys.length} documents.`,
+          );
+        await store.set(
+          new Map(
+            [...fresh].map(([key, value]) => [key, encodeFloat64([value])]),
+          ),
+          options,
+        );
+        for (const [key, value] of fresh) scores.set(key, value);
+        result = rest;
+      }
+
+      const ranking = keys
+        .map((key, index) => ({ index, relevanceScore: scores.get(key)! }))
+        .sort(
+          (a, b) => b.relevanceScore - a.relevanceScore || a.index - b.index,
+        );
+      return {
+        ...result,
+        ranking: topN === undefined ? ranking : ranking.slice(0, topN),
+      };
+    },
+  };
+}
+
+function score(key: string, value: Uint8Array): number {
+  const [only, ...more] = decodeFloat64(key, value);
+  if (only === undefined || more.length > 0) throw undecodable(key);
+  return only;
+}

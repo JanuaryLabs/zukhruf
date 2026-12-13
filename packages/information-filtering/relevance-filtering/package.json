@@ -48,6 +48,7 @@
   "devDependencies": {
     "@zukhruf/embeddings": "^0.8.70",
     "@zukhruf/evals": "^0.8.70",
+    "@zukhruf/model-middleware": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/random": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70"

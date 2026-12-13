@@ -75,7 +75,7 @@ describe('Collection', () => {
       (error) => {
         assert.ok(error instanceof SchemaDriftError);
         assert.deepEqual(error.objects, [
-          { name: 'embedding_cache', kind: 'table', drift: 'missing' },
+          { name: 'model_cache', kind: 'table', drift: 'missing' },
         ]);
         return true;
       },
@@ -83,7 +83,7 @@ describe('Collection', () => {
     assert.equal(
       database
         .prepare(
-          "SELECT count(*) AS tables FROM sqlite_schema WHERE name = 'embedding_cache'",
+          "SELECT count(*) AS tables FROM sqlite_schema WHERE name = 'model_cache'",
         )
         .get()?.tables,
       0,

@@ -1,0 +1,34 @@
+# The package holds every decorator of an AI SDK model, and is `@zukhruf/model-middleware`
+
+Status: Accepted 2026-12-13 (backlog #8012).
+
+Decision-makers: Ezz chose the cut (cut C of the research on the model packages) and the name on 2026-12-13, and gave his go on the API paper of #8012 the same day. It widens the ruling of #5415. The zukhruf session that built #8012 chose the file layout and the tests.
+
+The knowledge "keep the answer of a model under the sha256 of the model, its options and its input; the first write wins; the store has get and set" was in three places: `@zukhruf/embedding-cache`, the language-model cache of offers-evals (`packages/provider/src/cache.ts`, #4241), and the rerank need of #8012 (retrieval-eval reranks the top 100 of each query with `mongodb/rerank-3-lite`, about $0.10 and one minute for each run whose inputs did not change). That is strike 3. A fourth place keeps each decision answer of context-compiler in its own table (relevance-filtering README, "Who uses it").
+
+`CoalescingDecisionModel` is a decorator of an AI SDK decision model with no domain of its own. It sat in `@zukhruf/relevance-filtering`, so a host that wanted only request coalescing imported a package that ranks articles.
+
+.NET keeps every decorator of a model in one package, `Microsoft.Extensions.AI` (`CachingChatClient`, `DistributedCachingChatClient`, `CachingEmbeddingGenerator`, `DistributedCachingEmbeddingGenerator`, and its logging and OpenTelemetry clients). The AI SDK keeps every `wrap*Model` and its middlewares in `ai`. LiteLLM has one `Cache` for every call type.
+
+## Decision
+
+- `@zukhruf/embedding-cache` becomes `@zukhruf/model-middleware`, by a move of its folder. The old name is not kept, and no alias package ships.
+- The package holds every decorator of an AI SDK model: the cache middlewares of embedding, reranking and language models, the reranking middleware shape and its wrap function, and `CoalescingDecisionModel`.
+- The subpaths stay: the root (the middlewares, the store interface, the memory store, `CoalescingDecisionModel`), `/sqlite` and `/sqlserver`.
+- The runtime dependencies stay `@ai-sdk/provider` (types only), `@zukhruf/schema-drift` and `@zukhruf/sql`. The package has no runtime dependency on `ai`.
+
+## Considered Options
+
+- **One package for each decorator (`embedding-cache`, `rerank-cache`, `language-model-cache`, `decision-coalescing`).** Each would copy the store, the key and the two SQL tables, which is the copy that strike 3 ends.
+- **The cache in `@zukhruf/retrieval`, beside the reranker.** retrieval takes any `RerankingModel`; a cache in it would make every host of a language model depend on retrieval.
+- **`CoalescingDecisionModel` stays in relevance-filtering.** context-compiler imports a ranking package for a decorator.
+
+## Consequences
+
+- Each consumer changes its import and takes the new table `model_cache` (ADR 0008). zukhruf's `@zukhruf/embeddings`, `@zukhruf/vector-decisions` and `@zukhruf/relevance-filtering` move in the same change; retrieval-eval, agent-backlog, offers-evals and context-compiler move after the release, each with an item in its own backlog.
+- npm keeps `@zukhruf/embedding-cache` at its last version.
+
+## Confirmation
+
+- `src/package.test.ts`: a consumer imports each subpath by the new name, the root exports the six names, and the runtime dependencies are `@ai-sdk/provider`, `@zukhruf/schema-drift` and `@zukhruf/sql`; the built files import only `node:` built-ins, the two `@zukhruf` packages and their own files.
+- Leaders: `Microsoft.Extensions.AI` (one package of chat and embedding decorators), `ai` (`wrapLanguageModel`, `wrapEmbeddingModel`, `wrapImageModel` in `src/middleware`), LiteLLM `litellm/caching/caching.py` (one `Cache` for completion, embedding and rerank).

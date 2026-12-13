@@ -9,28 +9,31 @@
   "exclude": ["src/**/*.test.ts"],
   "references": [
     {
+      "path": "../../vectors/tsconfig.lib.json"
+    },
+    {
+      "path": "../../async/tsconfig.lib.json"
+    },
+    {
+      "path": "../../model-middleware/tsconfig.lib.json"
+    },
+    {
+      "path": "../../evals/tsconfig.lib.json"
+    },
+    {
+      "path": "../../parameterized-test/tsconfig.lib.json"
+    },
+    {
       "path": "../../sqlite/open/tsconfig.lib.json"
     },
     {
       "path": "../../embeddings/tsconfig.lib.json"
     },
     {
-      "path": "../../evals/tsconfig.lib.json"
-    },
-    {
       "path": "../../statistics/tsconfig.lib.json"
     },
     {
       "path": "../../random/tsconfig.lib.json"
-    },
-    {
-      "path": "../../vectors/tsconfig.lib.json"
-    },
-    {
-      "path": "../../parameterized-test/tsconfig.lib.json"
-    },
-    {
-      "path": "../../async/tsconfig.lib.json"
     }
   ]
 }

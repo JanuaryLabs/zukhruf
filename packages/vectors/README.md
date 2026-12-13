@@ -283,7 +283,7 @@ The package is designed for its domain. Each program below moves onto it and dro
 | `@zukhruf/relevance-filtering` | a hand-written cosine in `src/similarity-scorer.ts`                | `UnitVector`, `dot`                            |
 | datahub                        | none                                                               | `sqlserver.toSql`, `sqlType`                   |
 
-The cache that embeds only new text is its own package, `@zukhruf/embedding-cache` ([ADR 0008](./docs/adr/0008-the-embedding-cache-decorates-the-model-and-lives-outside-this-package.md)).
+The cache that embeds only new text is `embeddingCacheMiddleware` of its own package, `@zukhruf/model-middleware` ([ADR 0008](./docs/adr/0008-the-embedding-cache-decorates-the-model-and-lives-outside-this-package.md)).
 
 ## Later
 

@@ -6,9 +6,9 @@ import { test } from 'node:test';
 import { embedMany, wrapEmbeddingModel } from 'ai';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
-import { embeddingCacheMiddleware } from '@zukhruf/embedding-cache';
-import { SqliteEmbeddingCacheStore } from '@zukhruf/embedding-cache/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
+import { embeddingCacheMiddleware } from '@zukhruf/model-middleware';
+import { SqliteModelCacheStore } from '@zukhruf/model-middleware/sqlite';
 import { open } from '@zukhruf/sqlite-open';
 
 import {
@@ -66,7 +66,7 @@ function reader(
   prompt: ReaderPrompt = 'Classification',
 ) {
   const database = open(path);
-  SqliteEmbeddingCacheStore.declaration('embedding_cache').apply(database, {
+  SqliteModelCacheStore.declaration('model_cache').apply(database, {
     rows: 'keep',
   });
   return {
@@ -75,9 +75,9 @@ function reader(
       middleware: [
         embeddingGemmaPrompt(prompt),
         embeddingCacheMiddleware({
-          store: new SqliteEmbeddingCacheStore({
+          store: new SqliteModelCacheStore({
             database,
-            table: 'embedding_cache',
+            table: 'model_cache',
           }),
         }),
         vennUnitVectors(),
