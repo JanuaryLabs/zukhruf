@@ -1,5 +1,7 @@
 # A test collection holds ignoreIdenticalIds and refuses a judged document its corpus lacks, and a layout reads its parts
 
+Superseded in part on 2026-12-13 (#8032) for decision 5. No measure reads `ignoreIdenticalIds`, but `RelevanceEvaluator` drops a query's own document before any measure, and `DepthPool` drops it before the cut, so the host no longer drops it ([ranking ADR 0016](./0016-a-relevance-evaluator-scores-runs-on-a-test-collection-and-a-depth-pool-pools-them-as-the-leaders-of-ranked-lists-do.md)).
+
 Status: Accepted 2026-12-13 (backlog #8018).
 
 Decision-makers: Ezz, on 2026-12-12 (#8018, dialog "Go"): `ignoreIdenticalIds` moves from retrieval-eval into `TestCollection`, required, with the check of retrieval-eval's `CollectionLoader` that each judged document is in the corpus, and `Layout.read` gives the corpus, the queries and the qrels; and on 2026-12-13 (#8018, dialog "Correct it"): the grade scale and its check stay in retrieval-eval with its judge, and evals refuses no grade. The zukhruf session 68b199a0, on the name `SplitData` and on one problem for each refusal, from the sources below.

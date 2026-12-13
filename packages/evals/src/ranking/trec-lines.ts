@@ -3,6 +3,14 @@
 const TREC_SPACE = /[ \t\n\v\f\r]+/;
 const BYTE_ORDER_MARK = String.fromCodePoint(0xfeff);
 
+// A number as both trec_eval's strtod and Python's float(), the reader of
+// pytrec_eval, ranx, ir_measures and trectools, read it whole: a decimal
+// number with an optional sign, fraction and exponent. strtod also reads hex,
+// and float() also reads underscores, and each of them reads the other's form
+// otherwise or not at all.
+export const DECIMAL =
+  /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+
 /** A line of a TREC file that holds fields: its number from 1, its text and its fields. */
 export type TrecLine = {
   readonly number: number;

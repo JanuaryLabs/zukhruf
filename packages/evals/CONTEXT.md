@@ -269,8 +269,16 @@ A named part of a Hugging Face dataset repository with its own corpus, queries a
 _Avoid_: config (one entry of the card's `configs`; a subset has three), subset alone (in `./structured`, a subset has its own scorers)
 
 **Format**:
-How one file of qrels or of a run is written: a Strategy with `parse(text)` and `stringify(value)`. `TrecQrels`, `BeirQrels` and `JsonQrels` implement `QrelsFormat`; `TrecRun` implements `RunFormat` (ranking ADR 0013).
+How one file of qrels, of a run or of its scores is written: a Strategy with `parse(text)` and `stringify(value)`. `TrecQrels`, `BeirQrels` and `JsonQrels` implement `QrelsFormat`; `TrecRun` implements `RunFormat` (ranking ADR 0013); `TrecRes` reads and writes the run scores as trec_eval's `-q` text, trectools' name for that file (ranking ADR 0016).
 _Avoid_: parser, serializer (each names one direction)
+
+**Relevance evaluator**:
+The scorer of runs on one test collection with named measures, pytrec_eval's `RelevanceEvaluator(qrels, measures).evaluate(run)`. `RelevanceEvaluator` holds the collection and the measures, and `evaluate(run)` gives the run scores and the mean of each measure (`meanScores`, ranx's `run.mean_scores`, through `Totals`). It scores each judged query, a query that the run lacks as 0 (trec_eval's `-c`), and drops a query's own document first when the collection sets `ignoreIdenticalIds` (ranking ADR 0016).
+_Avoid_: run scorer, evaluator alone (pytrec_eval's full name says what it evaluates)
+
+**Run scores**:
+The value of each measure for each query of one run, and the run's name: the lines of trec_eval's `-q` output, ranx's `run.scores`. `RunScores` holds them as measure → query → value. The `all` line of each measure in the `-q` text is trec_eval's mean, a plain sum over the count, which can differ from `meanScores` in the last bit (ranking ADR 0016).
+_Avoid_: scores file (the file is the host's; `TrecRes` gives its text)
 
 **Ranking**:
 One ranked list compared with the qrels of its query: the grade at each rank (undefined for a document that the qrels do not hold), the relevant and the judged nonrelevant documents of the qrels, and the ideal grades. `RankingComparer` gives it, and each measure of `./ranking` reads it.
@@ -283,6 +291,10 @@ The lowest grade that a binary measure reads as relevant: trec_eval's `-l`, ir_m
 
 **Pool**:
 The documents that a test collection graded, as trec_eval reads the qrels: each document that the qrels hold. A grade below 0 is in the pool but unjudged, such as a document that a sampled pool did not grade (trec_eval's `RELVALUE_UNJUDGED`); a document that the qrels do not hold is not in the pool (`RELVALUE_NONPOOL`).
+
+**Depth-k pool**:
+TREC's pool of the pairs to judge: for each query of a test collection, the union of each run's first k documents in trec_eval's order (trectools' `TrecPoolMaker.make_pool(runs, strategy="topX")`). `DepthPool({ depth }).pool(collection, runs)` gives a `Pool`: a pair that the qrels grade keeps its grade, and any other pooled pair gets -1, in the pool but not judged. With `ignoreIdenticalIds`, a query's own document leaves each list before the cut. `select('to-grade')` gives the pairs whose grade is below 0, the ones a judge grades (ranking ADR 0016).
+_Avoid_: pool alone outside `./ranking` (`@zukhruf/pool` is a worker pool), hole (BEIR's word)
 
 **Unjudged document**:
 A document of a ranked list that the qrels do not hold, or that they grade below 0. Most measures read it as not relevant: it gains nothing, but it takes its rank. `Unjudged` gives the share of them in the first k ranks (trec_eval's `unj`).

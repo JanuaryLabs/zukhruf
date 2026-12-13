@@ -1,13 +1,6 @@
 import type { RunFormat } from './run-format.ts';
 import { Run } from './run.ts';
-import { trecId, trecLines } from './trec-lines.ts';
-
-// A score as both trec_eval's strtod and Python's float(), the reader of
-// pytrec_eval, ranx and ir_measures, read it whole: a decimal number with an
-// optional sign, fraction and exponent. strtod also reads hex, and float()
-// also reads underscores, and each of them reads the other's form otherwise
-// or not at all.
-const DECIMAL = /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+import { DECIMAL, trecId, trecLines } from './trec-lines.ts';
 
 /** TREC run lines, `query iteration document rank score name`. */
 export class TrecRun implements RunFormat {
