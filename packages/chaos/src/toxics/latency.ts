@@ -1,4 +1,4 @@
-import type { Link, Stream, Toxic } from '../toxic.ts';
+import type { Stream, Toxic, ToxicStub } from '../toxic.ts';
 import { wait } from './wait.ts';
 
 export interface LatencyOptions {
@@ -29,10 +29,10 @@ export class Latency implements Toxic {
     this.#latency = latency;
   }
 
-  async pipe(chunks: AsyncIterable<Buffer>, link: Link): Promise<void> {
+  async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub): Promise<void> {
     const arrivals: Arrival[] = [];
     let arrived = Promise.withResolvers<void>();
-    const now = () => link.clock.performance.now();
+    const now = () => stub.clock.performance.now();
     void (async () => {
       try {
         for await (const chunk of chunks) {
@@ -52,10 +52,10 @@ export class Latency implements Toxic {
         continue;
       }
       const arrival = arrivals.shift()!;
-      await wait(arrival.at + this.#latency - now(), link);
+      await wait(arrival.at + this.#latency - now(), stub);
       if (arrival.kind === 'end') return;
       if (arrival.kind === 'error') throw arrival.error;
-      await link.write(arrival.chunk);
+      await stub.write(arrival.chunk);
     }
   }
 }

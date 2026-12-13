@@ -1,4 +1,4 @@
-import type { Link, Stream, Toxic } from '../toxic.ts';
+import type { Stream, Toxic, ToxicStub } from '../toxic.ts';
 import { wait } from './wait.ts';
 
 export interface ResetPeerOptions {
@@ -21,8 +21,8 @@ export class ResetPeer implements Toxic {
     this.#timeout = timeout;
   }
 
-  async pipe(chunks: AsyncIterable<Buffer>, link: Link): Promise<void> {
+  async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub): Promise<void> {
     await chunks[Symbol.asyncIterator]().next();
-    if (await wait(this.#timeout, link)) link.reset();
+    if (await wait(this.#timeout, stub)) stub.reset();
   }
 }

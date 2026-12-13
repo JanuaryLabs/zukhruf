@@ -20,9 +20,9 @@ _Avoid_: Direction (in the API), side
 A fault that acts on one stream of each connection of a proxy: it reads the chunks of the stream and writes the chunks that reach the other side, none when it drops them. Toxiproxy's toxic.
 _Avoid_: Fault (for the object), filter, middleware
 
-**Link**:
-What a toxic gets for one stream of one connection: the clock of the proxy, the write of a chunk to the other side, a signal that aborts at the removal of the toxic and at the disposal of the proxy, and the reset and the close of the connection. Toxiproxy's link and its stub, whose Interrupt the signal is.
-_Avoid_: Context, connection (for the object that a toxic gets)
+**ToxicStub**:
+What a toxic gets for one stream of one connection: the clock of the proxy, the write of a chunk to the other side, a signal that aborts at the removal of the toxic and at the disposal of the proxy, and the reset and the close of the connection. Toxiproxy's `ToxicStub`, whose `Interrupt` the signal is.
+_Avoid_: Link (Toxiproxy's `ToxicLink` is the chain of the stubs of one stream), context, connection (for the object that a toxic gets)
 
 **Partition**:
 A network that stops with no reset and no close: no byte passes in either direction, and the proxy closes no socket. `Timeout` with `timeout: 0` on both streams. A close of a peer still goes through.
@@ -33,5 +33,5 @@ A stream that stops after a count of bytes and keeps its connection open. `Stall
 _Avoid_: Limit, freeze
 
 **Vanish**:
-A side of a connection that is gone with no word: no byte, no end and no reset (ECONNRESET) of it reaches the other side, as a gateway for a machine that stopped; any other error of its socket ends the connection. `Vanish`; our own term (mutex ADR 0035).
+A side of a connection that is gone with no word: no byte, no end and no reset (ECONNRESET) of it reaches the other side, as a gateway for a machine that stopped; any other error of its socket ends the connection. `Vanish`; our own term (mutex ADR 0035). Toxiproxy gets the same with a `timeout` of 0 and then a `slow_close` on the same stream, for as long as the delay of the `slow_close` (probed on 2026-12-13 against Toxiproxy 2.13.0).
 _Avoid_: Partition (it forwards the close), disappear

@@ -2,7 +2,7 @@ import { once } from 'node:events';
 
 import { Latch } from '@zukhruf/async';
 
-import type { Link, Stream, Toxic } from '../toxic.ts';
+import type { Stream, Toxic, ToxicStub } from '../toxic.ts';
 
 export interface StallAfterOptions {
   readonly stream: Stream;
@@ -32,7 +32,7 @@ export class StallAfter implements Toxic {
 
   async pipe(
     chunks: AsyncIterable<Buffer>,
-    { signal, write }: Link,
+    { signal, write }: ToxicStub,
   ): Promise<void> {
     const iterator = chunks[Symbol.asyncIterator]();
     let left = this.#bytes;

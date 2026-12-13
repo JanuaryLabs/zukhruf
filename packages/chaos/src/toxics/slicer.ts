@@ -1,4 +1,4 @@
-import type { Link, Stream, Toxic } from '../toxic.ts';
+import type { Stream, Toxic, ToxicStub } from '../toxic.ts';
 import { wait } from './wait.ts';
 
 export interface SlicerOptions {
@@ -7,7 +7,7 @@ export interface SlicerOptions {
   readonly averageSize: number;
   /** Whole bytes; from 0 to `averageSize`. */
   readonly sizeVariation: number;
-  /** Milliseconds after each piece. */
+  /** Whole microseconds after each piece, as Toxiproxy's `delay`. */
   readonly delay: number;
 }
 
@@ -37,21 +37,25 @@ export class Slicer implements Toxic {
       throw new RangeError(
         `sizeVariation must be a whole number from 0 to averageSize: ${sizeVariation}`,
       );
+    if (!Number.isInteger(delay))
+      throw new RangeError(
+        `delay must be a whole number of microseconds: ${delay}`,
+      );
     this.stream = stream;
     this.#averageSize = averageSize;
     this.#sizeVariation = sizeVariation;
     this.#delay = delay;
   }
 
-  async pipe(chunks: AsyncIterable<Buffer>, link: Link): Promise<void> {
+  async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub): Promise<void> {
     for await (const chunk of chunks) {
       const cuts = this.#cuts(0, chunk.length);
       for (let start = 0, index = 0; index < cuts.length; index++) {
         const end = cuts[index]!;
-        await link.write(chunk.subarray(start, end));
+        await stub.write(chunk.subarray(start, end));
         start = end;
-        if (!(await wait(this.#delay, link))) {
-          if (start < chunk.length) await link.write(chunk.subarray(start));
+        if (!(await wait(this.#delay / 1000, stub))) {
+          if (start < chunk.length) await stub.write(chunk.subarray(start));
           return;
         }
       }

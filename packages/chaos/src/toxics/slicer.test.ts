@@ -4,10 +4,10 @@ import { createClock } from '@sinonjs/fake-timers';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { type Link, Slicer, type Toxic } from '../index.ts';
+import { Slicer, type Toxic, type ToxicStub } from '../index.ts';
 import { Received, eventually, proxied, settle } from '../testing/proxied.ts';
 
-test('splits a chunk into pieces of about averageSize bytes by halving it, and waits delay ms after each piece', async () => {
+test('splits a chunk into pieces of about averageSize bytes by halving it, and waits delay microseconds after each piece', async () => {
   const clock = createClock();
   await using hop = await proxied(clock);
   const { client, server } = await hop.connect();
@@ -17,7 +17,7 @@ test('splits a chunk into pieces of about averageSize bytes by halving it, and w
       stream: 'upstream',
       averageSize: 2,
       sizeVariation: 0,
-      delay: 100,
+      delay: 100_000,
     }),
   );
 
@@ -43,7 +43,7 @@ test('at the removal, the rest of the chunk goes on with no more delay', async (
       stream: 'upstream',
       averageSize: 1,
       sizeVariation: 0,
-      delay: 60_000,
+      delay: 60_000_000,
     }),
   );
   client.write('abcd');
@@ -62,6 +62,7 @@ void test.each(
     { averageSize: 0.5, sizeVariation: 0 },
     { averageSize: 4.5, sizeVariation: 0 },
     { averageSize: 4, sizeVariation: 1.5 },
+    { averageSize: 4, sizeVariation: 0, delay: 1.5 },
   ],
   (options) =>
     test(`refuses ${JSON.stringify(options)} with a RangeError, as Toxiproxy's Validate`, () => {
@@ -88,7 +89,7 @@ test('a sizeVariation up to averageSize is valid, and each piece is at most aver
   using _pieces = hop.proxy.add(
     new (class Pieces implements Toxic {
       readonly stream = 'upstream';
-      async pipe(chunks: AsyncIterable<Buffer>, { write }: Link) {
+      async pipe(chunks: AsyncIterable<Buffer>, { write }: ToxicStub) {
         for await (const chunk of chunks) {
           pieces.push(chunk.length);
           await write(chunk);

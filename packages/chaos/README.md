@@ -1,6 +1,6 @@
 # @zukhruf/chaos
 
-> **In build (backlog #6078).** The API on paper was approved on 2026-11-28, and it is built as the paper shows, with `Link.signal` added on 2026-11-28 ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)); testing's database tests, mutex's fault hops and elt's two SQL Server tests moved onto it (#6078). Each decision is an accepted ADR, and each detail that the review decided is in [Decided in the review](#decided-in-the-review).
+> **In build (backlog #6078).** The API on paper was approved on 2026-11-28, and it is built as the paper shows, with `ToxicStub.signal` added on 2026-11-28 (named `Link` until 2026-12-13) ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)); testing's database tests, mutex's fault hops and elt's two SQL Server tests moved onto it (#6078). Each decision is an accepted ADR, and each detail that the review decided is in [Decided in the review](#decided-in-the-review).
 
 Put faults between a client of a test and a real server. A `Proxy` forwards each connection to its upstream, the real server. A `Server` of `@zukhruf/net` serves it on a free port, and the client connects to that port in place of the server's. `proxy.add(toxic)` puts a fault on one stream of each connection, also of each connection that is open: a latency, a partition, a reset, a stall after a count of bytes, a side that vanishes. The model is [Toxiproxy](https://github.com/Shopify/toxiproxy), in the process of the test ([ADR 0001](./docs/adr/0001-a-tool-package-on-net-holds-the-faults-that-a-proxy-injects-between-a-client-and-a-real-server.md)).
 
@@ -60,11 +60,11 @@ Declare the proxy before the serving. `await using` then closes the serving firs
 
 | Fault                                   | Toxic                                                                                                                             |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| A slow link                             | `new Latency({ stream, latency })`: each chunk and the end arrive `latency` ms late.                                              |
+| A slow network                          | `new Latency({ stream, latency })`: each chunk and the end arrive `latency` ms late.                                              |
 | A partition                             | `new Timeout({ stream, timeout: 0 })` on both streams: chunks drop, and the proxy closes no socket.                               |
 | No answer, then a close                 | `new Timeout({ stream, timeout })`: chunks drop, and the connection closes after `timeout` ms.                                    |
 | A reset                                 | `new ResetPeer({ stream, timeout })`: at the first chunk, after `timeout` ms, a TCP reset.                                        |
-| Small reads                             | `new Slicer({ stream, averageSize, sizeVariation, delay })`                                                                       |
+| Small reads                             | `new Slicer({ stream, averageSize, sizeVariation, delay })`: pieces of about `averageSize` bytes, `delay` microseconds apart.     |
 | A stall in the middle of an answer      | `new StallAfter({ stream: 'downstream', bytes })`: after `bytes` bytes, it holds all; `reached` settles then.                     |
 | A machine that is gone                  | `new Vanish({ stream })` on both streams: no byte, no end and no reset reaches the other side; another error ends the connection. |
 | A server that accepts and never answers | Not a toxic: `new Server(() => {}).serve(new TcpEndpoint())` of `@zukhruf/net`.                                                   |
@@ -73,17 +73,17 @@ Declare the proxy before the serving. `await using` then closes the serving firs
 
 ## Write a toxic
 
-`Toxic` is an interface. A host writes its own toxic with `stream` and `async pipe(chunks, link)`: `pipe` reads the chunks of one stream of one connection, and writes with `link.write(chunk)` the chunks that reach the other side. A toxic that drops a chunk does not write it, as Toxiproxy's `Pipe(stub)` writes to `stub.Output` only what goes on ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)).
+`Toxic` is an interface. A host writes its own toxic with `stream` and `async pipe(chunks, stub)`: `pipe` reads the chunks of one stream of one connection, and writes with `stub.write(chunk)` the chunks that reach the other side. A toxic that drops a chunk does not write it, as Toxiproxy's `Pipe(stub)` writes to `stub.Output` only what goes on ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)).
 
 ```ts
 import { once } from 'node:events';
 
-import type { Link, Toxic } from '@zukhruf/chaos';
+import type { Toxic, ToxicStub } from '@zukhruf/chaos';
 
 /** Drops every chunk after the first. */
 class FirstChunkOnly implements Toxic {
   readonly stream = 'downstream';
-  async pipe(chunks: AsyncIterable<Buffer>, { signal, write }: Link) {
+  async pipe(chunks: AsyncIterable<Buffer>, { signal, write }: ToxicStub) {
     for await (const chunk of chunks) {
       await write(chunk);
       break;
@@ -94,10 +94,10 @@ class FirstChunkOnly implements Toxic {
 ```
 
 - The end of `chunks` goes to the other side when `pipe` returns, after the last chunk that it wrote. A `pipe` that never returns holds the end.
-- `link.write(chunk)` resolves when the next toxic, or the socket that receives, takes the chunk, as Toxiproxy's `stub.WriteOutput`: a `pipe` that awaits it gets the back pressure of the stream.
+- `stub.write(chunk)` resolves when the next toxic, or the socket that receives, takes the chunk, as Toxiproxy's `stub.WriteOutput`: a `pipe` that awaits it gets the back pressure of the stream.
 - An error of the sending socket is a throw of `chunks`. A `pipe` that does not catch it ends the connection.
-- `link.clock` is the clock of the proxy. `link.reset()` ends both sockets with a TCP reset. `link.close()` destroys both sockets.
-- `link.signal` aborts at the removal of the toxic, and at the disposal of the proxy, as Toxiproxy's `stub.Interrupt`. `chunks` then ends, and `pipe` writes what it holds at once and returns. Each chunk that `pipe` did not take goes on. A `pipe` that ignores the signal holds its stream after the removal ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)).
+- `stub.clock` is the clock of the proxy. `stub.reset()` ends both sockets with a TCP reset. `stub.close()` destroys both sockets.
+- `stub.signal` aborts at the removal of the toxic, and at the disposal of the proxy, as Toxiproxy's `stub.Interrupt`. `chunks` then ends, and `pipe` writes what it holds at once and returns. Each chunk that `pipe` did not take goes on. A `pipe` that ignores the signal holds its stream after the removal ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)).
 
 ## Errors
 
@@ -147,8 +147,8 @@ import type { Handler } from '@zukhruf/net';
 
 export type Stream = 'upstream' | 'downstream';
 
-/** What a toxic gets for one stream of one connection. */
-export interface Link {
+/** What a toxic gets for one stream of one connection: Toxiproxy's `ToxicStub`. */
+export interface ToxicStub {
   readonly clock: Clock;
   /**
    * Aborts at the removal of the toxic, and at the disposal of the proxy
@@ -167,8 +167,8 @@ export interface Link {
 /** A fault on one stream of each connection of a proxy. */
 export interface Toxic {
   readonly stream: Stream;
-  /** Writes with link.write the chunks that go on; its return sends the end on. */
-  pipe(chunks: AsyncIterable<Buffer>, link: Link): Promise<void>;
+  /** Writes with stub.write the chunks that go on; its return sends the end on. */
+  pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub): Promise<void>;
 }
 
 export interface Upstream {
@@ -207,7 +207,7 @@ export class Slicer implements Toxic {
     readonly averageSize: number;
     /** Whole bytes; from 0 to averageSize. */
     readonly sizeVariation: number;
-    /** Milliseconds between two pieces. */
+    /** Whole microseconds between two pieces, as Toxiproxy's `delay`. */
     readonly delay: number;
   });
 }
@@ -228,18 +228,19 @@ export class Vanish implements Toxic {
 Each item is a detail that a caller sees. Ezz approved each proposal on 2026-11-28 ("Approve as written"; item 12, the name `Proxy`: "Proxy"), and each follows the leader that it names. The npm candidates are probed before the build.
 
 1. **The type of the upstream.** Proposal: `{ host, port }`, where `host` can be a host name, as Toxiproxy's `upstream` is `host:port`. A `net.SocketAddress` refuses a host name (`ERR_INVALID_ADDRESS` for `localhost`, Node 26.13.1), and a Docker host can be a name. An upstream on a pipe (a `PipeAddress`) is later, for `EngineProxy`.
-2. **The clock is an option of `Proxy`, not of each toxic.** Proposal: one required `clock` for the proxy, given to each toxic through `link.clock`, so a test gives it once (root ADR 0004). Toxiproxy's toxics read the time of Go.
+2. **The clock is an option of `Proxy`, not of each toxic.** Proposal: one required `clock` for the proxy, given to each toxic through `stub.clock`, so a test gives it once (root ADR 0004). Toxiproxy's toxics read the time of Go.
 3. **The name of the handler.** Proposal: `proxy.forward`, a field that holds a function, so `new Server(proxy.forward)` needs no `bind`. Toxiproxy has no such object: its proxy listens itself.
 4. **`stream` is required, with no default.** Toxiproxy's default is `downstream`. Proposal: required, because the copies fault `upstream` (`slowProxy`), `downstream` (elt) and both (`proxyTo`, `vanishingHop`), and a silent default faults one half of a partition.
 5. **The options of each toxic are one object, with Toxiproxy's attribute names in camel case.** Proposal: `{ stream, latency }`, `{ stream, timeout }`, `{ stream, averageSize, sizeVariation, delay }`, `{ stream, bytes }`. The record writes `Timeout (0 = partition)`, which could also read as `new Timeout(0)`.
 6. **Milliseconds for each time.** Toxiproxy's `slicer` takes `delay` in microseconds, and its other toxics take milliseconds. Proposal: milliseconds for each, as `setTimeout` and the `Clock` of `@zukhruf/async`.
+   Changed on 2026-12-13 by Ezz: the package uses Toxiproxy's words and units where it can, so `Slicer`'s `delay` is a whole number of microseconds, as Toxiproxy's `int`. The other toxics stay in milliseconds, as Toxiproxy's.
 7. **No `jitter` and no `toxicity` now.** Toxiproxy has both. Proposal: later, when a consumer needs one; each takes a source of random numbers as an input then.
 8. **What `StallAfter.reached` gives.** elt's `stallAfter` resolves with the bytes that the client had sent. Proposal: `Promise<void>`; a count of bytes is a fact of the connection, not of the toxic. elt's move decides it.
    Decided 2026-11-30 by elt's move (elt 8e50f20a): `Promise<void>` holds. The tests read the bytes of each connection from its accepted `net.Socket` (`bytesWritten`, `bytesRead`), which a recording handler keeps.
-9. **The count of `StallAfter` is for each connection, and it acts on later connections too.** elt counts over all connections and lets a later connection pass. Proposal: Toxiproxy's model, one state for each link; the move of elt's two tests proves it is enough, or names the gap.
+9. **The count of `StallAfter` is for each connection, and it acts on later connections too.** elt counts over all connections and lets a later connection pass. Proposal: Toxiproxy's model, one state for each stub; the move of elt's two tests proves it is enough, or names the gap.
    Decided 2026-11-30 by elt's move (elt 8e50f20a): the count for each connection is enough. A toxic added to an open connection counts from its add, so a test that must stall one later phase adds the toxic when the request it waits for arrives, and asserts the shape of the requests it measured.
 10. **npm candidates.** Probed on 2026-11-28: `toxy` and `@fetchkit/chaos-proxy` are HTTP proxies and cannot carry raw TCP, so the package builds its own proxy.
-11. **The `link.reset()` side.** Toxiproxy's `reset_peer` closes its stub ([reset_peer.go](https://github.com/Shopify/toxiproxy/blob/main/toxics/reset_peer.go)). Proposal: `resetAndDestroy()` on both sockets, so the client and the server each see `ECONNRESET`.
+11. **The `stub.reset()` side.** Toxiproxy's `reset_peer` closes its stub ([reset_peer.go](https://github.com/Shopify/toxiproxy/blob/main/toxics/reset_peer.go)). Proposal: `resetAndDestroy()` on both sockets, so the client and the server each see `ECONNRESET`.
 12. **The class name `Proxy` hides the global `Proxy` of JavaScript** in each module that imports it. The record names it `class Proxy(upstream)`, after Toxiproxy's proxy. Proposal: keep the name, because a test file seldom uses the global `Proxy`; the other choice is `TcpProxy`, which names the transport as Go names `TCPConn`.
 
 ## Documentation

@@ -1,4 +1,4 @@
-import type { Link, Stream, Toxic } from '../toxic.ts';
+import type { Stream, Toxic, ToxicStub } from '../toxic.ts';
 
 export interface VanishOptions {
   readonly stream: Stream;
@@ -16,7 +16,10 @@ export class Vanish implements Toxic {
     this.stream = stream;
   }
 
-  async pipe(chunks: AsyncIterable<Buffer>, { signal }: Link): Promise<void> {
+  async pipe(
+    chunks: AsyncIterable<Buffer>,
+    { signal }: ToxicStub,
+  ): Promise<void> {
     try {
       for await (const _chunk of chunks);
     } catch (error) {

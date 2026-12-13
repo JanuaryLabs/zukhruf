@@ -4,7 +4,7 @@ import { pipeline } from 'node:stream/promises';
 import type { Clock } from '@zukhruf/async';
 
 import { Channel } from './channel.ts';
-import type { Link, Stream, Toxic } from './toxic.ts';
+import type { Stream, Toxic, ToxicStub } from './toxic.ts';
 
 /** What a connection gives each stage of its streams. */
 export interface Sockets {
@@ -18,7 +18,7 @@ interface Outlet {
   output: Channel;
 }
 
-/** One toxic on one stream of one connection: Toxiproxy's `ToxicStub`. */
+/** One toxic on one stream of one connection: it gives its toxic a `ToxicStub`. */
 class Stage implements Outlet {
   readonly key: object;
   readonly input = new Channel();
@@ -41,9 +41,9 @@ class Stage implements Outlet {
    * on without it. An end or an error that the toxic saw is still in the
    * input then, so it goes on with the chunks that the toxic did not take.
    */
-  async run(toxic: Toxic, link: Link): Promise<boolean> {
+  async run(toxic: Toxic, stub: ToxicStub): Promise<boolean> {
     try {
-      await toxic.pipe(this.#chunks(), link);
+      await toxic.pipe(this.#chunks(), stub);
     } catch (error) {
       if (!this.signal.aborted || error !== this.signal.reason) {
         this.output.fail(error);
@@ -74,7 +74,7 @@ class Stage implements Outlet {
  * a stage for each toxic of the stream in the order of their adds, into the
  * socket that receives. Toxiproxy's `ToxicLink`.
  */
-export class Direction {
+export class ToxicLink {
   readonly stream: Stream;
   readonly #sockets: Sockets;
   readonly #disposal: AbortSignal;

@@ -1,4 +1,4 @@
-import type { Link, Stream, Toxic } from '../toxic.ts';
+import type { Stream, Toxic, ToxicStub } from '../toxic.ts';
 import { wait } from './wait.ts';
 
 export interface TimeoutOptions {
@@ -24,7 +24,7 @@ export class Timeout implements Toxic {
 
   async pipe(
     chunks: AsyncIterable<Buffer>,
-    { clock, close }: Link,
+    { clock, close }: ToxicStub,
   ): Promise<void> {
     const iterator = chunks[Symbol.asyncIterator]();
     for (;;) {

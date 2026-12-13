@@ -1,5 +1,5 @@
 export { Proxy, type ProxyOptions, type Upstream } from './proxy.ts';
-export type { Link, Stream, Toxic } from './toxic.ts';
+export type { ToxicStub, Stream, Toxic } from './toxic.ts';
 export { Latency, type LatencyOptions } from './toxics/latency.ts';
 export { ResetPeer, type ResetPeerOptions } from './toxics/reset-peer.ts';
 export { Slicer, type SlicerOptions } from './toxics/slicer.ts';

@@ -4,7 +4,7 @@ import { type Socket, connect } from 'node:net';
 import type { Clock } from '@zukhruf/async';
 import type { Handler } from '@zukhruf/net';
 
-import { Direction } from './direction.ts';
+import { ToxicLink } from './toxic-link.ts';
 import type { Toxic } from './toxic.ts';
 
 /** The real server that a proxy forwards to. Toxiproxy's `upstream`. */
@@ -103,12 +103,12 @@ export class Proxy implements AsyncDisposable {
   }
 }
 
-/** A client socket, its socket to the upstream, and a direction for each stream. */
+/** A client socket, its socket to the upstream, and a `ToxicLink` for each stream. */
 class Connection {
   readonly #client: Socket;
   readonly #server: Socket;
-  readonly #upstream: Direction;
-  readonly #downstream: Direction;
+  readonly #upstream: ToxicLink;
+  readonly #downstream: ToxicLink;
 
   constructor(
     client: Socket,
@@ -129,16 +129,16 @@ class Connection {
         server.destroy();
       },
     };
-    this.#upstream = new Direction('upstream', sockets, disposal);
-    this.#downstream = new Direction('downstream', sockets, disposal);
+    this.#upstream = new ToxicLink('upstream', sockets, disposal);
+    this.#downstream = new ToxicLink('downstream', sockets, disposal);
   }
 
   add(added: Added): void {
-    this.#direction(added.toxic).add(added, added.toxic);
+    this.#link(added.toxic).add(added, added.toxic);
   }
 
   remove(added: Added): void {
-    this.#direction(added.toxic).remove(added);
+    this.#link(added.toxic).remove(added);
   }
 
   run(): void {
@@ -146,7 +146,7 @@ class Connection {
     this.#downstream.run(this.#server, this.#client);
   }
 
-  #direction({ stream }: Toxic): Direction {
+  #link({ stream }: Toxic): ToxicLink {
     return stream === 'upstream' ? this.#upstream : this.#downstream;
   }
 }

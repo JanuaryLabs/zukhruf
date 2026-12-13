@@ -3,8 +3,8 @@ import type { Clock } from '@zukhruf/async';
 /** `upstream` is from the client to the server, `downstream` from the server to the client. Toxiproxy's `stream`. */
 export type Stream = 'upstream' | 'downstream';
 
-/** What a toxic gets for one stream of one connection. Toxiproxy's link and its stub. */
-export interface Link {
+/** What a toxic gets for one stream of one connection. Toxiproxy's `ToxicStub`. */
+export interface ToxicStub {
   readonly clock: Clock;
   /**
    * Aborts at the removal of the toxic, and at the disposal of the proxy
@@ -28,11 +28,11 @@ export interface Toxic {
   readonly stream: Stream;
   /**
    * Reads the chunks of one stream of one connection, and writes with
-   * `link.write` the chunks that reach the other side: none, when the fault
+   * `stub.write` the chunks that reach the other side: none, when the fault
    * drops them. Toxiproxy's `Pipe(stub)`. Its return sends the end on; a
    * `pipe` that never returns holds the end. A throw of `chunks` is an error
    * of the socket that sends; a `pipe` that does not catch it ends the
    * connection.
    */
-  pipe(chunks: AsyncIterable<Buffer>, link: Link): Promise<void>;
+  pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub): Promise<void>;
 }

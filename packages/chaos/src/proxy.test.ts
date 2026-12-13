@@ -7,7 +7,7 @@ import { createClock } from '@sinonjs/fake-timers';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
 
-import { Latency, type Link, Proxy, type Toxic } from './index.ts';
+import { Latency, Proxy, type Toxic, type ToxicStub } from './index.ts';
 import { Received, eventually, proxied, settle } from './testing/proxied.ts';
 
 /** Appends `mark` to each chunk of its stream. */
@@ -17,7 +17,7 @@ class Mark implements Toxic {
   constructor(mark: string) {
     this.#mark = mark;
   }
-  async pipe(chunks: AsyncIterable<Buffer>, { write }: Link) {
+  async pipe(chunks: AsyncIterable<Buffer>, { write }: ToxicStub) {
     for await (const chunk of chunks)
       await write(Buffer.concat([chunk, Buffer.from(this.#mark)]));
   }
@@ -178,7 +178,7 @@ test('a toxic on one stream leaves the other stream as it is', async () => {
 test('the return of pipe sends the end on, and a pipe that never returns holds it', async () => {
   class HoldEnd implements Toxic {
     readonly stream = 'upstream';
-    async pipe(chunks: AsyncIterable<Buffer>, { signal, write }: Link) {
+    async pipe(chunks: AsyncIterable<Buffer>, { signal, write }: ToxicStub) {
       for await (const chunk of chunks) await write(chunk);
       await once(signal, 'abort');
     }
@@ -202,7 +202,7 @@ test('an error of the socket that sends is a throw of chunks, and a pipe that do
   const thrown: unknown[] = [];
   class Watch implements Toxic {
     readonly stream = 'upstream';
-    async pipe(chunks: AsyncIterable<Buffer>, { write }: Link) {
+    async pipe(chunks: AsyncIterable<Buffer>, { write }: ToxicStub) {
       try {
         for await (const chunk of chunks) await write(chunk);
       } catch (error) {
@@ -229,12 +229,12 @@ void test.each(
     { call: 'close', client: undefined, server: undefined },
   ] as const,
   ({ call, client: atClientCode, server: atServerCode }) =>
-    test(`link.${call}() ends both sockets, and each peer sees ${atClientCode ?? 'an end with no error'}`, async () => {
+    test(`stub.${call}() ends both sockets, and each peer sees ${atClientCode ?? 'an end with no error'}`, async () => {
       class End implements Toxic {
         readonly stream = 'upstream';
-        async pipe(chunks: AsyncIterable<Buffer>, link: Link) {
+        async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub) {
           for await (const _chunk of chunks) {
-            link[call]();
+            stub[call]();
             return;
           }
         }
@@ -263,7 +263,7 @@ test('at the removal, the signal aborts and chunks ends: what pipe gives then go
   /** Takes one chunk, holds it, and takes no more until its removal. */
   class TakeOne implements Toxic {
     readonly stream = 'upstream';
-    async pipe(chunks: AsyncIterable<Buffer>, { signal, write }: Link) {
+    async pipe(chunks: AsyncIterable<Buffer>, { signal, write }: ToxicStub) {
       const iterator = chunks[Symbol.asyncIterator]();
       const first = await iterator.next();
       if (first.done) return;
