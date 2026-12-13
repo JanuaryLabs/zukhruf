@@ -92,3 +92,10 @@ export const difference = ({
 // Ratio.value would show SOB's 0 (#6267).
 export const total = (experiment: Experiment, name: string) =>
   fixed(experiment.total(name).ratio.quotient ?? Number.NaN);
+
+// A time in milliseconds, in ms under a second (three significant digits,
+// such as 7.91 ms or 850 ms) and in seconds with two decimals from a second
+// up (such as 1.24 s): a search and a model call read on one page (Ezz,
+// 2026-12-13, #8093).
+export const duration = (ms: number) =>
+  ms < 1000 ? `${Number(ms.toPrecision(3))} ms` : `${(ms / 1000).toFixed(2)} s`;

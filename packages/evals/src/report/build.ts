@@ -7,10 +7,7 @@ import {
   type Weighted,
   count,
 } from '../index.ts';
-import { plain } from './data-tables.ts';
-
-// Copied from latency.ts (strike 2, docs/copied-code.md).
-const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
+import { duration, plain } from './data-tables.ts';
 
 // What each run did once before its samples, such as embedding the corpus into
 // an index: built in this run, with the time it took, or reused from a cache,
@@ -37,7 +34,7 @@ export class Build<Answer, C extends Weighted> implements Section {
       new Table(
         ['run', 'build'],
         logs.map(({ info: { label, build } }) =>
-          [label, build.replayed ? 'reused' : seconds(build.latencyMs)].map(
+          [label, build.replayed ? 'reused' : duration(build.latencyMs)].map(
             plain,
           ),
         ),
@@ -54,8 +51,8 @@ export class Build<Answer, C extends Weighted> implements Section {
       return runs === 1
         ? 'The one run reused its build'
         : `All ${count(runs)} runs reused their build`;
-    const first = seconds(Math.min(...times));
-    const last = seconds(Math.max(...times));
+    const first = duration(Math.min(...times));
+    const last = duration(Math.max(...times));
     const span = first === last ? first : `${first} to ${last}`;
     if (times.length === runs)
       return runs === 1

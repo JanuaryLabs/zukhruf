@@ -19,12 +19,12 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - Changed: `ManyToOneVerdicts` checks the baseline and the changes, `AllPairsVerdicts` the experiments.
 - A fix to one copy is made in both. A third place moves it beside `IdentifiedExperiment`.
 
-**A time in milliseconds written in seconds (source code).**
+**The span of the times of many runs (source code).**
 
-- Places: `src/report/latency.ts` and `src/report/build.ts` (#7167).
-- Same: ``const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;``, such as 1.24 s for 1237 ms.
-- Changed: nothing.
-- A fix to one copy is made in both. A third place moves it into `src/report/data-tables.ts`, next to `fixed`, `percent` and `signed`.
+- Places: `#claim` of `src/report/build.ts` and `span` of `src/report/latency.ts` (#8093, [ADR 0017](adr/0017-the-speed-of-runs-is-their-build-their-latency-at-p50-p95-and-p99-and-their-throughput-one-row-per-run.md)).
+- Same: the least and the most time through `seconds`, written as "1.00 s to 3.00 s", or as one time when the two read the same.
+- Changed: `Build` writes it inline in its claim; `Latency` writes the span of the runs' medians and of their 99th percentiles.
+- A fix to one copy is made in both. A third place moves it into `src/report/data-tables.ts`, next to `seconds`.
 
 **The configs of a Hugging Face dataset card and MTEB's names for the parts of a retrieval split (source code).**
 
@@ -53,6 +53,13 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - Places: `src/report/verdicts.test.ts` and `src/report/validity-gap.test.ts`.
 - Same: `texts(section)`, the section's table from the file's own `table`, with each cell given as its text.
 - Changed: the type of the section it takes.
+- A fix to one copy is made in both. A third place moves it into `src/testing/`.
+
+**The table of a speed section (test code).**
+
+- Places: `src/report/build.test.ts` and `src/report/throughput.test.ts` (#8093, ADR 0017).
+- Same: `table(logs)`, the first primitive of the section as a `Table`, with its columns, each cell as its text, and the set of the cells' tones.
+- Changed: the section it builds (`Build` or `Throughput`) and the type of its logs.
 - A fix to one copy is made in both. A third place moves it into `src/testing/`.
 
 **A scripted paired comparison (test code).**

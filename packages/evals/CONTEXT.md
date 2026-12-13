@@ -475,6 +475,10 @@ Two run logs on the same tests: a baseline and a change. A pair of logs with oth
 The one-off work a run did before its samples, such as embedding the corpus into an index: built this run, with its time, or reused from a cache, with no time of its own. A part of the run, not of a sample, as ann-benchmarks keeps `build_time` apart from the search (core ADR 0016).
 _Avoid_: setup, warm-up, index time (a build need not be an index)
 
+**Wall time**:
+The time a run took for all its samples, with its **concurrency**, the number of calls it ran at once. A part of the run, not of a sample. `Throughput` divides the answers of a run by its wall time, as VectorDBBench's qps and Qdrant's rps divide the queries by the wall time of the search (core ADR 0017).
+_Avoid_: duration (promptfoo's word for the whole eval), elapsed time
+
 **Page**:
 The sections that a host puts together, about one run, a run pair, or many runs. The inputs of its sections set when it can be written (report ADR 0001).
 _Avoid_: report (the name of the subpath), reporter, dashboard, viewer
