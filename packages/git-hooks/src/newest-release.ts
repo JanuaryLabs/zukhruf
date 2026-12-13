@@ -77,12 +77,12 @@ class InstallError extends Error {
   }
 }
 
-// Installs each moved lockfile in the private snapshot, as `npm ci` in the
+// Installs each moved lockfile in the private snapshot, as the install of the
 // working tree will after the commit, so that a lockfile that npm cannot
-// install never reaches the branch or the working tree: `npm ci` deletes
-// node_modules before it fetches a tarball, and a hook loads its steps from
-// there. The install is the trial: a HEAD on each tarball would ask the CDN
-// another question than the GET of npm (#8090).
+// install never reaches the branch, which CI and each checkout install.
+// The install is the trial: a HEAD on each tarball would ask the CDN another
+// question than the GET of npm (#8090). An install of the working tree that
+// still fails keeps its node_modules (`Push.installWorkingTree`, #8092).
 async function installMoved(bump: PrivateSnapshot): Promise<void> {
   try {
     await bump.relinkPackages();
@@ -295,7 +295,7 @@ export class NewestRelease extends Step<Push> {
         );
       case 'committed': {
         const moved = lockfiles.filter((path) => result.paths.includes(path));
-        const installed = await push.installWorkingTree(
+        const failedInstalls = await push.installWorkingTree(
           moved
             .filter((path) => result.placed.includes(path))
             .map((path) => posix.dirname(path)),
@@ -313,13 +313,7 @@ export class NewestRelease extends Step<Push> {
             ),
             ...migrated,
             ...result.notices,
-            ...installed.flatMap(({ status, stderr }, index) =>
-              status === 0
-                ? []
-                : [
-                    `npm ci failed in ${posix.dirname(moved[index] ?? '')}: ${stderr.trim()}`,
-                  ],
-            ),
+            ...failedInstalls,
           ].join('\n'),
         );
       }

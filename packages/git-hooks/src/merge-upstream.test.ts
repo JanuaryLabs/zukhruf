@@ -12,6 +12,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
@@ -252,7 +253,7 @@ test('a fetch that fails skips the step, and the push goes on', async () => {
   assert.equal(await repo.remoteHead(), local);
 });
 
-test('a merge that brings a changed lockfile runs npm ci in its folder of the working tree', async () => {
+test('a merge that brings a changed lockfile installs it in its folder of the working tree', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
   const repo = await upstreamRepository(folder.path);
@@ -284,7 +285,7 @@ test('a merge that brings a changed lockfile runs npm ci in its folder of the wo
     result.stderr,
     /^pull\s+merged 1 commit from origin\/main as [0-9a-f]{7}; push again$/m,
   );
-  assert.doesNotMatch(result.stderr, /npm ci failed/);
+  assert.doesNotMatch(result.stderr, /npm could not install/);
   assert.ok(existsSync(join(repo.root, 'package-lock.json')));
   assert.ok(
     (await lstat(join(repo.root, 'node_modules/shared'))).isSymbolicLink(),
@@ -373,11 +374,123 @@ test('a merge that brings a changed lockfile with patchedDependencies installs t
     result.stderr,
     /^pull\s+merged 1 commit from origin\/main as [0-9a-f]{7}; push again$/m,
   );
-  assert.doesNotMatch(result.stderr, /npm ci failed/);
+  assert.doesNotMatch(result.stderr, /npm could not install/);
   assert.equal(
     await repo.read('node_modules/probe-dep/index.js'),
     "exports.v = 'patched';\n",
   );
+});
+
+test('a merge that brings a lockfile whose tarball npm cannot fetch keeps the packages of node_modules, and names the failure and the install to run', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await upstreamRepository(folder.path);
+  // The registry of the .npmrc, which answers 404 for every tarball, as
+  // npm's CDN does for some seconds after a publish. The hook installs with
+  // `npx npm@latest`, which asks this registry for npm: its packument and
+  // tarballs come from npmjs, as in newest-release.test.ts.
+  await using registry = createServer((request, response) => {
+    const path = request.url ?? '';
+    if (path === '/npm' || path.startsWith('/npm/-/')) {
+      response.statusCode = 302;
+      response.setHeader('location', `https://registry.npmjs.org${path}`);
+      response.end();
+      return;
+    }
+    response.statusCode = 404;
+    response.end('{}');
+  });
+  await new Promise<void>((resolve) =>
+    registry.listen(0, '127.0.0.1', resolve),
+  );
+  const address = registry.address();
+  assert.ok(typeof address === 'object' && address !== null);
+  // probe-dep 1.0.0 is in the npm cache of the .npmrc, which npm reads by the
+  // integrity of the lockfile, so its install fetches nothing; 1.1.0 is not.
+  const pack = async (version: string) => {
+    const source = join(folder.path, `probe-dep-${version}`);
+    await mkdir(source);
+    await writeFile(
+      join(source, 'package.json'),
+      JSON.stringify({ name: 'probe-dep', version }),
+    );
+    const run = await new Command(
+      'npm',
+      ['pack', '--offline', '--pack-destination', folder.path],
+      { env: repo.environment, clock: globalThis, cwd: source },
+    ).run();
+    if (run.exitCode !== 0) throw new ExitError('npm pack', run);
+    return join(folder.path, `probe-dep-${version}.tgz`);
+  };
+  const locked = async (cwd: string, version: string, tarball: string) => {
+    await writeFile(
+      join(cwd, 'package.json'),
+      `${JSON.stringify({ name: 'probe', private: true, type: 'module', dependencies: { 'probe-dep': version } })}\n`,
+    );
+    await writeFile(
+      join(cwd, 'package-lock.json'),
+      `${JSON.stringify({
+        name: 'probe',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { name: 'probe', dependencies: { 'probe-dep': version } },
+          'node_modules/probe-dep': {
+            version,
+            resolved: `http://127.0.0.1:${address.port}/probe-dep/-/probe-dep-${version}.tgz`,
+            integrity: `sha512-${hash('sha512', await readFile(tarball), 'base64')}`,
+          },
+        },
+      })}\n`,
+    );
+  };
+  const installed = await pack('1.0.0');
+  const incoming = await pack('1.1.0');
+  await repo.write(
+    '.npmrc',
+    `registry=http://127.0.0.1:${address.port}/\ncache=${join(folder.path, 'npm-cache')}\nfetch-retries=0\n`,
+  );
+  const npm = async (...args: string[]) => {
+    const run = await new Command(
+      'npm',
+      [...args, '--offline', '--no-audit', '--no-fund'],
+      { env: repo.environment, clock: globalThis, cwd: repo.root },
+    ).run();
+    if (run.exitCode !== 0) throw new ExitError('npm', run);
+  };
+  await npm('cache', 'add', installed);
+  await locked(repo.root, '1.0.0', installed);
+  await npm('ci');
+  await repo.commit('probe-dep 1.0.0');
+  await repo.git('push', '--quiet', 'origin', 'main');
+  await repo.gitIn(repo.peer, 'pull', '--quiet', '--no-rebase');
+  await locked(repo.peer, '1.1.0', incoming);
+  await repo.peerPush('probe-dep 1.1.0');
+  await repo.write('b.txt', 'b\n');
+  await repo.commit('second');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^pull\s+merged 1 commit from origin\/main as [0-9a-f]{7}; push again$/m,
+  );
+  assert.equal(
+    JSON.parse(await repo.read('node_modules/probe-dep/package.json')).version,
+    '1.0.0',
+  );
+  assert.match(
+    result.stderr,
+    /^\s+npm could not install package-lock\.json, so node_modules keeps the packages it held before; when the cause below is fixed, run `npx --yes npm@latest ci --include=dev` in \.:$/m,
+  );
+  assert.match(
+    result.stderr,
+    /404 Not Found - GET http:\/\/127\.0\.0\.1:\d+\/probe-dep\/-\/probe-dep-1\.1\.0\.tgz/,
+  );
+  assert.equal(await repo.git('status', '--porcelain'), '');
 });
 
 test('a push of a branch that is an ancestor of its remote branch fast-forwards to it as git pull does, without a merge commit', async () => {

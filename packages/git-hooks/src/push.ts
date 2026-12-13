@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 
 import { Command, ExitError } from '@zukhruf/process';
 
@@ -16,7 +16,6 @@ import { type RefUpdate, readRefUpdates } from './ref-update.ts';
 import {
   PackagedSnapshot,
   type PrivateSnapshot,
-  type ProcessResult,
   Snapshot,
 } from './snapshot/snapshot.ts';
 import { type Snapshots, nestedProjects } from './snapshot/snapshots.ts';
@@ -188,30 +187,47 @@ export class Push {
     });
   }
 
-  // Runs `npm ci --include=dev` in each folder of the working tree, with the
-  // tool environment, so the commands of the repo load the packages of its
-  // lockfile. It runs npm@latest, never the npm on PATH: npm 11 does not
-  // apply the patches of `patchedDependencies` (ADR 0009, #7743).
+  // Installs the lockfile of each folder of the working tree, with the tool
+  // environment, so the commands of the repo load its packages, and returns a
+  // line of the step's message for each folder that npm could not install.
+  // It runs npm@latest, never the npm on PATH: npm 11 does not apply the
+  // patches of `patchedDependencies` (ADR 0009, #7743). `npm ci` deletes
+  // node_modules before it fetches, so a failed fetch left a checkout whose
+  // hook could not load (#8092). Instead `npm ci --dry-run` checks that the
+  // lockfile holds each package.json, and `npm install --no-save` installs
+  // it: npm rolls node_modules back when the install fails (`reify` of
+  // @npmcli/arborist), and writes no package.json and no lockfile. Both
+  // ignore the root's `.npm-extension`, as `npm ci` does.
   async installWorkingTree(
     folders: readonly string[],
-  ): Promise<readonly ProcessResult[]> {
-    const results: ProcessResult[] = [];
+  ): Promise<readonly string[]> {
+    const failures: string[] = [];
     for (const folder of folders) {
-      const run = await new Command(
-        npmLatest.command,
-        [...npmLatest.args, 'ci', '--include=dev', '--no-audit', '--no-fund'],
-        {
-          env: this.#snapshots.toolEnvironment,
-          clock: globalThis,
-          cwd: join(this.#root, folder),
-        },
-      ).run();
-      results.push({
-        status: run.signal === undefined ? run.exitCode : null,
-        stdout: run.stdout,
-        stderr: run.stderr,
-      });
+      const npm = (args: readonly string[]) =>
+        new Command(
+          npmLatest.command,
+          [...npmLatest.args, ...args, '--no-audit', '--no-fund'],
+          {
+            env: this.#snapshots.toolEnvironment,
+            clock: globalThis,
+            cwd: join(this.#root, folder),
+          },
+        ).run();
+      const checked = await npm(['ci', '--dry-run', '--ignore-scripts']);
+      const run =
+        checked.exitCode === 0
+          ? await npm([
+              'install',
+              '--no-save',
+              '--ignore-extension',
+              '--include=dev',
+            ])
+          : checked;
+      if (run.exitCode !== 0)
+        failures.push(
+          `npm could not install ${posix.join(folder, 'package-lock.json')}, so node_modules keeps the packages it held before; when the cause below is fixed, run \`${[npmLatest.command, ...npmLatest.args, 'ci', '--include=dev'].join(' ')}\` in ${folder}:\n${run.stderr.trim()}`,
+        );
     }
-    return results;
+    return failures;
   }
 }

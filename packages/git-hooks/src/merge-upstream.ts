@@ -7,7 +7,7 @@ import { type Outcome, Step } from './step.ts';
 // push, so no human and no agent runs git pull. The step fetches the remote
 // branch, and when the branch lacks a commit of it, merges it as `git pull
 // --no-rebase` does, without the index or the working tree, places each
-// changed file that is still the old copy, runs `npm ci` where a lockfile
+// changed file that is still the old copy, installs each lockfile that
 // changed, and stops the push one time: git fixed the pushed commits before
 // the hook ran, so the next push sends the merge. A conflict, or a file that
 // the merge changes with changes that are not committed, stops the push and
@@ -107,21 +107,15 @@ export class MergeUpstream extends Step<Push> {
             : (await push.lockfileFolders(result.sha)).filter((folder) =>
                 placed.includes(posix.join(folder, 'package-lock.json')),
               );
-        const installed = await push.installWorkingTree(folders);
+        const failedInstalls = await push.installWorkingTree(folders);
         const done =
           result.kind === 'merged'
             ? `merged ${commits(result.count)} from ${upstream} as ${result.sha.slice(0, 7)}`
             : `fast-forwarded ${commits(result.count)} from ${upstream} to ${result.sha.slice(0, 7)}`;
         return this.fail(
-          [
-            `${done}; push again`,
-            ...result.notices,
-            ...installed.flatMap(({ status, stderr }, index) =>
-              status === 0
-                ? []
-                : [`npm ci failed in ${folders[index] ?? ''}:${stderr.trim()}`],
-            ),
-          ].join('\n'),
+          [`${done}; push again`, ...result.notices, ...failedInstalls].join(
+            '\n',
+          ),
         );
       }
     }

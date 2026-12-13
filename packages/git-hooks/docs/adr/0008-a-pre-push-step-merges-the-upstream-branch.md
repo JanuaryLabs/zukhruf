@@ -1,5 +1,7 @@
 # A pre-push step merges the remote branch into the branch that HEAD is on
 
+Amended on 2026-12-13 (#8092): decision 8 no longer runs `npm ci`, which deletes `node_modules` before it fetches, so a failed install left a checkout whose hook could not load. `push.installWorkingTree` runs `npm ci --dry-run`, then `npm install --no-save --include=dev`, which puts `node_modules` back when it fails, and the message line names the lockfile, that `node_modules` keeps its packages, and the command to run once the cause is fixed ([ADR 0009](./0009-the-lockfile-step-runs-npm-ci-with-npm-latest.md), amendment of 2026-12-13).
+
 Status: Accepted 2026-12-09.
 
 Decision-makers: the owner, 2026-12-09: pulling must be mechanical, not agent driven; every repo that uses `prePush` puts this step first in its list.
