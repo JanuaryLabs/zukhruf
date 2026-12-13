@@ -11,10 +11,11 @@ import {
 export const releaseConfig = '@zukhruf/nx/release.json';
 
 /** The step of ci.yml that a repo which releases each push needs (ADR 0031 decision 4). */
-export const affectedRangeStep = `      - name: Find what changed
-        uses: JanuaryLabs/zukhruf/.github/actions/affected-range@main
+const affectedRangeStepName = '      - name: Find what changed';
+const affectedRangeStepAction = `        uses: JanuaryLabs/zukhruf/.github/actions/affected-range@main
         with:
           tested-tags: ''`;
+export const affectedRangeStep = `${affectedRangeStepName}\n${affectedRangeStepAction}`;
 
 export const releaseYml = `name: Release
 
@@ -98,6 +99,10 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # A run started by hand is a full run (zukhruf's root ADR 0015): every
+  # project, not what changed, and no result from the Nx cache, so each task
+  # runs.
+  workflow_dispatch:
 
 # CI reports on main and gates nothing: release.yml releases each push without
 # waiting for it (zukhruf's root ADR 0007). On main a push never cancels the
@@ -108,9 +113,10 @@ on:
 # before it, and affected-range starts at the last green run, so the next run
 # checks every commit it skipped. A release tag can be on a commit that CI has
 # not checked yet, so no tag moves that base (tested-tags: ''). On a pull
-# request a new push cancels the run in progress.
+# request a new push cancels the run in progress. A full run is a group of its
+# own, so it never waits behind a push run or replaces one.
 concurrency:
-  group: \${{ github.workflow }}-\${{ github.ref }}
+  group: \${{ github.workflow }}-\${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: \${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -120,8 +126,13 @@ permissions:
 
 # Nx runs as many tasks at once as the runner has processors (#6729): every
 # nx call here reads NX_PARALLEL, which wins over nx.json.
+#
+# A full run gives the nx call run-many in place of affected, and Nx reads
+# NX_SKIP_NX_CACHE only when it is 'true'.
 env:
   NX_PARALLEL: 100%
+  SELECTION: \${{ github.event_name == 'workflow_dispatch' && 'run-many' || 'affected' }}
+  NX_SKIP_NX_CACHE: \${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
   ci:
@@ -145,8 +156,11 @@ ${Object.entries(nxCacheInputs)
   .join('\n')}
 
       # The release tags each push, also one that CI has not checked yet, so a
-      # release tag is no base: the base is the last green run only.
-${affectedRangeStep}
+      # release tag is no base: the base is the last green run only. A full
+      # run needs no base.
+${affectedRangeStepName}
+        if: env.SELECTION == 'affected'
+${affectedRangeStepAction}
 
       # The checks of the whole tree run beside the affected targets.
       - name: Check Nx workspace sync
@@ -165,7 +179,7 @@ ${affectedRangeStep}
           annotations: true
 
       - name: Lint, type check, test and build what changed
-        run: npx nx affected -t lint typecheck test build
+        run: npx nx "$SELECTION" -t lint typecheck test build
 
       - name: Wait for the checks of the whole tree
         wait-all:

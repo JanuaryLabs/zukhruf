@@ -80,9 +80,31 @@ test('the CI workflow checks what changed beside the checks of the whole tree, w
   assert.match(ci, /^env:\n {2}NX_PARALLEL: 100%$/m);
   assert.match(
     ci,
-    /run: npx nx sync:check[\s\S]*run: npx prettier --check \.[\s\S]*uses: zizmorcore\/zizmor-action@v0\.8\.1[\s\S]*run: npx nx affected -t lint typecheck test build\n[\s\S]*wait-all:\n$/,
+    /run: npx nx sync:check[\s\S]*run: npx prettier --check \.[\s\S]*uses: zizmorcore\/zizmor-action@v0\.8\.1[\s\S]*run: npx nx "\$SELECTION" -t lint typecheck test build\n[\s\S]*wait-all:\n$/,
   );
   assert.doesNotMatch(ci, /NODE_ENV|npm_config_include/);
+});
+
+test('a CI run started by hand runs every project with no cached result, in a group of its own', async () => {
+  const tree = await initializedTree();
+
+  await npmReleaseGenerator(tree);
+
+  const ci = tree.read('.github/workflows/ci.yml', 'utf-8') ?? '';
+  assert.match(ci, /^ {2}workflow_dispatch:$/m);
+  assert.match(
+    ci,
+    /^ {2}group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.event_name == 'workflow_dispatch' && github\.run_id \|\| github\.ref \}\}$/m,
+  );
+  assert.match(
+    ci,
+    /^ {2}SELECTION: \$\{\{ github\.event_name == 'workflow_dispatch' && 'run-many' \|\| 'affected' \}\}\n {2}NX_SKIP_NX_CACHE: \$\{\{ github\.event_name == 'workflow_dispatch' \}\}$/m,
+  );
+  assert.match(
+    ci,
+    /- name: Find what changed\n {8}if: env\.SELECTION == 'affected'\n {8}uses: JanuaryLabs\/zukhruf\/\.github\/actions\/affected-range@main\n/,
+  );
+  assert.match(ci, /run: npx nx "\$SELECTION" -t lint typecheck test build\n/);
 });
 
 test('a new zizmor config allows tags and @main and ignores no workflow', async () => {
