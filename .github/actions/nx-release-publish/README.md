@@ -1,6 +1,10 @@
 # nx-release-publish
 
-Publishes what `nx release version` versioned, with npm provenance when the repository is public. npm refuses provenance from a private repository, even for a public package, so a private repository publishes without it. When a project fails to publish, as with a Rekor 409 from sigstore, Nx skips its dependents; one more `nx release publish` cannot heal that, because npm still stages the first publish. So the action publishes once more only the projects that the first run did not publish, and one failure cannot leave a version half-published. [`publish.mjs`](publish.mjs) has the details and the upstream issues.
+Publishes the versions that `nx release version` wrote, with npm provenance when the repository is public. npm refuses provenance from a private repository, even for a public package, so a private repository publishes without it.
+
+The registry decides what is published, not Nx. Before the publish, the action asks the registry for each release version (`GET <registry>/<name>/<version>`, from the registry of the npm config) and publishes only those it lacks. After the publish, it asks again every 15 s, for at most 10 min, because npm stages a publish for minutes before the registry serves it. It publishes once more each version that the registry still lacks, waits again, and fails with one line for each version that the registry never serves: the version, npm's answer to the second publish, and the registry's answer. npm answers that second publish "Cannot publish over previously staged version" while the first publish is still staged; the action keeps waiting then.
+
+Why: Nx's result is not proof. Release run [49157310280](https://github.com/JanuaryLabs/zukhruf/actions/runs/49157310280) logged "Published to https://registry.npmjs.org/ with tag latest" for all 52 projects of 0.8.500, but the registry never recorded `@zukhruf/sqlite-open@0.8.500` and `@zukhruf/statistics@0.8.500`. The run was green, and each install of their dependents failed with ETARGET (#8150). A publish can also fail with a Rekor 409, and Nx then skips its dependents. Since the action reads the registry first, a re-run of an old Release run publishes only what that run left out. [`publish.mjs`](publish.mjs) has the details and the upstream issues.
 
 ```yaml
 permissions:
@@ -26,4 +30,4 @@ steps:
 | ------- | --------------------------------------------------------- |
 | `token` | The npm token that publishes, given as `NODE_AUTH_TOKEN`. |
 
-`nx.json` must list `release.projects`: the retry publishes those that the first run did not. Pin `@main`, as with `setup-workspace`.
+`nx.json` must list `release.projects`: the action checks the version of each of them on the registry. Pin `@main`, as with `setup-workspace`.

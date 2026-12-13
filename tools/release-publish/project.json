@@ -1,0 +1,16 @@
+{
+  "name": "release-publish",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "tools/release-publish/src",
+  "projectType": "application",
+  "tags": ["std:tool"],
+  "targets": {
+    "test": {
+      "inputs": [
+        "...",
+        "{workspaceRoot}/.github/actions/nx-release-publish/publish.mjs",
+        { "externalDependencies": ["nx", "@nx/js"] }
+      ]
+    }
+  }
+}

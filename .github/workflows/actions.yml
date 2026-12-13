@@ -3,9 +3,10 @@ name: Actions
 # Runs the actions that other repositories call against a fake of what they
 # talk to (the health endpoint, the Dokploy API, a git history, a throwaway Nx
 # workspace, the gh CLI, this workspace's project graph): each must pass on the
-# good answer and fail on the bad one. nx-release-publish and the ghcr actions
-# talk to npm and GHCR, so the release and the deploys that use them prove
-# them.
+# good answer and fail on the bad one. nx-release-publish's registry check is
+# tested by tools/release-publish against a local fake registry; its real
+# publish, and the ghcr actions, talk to npm and GHCR, so the release and the
+# deploys that use them prove them.
 on:
   pull_request:
     branches: [main]

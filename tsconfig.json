@@ -144,6 +144,9 @@
       "path": "./tools/eslint-rules"
     },
     {
+      "path": "./tools/release-publish"
+    },
+    {
       "path": "./.husky"
     },
     {
