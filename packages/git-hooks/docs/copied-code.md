@@ -51,6 +51,13 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Places: `src/no-numeric-pins.ts` (`isWorkflow`) and `src/workflow-checks.ts` (`WORKFLOWS`).
 - Same: a `.yml` or `.yaml` file under `.github/`.
 
+**A fake npm registry that sends npm itself to npmjs (test helper).**
+
+- Places: the registry of `src/newest-release.test.ts` (the source) and the registry of the test "a merge that brings a lockfile whose tarball npm cannot fetch …" in `src/merge-upstream.test.ts` (the copy, 3b718cc7, #8092).
+- Same: a request for `/npm` or `/npm/-/…` gets a 302 to `https://registry.npmjs.org`, so the hook's `npx npm@latest` loads while every other package comes from the fake registry.
+- Differs: the source serves released tarballs and answers 404 for the rest; the copy answers 404 for every tarball.
+- A fix in one copy goes into the other, and the commit names both files; a third place extracts it (#8099).
+
 ## Test helpers of one name, in two places
 
 Found by copy-check's near-copy check (#6122).
