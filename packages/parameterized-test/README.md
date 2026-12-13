@@ -173,6 +173,7 @@ Probed on 2026-11-26.
 | finetuning                | 3 test files: 4 loops became `test.each` (2ca9f07)                                                                                                                                              | #5729  |
 | offers-evals              | 3 test files: 8 `test.each` tables (3ade878)                                                                                                                                                    | #5729  |
 | factory                   | 1 test file: 2 loops became `test.each` (0ca7602)                                                                                                                                               | #5729  |
+| capricious                | 4 test files of `@capricious/cli`: 3 `test.each` tables, moved from retrieval-eval with the framework (capricious b2e6d2c)                                                                      | #7685  |
 
 ## The same concepts in other systems
 
