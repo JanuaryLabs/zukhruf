@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "ZukhrufNxNpmRelease",
+  "title": "Release a library repo to npm",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

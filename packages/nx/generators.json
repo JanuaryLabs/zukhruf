@@ -49,6 +49,11 @@
       "implementation": "./dist/generators/auth/generator.js",
       "schema": "./src/generators/auth/schema.json",
       "description": "Add better-auth to a node-app and the db package it is wired to: an auth factory, the routes under /api/auth, the environment, the models of better-auth, and auth:generate and auth:check targets."
+    },
+    "npm-release": {
+      "implementation": "./dist/generators/npm-release/generator.js",
+      "schema": "./src/generators/npm-release/schema.json",
+      "description": "Release a library repo to npm: a release workflow that calls zukhruf's release actions on each push to main, a CI workflow, the zizmor config, and nx.json extending @zukhruf/nx/release.json."
     }
   }
 }

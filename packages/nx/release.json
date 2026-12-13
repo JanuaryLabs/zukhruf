@@ -5,6 +5,9 @@
       "types": {
         "refactor": {
           "semverBump": "patch"
+        },
+        "perf": {
+          "semverBump": "patch"
         }
       }
     },

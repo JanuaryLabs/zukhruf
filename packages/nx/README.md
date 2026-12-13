@@ -1,21 +1,21 @@
 # @zukhruf/nx
 
-This package is the Nx part of the monorepo standard. Each workspace copied the same Nx configuration into each project. This package gives that configuration one time, in areas. Each area has its own import path, and the package has no root entry point. Two [generators](#generators) write the root files of a workspace, four [app generators](#app-generators) add its projects, the [prisma generator](#prisma-generator) adds a db package, the [auth generator](#auth-generator) adds sign-in to a backend, and the [dokploy generator](#dokploy-generator) adds the delivery of a backend. The [release configuration](#release) gives the release policy that `nx.json` extends. The lint rules stay in `@zukhruf/eslint`, and the Git hooks stay in `@zukhruf/git-hooks`. [Monorepo standard](#monorepo-standard) says where each rule of the standard lives, and why.
+This package is the Nx part of the monorepo standard. Each workspace copied the same Nx configuration into each project. This package gives that configuration one time, in areas. Each area has its own import path, and the package has no root entry point. Two [generators](#generators) write the root files of a workspace, four [app generators](#app-generators) add its projects, the [prisma generator](#prisma-generator) adds a db package, the [auth generator](#auth-generator) adds sign-in to a backend, the [dokploy generator](#dokploy-generator) adds the delivery of a backend, and the [npm-release generator](#npm-release-generator) adds the CI and the npm release of a library repo. The [release configuration](#release) gives the release policy that `nx.json` extends. The lint rules stay in `@zukhruf/eslint`, and the Git hooks stay in `@zukhruf/git-hooks`. [Monorepo standard](#monorepo-standard) says where each rule of the standard lives, and why.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
 ## Areas
 
-| Area             | Import path                | Status                                                                                                                                                                  |
-| ---------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| format           | `@zukhruf/nx/format`       | This README                                                                                                                                                             |
-| test             | `@zukhruf/nx/test`         | This README                                                                                                                                                             |
-| lint             | `@zukhruf/nx/lint`         | This README                                                                                                                                                             |
-| portless         | `@zukhruf/nx/portless`     | Candidate (#3336): 14 projects in 3 repos                                                                                                                               |
-| opentofu, prisma | `@zukhruf/nx/<area>`       | This README (#3339)                                                                                                                                                     |
-| generators       | `@zukhruf/nx:<name>`       | This README: `preset` and `init` (#3337); `node-app`, `react-app`, `pair`, `ui-package` (#3338); `library` (#7184); `dokploy` (#4603); `prisma` (#4604); `auth` (#4719) |
-| migrations       | `nx migrate`               | This README (#4818)                                                                                                                                                     |
-| release          | `@zukhruf/nx/release.json` | This README (#4677)                                                                                                                                                     |
+| Area             | Import path                | Status                                                                                                                                                                                         |
+| ---------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| format           | `@zukhruf/nx/format`       | This README                                                                                                                                                                                    |
+| test             | `@zukhruf/nx/test`         | This README                                                                                                                                                                                    |
+| lint             | `@zukhruf/nx/lint`         | This README                                                                                                                                                                                    |
+| portless         | `@zukhruf/nx/portless`     | Candidate (#3336): 14 projects in 3 repos                                                                                                                                                      |
+| opentofu, prisma | `@zukhruf/nx/<area>`       | This README (#3339)                                                                                                                                                                            |
+| generators       | `@zukhruf/nx:<name>`       | This README: `preset` and `init` (#3337); `node-app`, `react-app`, `pair`, `ui-package` (#3338); `library` (#7184); `dokploy` (#4603); `prisma` (#4604); `auth` (#4719); `npm-release` (#7081) |
+| migrations       | `nx migrate`               | This README (#4818)                                                                                                                                                                            |
+| release          | `@zukhruf/nx/release.json` | This README (#4677)                                                                                                                                                                            |
 
 The lint rules stay in `@zukhruf/eslint`. The `lint` area gives only the inputs of the `lint` target (#3335).
 
@@ -917,6 +917,7 @@ Nx's `extends` is a shallow merge (commit 001377af). A `release` key in the `nx.
 | ------------------------------------------ | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `projects`                                 | `["tag:npm:public"]`                               | Releases only the projects with the tag `npm:public`.                                                                                                     |
 | `conventionalCommits.types.refactor`       | `{ "semverBump": "patch" }`                        | A `refactor` commit makes a patch version.                                                                                                                |
+| `conventionalCommits.types.perf`           | `{ "semverBump": "patch" }`                        | A `perf` commit makes a patch version (#4677).                                                                                                            |
 | `changelog.workspaceChangelog.file`        | `false`                                            | Writes no changelog file for the workspace.                                                                                                               |
 | `version.preVersionCommand`                | `nx run-many -t build --projects=tag:npm:public`   | Builds the released projects before Nx writes the versions.                                                                                               |
 | `version.conventionalCommits`              | `true`                                             | Takes the next version from the conventional commits.                                                                                                     |
@@ -1037,7 +1038,7 @@ jobs:
 
 - On a push, the job names the `nx-cache` environment. Its secret is the read-write token, and only `main` may use the environment. Every other run reads with the read-only repo secret of the same name. Nx ignores a write that gets 403.
 - `setup-workspace` gives Nx the URL and the token only when `GET <url>/ready` answers. Nx 24.0.6 fails the whole run when a read from the remote cache fails, so a job that starts while the server is down runs with no cache and a warning.
-- The dokploy generator writes this wiring in its `ci.yml`. The `add-nx-remote-cache` migration adds it to a repo that has a `ci.yml`. A repo that has no `nx-cache` environment gets an empty one from GitHub on its first push after the migration.
+- The dokploy and npm-release generators write this wiring in their `ci.yml`. The `add-nx-remote-cache` migration adds it to a repo that has a `ci.yml`. A repo that has no `nx-cache` environment gets an empty one from GitHub on its first push after the migration.
 - A test result crosses only to a run on the same platform and CPU type ([ADR 0023](./docs/adr/0023-the-test-target-is-cached-keyed-by-node-platform-cpu-and-docker-engine.md)).
 
 See [ADR 0025](./docs/adr/0025-a-migration-and-the-dokploy-template-wire-ci-to-the-shared-nx-remote-cache.md).
@@ -1646,6 +1647,53 @@ The compose reads `PUBLIC_HOST` in its labels, Postgres reads `POSTGRES_PASSWORD
 After the steps of [Test the app generators](#test-the-app-generators), run `prisma` and then `dokploy` with `--database`, `--registryUser` and no `--host`, then `npm install`, `npx nx sync`, `npx nx run @acme/infra:typecheck`, `actionlint .github/workflows/*.yml`, `npx nx run-many -t typecheck lint`, `npx prettier --check .`, and `docker compose -f infra/compose.dokploy.yml config` (with an `infra/.env`, which the app's `env_file` names). actionlint 1.7.12 does not know the `parallel:` step of `ci.yml`, which GitHub runs. On 2026-11-18 each passed, also after a run with `--host` and no `--database` or `--registryUser`; after that, two runs with the first options passed again, and the second of them changed no file.
 
 The decisions are in [ADR 0011](./docs/adr/0011-the-dokploy-generator-writes-the-gitops-delivery-of-a-node-app.md) and [ADR 0015](./docs/adr/0015-an-opentofu-module-of-zukhruf-holds-the-dokploy-delivery-and-the-dokploy-generator-writes-infra-once.md). The backlog items of the dokploy generator are #4603 and #4733.
+
+## npm-release generator
+
+`npm-release` writes the CI and the npm release of a repo of libraries. The preset writes only root files, and `dokploy` writes CI only for a deployed backend, so a repo of libraries had no release. elt, sdk-it, deepagents and zukhruf held copies of the same workflows, so the shared parts move here ([ADR 0031](./docs/adr/0031-the-npm-release-generator-writes-the-ci-and-the-npm-release-of-a-library-repo.md), #7081). The workflows call zukhruf's actions at `@main`.
+
+The generator takes no options. A value that differs between the copies (an extra target, an exclude, a setup tool, a job) has one repo behind it, so the repo edits its own file. Each file is written only when it is missing, and the repo owns it afterwards; a second run changes nothing.
+
+### Release a library repo
+
+```sh
+npx nx g @zukhruf/nx:npm-release
+```
+
+Then do what only the owner can do; the generator checks none of it:
+
+- Add the repository secret `NPM_ACCESS_TOKEN`: a granular npm token that can publish the scope.
+- Own the npm organization (or user) of the scope, `@acme` for `@acme/source`.
+- For the shared Nx cache, the variable `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and the secret `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN` ([The shared remote cache in CI](#the-shared-remote-cache-in-ci)). Without them, `setup-workspace` runs with no cache.
+
+A push to `main` then releases each package with the tag `npm:public`, which Nx gives each package that is not private. A public repo publishes with provenance; a private repo publishes without it, because npm refuses provenance from a private repo.
+
+### Signature of the npm-release generator
+
+```ts
+// @zukhruf/nx:npm-release
+export default function npmReleaseGenerator(tree: Tree): Promise<void>; // no options
+```
+
+### What the npm-release generator writes
+
+| File                            | What it holds                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `.github/workflows/release.yml` | on each push to `main`, never cancelled: `setup-workspace` with the npm registry, `npm whoami`, `nx-release-version`, `release-tag` and `nx-release-publish` with `NPM_ACCESS_TOKEN`; `NX_PARALLEL: 100%`                                                                                                                                        |
+| `.github/workflows/ci.yml`      | on pull requests and pushes to `main`, with `NX_PARALLEL: 100%`: the `nx-cache` wiring of [The shared remote cache in CI](#the-shared-remote-cache-in-ci), `affected-range` with `tested-tags: ''` (a release tag is no base), then `nx affected -t lint typecheck test build` beside `sync:check`, `prettier --check` and zizmor; no `NODE_ENV` |
+| `.github/zizmor.yml`            | tags and `@main` allowed (`ref-pin`)                                                                                                                                                                                                                                                                                                             |
+| `nx.json`                       | `"extends": "@zukhruf/nx/release.json"`, the [release configuration](#release)                                                                                                                                                                                                                                                                   |
+
+When `ci.yml` is there, for example from `dokploy`, the generator keeps it and warns with the `affected-range` step and its `tested-tags: ''`, which a repo that releases each push needs.
+
+### Errors of the npm-release generator
+
+| Error                                                   | When                                                                                                             |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `nx.json has a "release" key, which hides …`            | `nx.json` has its own `release` block: Nx's `extends` is a shallow merge, so the key would hide the shared block |
+| `nx.json has "extends": "…", and Nx extends one file …` | `nx.json` extends another file                                                                                   |
+
+Remove the key and run the generator again. An `extends` of `@zukhruf/nx/release.json` is no error.
 
 ## Documentation
 
