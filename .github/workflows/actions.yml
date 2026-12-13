@@ -184,7 +184,7 @@ jobs:
       # included. The history: a feat tagged release/0.1.0, a docs commit, a
       # fix, and then the tag release/0.1.1 on the fix, as after a run that
       # tagged and stopped.
-      - name: Nothing to release, a patch, and a tagged HEAD
+      - name: Nothing to release, a patch, a tagged HEAD, and a new repo's first release
         env:
           VERSION: ${{ github.workspace }}/.github/actions/nx-release-version/version.mjs
         run: |
@@ -259,24 +259,13 @@ jobs:
           expect "b's manifest at a tagged HEAD" "$(manifest b)" "0.1.1 ^0.1.1"
           expect "HEAD at a tagged HEAD" "$(git rev-parse HEAD)" "$head"
 
-      # A new repo, as @zukhruf/nx:npm-release leaves it: first no public
-      # project, so its release group matches none, then its first public
-      # package with no release tag yet (#8035).
-      - name: A repo with no public project, then its first release with no tag
-        env:
-          VERSION: ${{ github.workspace }}/.github/actions/nx-release-version/version.mjs
-        run: |
+          # A new repo, as @zukhruf/nx:npm-release leaves it: first no public
+          # project, so its release group matches none, then its first public
+          # package with no release tag yet (#8035).
           cd "$(mktemp -d "$GITHUB_WORKSPACE/release-first.XXXXXX")"
-          export PATH="$GITHUB_WORKSPACE/node_modules/.bin:$PATH"
-          export NX_DAEMON=false
           git init -q -b main
           git config user.name test
           git config user.email test@example.com
-          expect() { [ "$2" = "$3" ] || { echo "$1: got '$2', want '$3'" >&2; exit 1; }; }
-          run() {
-            : > out
-            GITHUB_OUTPUT=out GITHUB_SHA="$(git rev-parse HEAD)" node --input-type=module - < "$VERSION" > log 2>&1 || { cat log >&2; exit 1; }
-          }
           printf '.nx\ndist\nout\nlog\n' > .gitignore
           echo '{ "name": "root", "private": true, "workspaces": ["packages/*"] }' > package.json
           cat > nx.json <<'EOF'
