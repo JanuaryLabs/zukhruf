@@ -1,11 +1,11 @@
 # nx-release-publish
 
-Publishes what `nx release version` versioned, with npm provenance. When a project fails to publish, as with a Rekor 409 from sigstore, Nx skips its dependents; one more `nx release publish` cannot heal that, because npm still stages the first publish. So the action publishes once more only the projects that the first run did not publish, and one failure cannot leave a version half-published. [`publish.mjs`](publish.mjs) has the details and the upstream issues.
+Publishes what `nx release version` versioned, with npm provenance when the repository is public. npm refuses provenance from a private repository, even for a public package, so a private repository publishes without it. When a project fails to publish, as with a Rekor 409 from sigstore, Nx skips its dependents; one more `nx release publish` cannot heal that, because npm still stages the first publish. So the action publishes once more only the projects that the first run did not publish, and one failure cannot leave a version half-published. [`publish.mjs`](publish.mjs) has the details and the upstream issues.
 
 ```yaml
 permissions:
   contents: write # the job writes the release tag (and, in a repo that commits its versions, the release commit)
-  id-token: write # npm provenance
+  id-token: write # npm provenance, in a public repository
 steps:
   - uses: JanuaryLabs/zukhruf/.github/actions/setup-workspace@main
     with:
