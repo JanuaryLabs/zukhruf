@@ -1369,7 +1369,7 @@ reranker got: How do I rotate the old key?
 
 ## Search many queries at once
 
-Batch search is part of vector search. Each embedding retriever has `retrieveMany` beside `retrieve`. Each query is a string or a query bundle. It embeds the texts of the queries in one `embedMany` call and runs one SQL query: a `VALUES` table of the query vectors on SQLite, `CROSS JOIN LATERAL` on Postgres, `CROSS APPLY` over the query vectors of one `OPENJSON` parameter on SQL Server ([ADR 0003](./docs/adr/0003-an-embedding-retriever-runs-the-vector-search-in-the-sql-of-its-engine-one-query-or-a-batch.md)).
+Batch search is part of vector search. Each embedding retriever has `retrieveMany` beside `retrieve`. Each query is a string or a query bundle. It embeds the texts of the queries in one `embedMany` call and runs one SQL query: one `UNION ALL` of an ordered `LIMIT topK` subquery for each query vector on SQLite, `CROSS JOIN LATERAL` on Postgres, `CROSS APPLY` over the query vectors of one `OPENJSON` parameter on SQL Server ([ADR 0003](./docs/adr/0003-an-embedding-retriever-runs-the-vector-search-in-the-sql-of-its-engine-one-query-or-a-batch.md)).
 
 ```ts
 const lists = await retriever.retrieveMany(
