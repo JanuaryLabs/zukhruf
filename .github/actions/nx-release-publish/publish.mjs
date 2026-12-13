@@ -144,12 +144,12 @@ function publishOnceMore(project) {
   if (run.status === 0) return 'published';
   const lines = output.split('\n').map((line) => line.trim());
   const npmError = lines.indexOf('npm publish error:');
-  return (
-    (npmError === -1
+  const answer =
+    npmError === -1
       ? undefined
-      : lines.slice(npmError + 1).find((line) => line !== '')) ??
-    `nx exited with ${run.status}`
-  );
+      : lines.slice(npmError + 1).find((line) => line !== '');
+  if (answer !== undefined) return answer;
+  return `nx exited with ${run.status}`;
 }
 
 const unpublished = [...(await absent(releases)).keys()];
