@@ -22,7 +22,9 @@ import { MockEmbeddingModelV4 } from 'ai/test';
 
 import {
   SqliteEmbeddingRetriever,
+  SqliteExactSearch,
   SqlitePassageStore,
+  SqlitePassageVectors,
 } from '@zukhruf/retrieval/sqlite';
 import { Vector } from '@zukhruf/vectors';
 import { install, toSql } from '@zukhruf/vectors/sqlite';
@@ -98,12 +100,16 @@ const queryModel = wrapEmbeddingModel({
   },
 });
 const retriever = new SqliteEmbeddingRetriever({
-  store: new SqlitePassageStore({
-    database,
-    passages: 'docs_passages',
-    metadata: (columns) => columns,
-  }),
-  vectors: 'docs_passage_vectors',
+  search: new SqliteExactSearch(
+    new SqlitePassageVectors({
+      store: new SqlitePassageStore({
+        database,
+        passages: 'docs_passages',
+        metadata: (columns) => columns,
+      }),
+      table: 'docs_passage_vectors',
+    }),
+  ),
   model: queryModel,
 });
 

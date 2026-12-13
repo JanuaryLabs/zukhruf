@@ -41,8 +41,10 @@ import {
   OrMatch,
   SqliteBM25Retriever,
   SqliteEmbeddingRetriever,
+  SqliteExactSearch,
   SqliteKeywordIndex,
   SqlitePassageStore,
+  SqlitePassageVectors,
 } from './sqlite.ts';
 import { aloneAndPostprocessed } from './testing/alone-and-postprocessed.ts';
 import { embeddingModel } from './testing/embedding-model.ts';
@@ -121,12 +123,16 @@ const retrievers = (
   keywords: { retriever: keywords(database) },
   meaning: {
     retriever: new SqliteEmbeddingRetriever({
-      store: new SqlitePassageStore({
-        database,
-        passages: 'docs_passages',
-        metadata: (columns) => columns,
-      }),
-      vectors: 'docs_passage_vectors',
+      search: new SqliteExactSearch(
+        new SqlitePassageVectors({
+          store: new SqlitePassageStore({
+            database,
+            passages: 'docs_passages',
+            metadata: (columns) => columns,
+          }),
+          table: 'docs_passage_vectors',
+        }),
+      ),
       model: model(signals),
     }),
   },
@@ -661,12 +667,16 @@ test('each retriever gets the query bundle unchanged and reads its own text: the
       },
       meaning: {
         retriever: new SqliteEmbeddingRetriever({
-          store: new SqlitePassageStore({
-            database,
-            passages: 'docs_passages',
-            metadata: (columns) => columns,
-          }),
-          vectors: 'docs_passage_vectors',
+          search: new SqliteExactSearch(
+            new SqlitePassageVectors({
+              store: new SqlitePassageStore({
+                database,
+                passages: 'docs_passages',
+                metadata: (columns) => columns,
+              }),
+              table: 'docs_passage_vectors',
+            }),
+          ),
           model: embeddings,
         }),
       },
@@ -1190,8 +1200,12 @@ test('a fusion of retrievers grouped on one field fuses the groups: topK distinc
       },
       meaning: {
         retriever: new SqliteEmbeddingRetriever({
-          store,
-          vectors: 'docs_passage_vectors',
+          search: new SqliteExactSearch(
+            new SqlitePassageVectors({
+              store: store,
+              table: 'docs_passage_vectors',
+            }),
+          ),
           model: model([]),
           grouping: byProduct,
         }),
@@ -1242,8 +1256,12 @@ test("a fused head carries the vector of its own passage, which another retrieve
       },
       meaning: {
         retriever: new SqliteEmbeddingRetriever({
-          store,
-          vectors: 'docs_passage_vectors',
+          search: new SqliteExactSearch(
+            new SqlitePassageVectors({
+              store: store,
+              table: 'docs_passage_vectors',
+            }),
+          ),
           model: model([]),
           grouping: byProduct,
         }),
@@ -1293,8 +1311,12 @@ test('UngroupRetriever gives the heads of a grouped retriever as plain items, wi
       meaning: {
         retriever: new UngroupRetriever({
           retriever: new SqliteEmbeddingRetriever({
-            store,
-            vectors: 'docs_passage_vectors',
+            search: new SqliteExactSearch(
+              new SqlitePassageVectors({
+                store: store,
+                table: 'docs_passage_vectors',
+              }),
+            ),
             model: model([]),
             grouping: new FieldCollapse({ field: 'metadata.product' }),
           }),
@@ -1332,12 +1354,16 @@ test('UngroupRetriever passes the failures of its retriever up unchanged (#5789)
   // Arrange
   using database = contract(products);
   const meaning = new SqliteEmbeddingRetriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new SqliteExactSearch(
+      new SqlitePassageVectors({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: model([]),
     grouping: new FieldCollapse({ field: 'metadata.product' }),
   });

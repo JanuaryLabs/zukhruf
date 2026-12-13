@@ -63,12 +63,15 @@ import {
 import {
   AndMatch,
   CommonTermsMatch,
+  MemoryExactSearch,
   OrMatch,
   SqliteBM25Retriever,
   SqliteEmbeddingRetriever,
+  SqliteExactSearch,
   SqliteKeywordIndex,
   type SqliteMatch,
   SqlitePassageStore,
+  SqlitePassageVectors,
 } from '../dist/sqlite.js';
 import {
   ApproximateSearch,
@@ -449,8 +452,9 @@ const keyword = new SqliteBM25Retriever({
   ),
 });
 const embedding = new SqliteEmbeddingRetriever({
-  store: labels,
-  vectors: 'label_vectors',
+  search: new SqliteExactSearch(
+    new SqlitePassageVectors({ store: labels, table: 'label_vectors' }),
+  ),
   model: embeddings,
 });
 const articles = new PostgresPassageStore({
@@ -797,6 +801,18 @@ export const sqlServerGivenPostgresSearch = new SqlServerEmbeddingRetriever({
   search: new HnswSearch(articleVectors), // TS2375
   model: embeddings,
 });
+const labelVectors = new SqlitePassageVectors({
+  store: labels,
+  table: 'label_vectors',
+});
+export const sqliteGivenPostgresSearch = new SqliteEmbeddingRetriever({
+  search: new PgvectorExactSearch(articleVectors), // TS2375
+  model: embeddings,
+});
+export const postgresGivenSqliteSearch = new PgvectorEmbeddingRetriever({
+  search: new MemoryExactSearch(labelVectors), // TS2375
+  model: embeddings,
+});
 
 // A score threshold is an option of the object that knows the scale of its
 // scores: each embedding retriever, with the cosine similarity, and
@@ -804,8 +820,16 @@ export const sqlServerGivenPostgresSearch = new SqlServerEmbeddingRetriever({
 // gives it to a keyword retriever (ADR 0019).
 export const thresholds = [
   new SqliteEmbeddingRetriever({
-    store: labels,
-    vectors: 'label_vectors',
+    search: new SqliteExactSearch(
+      new SqlitePassageVectors({ store: labels, table: 'label_vectors' }),
+    ),
+    model: embeddings,
+    scoreThreshold: 0.5,
+  }),
+  new SqliteEmbeddingRetriever({
+    search: new MemoryExactSearch(
+      new SqlitePassageVectors({ store: labels, table: 'label_vectors' }),
+    ),
     model: embeddings,
     scoreThreshold: 0.5,
   }),
@@ -981,6 +1005,10 @@ const taggedIndex = new SqliteKeywordIndex({
   store: tagged,
   table: 'tagged_fts',
 });
+const taggedSqliteVectors = new SqlitePassageVectors({
+  store: tagged,
+  table: 'v',
+});
 const oneOfSource = new FieldCollapse({ field: 'source' });
 const summed = new FieldCollapse({
   field: 'source',
@@ -991,15 +1019,16 @@ export const summedWords = new SqliteBM25Retriever({
   grouping: summed,
 });
 export const bestMeaning = new SqliteEmbeddingRetriever({
-  store: tagged,
-  vectors: 'v',
+  search: new SqliteExactSearch(taggedSqliteVectors),
   model: embeddings,
   grouping: oneOfSource,
 });
 // prettier-ignore
-export const summedMeaning = new SqliteEmbeddingRetriever({ store: tagged, vectors: 'v', model: embeddings, grouping: summed }); // TS2375
+export const summedMeaning = new SqliteEmbeddingRetriever({ search: new SqliteExactSearch(taggedSqliteVectors), model: embeddings, grouping: summed }); // TS2375
 // prettier-ignore
-export const chainedSumMeaning = new SqliteEmbeddingRetriever({ store: tagged, vectors: 'v', model: embeddings, grouping: new FieldCollapse({ field: 'metadata.lang', over: summed }) }); // TS2375
+export const summedMemoryMeaning = new SqliteEmbeddingRetriever({ search: new MemoryExactSearch(taggedSqliteVectors), model: embeddings, grouping: summed }); // TS2375
+// prettier-ignore
+export const chainedSumMeaning = new SqliteEmbeddingRetriever({ search: new SqliteExactSearch(taggedSqliteVectors), model: embeddings, grouping: new FieldCollapse({ field: 'metadata.lang', over: summed }) }); // TS2375
 // prettier-ignore
 export const noSuchField = new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: new FieldCollapse({ field: 'metadata.author' }) }); // TS2375
 // prettier-ignore
@@ -1214,8 +1243,7 @@ const wordsBySource = new SqliteBM25Retriever({
   grouping: oneOfSource,
 });
 const meaningBySource = new SqliteEmbeddingRetriever({
-  store: tagged,
-  vectors: 'v',
+  search: new SqliteExactSearch(taggedSqliteVectors),
   model: embeddings,
   grouping: oneOfSource,
 });
@@ -1223,8 +1251,7 @@ const plainWords = new SqliteBM25Retriever({
   matching: new OrMatch(taggedIndex),
 });
 const plainMeaning = new SqliteEmbeddingRetriever({
-  store: tagged,
-  vectors: 'v',
+  search: new SqliteExactSearch(taggedSqliteVectors),
   model: embeddings,
 });
 const byLangOverSource = new FieldCollapse({
@@ -1252,8 +1279,7 @@ export const fusedGroups = async () => {
         },
         meaning: {
           retriever: new SqliteEmbeddingRetriever({
-            store: tagged,
-            vectors: 'v',
+            search: new SqliteExactSearch(taggedSqliteVectors),
             model: embeddings,
             grouping: byLangOverSource,
           }),
@@ -1268,15 +1294,15 @@ export const plainBesideGrouped = new FusionRetriever({ retrievers: { words: { r
 // prettier-ignore
 export const groupedBesidePlain = new FusionRetriever({ retrievers: { words: { retriever: wordsBySource }, meaning: { retriever: plainMeaning } } }); // TS2322
 // prettier-ignore
-export const twoFields = new FusionRetriever({ retrievers: { words: { retriever: wordsBySource }, meaning: { retriever: new SqliteEmbeddingRetriever({ store: tagged, vectors: 'v', model: embeddings, grouping: new FieldCollapse({ field: 'metadata.lang' }) }) } } }); // TS2322
+export const twoFields = new FusionRetriever({ retrievers: { words: { retriever: wordsBySource }, meaning: { retriever: new SqliteEmbeddingRetriever({ search: new SqliteExactSearch(taggedSqliteVectors), model: embeddings, grouping: new FieldCollapse({ field: 'metadata.lang' }) }) } } }); // TS2322
 // prettier-ignore
-export const multiValued = new FusionRetriever({ retrievers: { words: { retriever: new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: new FieldCollapse({ field: 'metadata.tags' }) }) }, meaning: { retriever: new SqliteEmbeddingRetriever({ store: tagged, vectors: 'v', model: embeddings, grouping: new FieldCollapse({ field: 'metadata.tags' }) }) } } }); // TS2322
+export const multiValued = new FusionRetriever({ retrievers: { words: { retriever: new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: new FieldCollapse({ field: 'metadata.tags' }) }) }, meaning: { retriever: new SqliteEmbeddingRetriever({ search: new SqliteExactSearch(taggedSqliteVectors), model: embeddings, grouping: new FieldCollapse({ field: 'metadata.tags' }) }) } } }); // TS2322
 const expandLang = new FieldCollapse({
   field: 'metadata.lang',
   nullPolicy: 'expand',
 });
 // prettier-ignore
-export const expandedNulls = new FusionRetriever({ retrievers: { words: { retriever: new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: expandLang }) }, meaning: { retriever: new SqliteEmbeddingRetriever({ store: tagged, vectors: 'v', model: embeddings, grouping: expandLang }) } } }); // TS2322
+export const expandedNulls = new FusionRetriever({ retrievers: { words: { retriever: new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: expandLang }) }, meaning: { retriever: new SqliteEmbeddingRetriever({ search: new SqliteExactSearch(taggedSqliteVectors), model: embeddings, grouping: expandLang }) } } }); // TS2322
 const collapseLang = new FieldCollapse({
   field: 'metadata.lang',
   nullPolicy: 'collapse',
@@ -1291,8 +1317,7 @@ export const collapsedNulls = new FusionRetriever({
     },
     meaning: {
       retriever: new SqliteEmbeddingRetriever({
-        store: tagged,
-        vectors: 'v',
+        search: new SqliteExactSearch(taggedSqliteVectors),
         model: embeddings,
         grouping: collapseLang,
       }),
@@ -1300,7 +1325,7 @@ export const collapsedNulls = new FusionRetriever({
   },
 });
 // prettier-ignore
-export const fusedMembers = new FusionRetriever({ retrievers: { words: { retriever: membersOfSource }, meaning: { retriever: new SqliteEmbeddingRetriever({ store: tagged, vectors: 'v', model: embeddings, grouping: new InnerHits({ over: oneOfSource }) }) } } }); // TS2322
+export const fusedMembers = new FusionRetriever({ retrievers: { words: { retriever: membersOfSource }, meaning: { retriever: new SqliteEmbeddingRetriever({ search: new SqliteExactSearch(taggedSqliteVectors), model: embeddings, grouping: new InnerHits({ over: oneOfSource }) }) } } }); // TS2322
 type SourceOrLangHead =
   | Head<
       ScoredPassage<StoredPassage<Tagged>>,

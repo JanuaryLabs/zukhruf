@@ -24,7 +24,9 @@ import { z } from 'zod';
 
 import {
   SqliteEmbeddingRetriever,
+  SqliteExactSearch,
   SqlitePassageStore,
+  SqlitePassageVectors,
 } from '@zukhruf/retrieval/sqlite';
 import { Vector } from '@zukhruf/vectors';
 import { install, toSql } from '@zukhruf/vectors/sqlite';
@@ -110,9 +112,12 @@ const store = new SqlitePassageStore({
   passages: 'docs_passages',
   metadata: Doc.parse,
 });
-const retriever = new SqliteEmbeddingRetriever({
+const vectors = new SqlitePassageVectors({
   store,
-  vectors: 'docs_passage_vectors',
+  table: 'docs_passage_vectors',
+});
+const retriever = new SqliteEmbeddingRetriever({
+  search: new SqliteExactSearch(vectors),
   model,
 });
 
@@ -134,22 +139,21 @@ Output:
 
 The passages of one source tile it: each keeps its white space, two passages can overlap, and no passage starts after the end of the passages before it. `start` and `end` count code points, and `end` is exclusive ([ADR 0001](./docs/adr/0001-the-package-is-the-query-side-of-rag-and-reads-a-passage-contract-that-elt-writes.md), the amendment of 2026-11-24).
 
-The passage store is the root of the composition. It holds the connection and the passages, and on Postgres and SQL Server the schema of the contract. Each retriever and `ContextWindow` takes the store and only its own part: the vectors and the model, or the keyword index. So two retrievers of one search read one connection and one contract, as Haystack's retrievers take their `document_store`.
+The passage store is the root of the composition. It holds the connection and the passages, and on Postgres and SQL Server the schema of the contract. Each retriever and `ContextWindow` takes the store, or a part that takes it: an embedding retriever takes a vector search over the passage vectors of the store, and a keyword retriever takes a match over the keyword index of the store. So two retrievers of one search read one connection and one contract, as Haystack's retrievers take their `document_store`.
 
 The store's `metadata` reads the metadata of each passage from the other columns of its row, here with a zod schema's `parse`. Its result type `M` types the passages of the store and of every retriever over it, `StoredPassage<M>`, and their filters ([ADR 0015](./docs/adr/0015-a-passage-is-typed-by-its-metadata-and-only-a-stored-passage-has-source-seq-start-and-end.md)). A row that it refuses fails the call with its error. `metadata: (columns) => columns` keeps every column, untyped. The filter runs as SQL on the columns, so the reader may check, narrow or drop columns, but never rename them or convert their values: after a zod `.transform` that renames `set_id` to `setId` or turns a column into a `Date`, a filter on `metadata.setId` or on a `Date` compiles and fails at run time.
 
-Each program below continues this program: it uses its `database`, `store`, `retriever` and `model`.
+Each program below continues this program: it uses its `database`, `store`, `vectors`, `retriever` and `model`.
 
 ## Search passages by meaning
 
-An embedding retriever embeds the query with its AI SDK model and sends one SQL query to the engine. The engine ranks the passages by cosine similarity: `vec_distance_cosine` on SQLite, pgvector's `<=>` on Postgres, `VECTOR_DISTANCE` on SQL Server ([ADR 0003](./docs/adr/0003-an-embedding-retriever-runs-the-vector-search-in-the-sql-of-its-engine-one-query-or-a-batch.md)). The score is `1 - cosine distance`. A tie goes to the smaller passage id.
+An embedding retriever embeds the query with its AI SDK model and sends one SQL query to the engine. The engine ranks the passages by cosine similarity: `vec_distance_cosine` on SQLite, pgvector's `<=>` on Postgres, `VECTOR_DISTANCE` on SQL Server ([ADR 0003](./docs/adr/0003-an-embedding-retriever-runs-the-vector-search-in-the-sql-of-its-engine-one-query-or-a-batch.md)). The score is `1 - cosine distance`. A tie goes to the smaller passage id. On SQLite, `MemoryExactSearch` ranks in JavaScript instead, with the same scores ("Search SQLite vectors in memory").
 
 An embedding retriever takes a `scoreThreshold`. Each list then keeps only the passages whose score is equal to or more than it, best first. The score is the cosine similarity, from -1 to 1, so the threshold reads one known scale, as Qdrant's `score_threshold` and the `similarity` of Elasticsearch's knn retriever do ([ADR 0019](./docs/adr/0019-a-score-threshold-belongs-to-the-embedding-retriever-or-to-rerank-where-the-scale-of-the-score-is-known.md)). A keyword retriever and a fusion take no threshold: the scale of their scores changes with the engine and with the query. The threshold is an option of the retriever, not of the call, so a `FusionRetriever` never gives it to its other retrievers. A `scoreThreshold` that is not a finite number is a `RangeError`.
 
 ```ts
 const close = new SqliteEmbeddingRetriever({
-  store,
-  vectors: 'docs_passage_vectors',
+  search: new SqliteExactSearch(vectors),
   model,
   scoreThreshold: 0.75,
 });
@@ -175,8 +179,7 @@ The retriever reads the model identity of the stored vectors first. When its que
 import { ModelMismatchError } from '@zukhruf/retrieval';
 
 const other = new SqliteEmbeddingRetriever({
-  store,
-  vectors: 'docs_passage_vectors',
+  search: new SqliteExactSearch(vectors),
   model: new MockEmbeddingModelV4({
     provider: 'openai',
     modelId: 'text-embedding-3-small',
@@ -243,6 +246,67 @@ Output:
 0.707 vault-guide#1  Then move each token to the new key.
 0.707 vault-guide#2  Keep a backup of the old key for 30 days.
 ```
+
+## Search SQLite vectors in memory
+
+On SQLite, the embedding retriever holds one of two vector searches over `SqlitePassageVectors` ([ADR 0032](./docs/adr/0032-the-sqlite-embedding-retriever-holds-a-vector-search-in-sql-or-in-memory.md)). Both compare the query with every vector of its model identity, so both are exact.
+
+- `SqliteExactSearch` runs `vec_distance_cosine` in the SQL of SQLite. The host registers that function: it calls `install()` of `@zukhruf/vectors/sqlite`, or loads sqlite-vec. Each query reads every vector from the database again.
+- `MemoryExactSearch` reads the vectors of a model identity once, into one `Float32Array`, and compares them in JavaScript. It needs no SQL function. It computes each cosine as `install()` does, so it gives the same passages with the same scores, to the last bit, as `SqliteExactSearch` over `install()`. Over sqlite-vec, which computes in float32, a score can differ in its last digits.
+
+On agent-backlog's index of 6,987 vectors of 1,024 values, a query of 100 passages takes 7.7 ms with `MemoryExactSearch` and 44.5 ms with `SqliteExactSearch` over `install()`, and the 20 ranked lists of the measurement are byte-identical (#8117).
+
+The vectors stay in memory for the life of the search: about rows x dimensions x 4 bytes, 28.6 MB for that index. Before each search, `MemoryExactSearch` reads `PRAGMA data_version` and `total_changes()` of the connection. When either changed since it read the vectors, it reads them again: `data_version` counts the commits of other connections, and `total_changes()` the changes of its own connection. `data_version` is that of the main database, so keep the passage vectors in the main database when another connection writes them. A filter runs in SQL and gives the passages that the search compares; a grouping runs in SQL over every compared passage and its score.
+
+```ts
+import { MemoryExactSearch } from '@zukhruf/retrieval/sqlite';
+
+const inMemory = new SqliteEmbeddingRetriever({
+  search: new MemoryExactSearch(vectors),
+  model,
+});
+const print = async () => {
+  const { passages } = await inMemory.retrieve('How do I rotate a key?', {
+    topK: 3,
+  });
+  for (const { passage, score } of passages) {
+    console.log(score.toFixed(3), passage.id, passage.text);
+  }
+};
+await print();
+
+// A write on the connection: the next search reads the vectors again.
+const text = ' Rotate the key of a device once a year.';
+insertPassage.run(
+  'vault-faq#2',
+  'vault-faq',
+  2,
+  69,
+  69 + [...text].length,
+  text,
+  'vault',
+  2024,
+);
+insertVector.run(
+  'vault-faq#2',
+  toSql(Vector.from(embedText(text))),
+  'toy/three-words (3 dimensions)',
+);
+await print();
+```
+
+Output:
+
+```
+1.000 vault-guide#0 Create a new key before you rotate the old key.
+0.707 vault-guide#1  Then move each token to the new key.
+0.707 vault-guide#2  Keep a backup of the old key for 30 days.
+1.000 vault-faq#2  Rotate the key of a device once a year.
+1.000 vault-guide#0 Create a new key before you rotate the old key.
+0.707 vault-guide#1  Then move each token to the new key.
+```
+
+A tie goes to the smaller passage id, so `vault-faq#2` comes before `vault-guide#0`.
 
 ## Search by keywords
 
@@ -865,8 +929,10 @@ import {
   OrMatch,
   SqliteBM25Retriever,
   SqliteEmbeddingRetriever,
+  SqliteExactSearch,
   SqliteKeywordIndex,
   SqlitePassageStore,
+  SqlitePassageVectors,
 } from '@zukhruf/retrieval/sqlite';
 import { Vector } from '@zukhruf/vectors';
 import { install, toSql } from '@zukhruf/vectors/sqlite';
@@ -914,6 +980,7 @@ const store = new SqlitePassageStore({
   metadata: (columns) => columns,
 });
 const index = new SqliteKeywordIndex({ store, table: 'chunks_fts' });
+const vectors = new SqlitePassageVectors({ store, table: 'chunk_vectors' });
 const passages = new FusionRetriever({
   retrievers: {
     keywords: {
@@ -921,8 +988,7 @@ const passages = new FusionRetriever({
     },
     meaning: {
       retriever: new SqliteEmbeddingRetriever({
-        store,
-        vectors: 'chunk_vectors',
+        search: new SqliteExactSearch(vectors),
         model,
       }),
     },
@@ -939,8 +1005,7 @@ const documents = new FusionRetriever({
     },
     meaning: {
       retriever: new SqliteEmbeddingRetriever({
-        store,
-        vectors: 'chunk_vectors',
+        search: new SqliteExactSearch(vectors),
         model,
         grouping: bySource,
       }),
@@ -1957,12 +2022,35 @@ class SqliteEmbeddingRetriever<
   G extends Grouping<StoredPassage<M>, 'similarity', GroupKeys> | undefined = undefined,
 > implements BatchRetriever<StoredPassage<M>, ItemOf<StoredPassage<M>, G>> {
   constructor(options: {
-    readonly store: SqlitePassageStore<M>;
-    readonly vectors: string;
     readonly model: EmbeddingModel;
+    readonly search: SqliteVectorSearch<M, NoInfer<NonNullable<G>>>; // SqliteExactSearch or MemoryExactSearch
     readonly scoreThreshold?: number; // keeps a score >= it, from -1 to 1; not finite is a RangeError
     readonly grouping?: G; // topK counts heads; no SumScore
   });
+}
+class SqlitePassageVectors<M extends Metadata = Metadata> {
+  constructor(options: {
+    readonly store: SqlitePassageStore<M>;
+    readonly table: string; // id, vector, model, in the database of the store
+  });
+}
+interface SqliteVectorSearch<M extends Metadata, in G = never> {
+  readonly vectors: SqlitePassageVectors<M>; // a search of another engine does not fit
+  storedIdentities(signal: AbortSignal | undefined): Promise<ModelIdentity[]>;
+  search(
+    vectors: readonly (readonly number[])[],
+    identity: ModelIdentity,
+    options: CheckedRetrieveOptions<StoredPassage<M>>,
+    grouping: G | undefined,
+  ): Promise<(ScoredPassage<StoredPassage<M>> | Head<ScoredPassage<StoredPassage<M>>, GroupKeys>)[][]>;
+}
+class SqliteExactSearch<M extends Metadata = Metadata>
+  implements SqliteVectorSearch<M, Grouping<StoredPassage<M>, 'similarity', GroupKeys>> {
+  constructor(vectors: SqlitePassageVectors<M>); // vec_distance_cosine in SQL: install() or sqlite-vec
+}
+class MemoryExactSearch<M extends Metadata = Metadata>
+  implements SqliteVectorSearch<M, Grouping<StoredPassage<M>, 'similarity', GroupKeys>> {
+  constructor(vectors: SqlitePassageVectors<M>); // the vectors of an identity in one Float32Array, read again after a change
 }
 class SqliteKeywordIndex<M extends Metadata = Metadata> {
   constructor(options: {
@@ -2198,7 +2286,7 @@ class SqlServerKeywordRetriever<
 
 - [ADR 0001](./docs/adr/0001-the-package-is-the-query-side-of-rag-and-reads-a-passage-contract-that-elt-writes.md): the package is the query side of RAG and reads a passage contract that elt writes (superseded in part by ADR 0015, ADR 0022, ADR 0026 and ADR 0027).
 - [ADR 0002](./docs/adr/0002-a-retriever-is-a-port-for-any-source.md): a retriever is a port for any source (superseded in part by ADR 0013, ADR 0014, ADR 0015 and ADR 0021).
-- [ADR 0003](./docs/adr/0003-an-embedding-retriever-runs-the-vector-search-in-the-sql-of-its-engine-one-query-or-a-batch.md): an embedding retriever runs the vector search in the SQL of its engine, one query or a batch (superseded in part by ADR 0013, ADR 0014 and ADR 0026).
+- [ADR 0003](./docs/adr/0003-an-embedding-retriever-runs-the-vector-search-in-the-sql-of-its-engine-one-query-or-a-batch.md): an embedding retriever runs the vector search in the SQL of its engine, one query or a batch (superseded in part by ADR 0013, ADR 0014, ADR 0026 and ADR 0032).
 - [ADR 0004](./docs/adr/0004-a-keyword-retriever-queries-the-keyword-index-that-elt-writes.md): a keyword retriever queries the keyword index that elt writes (superseded in part by ADR 0013, ADR 0018 and ADR 0027).
 - [ADR 0005](./docs/adr/0005-a-score-is-higher-for-a-better-passage.md): a score is higher for a better passage (superseded in part by ADR 0016, ADR 0019 and ADR 0021).
 - [ADR 0006](./docs/adr/0006-a-retriever-gives-10-passages-when-the-caller-gives-no-topk.md): a retriever gives 10 passages when the caller gives no topK.
@@ -2227,6 +2315,7 @@ class SqlServerKeywordRetriever<
 - [ADR 0029](./docs/adr/0029-a-fan-out-rejects-only-when-every-search-has-settled.md): a fan-out rejects only when every search has settled (superseded in part by ADR 0030).
 - [ADR 0030](./docs/adr/0030-a-call-settles-only-after-the-work-it-started-has-settled.md): a call settles only after the work it started has settled.
 - [ADR 0031](./docs/adr/0031-every-passage-carries-the-document-it-comes-from-as-its-source.md): every passage carries the document it comes from, as its source.
+- [ADR 0032](./docs/adr/0032-the-sqlite-embedding-retriever-holds-a-vector-search-in-sql-or-in-memory.md): the SQLite embedding retriever holds a vector search, in SQL or in memory.
 
 ## Development
 

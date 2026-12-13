@@ -22,7 +22,12 @@ import {
   type ScoredPassage,
   type StoredPassage,
 } from './index.ts';
-import { SqliteEmbeddingRetriever, SqlitePassageStore } from './sqlite.ts';
+import {
+  SqliteEmbeddingRetriever,
+  SqliteExactSearch,
+  SqlitePassageStore,
+  SqlitePassageVectors,
+} from './sqlite.ts';
 import { embeddingModel } from './testing/embedding-model.ts';
 import { LiveRetriever } from './testing/live-retriever.ts';
 import {
@@ -73,12 +78,16 @@ const search = (
   signals: (AbortSignal | undefined)[] = [],
 ) =>
   new SqliteEmbeddingRetriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'kb_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'kb_vectors',
+    search: new SqliteExactSearch(
+      new SqlitePassageVectors({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'kb_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'kb_vectors',
+      }),
+    ),
     model: embeddings(signals),
   });
 

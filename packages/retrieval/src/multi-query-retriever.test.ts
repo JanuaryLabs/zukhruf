@@ -30,8 +30,10 @@ import {
   CommonTermsMatch,
   SqliteBM25Retriever,
   SqliteEmbeddingRetriever,
+  SqliteExactSearch,
   SqliteKeywordIndex,
   SqlitePassageStore,
+  SqlitePassageVectors,
 } from './sqlite.ts';
 import { embeddingModel } from './testing/embedding-model.ts';
 import { writeKeywordContract } from './testing/keyword-contract.ts';
@@ -349,12 +351,16 @@ test("the filter and includeVectors of the call reach each search, its abort sig
     rows.map(({ text, vector }) => [text, vector]),
   );
   const meaning = new SqliteEmbeddingRetriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new SqliteExactSearch(
+      new SqlitePassageVectors({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: embeddingModel(embeddings, { signals }),
   });
   const retriever = new MultiQueryRetriever({

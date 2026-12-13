@@ -18,7 +18,12 @@ import {
   type RetrieveOptions,
   RetrieverUnavailableError,
 } from './index.ts';
-import { SqliteEmbeddingRetriever, SqlitePassageStore } from './sqlite.ts';
+import {
+  SqliteEmbeddingRetriever,
+  SqliteExactSearch,
+  SqlitePassageStore,
+  SqlitePassageVectors,
+} from './sqlite.ts';
 import { embeddingModel } from './testing/embedding-model.ts';
 import { LiveRetriever } from './testing/live-retriever.ts';
 import {
@@ -64,12 +69,16 @@ const meaning = (
   signals: (AbortSignal | undefined)[] = [],
 ) =>
   new SqliteEmbeddingRetriever({
-    store: new SqlitePassageStore({
-      database,
-      passages: 'docs_passages',
-      metadata: (columns) => columns,
-    }),
-    vectors: 'docs_passage_vectors',
+    search: new SqliteExactSearch(
+      new SqlitePassageVectors({
+        store: new SqlitePassageStore({
+          database,
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
     model: embeddingModel({ [answer]: [1, 0] }, { signals }),
   });
 
