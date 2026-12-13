@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 
 import type { FileSystem } from '@zukhruf/fs';
 
+import { type IdFields, JsonLines } from './json-lines.ts';
 import type { QrelsFormat } from './qrels-format.ts';
 import type { SplitData, TestCollection } from './test-collection.ts';
 
@@ -43,8 +44,13 @@ export class CollectionFiles {
       QUERIES,
       this.#qrels,
     ]);
-    return parse(
-      { corpus, queries, qrels: this.#format.parse(qrels) },
+    return splitData(
+      {
+        corpus: new JsonLines(CORPUS, corpus),
+        queries: new JsonLines(QUERIES, queries),
+        qrels: this.#format.parse(qrels),
+      },
+      ['_id'],
       (query) =>
         `${this.#qrels} judges the query "${query}", which ${QUERIES} lacks`,
     );
@@ -71,7 +77,7 @@ export class CollectionFiles {
 // Opens the files together and reads each as UTF-8. When an open rejects, the
 // handles that the other opens gave are closed, and the read rejects with the
 // error of the first file in the order of the names.
-async function readTogether(
+export async function readTogether(
   fileSystem: FileSystem,
   [corpus, queries, qrels]: readonly [string, string, string],
 ): Promise<[string, string, string]> {
@@ -100,114 +106,38 @@ function handle(opened: PromiseSettledResult<FileHandle>): FileHandle {
   return opened.value;
 }
 
-function parse(
-  texts: {
-    readonly corpus: string;
-    readonly queries: string;
+/**
+ * The parts of a split from the rows of its corpus and its queries, whose
+ * ids are in the fields `ids`, and its qrels. Only the queries that the qrels
+ * judge are kept, and a judged query that the queries lack is refused with
+ * the message `lackedQuery` gives.
+ */
+export function splitData(
+  files: {
+    readonly corpus: JsonLines;
+    readonly queries: JsonLines;
     readonly qrels: SplitData['qrels'];
   },
+  ids: IdFields,
   lackedQuery: (query: string) => string,
 ): SplitData {
   const corpus = new Map<string, Document>();
-  for (const row of new JsonLines(CORPUS, texts.corpus)) {
-    const title = row.field('title');
-    if (title !== undefined && typeof title !== 'string')
-      throw row.typeError('title', 'a string or missing', title);
-    corpus.set(row.newId(corpus), { title, text: row.text() });
-  }
+  for (const row of files.corpus)
+    corpus.set(row.newId(corpus, ids), {
+      title: row.title(),
+      text: row.text(),
+    });
 
   const all = new Map<string, string>();
-  for (const row of new JsonLines(QUERIES, texts.queries))
-    all.set(row.newId(all), row.text());
+  for (const row of files.queries) all.set(row.newId(all, ids), row.text());
   // BEIR keeps the queries of the qrels, in their order, and fails on one
   // that queries.jsonl lacks (data_loader.py:87).
   const queries = new Map<string, string>();
-  for (const query of texts.qrels.queries) {
+  for (const query of files.qrels.queries) {
     const text = all.get(query);
     if (text === undefined) throw new RangeError(lackedQuery(query));
     queries.set(query, text);
   }
 
-  return { corpus, queries, qrels: texts.qrels };
-}
-
-// The rows of a JSON Lines text, each a JSON object, as BEIR reads them with
-// json.loads, line by line.
-class JsonLines implements Iterable<Row> {
-  readonly #name: string;
-  readonly #text: string;
-
-  constructor(name: string, text: string) {
-    this.#name = name;
-    this.#text = text;
-  }
-
-  *[Symbol.iterator](): Iterator<Row> {
-    const lines = this.#text.split('\n');
-    // A newline ends the last line and starts no line of its own.
-    if (lines.at(-1) === '') lines.pop();
-    for (const [index, line] of lines.entries()) {
-      const where = `Line ${index + 1} of ${this.#name}`;
-      let value: unknown;
-      try {
-        value = JSON.parse(line);
-      } catch (error) {
-        if (!(error instanceof SyntaxError)) throw error;
-        throw new SyntaxError(`${where} is not JSON: ${JSON.stringify(line)}`, {
-          cause: error,
-        });
-      }
-      if (typeof value !== 'object' || value === null || Array.isArray(value))
-        throw new TypeError(
-          `${where} is a JSON object, not ${JSON.stringify(value)}`,
-        );
-      yield new Row(where, value);
-    }
-  }
-}
-
-class Row {
-  readonly #where: string;
-  readonly #value: object;
-
-  constructor(where: string, value: object) {
-    this.#where = where;
-    this.#value = value;
-  }
-
-  field(name: string): unknown {
-    const own: unknown = Object.getOwnPropertyDescriptor(
-      this.#value,
-      name,
-    )?.value;
-    return own;
-  }
-
-  // A number _id is its string, as BEIR's Hugging Face loader
-  // (beir/datasets/data_loader_hf.py:119, :142) and mteb's beir.ts:35 cast
-  // it; BEIR's generic loader keeps the number, which no qrels line matches.
-  newId(seen: ReadonlyMap<string, unknown>): string {
-    const value = this.field('_id');
-    if (typeof value !== 'string' && typeof value !== 'number')
-      throw this.typeError('_id', 'a string or a number', value);
-    const id = String(value);
-    if (seen.has(id))
-      throw new RangeError(
-        `${this.#where} holds the _id "${id}" a second time`,
-      );
-    return id;
-  }
-
-  text(): string {
-    const value = this.field('text');
-    if (typeof value !== 'string')
-      throw this.typeError('text', 'a string', value);
-    return value;
-  }
-
-  typeError(name: string, expected: string, value: unknown): TypeError {
-    return new TypeError(
-      `${this.#where}: ${name} is ${expected}, not ${JSON.stringify(value)}`,
-    );
-  }
+  return { corpus, queries, qrels: files.qrels };
 }

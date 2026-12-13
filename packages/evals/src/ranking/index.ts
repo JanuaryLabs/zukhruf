@@ -3,6 +3,7 @@ export { BeirLayout } from './beir-layout.ts';
 export { BeirQrels } from './beir-qrels.ts';
 export { BinaryPreference } from './binary-preference.ts';
 export { confidenceScores } from './confidence-scores.ts';
+export { HfDatasetLayout } from './hf-dataset-layout.ts';
 export { HitRate } from './hit-rate.ts';
 export { InferredAveragePrecision } from './inferred-average-precision.ts';
 export { JsonQrels } from './json-qrels.ts';

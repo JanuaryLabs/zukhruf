@@ -261,8 +261,12 @@ The corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC), wit
 _Avoid_: dataset (it names any data), benchmark (a test collection with its measures)
 
 **Layout**:
-The files of a test collection and the Data Mapper that reads the corpus, the queries and the qrels from them through a `FileSystem` of `@zukhruf/fs`, as a `SplitData` (MTEB's `RetrievalSplitData`), and writes a `TestCollection` to a folder: `BeirLayout` (`corpus.jsonl`, `queries.jsonl`, `qrels/<split>.tsv`) and `JsonQrelsLayout` (`qrels.json` in place of the TSV). Its `toJSON()` describes it, `{ format: 'beir', split }` or `{ format: 'json' }` (ranking ADR 0013).
+The files of a test collection and the Data Mapper that reads the corpus, the queries and the qrels from them through a `FileSystem` of `@zukhruf/fs`, as a `SplitData` (MTEB's `RetrievalSplitData`), and writes a `TestCollection` to a folder: `BeirLayout` (`corpus.jsonl`, `queries.jsonl`, `qrels/<split>.tsv`), `JsonQrelsLayout` (`qrels.json` in place of the TSV) and `HfDatasetLayout` (the files that the `configs` of a Hugging Face dataset card name, ranking ADR 0015). Its `toJSON()` describes it, `{ format: 'beir', split }`, `{ format: 'json' }` or `{ format: 'hf', subset, split }` (ranking ADR 0013).
 _Avoid_: loader, dataset reader
+
+**Hugging Face subset**:
+A named part of a Hugging Face dataset repository with its own corpus, queries and qrels, as MTEB's `hf_subset`: the configs `<subset>-corpus`, `<subset>-queries` and `<subset>-qrels` of the dataset card (MTEB `retrieval_dataset_loaders.py:155-200`). Each config has splits, and the splits of the qrels are the query sets, such as `dev` and `test`. `HfDatasetLayout` takes it as `subset` (ranking ADR 0015).
+_Avoid_: config (one entry of the card's `configs`; a subset has three), subset alone (in `./structured`, a subset has its own scorers)
 
 **Format**:
 How one file of qrels or of a run is written: a Strategy with `parse(text)` and `stringify(value)`. `TrecQrels`, `BeirQrels` and `JsonQrels` implement `QrelsFormat`; `TrecRun` implements `RunFormat` (ranking ADR 0013).
