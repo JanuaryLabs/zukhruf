@@ -20,22 +20,24 @@ export function install(database: DatabaseSync): void {
     let dot = 0;
     let squaresX = 0;
     let squaresY = 0;
-    x.forEach((value, index) => {
-      const other = y[index] ?? 0;
+    for (let offset = 0; offset < x.byteLength; offset += 4) {
+      const value = x.getFloat32(offset, true);
+      const other = y.getFloat32(offset, true);
       dot += value * other;
       squaresX += value * value;
       squaresY += other * other;
-    });
+    }
     // A zero vector gives NaN, which SQLite returns as NULL, as sqlite-vec does.
     return 1 - dot / (Math.sqrt(squaresX) * Math.sqrt(squaresY));
   });
   database.function('vec_distance_L2', options, (a, b) => {
     const [x, y] = vectors(a, b);
     let squares = 0;
-    x.forEach((value, index) => {
-      const difference = value - (y[index] ?? 0);
+    for (let offset = 0; offset < x.byteLength; offset += 4) {
+      const difference =
+        x.getFloat32(offset, true) - y.getFloat32(offset, true);
       squares += difference * difference;
-    });
+    }
     return Math.sqrt(squares);
   });
 }
@@ -55,21 +57,24 @@ function hasSqliteVec(database: DatabaseSync): boolean {
   }
 }
 
-function vectors(
-  a: SQLInputValue,
-  b: SQLInputValue,
-): [Float32Array, Float32Array] {
+function vectors(a: SQLInputValue, b: SQLInputValue): [DataView, DataView] {
   const x = vector(a, '1st');
   const y = vector(b, '2nd');
-  if (x.length !== y.length) {
+  if (x.byteLength !== y.byteLength) {
     throw new Error(
-      `Vector dimension mistmatch. First vector has ${x.length} dimensions, while the second has ${y.length} dimensions.`,
+      `Vector dimension mistmatch. First vector has ${x.byteLength / 4} dimensions, while the second has ${y.byteLength / 4} dimensions.`,
     );
   }
   return [x, y];
 }
 
-function vector(value: SQLInputValue, ordinal: '1st' | '2nd'): Float32Array {
+/**
+ * The float32 values, little-endian, as sqlite-vec reads them. A BLOB is read
+ * where it is: SQLite calls a distance once for each row, and decoding both
+ * BLOBs into arrays cost 0.5 s a query over 7,000 vectors of 1,024 values
+ * (#8084).
+ */
+function vector(value: SQLInputValue, ordinal: '1st' | '2nd'): DataView {
   const reading = `Error reading ${ordinal} vector:`;
   if (value instanceof Uint8Array) {
     if (value.length === 0) {
@@ -80,10 +85,7 @@ function vector(value: SQLInputValue, ordinal: '1st' | '2nd'): Float32Array {
         `${reading} invalid float32 vector BLOB length. Must be divisible by 4, found ${value.length}`,
       );
     }
-    const view = new DataView(value.buffer, value.byteOffset, value.byteLength);
-    return Float32Array.from({ length: value.length / 4 }, (_, index) =>
-      view.getFloat32(index * 4, true),
-    );
+    return new DataView(value.buffer, value.byteOffset, value.byteLength);
   }
   if (typeof value === 'string') {
     const parsed = json(value);
@@ -96,7 +98,9 @@ function vector(value: SQLInputValue, ordinal: '1st' | '2nd'): Float32Array {
     if (parsed.length === 0) {
       throw new Error(`${reading} zero-length vectors are not supported.`);
     }
-    return Float32Array.from(parsed);
+    const view = new DataView(new ArrayBuffer(parsed.length * 4));
+    parsed.forEach((item, index) => view.setFloat32(index * 4, item, true));
+    return view;
   }
   const type =
     value === null ? 'NULL' : typeof value === 'bigint' ? 'INTEGER' : 'FLOAT';
