@@ -178,15 +178,16 @@ A non-zero exit code of a run is not an error.
 
 ## Who uses it
 
-| Consumer                                                                                  | How                                                                                | Record                      |
-| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------- |
-| `@zukhruf/pool` workers                                                                   | `Coprocess`                                                                        | backlog #6155               |
-| elt `VisionWorker` and `TranscriptionWorker`, and elt's `sqlite3` and race launchers      | `Coprocess` over `Command#start`, `Command#run`                                    | backlog #6158               |
-| the tests of mutex, single-flight, election and rpc                                       | `NodeCommand` and `signal()`                                                       | backlog #6155               |
-| shipped code of git-hooks, nx (the test runner too), ssh, launchd, tcc, mteb, the tools   | `Command#run`, `Command#start` with `'inherit'`, `ExitError`                       | backlog #6155               |
-| the `sshd.ts` copies of docker, ssh and testing, and the tests of `@zukhruf/testing`      | `Command#start` with a socket as stdio, `signal(name, { to: 'group' })`, `stop()`  | backlog #6155               |
-| the tests and e2e scripts of sdk-it                                                       | `Command#run`, and `Command#start` with `stdout: 'stream'` for its three LSP tests | backlog #6156               |
-| `cli` and `started` of context-compiler, `run` of text2sql, `collectOutput` of deepagents | `Command#run`, `Command#start`, `NodeCommand#run`                                  | backlog #6157, #6159, #6160 |
+| Consumer                                                                                  | How                                                                                                                                           | Record                      |
+| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| `@zukhruf/pool` workers                                                                   | `Coprocess`                                                                                                                                   | backlog #6155               |
+| elt `VisionWorker` and `TranscriptionWorker`, and elt's `sqlite3` and race launchers      | `Coprocess` over `Command#start`, `Command#run`                                                                                               | backlog #6158               |
+| the tests of mutex, single-flight, election and rpc                                       | `NodeCommand` and `signal()`                                                                                                                  | backlog #6155               |
+| shipped code of git-hooks, nx (the test runner too), ssh, launchd, tcc, mteb, the tools   | `Command#run`, `Command#start` with `'inherit'`, `ExitError`                                                                                  | backlog #6155               |
+| the `sshd.ts` copies of docker, ssh and testing, and the tests of `@zukhruf/testing`      | `Command#start` with a socket as stdio, `signal(name, { to: 'group' })`, `stop()`                                                             | backlog #6155               |
+| the tests and e2e scripts of sdk-it                                                       | `Command#run`, and `Command#start` with `stdout: 'stream'` for its three LSP tests                                                            | backlog #6156               |
+| `cli` and `started` of context-compiler, `run` of text2sql, `collectOutput` of deepagents | `Command#run`, `Command#start`, `NodeCommand#run`                                                                                             | backlog #6157, #6159, #6160 |
+| capricious `@capricious/cli`                                                              | `Command#run` of `git rev-parse` and `git cat-file` to read a run file at a past commit, `ExitError` (`packages/cli/src/stages.ts`, `cli.ts`) | #7685                       |
 
 ## The same concepts in other systems
 
