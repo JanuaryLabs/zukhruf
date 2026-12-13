@@ -69,7 +69,9 @@ class MigrationError extends Error {
 // dist-tag, the step moves each pin of the scope to that version, updates
 // each lockfile, commits the change on the branch as a commit of its own, and
 // stops the push one time: git fixed the pushed commits before the hook ran,
-// so the next push sends the new commit. Where the move takes @zukhruf/nx
+// so the next push sends the new commit. A pin of a peer that a new release
+// asks for above its version moves in the same commit, to the newest version
+// in the peer range. Where the move takes @zukhruf/nx
 // from A to B in a folder with an nx.json, the same commit holds what its Nx
 // migrations of the versions in (A, B] wrote, and a migration that throws
 // stops the push. Else the step never stops a push for a reason outside the
@@ -126,21 +128,47 @@ export class NewestRelease extends Step<Push> {
       return this.pass(
         `${this.#scope} packages are at ${[...new Set(newest.versions.values())].join(', ')}`,
       );
-    // The newest versions of the packages that are behind.
-    const versions = [
-      ...new Set(
-        behind.flatMap((folder) =>
+    // The newest version of each package that is behind, by folder.
+    const releases = new Map(
+      behind.map((folder) => [
+        folder,
+        new Map(
           [...(locked.get(folder) ?? new Map<string, Set<string>>())]
             .filter(([name, found]) => isBehind(name, found))
-            .map(([name]) => newest.versions.get(name) ?? ''),
+            .map(([name]) => [name, newest.versions.get(name) ?? '']),
         ),
+      ]),
+    );
+    const versions = [
+      ...new Set(
+        [...releases.values()].flatMap((released) => [...released.values()]),
       ),
     ].join(', ');
-    const manifests = await movedPins(
-      snapshot.folder,
-      behind,
-      this.#scope,
-      newest.versions,
+    const peers = await peerPins(snapshot, this.#scope, releases);
+    if (peers.kind === 'failed')
+      return this.skip(`skipped: ${peers.reason}; the push goes on`);
+    const stuck = peers.pins.filter((pin) => pin.kind === 'stuck');
+    if (stuck.length > 0)
+      return this.skip(
+        [
+          `skipped: ${this.#scope} packages are behind ${versions}, but npm has no version for these peer pins, so nothing is committed; move them by hand:`,
+          ...stuck.map(
+            ({ path, name, version, asks }) =>
+              `  ${path}: ${name} ${version}: ${asks}`,
+          ),
+        ].join('\n'),
+      );
+    const peerMoves = new Map<string, Map<string, string>>();
+    for (const pin of peers.pins)
+      if (pin.kind === 'moves')
+        peerMoves.set(
+          pin.path,
+          (peerMoves.get(pin.path) ?? new Map()).set(pin.name, pin.to),
+        );
+    const manifests = await movedPins(snapshot.folder, behind, (path, name) =>
+      name.startsWith(`${this.#scope}/`)
+        ? newest.versions.get(name)
+        : peerMoves.get(path)?.get(name),
     );
     const lockfiles = behind.map((folder) =>
       posix.join(folder, 'package-lock.json'),
@@ -216,6 +244,13 @@ export class NewestRelease extends Step<Push> {
         return this.fail(
           [
             `${this.#scope} packages moved to ${versions} in ${count} as ${result.sha.slice(0, 7)}; push again`,
+            ...peers.pins.flatMap((pin) =>
+              pin.kind === 'moves'
+                ? [
+                    `moved ${pin.name} in ${pin.path} from ${pin.version} to ${pin.to}: ${pin.asks}`,
+                  ]
+                : [],
+            ),
             ...migrated,
             ...result.notices,
             ...installed.flatMap(({ status, stderr }, index) =>
@@ -373,57 +408,239 @@ async function newestVersions(
   return { kind: 'found', versions };
 }
 
-// The new text of each package.json of the folders, and of their workspaces,
-// whose pins of the scope move: each exact, `^` or `~` pin to its newest
-// version, in its own style. Another spec, such as `file:` or a range, stays.
-async function movedPins(
+// The path of each package.json of the folders and of their workspaces.
+async function manifestPaths(
   root: string,
   folders: readonly string[],
-  scope: string,
-  newest: ReadonlyMap<string, string>,
-): Promise<Map<string, string>> {
-  const moved = new Map<string, string>();
-  for (const folder of folders) {
-    const projects = [
+): Promise<string[]> {
+  const paths: string[] = [];
+  for (const folder of folders)
+    for (const project of [
       folder,
       ...(await workspaceFolders(join(root, folder))).map((workspace) =>
         posix.join(folder, workspace),
       ),
-    ];
-    for (const project of projects) {
-      const path = posix.join(project, 'package.json');
-      const text = await readFile(join(root, path), 'utf8');
-      const manifest: unknown = JSON.parse(text);
-      let changed = false;
-      for (const section of PINNED) {
-        const pins: unknown =
-          typeof manifest === 'object' && manifest !== null
-            ? Reflect.get(manifest, section)
-            : undefined;
-        if (typeof pins !== 'object' || pins === null) continue;
-        for (const [name, pin] of Object.entries(pins)) {
-          const version = newest.get(name);
-          const style =
-            typeof pin === 'string'
-              ? PIN.exec(pin)?.groups?.['style']
-              : undefined;
-          // file:, workspace: and other non-version pins have no style and stay.
-          if (
-            !name.startsWith(`${scope}/`) ||
-            version === undefined ||
-            style === undefined
-          )
-            continue;
-          const next = `${style}${version}`;
-          if (pin === next) continue;
-          Reflect.set(pins, name, next);
-          changed = true;
-        }
-      }
-      if (changed) moved.set(path, serialized(text, manifest));
+    ])
+      paths.push(posix.join(project, 'package.json'));
+  return paths;
+}
+
+interface Pin {
+  readonly name: string;
+  readonly version: string;
+  // Writes the pin as `version` in its own style into the manifest.
+  readonly move: (version: string) => void;
+}
+
+// Each exact, `^` or `~` pin of a manifest in the sections whose pins move.
+// `file:`, `workspace:` and other non-version pins have no style and stay.
+function* pinsOf(manifest: unknown): Generator<Pin> {
+  for (const section of PINNED) {
+    const pins: unknown =
+      typeof manifest === 'object' && manifest !== null
+        ? Reflect.get(manifest, section)
+        : undefined;
+    if (typeof pins !== 'object' || pins === null) continue;
+    for (const [name, pin] of Object.entries(pins)) {
+      const groups =
+        typeof pin === 'string' ? PIN.exec(pin)?.groups : undefined;
+      const style = groups?.['style'];
+      const version = groups?.['version'];
+      if (style === undefined || version === undefined) continue;
+      yield {
+        name,
+        version,
+        move: (next) => Reflect.set(pins, name, `${style}${next}`),
+      };
     }
   }
+}
+
+// The new text of each package.json of the folders, and of their workspaces,
+// whose pins move: each exact, `^` or `~` pin for which `next` gives a
+// version moves to it, in its own style. Another spec, such as `file:` or a
+// range, stays.
+async function movedPins(
+  root: string,
+  folders: readonly string[],
+  next: (path: string, name: string) => string | undefined,
+): Promise<Map<string, string>> {
+  const moved = new Map<string, string>();
+  for (const path of await manifestPaths(root, folders)) {
+    const text = await readFile(join(root, path), 'utf8');
+    const manifest: unknown = JSON.parse(text);
+    let changed = false;
+    for (const pin of pinsOf(manifest)) {
+      const version = next(path, pin.name);
+      if (version === undefined || version === pin.version) continue;
+      pin.move(version);
+      changed = true;
+    }
+    if (changed) moved.set(path, serialized(text, manifest));
+  }
   return moved;
+}
+
+// A pin of a package that the new release of a package of the scope asks for
+// as a peer, at a version outside the peer range. npm cannot lock the release
+// beside it (ERESOLVE), so the pin moves to the newest version in the range,
+// not to npm's latest: the release asks for no other major. When npm has no
+// version in the range, the pin is stuck, and a person moves it (#7710).
+type PeerPin = {
+  readonly path: string;
+  readonly name: string;
+  readonly version: string;
+  // The releases that ask for the peer, and their ranges.
+  readonly asks: string;
+} & (
+  { readonly kind: 'moves'; readonly to: string } | { readonly kind: 'stuck' }
+);
+
+type PeerPins =
+  | { readonly kind: 'found'; readonly pins: readonly PeerPin[] }
+  | { readonly kind: 'failed'; readonly reason: string };
+
+// The pins of the folders and of their workspaces that the peer ranges of
+// the new releases exclude: `releases` maps each folder to the packages of
+// the scope that move there and their new versions. npm reads the peer
+// ranges and the versions in each range, in the snapshot, from the registry
+// that the repo's .npmrc names. A peer of the scope moves with the scope, and
+// a peer that the repo does not pin is npm's to install.
+async function peerPins(
+  snapshot: Snapshot,
+  scope: string,
+  releases: ReadonlyMap<string, ReadonlyMap<string, string>>,
+): Promise<PeerPins> {
+  const asked = [
+    ...new Set(
+      [...releases.values()].flatMap((released) =>
+        [...released].map(([name, version]) => `${name}@${version}`),
+      ),
+    ),
+  ];
+  const views = await Promise.all(
+    asked.map(async (release) => ({
+      release,
+      view: await snapshot.run('npm', [
+        'view',
+        release,
+        'peerDependencies',
+        '--json',
+      ]),
+    })),
+  );
+  const peersOf = new Map<string, ReadonlyMap<string, string>>();
+  for (const { release, view } of views) {
+    if (view.status !== 0)
+      return {
+        kind: 'failed',
+        reason: `npm view ${release} peerDependencies failed: ${firstLine(view.stderr)}`,
+      };
+    peersOf.set(release, peerRanges(view.stdout));
+  }
+  const inRange = new Map<string, Promise<readonly string[]>>();
+  const versionsIn = (name: string, range: string) => {
+    const key = `${name}@${range}`;
+    const cached = inRange.get(key);
+    if (cached !== undefined) return cached;
+    const versions = snapshot
+      .run('npm', ['view', key, 'version', '--json'])
+      .then((view) => (view.status === 0 ? viewedVersions(view.stdout) : []));
+    inRange.set(key, versions);
+    return versions;
+  };
+  const pins: PeerPin[] = [];
+  for (const [folder, released] of releases) {
+    const asks = new Map<string, { release: string; range: string }[]>();
+    for (const [name, version] of released) {
+      const release = `${name}@${version}`;
+      for (const [peer, range] of peersOf.get(release) ?? [])
+        if (!peer.startsWith(`${scope}/`))
+          asks.set(peer, [...(asks.get(peer) ?? []), { release, range }]);
+    }
+    if (asks.size === 0) continue;
+    for (const path of await manifestPaths(snapshot.folder, [folder])) {
+      const manifest: unknown = JSON.parse(
+        await readFile(join(snapshot.folder, path), 'utf8'),
+      );
+      for (const { name, version } of pinsOf(manifest)) {
+        const ranges = asks.get(name);
+        if (ranges === undefined) continue;
+        const lists = await Promise.all(
+          ranges.map(({ range }) => versionsIn(name, range)),
+        );
+        const allowed = (lists[0] ?? []).filter((candidate) =>
+          lists.every((list) => list.includes(candidate)),
+        );
+        if (allowed.includes(version)) continue;
+        const pin = {
+          path,
+          name,
+          version,
+          asks: ranges
+            .map(({ release, range }) => `${release} asks for ${range}`)
+            .join(', '),
+        };
+        const to = allowed.toSorted(compareVersions).at(-1);
+        pins.push(
+          to === undefined
+            ? { ...pin, kind: 'stuck' }
+            : { ...pin, kind: 'moves', to },
+        );
+      }
+    }
+  }
+  return { kind: 'found', pins };
+}
+
+// The peerDependencies that `npm view <name>@<version> peerDependencies
+// --json` printed: nothing when the release has none, and an array of one
+// object in npm 12.
+function peerRanges(stdout: string): ReadonlyMap<string, string> {
+  const text = stdout.trim();
+  if (text === '') return new Map();
+  const value: unknown = JSON.parse(text);
+  const peers: unknown = Array.isArray(value) ? value[0] : value;
+  if (typeof peers !== 'object' || peers === null) return new Map();
+  return new Map(
+    Object.entries(peers).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string',
+    ),
+  );
+}
+
+// The versions that `npm view <name>@<range> version --json` printed: one
+// string for one version, else an array. Each is a version without a style.
+function viewedVersions(stdout: string): readonly string[] {
+  const text = stdout.trim();
+  if (text === '') return [];
+  const value: unknown = JSON.parse(text);
+  return (Array.isArray(value) ? value : [value]).filter(
+    (version): version is string =>
+      typeof version === 'string' &&
+      PIN.exec(version)?.groups?.['style'] === '',
+  );
+}
+
+// Orders two versions as semver does: by major, minor and patch, then a
+// release after its prereleases, then the prerelease identifiers.
+function compareVersions(a: string, b: string): number {
+  const parts = (version: string) => {
+    const [core = '', prerelease] = version.split(/-(.*)/s);
+    return { core: core.split('.').map(Number), prerelease };
+  };
+  const left = parts(a);
+  const right = parts(b);
+  for (const [index, number] of left.core.entries()) {
+    const other = right.core[index] ?? 0;
+    if (number !== other) return number - other;
+  }
+  if (left.prerelease === right.prerelease) return 0;
+  if (left.prerelease === undefined) return 1;
+  if (right.prerelease === undefined) return -1;
+  return left.prerelease.localeCompare(right.prerelease, 'en', {
+    numeric: true,
+  });
 }
 
 // The manifest as JSON, with the indent and the last newline of `text`, as

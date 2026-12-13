@@ -125,6 +125,9 @@ async function registry(
 // `outside`, a folder beside the folder of the repo (`../../../outside`). npm
 // keeps a `file:` link of the lockfile whose folder it cannot find, but finds a
 // workspace only in its folder.
+// With `nextPeers`, @zukhruf/x 1.1.0 has these peerDependencies, and the
+// registry released `peer` 1.0.0, 1.1.0, 1.2.0 and 2.0.0. With `peerPin`, the
+// root pins `peer` with it in its devDependencies.
 // `onInstall` runs at each request of an `npm install`.
 async function releasedRepository(
   top: string,
@@ -133,29 +136,41 @@ async function releasedRepository(
     carrier = false,
     eltWorkspaces = false,
     toolLink,
+    nextPeers = {},
+    peerPin,
     onInstall = async () => {},
   }: {
     readonly next?: Readonly<Record<string, string>>;
     readonly carrier?: boolean;
     readonly eltWorkspaces?: boolean;
     readonly toolLink?: 'repo' | 'above';
+    readonly nextPeers?: Readonly<Record<string, string>>;
+    readonly peerPin?: string;
     readonly onInstall?: () => Promise<void>;
   } = {},
 ) {
   const packHome = join(top, 'pack-home');
   await mkdir(packHome);
   const packages: Published[] = [];
-  for (const [name, version, dependencies] of [
-    ['@zukhruf/x', '1.0.0', {}],
-    ['@zukhruf/x', '1.1.0', next],
-    ['@zukhruf/y', '1.0.0', {}],
-    ['@zukhruf/y', '1.1.0', {}],
-    ['carrier', '1.0.0', { '@zukhruf/y': '^1.0.0' }],
+  const peered = peerPin !== undefined || Object.keys(nextPeers).length > 0;
+  const peerVersions = peered ? ['1.0.0', '1.1.0', '1.2.0', '2.0.0'] : [];
+  for (const [name, version, dependencies, peerDependencies] of [
+    ['@zukhruf/x', '1.0.0', {}, {}],
+    ['@zukhruf/x', '1.1.0', next, nextPeers],
+    ['@zukhruf/y', '1.0.0', {}, {}],
+    ['@zukhruf/y', '1.1.0', {}, {}],
+    ['carrier', '1.0.0', { '@zukhruf/y': '^1.0.0' }, {}],
+    ...peerVersions.map((version) => ['peer', version, {}, {}] as const),
   ] as const) {
     await using source = await new TemporaryFiles().directory(`pack-`, {
       parent: top,
       files: {
-        'package.json': JSON.stringify({ name, version, dependencies }),
+        'package.json': JSON.stringify({
+          name,
+          version,
+          dependencies,
+          peerDependencies,
+        }),
         'index.js': `exports.version = '${version}';\n`,
       },
     });
@@ -173,6 +188,7 @@ async function releasedRepository(
       name,
       version,
       dependencies,
+      manifest: { peerDependencies },
       tarball: await readFile(
         join(top, `${name.replace(/^@/, '').replace('/', '-')}-${version}.tgz`),
       ),
@@ -180,7 +196,12 @@ async function releasedRepository(
   }
   const npmRegistry = await registry(
     packages,
-    new Set(['@zukhruf/x@1.0.0', '@zukhruf/y@1.0.0', 'carrier@1.0.0']),
+    new Set([
+      '@zukhruf/x@1.0.0',
+      '@zukhruf/y@1.0.0',
+      'carrier@1.0.0',
+      ...peerVersions.map((version) => `peer@${version}`),
+    ]),
     onInstall,
   );
   const repo = await repository(top, hook, {
@@ -207,6 +228,9 @@ async function releasedRepository(
           '@zukhruf/x': '^1.0.0',
           ...(carrier ? { carrier: '1.0.0' } : {}),
         },
+        ...(peerPin === undefined
+          ? {}
+          : { devDependencies: { peer: peerPin } }),
         ...(eltWorkspaces ? { workspaces: ['../elt/packages/*'] } : {}),
       },
       null,
@@ -301,6 +325,7 @@ async function releasedRepository(
 interface Manifest {
   readonly version?: string;
   readonly dependencies?: Readonly<Record<string, string>>;
+  readonly devDependencies?: Readonly<Record<string, string>>;
 }
 
 interface LockfileJson {
@@ -544,6 +569,96 @@ test('a package of the scope that a third party brings in moves to the newest ve
   );
   assert.equal(await repo.locked(bump, 'package-lock.json'), '1.0.0');
   assert.equal(await repo.git('status', '--porcelain'), '');
+});
+
+test('a release that raises a peer minimum above the version that the repo pins moves that pin, in its own style, to the newest version in the peer range, in the bump commit, and names the move', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, {
+    nextPeers: { peer: '^1.1.0' },
+    peerPin: '1.0.0',
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+
+  // Act
+  const stopped = await repo.push('--quiet', 'origin', 'main');
+  const again = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(stopped.code, 0, stopped.stderr);
+  assert.match(
+    stopped.stderr,
+    /^bump\s+@zukhruf packages moved to 1\.1\.0 in 2 lockfiles as [0-9a-f]{7}; push again$/m,
+  );
+  assert.match(
+    stopped.stderr,
+    /^\s*moved peer in package\.json from 1\.0\.0 to 1\.2\.0: @zukhruf\/x@1\.1\.0 asks for \^1\.1\.0$/m,
+  );
+  const bump = await repo.head();
+  assert.equal((await repo.git('rev-parse', `${bump}^`)).trim(), repo.local);
+  const manifest: Manifest = JSON.parse(
+    await repo.git('show', `${bump}:package.json`),
+  );
+  assert.equal(manifest.devDependencies?.['peer'], '1.2.0');
+  assert.equal(await repo.locked(bump, 'package-lock.json', 'peer'), '1.2.0');
+  assert.equal(await repo.locked(bump, 'package-lock.json'), '1.1.0');
+  assert.equal(await repo.git('status', '--porcelain'), '');
+  assert.equal(again.code, 0, again.stderr);
+});
+
+test('a release whose peer the repo does not pin moves the pins of the scope alone and leaves the peer to npm', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, {
+    nextPeers: { peer: '^1.1.0' },
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+@zukhruf packages moved to 1\.1\.0 in 2 lockfiles as [0-9a-f]{7}; push again$/m,
+  );
+  assert.doesNotMatch(result.stderr, /moved peer/);
+  const bump = await repo.head();
+  const manifest: Manifest = JSON.parse(
+    await repo.git('show', `${bump}:package.json`),
+  );
+  assert.deepEqual(manifest.dependencies, { '@zukhruf/x': '^1.1.0' });
+  assert.equal(manifest.devDependencies, undefined);
+  assert.equal(await repo.locked(bump, 'package-lock.json'), '1.1.0');
+  assert.equal(await repo.git('status', '--porcelain'), '');
+});
+
+test('a release whose peer range npm has no version for skips the step, names the pin to move by hand, writes nothing, and the push goes on', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, {
+    nextPeers: { peer: '^3.0.0' },
+    peerPin: '1.0.0',
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+skipped: @zukhruf packages are behind 1\.1\.0, but npm has no version for these peer pins, so nothing is committed; move them by hand:\n\s+package\.json: peer 1\.0\.0: @zukhruf\/x@1\.1\.0 asks for \^3\.0\.0$/m,
+  );
+  assert.equal(await repo.head(), repo.local);
+  assert.equal(await repo.remoteHead(), repo.local);
+  assert.equal(await repo.git('status', '--porcelain'), '');
+  assert.equal(await repo.installed('.'), '1.0.0');
 });
 
 // The entries of a lockfile of a commit, by key.

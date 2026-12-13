@@ -624,6 +624,13 @@ bump      @zukhruf packages moved to 0.8.314 in 2 lockfiles as a1b2c3d; push aga
 
 The commit gets no commit-msg hook: `git commit-tree` runs none.
 
+A new release can raise the minimum of a peer that the repo pins below it: `@zukhruf/eslint` 0.8.401 asks for `eslint` `^10.16.0`, and a repo that pins `eslint` `10.15.0` gets `ERESOLVE` from npm. So before npm runs, the step reads the `peerDependencies` of each new release with `npm view`, in the snapshot. Each pin of such a peer, in the same `package.json` files and sections, whose version the peer range excludes moves in its own style to the newest version in the range (`npm view eslint@"^10.16.0" version`), not to npm's latest: the release asks for no other major. The pin goes into the same commit, and the message names it. A peer that the repo does not pin stays npm's to install. When npm has no version in the range, the step skips, names each pin to move by hand, and the push goes on:
+
+```text
+bump      @zukhruf packages moved to 0.8.401 in 1 lockfile as a1b2c3d; push again
+          moved eslint in package.json from 10.15.0 to 10.16.2: @zukhruf/eslint@0.8.401 asks for ^10.16.0
+```
+
 When the move takes `@zukhruf/nx` from one version to another in a project with an `nx.json`, the same commit also holds what the Nx migrations of `@zukhruf/nx` wrote, those of each version above the old one up to the new one. A repo then gets every migration, never only the new version: Nx runs only the migrations above the installed version, so a bump without them would lose them for good. The step runs Nx's own two phases in the private snapshot. `nx migrate @zukhruf/nx@0.8.348 --from=@zukhruf/nx@0.8.346 --agentic=false` reads the migrations of the new version from the registry, with the repo's own nx, and installs nothing. When the range holds a migration, the snapshot links the packages of the moved lockfile, an install in the state folder the first time, and `nx migrate --run-migrations=migrations.json --skip-install --create-commits=false --agentic=false` applies them. New, changed and deleted files all go into the commit, and the message names the range:
 
 ```text
