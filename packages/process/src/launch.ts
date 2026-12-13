@@ -1,5 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import { addAbortListener } from 'node:events';
+import { resolve } from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
 
 import { type Options, execa } from 'execa';
@@ -176,8 +177,9 @@ export async function startUnderKeeper(
  * Starts the file of the target under the keeper (ADR 0004): with the
  * environment of the target and nothing else (ADR 0003), detached, so the
  * keeper, and the program that it becomes, leads its own process group. The
- * file is found first, or the start rejects with a `StartError` that names
- * the target. An abort of `signal` during that search starts nothing.
+ * file is found first, and the `sleep` of the keeper's grace on the PATH of
+ * this process, or the start rejects with a `StartError` that names the
+ * target. An abort of `signal` during that search starts nothing.
  * `options` give the stdio up to fd 3, the lifeline, and how execa keeps the
  * output. The parent closes its end of the lifeline when the program exits,
  * so the watcher of the keeper sees its end and exits.
@@ -190,8 +192,10 @@ async function spawnUnderKeeper<const O extends Options>(
   const env = definedEnvironment(target.env);
   const cwd = target.cwd ?? process.cwd();
   let path: string;
+  let sleep: string;
   try {
     path = await findFile(target.file, env, cwd);
+    sleep = resolve(await findFile('sleep', process.env, process.cwd()));
   } catch (cause) {
     throw new StartError(`${target.name} could not start`, { cause });
   }
@@ -204,6 +208,7 @@ async function spawnUnderKeeper<const O extends Options>(
       KEEPER,
       'keeper',
       String(target.grace / 1000),
+      sleep,
       '/usr/bin/env',
       ...environmentFixes(env),
       path,

@@ -3,12 +3,12 @@ import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { test } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import { poll } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
+import { test } from '@zukhruf/parameterized-test';
 
 import { Command } from './index.ts';
 import {
@@ -17,11 +17,14 @@ import {
   killGroup,
   pidIn,
   pidsIn,
+  programPath,
   running,
 } from './testing/processes.ts';
 import { Spawns } from './testing/spawns.ts';
 
 const index = import.meta.resolve('./index.ts');
+const sleep = await programPath('sleep');
+const truth = await programPath('true');
 
 /** A Node.js process that ignores SIGTERM, writes its pid and waits forever. */
 const ignoresTerm = (pids: string) =>
@@ -30,7 +33,7 @@ const ignoresTerm = (pids: string) =>
 test('a run given an aborted signal rejects with its reason, and spawns no process', async () => {
   // Arrange
   const reason = new Error('the caller gave up');
-  const command = new Command('/usr/bin/true', [], {
+  const command = new Command(truth, [], {
     clock: globalThis,
     env: {},
   });
@@ -50,7 +53,7 @@ test('a run whose signal aborts while the run looks up its file rejects with its
   // Arrange
   const reason = new Error('the caller gave up');
   const controller = new AbortController();
-  const command = new Command('/bin/sleep', ['30'], {
+  const command = new Command(sleep, ['30'], {
     clock: globalThis,
     env: {},
   });
@@ -87,10 +90,13 @@ test('an abort during a run rejects with its reason only when no member of the p
   // Arrange
   await using folder = await new TemporaryFiles().directory('process-');
   const pids = join(folder.path, 'pids');
-  const lingering = `trap 'sleep 0.3; exit 0' TERM; while :; do sleep 1; done`;
+  const lingering = `trap '${sleep} 0.3; exit 0' TERM; while :; do ${sleep} 1; done`;
   const command = new Command(
     '/bin/sh',
-    ['-c', `echo $$ > '${pids}'; sh -c "${lingering}" >/dev/null 2>&1 & wait`],
+    [
+      '-c',
+      `echo $$ > '${pids}'; /bin/sh -c "${lingering}" >/dev/null 2>&1 & wait`,
+    ],
     { clock: globalThis, env: {} },
   );
   const controller = new AbortController();
@@ -175,7 +181,7 @@ test('a run whose parent is killed with SIGKILL ends, and so does its child', as
       '--input-type=module',
       '-e',
       `import { Command } from ${JSON.stringify(index)};
-       await new Command('/bin/sh', ['-c', "echo $$ > '${pids}'; sleep 30 & echo $! >> '${pids}'; wait"], { clock: globalThis, env: {} }).run();`,
+       await new Command('/bin/sh', ['-c', "echo $$ > '${pids}'; ${sleep} 30 & echo $! >> '${pids}'; wait"], { clock: globalThis, env: {} }).run();`,
     ],
     { stdio: 'ignore' },
   );
@@ -201,39 +207,46 @@ test('a run whose parent is killed with SIGKILL ends, and so does its child', as
   }
 });
 
-test('when the parent is killed with SIGKILL, a process that ignores SIGTERM gets SIGKILL from the keeper once the grace has passed', async (t) => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('process-');
-  const pids = join(folder.path, 'pids');
-  const parent = spawn(
-    process.execPath,
-    [
-      '--input-type=module',
-      '-e',
-      `import { Command } from ${JSON.stringify(index)};
-       await new Command(process.execPath, ['-e', ${JSON.stringify(ignoresTerm(pids))}], { clock: globalThis, env: {}, grace: 1000 }).run();`,
-    ],
-    { stdio: 'ignore' },
-  );
-  const exited = once(parent, 'exit');
-  const pid = await pidIn(pids, t.signal);
-  try {
-    // Act
-    const killedAt = performance.now();
-    parent.kill('SIGKILL');
-    await exited;
-    const afterTheKill = running(pid);
-    await poll(async () => (running(pid) ? undefined : true), {
-      interval: 20,
-      clock: globalThis,
-      signal: t.signal,
-    });
-    const ended = performance.now() - killedAt;
+void test.each(
+  [
+    [{}, 'an empty environment'],
+    [{ PATH: '/no-such-folder' }, 'a PATH that holds no sleep'],
+  ] as const,
+  ([env, given]) =>
+    test(`when the parent is killed with SIGKILL, a process with ${given} that ignores SIGTERM gets SIGKILL from the keeper once the grace has passed`, async (t) => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('process-');
+      const pids = join(folder.path, 'pids');
+      const parent = spawn(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `import { Command } from ${JSON.stringify(index)};
+         await new Command(process.execPath, ['-e', ${JSON.stringify(ignoresTerm(pids))}], { clock: globalThis, env: ${JSON.stringify(env)}, grace: 1000 }).run();`,
+        ],
+        { stdio: 'ignore' },
+      );
+      const exited = once(parent, 'exit');
+      const pid = await pidIn(pids, t.signal);
+      try {
+        // Act
+        const killedAt = performance.now();
+        parent.kill('SIGKILL');
+        await exited;
+        const afterTheKill = running(pid);
+        await poll(async () => (running(pid) ? undefined : true), {
+          interval: 20,
+          clock: globalThis,
+          signal: t.signal,
+        });
+        const ended = performance.now() - killedAt;
 
-    // Assert
-    assert.equal(afterTheKill, true);
-    assert.ok(ended >= 900, `it ended ${ended} ms after the kill`);
-  } finally {
-    if (running(pid)) process.kill(pid, 'SIGKILL');
-  }
-});
+        // Assert
+        assert.equal(afterTheKill, true);
+        assert.ok(ended >= 900, `it ended ${ended} ms after the kill`);
+      } finally {
+        if (running(pid)) process.kill(pid, 'SIGKILL');
+      }
+    }),
+);

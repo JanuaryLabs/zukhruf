@@ -9,7 +9,17 @@ import { TemporaryFiles } from '@zukhruf/fs';
 
 import { Command, StartError } from './index.ts';
 import { node } from './testing/node.ts';
-import { groupExists, killGroup, running } from './testing/processes.ts';
+import {
+  groupExists,
+  killGroup,
+  programPath,
+  running,
+} from './testing/processes.ts';
+
+const sleep = await programPath('sleep');
+const cat = await programPath('cat');
+const perl = await programPath('perl');
+const ps = await programPath('ps');
 
 /** A Perl program that forks a child that exits at once, then waits for its children until it has none. */
 const REAPS_ALL_ITS_CHILDREN =
@@ -99,14 +109,10 @@ test('a run that exits with 130 ends with exit code 130', async () => {
 
 test('a run of a program that waits for all its children, after it forked a short one, resolves with exit code 0', async (t) => {
   // Act
-  const run = await new Command(
-    '/usr/bin/perl',
-    ['-e', REAPS_ALL_ITS_CHILDREN],
-    {
-      clock: globalThis,
-      env: {},
-    },
-  ).run({ signal: t.signal });
+  const run = await new Command(perl, ['-e', REAPS_ALL_ITS_CHILDREN], {
+    clock: globalThis,
+    env: {},
+  }).run({ signal: t.signal });
 
   // Assert
   assert.deepEqual(
@@ -118,7 +124,7 @@ test('a run of a program that waits for all its children, after it forked a shor
 test('the group of a run empties after the run resolves, while this program runs on', async (t) => {
   // Act
   const run = await node(
-    "console.log(process.pid, require('node:child_process').execFileSync('/bin/ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }).trim());",
+    `console.log(process.pid, require('node:child_process').execFileSync(${JSON.stringify(ps)}, ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }).trim());`,
   ).run();
 
   // Assert
@@ -136,7 +142,7 @@ test('a child that a run leaves in its group when the program exits by itself ke
   // Arrange: the program starts a sleep in its own group, with no stream of the run, and exits.
   const run = await new Command(
     '/bin/sh',
-    ['-c', 'sleep 30 </dev/null >/dev/null 2>&1 & echo $! $$'],
+    ['-c', `${sleep} 30 </dev/null >/dev/null 2>&1 & echo $! $$`],
     { clock: globalThis, env: {}, grace: 100 },
   ).run();
   const [child = 0, pgid = 0] = run.stdout.trim().split(' ').map(Number);
@@ -145,7 +151,7 @@ test('a child that a run leaves in its group when the program exits by itself ke
     // either way, at once or after it signalled the group.
     const members = await poll(
       async () => {
-        const inGroup = execFileSync('/bin/ps', ['-A', '-o', 'pid=,pgid='], {
+        const inGroup = execFileSync('ps', ['-A', '-o', 'pid=,pgid='], {
           encoding: 'utf8',
         })
           .split('\n')
@@ -208,7 +214,7 @@ test('a run resolves with what a child of the process wrote before the streams c
   // Act
   const run = await new Command(
     '/bin/sh',
-    ['-c', '(sleep 0.3; echo late) & echo early'],
+    ['-c', `(${sleep} 0.3; echo late) & echo early`],
     { clock: globalThis, env: {} },
   ).run();
 
@@ -243,11 +249,11 @@ test('a PWD and a SHLVL that the caller gives reach the process with the caller 
 
 test('input reaches stdin, as text and as bytes, and then stdin ends', async () => {
   // Arrange
-  const cat = new Command('/bin/cat', [], { clock: globalThis, env: {} });
+  const reads = new Command(cat, [], { clock: globalThis, env: {} });
 
   // Act
-  const text = await cat.run({ input: 'as text\n' });
-  const bytes = await cat.run({
+  const text = await reads.run({ input: 'as text\n' });
+  const bytes = await reads.run({
     input: new TextEncoder().encode('as bytes\n'),
   });
 
@@ -257,7 +263,7 @@ test('input reaches stdin, as text and as bytes, and then stdin ends', async () 
 
 test('without input, stdin ends at once, so a process that reads it does not wait', async () => {
   // Act
-  const run = await new Command('/bin/cat', [], {
+  const run = await new Command(cat, [], {
     clock: globalThis,
     env: {},
   }).run();

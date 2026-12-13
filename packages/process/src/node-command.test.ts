@@ -25,6 +25,7 @@ import {
   killGroup,
   pidIn,
   pidsIn,
+  programPath,
   running,
 } from './testing/processes.ts';
 
@@ -866,7 +867,10 @@ test('with no name, the name is the file of Node.js, as for a command', async (t
 
 test('(types) a ready message and admit exist only on NodeCommand#start; a Process has no next or messages; send needs a string type; next needs a signal', async () => {
   // Arrange: only the type checker refuses these calls, so they run a file that ends at once.
-  const ends = new Command('/usr/bin/true', [], { clock: globalThis, env: {} });
+  const ends = new Command(await programPath('true'), [], {
+    clock: globalThis,
+    env: {},
+  });
   await using started = await node('process.exitCode = 0;').start();
 
   // Act

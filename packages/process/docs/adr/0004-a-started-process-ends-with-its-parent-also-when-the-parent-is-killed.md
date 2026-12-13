@@ -1,5 +1,7 @@
 # A started process ends with its parent, also when the parent is killed
 
+Amended on 2026-12-13 (#8033): the watcher sleeps the grace with a `sleep` that the parent finds on its own PATH before the start, and gives the keeper at an absolute path (`keeper <grace> <path of sleep> /usr/bin/env …`). The watcher ran `sleep` on the PATH of the program's environment, so a program started with no PATH, or with a PATH that holds no `sleep`, got its SIGKILL at once instead of after the grace, on every system (the test "when the parent is killed with SIGKILL, a process with a PATH that holds no sleep that ignores SIGTERM gets SIGKILL from the keeper once the grace has passed" of `abort.test.ts` was red on Ubuntu, macOS and NixOS). A timer of the parent cannot wait the grace, because the parent is gone when the watcher acts, and `process.execPath -e` is no `node` in a single-executable application or in Electron. A parent with no `sleep` on its PATH cannot start a process: the start rejects with a `StartError` that names the target, whose cause is the failed search.
+
 Status: Accepted 2026-11-27 (backlog #6077).
 
 Changed in part on 2026-11-27 (backlog #6161): the job object for Windows is deferred work with its proof, as #2753 is for `@zukhruf/docker`.

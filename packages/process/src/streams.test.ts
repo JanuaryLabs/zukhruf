@@ -11,8 +11,12 @@ import { test } from '@zukhruf/parameterized-test';
 
 import { Command, type PipedProcess, ProcessEndedError } from './index.ts';
 import { node } from './testing/node.ts';
+import { programPath } from './testing/processes.ts';
 
-const cat = new Command('/bin/cat', [], { clock: globalThis, env: {} });
+const cat = new Command(await programPath('cat'), [], {
+  clock: globalThis,
+  env: {},
+});
 
 /**
  * The two ends of a unix socket: the process gets `theirs`, as `sshd -i` gets
@@ -308,7 +312,10 @@ test('a start with stdin and stdout piped gives a PipedProcess, by default and w
 test('a start with stdin ignored or a socket gives no PipedProcess, and a ready line needs piped stdout', async () => {
   // Arrange
   // Only the type checker refuses these starts, so they start a file that ends at once.
-  const ends = new Command('/usr/bin/true', [], { clock: globalThis, env: {} });
+  const ends = new Command(await programPath('true'), [], {
+    clock: globalThis,
+    env: {},
+  });
   await using folder = await new TemporaryFiles().directory('process-');
   await using pair = await socketPair(join(folder.path, 's'));
 

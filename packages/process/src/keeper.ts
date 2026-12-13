@@ -1,6 +1,6 @@
 /**
  * The keeper of ADR 0004, run as
- * `/bin/sh -c KEEPER keeper <grace in seconds> /usr/bin/env <fix>... <file> <arg>...`,
+ * `/bin/sh -c KEEPER keeper <grace in seconds> <path of sleep> /usr/bin/env <fix>... <file> <arg>...`,
  * for a run and for a start.
  *
  * The parent starts it detached, so it leads its own process group, and gives
@@ -19,17 +19,24 @@
  * nested subshells `$$` still names the keeper shell, which is the program
  * after the exec.
  *
- * The watcher execs a shell of its own, with the pid of the group and the
- * grace as its only arguments: a fork keeps the command line of the keeper,
- * which holds the program and its arguments, so `ps` and `pgrep -f` found
- * each started program twice (probed 2026-11-28). An ignored signal and fd 3
- * stay through the exec.
+ * The watcher execs a shell of its own, with the pid of the group, the grace
+ * and the path of `sleep` as its only arguments: a fork keeps the command
+ * line of the keeper, which holds the program and its arguments, so `ps` and
+ * `pgrep -f` found each started program twice (probed 2026-11-28). An ignored
+ * signal and fd 3 stay through the exec.
  *
  * The watcher ignores SIGTERM, so a stop leaves it running. At the end of
  * fd 3 it exits when the program is gone: the parent closes its end of fd 3
  * when the program exits. Else the parent ended, in any way, and the watcher
  * sends SIGTERM to the group, and SIGKILL after the grace. The watcher closes
  * fd 4, the IPC channel of a Node.js program in a run and in a start.
+ *
+ * The grace is a `sleep` that the parent found on its own PATH, at an absolute
+ * path: the watcher runs in the environment of the program, which can have no
+ * PATH, or one without `sleep`, and a `sleep` that is not found made the grace
+ * 0, a SIGKILL at once (#8033). A timer of the parent cannot wait it, because
+ * the parent is gone then, and `process.execPath` is no `node` in a
+ * single-executable application or in Electron.
  *
  * `/usr/bin/env` makes the last exec, with `-u NAME` for each variable that
  * `sh` adds and the caller did not give, and `NAME=value` for each that the
@@ -46,14 +53,14 @@
  */
 export const KEEPER = `
 kill -0 -$$ 2>/dev/null || { echo 'keeper: start me detached' >&2; exit 126; }
-grace=$1; shift
+grace=$1; pause=$2; shift 2
 ( (
   trap '' TERM
   exec /bin/sh -c '
     while read -r _; do :; done <&3
     kill -0 "$1" 2>/dev/null || exit 0
-    kill -TERM -"$1"; sleep "$2"; kill -KILL -"$1"
-  ' keeper-watcher "$$" "$grace"
+    kill -TERM -"$1"; "$3" "$2"; kill -KILL -"$1"
+  ' keeper-watcher "$$" "$grace" "$pause"
 ) </dev/null >/dev/null 2>&1 4>&- & )
 exec 3<&-
 exec "$@"

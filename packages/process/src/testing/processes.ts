@@ -3,10 +3,20 @@ import { readFile } from 'node:fs/promises';
 
 import { poll } from '@zukhruf/async';
 
+import { findFile } from '../file.ts';
+
+/**
+ * The path of the program `name` on the PATH of this process, for a command
+ * whose environment has no PATH: the folder of a program differs between
+ * systems (NixOS has no `/bin/sleep` and no `/usr/bin/true`).
+ */
+export const programPath = (name: string): Promise<string> =>
+  findFile(name, process.env, process.cwd());
+
 /** Whether `pid` runs: it exists and is not a zombie that waits for its parent. */
 export function running(pid: number): boolean {
   try {
-    const stat = execFileSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], {
+    const stat = execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], {
       encoding: 'utf8',
     }).trim();
     return stat !== '' && !stat.startsWith('Z');
@@ -45,7 +55,7 @@ export function killGroup(pgid: number): void {
 
 export function groupOf(pid: number): number {
   return Number(
-    execFileSync('/bin/ps', ['-o', 'pgid=', '-p', String(pid)], {
+    execFileSync('ps', ['-o', 'pgid=', '-p', String(pid)], {
       encoding: 'utf8',
     }).trim(),
   );

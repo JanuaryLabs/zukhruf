@@ -23,11 +23,15 @@ import {
   killGroup,
   pidIn,
   pidsIn,
+  programPath,
   running,
 } from './testing/processes.ts';
 import { Spawns } from './testing/spawns.ts';
 
 const index = import.meta.resolve('./index.ts');
+const sleep = await programPath('sleep');
+const truth = await programPath('true');
+const perl = await programPath('perl');
 
 const node = (
   source: string,
@@ -154,7 +158,7 @@ test('a start given an aborted signal rejects with its reason, and spawns no pro
 
   // Act
   const started = spawns.run(() =>
-    new Command('/usr/bin/true', [], {
+    new Command(truth, [], {
       clock: globalThis,
       env: {},
     }).start({ signal: AbortSignal.abort(reason) }),
@@ -267,7 +271,10 @@ test('signal() sends a signal to the program alone and gives true, so a child in
   // Arrange: the program starts a sleep in its own group, writes its pid, and becomes a sleep.
   await using started = await new Command(
     '/bin/sh',
-    ['-c', 'sleep 30 </dev/null >/dev/null 2>&1 & echo $!; exec sleep 30'],
+    [
+      '-c',
+      `${sleep} 30 </dev/null >/dev/null 2>&1 & echo $!; exec ${sleep} 30`,
+    ],
     { clock: globalThis, env: {} },
   ).start({ signal: t.signal });
   let child = 0;
@@ -292,7 +299,7 @@ test('signal() sends a signal to the program alone and gives true, so a child in
 
 test('signal() after the end of the program gives false, and throws nothing', async (t) => {
   // Arrange
-  const started = await new Command('/usr/bin/true', [], {
+  const started = await new Command(truth, [], {
     clock: globalThis,
     env: {},
   }).start({ signal: t.signal });
@@ -309,7 +316,10 @@ test('signal() to the group reaches each member, so the program and its child ar
   // Arrange: the program starts a sleep in its own group, writes its pid, and becomes a sleep.
   await using started = await new Command(
     '/bin/sh',
-    ['-c', 'sleep 30 </dev/null >/dev/null 2>&1 & echo $!; exec sleep 30'],
+    [
+      '-c',
+      `${sleep} 30 </dev/null >/dev/null 2>&1 & echo $!; exec ${sleep} 30`,
+    ],
     { clock: globalThis, env: {} },
   ).start({ signal: t.signal });
   let child = 0;
@@ -317,8 +327,8 @@ test('signal() to the group reaches each member, so the program and its child ar
     child = Number(line);
     break;
   }
-  const ps = (pid: number, field: 'stat' | 'comm') =>
-    execFileSync('/bin/ps', ['-o', `${field}=`, '-p', String(pid)], {
+  const ps = (pid: number, field: 'stat' | 'args') =>
+    execFileSync('ps', ['-o', `${field}=`, '-p', String(pid)], {
       encoding: 'utf8',
     }).trim();
   const state = (pid: number) => ps(pid, 'stat')[0];
@@ -327,8 +337,8 @@ test('signal() to the group reaches each member, so the program and its child ar
     // be lost (probed 2026-11-28 on macOS), so both run sleep first.
     await poll(
       async () =>
-        ps(started.pid, 'comm').endsWith('sleep') &&
-        ps(child, 'comm').endsWith('sleep')
+        ps(started.pid, 'args') === `${sleep} 30` &&
+        ps(child, 'args') === `${sleep} 30`
           ? true
           : undefined,
       { interval: 5, clock: globalThis, signal: t.signal },
@@ -351,7 +361,7 @@ test('signal() to the group reaches each member, so the program and its child ar
 
 test('signal() to a group with no member left gives false, and throws nothing', async (t) => {
   // Arrange
-  const started = await new Command('/usr/bin/true', [], {
+  const started = await new Command(truth, [], {
     clock: globalThis,
     env: {},
   }).start({ signal: t.signal });
@@ -379,7 +389,7 @@ test('the arguments of a started program are in one process of the process list,
   ).start({ ready: { line: 'up' }, signal: t.signal });
 
   // Act
-  const withMarker = execFileSync('/bin/ps', ['-A', '-o', 'pid=,command='], {
+  const withMarker = execFileSync('ps', ['-A', '-o', 'pid=,command='], {
     encoding: 'utf8',
   })
     .split('\n')
@@ -419,7 +429,7 @@ test('a started process whose parent is killed with SIGKILL ends, and so does it
       '--input-type=module',
       '-e',
       `import { Command } from ${JSON.stringify(index)};
-       await new Command('/bin/sh', ['-c', "echo $$ > '${pids}'; sleep 1000 & echo $! >> '${pids}'; wait"], { clock: globalThis, env: {} }).start();
+       await new Command('/bin/sh', ['-c', "echo $$ > '${pids}'; ${sleep} 1000 & echo $! >> '${pids}'; wait"], { clock: globalThis, env: {} }).start();
        setInterval(() => {}, 1000);`,
     ],
     { stdio: 'ignore' },
@@ -502,7 +512,7 @@ test('a process that ignores SIGTERM ends at the grace when its parent is killed
 test('a started program that waits for all its children, after it forked a short one, ends by itself with exit code 0', async (t) => {
   // Arrange
   await using started = await new Command(
-    '/usr/bin/perl',
+    perl,
     ['-e', REAPS_ALL_ITS_CHILDREN],
     {
       clock: globalThis,
@@ -642,10 +652,13 @@ test('the disposal stops the process and resolves when the group is empty, also 
   // Arrange
   await using folder = await new TemporaryFiles().directory('process-');
   const pids = join(folder.path, 'pids');
-  const lingering = `trap 'sleep 0.3; exit 0' TERM; while :; do sleep 1; done`;
+  const lingering = `trap '${sleep} 0.3; exit 0' TERM; while :; do ${sleep} 1; done`;
   const started = await new Command(
     '/bin/sh',
-    ['-c', `echo $$ > '${pids}'; sh -c "${lingering}" >/dev/null 2>&1 & wait`],
+    [
+      '-c',
+      `echo $$ > '${pids}'; /bin/sh -c "${lingering}" >/dev/null 2>&1 & wait`,
+    ],
     { clock: globalThis, env: {} },
   ).start();
   const pgid = groupOf(await pidIn(pids, t.signal));
@@ -666,15 +679,11 @@ test('stop() resolves with the end at the grace when only a zombie is left in th
   await using folder = await new TemporaryFiles().directory('process-');
   const pids = join(folder.path, 'pids');
   const clock = createClock();
-  const started = await new Command(
-    '/usr/bin/perl',
-    ['-e', LEAVES_A_ZOMBIE, pids],
-    {
-      clock,
-      env: {},
-      grace: 2000,
-    },
-  ).start();
+  const started = await new Command(perl, ['-e', LEAVES_A_ZOMBIE, pids], {
+    clock,
+    env: {},
+    grace: 2000,
+  }).start();
   const [parent] = await pidsIn(pids, t.signal);
   try {
     // Act

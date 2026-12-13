@@ -268,6 +268,14 @@ export default defineConfig(
     ],
     rules: { 'island/no-process-env': 'off' },
   },
+  // The keeper of @zukhruf/process waits the grace before SIGKILL with
+  // `sleep`, found on the parent's PATH: a runtime helper of the library, as
+  // process.execPath is, not host configuration. The target's own env may have
+  // no PATH, and then the grace was 0 (packages/process ADR 0004, #8033).
+  {
+    files: ['packages/process/src/launch.ts'],
+    rules: { 'island/no-process-env': 'off' },
+  },
   // The auth generator's follow-up task runs `nx run` in the environment of
   // the person's shell, as a generator's install task does.
   {
