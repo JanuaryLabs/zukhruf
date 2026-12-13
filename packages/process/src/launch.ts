@@ -8,6 +8,7 @@ import { type Options, execa } from 'execa';
 import { type Clock, untilAborted } from '@zukhruf/async';
 
 import type { Completed, End, Environment } from './end.ts';
+import { errorCode } from './error-code.ts';
 import { findFile } from './file.ts';
 import { KEEPER, environmentFixes } from './keeper.ts';
 import { StartError } from './start-error.ts';
@@ -174,6 +175,32 @@ export async function startUnderKeeper(
 }
 
 /**
+ * The `sleep` that the keeper waits the grace with: on this process's PATH,
+ * else on the target's, else none, and the keeper sends SIGKILL right after
+ * SIGTERM, as it did before #8033. A missing `sleep` never stops a start: a
+ * host whose PATH holds only the programs it runs still starts them.
+ */
+async function graceSleep(
+  env: Record<string, string>,
+  cwd: string,
+): Promise<string> {
+  for (const [from, folder] of [
+    [process.env, process.cwd()],
+    [env, cwd],
+  ] as const) {
+    try {
+      return resolve(await findFile('sleep', from, folder));
+    } catch (error) {
+      // Not on this PATH (ENOENT), or not runnable there (EACCES): try the
+      // next, then wait no grace. Another failure is not a missing sleep.
+      const code = errorCode(error);
+      if (code !== 'ENOENT' && code !== 'EACCES') throw error;
+    }
+  }
+  return '';
+}
+
+/**
  * Starts the file of the target under the keeper (ADR 0004): with the
  * environment of the target and nothing else (ADR 0003), detached, so the
  * keeper, and the program that it becomes, leads its own process group. The
@@ -192,13 +219,12 @@ async function spawnUnderKeeper<const O extends Options>(
   const env = definedEnvironment(target.env);
   const cwd = target.cwd ?? process.cwd();
   let path: string;
-  let sleep: string;
   try {
     path = await findFile(target.file, env, cwd);
-    sleep = resolve(await findFile('sleep', process.env, process.cwd()));
   } catch (cause) {
     throw new StartError(`${target.name} could not start`, { cause });
   }
+  const sleep = await graceSleep(env, cwd);
   signal?.throwIfAborted();
   // In an object: a ResultPromise is a thenable, which an async function would await.
   const subprocess = execa(

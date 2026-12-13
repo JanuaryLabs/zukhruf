@@ -207,6 +207,32 @@ test('a run whose parent is killed with SIGKILL ends, and so does its child', as
   }
 });
 
+test('a process whose own PATH holds no sleep still starts a program, which then waits no grace (#8033)', async () => {
+  // Arrange
+  const parent = spawn(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import { Command } from ${JSON.stringify(index)};
+       const end = await new Command(process.execPath, ['-e', 'process.exit(7)'], { clock: globalThis, env: {} }).run();
+       console.log(JSON.stringify(end));`,
+    ],
+    { env: { PATH: '/no-such-folder' }, stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  let stdout = '';
+  let stderr = '';
+  parent.stdout.on('data', (chunk) => (stdout += chunk));
+  parent.stderr.on('data', (chunk) => (stderr += chunk));
+
+  // Act
+  const [code] = await once(parent, 'exit');
+
+  // Assert
+  assert.equal(code, 0, stderr);
+  assert.match(stdout, /"exitCode":7/);
+});
+
 void test.each(
   [
     [{}, 'an empty environment'],

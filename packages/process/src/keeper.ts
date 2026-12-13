@@ -59,7 +59,7 @@ grace=$1; pause=$2; shift 2
   exec /bin/sh -c '
     while read -r _; do :; done <&3
     kill -0 "$1" 2>/dev/null || exit 0
-    kill -TERM -"$1"; "$3" "$2"; kill -KILL -"$1"
+    kill -TERM -"$1"; [ -n "$3" ] && "$3" "$2"; kill -KILL -"$1"
   ' keeper-watcher "$$" "$grace" "$pause"
 ) </dev/null >/dev/null 2>&1 4>&- & )
 exec 3<&-
