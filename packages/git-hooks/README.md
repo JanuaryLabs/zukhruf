@@ -615,7 +615,7 @@ The step acts only on the ref update that sends the branch that HEAD is on, at t
 bump      @zukhruf packages are at 0.8.314
 ```
 
-Else the step moves each exact, `^` or `~` pin of the scope in `dependencies`, `devDependencies` and `optionalDependencies` to the newest version, in its own style: `0.8.300` becomes `0.8.314`, and `^0.8.300` becomes `^0.8.314`. A peer range, and a spec that is not a version, such as `file:`, stay. It does this in each `package.json` of a project that is behind, and of its workspaces. Then it runs `npm install --package-lock-only --ignore-scripts` in each such project, and `npm update` with the packages of the scope that its lockfile installs, so a package of the scope that a third party brings in moves too, to the newest version that its range allows. A range that excludes the newest version keeps its version; when no pin and no lockfile moves, the step skips. All of this happens in a private snapshot, never in the working tree. The step commits the changed files on top of the commit of HEAD, with the subject `chore(deps): @zukhruf packages move to 0.8.314`, and moves the branch to that commit only when the branch still names the old one. The index and the working-tree copy of each changed file get the new content, and `npm ci --include=dev` runs in each project whose lockfile changed, with `npx --yes npm@latest` as for `MergeUpstream`, so the commands of the repo load the new versions. Then the push stops:
+Else the step moves each exact, `^` or `~` pin of the scope in `dependencies`, `devDependencies` and `optionalDependencies` to the newest version, in its own style: `0.8.300` becomes `0.8.314`, and `^0.8.300` becomes `^0.8.314`. A peer range, and a spec that is not a version, such as `file:`, stay. It does this in each `package.json` of a project that is behind, and of its workspaces. Then it runs `npm install --package-lock-only --ignore-scripts` in each such project, and `npm update` with the packages of the scope that its lockfile installs, so a package of the scope that a third party brings in moves too, to the newest version that its range allows. A range that excludes the newest version keeps its version; when no pin and no lockfile moves, the step skips. All of this happens in a private snapshot, never in the working tree. There the step also installs each moved lockfile with `npm ci`, so a lockfile that npm cannot install never reaches the branch: `npm ci` in the working tree deletes `node_modules` before it fetches a tarball, and the hook loads its steps from there. The step commits the changed files on top of the commit of HEAD, with the subject `chore(deps): @zukhruf packages move to 0.8.314`, and moves the branch to that commit only when the branch still names the old one. The index and the working-tree copy of each changed file get the new content, and `npm ci --include=dev` runs in each project whose lockfile changed, with `npx --yes npm@latest` as for `MergeUpstream`, so the commands of the repo load the new versions. Then the push stops:
 
 ```text
 bump      @zukhruf packages moved to 0.8.314 in 2 lockfiles as a1b2c3d; push again
@@ -664,6 +664,12 @@ Apart from a migration that throws, the step never stops a push for a reason out
 
   ```text
   bump      skipped: @zukhruf 0.8.314 is still reaching npm; the next push takes it
+  ```
+
+- When npm's CDN answers 404 for a tarball of a version that the packument already lists, for some seconds after a release (#8090). The install in the private snapshot stops with `E404`, before anything is committed:
+
+  ```text
+  bump      skipped: @zukhruf 0.8.493 is still reaching npm: npm error 404 Not Found - GET https://registry.npmjs.org/@zukhruf/sqlite-open/-/sqlite-open-0.8.493.tgz - Not found; the next push takes it
   ```
 
 - When a new release asks for a peer at a range that npm has no version for, so the pin the repo holds cannot move (#7710). The message names each pin to move by hand:

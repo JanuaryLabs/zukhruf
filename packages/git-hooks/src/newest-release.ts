@@ -2,6 +2,8 @@ import { existsSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 
+import { ExitError } from '@zukhruf/process';
+
 import { Lockfile } from './npm/lockfile.ts';
 import type { Push } from './push.ts';
 import type { PrivateSnapshot, Snapshot } from './snapshot/snapshot.ts';
@@ -46,6 +48,55 @@ class LockfileUpdateError extends Error {
   }
 }
 
+// npm could not install a moved lockfile in the private snapshot, so nothing
+// is committed and the working tree keeps its install.
+class InstallError extends Error {
+  readonly stderr: string;
+
+  constructor(stderr: string, options: ErrorOptions) {
+    super('npm ci of the moved lockfiles failed', options);
+    this.name = 'InstallError';
+    this.stderr = stderr;
+  }
+
+  // npm's CDN answered 404 for a tarball of a version that the packument
+  // already lists: for some seconds after a publish it serves the packument
+  // first. On 2026-12-13 littlebit got E404 for
+  // @zukhruf/sqlite-open-0.8.493.tgz, served 30 s later (#8090), so the next
+  // push takes the release.
+  get stillReaching(): boolean {
+    return /^npm error code E404$/m.test(this.stderr);
+  }
+
+  // The line that names the request that failed.
+  get request(): string {
+    return (
+      /^npm error 404 Not Found - .+$/m.exec(this.stderr)?.[0] ??
+      firstLine(this.stderr)
+    );
+  }
+}
+
+// Installs each moved lockfile in the private snapshot, as `npm ci` in the
+// working tree will after the commit, so that a lockfile that npm cannot
+// install never reaches the branch or the working tree: `npm ci` deletes
+// node_modules before it fetches a tarball, and a hook loads its steps from
+// there. The install is the trial: a HEAD on each tarball would ask the CDN
+// another question than the GET of npm (#8090).
+async function installMoved(bump: PrivateSnapshot): Promise<void> {
+  try {
+    await bump.relinkPackages();
+  } catch (error) {
+    if (
+      Error.isError(error) &&
+      error.cause instanceof ExitError &&
+      /^npm error code /m.test(error.cause.stderr)
+    )
+      throw new InstallError(error.cause.stderr.trim(), { cause: error });
+    throw error;
+  }
+}
+
 // The package whose Nx migrations the bump runs when it moves it, in each
 // folder with an nx.json (ADR 0007, decision 9).
 const MIGRATING = '@zukhruf/nx';
@@ -77,7 +128,9 @@ class MigrationError extends Error {
 // stops the push. Else the step never stops a push for a reason outside the
 // push: when npm cannot answer, when a file that the bump writes has changes
 // that are not committed, or when the branch moves while the step runs, it
-// skips (ADR 0007).
+// skips. A lockfile that npm cannot install never reaches the branch: the
+// private snapshot installs each moved lockfile before the commit, and a
+// tarball that npm's CDN does not serve yet skips the step too (ADR 0007).
 export class NewestRelease extends Step<Push> {
   readonly name = 'bump';
   readonly #scope: string;
@@ -194,11 +247,18 @@ export class NewestRelease extends Step<Push> {
           }
           migrated.push(...(await migrate(bump, snapshot.folder, behind)));
           await keptOutsideLinks(snapshot.folder, bump.folder, behind);
+          await installMoved(bump);
         },
       });
     } catch (error) {
       if (error instanceof MigrationError)
         return this.fail(`${error.message}:\n${error.output}`);
+      if (error instanceof InstallError)
+        return error.stillReaching
+          ? this.skip(
+              `skipped: ${this.#scope} ${versions} is still reaching npm: ${error.request}; the next push takes it`,
+            )
+          : this.fail(`${error.message}:\n${error.stderr}`);
       if (error instanceof DroppedLinksError)
         return this.skip(
           [
@@ -347,7 +407,7 @@ async function migrate(
     ]);
     const plan = join(bump.folder, folder, 'migrations.json');
     if (!existsSync(plan)) continue;
-    if (!relinked) await bump.relinkPackages();
+    if (!relinked) await installMoved(bump);
     relinked = true;
     await nx([
       'migrate',

@@ -29,13 +29,16 @@ interface Published {
 
 // An npm registry on 127.0.0.1 that serves the packument of each package,
 // with the versions that it released, and their tarballs. `release` publishes
-// one more version as `latest`. `onInstall` runs at each request of an
+// one more version as `latest`. `releaseBeforeTarball` lists it as `latest`
+// in the packument while its tarball still answers 404, as npm's CDN does for
+// some seconds after a publish. `onInstall` runs at each request of an
 // `npm install`, before the registry answers it.
 async function registry(
   packages: readonly Published[],
   released: Set<string>,
   onInstall: () => Promise<void>,
 ) {
+  const unserved = new Set<string>();
   const server = createServer((request, response) => {
     void (async () => {
       if (request.headers['npm-command'] === 'install') await onInstall();
@@ -75,7 +78,8 @@ async function registry(
       const bytes = packages.find(
         ({ name, version }) =>
           path === `/${name}/-/${name.split('/').at(-1)}-${version}.tgz` &&
-          released.has(`${name}@${version}`),
+          released.has(`${name}@${version}`) &&
+          !unserved.has(`${name}@${version}`),
       )?.tarball;
       // The hook installs a snapshot with `npx npm@latest`, which asks this
       // registry for npm: its packument and tarballs come from npmjs.
@@ -105,6 +109,10 @@ async function registry(
   return {
     url,
     release: (version: string) => released.add(version),
+    releaseBeforeTarball: (version: string) => {
+      released.add(version);
+      unserved.add(version);
+    },
     close,
     [Symbol.asyncDispose]: close,
   };
@@ -539,6 +547,29 @@ test('a release whose dependency npm does not serve yet skips the step, commits 
   assert.equal(await repo.remoteHead(), repo.local);
   assert.equal(await repo.git('status', '--porcelain'), '');
   assert.equal(await repo.installed('.'), '1.0.0');
+});
+
+test('a release whose tarball npm does not serve yet skips the step, names the 404, commits nothing, and keeps the install of the working tree', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path);
+  await using _ = repo.registry;
+  repo.registry.releaseBeforeTarball('@zukhruf/x@1.1.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+skipped: @zukhruf 1\.1\.0 is still reaching npm: npm error 404 Not Found - GET http:\/\/127\.0\.0\.1:\d+\/@zukhruf\/x\/-\/x-1\.1\.0\.tgz.*; the next push takes it$/m,
+  );
+  assert.equal(await repo.head(), repo.local);
+  assert.equal(await repo.remoteHead(), repo.local);
+  assert.equal(await repo.git('status', '--porcelain'), '');
+  assert.equal(await repo.installed('.'), '1.0.0');
+  assert.equal(await repo.installed('tool'), '1.0.0');
 });
 
 test('a package of the scope that a third party brings in moves to the newest version that its range allows, in a commit of the lockfile alone', async () => {
