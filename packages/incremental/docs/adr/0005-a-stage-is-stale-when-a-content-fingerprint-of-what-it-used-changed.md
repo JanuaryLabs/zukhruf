@@ -1,5 +1,7 @@
 # A stage is stale when a content fingerprint of what it used changed
 
+Superseded in part on 2026-12-12 (#8008) for the runtime. The runtime is no longer part of a stage's fingerprint; a stage that depends on it puts it in its definition ([ADR 0010](./0010-the-runtime-is-not-part-of-a-stages-fingerprint.md)).
+
 Status: Accepted 2026-12-10 (backlog #7756): Ezz gave the go on the API with its name.
 
 Changed 2026-12-10 (step B of #7756): the resolver is `oxc-resolver` 11.25.0, and the imports are read with `oxc-parser` 0.162.0. The probe compared each resolver with Node's own `import.meta.resolve(specifier, parent)` (`--experimental-import-meta-resolve`, the same conditions) for every import of a closure:

@@ -26,6 +26,13 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - Changed: nothing.
 - A fix to one copy is made in both. A third place moves it into `src/report/data-tables.ts`, next to `fixed`, `percent` and `signed`.
 
+**The configs of a Hugging Face dataset card and MTEB's names for the parts of a retrieval split (source code).**
+
+- Places: `src/ranking/dataset-card.ts` and `src/ranking/hf-dataset-layout.ts` here, and Ezz's mteb repository (`~/Desktop/experiments/mteb`): `packages/mteb/src/dependencies/datasets.ts` (`readCardData`, `metadataConfigs`, `sanitizePatterns`, lines 199-303) and `packages/mteb/src/abstasks/retrieval-dataset-loaders.ts` (`#name`, `#queriesConfig`, `#loadQrels`, `#splitOf`, lines 77-201) (#8021, [ranking ADR 0015](adr/ranking/0015-a-hugging-face-dataset-layout-reads-a-subset-and-split-by-mtebs-config-names-and-writes-as-push-to-hub-does.md)).
+- Same: the YAML front matter of `README.md` parsed with `yaml`; `config_name` required; `data_files` as a path, a list of paths (the split `train`) or a list of `{ split, path }`, with the split name of `naming.py` and no split twice; the configs `<subset>-corpus|queries|qrels`, or `corpus`, `query` over `queries`, and `default` then `qrels`; the asked split or the config's only split; JSON Lines files only.
+- Changed: evals checks the card by hand, not with zod, and reads only `config_name` and `data_files`; it refuses a glob and a split of several files, and writes the card back (`withSplit`), which mteb does not; it reads the config `query` only with no subset, where mteb reads it for a subset too; mteb also reads `data_dir`, `default`, `field` and `features`, resolves globs against a file list, and reads the optional `top_ranked` and `instruction` configs.
+- A fix to one copy is made in both. A third reader of Hugging Face dataset cards moves the parse into a package of zukhruf, designed from datasets' `MetadataConfigs`, and both copies use it.
+
 ## Copies in test files
 
 **A sample of a structured answer against its case (test data).**

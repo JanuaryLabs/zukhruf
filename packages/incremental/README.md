@@ -83,6 +83,7 @@ A stage is data with one function. Each field says one thing that the stage uses
 
 - **A file that a stage reads with `fs` is an input.** Declare it, or a change of it changes nothing. Code is the modules of `code` and what they import.
 - **Settings that the code reads from elsewhere go in the definition.** A collection that a stage loads through its declaration, and not as a file, is in neither its inputs nor its code. Put its snapshot id in the definition.
+- **A stage whose result depends on the runtime puts it in the definition.** Node's version, the platform and the architecture are not part of a stage's fingerprint, so a committed lock stays valid on another machine and after a Node upgrade, as in Nx, Turborepo, Bazel, DVC and Gradle. A stage whose output changes with them names the values it depends on, such as `definition: { model: 'bm25', node: process.versions.node.split('.')[0], platform: process.platform }`, and is stale when one of them changes, with the reason `definition`.
 - **A stage that reads its own earlier outputs does not declare them as inputs.** A judge that adds to its judgments folder reads the files of its last runs. Those files are its outputs, so an edit or a deletion of one makes the stage stale through its output fingerprints (DVC calls such an output `persist`). Declared as an input, the folder would be a cycle of the stage with itself, and the constructor refuses it.
 
 ## Order the stages by their files
@@ -124,7 +125,6 @@ A stage is up to date when its lock entry matches what it uses now. The package 
 | `never-run`      | The lock has no entry for the stage.                                                                                                                                                                                      |
 | `lock-format`    | The lock was written in another format version.                                                                                                                                                                           |
 | `definition`     | The canonical JSON of the definition has another sha256.                                                                                                                                                                  |
-| `runtime`        | Node's version, the platform or the architecture changed.                                                                                                                                                                 |
 | `module`         | A module of the code closure that is not under `node_modules` is new, modified or deleted.                                                                                                                                |
 | `package`        | A package that the closure reaches, or a package that it depends on in the installed tree, is new, deleted or at another version.                                                                                         |
 | `untracked-code` | The closure cannot be known: an `import()` of an expression, a specifier that does not resolve, a URL that is not a file, a module that Node runs as CommonJS, or a call that requires. The stage is stale at every call. |
@@ -156,7 +156,7 @@ The input fingerprints are taken before the stage runs, and the output fingerpri
 
 ## Commit the lock file
 
-The lock file is the record of what made each output: for each stage, the hash of its definition, its runtime, the hash of each module, the version of each package, and the hash of each input and output file. A result traces back through the lock to the files and the code that made it, and to each earlier stage. This works only when the host commits the lock to git, as DVC users commit `dvc.lock`. A host that does not commit its outputs still has their hashes in the lock of each commit.
+The lock file is the record of what made each output: for each stage, the hash of its definition, the hash of each module, the version of each package, and the hash of each input and output file. A result traces back through the lock to the files and the code that made it, and to each earlier stage. This works only when the host commits the lock to git, as DVC users commit `dvc.lock`. A host that does not commit its outputs still has their hashes in the lock of each commit.
 
 ```json
 {
@@ -164,7 +164,6 @@ The lock file is the record of what made each output: for each stage, the hash o
   "stages": {
     "run:bm25": {
       "definition": "sha256:…",
-      "runtime": "node v26.14.0 darwin arm64",
       "modules": { "systems/bm25.ts": "sha256:…" },
       "packages": { "better-sqlite3": "12.4.1" },
       "inputs": { "corpus/docs.jsonl": "sha256:…" },
@@ -183,7 +182,7 @@ The lock file is the record of what made each output: for each stage, the hash o
 
 - **Own code by content.** The package resolves the static imports of each entry module, with the given export conditions, as the process resolves them. A module whose real path has no `node_modules` segment is own code, and its sha256 is in the lock. A workspace package behind a symlink is own code too, because its version does not change when its source does.
 - **Packages by version.** A module under `node_modules` is a package: its name and version come from its `package.json`, and the walk of the source stops there. The package then walks the installed tree from that package, through each `dependencies` entry resolved from its folder, and records every name and version, so a bump of a nested package is seen. Gradle hashes what is installed in the same way.
-- **The runtime.** `process.version`, `process.platform` and `process.arch`, as wireit records the Node version and the platform.
+- **Not the runtime.** Node's version, the platform and the architecture are left out, so a lock committed on one machine is valid on another. A stage that depends on them puts them in its definition (see "Declare a stage", [ADR 0010](./docs/adr/0010-the-runtime-is-not-part-of-a-stages-fingerprint.md)).
 - **What cannot be known is stale.** An `import()` of an expression, an unresolved specifier or a non-file URL makes the stage stale at every call, with the reason `untracked-code`. So does an own module that Node runs as CommonJS (`why: 'commonjs'`), and a call of `require`, of `createRequire` or of a member named `require` in an ES module (`why: 'require'`, with the call's text): the package follows ESM loads only. A module is CommonJS by Node's rule: a `.cjs` or `.cts` file, or another file whose nearest `package.json` says `"type": "commonjs"`, or has no `"type"` and the file has no `import` or `export` (Node's syntax detection). Gradle turns off caching for code that it cannot identify, and wireit runs a script that is not fully tracked at every call.
 
 - **Several installed versions of one package** are one key with the versions sorted and joined by `, `, such as `"semver": "6.3.1, 7.7.2"`, so the lock keeps one key per name.
@@ -234,22 +233,22 @@ The stages of retrieval-eval, with no fill stage (retrieval-eval 69d6304: the ju
 
 ## The same concepts in other systems
 
-| This package      | Other systems                                                                                                                                                                                        |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Stage             | DVC stage; go-task, doit and Gradle task; MSBuild, Make and Bazel target                                                                                                                             |
-| Inputs, outputs   | Gradle and MSBuild `Inputs`/`Outputs`; DVC `deps`/`outs`; go-task `sources`/`generates`; doit `file_dep`/`targets`                                                                                   |
-| Order by files    | DVC builds its graph from deps inside outs and outs inside deps (`dvc/repo/graph.py` lines 127-151, DVC 3.67.1); Make's prerequisites                                                                |
-| Cycle refused     | DVC `check_acyclic` raises `CyclicGraphError` (`dvc/repo/graph.py` line 152); GNU Make drops a circular dependency with a warning                                                                    |
-| Definition        | DVC's `cmd`; doit's `config_changed`; Gradle's task properties                                                                                                                                       |
-| Code identity     | Gradle's classpath of a task's actions; Nx and Turborepo hash a project's files and the lockfile; wireit records Node's version and the platform (`lib/fingerprint.js` lines 110-130, wireit 0.15.0) |
-| Untracked code    | Gradle's `doNotTrackState`; wireit's "not fully tracked" script; DVC's `always_changed`                                                                                                              |
-| Lock              | DVC `dvc.lock`; go-task `.task/` checksums; doit `.doit.db`                                                                                                                                          |
-| Up to date, stale | Gradle and MSBuild "up-to-date"; go-task `method: checksum`; DVC "changed"                                                                                                                           |
-| Manual stage      | Bazel's `tags = ["manual"]`, out of wildcard builds; DVC's frozen stage, whose outputs are read as they are                                                                                          |
-| Early cutoff      | Mokhov, Mitchell and Peyton Jones, "Build Systems à la Carte" (2018); Bazel's action keys from input digests; DVC checks deps again after an upstream ran                                            |
-| Plan              | `dvc status`; `make -n`; `task --dry`                                                                                                                                                                |
-| Run events        | `run()` of `node:test` gives a `TestsStream`                                                                                                                                                         |
-| One run at a time | DVC's repository lock; wireit's lock file                                                                                                                                                            |
+| This package      | Other systems                                                                                                                                             |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stage             | DVC stage; go-task, doit and Gradle task; MSBuild, Make and Bazel target                                                                                  |
+| Inputs, outputs   | Gradle and MSBuild `Inputs`/`Outputs`; DVC `deps`/`outs`; go-task `sources`/`generates`; doit `file_dep`/`targets`                                        |
+| Order by files    | DVC builds its graph from deps inside outs and outs inside deps (`dvc/repo/graph.py` lines 127-151, DVC 3.67.1); Make's prerequisites                     |
+| Cycle refused     | DVC `check_acyclic` raises `CyclicGraphError` (`dvc/repo/graph.py` line 152); GNU Make drops a circular dependency with a warning                         |
+| Definition        | DVC's `cmd`; doit's `config_changed`; Gradle's task properties                                                                                            |
+| Code identity     | Gradle's classpath of a task's actions; Nx and Turborepo hash a project's files and the lockfile                                                          |
+| Untracked code    | Gradle's `doNotTrackState`; wireit's "not fully tracked" script; DVC's `always_changed`                                                                   |
+| Lock              | DVC `dvc.lock`; go-task `.task/` checksums; doit `.doit.db`                                                                                               |
+| Up to date, stale | Gradle and MSBuild "up-to-date"; go-task `method: checksum`; DVC "changed"                                                                                |
+| Manual stage      | Bazel's `tags = ["manual"]`, out of wildcard builds; DVC's frozen stage, whose outputs are read as they are                                               |
+| Early cutoff      | Mokhov, Mitchell and Peyton Jones, "Build Systems à la Carte" (2018); Bazel's action keys from input digests; DVC checks deps again after an upstream ran |
+| Plan              | `dvc status`; `make -n`; `task --dry`                                                                                                                     |
+| Run events        | `run()` of `node:test` gives a `TestsStream`                                                                                                              |
+| One run at a time | DVC's repository lock; wireit's lock file                                                                                                                 |
 
 ## API
 
@@ -307,11 +306,6 @@ type Reason =
   | { readonly kind: 'never-run' }
   | { readonly kind: 'lock-format'; readonly found: number }
   | { readonly kind: 'definition' }
-  | {
-      readonly kind: 'runtime';
-      readonly before: string;
-      readonly after: string;
-    }
   | {
       readonly kind: 'module';
       readonly path: RelativePath;
@@ -469,7 +463,7 @@ class PipelineBusyError extends Error {
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `new Pipeline({...})` | Normalizes each path to POSIX under the root. Builds an edge from each writer to each reader whose input overlaps its output, also from a manual stage. Sorts the stages with Kahn's algorithm, ties in list order. Throws `InvalidPipelineError` with every problem at once. No I/O.                                                                                                                                                             |
 | `graph()`             | Gives the nodes and edges that the constructor built.                                                                                                                                                                                                                                                                                                                                                                                             |
-| `plan(selection)`     | Checks the targets. Selects the targets and the automatic stages upstream of them. Reads the lock. For each stage in order, compares the lock entry with the definition, the runtime, the code closure, the inputs and the outputs, and collects every reason. A stage downstream of one that will run gets `upstream`. Writes nothing.                                                                                                           |
+| `plan(selection)`     | Checks the targets. Selects the targets and the automatic stages upstream of them. Reads the lock. For each stage in order, compares the lock entry with the definition, the code closure, the inputs and the outputs, and collects every reason. A stage downstream of one that will run gets `upstream`. Writes nothing.                                                                                                                        |
 | `run(selection)`      | `FileLock.tryLock()` of `@zukhruf/fs` on `<lock>.lock`, else `PipelineBusyError`. For each selected stage in order: computes the status again; up to date gives `skip`, or `cutoff` when an upstream stage ran in this call; stale fingerprints the code and the inputs, calls `run`, checks each output, fingerprints the outputs, then writes the lock with `atomicWrite`. A throw or a missing output ends the stream with `StageFailedError`. |
 
 ## Why not an npm package
@@ -491,8 +485,9 @@ class PipelineBusyError extends Error {
 - [ADR 0002](./docs/adr/0002-a-pipeline-checks-its-stages-in-its-constructor.md): a pipeline checks its stages in its constructor.
 - [ADR 0003](./docs/adr/0003-the-order-of-the-stages-comes-from-their-files-only.md): the order of the stages comes from their files only.
 - [ADR 0004](./docs/adr/0004-every-cycle-is-refused-and-a-manual-stage-runs-only-as-a-target.md): every cycle is refused, and a manual stage runs only as a target.
-- [ADR 0005](./docs/adr/0005-a-stage-is-stale-when-a-content-fingerprint-of-what-it-used-changed.md): a stage is stale when a content fingerprint of what it used changed.
+- [ADR 0005](./docs/adr/0005-a-stage-is-stale-when-a-content-fingerprint-of-what-it-used-changed.md): a stage is stale when a content fingerprint of what it used changed (superseded in part by ADR 0010).
 - [ADR 0006](./docs/adr/0006-the-package-prints-nothing-and-a-run-is-a-stream-of-events.md): the package prints nothing, and a run is a stream of events.
 - [ADR 0007](./docs/adr/0007-one-run-at-a-time-holds-the-file-lock-of-the-lock.md): one run at a time holds the file lock of the lock.
 - [ADR 0008](./docs/adr/0008-the-package-never-deletes-an-output.md): the package never deletes an output.
 - [ADR 0009](./docs/adr/0009-the-lock-compares-its-snapshots-with-zukhruf-snapshot-differential.md): the lock compares its snapshots with @zukhruf/snapshot-differential.
+- [ADR 0010](./docs/adr/0010-the-runtime-is-not-part-of-a-stages-fingerprint.md): the runtime is not part of a stage's fingerprint.

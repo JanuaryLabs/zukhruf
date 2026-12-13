@@ -1,5 +1,5 @@
 name: Publish the release
-description: Runs nx release publish with npm provenance and, when a project fails (a Rekor 409), publishes once more only the projects that the first run did not publish, so one failure cannot leave a version half-published. Needs the workspace installed with registry-url (setup-workspace), the versions that nx release version wrote in the same job (in a release commit, or only in the checkout, as zukhruf's release does since ADR 0008), and an nx.json whose release projects are tag:npm:public (zukhruf's @zukhruf/nx/release.json has them). The job needs id-token write permission. Other repositories use it as JanuaryLabs/zukhruf/.github/actions/nx-release-publish@main.
+description: Runs nx release publish with npm provenance when the repository is public (npm refuses provenance from a private repository, even for a public package) and, when a project fails (a Rekor 409), publishes once more only the projects that the first run did not publish, so one failure cannot leave a version half-published. Needs the workspace installed with registry-url (setup-workspace), the versions that nx release version wrote in the same job (in a release commit, or only in the checkout, as zukhruf's release does since ADR 0008), and an nx.json whose release projects are tag:npm:public (zukhruf's @zukhruf/nx/release.json has them). The job needs id-token write permission. Other repositories use it as JanuaryLabs/zukhruf/.github/actions/nx-release-publish@main.
 
 inputs:
   token:
@@ -13,5 +13,5 @@ runs:
       shell: bash
       env:
         NODE_AUTH_TOKEN: ${{ inputs.token }}
-        NPM_CONFIG_PROVENANCE: 'true'
+        NPM_CONFIG_PROVENANCE: ${{ !github.event.repository.private }}
       run: node --input-type=module - < "$GITHUB_ACTION_PATH/publish.mjs"

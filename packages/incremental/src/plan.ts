@@ -40,8 +40,6 @@ function textOf(reason: Reason): string {
       return `lock format ${reason.found}`;
     case 'definition':
       return 'definition';
-    case 'runtime':
-      return `runtime "${reason.before}" -> "${reason.after}"`;
     case 'module':
     case 'input':
     case 'output':

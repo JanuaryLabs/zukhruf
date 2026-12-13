@@ -2,13 +2,13 @@ import type { FileSystem } from '@zukhruf/fs';
 
 import { JsonQrels } from './json-qrels.ts';
 import { CollectionFiles, type Layout } from './layout.ts';
-import type { TestCollection } from './test-collection.ts';
+import type { SplitData, TestCollection } from './test-collection.ts';
 
 /** `corpus.jsonl`, `queries.jsonl` and ranx's `qrels.json`. */
 export class JsonQrelsLayout implements Layout {
   readonly #files = new CollectionFiles('qrels.json', new JsonQrels());
 
-  read(fileSystem: FileSystem): Promise<TestCollection> {
+  read(fileSystem: FileSystem): Promise<SplitData> {
     return this.#files.read(fileSystem);
   }
 

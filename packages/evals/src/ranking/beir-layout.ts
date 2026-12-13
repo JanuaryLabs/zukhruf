@@ -2,7 +2,7 @@ import type { FileSystem } from '@zukhruf/fs';
 
 import { BeirQrels } from './beir-qrels.ts';
 import { CollectionFiles, type Layout } from './layout.ts';
-import type { TestCollection } from './test-collection.ts';
+import type { SplitData, TestCollection } from './test-collection.ts';
 
 /** `corpus.jsonl`, `queries.jsonl` and `qrels/<split>.tsv`, as BEIR's GenericDataLoader loads one split of a folder. */
 export class BeirLayout implements Layout {
@@ -14,7 +14,7 @@ export class BeirLayout implements Layout {
     this.#files = new CollectionFiles(`qrels/${split}.tsv`, new BeirQrels());
   }
 
-  read(fileSystem: FileSystem): Promise<TestCollection> {
+  read(fileSystem: FileSystem): Promise<SplitData> {
     return this.#files.read(fileSystem);
   }
 

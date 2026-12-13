@@ -1,0 +1,557 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { parse } from 'yaml';
+
+import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
+import { test } from '@zukhruf/parameterized-test';
+
+import {
+  HfDatasetLayout,
+  JsonQrels,
+  Qrels,
+  type SplitData,
+  TestCollection,
+} from './index.ts';
+
+const lines = (...rows: readonly unknown[]) =>
+  rows.map((row) => `${JSON.stringify(row)}\n`).join('');
+
+// mteb/scifact at d56462d0: the qrels in `default`, one corpus and one
+// queries file for both splits, the scores as strings.
+const SCIFACT = {
+  'README.md': `---
+configs:
+- config_name: default
+  data_files:
+  - split: train
+    path: qrels/train.jsonl
+  - split: test
+    path: qrels/test.jsonl
+- config_name: corpus
+  data_files:
+  - split: corpus
+    path: corpus.jsonl
+- config_name: queries
+  data_files:
+  - split: queries
+    path: queries.jsonl
+---
+`,
+  'corpus.jsonl': lines(
+    { _id: '4983', title: 'Microstructural development', text: 'Alterations' },
+    {
+      _id: '5836',
+      title: 'Induction of myelodysplasia',
+      text: 'Myelodysplastic',
+    },
+  ),
+  'queries.jsonl': lines(
+    { _id: '0', text: '0-dimensional biomaterials' },
+    { _id: '1', text: '1 in 5 million in UK' },
+  ),
+  'qrels/train.jsonl': lines({
+    'query-id': '0',
+    'corpus-id': '4983',
+    score: '1',
+  }),
+  'qrels/test.jsonl': lines({
+    'query-id': '1',
+    'corpus-id': '5836',
+    score: '1',
+  }),
+};
+
+// The configs of agent-backlog: the subsets search and similar with dev and
+// test, and duplicate with test, all on one corpus.
+const AGENT_BACKLOG_CONFIGS = `configs:
+- config_name: search-corpus
+  data_files:
+  - split: corpus
+    path: corpus.jsonl
+- config_name: search-queries
+  data_files:
+  - split: queries
+    path: queries.jsonl
+- config_name: search-qrels
+  data_files:
+  - split: dev
+    path: qrels/search/dev.jsonl
+  - split: test
+    path: qrels/search/test.jsonl
+- config_name: similar-corpus
+  data_files:
+  - split: corpus
+    path: corpus.jsonl
+- config_name: similar-queries
+  data_files:
+  - split: queries
+    path: queries.jsonl
+- config_name: similar-qrels
+  data_files:
+  - split: dev
+    path: qrels/similar/dev.jsonl
+  - split: test
+    path: qrels/similar/test.jsonl
+- config_name: duplicate-corpus
+  data_files:
+  - split: corpus
+    path: corpus.jsonl
+- config_name: duplicate-queries
+  data_files:
+  - split: queries
+    path: duplicate/queries.jsonl
+- config_name: duplicate-qrels
+  data_files:
+  - split: test
+    path: qrels/duplicate/test.jsonl
+`;
+
+const AGENT_BACKLOG = {
+  'README.md': `---\n${AGENT_BACKLOG_CONFIGS}---\n`,
+  'corpus.jsonl': lines(
+    { _id: '6106', title: 'Pool', text: 'A pool of workers' },
+    { _id: '6107', title: 'Mutex', text: 'A lock' },
+    { _id: '6108', title: 'Election', text: 'A leader' },
+  ),
+  'queries.jsonl': lines(
+    { _id: 'lookup-1', text: 'workers' },
+    { _id: 'lookup-2', text: 'lock' },
+    { _id: 'lookup-3', text: 'like the pool' },
+    { _id: 'lookup-4', text: 'like the mutex' },
+  ),
+  'duplicate/queries.jsonl': lines({ _id: 'item-1', text: 'Leader election' }),
+  'qrels/search/dev.jsonl': lines({
+    'query-id': 'lookup-1',
+    'corpus-id': '6106',
+    score: 1,
+  }),
+  'qrels/search/test.jsonl': lines({
+    'query-id': 'lookup-2',
+    'corpus-id': '6107',
+    score: 1,
+  }),
+  'qrels/similar/dev.jsonl': lines({
+    'query-id': 'lookup-3',
+    'corpus-id': '6106',
+    score: 1,
+  }),
+  'qrels/similar/test.jsonl': lines({
+    'query-id': 'lookup-4',
+    'corpus-id': '6107',
+    score: 1,
+  }),
+  'qrels/duplicate/test.jsonl': lines({
+    'query-id': 'item-1',
+    'corpus-id': '6108',
+    score: 1,
+  }),
+};
+
+const AGENT_BACKLOG_CORPUS = new Map([
+  ['6106', { title: 'Pool', text: 'A pool of workers' }],
+  ['6107', { title: 'Mutex', text: 'A lock' }],
+  ['6108', { title: 'Election', text: 'A leader' }],
+]);
+
+// The grades of the qrels as ranx's JSON, which a test compares.
+const grades = (qrels: Qrels): unknown =>
+  JSON.parse(new JsonQrels().stringify(qrels));
+
+void test.each(
+  [
+    {
+      layout: new HfDatasetLayout({ split: 'test' }),
+      json: '{"format":"hf","split":"test"}',
+    },
+    {
+      layout: new HfDatasetLayout({ subset: 'search', split: 'dev' }),
+      json: '{"format":"hf","subset":"search","split":"dev"}',
+    },
+  ],
+  ({ layout, json }) =>
+    test(`JSON.stringify of an HfDatasetLayout gives ${json}`, () => {
+      // Act
+      const described = JSON.stringify(layout);
+
+      // Assert
+      assert.equal(described, json);
+    }),
+);
+
+void test('read of SciFact (mteb/scifact) with no subset gives the shared corpus, the qrels of the default config for the split, and the queries that they judge, with a score string as its number', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('scifact-', {
+    files: SCIFACT,
+  });
+
+  // Act
+  const read = await new HfDatasetLayout({ split: 'test' }).read(
+    new DirFileSystem(folder.path),
+  );
+
+  // Assert
+  assert.deepEqual(
+    read.corpus,
+    new Map([
+      ['4983', { title: 'Microstructural development', text: 'Alterations' }],
+      [
+        '5836',
+        { title: 'Induction of myelodysplasia', text: 'Myelodysplastic' },
+      ],
+    ]),
+  );
+  assert.deepEqual(read.queries, new Map([['1', '1 in 5 million in UK']]));
+  assert.deepEqual(grades(read.qrels), { '1': { '5836': 1 } });
+});
+
+void test.each(
+  [
+    {
+      subset: 'search',
+      split: 'dev',
+      queries: [['lookup-1', 'workers']],
+      qrels: { 'lookup-1': { '6106': 1 } },
+    },
+    {
+      subset: 'similar',
+      split: 'test',
+      queries: [['lookup-4', 'like the mutex']],
+      qrels: { 'lookup-4': { '6107': 1 } },
+    },
+    {
+      subset: 'duplicate',
+      split: 'test',
+      queries: [['item-1', 'Leader election']],
+      qrels: { 'item-1': { '6108': 1 } },
+    },
+  ],
+  ({ subset, split, queries, qrels }) =>
+    test(`read of agent-backlog's subset ${subset} and split ${split} gives the shared corpus and the queries and qrels of its <subset>- configs`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('backlog-', {
+        files: AGENT_BACKLOG,
+      });
+
+      // Act
+      const read = await new HfDatasetLayout({ subset, split }).read(
+        new DirFileSystem(folder.path),
+      );
+
+      // Assert
+      assert.deepEqual(read.corpus, AGENT_BACKLOG_CORPUS);
+      assert.deepEqual(
+        read.queries,
+        new Map(queries.map(([id = '', text = '']) => [id, text])),
+      );
+      assert.deepEqual(grades(read.qrels), qrels);
+    }),
+);
+
+void test("read of a split that a config lacks takes the config's only split, as MTEB's _get_split does: the subset duplicate has only test, so its dev reads test", async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('only-', {
+    files: AGENT_BACKLOG,
+  });
+
+  // Act
+  const read = await new HfDatasetLayout({
+    subset: 'duplicate',
+    split: 'dev',
+  }).read(new DirFileSystem(folder.path));
+
+  // Assert
+  assert.deepEqual(read.queries, new Map([['item-1', 'Leader election']]));
+  assert.deepEqual(grades(read.qrels), { 'item-1': { '6108': 1 } });
+});
+
+void test('read with no subset takes the config qrels when the card has no default, and the config query over queries, as MTEB does', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('names-', {
+    files: {
+      'README.md': `---
+configs:
+- config_name: corpus
+  data_files: corpus.jsonl
+- config_name: queries
+  data_files: queries.jsonl
+- config_name: query
+  data_files: query.jsonl
+- config_name: qrels
+  data_files:
+  - split: test
+    path: qrels.jsonl
+---
+`,
+      'corpus.jsonl': lines({ _id: 'd1', text: 'x' }),
+      'queries.jsonl': lines({ _id: 'q1', text: 'from queries' }),
+      'query.jsonl': lines({ _id: 'q1', text: 'from query' }),
+      'qrels.jsonl': lines({ 'query-id': 'q1', 'corpus-id': 'd1', score: 2 }),
+    },
+  });
+
+  // Act
+  const read = await new HfDatasetLayout({ split: 'test' }).read(
+    new DirFileSystem(folder.path),
+  );
+
+  // Assert
+  assert.deepEqual(read.queries, new Map([['q1', 'from query']]));
+  assert.deepEqual(grades(read.qrels), { q1: { d1: 2 } });
+});
+
+void test('read takes an id from _id or from id (MTEB v2), and a number id, in the rows and in the qrels, as its string', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('ids-', {
+    files: {
+      'README.md': SCIFACT['README.md'],
+      'corpus.jsonl': lines(
+        { id: 7, text: 'by id' },
+        { _id: 'd2', text: 'by _id' },
+      ),
+      'queries.jsonl': lines({ id: 1, text: 'one' }),
+      'qrels/test.jsonl': lines({ 'query-id': 1, 'corpus-id': 7, score: 1 }),
+    },
+  });
+
+  // Act
+  const read = await new HfDatasetLayout({ split: 'test' }).read(
+    new DirFileSystem(folder.path),
+  );
+
+  // Assert
+  assert.deepEqual(
+    read.corpus,
+    new Map([
+      ['7', { title: undefined, text: 'by id' }],
+      ['d2', { title: undefined, text: 'by _id' }],
+    ]),
+  );
+  assert.deepEqual(read.queries, new Map([['1', 'one']]));
+  assert.deepEqual(grades(read.qrels), { '1': { '7': 1 } });
+});
+
+void test.each(
+  [
+    {
+      name: 'a subset that the card has no config for',
+      layout: new HfDatasetLayout({ subset: 'nope', split: 'test' }),
+      files: AGENT_BACKLOG,
+      error:
+        /^RangeError: README\.md has no config "nope-corpus"; its configs are search-corpus, search-queries, search-qrels, similar-corpus/,
+    },
+    {
+      name: 'no default and no qrels config',
+      layout: new HfDatasetLayout({ split: 'test' }),
+      files: {
+        ...SCIFACT,
+        'README.md': SCIFACT['README.md'].replace('default', 'judgments'),
+      },
+      error:
+        /^RangeError: README\.md has no config "default" or "qrels" for the qrels; its configs are judgments, corpus, queries$/,
+    },
+    {
+      name: 'a split that the config lacks, which has more than one split',
+      layout: new HfDatasetLayout({ subset: 'search', split: 'train' }),
+      files: AGENT_BACKLOG,
+      error:
+        /^RangeError: The config "search-qrels" of README\.md has no split "train", and more than one split: dev, test$/,
+    },
+    {
+      name: 'a glob path',
+      layout: new HfDatasetLayout({ split: 'test' }),
+      files: {
+        ...SCIFACT,
+        'README.md': SCIFACT['README.md'].replace(
+          'qrels/test.jsonl',
+          'qrels/test-*',
+        ),
+      },
+      error:
+        /^RangeError: The split "test" of the config "default" names the glob "qrels\/test-\*", and HfDatasetLayout reads named files only: a FileSystem of @zukhruf\/fs lists no files$/,
+    },
+    {
+      name: 'a Parquet file',
+      layout: new HfDatasetLayout({ split: 'test' }),
+      files: {
+        ...SCIFACT,
+        'README.md': SCIFACT['README.md'].replace(
+          'qrels/test.jsonl',
+          'qrels/test.parquet',
+        ),
+      },
+      error:
+        /^RangeError: The split "test" of the config "default" names "qrels\/test\.parquet", and HfDatasetLayout reads JSON Lines files \(\.jsonl\) only$/,
+    },
+    {
+      name: 'a card with no front matter',
+      layout: new HfDatasetLayout({ split: 'test' }),
+      files: { ...SCIFACT, 'README.md': '# SciFact\n' },
+      error:
+        /^SyntaxError: README\.md has no YAML front matter between two --- lines, so it names no configs$/,
+    },
+  ],
+  ({ name, layout, files, error }) =>
+    test(`read refuses ${name} with an error that names what is wrong`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('refused-', {
+        files,
+      });
+
+      // Act
+      const read = layout.read(new DirFileSystem(folder.path));
+
+      // Assert
+      await assert.rejects(read, (thrown: unknown) =>
+        error.test(String(thrown)),
+      );
+    }),
+);
+
+void test('new HfDatasetLayout refuses a split name that Hugging Face datasets refuses, such as one with a dash', () => {
+  // Act
+  const build = () => new HfDatasetLayout({ split: 'dev-small' });
+
+  // Assert
+  assert.throws(build, RangeError);
+});
+
+void test('write of the splits of each subset, one after another, builds the agent-backlog repository that read gives back, and keeps the configs and the text of the card', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('built-', {
+    files: {
+      'README.md': `---
+pretty_name: agent-backlog
+configs:
+- config_name: duplicate-queries
+  data_files:
+  - split: queries
+    path: duplicate/queries.jsonl
+---
+# agent-backlog
+`,
+    },
+  });
+  const collection = (
+    queries: readonly (readonly [string, string])[],
+    qrels: readonly (readonly [string, string])[],
+  ) =>
+    new TestCollection({
+      corpus: AGENT_BACKLOG_CORPUS,
+      queries: new Map(queries),
+      qrels: new Qrels(
+        new Map(
+          qrels.map(([query, document]) => [query, new Map([[document, 1]])]),
+        ),
+      ),
+      ignoreIdenticalIds: false,
+    });
+  const writes = [
+    {
+      layout: new HfDatasetLayout({ subset: 'search', split: 'dev' }),
+      collection: collection([['lookup-1', 'workers']], [['lookup-1', '6106']]),
+    },
+    {
+      layout: new HfDatasetLayout({ subset: 'search', split: 'test' }),
+      collection: collection([['lookup-2', 'lock']], [['lookup-2', '6107']]),
+    },
+    {
+      layout: new HfDatasetLayout({ subset: 'similar', split: 'dev' }),
+      collection: collection(
+        [['lookup-3', 'like the pool']],
+        [['lookup-3', '6106']],
+      ),
+    },
+    {
+      layout: new HfDatasetLayout({ subset: 'similar', split: 'test' }),
+      collection: collection(
+        [['lookup-4', 'like the mutex']],
+        [['lookup-4', '6107']],
+      ),
+    },
+    {
+      layout: new HfDatasetLayout({ subset: 'duplicate', split: 'test' }),
+      collection: collection(
+        [['item-1', 'Leader election']],
+        [['item-1', '6108']],
+      ),
+    },
+  ];
+
+  // Act
+  for (const { layout, collection: written } of writes)
+    await layout.write(written, folder.path);
+  const read: SplitData[] = [];
+  for (const { layout } of writes)
+    read.push(await layout.read(new DirFileSystem(folder.path)));
+
+  // Assert
+  const card = await readFile(join(folder.path, 'README.md'), 'utf8');
+  const [, front = '', body] = card.split(/^---\n/m);
+  type Card = {
+    readonly pretty_name?: string;
+    readonly configs: readonly { readonly config_name: string }[];
+  };
+  const written: Card = parse(front);
+  const expected: Card = parse(AGENT_BACKLOG_CONFIGS);
+  const byName = ({ configs }: Card) =>
+    configs.toSorted((one, other) =>
+      one.config_name.localeCompare(other.config_name),
+    );
+  assert.equal(body, '# agent-backlog\n');
+  assert.equal(written.pretty_name, 'agent-backlog');
+  assert.deepEqual(byName(written), byName(expected));
+  for (const [name, text] of Object.entries(AGENT_BACKLOG))
+    if (name !== 'README.md')
+      assert.deepEqual(
+        (await readFile(join(folder.path, name), 'utf8'))
+          .split('\n')
+          .map((line) => (line === '' ? line : JSON.parse(line))),
+        text.split('\n').map((line) => (line === '' ? line : JSON.parse(line))),
+        name,
+      );
+  for (const [index, { collection: written }] of writes.entries()) {
+    assert.deepEqual(read[index]?.corpus, written.corpus);
+    assert.deepEqual(read[index]?.queries, written.queries);
+    assert.deepEqual(
+      grades(read[index]?.qrels ?? written.qrels),
+      grades(written.qrels),
+    );
+  }
+});
+
+void test('write refuses a row that the shared file holds with other fields, and leaves the files as they were', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('conflict-', {
+    files: SCIFACT,
+  });
+  const changed = new TestCollection({
+    corpus: new Map([
+      ['4983', { title: 'Microstructural development', text: 'Changed' }],
+      [
+        '5836',
+        { title: 'Induction of myelodysplasia', text: 'Myelodysplastic' },
+      ],
+    ]),
+    queries: new Map([['1', '1 in 5 million in UK']]),
+    qrels: new Qrels(new Map([['1', new Map([['5836', 1]])]])),
+    ignoreIdenticalIds: false,
+  });
+
+  // Act
+  const write = new HfDatasetLayout({ split: 'test' }).write(
+    changed,
+    folder.path,
+  );
+
+  // Assert
+  await assert.rejects(
+    write,
+    /corpus\.jsonl holds the row "4983" with other fields/,
+  );
+  assert.equal(
+    await readFile(join(folder.path, 'corpus.jsonl'), 'utf8'),
+    SCIFACT['corpus.jsonl'],
+  );
+});

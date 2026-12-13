@@ -90,7 +90,7 @@ void test.each(
     },
   ],
   ({ name, layout, qrels, format }) =>
-    test(`${name}.write writes the files that read reads back to the same collection, and a document without a title without title`, async () => {
+    test(`${name}.write writes the files that read reads back to the same corpus, queries and qrels, and a document without a title without title`, async () => {
       await using folder = await new TemporaryFiles().directory('write-');
       const collection = new TestCollection({
         corpus: new Map([
@@ -113,6 +113,7 @@ void test.each(
             ],
           ]),
         ),
+        ignoreIdenticalIds: false,
       });
 
       await layout.write(collection, folder.path);
@@ -242,13 +243,6 @@ void test.each(
       message:
         /qrels\/test\.tsv judges the query "q1", which .*queries\.jsonl lacks$/,
     },
-    {
-      name: 'an empty corpus, on which BEIR fails',
-      corpus: '',
-      queries: lines({ _id: 'q1', text: 'one' }),
-      message:
-        /^The corpus of a test collection holds one document or more, not none$/,
-    },
   ],
   ({ name, corpus, queries, message }) =>
     test(`beirLayout.read refuses ${name} with a RangeError`, async () => {
@@ -346,9 +340,97 @@ void test.each(
       const qrels = new Qrels(new Map([['q1', new Map([['d1', 1]])]]));
 
       assert.throws(
-        () => new TestCollection({ corpus, queries, qrels }),
+        () =>
+          new TestCollection({
+            corpus,
+            queries,
+            qrels,
+            ignoreIdenticalIds: false,
+          }),
         (error: unknown) =>
           error instanceof RangeError && message.test(error.message),
+      );
+    }),
+);
+
+test('new TestCollection refuses a judged document that the corpus lacks with a RangeError that names the query and the document', () => {
+  // Arrange
+  const parts = {
+    corpus: new Map([['d1', { title: undefined, text: 'x' }]]),
+    queries: new Map([['q1', 'one']]),
+    qrels: new Qrels(
+      new Map([
+        [
+          'q1',
+          new Map([
+            ['d1', 0],
+            ['d9', 1],
+          ]),
+        ],
+      ]),
+    ),
+  };
+
+  // Act
+  const build = () =>
+    new TestCollection({ ...parts, ignoreIdenticalIds: false });
+
+  // Assert
+  assert.throws(
+    build,
+    (error: unknown) =>
+      error instanceof RangeError &&
+      /^The qrels of the test collection judge the document "d9" for the query "q1", which its corpus lacks$/.test(
+        error.message,
+      ),
+  );
+});
+
+void test.each(
+  [
+    {
+      name: 'the grades 1 and 0',
+      grades: { d1: 1, d2: 0 },
+      ignoreIdenticalIds: true,
+    },
+    {
+      name: 'the grades 3 and -1',
+      grades: { d1: 3, d2: -1 },
+      ignoreIdenticalIds: false,
+    },
+  ] satisfies readonly {
+    name: string;
+    grades: Readonly<Record<string, number>>;
+    ignoreIdenticalIds: boolean;
+  }[],
+  ({ name, grades, ignoreIdenticalIds }) =>
+    test(`new TestCollection holds ${name} and its ignoreIdenticalIds as given`, () => {
+      // Arrange
+      const qrels = new Qrels(
+        new Map([['q1', new Map(Object.entries(grades))]]),
+      );
+
+      // Act
+      const collection = new TestCollection({
+        corpus: new Map([
+          ['d1', { title: undefined, text: 'x' }],
+          ['d2', { title: undefined, text: 'y' }],
+        ]),
+        queries: new Map([['q1', 'one']]),
+        qrels,
+        ignoreIdenticalIds,
+      });
+
+      // Assert
+      assert.deepEqual(
+        {
+          grades: collection.qrels.case('q1').expected,
+          ignoreIdenticalIds: collection.ignoreIdenticalIds,
+        },
+        {
+          grades: new Map(Object.entries(grades)),
+          ignoreIdenticalIds,
+        },
       );
     }),
 );

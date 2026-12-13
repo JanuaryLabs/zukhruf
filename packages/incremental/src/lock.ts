@@ -14,7 +14,6 @@ export type Fingerprints = Readonly<Record<string, string>>;
 /** What a stage's last successful run used and made. */
 export type LockEntry = {
   readonly definition: string;
-  readonly runtime: string;
   readonly modules: Fingerprints;
   readonly packages: Fingerprints;
   readonly inputs: Fingerprints;
@@ -66,15 +65,14 @@ export async function readLock(
 // The entry, or why it is not one.
 function lockEntry(value: unknown): LockEntry | string {
   if (!isRecord(value)) return 'that is not an object';
-  const { definition, runtime, modules, packages, inputs, outputs } = value;
+  const { definition, modules, packages, inputs, outputs } = value;
   if (typeof definition !== 'string')
     return 'whose "definition" is not a string';
-  if (typeof runtime !== 'string') return 'whose "runtime" is not a string';
   if (!isFingerprints(modules)) return notFingerprints('modules');
   if (!isFingerprints(packages)) return notFingerprints('packages');
   if (!isFingerprints(inputs)) return notFingerprints('inputs');
   if (!isFingerprints(outputs)) return notFingerprints('outputs');
-  return { definition, runtime, modules, packages, inputs, outputs };
+  return { definition, modules, packages, inputs, outputs };
 }
 
 function notFingerprints(field: string): string {
@@ -104,7 +102,6 @@ export async function writeLock(
         name,
         {
           definition: entry.definition,
-          runtime: entry.runtime,
           modules: sortedKeys(entry.modules),
           packages: sortedKeys(entry.packages),
           inputs: sortedKeys(entry.inputs),
