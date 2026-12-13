@@ -22,9 +22,9 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 **The span of the times of many runs (source code).**
 
 - Places: `#claim` of `src/report/build.ts` and `span` of `src/report/latency.ts` (#8093, [ADR 0017](adr/0017-the-speed-of-runs-is-their-build-their-latency-at-p50-p95-and-p99-and-their-throughput-one-row-per-run.md)).
-- Same: the least and the most time through `seconds`, written as "1.00 s to 3.00 s", or as one time when the two read the same.
+- Same: the least and the most time through `duration`, written as "1.00 s to 3.00 s", or as one time when the two read the same.
 - Changed: `Build` writes it inline in its claim; `Latency` writes the span of the runs' medians and of their 99th percentiles.
-- A fix to one copy is made in both. A third place moves it into `src/report/data-tables.ts`, next to `seconds`.
+- A fix to one copy is made in both. A third place moves it into `src/report/data-tables.ts`, next to `duration`.
 
 **The configs of a Hugging Face dataset card and MTEB's names for the parts of a retrieval split (source code).**
 
