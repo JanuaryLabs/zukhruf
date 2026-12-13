@@ -8,7 +8,7 @@ The next push from any session sends every local commit to `main`, and the push 
 
 A commit that changes only Markdown files needs no gate. No test reads a document of this repository, so a change to a document cannot change the result of a test. The pre-commit hook checks the format, the README table, nx's `packageGroup` and nx's migrations table of the commit. When the commit adds or changes a test file or a test helper, or changes a copy ledger (`docs/copied-*.md`), run `npx nx run copy-check:check`: only CI runs that check, and a new test file can copy a helper of another file (686c8861 fixed a red main for six such copies). If a test starts to read a document, a change to that document needs the test gate again.
 
-A project tagged `platform:darwin` runs its targets on a macOS runner in CI ([root ADR 0005](docs/adr/0005-a-project-that-needs-macos-runs-its-targets-on-a-macos-runner.md)). On a Mac, its tests run in the gate like the others. On Linux, such as the devbox, add `--exclude='tag:platform:darwin'` to the gate, as CI's Linux job does (ADR 0005: they fail off macOS with `LaunchdUnavailableError`).
+A project tagged `platform:darwin` runs its targets on a macOS runner in CI ([root ADR 0005](docs/adr/0005-a-project-that-needs-macos-runs-its-targets-on-a-macos-runner.md)). On a Mac, its tests run in the gate like the others. On Linux, such as the devbox, add `--exclude='tag:platform:darwin'` to the gate, as CI's Linux job does: they cannot run off macOS (ADR 0005).
 
 ## Docs
 
