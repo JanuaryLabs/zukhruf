@@ -1,6 +1,6 @@
 # Nx
 
-This package is the Nx part of the monorepo standard. Each area gives one part of the Nx configuration that the workspaces copied. The `format` area gives each project two targets: one that writes the files with Prettier, and one that only reads them. No workspace copies them. A check target never writes. The `test` area gives the test target to each project that owns test files. The `lint` area adds the lint packages to the inputs of the lint target. The `opentofu` area gives the OpenTofu targets to each project with environments. The `prisma` area gives the Prisma targets to each project with a `prisma.config.ts`. The generators `preset` and `init` write the root files of a workspace, the app generators write projects, and the `prisma`, `auth` and `dokploy` generators add a db package, better-auth and the infra project to a node-app. An Nx migration brings a later change of that output to a repo that ran a generator before.
+This package is the Nx part of the monorepo standard. Each area gives one part of the Nx configuration that the workspaces copied. The `format` area gives each project two targets: one that writes the files with Prettier, and one that only reads them. No workspace copies them. A check target never writes. The `test` area gives the test target to each project that owns test files. The `lint` area adds the lint packages to the inputs of the lint target. The `opentofu` area gives the OpenTofu targets to each project with environments. The `prisma` area gives the Prisma targets to each project with a `prisma.config.ts`. The generators `preset` and `init` write the root files of a workspace, the app generators write projects, the `prisma`, `auth` and `dokploy` generators add a db package, better-auth and the infra project to a node-app, and the `npm-release` generator writes the CI and the npm release of a library repo. An Nx migration brings a later change of that output to a repo that ran a generator before.
 
 ## Language
 
@@ -101,7 +101,7 @@ The target `generate` that the `prisma` area gives. It runs `prisma generate` in
 _Avoid_: Codegen target, prisma target (text2sql has a different target with that name)
 
 **Generator**:
-An Nx generator of this package, in `generators.json`. It writes files through a `Tree`, and Nx writes the changes to disk after it ends. `preset` and `init` write the root files (#3337), the app generators write projects (#3338), and `prisma`, `auth` and `dokploy` add a db package, better-auth and the infra project to a node-app.
+An Nx generator of this package, in `generators.json`. It writes files through a `Tree`, and Nx writes the changes to disk after it ends. `preset` and `init` write the root files (#3337), the app generators write projects (#3338), `prisma`, `auth` and `dokploy` add a db package, better-auth and the infra project to a node-app, and `npm-release` writes the CI and the npm release of a library repo (#7081).
 _Avoid_: Schematic, template, scaffold
 
 **Nx migration**:
