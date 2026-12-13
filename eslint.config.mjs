@@ -237,6 +237,17 @@ export default defineConfig(
     ],
     rules: { 'island/no-console': 'off' },
   },
+  // The benchmarks of retrieval are not shipped. Like the tests, they run the
+  // package on a database they make: each writes its synthetic tables and
+  // prints its table of timings.
+  {
+    files: ['packages/retrieval/bench/**'],
+    rules: {
+      '@nx/enforce-module-boundaries': moduleBoundaryRule('tests'),
+      'island/no-console': 'off',
+      'island/no-runtime-ddl': 'off',
+    },
+  },
   // The freshness check of @zukhruf/nx/opentofu is a command line program
   // that the `show` target runs: it tells the person why the saved plan is
   // refused, and its exit code stops the target (packages/nx ADR 0007). It

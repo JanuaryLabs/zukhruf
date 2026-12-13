@@ -1,0 +1,28 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "bench",
+    "outDir": "out-tsc/bench",
+    "emitDeclarationOnly": true,
+    "rewriteRelativeImportExtensions": false,
+    "tsBuildInfoFile": "out-tsc/bench/tsconfig.bench.tsbuildinfo"
+  },
+  "include": ["bench/**/*.ts"],
+  "references": [
+    {
+      "path": "./tsconfig.lib.json"
+    },
+    {
+      "path": "../vectors/tsconfig.lib.json"
+    },
+    {
+      "path": "../sqlite/open/tsconfig.lib.json"
+    },
+    {
+      "path": "../fs/tsconfig.lib.json"
+    },
+    {
+      "path": "../random/tsconfig.lib.json"
+    }
+  ]
+}

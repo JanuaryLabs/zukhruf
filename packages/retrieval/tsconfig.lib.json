@@ -31,6 +31,12 @@
     },
     {
       "path": "../sql/tsconfig.lib.json"
+    },
+    {
+      "path": "../fs/tsconfig.lib.json"
+    },
+    {
+      "path": "../random/tsconfig.lib.json"
     }
   ]
 }
