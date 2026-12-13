@@ -30,7 +30,11 @@ test('the web gets the client of the api, and the api serves the web build', asy
   );
   assert.equal(web.nx.implicitDependencies, undefined);
   const api = tree.read('apps/web/src/api.ts', 'utf-8') ?? '';
-  assert.match(api, /from '@acme\/backend-client'/);
+  assert.match(
+    api,
+    /^import \{ createBackend \} from '@acme\/backend-client';$/m,
+  );
+  assert.match(api, /^export const api = createBackend\(\{$/m);
   assert.match(api, /new URL\('\/api', globalThis\.location\.origin\)/);
   const uiRoute =
     tree.read('apps/backend/src/routes/ui.route.ts', 'utf-8') ?? '';

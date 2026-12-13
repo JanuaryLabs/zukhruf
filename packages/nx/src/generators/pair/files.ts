@@ -1,14 +1,19 @@
 // The content of each file that pair writes. Each is a string in a .ts
 // module, so tsc puts it in dist with no copy step (ADR 0009).
 
-export function apiTs(clientName: string): string {
-  return `import { Client } from '${clientName}';
+/**
+ * The web's client. sdk-it (0.47 and later) exports a factory `create<Name>`,
+ * Name being the PascalCase of the `name` of sdk-it.config.ts, which node-app
+ * sets to the api's directory name: `backend` exports `createBackend` (#8086).
+ */
+export function apiTs(clientPackage: string, factory: string): string {
+  return `import { ${factory} } from '${clientPackage}';
 
 // Same-origin in production (the API serves this SPA) and proxied by the vite
 // dev server in development, so the page origin is always right. The client
 // needs an absolute URL (its interceptor calls \`new URL(baseUrl)\`), and the
 // API mounts its routes under /api, which the sdk-it analyzer cannot see.
-export const api = new Client({
+export const api = ${factory}({
   baseUrl: new URL('/api', globalThis.location.origin).toString(),
 });
 `;

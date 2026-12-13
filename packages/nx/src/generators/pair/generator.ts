@@ -1,4 +1,10 @@
-import { type Tree, formatFiles, readJson, updateJson } from '@nx/devkit';
+import {
+  type Tree,
+  formatFiles,
+  names,
+  readJson,
+  updateJson,
+} from '@nx/devkit';
 
 import { appDirectory, projectNameOf } from '../app-directory.ts';
 import { dockerfile } from '../node-app/files.ts';
@@ -71,7 +77,9 @@ export default async function pairGenerator(
   tree: Tree,
   options: PairOptions,
 ): Promise<void> {
-  const apiRoot = appDirectory(options.api).projectRoot;
+  const { projectRoot: apiRoot, name: apiDirectory } = appDirectory(
+    options.api,
+  );
   const webRoot = appDirectory(options.web).projectRoot;
   if (!tree.exists(`${apiRoot}/sdk-it.config.ts`)) {
     throw new Error(
@@ -105,7 +113,10 @@ export default async function pairGenerator(
       return packageJson;
     },
   );
-  tree.write(`${webRoot}/src/api.ts`, apiTs(client.name));
+  tree.write(
+    `${webRoot}/src/api.ts`,
+    apiTs(client.name, `create${names(apiDirectory).className}`),
+  );
   mountUi(tree, apiRoot);
   tree.write(
     `${apiRoot}/Dockerfile`,
