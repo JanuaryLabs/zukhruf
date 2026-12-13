@@ -20,8 +20,7 @@ const header = `#!/usr/bin/env node
 // shell that sets another value builds the same.
 `;
 
-test('the pre-push.ts that init wrote before gets the one init writes now', async (t) => {
-  const today = await initializedTree();
+test('the pre-push.ts that init wrote before gets the one init wrote at 0.8.402', async (t) => {
   const tree = await initializedTree();
   tree.write(
     path,
@@ -35,7 +34,16 @@ await prePush([new Build({ env: { NODE_ENV: 'production' } })]);
 
   await addMergeUpstreamToPrePush(tree);
 
-  assert.equal(tree.read(path, 'utf8'), today.read(path, 'utf8'));
+  assert.equal(
+    tree.read(path, 'utf8'),
+    `${header}import { Build, MergeUpstream, prePush } from '@zukhruf/git-hooks';
+
+await prePush([
+  new MergeUpstream(),
+  new Build({ env: { NODE_ENV: 'production' } }),
+]);
+`,
+  );
   assert.deepEqual(
     info.mock.calls.map((call) => call.arguments[0]),
     [`add-merge-upstream-to-pre-push: ${path} runs new MergeUpstream() first`],

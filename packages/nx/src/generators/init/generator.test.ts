@@ -158,11 +158,11 @@ test('a fresh workspace gets each root file of the standard', async () => {
   );
   assert.match(
     tree.read('.husky/pre-push.ts', 'utf-8') ?? '',
-    /prePush\(\[\n {2}new MergeUpstream\(\),\n {2}new Build\(\{ env: \{ NODE_ENV: 'production' \} \}\),\n\]\)/,
+    /prePush\(\[\n {2}new MergeUpstream\(\),\n {2}new NewestRelease\(\{ scope: '@zukhruf' \}\),\n {2}new Build\(\{ env: \{ NODE_ENV: 'production' \} \}\),\n\]\)/,
   );
   assert.match(
     tree.read('.husky/commit-msg.ts', 'utf-8') ?? '',
-    /commitMsg\(\[new NxReleaseScope\(\)\]\)/,
+    /commitMsg\(\[\n {2}new NxReleaseScope\(\),\n {2}new NoBreakingChange\(\),\n {2}new NoAttributionTrailer\(\),\n\]\)/,
   );
 });
 

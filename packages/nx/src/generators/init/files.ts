@@ -252,19 +252,38 @@ await preCommit([
   '.husky/pre-push.ts': `#!/usr/bin/env node
 // .husky/pre-push is a link to this file. Build builds each pushed commit in
 // its own snapshot, never the working tree. NODE_ENV is set for the tools, so a
-// shell that sets another value builds the same.
-import { Build, MergeUpstream, prePush } from '@zukhruf/git-hooks';
+// shell that sets another value builds the same. NewestRelease moves the
+// @zukhruf packages to their newest release, with the migrations of
+// @zukhruf/nx, in a commit of its own before Build proves it.
+import {
+  Build,
+  MergeUpstream,
+  NewestRelease,
+  prePush,
+} from '@zukhruf/git-hooks';
 
 await prePush([
   new MergeUpstream(),
+  new NewestRelease({ scope: '@zukhruf' }),
   new Build({ env: { NODE_ENV: 'production' } }),
 ]);
 `,
   '.husky/commit-msg.ts': `#!/usr/bin/env node
-// .husky/commit-msg is a link to this file.
-import { NxReleaseScope, commitMsg } from '@zukhruf/git-hooks';
+// .husky/commit-msg is a link to this file. Each push can release, so the
+// message must give nx release its scope and no breaking change, which would
+// make a major version; it ends with no attribution trailer.
+import {
+  NoAttributionTrailer,
+  NoBreakingChange,
+  NxReleaseScope,
+  commitMsg,
+} from '@zukhruf/git-hooks';
 
-await commitMsg([new NxReleaseScope()]);
+await commitMsg([
+  new NxReleaseScope(),
+  new NoBreakingChange(),
+  new NoAttributionTrailer(),
+]);
 `,
 };
 

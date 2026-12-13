@@ -12,6 +12,11 @@ The workspace root is an Nx project when its `package.json` has an `nx` key or i
 **`src/generators/node-app/files.ts` (`scriptsTsconfig`, `include: ['openapi.ts', 'sdk-it.config.ts']`) → `src/generators/prisma/files.ts` (`scriptsTsconfig`, `include: ['prisma.config.ts']`).**
 A node-app and a db package each type-check a config file outside `src` with a `tsconfig.scripts.json` that writes to `out-tsc/scripts` (ADR 0022). The two differ only in the file they include. The `type-check-config-files` migration imports both, so it is no third copy. A third generator that writes one extracts the function, with the file as its parameter (#5649).
 
+## A step added to the hook call of @zukhruf/git-hooks (migration)
+
+**`src/migrations/update-0-8-402/add-merge-upstream-to-pre-push.ts` → `src/migrations/update-0-8-487/add-preset-hook-steps.ts`.**
+Both find the named import of `@zukhruf/git-hooks` in a `.husky/*.ts`, read the steps of its `prePush([...])` (or `commitMsg([...])`) call (`prePushSteps` → `callSteps`), check the call by its specifier (`isPrePush` → `isCall`), and insert a name into that import (`importEdit` → `importEdits`, which takes several names). The second generalises the call to `commitMsg` and inserts after a given step. A third migration that adds a hook step extracts these into one module of `src/migrations` (backlog #8073).
+
 ## Copies shared with other packages
 
 **The move of a pin to a new version, in its own style.** `PIN` and the pin loop of `src/migrations/update-0-8-117/move-zukhruf-pins-in-project-manifests.ts` are copied in `packages/git-hooks/src/newest-release.ts` (`movedPins`; its ledger, `packages/git-hooks/docs/copied-from-nx.md`, has the entry): an exact, `^` or `~` pin moves to the new version in its own style, and another spec and a peer range stay. Until a third place needs it (#7026), a fix in one copy goes into the other.
