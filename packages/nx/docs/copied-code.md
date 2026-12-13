@@ -19,7 +19,7 @@ Both find the named import of `@zukhruf/git-hooks` in a `.husky/*.ts`, read the 
 
 ## Copies shared with other packages
 
-**The move of a pin to a new version, in its own style.** `PIN` and the pin loop of `src/migrations/update-0-8-117/move-zukhruf-pins-in-project-manifests.ts` are copied in `packages/git-hooks/src/newest-release.ts` (`movedPins`; its ledger, `packages/git-hooks/docs/copied-from-nx.md`, has the entry): an exact, `^` or `~` pin moves to the new version in its own style, and another spec and a peer range stay. Until a third place needs it (#7026), a fix in one copy goes into the other.
+**The move of a pin to a new version, in its own style.** `PIN` and the pin loop of `src/migrations/update-0-8-117/move-zukhruf-pins-in-project-manifests.ts` are copied in `packages/git-hooks/src/newest-release.ts` (`pinsOf`; its ledger, `packages/git-hooks/docs/copied-from-nx.md`, has the entry): an exact, `^` or `~` pin moves to the new version in its own style, and another spec and a peer range stay. Until a third place needs it (#7026), a fix in one copy goes into the other.
 
 **The PATH of a hermetic test environment (test helper).** `toolFolders` and the `PATH` of `workspace` in `src/testing/workspace.ts` are copied in `packages/git-hooks/src/testing/hooked-repository.ts` (its ledger has the entry): the folder of each named program, found with `command -v`, after node's and before /usr/bin and /bin. Until a third place needs it, a fix in one copy goes into the other.
 

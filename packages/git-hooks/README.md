@@ -666,6 +666,13 @@ Apart from a migration that throws, the step never stops a push for a reason out
   bump      skipped: @zukhruf 0.8.314 is still reaching npm; the next push takes it
   ```
 
+- When a new release asks for a peer at a range that npm has no version for, so the pin the repo holds cannot move (#7710). The message names each pin to move by hand:
+
+  ```text
+  bump      skipped: @zukhruf packages are behind 0.8.487, but npm has no version for these peer pins, so nothing is committed; move them by hand:
+              package.json: eslint 10.15.0: @zukhruf/eslint@0.8.487 asks for ^11.0.0
+  ```
+
 - When another session commits on the branch while the step runs. The branch keeps that commit:
 
   ```text
